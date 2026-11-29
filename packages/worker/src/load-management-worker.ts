@@ -25,6 +25,7 @@ import {
 import { QUEUE_NAMES } from './queues.js';
 import { logJobStarted, logJobCompleted, logJobFailed } from './job-logger.js';
 import { runLoadManagementCycle } from '@evtivity/services/load-management.service';
+import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 
 const log = createLogger('load-management-worker');
 
@@ -162,7 +163,10 @@ export function createLoadManagementWorker(
     cycle?: (siteId: string) => Promise<{ failedSites: number; logFailures: number }>;
   },
 ): Worker {
-  const cycleOptions = { allowSimulatedEnergyAssets: options.allowSimulatedEnergyAssets === true };
+  const cycleOptions = {
+    allowSimulatedEnergyAssets: options.allowSimulatedEnergyAssets === true,
+    templatesDirs: ALL_TEMPLATES_DIRS,
+  };
   const cycle = options.cycle ?? ((id: string) => runLoadManagementCycle(log, id, cycleOptions));
   const worker = new Worker(
     QUEUE_NAMES.LOAD_MANAGEMENT,

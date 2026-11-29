@@ -27,7 +27,10 @@ function rid(prefix: string): string {
   return `${prefix}_${s}`;
 }
 
-const sql = postgres(DATABASE_URL, { connection: { application_name: connectionName() } });
+const sql = postgres(DATABASE_URL, {
+  connection: { application_name: connectionName() },
+  infer: true,
+});
 
 try {
   // drivers.email has a partial unique index (WHERE email IS NOT NULL) added

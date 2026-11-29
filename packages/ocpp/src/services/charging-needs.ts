@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
+  client,
   db,
   chargingSessions,
   evChargingNeeds,
@@ -9,6 +10,10 @@ import {
   isIso15118Enabled,
 } from '@evtivity/database';
 import { and, desc, eq } from 'drizzle-orm';
+import {
+  iso15118SendDecision,
+  type TxProfileStation,
+} from '@evtivity/services/iso15118-send-decision';
 
 interface SchedulePeriod {
   startPeriod: number;
@@ -140,15 +145,39 @@ export async function findActiveTransactionId(
 
 /**
  * The transaction the CSMS computes an ISO 15118 schedule for, or null when it
- * will not send one: the `smartCharging.iso15118Enabled` setting is off, or the
- * EVSE has no active transaction to address a TxProfile to. Scheduled and
- * dynamic control get the same TxProfile (K17.FR.19, K19.FR.07).
+ * will not send one (`iso15118SendDecision`). Scheduled and dynamic control get
+ * the same TxProfile (K17.FR.19, K19.FR.07).
  */
 export async function scheduledChargingTransaction(
   stationDbId: string | null,
   evseId: number,
 ): Promise<string | null> {
   if (stationDbId == null) return null;
-  if (!(await isIso15118Enabled())) return null;
-  return findActiveTransactionId(stationDbId, evseId);
+  const [iso15118Enabled, station, transactionId] = await Promise.all([
+    isIso15118Enabled(),
+    readTxProfileStation(stationDbId),
+    findActiveTransactionId(stationDbId, evseId),
+  ]);
+  const decision = iso15118SendDecision({ iso15118Enabled, transactionId, station });
+  return decision.send ? decision.transactionId : null;
+}
+
+/** The station as load management knows it, for the TxProfile send decision. */
+export async function readTxProfileStation(stationDbId: string): Promise<TxProfileStation | null> {
+  const rows = await client`
+    SELECT st.circuit_id IS NOT NULL AS managed,
+      COALESCE(slm.is_enabled, false) AS enabled,
+      st.load_limit_method
+    FROM charging_stations st
+    LEFT JOIN site_load_management slm ON slm.site_id = st.site_id
+    WHERE st.id = ${stationDbId}
+    LIMIT 1
+  `;
+  const row = rows[0];
+  if (row == null) return null;
+  return {
+    managed: row.managed === true,
+    loadManagementEnabled: row.enabled === true,
+    loadLimitMethod: (row.load_limit_method as string | null) ?? null,
+  };
 }

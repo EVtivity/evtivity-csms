@@ -13,6 +13,7 @@ import {
   TRANSFORMER_PHASES,
   TRANSFORMER_POWER_FACTOR_RANGE,
   TRANSFORMER_RATED_KVA_RANGE,
+  allowedLoadLimitMethods,
   effectiveCircuitVoltageV,
   isCircuitVoltageAllowed,
   isPanelVoltageAllowed,
@@ -132,5 +133,22 @@ describe('computeTransformerCapacityKw', () => {
     expect(TRANSFORMER_RATED_KVA_RANGE).toEqual({ min: 1, max: 100_000 });
     expect(TRANSFORMER_KINDS).toEqual(['service', 'step_down']);
     expect(TRANSFORMER_PHASES).toEqual([1, 3]);
+  });
+});
+
+describe('load limit method choice', () => {
+  it('offers only EVSE Default Limits to a station with unit box budgets balanced per EVSE', () => {
+    const box = { unitBoxBudgets: true, balancingMode: 'evse' };
+    expect(allowedLoadLimitMethods(box)).toEqual(['evse_defaults_l1', 'evse_defaults_l0']);
+    for (const station of [
+      { unitBoxBudgets: true, balancingMode: 'station' },
+      { unitBoxBudgets: false, balancingMode: 'evse' },
+    ]) {
+      expect(allowedLoadLimitMethods(station)).toEqual([
+        'station_max',
+        'evse_defaults_l1',
+        'evse_defaults_l0',
+      ]);
+    }
   });
 });

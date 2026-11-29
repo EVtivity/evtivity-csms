@@ -144,6 +144,7 @@ import { smartChargingRoutes } from './routes/smart-charging.js';
 import { panelRoutes } from './routes/panels.js';
 import { transformerRoutes } from './routes/transformers.js';
 import { unitLoadBudgetRoutes } from './routes/unit-load-budgets.js';
+import { stationLimitCheckRoutes } from './routes/station-limit-checks.js';
 import { energyAssetRoutes } from './routes/energy-assets.js';
 import { energyAssetReadingRoutes } from './routes/energy-asset-readings.js';
 import { circuitRoutes } from './routes/circuits.js';
@@ -347,6 +348,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(panelRoutes);
       await v1.register(transformerRoutes);
       await v1.register(unitLoadBudgetRoutes);
+      await v1.register(stationLimitCheckRoutes);
       await v1.register(energyAssetRoutes);
       await v1.register(energyAssetReadingRoutes);
       await v1.register(circuitRoutes);

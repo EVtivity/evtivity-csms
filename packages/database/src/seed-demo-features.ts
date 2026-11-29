@@ -360,7 +360,7 @@ export async function seedPncDemo(
         ${contract.tokenId}, ${demoTransactionId('pnc', plan.transactionNumber, false)}, 'completed',
         ${plan.startedAt}, ${plan.endedAt}, 0, ${plan.energyWh}, ${String(plan.energyWh)},
         ${plan.costCents}, ${breakdown.netCents}, ${breakdown.taxCents},
-        ${sql.json(breakdown as unknown as postgres.JSONValue)}, ${ctx.currency}, 'EVDisconnected',
+        ${sql.json(breakdown)}, ${ctx.currency}, 'EVDisconnected',
         ${electricityCostCents}, ${plan.startedAt}, ${plan.endedAt})
       ON CONFLICT DO NOTHING
       RETURNING id
@@ -478,7 +478,7 @@ export async function seedFreeVendDemo(
       INSERT INTO config_templates (id, name, description, variables, ocpp_version, target_filter,
         created_at, updated_at)
       VALUES (${template.id}, ${template.name}, ${template.description},
-        ${sql.json(template.variables as unknown as postgres.JSONValue)}, ${template.ocppVersion},
+        ${sql.json(template.variables)}, ${template.ocppVersion},
         ${sql.json({ siteId: demo.siteId })}, ${enabledAt}, ${enabledAt})
       ON CONFLICT (id) DO NOTHING
     `;
@@ -560,7 +560,7 @@ export async function seedFreeVendDemo(
         ${demoTransactionId('freeVend', plan.transactionNumber, station.ocppProtocol === 'ocpp1.6')},
         'completed', ${plan.startedAt}, ${plan.endedAt}, 0, ${plan.energyWh},
         ${String(plan.energyWh)}, 0, 0, 0, 0,
-        ${sql.json(breakdown as unknown as postgres.JSONValue)}, ${ctx.currency}, 'EVDisconnected',
+        ${sql.json(breakdown)}, ${ctx.currency}, 'EVDisconnected',
         true, ${place.electricityCostOf(plan.endedAt, plan.energyWh)}, ${plan.startedAt},
         ${plan.endedAt})
       ON CONFLICT DO NOTHING
@@ -702,7 +702,7 @@ export async function seedSimDemo(sql: postgres.Sql, ctx: DemoFeatureContext): P
         alerts_synced_at, status, created_by, created_at, updated_at)
       VALUES (${simId}, ${iccid}, ${station.imsi}, 'hologram', ${providerRef},
         ${sql.json({ linkId: `${providerRef}-link`, simcardId: `${providerRef}-card` })},
-        ${`${station.stationId} modem`}, ${sql.json(status as unknown as postgres.JSONValue)},
+        ${`${station.stationId} modem`}, ${sql.json(status)},
         ${fetchedAt}, ${status.openSessionBeganAt}, ${newest?.providerSessionId ?? null},
         ${fetchedAt}, ${fetchedAt}, 'active', ${ctx.actorUserId}, ${attachedAt}, ${fetchedAt})
       ON CONFLICT DO NOTHING
@@ -1040,7 +1040,7 @@ async function seedTerminalSim(
       alerts_synced_at, status, created_by, created_at, updated_at)
     VALUES (${simId}, ${iccid}, ${imsi}, 'hologram', ${providerRef},
       ${sql.json({ linkId: `${providerRef}-link`, simcardId: `${providerRef}-card` })},
-      ${label}, ${sql.json(status as unknown as postgres.JSONValue)}, ${fetchedAt},
+      ${label}, ${sql.json(status)}, ${fetchedAt},
       ${status.openSessionBeganAt}, ${newest?.providerSessionId ?? null}, ${fetchedAt},
       ${fetchedAt}, 'active', ${ctx.actorUserId}, ${createdAt}, ${fetchedAt})
     ON CONFLICT DO NOTHING
@@ -1170,7 +1170,7 @@ async function seedTerminalPayment(
       ${demoTransactionId('terminal', plan.n, station.ocppProtocol === 'ocpp1.6')}, 'completed',
       ${startedAt}, ${endedAt}, 0, ${plan.energyWh}, ${String(plan.energyWh)}, ${plan.costCents},
       ${breakdown.netCents}, ${breakdown.taxCents},
-      ${sql.json(breakdown as unknown as postgres.JSONValue)}, ${ctx.currency}, ${authorized},
+      ${sql.json(breakdown)}, ${ctx.currency}, ${authorized},
       'EVDisconnected', ${startedAt}, ${endedAt})
     ON CONFLICT DO NOTHING
   `;
@@ -1328,6 +1328,8 @@ export interface DemoFeatureCounts {
   stationUnits: number;
   /** Unit load budgets created on that station's units. */
   unitBudgets: number;
+  /** Load limit methods set on that station while it had none. */
+  limitMethods: number;
   /** Sites outside the layout demo whose power equipment this run sized (seed-site-power.ts). */
   powerSites: number;
   /** Base demo AC connectors moved from an earlier seed's rating to what their circuit carries. */
@@ -1411,6 +1413,7 @@ export async function seedDemoFeatures(
     layoutStations: layout.stations,
     stationUnits: layout.units,
     unitBudgets: layout.unitBudgets,
+    limitMethods: layout.limitMethods,
     powerSites: power.filter((p) => p.treeWritten || p.layoutWritten).length,
     acRatings: acRatingsCorrected,
     europeStations,

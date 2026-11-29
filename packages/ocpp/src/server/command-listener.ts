@@ -299,7 +299,7 @@ export class CommandListener {
           eventType: 'command.ClearChargingProfile',
           aggregateType: 'ChargingStation',
           aggregateId: stationId,
-          payload: { request: payload, response },
+          payload: { request: payload, response, ...(commandId != null ? { commandId } : {}) },
         });
       } else if (action === 'GetChargingProfiles') {
         // The projection drops stored station profiles the station no longer
@@ -387,6 +387,19 @@ export class CommandListener {
               error: 'Station offline, command not queued',
               notSent: true,
               ...(commandId != null ? { commandId } : {}),
+            },
+          });
+        }
+        if (action === 'ClearChargingProfile' && commandId != null) {
+          void this.eventBus.publish({
+            eventType: 'command.ClearChargingProfile',
+            aggregateType: 'ChargingStation',
+            aggregateId: stationId,
+            payload: {
+              request: payload,
+              error: 'Station offline, command not queued',
+              notSent: true,
+              commandId,
             },
           });
         }
@@ -491,6 +504,17 @@ export class CommandListener {
             ...(callError ? {} : { notSent: true }),
             ...(commandId != null ? { commandId } : {}),
           },
+        });
+      }
+
+      // A clear load management sent for an unknown credit profile keeps the
+      // credit unknown and waits for a backoff when it fails.
+      if (action === 'ClearChargingProfile' && commandId != null) {
+        void this.eventBus.publish({
+          eventType: 'command.ClearChargingProfile',
+          aggregateType: 'ChargingStation',
+          aggregateId: stationId,
+          payload: { request: payload, error: errorMessage, commandId },
         });
       }
 

@@ -101,9 +101,15 @@ describe('load management property test counterexamples', () => {
   it('fits a retry against the limit another station still enforces, not its unconfirmed cut (2)', () => {
     // s0 accepted 21 kW and is cut to 0 this cycle; s1 refused and is retried.
     // The cut may not land (a CALLERROR), so the retry must leave s0's 21 kW.
-    // A limits hold every phase, so the circuit total decides.
+    // A limits hold every phase, so the circuit total decides. s1 is idle: a charging
+    // station no limit bounds is retried only once its sessions end (I10).
     const s0 = station({ id: 's0', rateUnit: 'A', supportedRateUnits: ['A'] });
-    const s1 = station({ id: 's1', rateUnit: 'A', supportedRateUnits: ['A'] });
+    const s1 = station({
+      id: 's1',
+      rateUnit: 'A',
+      supportedRateUnits: ['A'],
+      hasActiveSession: false,
+    });
     const roots = tree([s0, s1], { maxContinuousKw: 32 });
     const limits = reservedStationLimitsKw(
       roots,
@@ -289,8 +295,7 @@ describe('load management property test counterexamples', () => {
       phases: 3,
       profileId: 1,
     };
-    const plan = (s: StationPowerInfo, r = rate) =>
-      unitBoxPlan(s, undefined, [], r, { sendDefaults: true });
+    const plan = (s: StationPowerInfo, r = rate) => unitBoxPlan(s, r);
     expect(plan(st).capKw).toBeCloseTo((32 * 0.8 * 230 * 3) / 1000, 6);
     // EVSEs that fit the box together need no cap.
     expect(plan({ ...st, unitEvses: box.map((e) => ({ ...e, ratingA: 12.8 })) }).capKw).toBeNull();
@@ -299,9 +304,8 @@ describe('load management property test counterexamples', () => {
       (32 * 0.8 * 230) / 1000,
       6,
     );
-    // A station limited as a whole is held to the box too: it gets no defaults.
+    // A station limited as a whole is held to the box too.
     const whole = plan({ ...st, balancingMode: 'station' });
-    expect(whole.defaults).toEqual([]);
     expect(whole.capKw).toBeCloseTo((32 * 0.8 * 230 * 3) / 1000, 6);
   });
 

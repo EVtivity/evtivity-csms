@@ -1,0 +1,342 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { MemoryRouter } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+const { apiMock } = vi.hoisted(() => ({
+  apiMock: { get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      opts == null ? key : `${key}:${JSON.stringify(opts)}`,
+    i18n: { language: 'en' },
+  }),
+}));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, api: apiMock };
+});
+
+import {
+  InfrastructureDetail,
+  type DetailNode,
+  type InfrastructureSelection,
+} from '../InfrastructureDetail';
+import type { CircuitStationStatus } from '../CircuitStationTable';
+import type { TransformerItem } from '../load-management-types';
+
+const STATION: CircuitStationStatus = {
+  id: 'sta_on',
+  stationId: 'CS-ON',
+  currentDrawKw: 3.2,
+  allocatedLimitKw: 7.4,
+  maxPowerKw: 7.4,
+  loadPriority: 7,
+  loadMinPowerKw: 2,
+  rateUnit: 'A' as const,
+  isOnline: true,
+  hasActiveSession: false,
+  balancingMode: 'station',
+  evseLimitsRefusedAt: null,
+  limitReserved: false,
+};
+
+const PANEL: DetailNode = {
+  type: 'panel',
+  id: 'pnl_main',
+  name: 'Main Switchboard',
+  breakerRatingAmps: 800,
+  voltageV: 277,
+  phases: 3,
+  maxContinuousKw: 532,
+  safetyMarginKw: 0,
+  oversubscriptionRatio: 1,
+  currentDrawKw: 100,
+  availableKw: 432,
+  utilization: 0.19,
+  totalConnectedKw: 0,
+  phaseConnections: null,
+  phaseLoad: null,
+  perPhaseCapacityKw: null,
+  circuits: [
+    {
+      id: 'cir_1',
+      name: 'Circuit 1',
+      breakerRatingAmps: 40,
+      maxContinuousKw: 27.68,
+      currentDrawKw: 3.2,
+      availableKw: 24.48,
+      unmanagedLoads: [],
+      stations: [
+        {
+          id: 'sta_on',
+          stationId: 'CS-ON',
+          currentDrawKw: 3.2,
+          allocatedLimitKw: 7.4,
+          maxPowerKw: 7.4,
+          isOnline: true,
+          hasActiveSession: false,
+          balancingMode: 'station',
+        },
+      ],
+    },
+  ],
+  childPanels: [],
+  unmanagedLoads: [],
+};
+
+const SERVICE: TransformerItem = {
+  id: 'tfm_service',
+  siteId: 'site1',
+  kind: 'service',
+  name: 'Utility Transformer',
+  ratedKva: 500,
+  phases: 3,
+  secondaryVoltageV: 277,
+  powerFactor: 0.95,
+  loadingLimitPercent: 100,
+  safetyMarginKw: 0,
+  fedFromPanelId: null,
+  maxContinuousKw: 475,
+  panelIds: ['pnl_main'],
+  sortOrder: 0,
+};
+
+const STEP_DOWN: TransformerItem = {
+  ...SERVICE,
+  id: 'tfm_sd',
+  kind: 'step_down',
+  name: 'Step Down T2',
+  ratedKva: 75,
+  secondaryVoltageV: 120,
+  fedFromPanelId: 'pnl_main',
+  maxContinuousKw: 71.25,
+  panelIds: [],
+};
+
+function renderDetail(
+  selection: InfrastructureSelection,
+  options: { canWrite?: boolean; station?: typeof STATION } = {},
+): void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <InfrastructureDetail
+          siteId="site1"
+          selection={selection}
+          hierarchy={[PANEL]}
+          stations={[options.station ?? STATION]}
+          transformers={[SERVICE, STEP_DOWN]}
+          canWrite={options.canWrite ?? true}
+          strategy="priority_based"
+          onRefresh={() => undefined}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('InfrastructureDetail station', () => {
+  it('shows an empty state without a selection', () => {
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <InfrastructureDetail
+            siteId="site1"
+            selection={null}
+            hierarchy={[PANEL]}
+            stations={[STATION]}
+            transformers={[]}
+            canWrite
+            strategy="priority_based"
+            onRefresh={() => undefined}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('loadManagement.selectItem')).toBeTruthy();
+  });
+
+  it('saves a priority change while the strategy is Priority Based', async () => {
+    apiMock.patch.mockResolvedValue({});
+    renderDetail({ kind: 'station', id: 'sta_on' });
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'loadManagement.priorityFor:{"stationId":"CS-ON"}' }),
+      { target: { value: '9' } },
+    );
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/sites/site1/stations/sta_on/load-priority', {
+        loadPriority: 9,
+      });
+    });
+  });
+
+  it('saves Min Power on blur and sends nothing above 1000 kW', async () => {
+    apiMock.patch.mockResolvedValue({});
+    renderDetail({ kind: 'station', id: 'sta_on' });
+    const input = screen.getByLabelText('loadManagement.minPowerFor:{"stationId":"CS-ON"}');
+    fireEvent.change(input, { target: { value: '2000' } });
+    fireEvent.blur(input);
+    expect((input as HTMLInputElement).value).toBe('2');
+    expect(apiMock.patch).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '3.5' } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/sites/site1/stations/sta_on/load-min-power', {
+        loadMinPowerKw: 3.5,
+      });
+    });
+  });
+
+  it('takes the station off the circuit when Remove is confirmed', async () => {
+    apiMock.patch.mockResolvedValue({ id: 'sta_on', stationId: 'CS-ON', circuitId: null });
+    renderDetail({ kind: 'station', id: 'sta_on' });
+    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.removeStation' }));
+    const dialog = screen.getByRole('dialog', { name: 'loadManagement.removeStationTitle' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /loadManagement.removeStation/ }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith('/v1/sites/site1/stations/sta_on/circuit', {
+        circuitId: null,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  });
+
+  it('is read only without loadManagement:write', () => {
+    renderDetail({ kind: 'station', id: 'sta_on' }, { canWrite: false });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'loadManagement.removeStation' })).toBeNull();
+  });
+});
+
+describe('InfrastructureDetail nodes', () => {
+  it('shows the transformer facts with its load per phase and its credit', () => {
+    const transformerNode: DetailNode = {
+      type: 'transformer',
+      id: 'tfm_service',
+      name: 'Utility Transformer',
+      breakerRatingAmps: 0,
+      voltageV: 277,
+      phases: 3,
+      maxContinuousKw: 475,
+      safetyMarginKw: 0,
+      oversubscriptionRatio: 1,
+      currentDrawKw: 190,
+      availableKw: 285,
+      utilization: 0.4,
+      totalConnectedKw: 0,
+      phaseConnections: null,
+      supplyCreditKw: 50,
+      phaseLoad: { L1: 60, L2: 65, L3: 65 },
+      perPhaseCapacityKw: 158.33,
+      circuits: [],
+      childPanels: [PANEL],
+      unmanagedLoads: [],
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <InfrastructureDetail
+            siteId="site1"
+            selection={{ kind: 'transformer', id: 'tfm_service' }}
+            hierarchy={[transformerNode]}
+            stations={[]}
+            transformers={[SERVICE]}
+            canWrite={false}
+            strategy="priority_based"
+            onRefresh={() => undefined}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('500 kVA')).toBeTruthy();
+    expect(screen.getByText('loadManagement.powerFactor')).toBeTruthy();
+    expect(screen.getByText('0.95')).toBeTruthy();
+    expect(screen.getByText('loadManagement.loadingLimit')).toBeTruthy();
+    expect(screen.getByText('100%')).toBeTruthy();
+    // Three-phase: one bar per phase, and the total with the local supply segment.
+    expect(screen.getByText('L1')).toBeTruthy();
+    expect(screen.getByText('L3')).toBeTruthy();
+    expect(screen.getAllByTestId('power-bar-credit').length).toBe(1);
+    expect(screen.getByText('loadManagement.powerBarLocalSupply:{"kw":"50.0"}')).toBeTruthy();
+    // No actions without loadManagement:write.
+    expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
+  });
+
+  it('deletes a transformer only after the confirmation', async () => {
+    apiMock.delete.mockResolvedValue(undefined);
+    renderDetail({ kind: 'transformer', id: 'tfm_service' });
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    expect(apiMock.delete).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('loadManagement.confirmDeleteTransformer')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: /common.delete/ }));
+    await waitFor(() => {
+      expect(apiMock.delete).toHaveBeenCalledWith('/v1/sites/site1/transformers/tfm_service');
+    });
+  });
+
+  it('links a switchboard to a service transformer through Fed by Transformer', async () => {
+    apiMock.patch.mockResolvedValue({ id: 'pnl_main' });
+    renderDetail({ kind: 'panel', id: 'pnl_main' });
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    const select = document.getElementById('panel-transformer') as HTMLSelectElement;
+    // A top-level panel takes rated service transformers only.
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'tfm_service']);
+    expect(select.value).toBe('tfm_service');
+    fireEvent.change(select, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledTimes(1);
+    });
+    expect(apiMock.patch.mock.calls[0]?.[0]).toBe('/v1/sites/site1/panels/pnl_main');
+    const body = apiMock.patch.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(body.transformerId).toBeNull();
+    // The panel PATCH does not move a panel, so the form sends no parent.
+    expect(body).not.toHaveProperty('parentPanelId');
+  });
+
+  it('offers a sub-panel the step-down transformers fed from its parent', async () => {
+    apiMock.post.mockResolvedValue({ id: 'pnl_new' });
+    renderDetail({ kind: 'panel', id: 'pnl_main' });
+    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.addSubPanel' }));
+    // Add Sub-Panel starts with the panel as the parent.
+    const parent = document.getElementById('parent-panel') as HTMLSelectElement;
+    expect(parent.value).toBe('pnl_main');
+    // The transformer node is not offered as a parent.
+    expect([...parent.options].map((o) => o.value)).toEqual(['', 'pnl_main']);
+    const select = document.getElementById('panel-transformer') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'tfm_sd']);
+    fireEvent.change(document.getElementById('panel-name') as HTMLInputElement, {
+      target: { value: 'Level 2 Panel' },
+    });
+    fireEvent.change(select, { target: { value: 'tfm_sd' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('opens Add Circuit from the panel detail', () => {
+    renderDetail({ kind: 'panel', id: 'pnl_main' });
+    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.addCircuit' }));
+    const dialog = screen.getByRole('dialog', { name: 'loadManagement.addCircuit' });
+    expect(within(dialog).getByRole('button', { name: /save/i })).toBeTruthy();
+  });
+});

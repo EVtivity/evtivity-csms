@@ -313,8 +313,19 @@ export {
   TRANSFORMER_POWER_FACTOR_RANGE,
   TRANSFORMER_LOADING_LIMIT_RANGE,
   computeTransformerCapacityKw,
+  LOAD_LIMIT_METHODS,
+  isLoadLimitMethod,
+  isEvseDefaultsMethod,
+  evseDefaultsStackLevel,
+  evseDefaultsOnly,
+  allowedLoadLimitMethods,
 } from './load-allocation.js';
-export type { LoadAllocationStrategy, TransformerKind } from './load-allocation.js';
+export type {
+  LoadAllocationStrategy,
+  LoadLimitMethod,
+  LoadLimitMethodChoice,
+  TransformerKind,
+} from './load-allocation.js';
 export {
   ENERGY_ASSET_TYPES,
   ENERGY_ASSET_GRID_CHARGING,
@@ -685,6 +696,11 @@ export {
   NA_LEVEL_2_SUPPLY,
 } from './css-evse-supply.js';
 export type { CssEvseSupply } from './css-evse-supply.js';
+export {
+  SIMULATOR_DEVICE_PROFILE_IDS,
+  isSimulatorDeviceProfileId,
+} from './simulator-device-profiles.js';
+export type { SimulatorDeviceProfileId } from './simulator-device-profiles.js';
 
 export {
   buildCssConfigDefaults,

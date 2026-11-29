@@ -17,13 +17,11 @@ interface ProcessLike {
  * Keeps the process serving when postgres.js rejects a promise nothing awaits
  * because its connection was lost.
  *
- * postgres.js 3.4.9 fetches the array types on every new connection
- * (`fetch_types`) in a promise it never handles. When the backend is
- * terminated during that fetch (`pg_terminate_backend`, a failover, a restart:
- * 57P01), the waiting query fails with the error, and the fetch's rejection
- * also escapes as an unhandled rejection, which ends a Node process
- * (porsager/postgres#1223, unfixed upstream). The pool reconnects on its own,
- * so the only harm is the exit.
+ * A query nothing awaits that loses its connection (`pg_terminate_backend`, a
+ * failover, a restart: 57P01) rejects as an unhandled rejection, which ends a
+ * Node process. postgres.js 3 also did this on its own while it fetched the
+ * array types (porsager/postgres#1223, fixed in postgres.js 4). The pool
+ * reconnects on its own, so the only harm is the exit.
  *
  * The listener logs a rejection classified as a lost database connection
  * (`pgConnectionErrorKind`) at warn and lets the process go on. Every other

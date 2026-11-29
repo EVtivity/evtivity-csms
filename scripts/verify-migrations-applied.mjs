@@ -79,6 +79,7 @@ const expected = sqlFiles.map((f) => {
 // cannot import the TypeScript source): evtivity@<root package.json version>.
 const rootVersion = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version;
 const sql = postgres(DATABASE_URL, {
+  infer: true,
   max: 1,
   onnotice: () => {},
   connection: { application_name: `evtivity@${rootVersion}` },

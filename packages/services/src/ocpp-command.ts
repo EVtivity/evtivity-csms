@@ -10,10 +10,13 @@ import {
   publishOcppCommand,
 } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { client } from '@evtivity/database';
+import { recordTxProfileSendByIdentity } from './tx-profile-record.js';
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from './load-limit-entries.js';
 
 const logger = createLogger('ocpp-command');
 
-const RESPONSE_TIMEOUT_MS = 35_000;
+const RESPONSE_TIMEOUT_MS = OCPP_COMMAND_RESPONSE_TIMEOUT_MS;
 
 export interface CommandResult {
   commandId: string;
@@ -69,6 +72,23 @@ export async function sendOcppCommandAndWait(
   const commandId = crypto.randomUUID();
   const pubsub = getPubSub();
 
+  let noQueue = options.noQueue;
+  if (action === 'SetChargingProfile') {
+    try {
+      // A recorded TxProfile is never queued: a late delivery could land after a boot dropped its record.
+      if (await recordTxProfileSendByIdentity(client, stationOcppId, payload, commandId)) {
+        noQueue = true;
+      }
+    } catch (err) {
+      // Unrecorded, a TxProfile could hold more than load management counts: it is not sent.
+      logger.warn(
+        { err, stationId: stationOcppId, commandId },
+        'Recording the TxProfile on the load management entry failed, profile not sent',
+      );
+      return { commandId, error: 'TxProfile not recorded, not sent' };
+    }
+  }
+
   try {
     const result = await awaitPubSubReply<CommandResult>(pubsub, {
       replyChannel: OCPP_COMMAND_RESULTS_CHANNEL,
@@ -81,7 +101,7 @@ export async function sendOcppCommandAndWait(
           action,
           payload,
           version,
-          noQueue: options.noQueue,
+          noQueue,
         }),
     });
     return (

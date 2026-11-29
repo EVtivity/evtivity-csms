@@ -28,7 +28,7 @@ const IN_USE_STATUSES_SQL = `'occupied', 'charging', 'preparing', 'ev_connected'
  * Pass the station-id column to correlate against (e.g. `chargingStations.id`).
  * The frontend status badge mapping depends on these exact values.
  */
-export function buildDerivedStatusSubquery(stationIdColumn: Column): SQL<string> {
+function derivedStatusCase(stationIdColumn: Column, evseCondition: SQL): SQL<string> {
   const outerColumn = qualified(stationIdColumn);
   return sql<string>`(
     SELECT CASE
@@ -43,10 +43,22 @@ export function buildDerivedStatusSubquery(stationIdColumn: Column): SQL<string>
       ELSE 'unavailable'
     END
     FROM ${chargingStations} s2
-    LEFT JOIN ${evses} e2 ON e2.station_id = s2.id AND e2.retired_at IS NULL
+    LEFT JOIN ${evses} e2 ON e2.station_id = s2.id AND e2.retired_at IS NULL ${evseCondition}
     LEFT JOIN ${connectors} c2 ON c2.evse_id = e2.id AND c2.retired_at IS NULL
     WHERE s2.id = ${outerColumn}
   )`;
+}
+
+export function buildDerivedStatusSubquery(stationIdColumn: Column): SQL<string> {
+  return derivedStatusCase(stationIdColumn, sql``);
+}
+
+/** The same status rule for the EVSEs of one Station Unit. */
+export function buildUnitStatusSubquery(
+  stationIdColumn: Column,
+  unitIdColumn: Column,
+): SQL<string> {
+  return derivedStatusCase(stationIdColumn, sql`AND e2.unit_id = ${qualified(unitIdColumn)}`);
 }
 
 /**

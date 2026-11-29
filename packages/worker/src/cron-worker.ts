@@ -48,6 +48,7 @@ import { paymentTerminalReconcileHandler } from './handlers/payment-terminal-rec
 import { paymentTerminalStatusHandler } from './handlers/payment-terminal-status.js';
 import { departureScheduleExpandHandler } from './handlers/departure-schedule-expand.js';
 import { departureCloseHandler } from './handlers/departure-close.js';
+import { limitCheckCleanupHandler } from './handlers/limit-check-cleanup.js';
 import { csmsUpdateCheckHandler } from './handlers/csms-update-check.js';
 
 const log = createLogger('cron-worker');
@@ -99,6 +100,13 @@ const JOB_HANDLERS = new Map<string, JobHandlerFn>([
   // Route-aware charging: departures from weekly schedules, and passed departures completed.
   ['departure-schedule-expand', departureScheduleExpandHandler],
   ['departure-close', departureCloseHandler],
+  // Charging Limit Check runs nobody finished and their test profiles.
+  [
+    'limit-check-cleanup',
+    async (log) => {
+      await limitCheckCleanupHandler(log);
+    },
+  ],
   // The daily read of the latest CSMS release (security review case 385).
   [
     'csms-update-check',

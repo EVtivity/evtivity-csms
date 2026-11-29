@@ -10,7 +10,7 @@ import { EditIconButton } from '@/components/edit-icon-button';
 import { api } from '@/lib/api';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
-import { evseLimitText, type EvseLimitView } from './evse-limit-text';
+import { evseLimitText, unitDefaultsTotalText, type EvseLimitView } from './evse-limit-text';
 
 export type { EvseLimitView } from './evse-limit-text';
 
@@ -25,6 +25,8 @@ export interface UnitBudgetValue {
 export interface UnitBudgetUnit {
   unitId: string;
   name: string;
+  /** The status the unit shows: the station status rule over its EVSEs. */
+  status?: string;
   evseNumbers: number[];
   chargingKind: 'ac' | 'dc' | 'mixed' | null;
   budget: UnitBudgetValue | null;
@@ -44,7 +46,8 @@ export function unitBudgetsQueryKey(siteId: string, stationId: string): unknown[
 
 /**
  * The units of a station that groups its EVSEs in units, one sub-row each
- * under the station row: the unit budget and the limits of its charging EVSEs,
+ * under the station row: the unit budget, the limits of its charging EVSEs, its
+ * idle EVSE defaults and, on EVSE Default Limits, their total against the budget,
  * with Edit (loadManagement:write) opening the unit budget dialog.
  */
 export function StationUnitBudgetRows({
@@ -53,12 +56,15 @@ export function StationUnitBudgetRows({
   evseLimits,
   colSpan,
   canWrite,
+  evseDefaults = false,
 }: {
   siteId: string;
   stationId: string;
   evseLimits: readonly EvseLimitView[];
   colSpan: number;
   canWrite: boolean;
+  /** The station runs on EVSE Default Limits: each unit row shows its defaults' total. */
+  evseDefaults?: boolean;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const [editing, setEditing] = useState<UnitBudgetUnit | null>(null);
@@ -101,7 +107,13 @@ export function StationUnitBudgetRows({
   return (
     <>
       {data.units.map((unit) => {
-        const limits = evseLimits.filter((l) => l.unitId === unit.unitId);
+        const unitLimits = evseLimits.filter((l) => l.unitId === unit.unitId);
+        const limits = unitLimits.filter((l) => l.idle !== true);
+        const idle = unitLimits.filter((l) => l.idle === true);
+        const total =
+          evseDefaults && unit.chargingKind !== 'mixed'
+            ? unitDefaultsTotalText(unitLimits, unit.budget, t)
+            : null;
         return (
           <TableRow key={unit.unitId} data-testid={`unit-budget-row-${unit.unitId}`}>
             <TableCell colSpan={colSpan} className={`${CELL} pl-6`}>
@@ -134,6 +146,20 @@ export function StationUnitBudgetRows({
                   />
                 )}
               </div>
+              {idle.map((l) => (
+                <div
+                  key={l.evseNumber}
+                  className="mt-0.5 text-muted-foreground"
+                  data-testid="unit-budget-idle"
+                >
+                  {limitText(l)}
+                </div>
+              ))}
+              {total != null && (
+                <div className="mt-0.5 text-muted-foreground" data-testid="unit-budget-total">
+                  {total}
+                </div>
+              )}
               {editing?.unitId === unit.unitId && (
                 <UnitBudgetDialog
                   siteId={siteId}

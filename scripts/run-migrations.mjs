@@ -55,6 +55,7 @@ const rootPackage = JSON.parse(
   fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 );
 const sql = postgres(databaseUrl, {
+  infer: true,
   max: 1,
   onnotice: () => {},
   connection: { application_name: `evtivity@${rootPackage.version}` },

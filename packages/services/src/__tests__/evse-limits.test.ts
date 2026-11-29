@@ -127,7 +127,7 @@ describe('computeEvseLimits', () => {
     ]);
   });
 
-  it('pauses the later session at 0 A when a 10 A share cannot give both 6 A', () => {
+  it('never pauses a session at 0 A when a 10 A share cannot give both 6 A (D6)', () => {
     const s = station({
       sessions: [
         session(),
@@ -140,7 +140,7 @@ describe('computeEvseLimits', () => {
     });
     const [first, second] = computeEvseLimits(s, kwAt(10), threePhase);
     expect(first).toMatchObject({ limitA: 10, paused: false, reason: 'station_share' });
-    expect(second).toMatchObject({ limitA: 0, limitKw: 0, paused: true, reason: 'ac_min_pause' });
+    expect(second).toMatchObject({ limitA: 6, limitKw: 4.14, paused: false });
   });
 
   it('holds a session to its EVSE rating when it binds before the tariff', () => {
@@ -161,6 +161,61 @@ describe('computeEvseLimits', () => {
     const [single, three] = computeEvseLimits(s, kwAt(32), threePhase);
     expect(single).toMatchObject({ limitA: 16, phases: 1, limitKw: (16 * 230) / 1000 });
     expect(three).toMatchObject({ limitA: 16, phases: 3 });
+  });
+
+  it('folds the depot plan power and the EV limit into the session EVSE limit (I8d)', () => {
+    const s = station({
+      sessions: [
+        session({ planKw: kwAt(10) }),
+        session({ sessionId: 'ses_2', transactionId: 'tx-2', evseNumber: 2, evNeedsKw: kwAt(8) }),
+        session({ sessionId: 'ses_3', transactionId: 'tx-3', evseNumber: 3 }),
+      ],
+    });
+    const [planned, ev, free] = computeEvseLimits(s, kwAt(40), threePhase);
+    expect(planned).toMatchObject({ limitA: 10, reason: 'depot_plan', paused: false });
+    expect(ev).toMatchObject({ limitA: 8, reason: 'connector_max', paused: false });
+    // The share they leave goes to the third session.
+    expect(free).toMatchObject({ limitA: 22, reason: 'station_share' });
+  });
+
+  it('takes the lower of the plan power and the EV limit', () => {
+    const s = station({ sessions: [session({ planKw: kwAt(16), evNeedsKw: kwAt(12) })] });
+    expect(computeEvseLimits(s, kwAt(32), threePhase)[0]).toMatchObject({
+      limitA: 12,
+      reason: 'connector_max',
+    });
+    const t = station({ sessions: [session({ planKw: kwAt(9), evNeedsKw: kwAt(12) })] });
+    expect(computeEvseLimits(t, kwAt(32), threePhase)[0]).toMatchObject({
+      limitA: 9,
+      reason: 'depot_plan',
+    });
+  });
+
+  it('never holds an AC session below 6 A for its plan or EV cap, a cap of 0 included', () => {
+    // EVSE limits never pause (D6): the station limit, the sum of the plan, holds the station.
+    for (const planKw of [kwAt(2), 0]) {
+      const low = station({ sessions: [session({ planKw })] });
+      expect(computeEvseLimits(low, kwAt(32), threePhase)[0]).toMatchObject({
+        limitA: 6,
+        paused: false,
+        reason: 'depot_plan',
+      });
+    }
+  });
+
+  it('never raises a session above its share or rating for a plan power above them', () => {
+    const s = station({ sessions: [session({ planKw: kwAt(64) })] });
+    expect(computeEvseLimits(s, kwAt(20), threePhase)[0]).toMatchObject({ limitA: 20 });
+    const dc = station({
+      rateUnit: 'W',
+      sessions: [session({ kind: 'dc', ratingKw: 150, ratingA: null, evNeedsKw: 50 })],
+    });
+    expect(
+      computeEvseLimits(dc, 100, { rateUnit: 'W', voltageV: 230, phases: 3 })[0],
+    ).toMatchObject({ limitKw: 50, reason: 'connector_max' });
+    expect(computeEvseLimits(dc, 40, { rateUnit: 'W', voltageV: 230, phases: 3 })[0]?.limitKw).toBe(
+      40,
+    );
   });
 
   it('gives a DC session a kW limit and never pauses it', () => {
@@ -191,9 +246,9 @@ describe('computeEvseLimits', () => {
     expect(dc?.limitKw).toBeCloseTo(40 - kwAt(16), 9);
   });
 
-  it('pauses every AC session of a stopped station', () => {
+  it('holds every AC session of a station allocated 0 at its 6 A floor (D6)', () => {
     const s = station({ sessions: [session({ tariffMaxCurrentA: 6 })] });
-    expect(computeEvseLimits(s, 0, threePhase)[0]).toMatchObject({ limitA: 0, paused: true });
+    expect(computeEvseLimits(s, 0, threePhase)[0]).toMatchObject({ limitA: 6, paused: false });
   });
 
   it('shares each unit budget between its EVSEs within the station share', () => {
@@ -231,14 +286,14 @@ describe('computeEvseLimits', () => {
     expect(limits.every((l) => l.reason === 'unit_budget')).toBe(true);
   });
 
-  it('pauses the later session of a unit whose budget cannot give both 6 A', () => {
+  it('holds the later session of a unit whose budget cannot give both 6 A at 6 A (D6)', () => {
     const s = station({
       unitBudgets: [{ unitId: 'unt_1', kind: 'ac', maxCurrentA: 10, phases: 3, maxPowerKw: null }],
       sessions: [session(), session({ sessionId: 'ses_2', transactionId: 'tx-2', evseNumber: 2 })],
     });
     expect(computeEvseLimits(s, kwAt(64), threePhase).map((l) => [l.limitA, l.paused])).toEqual([
       [8, false],
-      [0, true],
+      [6, false],
     ]);
   });
 

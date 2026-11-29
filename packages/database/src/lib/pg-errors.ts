@@ -44,7 +44,8 @@ export function pgConstraintName(err: unknown): string | undefined {
  *   too many clients 53300, the server starting or stopping 57P03, 08001, 08004).
  * - `interrupted`: an open connection was lost while the statement ran, so it
  *   may or may not have committed (`CONNECTION_CLOSED`, a reset socket, admin or
- *   crash shutdown 57P01 and 57P02, connection exceptions 08000, 08003, 08006, 08007).
+ *   crash shutdown 57P01 and 57P02, a session ended by idle_in_transaction_session_timeout
+ *   25P03 or transaction_timeout 25P04, connection exceptions 08000, 08003, 08006, 08007).
  */
 export type PgConnectionErrorKind = 'not-sent' | 'interrupted';
 
@@ -68,6 +69,8 @@ const INTERRUPTED_CODES = new Set([
   'ETIMEDOUT',
   '57P01',
   '57P02',
+  '25P03',
+  '25P04',
   '08000',
   '08003',
   '08006',

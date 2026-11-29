@@ -1,28 +1,25 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Fragment, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Trash2 } from 'lucide-react';
-import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { DecimalInput } from '@/components/ui/decimal-input';
-import { Select } from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
-import { PowerBar } from './PowerBar';
-import { StationUnitBudgetRows, type EvseLimitView } from './StationUnitBudgetRows';
-import { StationEvseLimitsRow } from './StationEvseLimitsRow';
+import type { InfrastructureSelection } from './load-management-types';
+import {
+  evseDefaultsOnly,
+  isEvseDefaultsMethod,
+  type LoadLimitMethod,
+} from '@evtivity/lib/load-allocation';
+import { Badge } from '@/components/ui/badge';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { StationStatusBadge } from '@/components/StationStatusBadge';
+import {
+  unitBudgetsQueryKey,
+  type EvseLimitView,
+  type UnitBudgetUnit,
+} from './StationUnitBudgetRows';
 
 /** A station of the load management reply, as the circuit station rows show it. */
 export interface CircuitStationStatus {
@@ -41,315 +38,172 @@ export interface CircuitStationStatus {
   balancingMode?: BalancingMode;
   /** When the station refused a per-EVSE limit; it gets one station limit until the mode is set again. */
   evseLimitsRefusedAt?: string | null;
+  /** How load management holds the station to its allocation; null: no pick, the Whole-Station Limit. */
+  loadLimitMethod?: LoadLimitMethod | null;
+  /** A unit of the station has a load budget: balanced per EVSE, it takes EVSE Default Limits only. */
+  unitBoxBudgets?: boolean;
+  /** The Charging Limit Check status of the method. */
+  limitCheckStatus?: 'confirmed' | 'not_confirmed' | 'out_of_date' | 'failed';
+  /** The station refused its station limit and waits for the refusal backoff. */
+  limitRefusalBackoff?: boolean;
   /** The station groups its EVSEs in units: a sub-row per unit shows its budget. */
   usesUnits?: boolean;
+  /** Charging kind of the station, from its in-service connectors. */
+  chargingKind?: 'ac' | 'dc';
   evseLimits?: EvseLimitView[];
 }
 
 export type BalancingMode = 'station' | 'evse';
 
-function isBalancingMode(value: string): value is BalancingMode {
-  return value === 'station' || value === 'evse';
+/** The station is held by EVSE Default Limits: its pick, or a box station balanced per EVSE. */
+export function stationOnEvseDefaults(station: CircuitStationStatus): boolean {
+  return (
+    isEvseDefaultsMethod(station.loadLimitMethod) ||
+    evseDefaultsOnly({
+      unitBoxBudgets: station.unitBoxBudgets === true,
+      balancingMode: station.balancingMode ?? 'station',
+    })
+  );
 }
 
-const PRIORITIES = Array.from({ length: 10 }, (_, i) => i + 1);
-const DEFAULT_PRIORITY = 5;
-const MIN_POWER_MAX_KW = 1000;
-/** Bar scale for a station whose maximum power is unknown. */
-const UNKNOWN_MAX_KW = 22;
+interface UnitBudgetsReply {
+  stationId: string;
+  defaultPhases: number | null;
+  units: UnitBudgetUnit[];
+}
 
-const HEAD = 'h-8 px-2 text-xs whitespace-nowrap';
-const CELL = 'px-2 py-2 text-xs whitespace-nowrap';
+/** One station row of the thread: its glyphs, chevron, name, status and its units. */
+function CircuitStationRow({
+  siteId,
+  station,
+  filter,
+  selected,
+  onSelect,
+}: {
+  siteId: string;
+  station: CircuitStationStatus;
+  filter: string;
+  selected: boolean;
+  onSelect: (selection: InfrastructureSelection) => void;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(true);
+  const filtering = filter.trim() !== '';
+  const unitsQuery = useQuery({
+    queryKey: unitBudgetsQueryKey(siteId, station.id),
+    queryFn: () =>
+      api.get<UnitBudgetsReply>(`/v1/sites/${siteId}/stations/${station.id}/unit-budgets`),
+    staleTime: 30_000,
+    enabled: station.usesUnits === true,
+  });
+  const units = unitsQuery.data?.units ?? [];
+  const unitMatches = (name: string): boolean =>
+    filter.trim() === '' || name.toLowerCase().includes(filter.trim().toLowerCase());
+  const visible =
+    !filtering || unitMatches(station.stationId) || units.some((u) => unitMatches(u.name));
+  if (!visible) return <></>;
+
+  return (
+    <li>
+      <div
+        className={`flex w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
+          selected ? 'bg-accent' : 'hover:bg-muted'
+        }`}
+      >
+        {units.length > 0 ? (
+          <button
+            type="button"
+            aria-label={expanded ? t('loadManagement.collapse') : t('loadManagement.expand')}
+            onClick={() => {
+              setExpanded(!expanded);
+            }}
+            className="rounded-sm p-1 transition-colors hover:bg-muted"
+          >
+            {expanded || filtering ? (
+              <ChevronDown className="h-4 w-4" />
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+          </button>
+        ) : (
+          <span className="w-5" aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          id={`lm-station-${station.id}`}
+          data-testid={`circuit-station-${station.stationId}`}
+          onClick={() => {
+            onSelect({ kind: 'station', id: station.id });
+          }}
+          className="min-w-0 flex-1 text-left"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate font-medium">{station.stationId}</span>
+            <Badge variant={station.isOnline ? 'success' : 'outline'} className="shrink-0 text-xs">
+              {station.isOnline ? t('status.online') : t('status.offline')}
+            </Badge>
+          </span>
+        </button>
+      </div>
+      {(expanded || filtering) && units.length > 0 && (
+        <ul className="ml-4" data-testid={`circuit-station-units-${station.stationId}`}>
+          {units
+            .filter((unit) => unitMatches(unit.name))
+            .map((unit) => (
+              <li key={unit.unitId}>
+                <button
+                  type="button"
+                  data-testid={`circuit-station-unit-${unit.unitId}`}
+                  onClick={() => {
+                    onSelect({ kind: 'unit', id: unit.unitId, stationId: station.id });
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm text-muted-foreground transition-colors hover:bg-muted`}
+                >
+                  <span className="min-w-0 truncate">{unit.name}</span>
+                  {station.isOnline ? (
+                    <StationStatusBadge status={unit.status ?? 'unknown'} size="sm" />
+                  ) : (
+                    <StationOnlineBadge isOnline={false} size="sm" />
+                  )}
+                </button>
+              </li>
+            ))}
+        </ul>
+      )}
+    </li>
+  );
+}
 
 /**
- * The stations of one circuit, one line each: status, session, power against
- * the allocated limit, priority, minimum power and limit unit, set in place.
- * The rows never wrap; the panel tree scrolls sideways on narrow screens.
+ * The stations of one circuit in the left thread: a selectable row each,
+ * expanded by default to its units. A row or a unit selects; the details and
+ * the controls live in the right pane.
  */
 export function CircuitStationTable({
   siteId,
   stations,
-  strategy,
-  canWrite,
-  onRemove,
+  filter = '',
+  selectedId,
+  onSelect,
 }: {
   siteId: string;
   stations: CircuitStationStatus[];
-  /** The saved allocation strategy: the priority is set only for Priority Based. */
-  strategy: LoadAllocationStrategy | undefined;
-  canWrite: boolean;
-  onRemove: (station: CircuitStationStatus) => void;
+  filter?: string;
+  selectedId: string | null;
+  onSelect: (selection: InfrastructureSelection) => void;
 }): React.JSX.Element {
-  const { t } = useTranslation();
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead className={HEAD}>{t('loadManagement.station')}</TableHead>
-          <TableHead className={HEAD}>{t('common.status')}</TableHead>
-          <TableHead className={HEAD}>{t('loadManagement.session')}</TableHead>
-          <TableHead className={HEAD}>{t('loadManagement.powerDraw')}</TableHead>
-          <TableHead className={HEAD}>{t('loadManagement.priority')}</TableHead>
-          <TableHead className={HEAD}>{t('loadManagement.minPower')}</TableHead>
-          <TableHead className={HEAD}>{t('loadManagement.limitUnit')}</TableHead>
-          <TableHead className={HEAD}>{t('loadManagement.balancingMode')}</TableHead>
-          {canWrite && (
-            <TableHead className={HEAD}>
-              <span className="sr-only">{t('common.actions')}</span>
-            </TableHead>
-          )}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {stations.map((station) => (
-          <Fragment key={station.id}>
-            <CircuitStationRow
-              siteId={siteId}
-              station={station}
-              strategy={strategy}
-              canWrite={canWrite}
-              onRemove={() => {
-                onRemove(station);
-              }}
-            />
-            {station.usesUnits === true ? (
-              <StationUnitBudgetRows
-                siteId={siteId}
-                stationId={station.id}
-                evseLimits={station.evseLimits ?? []}
-                colSpan={canWrite ? 9 : 8}
-                canWrite={canWrite}
-              />
-            ) : (
-              <StationEvseLimitsRow
-                stationId={station.id}
-                evseLimits={station.evseLimits ?? []}
-                colSpan={canWrite ? 9 : 8}
-              />
-            )}
-          </Fragment>
-        ))}
-      </TableBody>
-    </Table>
-  );
-}
-
-function CircuitStationRow({
-  siteId,
-  station,
-  strategy,
-  canWrite,
-  onRemove,
-}: {
-  siteId: string;
-  station: CircuitStationStatus;
-  strategy: LoadAllocationStrategy | undefined;
-  canWrite: boolean;
-  onRemove: () => void;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-
-  function invalidate(): void {
-    void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'load-management'] });
-  }
-
-  const priorityMutation = useMutation({
-    mutationFn: (loadPriority: number) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-priority`, { loadPriority }),
-    onSuccess: invalidate,
-  });
-
-  const minPowerMutation = useMutation({
-    mutationFn: (loadMinPowerKw: number | null) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-min-power`, { loadMinPowerKw }),
-    onSuccess: invalidate,
-  });
-
-  const priority = station.loadPriority ?? DEFAULT_PRIORITY;
-  const priorityEditable = canWrite && strategy === 'priority_based';
-  const balancingMutation = useMutation({
-    mutationFn: (mode: BalancingMode) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-balancing-mode`, { mode }),
-    onSuccess: invalidate,
-  });
-
-  const writeError = priorityMutation.error ?? minPowerMutation.error ?? balancingMutation.error;
-  const balancingMode = station.balancingMode ?? 'station';
-
-  return (
-    <TableRow data-testid={`circuit-station-${station.stationId}`}>
-      <TableCell className={`${CELL} font-medium`}>{station.stationId}</TableCell>
-      <TableCell className={CELL}>
-        <Badge variant={station.isOnline ? 'success' : 'outline'} className="text-xs px-1.5 py-0">
-          {station.isOnline ? t('status.online') : t('status.offline')}
-        </Badge>
-      </TableCell>
-      <TableCell className={CELL}>
-        {station.hasActiveSession ? (
-          <Badge variant="success" className="text-xs px-1.5 py-0">
-            {t('common.active')}
-          </Badge>
-        ) : (
-          <span className="text-muted-foreground">{t('common.na')}</span>
-        )}
-      </TableCell>
-      <TableCell className={CELL}>
-        <div className="flex items-center gap-2">
-          <div className="w-40">
-            <PowerBar
-              currentKw={station.currentDrawKw}
-              limitKw={station.allocatedLimitKw ?? 0}
-              maxKw={
-                station.allocatedLimitKw != null
-                  ? station.allocatedLimitKw
-                  : station.maxPowerKw > 0
-                    ? station.maxPowerKw
-                    : UNKNOWN_MAX_KW
-              }
-            />
-          </div>
-          {station.limitReserved === true && (
-            <Badge
-              variant="outline"
-              className="text-xs px-1.5 py-0"
-              title={t('loadManagement.limitReservedNote')}
-              data-testid="circuit-station-reserved"
-            >
-              {t('loadManagement.limitReserved')}
-            </Badge>
-          )}
-        </div>
-      </TableCell>
-      <TableCell className={CELL}>
-        {priorityEditable ? (
-          <Select
-            aria-label={t('loadManagement.priorityFor', { stationId: station.stationId })}
-            value={priority}
-            onChange={(e) => {
-              priorityMutation.mutate(Number(e.target.value));
-            }}
-            className="w-20"
-          >
-            {PRIORITIES.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </Select>
-        ) : (
-          <span title={canWrite ? t('loadManagement.priorityStrategyOnly') : undefined}>
-            {priority}
-            {canWrite && (
-              <span className="ml-2 text-muted-foreground">
-                {t('loadManagement.priorityStrategyOnly')}
-              </span>
-            )}
-          </span>
-        )}
-      </TableCell>
-      <TableCell className={CELL}>
-        {canWrite ? (
-          <MinPowerInput
-            station={station}
-            onSave={(kw) => {
-              minPowerMutation.mutate(kw);
-            }}
-          />
-        ) : (
-          <span>{station.loadMinPowerKw ?? t('common.na')}</span>
-        )}
-        {writeError != null && (
-          <span className="ml-2 text-destructive">
-            {getErrorMessage(writeError, t, 'loadManagement.saveFailed')}
-          </span>
-        )}
-      </TableCell>
-      <TableCell className={CELL} data-testid="circuit-station-rate-unit">
-        {station.rateUnit ?? 'W'}
-      </TableCell>
-      <TableCell className={CELL} data-testid="circuit-station-balancing">
-        <div className="flex items-center gap-2">
-          {canWrite ? (
-            <Select
-              aria-label={t('loadManagement.balancingModeFor', { stationId: station.stationId })}
-              value={balancingMode}
-              disabled={balancingMutation.isPending}
-              onChange={(e) => {
-                if (isBalancingMode(e.target.value)) balancingMutation.mutate(e.target.value);
-              }}
-              className="w-60"
-            >
-              <option value="station">{t('loadManagement.balancingModeStation')}</option>
-              <option value="evse">{t('loadManagement.balancingModeEvse')}</option>
-            </Select>
-          ) : (
-            <span>
-              {balancingMode === 'evse'
-                ? t('loadManagement.balancingModeEvse')
-                : t('loadManagement.balancingModeStation')}
-            </span>
-          )}
-          {station.evseLimitsRefusedAt != null && (
-            <Badge
-              variant="warning"
-              className="text-xs px-1.5 py-0"
-              title={t('loadManagement.evseLimitsRefusedNote')}
-              data-testid="circuit-station-evse-refused"
-            >
-              {t('loadManagement.evseLimitsRefused')}
-            </Badge>
-          )}
-        </div>
-      </TableCell>
-      {canWrite && (
-        <TableCell className={CELL}>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t('loadManagement.removeStation')}
-            onClick={onRemove}
-          >
-            <Trash2 className="h-3 w-3 text-muted-foreground" />
-          </Button>
-        </TableCell>
-      )}
-    </TableRow>
-  );
-}
-
-/** Saves on blur; a value outside 0 to 1000 kW is put back and not sent. */
-function MinPowerInput({
-  station,
-  onSave,
-}: {
-  station: CircuitStationStatus;
-  onSave: (kw: number | null) => void;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const saved = station.loadMinPowerKw != null ? String(station.loadMinPowerKw) : '';
-  const [value, setValue] = useState(saved);
-  useEffect(() => {
-    setValue(saved);
-  }, [saved]);
-
-  function commit(): void {
-    if (value === saved) return;
-    const kw = value.trim() === '' ? null : Number(value);
-    if (kw != null && (!Number.isFinite(kw) || kw < 0 || kw > MIN_POWER_MAX_KW)) {
-      setValue(saved);
-      return;
-    }
-    onSave(kw);
-  }
-
-  return (
-    <DecimalInput
-      aria-label={t('loadManagement.minPowerFor', { stationId: station.stationId })}
-      value={value}
-      onChange={setValue}
-      onBlur={commit}
-      className="w-24"
-    />
+    <ul className="min-w-0 space-y-1">
+      {stations.map((station) => (
+        <CircuitStationRow
+          key={station.id}
+          siteId={siteId}
+          station={station}
+          filter={filter}
+          selected={selectedId === station.id}
+          onSelect={onSelect}
+        />
+      ))}
+    </ul>
   );
 }

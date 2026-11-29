@@ -186,3 +186,47 @@ export function computeTransformerCapacityKw(
   if (ratedKva == null) return null;
   return Math.round(ratedKva * powerFactor * loadingLimitPercent * 10) / 1000;
 }
+
+/**
+ * How load management holds a station to its allocation: one station max
+ * profile (`station_max`), or one TxDefaultProfile per connector whose limits
+ * add up to at most the allocation, at stack level 1 (Absolute) or 0
+ * (Relative). Null on a station: not confirmed, one station limit as before.
+ */
+export const LOAD_LIMIT_METHODS = ['station_max', 'evse_defaults_l1', 'evse_defaults_l0'] as const;
+
+export type LoadLimitMethod = (typeof LOAD_LIMIT_METHODS)[number];
+
+export function isLoadLimitMethod(value: unknown): value is LoadLimitMethod {
+  return typeof value === 'string' && (LOAD_LIMIT_METHODS as readonly string[]).includes(value);
+}
+
+/** What decides which limit methods a station may use. */
+export interface LoadLimitMethodChoice {
+  unitBoxBudgets: boolean;
+  balancingMode: string;
+}
+
+/** A station with unit box budgets balanced per EVSE: only EVSE Default Limits hold it. */
+export function evseDefaultsOnly(station: LoadLimitMethodChoice): boolean {
+  return station.unitBoxBudgets && station.balancingMode === 'evse';
+}
+
+/** The limit methods a station may pick, its default first (a station without a pick: the first). */
+export function allowedLoadLimitMethods(station: LoadLimitMethodChoice): LoadLimitMethod[] {
+  return evseDefaultsOnly(station)
+    ? ['evse_defaults_l1', 'evse_defaults_l0']
+    : ['station_max', 'evse_defaults_l1', 'evse_defaults_l0'];
+}
+
+/** True for a method that limits the station through its EVSE defaults. */
+export function isEvseDefaultsMethod(
+  method: LoadLimitMethod | null | undefined,
+): method is 'evse_defaults_l1' | 'evse_defaults_l0' {
+  return method === 'evse_defaults_l1' || method === 'evse_defaults_l0';
+}
+
+/** The stack level of a EVSE defaults method's TxDefaultProfiles. */
+export function evseDefaultsStackLevel(method: 'evse_defaults_l1' | 'evse_defaults_l0'): 0 | 1 {
+  return method === 'evse_defaults_l0' ? 0 : 1;
+}

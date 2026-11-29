@@ -235,12 +235,12 @@ export async function withWebhookEventLock<T>(
   const key = `payment-webhook:${providerId}:${eventId}`;
   await lockSlots.acquire();
   try {
-    return (await client.begin(async (lockTx) => {
+    return await client.begin(async (lockTx) => {
       const [row] = await lockTx<{ locked: boolean }[]>`
         SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS locked`;
       if (row?.locked !== true) throw new WebhookEventBusyError(providerId, eventId);
       return fn();
-    })) as T;
+    });
   } finally {
     lockSlots.release();
   }

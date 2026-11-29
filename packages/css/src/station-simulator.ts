@@ -30,6 +30,7 @@ import {
 } from './lib/config.js';
 import { maskUrlPassword } from '@evtivity/lib/secret-config';
 import { logger } from './lib/logger.js';
+import { boxOf, resolveDeviceProfile, type DeviceProfile } from './device-profiles.js';
 import {
   PNC16_VENDOR_ID,
   isPnc16MessageId,
@@ -40,7 +41,7 @@ import {
 } from '@evtivity/lib';
 import { MeterValueGenerator, batteryKwhFor, isAcConnector } from './meter-value-generator.js';
 import { OcmfMeterSigner } from './signed-meter-values.js';
-import { computeCompositeSchedule, limitNow, limitNowW } from './composite-schedule.js';
+import { computeCompositeSchedule, limitNow, limitNowW } from '@evtivity/lib/composite-schedule';
 import { CSS_MANUFACTURER_ROOT_CA_PEM, parseFirmwareImage } from './lib/manufacturer-root.js';
 import { PersistedCache } from './lib/persisted-cache.js';
 import { endedTriggerFor2x, faultStopReason, isStopReasonFor } from './lib/stop-reasons.js';
@@ -207,6 +208,12 @@ export interface StationConfig {
    * (verifyServerCertificate); set in code only.
    */
   sftpHostKeySha256?: string;
+  /**
+   * A named charger model (`DEVICE_PROFILES`) the station answers like where it
+   * departs from the OCPP specification; css_stations.device_profile. Unset follows
+   * the specification of the station's OCPP version.
+   */
+  deviceProfile?: string;
   evses: Array<{
     evseId: number;
     connectorId: number;
@@ -355,6 +362,7 @@ export const SIMULATED_NORMAL_TEMPERATURE_C = '40.0';
 export class StationSimulator {
   readonly client: OcppClient;
   private readonly config: StationConfig;
+  private readonly deviceProfile: DeviceProfile | null;
   private readonly sql: postgres.Sql;
   private readonly meterGens = new Map<number, MeterValueGenerator>();
   private readonly meterTimers = new Map<number, ReturnType<typeof setInterval>>();
@@ -585,6 +593,20 @@ export class StationSimulator {
   constructor(config: StationConfig, sql: postgres.Sql) {
     this.config = config;
     this.sql = sql;
+    const resolved = resolveDeviceProfile(config.deviceProfile, config.ocppProtocol);
+    this.deviceProfile = resolved.profile;
+    if (resolved.problem != null) {
+      logger.warn(
+        {
+          stationId: config.stationId,
+          deviceProfile: config.deviceProfile,
+          ocppProtocol: config.ocppProtocol,
+        },
+        resolved.problem === 'unknown'
+          ? 'Unknown device profile, the station follows the OCPP specification'
+          : 'The device profile does not run this OCPP version, the station follows the OCPP specification',
+      );
+    }
 
     const cacheLogger: CacheLogger = {
       warn: (msg, ctx) => {
@@ -725,7 +747,7 @@ export class StationSimulator {
         delete (data as Record<string, unknown>)['_evseId'];
         await this.sql`
           INSERT INTO css_charging_profiles (id, css_station_id, profile_id, evse_id, profile_data)
-          VALUES (${id}, ${this.config.id}, ${profileId}, ${evseId ?? null}, ${this.sql.json(data as Parameters<postgres.Sql['json']>[0])})
+          VALUES (${id}, ${this.config.id}, ${profileId}, ${evseId ?? null}, ${this.sql.json(data)})
           ON CONFLICT (css_station_id, profile_id) DO UPDATE
           SET evse_id = EXCLUDED.evse_id, profile_data = EXCLUDED.profile_data
         `;
@@ -765,7 +787,7 @@ export class StationSimulator {
         const id = 'cdm_' + randomUUID().replace(/-/g, '').slice(0, 12);
         await this.sql`
           INSERT INTO css_display_messages (id, css_station_id, message_id, message_data)
-          VALUES (${id}, ${this.config.id}, ${msgId}, ${this.sql.json(v as Parameters<postgres.Sql['json']>[0])})
+          VALUES (${id}, ${this.config.id}, ${msgId}, ${this.sql.json(v)})
           ON CONFLICT (css_station_id, message_id) DO UPDATE
           SET message_data = EXCLUDED.message_data
         `;
@@ -825,7 +847,7 @@ export class StationSimulator {
           VALUES (
             ${id}, ${this.config.id}, ${idToken}, ${tokenType}, ${status},
             ${this.localAuthListVersion},
-            ${this.sql.json(v as Parameters<postgres.Sql['json']>[0])}
+            ${this.sql.json(v)}
           )
           ON CONFLICT (css_station_id, id_token) DO UPDATE
           SET token_type = EXCLUDED.token_type,
@@ -862,7 +884,7 @@ export class StationSimulator {
         const id = 'cvm_' + randomUUID().replace(/-/g, '').slice(0, 12);
         await this.sql`
           INSERT INTO css_variable_monitors (id, css_station_id, monitor_id, monitor_data)
-          VALUES (${id}, ${this.config.id}, ${monId}, ${this.sql.json(v as Parameters<postgres.Sql['json']>[0])})
+          VALUES (${id}, ${this.config.id}, ${monId}, ${this.sql.json(v)})
           ON CONFLICT (css_station_id, monitor_id) DO UPDATE
           SET monitor_data = EXCLUDED.monitor_data
         `;
@@ -938,7 +960,7 @@ export class StationSimulator {
         const id = 'cac_' + randomUUID().replace(/-/g, '').slice(0, 12);
         await this.sql`
           INSERT INTO css_auth_cache (id, css_station_id, id_token, id_token_info, cached_at)
-          VALUES (${id}, ${this.config.id}, ${idToken}, ${this.sql.json(info as Parameters<postgres.Sql['json']>[0])}, NOW())
+          VALUES (${id}, ${this.config.id}, ${idToken}, ${this.sql.json(info)}, NOW())
           ON CONFLICT (css_station_id, id_token) DO UPDATE
           SET id_token_info = EXCLUDED.id_token_info, cached_at = EXCLUDED.cached_at
         `;
@@ -3528,6 +3550,148 @@ export class StationSimulator {
     return null;
   }
 
+  /** A SetChargingProfile the station's device profile refuses, else null. */
+  private deviceProfileRefusal(profile: Record<string, unknown>): Record<string, unknown> | null {
+    const device = this.deviceProfile?.smartCharging;
+    if (device == null) return null;
+    const purpose = profile['chargingProfilePurpose'] as string | undefined;
+    if (purpose != null && (device.rejectsPurposes ?? []).includes(purpose)) {
+      return { status: 'Rejected' };
+    }
+    const stackLevel = profile['stackLevel'] as number | undefined;
+    if (
+      purpose === 'TxDefaultProfile' &&
+      device.maxTxDefaultStackLevel != null &&
+      stackLevel != null &&
+      stackLevel > device.maxTxDefaultStackLevel
+    ) {
+      return { status: 'Rejected' };
+    }
+    const kind = profile['chargingProfileKind'] as string | undefined;
+    if (
+      purpose === 'TxDefaultProfile' &&
+      kind != null &&
+      (device.rejectsTxDefaultKinds ?? []).includes(kind)
+    ) {
+      return { status: 'Rejected' };
+    }
+    return null;
+  }
+
+  /**
+   * K01.FR.52 and K01.FR.53: a TxDefaultProfile on EVSE 0 while an EVSE holds one of
+   * the same stack level with another id, or on an EVSE while EVSE 0 holds one, is
+   * Rejected with DuplicateProfile. A profile with the same id replaces the stored one.
+   */
+  private duplicateTxDefaultProfile(
+    profile: Record<string, unknown>,
+    evseId: number,
+  ): Record<string, unknown> | null {
+    if (profile['chargingProfilePurpose'] !== 'TxDefaultProfile') return null;
+    const id = (profile['id'] as number | undefined) ?? null;
+    const stackLevel = profile['stackLevel'] as number | undefined;
+    for (const [storedId, stored] of this.chargingProfilesCache) {
+      if (storedId === id) continue;
+      if (stored['_invalidated'] === true) continue;
+      if (stored['chargingProfilePurpose'] !== 'TxDefaultProfile') continue;
+      if (stored['stackLevel'] !== stackLevel) continue;
+      const storedEvse = (stored['_evseId'] as number | undefined) ?? 0;
+      if ((evseId === 0) !== (storedEvse === 0)) {
+        return { status: 'Rejected', statusInfo: { reasonCode: 'DuplicateProfile' } };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The 1.6 composite schedule of a connector as its limit now in the requested unit,
+   * one period, or -1 when no charging profile limits it.
+   */
+  private deviceCompositeSchedule16(
+    connectorId: number,
+    duration: number,
+    rateUnit: string,
+  ): Record<string, unknown> {
+    const evse = this.config.evses.find((e) => e.evseId === connectorId);
+    if (evse == null) return { status: 'Rejected' };
+    const { profileLimitW, schedulePhases } = this.evseLimit(connectorId);
+    const period =
+      profileLimitW == null
+        ? { startPeriod: 0, limit: -1 }
+        : {
+            startPeriod: 0,
+            limit:
+              rateUnit === 'W'
+                ? Math.round(profileLimitW)
+                : Math.round((profileLimitW / (evse.voltage * schedulePhases)) * 10) / 10,
+            numberPhases: schedulePhases,
+          };
+    return {
+      status: 'Accepted',
+      connectorId,
+      scheduleStart: new Date().toISOString(),
+      chargingSchedule: {
+        chargingRateUnit: rateUnit,
+        chargingSchedulePeriod: [period],
+        duration,
+      },
+    };
+  }
+
+  /**
+   * OCPP 1.6 GetCompositeSchedule (7.13): the composite of the stored profiles
+   * of the connector (connector 0: the station) capped at the hardware limit,
+   * computed the same way as the 2.x composite.
+   */
+  private compositeSchedule16(
+    connectorId: number,
+    duration: number,
+    rateUnit: string,
+  ): Record<string, unknown> {
+    const evses =
+      connectorId === 0
+        ? this.config.evses
+        : this.config.evses.filter((e) => e.evseId === connectorId);
+    if (evses.length === 0) return { status: 'Rejected' };
+    const unit = rateUnit === 'W' ? 'W' : 'A';
+    const now = new Date();
+    const txId = connectorId === 0 ? null : this.getActiveTransactionSync(connectorId);
+    const txStart = connectorId === 0 ? null : this.evseTransactionStartTime.get(connectorId);
+    const periods = computeCompositeSchedule({
+      profiles: this.compositeProfiles(),
+      evseId: connectorId,
+      now,
+      durationS: duration,
+      localLimit: evses.reduce(
+        (sum, e) =>
+          sum +
+          (unit === 'W'
+            ? e.maxPowerW
+            : Math.round(e.maxPowerW / (e.voltage * Math.max(1, e.phases)))),
+        0,
+      ),
+      unit,
+      voltage: evses[0]?.voltage ?? 230,
+      numberPhases: Math.max(...evses.map((e) => e.phases)),
+      transactionId: txId,
+      transactionStart: txStart != null ? new Date(txStart) : null,
+    });
+    return {
+      status: 'Accepted',
+      connectorId,
+      scheduleStart: now.toISOString(),
+      chargingSchedule: {
+        chargingRateUnit: unit,
+        chargingSchedulePeriod: periods.map((p) => ({
+          startPeriod: p.startPeriod,
+          limit: p.limit,
+          ...(p.numberPhases != null ? { numberPhases: p.numberPhases } : {}),
+        })),
+        duration,
+      },
+    };
+  }
+
   /** SmartChargingCtrlr.ACPhaseSwitchingSupported of the EVSE (K01.FR.20); never for EVSE 0. */
   private phaseSwitchingSupported(evseId: number): boolean {
     if (evseId === 0) return false;
@@ -5349,9 +5513,10 @@ export class StationSimulator {
         const configurationKey: Array<{ key: string; readonly: boolean; value: string }> = [];
         const unknownKey: string[] = [];
 
+        const hiddenKeys = new Set(this.deviceProfile?.configuration?.hiddenKeys ?? []);
         if (requestedKeys != null && requestedKeys.length > 0) {
           for (const k of requestedKeys) {
-            const entry = this.configVariables.get(k);
+            const entry = hiddenKeys.has(k) ? undefined : this.configVariables.get(k);
             if (entry != null) {
               configurationKey.push({
                 key: k,
@@ -5365,6 +5530,7 @@ export class StationSimulator {
           }
         } else {
           for (const [k, entry] of this.configVariables) {
+            if (hiddenKeys.has(k)) continue;
             configurationKey.push({
               key: k,
               readonly: entry.readonly,
@@ -5511,6 +5677,14 @@ export class StationSimulator {
         if (profilePurpose === 'TxProfile' && evseIdForProfile === 0) {
           return { status: 'Rejected' };
         }
+        if (profile != null) {
+          const refused = this.deviceProfileRefusal(profile);
+          if (refused != null) return refused;
+          if (!this.is16) {
+            const duplicate = this.duplicateTxDefaultProfile(profile, evseIdForProfile);
+            if (duplicate != null) return duplicate;
+          }
+        }
 
         // Validate: TxProfile must have matching transactionId
         if (profilePurpose === 'TxProfile') {
@@ -5632,19 +5806,14 @@ export class StationSimulator {
         if (this.is16) {
           const gcs_connId = (payload['connectorId'] as number | undefined) ?? 1;
           const gcs_dur16 = (payload['duration'] as number | undefined) ?? 86400;
-          return {
-            status: 'Accepted',
-            connectorId: gcs_connId,
-            scheduleStart: new Date().toISOString(),
-            chargingSchedule: {
-              chargingRateUnit: gcs_rateUnit,
-              chargingSchedulePeriod: [
-                { startPeriod: 0, limit: 11000, numberPhases: 3 },
-                { startPeriod: 3600, limit: 22000, numberPhases: 3 },
-              ],
-              duration: gcs_dur16,
-            },
-          };
+          const gcs_device = this.deviceProfile?.messages;
+          if (gcs_connId === 0 && gcs_device?.compositeRejectsConnectorZero === true) {
+            return { status: 'Rejected' };
+          }
+          if (gcs_device?.compositeReportsLimitNow === true) {
+            return this.deviceCompositeSchedule16(gcs_connId, gcs_dur16, gcs_rateUnit);
+          }
+          return this.compositeSchedule16(gcs_connId, gcs_dur16, gcs_rateUnit);
         }
         // OCPP 2.1 K08
         const gcs_evseId = (payload['evseId'] as number | undefined) ?? 0;
@@ -10339,12 +10508,13 @@ export class StationSimulator {
    * transaction. Null when no profile limits it.
    */
   private powerLimitFor(evseId: number): number | null {
-    const limit = this.evseLimit(evseId).limitW;
+    const { limitW, limitBeforeBoxW, boxShareW } = this.evseLimit(evseId);
     const error = this.config.profileFollowError;
-    if (limit != null && error != null && Number.isFinite(error) && error > -1) {
-      return limit * (1 + error);
-    }
-    return limit;
+    if (error == null || !Number.isFinite(error) || error <= -1) return limitW;
+    // A box fuse is hardware: the follow error overshoots the profile limit, never the fuse.
+    const followed = limitBeforeBoxW == null ? null : limitBeforeBoxW * (1 + error);
+    if (boxShareW == null) return followed;
+    return followed == null ? boxShareW : Math.min(followed, boxShareW);
   }
 
   /**
@@ -10354,6 +10524,13 @@ export class StationSimulator {
    */
   private evseLimit(evseId: number): {
     limitW: number | null;
+    /** The limit before the box fuse share, on the phases in use. */
+    limitBeforeBoxW: number | null;
+    /** The EVSE's share of its box fuse, null without a box. */
+    boxShareW: number | null;
+    /** The limit of the charging profiles alone, at schedulePhases (no box fuse). */
+    profileLimitW: number | null;
+    schedulePhases: number;
     phases: number;
     belowMinimum: boolean;
     phaseToUse: number | null;
@@ -10400,18 +10577,42 @@ export class StationSimulator {
             transactionId: null,
             transactionStart: null,
           });
+    let profileLimitW = own?.limitW ?? null;
     if (station != null) {
       const charging = this.config.evses.filter(
         (e) => this.getActiveTransactionSync(e.evseId) != null,
       ).length;
       const share = station / Math.max(1, charging);
       limit = limit == null ? share : Math.min(limit, share);
+      profileLimitW = profileLimitW == null ? share : Math.min(profileLimitW, share);
+    }
+    const limitBeforeBoxW = limit;
+    let boxShareW: number | null = null;
+    const box = this.deviceProfile?.hardware?.box;
+    if (box != null && evse != null) {
+      const boxNumber = boxOf(evseId, box.evsesPerBox);
+      const charging = this.config.evses.filter(
+        (e) =>
+          boxOf(e.evseId, box.evsesPerBox) === boxNumber &&
+          this.getActiveTransactionSync(e.evseId) != null,
+      ).length;
+      boxShareW = (box.currentA * evse.voltage * phases) / Math.max(1, charging);
+      limit = limit == null ? boxShareW : Math.min(limit, boxShareW);
     }
     const belowMinimum =
       ac && limit != null && limit / (evse.voltage * phases) < AC_MIN_CURRENT_A - 1e-9;
     // A single-phase car moves to the phase the schedule names (K01.FR.46).
     const phaseToUse = ac && phases === 1 && evsePhases > 1 ? (own?.phaseToUse ?? null) : null;
-    return { limitW: limit, phases, belowMinimum, phaseToUse };
+    return {
+      limitW: limit,
+      limitBeforeBoxW,
+      boxShareW,
+      profileLimitW,
+      schedulePhases,
+      phases,
+      belowMinimum,
+      phaseToUse,
+    };
   }
 
   /** Phases an AC EVSE charges on now, or null for a DC EVSE. */

@@ -6,10 +6,12 @@ import { useTranslation } from 'react-i18next';
 import { useMutation } from '@tanstack/react-query';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogForm,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +19,8 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
+import { FieldLabel } from './FieldHint';
+import { getErrorMessage } from '@/lib/error-message';
 import {
   PANEL_VOLTAGES,
   circuitConductorPhases,
@@ -141,123 +145,133 @@ export function CircuitForm({
         if (!v) onClose();
       }}
     >
-      <DialogContent className="max-w-[95vw] md:max-w-lg">
+      <DialogContent scrollable className="max-w-[95vw] md:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? t('loadManagement.editCircuit') : t('loadManagement.addCircuit')}
           </DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="grid gap-6">
-          <div className="grid gap-2">
-            <Label htmlFor="circuit-name">{t('loadManagement.circuitName')}</Label>
-            <Input
-              id="circuit-name"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-              }}
-              required
-            />
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="circuit-breaker">{t('loadManagement.breakerRating')}</Label>
-            <Input
-              id="circuit-breaker"
-              type="number"
-              min={1}
-              value={breakerRatingAmps}
-              onChange={(e) => {
-                setBreakerRatingAmps(Number(e.target.value));
-              }}
-              required
-            />
-          </div>
-
-          {circuitVoltages.length > 0 && (
+        <DialogForm onSubmit={handleSubmit}>
+          <DialogBody className="grid grid-cols-1 gap-6">
             <div className="grid gap-2">
-              <Label htmlFor="circuit-voltage">{t('loadManagement.circuitVoltage')}</Label>
-              <Select
-                id="circuit-voltage"
-                value={voltageV ?? ''}
+              <Label htmlFor="circuit-name">{t('loadManagement.circuitName')}</Label>
+              <Input
+                id="circuit-name"
+                value={name}
                 onChange={(e) => {
-                  setVoltageV(e.target.value === '' ? null : Number(e.target.value));
+                  setName(e.target.value);
                 }}
-              >
-                <option value="">
-                  {t('loadManagement.circuitVoltagePanel', { voltage: panelVoltageV })}
-                </option>
-                {circuitVoltages.map((v) => (
-                  <option key={v} value={v}>
-                    {v}V
+                required
+              />
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="circuit-breaker">{t('loadManagement.breakerRating')}</Label>
+              <Input
+                id="circuit-breaker"
+                type="number"
+                min={1}
+                value={breakerRatingAmps}
+                onChange={(e) => {
+                  setBreakerRatingAmps(Number(e.target.value));
+                }}
+                required
+              />
+            </div>
+
+            {circuitVoltages.length > 0 && (
+              <div className="grid gap-2">
+                <FieldLabel
+                  htmlFor="circuit-voltage"
+                  label={t('loadManagement.circuitVoltage')}
+                  hint={t('loadManagement.circuitVoltageHint')}
+                />
+                <Select
+                  id="circuit-voltage"
+                  value={voltageV ?? ''}
+                  onChange={(e) => {
+                    setVoltageV(e.target.value === '' ? null : Number(e.target.value));
+                  }}
+                >
+                  <option value="">
+                    {t('loadManagement.circuitVoltagePanel', { voltage: panelVoltageV })}
                   </option>
-                ))}
-              </Select>
+                  {circuitVoltages.map((v) => (
+                    <option key={v} value={v}>
+                      {v}V
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
+            {panelPhases === 3 && (
+              <div className="grid gap-2">
+                <Label htmlFor="phase-connections">{t('loadManagement.phaseConnections')}</Label>
+                <Select
+                  id="phase-connections"
+                  value={phaseConnections ?? ''}
+                  onChange={(e) => {
+                    setPhaseConnections(e.target.value || null);
+                  }}
+                >
+                  <option value="">{t('loadManagement.phaseAuto')}</option>
+                  <option value="L1">L1</option>
+                  <option value="L2">L2</option>
+                  <option value="L3">L3</option>
+                  <option value="L1L2">L1+L2</option>
+                  <option value="L1L3">L1+L3</option>
+                  <option value="L2L3">L2+L3</option>
+                  <option value="L1L2L3">L1+L2+L3</option>
+                </Select>
+              </div>
+            )}
+
+            {conductorPhases === 3 && (
+              <div className="grid gap-2">
+                <FieldLabel
+                  htmlFor="phase-rotation"
+                  label={t('loadManagement.phaseRotation')}
+                  hint={t('loadManagement.phaseRotationHint')}
+                />
+                <Select
+                  id="phase-rotation"
+                  value={phaseRotation ?? ''}
+                  onChange={(e) => {
+                    setPhaseRotation(e.target.value || null);
+                  }}
+                >
+                  <option value="">{t('loadManagement.phaseRotationReported')}</option>
+                  {PHASE_ROTATIONS.map((rotation) => (
+                    <option key={rotation} value={rotation}>
+                      {t('loadManagement.phaseRotationOption', {
+                        rotation,
+                        l1: panelPhaseOf(rotation, 0),
+                        l2: panelPhaseOf(rotation, 1),
+                        l3: panelPhaseOf(rotation, 2),
+                      })}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
+            <div className="rounded-md bg-muted p-3">
+              <p className="text-sm text-muted-foreground">
+                {t('loadManagement.maxContinuousPower')}
+              </p>
+              <p className="text-lg font-semibold">{formatNumber(maxContinuousKw, 1)} kW</p>
               <p className="text-xs text-muted-foreground">
-                {t('loadManagement.circuitVoltageHint')}
+                {t('loadManagement.necRule')} ({usedVoltageV}V, {panelPhases}ph)
               </p>
             </div>
-          )}
+          </DialogBody>
 
-          {panelPhases === 3 && (
-            <div className="grid gap-2">
-              <Label htmlFor="phase-connections">{t('loadManagement.phaseConnections')}</Label>
-              <Select
-                id="phase-connections"
-                value={phaseConnections ?? ''}
-                onChange={(e) => {
-                  setPhaseConnections(e.target.value || null);
-                }}
-              >
-                <option value="">{t('loadManagement.phaseAuto')}</option>
-                <option value="L1">L1</option>
-                <option value="L2">L2</option>
-                <option value="L3">L3</option>
-                <option value="L1L2">L1+L2</option>
-                <option value="L1L3">L1+L3</option>
-                <option value="L2L3">L2+L3</option>
-                <option value="L1L2L3">L1+L2+L3</option>
-              </Select>
-            </div>
-          )}
-
-          {conductorPhases === 3 && (
-            <div className="grid gap-2">
-              <Label htmlFor="phase-rotation">{t('loadManagement.phaseRotation')}</Label>
-              <Select
-                id="phase-rotation"
-                value={phaseRotation ?? ''}
-                onChange={(e) => {
-                  setPhaseRotation(e.target.value || null);
-                }}
-              >
-                <option value="">{t('loadManagement.phaseRotationReported')}</option>
-                {PHASE_ROTATIONS.map((rotation) => (
-                  <option key={rotation} value={rotation}>
-                    {t('loadManagement.phaseRotationOption', {
-                      rotation,
-                      l1: panelPhaseOf(rotation, 0),
-                      l2: panelPhaseOf(rotation, 1),
-                      l3: panelPhaseOf(rotation, 2),
-                    })}
-                  </option>
-                ))}
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('loadManagement.phaseRotationHint')}
-              </p>
-            </div>
-          )}
-
-          <div className="rounded-md bg-muted p-3">
-            <p className="text-sm text-muted-foreground">
-              {t('loadManagement.maxContinuousPower')}
+          {mutation.isError && (
+            <p className="text-sm text-destructive">
+              {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
             </p>
-            <p className="text-lg font-semibold">{formatNumber(maxContinuousKw, 1)} kW</p>
-            <p className="text-xs text-muted-foreground">
-              {t('loadManagement.necRule')} ({usedVoltageV}V, {panelPhases}ph)
-            </p>
-          </div>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
@@ -265,7 +279,7 @@ export function CircuitForm({
             </Button>
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
-        </form>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

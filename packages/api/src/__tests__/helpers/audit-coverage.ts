@@ -119,6 +119,22 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'DELETE /sites/:siteId/unmanaged-loads/:id': { audited: 'site' },
   'DELETE /smart-charging/templates/:id': { audited: 'smart_charging_template' },
   'DELETE /station-message-templates/:state': { audited: 'station_message_template' },
+  'POST /stations/:id/limit-checks': {
+    audited: 'station',
+    service: 'services/src/station-limit-check.service.ts',
+  },
+  'POST /stations/:id/limit-checks/:checkId/apply': {
+    audited: 'station',
+    service: 'services/src/station-limit-check.service.ts',
+  },
+  'POST /stations/:id/limit-checks/:checkId/cancel': {
+    audited: 'station',
+    service: 'services/src/station-limit-check.service.ts',
+  },
+  'POST /stations/:id/limit-checks/:checkId/run': {
+    audited: 'station',
+    service: 'services/src/station-limit-check.service.ts',
+  },
   'DELETE /stations/:id': { audited: 'station' },
   'DELETE /stations/:id/evses/:evseId': { audited: 'station' },
   'DELETE /stations/:id/evses/:evseId/connectors/:connectorId': { audited: 'station' },
@@ -225,6 +241,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'PATCH /sites/:id': { audited: 'site' },
   'PATCH /sites/:id/electricity-rates/:periodId': { audited: 'site' },
   'PATCH /sites/:id/stations/:stationId/load-balancing-mode': { audited: 'station' },
+  'PATCH /sites/:id/stations/:stationId/load-limit-method': { audited: 'station' },
   'PATCH /sites/:id/stations/:stationId/load-min-power': { audited: 'station' },
   'PATCH /sites/:id/stations/:stationId/load-priority': { audited: 'station' },
   'PATCH /sites/:siteId/maintenance/events/:id': {

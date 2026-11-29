@@ -1091,7 +1091,17 @@
     "FLEET_HAS_CARDS": "Dieser Flotte gehören noch RFID-Karten. Entfernen Sie sie zuerst aus der Flotte.",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "Ein Flottenbenutzer kann diese Berechtigung nicht haben",
     "INVALID_FLEET_IDS": "Eine oder mehrere fleetIds existieren nicht",
-    "TOKEN_MANAGED_BY_FLEET": "Diese RFID-Karte gehört Ihrer Flotte. Wenden Sie sich an Ihre Flotte, um sie zu ändern."
+    "TOKEN_MANAGED_BY_FLEET": "Diese RFID-Karte gehört Ihrer Flotte. Wenden Sie sich an Ihre Flotte, um sie zu ändern.",
+    "LIMIT_CHECK_NOT_FOUND": "Ladegrenzen-Test nicht gefunden.",
+    "LIMIT_CHECK_RUNNING": "Für diese Station läuft bereits ein Ladegrenzen-Test.",
+    "LIMIT_CHECK_STEP_NOT_READY": "Dieser Schritt ist nicht bereit zum Senden.",
+    "LIMIT_CHECK_CONFIRMATION_REQUIRED": "Bestätigen Sie das Senden ohne vollständige Profilprüfung.",
+    "LIMIT_CHECK_STATION_NOT_IDLE": "Die Station ist nicht frei: Jeder Anschluss muss Verfügbar melden.",
+    "LIMIT_CHECK_NO_PROFILE_ID": "Die Station lässt keine freie Profil-ID für die Testgrenzen.",
+    "LIMIT_CHECK_NOT_NEWEST": "Nur der neueste abgeschlossene Test mit der aktuellen Firmware und OCPP-Version der Station kann angewendet werden.",
+    "STATION_NOT_ON_SITE": "Die Station hat keinen Standort.",
+    "LIMIT_CHECK_METHOD_NOT_PASSED": "Diese Ladelimit-Prüfung hat diese Methode nicht bestanden.",
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",

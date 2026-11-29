@@ -13,7 +13,10 @@ import {
   jsonb,
   index,
   unique,
+  check,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { SIMULATOR_DEVICE_PROFILE_IDS } from '@evtivity/lib/simulator-device-profiles';
 import { createId } from '../lib/id.js';
 import { chargingStations } from './assets.js';
 
@@ -69,12 +72,20 @@ export const cssStations = pgTable(
     // header (SIMULATOR_CONNECTION_HEADER). Proof that the simulator owns the
     // identity, required before a marker-less connection self-heals the flag.
     markerSeenAt: timestamp('marker_seen_at', { withTimezone: true }),
+    // A named charger model the station answers like; null follows the OCPP specification.
+    deviceProfile: varchar('device_profile', { length: 40 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('idx_css_stations_enabled').on(table.enabled),
     index('idx_css_stations_status').on(table.status),
+    check(
+      'css_stations_device_profile_check',
+      sql`${table.deviceProfile} IS NULL OR ${table.deviceProfile} IN (${sql.raw(
+        SIMULATOR_DEVICE_PROFILE_IDS.map((id) => `'${id}'`).join(', '),
+      )})`,
+    ),
   ],
 );
 

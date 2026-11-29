@@ -183,6 +183,8 @@ export interface DepartureAwareContext {
   replan: boolean;
   log: ServiceLogger;
   nowMs?: number;
+  /** Filled with the planned kW of the current slot per session id. */
+  sessionPlanKw?: Map<string, number>;
 }
 
 function planTrigger(
@@ -368,6 +370,7 @@ export async function departureAwareAllocation(
 ): Promise<AllocationResult[] | null> {
   if (!(await isFleetChargingEnabled())) return null;
   const planned = await departureAwarePlan(ctx);
+  for (const [id, kw] of planned.sessionKw) ctx.sessionPlanKw?.set(id, kw);
   // A plan never asks a station for more than it can take (the cycle caps it too).
   const maxById = new Map(ctx.stations.map((s) => [s.id, stationDemandLimitKw(s)]));
   const kw = new Map(

@@ -171,7 +171,16 @@ export const ERROR_CODES = {
   INVOICE_NOT_FOUND: 'INVOICE_NOT_FOUND',
   INVOICE_NOT_ISSUED: 'INVOICE_NOT_ISSUED',
   INVOICE_NOT_VOIDABLE: 'INVOICE_NOT_VOIDABLE',
+  LIMIT_CHECK_CONFIRMATION_REQUIRED: 'LIMIT_CHECK_CONFIRMATION_REQUIRED',
+  LIMIT_CHECK_METHOD_NOT_PASSED: 'LIMIT_CHECK_METHOD_NOT_PASSED',
+  LIMIT_CHECK_NO_PROFILE_ID: 'LIMIT_CHECK_NO_PROFILE_ID',
+  LIMIT_CHECK_NOT_FOUND: 'LIMIT_CHECK_NOT_FOUND',
+  LIMIT_CHECK_NOT_NEWEST: 'LIMIT_CHECK_NOT_NEWEST',
+  LIMIT_CHECK_RUNNING: 'LIMIT_CHECK_RUNNING',
+  LIMIT_CHECK_STATION_NOT_IDLE: 'LIMIT_CHECK_STATION_NOT_IDLE',
+  LIMIT_CHECK_STEP_NOT_READY: 'LIMIT_CHECK_STEP_NOT_READY',
   LOAD_ALLOCATION_RANGE_TOO_LONG: 'LOAD_ALLOCATION_RANGE_TOO_LONG',
+  LOAD_LIMIT_METHOD_NEEDS_STATION_MODE: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
   LOAD_NOT_FOUND: 'LOAD_NOT_FOUND',
   LOCAL_CA_EXISTS: 'LOCAL_CA_EXISTS',
   LOCAL_CA_NOT_CONFIGURED: 'LOCAL_CA_NOT_CONFIGURED',
@@ -369,6 +378,7 @@ export const ERROR_CODES = {
   STATION_HAS_SIM: 'STATION_HAS_SIM',
   STATION_ID_EXISTS: 'STATION_ID_EXISTS',
   STATION_NOT_FOUND: 'STATION_NOT_FOUND',
+  STATION_NOT_ON_SITE: 'STATION_NOT_ON_SITE',
   STATION_OFFLINE: 'STATION_OFFLINE',
   STATION_ONLINE: 'STATION_ONLINE',
   STATION_REJECTED: 'STATION_REJECTED',
@@ -602,7 +612,16 @@ export type ErrorCode =
   | 'INVOICE_NOT_FOUND'
   | 'INVOICE_NOT_ISSUED'
   | 'INVOICE_NOT_VOIDABLE'
+  | 'LIMIT_CHECK_CONFIRMATION_REQUIRED'
+  | 'LIMIT_CHECK_METHOD_NOT_PASSED'
+  | 'LIMIT_CHECK_NO_PROFILE_ID'
+  | 'LIMIT_CHECK_NOT_FOUND'
+  | 'LIMIT_CHECK_NOT_NEWEST'
+  | 'LIMIT_CHECK_RUNNING'
+  | 'LIMIT_CHECK_STATION_NOT_IDLE'
+  | 'LIMIT_CHECK_STEP_NOT_READY'
   | 'LOAD_ALLOCATION_RANGE_TOO_LONG'
+  | 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE'
   | 'LOAD_NOT_FOUND'
   | 'LOCAL_CA_EXISTS'
   | 'LOCAL_CA_NOT_CONFIGURED'
@@ -800,6 +819,7 @@ export type ErrorCode =
   | 'STATION_HAS_SIM'
   | 'STATION_ID_EXISTS'
   | 'STATION_NOT_FOUND'
+  | 'STATION_NOT_ON_SITE'
   | 'STATION_OFFLINE'
   | 'STATION_ONLINE'
   | 'STATION_REJECTED'
@@ -1066,7 +1086,18 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_NOT_ISSUED: 'The invoice must be issued for this action',
   INVOICE_NOT_VOIDABLE:
     'Only a draft invoice can be voided. Correct an issued invoice with a credit note',
+  LIMIT_CHECK_CONFIRMATION_REQUIRED: 'Confirm sending without a full profile check.',
+  LIMIT_CHECK_METHOD_NOT_PASSED: 'This Charging Limit Check did not pass that method.',
+  LIMIT_CHECK_NO_PROFILE_ID: 'The station leaves no free profile ID for the test limits.',
+  LIMIT_CHECK_NOT_FOUND: 'Charging limit check not found.',
+  LIMIT_CHECK_NOT_NEWEST:
+    "Only the newest finished check, run on the station's current firmware and OCPP version, can be applied.",
+  LIMIT_CHECK_RUNNING: 'A charging limit check is already running for this station.',
+  LIMIT_CHECK_STATION_NOT_IDLE: 'The station is not idle: every connector must report Available.',
+  LIMIT_CHECK_STEP_NOT_READY: 'This step is not ready to send.',
   LOAD_ALLOCATION_RANGE_TOO_LONG: 'The time range is longer than 31 days',
+  LOAD_LIMIT_METHOD_NEEDS_STATION_MODE:
+    'This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.',
   LOAD_NOT_FOUND: 'Load not found',
   LOCAL_CA_EXISTS: 'A local contract CA already exists',
   LOCAL_CA_NOT_CONFIGURED: 'Create the local contract CA first',
@@ -1292,6 +1323,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   STATION_HAS_SIM: 'This station already has a SIM attached. Detach it first',
   STATION_ID_EXISTS: 'A station with this ID already exists',
   STATION_NOT_FOUND: 'Station not found',
+  STATION_NOT_ON_SITE: 'The station has no site.',
   STATION_OFFLINE: 'Station is offline',
   STATION_ONLINE: 'The station is online. Stop the session at the station instead.',
   STATION_REJECTED: 'Station rejected start: ...',

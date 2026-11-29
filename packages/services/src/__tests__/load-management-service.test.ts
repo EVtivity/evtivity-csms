@@ -30,10 +30,17 @@ type TableName =
   | 'energyAssetReadings'
   | 'sessionTariffSegments'
   | 'stationUnitLoadBudgets'
+  | 'stationLimitChecks'
   | 'sites';
 
 // vi.hoisted so the mutable state is constructed before the vi.mock factories run
 // and is referenceable from both the factory and the test bodies.
+const creditLogState = vi.hoisted(() => ({
+  ids: new Map<string, number[]>(),
+  fails: false,
+  calls: [] as Array<{ stationDbIds: string[]; since: Date }>,
+}));
+
 const dbState = vi.hoisted(() => {
   // Tagged table objects. Columns referenced by the source (e.g. evses.stationId)
   // resolve to `undefined` which is fine because drizzle-orm operators are mocked.
@@ -57,6 +64,7 @@ const dbState = vi.hoisted(() => {
     'energyAssetReadings',
     'sessionTariffSegments',
     'stationUnitLoadBudgets',
+    'stationLimitChecks',
     'sites',
   ]) {
     tables[name] = { __table: name };
@@ -110,6 +118,7 @@ const dbState = vi.hoisted(() => {
     chain['leftJoin'] = () => chain;
     chain['where'] = () => chain;
     chain['orderBy'] = () => chain;
+    chain['groupBy'] = () => chain;
     chain['limit'] = () => chain;
     // Make the chain awaitable: `await db.select(...).from(...).where(...)`.
     // A table whose read fails: results holds an Error for it.
@@ -164,7 +173,26 @@ const dbState = vi.hoisted(() => {
   };
 });
 
+const heldState = vi.hoisted(() => ({
+  record: vi.fn((..._args: unknown[]) => Promise.resolve()),
+  claim: vi.fn((..._args: unknown[]) => Promise.resolve([] as unknown[])),
+}));
+
 vi.mock('@evtivity/database', async () => ({
+  recordHeldStations: heldState.record,
+  claimHeldStationAlerts: heldState.claim,
+  LOAD_HELD_ALERT_MINUTES: 30,
+  recentCreditProfileIds: vi.fn((stationDbIds: string[], since: Date) => {
+    creditLogState.calls.push({ stationDbIds, since });
+    if (creditLogState.fails) return Promise.reject(new Error('log read failed'));
+    return Promise.resolve(
+      new Map(
+        stationDbIds
+          .filter((id) => creditLogState.ids.has(id))
+          .map((id) => [id, creditLogState.ids.get(id) ?? []]),
+      ),
+    );
+  }),
   // The records writer: builds from the locked row (the test's, else what the
   // claim stored) and stores like an update.
   writeLoadManagementRecords: vi.fn(
@@ -215,6 +243,7 @@ vi.mock('@evtivity/database', async () => ({
   sites: dbState.tables['sites'],
   sessionTariffSegments: dbState.tables['sessionTariffSegments'],
   stationUnitLoadBudgets: dbState.tables['stationUnitLoadBudgets'],
+  stationLimitChecks: dbState.tables['stationLimitChecks'],
   isOperatorStation: vi.fn(() => 'OPERATOR_STATION'),
   client: {},
   loadManagementFenceHolds: vi.fn(() => Promise.resolve(dbState.fence.holds)),
@@ -332,6 +361,7 @@ import {
   computeEqualShareAllocation,
   computePriorityAllocation,
   computeHierarchicalAllocation,
+  stationMinKw,
   summarizeSiteCapacity,
   fixedPhaseLoad,
   fixedLoadKw,
@@ -359,7 +389,11 @@ import {
   limitCommands,
   type AllocationSendOptions,
 } from '../load-management-send.js';
-import { reservedStationLimitsKw, storedLimitsOf } from '../load-management-site-allocation.js';
+import {
+  allocateSite,
+  reservedStationLimitsKw,
+  storedLimitsOf,
+} from '../load-management-site-allocation.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import {
   buildLoadManagementProfile,
@@ -413,6 +447,7 @@ import { computeEvseLimits, measuredDemandCapKw, stationProfileWatts } from '../
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
 import {
   CREDIT_CLOCK_MARGIN_MS,
+  CREDIT_PROFILE_MAX_HOLD_MS,
   cutsBeforeRaises,
   limitReservations,
 } from '../load-limit-entries.js';
@@ -486,6 +521,9 @@ function makeLogger(): ServiceLogger {
 
 beforeEach(() => {
   dbState.reset();
+  creditLogState.ids.clear();
+  creditLogState.fails = false;
+  creditLogState.calls.length = 0;
   clearRememberedEnergyAssets();
   // Restore the default routing select factory in case a test replaced it.
   dbState.db.select.mockReset();
@@ -595,6 +633,13 @@ describe('sessionCapKw (tariff current limits)', () => {
       sessions: [makeSession({ unitId: 'unt_1' })],
     });
     expect(sessionCapKw(station)).toBeCloseTo(3.68 * 0.8, 9);
+    // On EVSE defaults in A, the box holds its A on every phase, as its defaults count it.
+    const onDefaults = { ...station, limitMethod: 'evse_defaults_l0' as const };
+    expect(sessionCapKw(onDefaults)).toBeCloseTo(3.68 * 0.8 * 3, 9);
+    expect(sessionCapKw({ ...onDefaults, supportedRateUnits: ['W' as const] })).toBeCloseTo(
+      3.68 * 0.8,
+      9,
+    );
   });
 
   it('never raises a station above its maximum', () => {
@@ -1669,6 +1714,56 @@ describe('getSitePowerStatus', () => {
     expect(station?.departureTime).toEqual(departure);
   });
 
+  it('reads the open Charging Limit Check and the test profiles awaiting a clear', async () => {
+    setResult('chargingStations', [
+      { id: 'sta_1', stationId: 'CS-001', isOnline: true, loadPriority: 5, circuitId: 'cir_1' },
+      { id: 'sta_2', stationId: 'CS-002', isOnline: true, loadPriority: 5, circuitId: 'cir_1' },
+    ]);
+    setResult('stationLimitChecks', [{ stationId: 'sta_1', open: true, pending: 2 }]);
+    const result = await getSitePowerStatus('site-1');
+    const byId = new Map(result.stations.map((st) => [st.id, st]));
+    expect(byId.get('sta_1')?.limitCheck).toEqual({ open: true, pendingTestProfiles: 2 });
+    expect(byId.get('sta_2')?.limitCheck).toBeUndefined();
+  });
+
+  it('reads an open session on a station whose connectors all report Available (lost Ended)', async () => {
+    setResult('chargingStations', [
+      { id: 'sta_1', stationId: 'CS-001', isOnline: true, loadPriority: 5, circuitId: 'cir_1' },
+      { id: 'sta_2', stationId: 'CS-002', isOnline: true, loadPriority: 5, circuitId: 'cir_1' },
+    ]);
+    setResult('connectors', [
+      {
+        stationId: 'sta_1',
+        evseDbId: 'e1',
+        maxPowerKw: '22',
+        status: 'available',
+        statusReportedAt: new Date('2026-11-26T10:05:00Z'),
+        retired: false,
+      },
+      {
+        stationId: 'sta_2',
+        evseDbId: 'e2',
+        maxPowerKw: '22',
+        status: 'charging',
+        statusReportedAt: new Date('2026-11-26T10:05:00Z'),
+        retired: false,
+      },
+    ]);
+    setResult('chargingSessions', [
+      { stationId: 'sta_1', startedAt: new Date('2026-11-26T10:00:00Z') },
+      { stationId: 'sta_2', startedAt: new Date('2026-11-26T10:00:00Z') },
+    ]);
+    setResult('meterValues', []);
+    setResult('evChargingNeeds', []);
+
+    const result = await getSitePowerStatus('site-1');
+
+    const byId = new Map(result.stations.map((st) => [st.id, st]));
+    expect(byId.get('sta_1')?.hasActiveSession).toBe(true);
+    expect(byId.get('sta_1')?.evsesAllAvailable).toBe(true);
+    expect(byId.get('sta_2')?.evsesAllAvailable).toBe(false);
+  });
+
   it('treats kW-unit readings as-is and missing readings as zero draw', async () => {
     setResult('chargingStations', [
       { id: 'sta_1', stationId: 'CS-001', isOnline: true, loadPriority: 5, circuitId: null },
@@ -1856,7 +1951,18 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
       },
     ]);
     setResult('meterValues', []);
-    setResult('evChargingNeeds', []);
+    // The EV on EVSE 1 asks for at most 16 A on three phases (ISO 15118).
+    setResult('evChargingNeeds', [
+      {
+        stationId: 'sta_1',
+        departureTime: null,
+        evseId: 1,
+        chargingNeeds: {
+          requestedEnergyTransfer: 'AC_three_phase',
+          acChargingParameters: { evMaxCurrent: 16, evMaxVoltage: 230 },
+        },
+      },
+    ]);
 
     const { stations } = await getSitePowerStatus('site-sessions');
     const station = stations[0];
@@ -1885,7 +1991,9 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
       measuredPhases: 'L1',
       rotation: null,
       phaseSwitching: false,
+      evNeedsKw: 11.04,
     });
+    expect(station?.sessions?.[1]?.evNeedsKw).toBeNull();
     // The open segment's limit wins over the session snapshot.
     expect(station?.sessions?.[1]).toMatchObject({
       tariffId: 'trf_b',
@@ -2540,10 +2648,14 @@ describe('runLoadManagementCycle', () => {
     };
   }
 
-  function oneCircuitSite(stations: Array<Record<string, unknown>>): void {
+  // Idle unless `charging`: a charging station no limit bounds is sent nothing (I10).
+  function oneCircuitSite(
+    stations: Array<Record<string, unknown>>,
+    options: { charging?: boolean } = {},
+  ): void {
     setResult('chargingStations', stations);
     setResult('connectors', [{ stationId: 'sta_1', evseDbId: 'evse_1', maxPowerKw: '100' }]);
-    setResult('chargingSessions', [{ stationId: 'sta_1' }]);
+    setResult('chargingSessions', options.charging === true ? [{ stationId: 'sta_1' }] : []);
     setResult('meterValues', []);
     setResult('evChargingNeeds', []);
     setResult('panels', [panelRow({ id: 'p1', maxContinuousKw: '50' })]);
@@ -2592,17 +2704,17 @@ describe('runLoadManagementCycle', () => {
         mightKw: null,
         // The station reports no unit: its limit goes out in W.
         sentInW: true,
+        sentProfileIds: [LOAD_MANAGEMENT_PROFILE_ID],
       },
-      // A credit profile the station may hold is replaced at the same limit.
+      // It may hold a credit profile nothing records: cleared by every id it may hold (B3).
       credit: {
         limit: {
-          state: 'awaiting',
-          commandId: expect.any(String) as unknown as string,
-          sentKw: 40,
+          state: 'clearing',
+          pendingClears: [expect.any(String) as unknown as string],
+          pendingClearIds: [LOAD_MANAGEMENT_PROFILE_ID + 1],
           mightKw: null,
-          sentInW: true,
         },
-        until: expect.any(String) as unknown as string,
+        until: '9999-12-31T23:59:59.000Z',
       },
     },
   ];
@@ -2610,7 +2722,9 @@ describe('runLoadManagementCycle', () => {
   interface PublishedCommand {
     stationId: string;
     action: string;
+    commandId?: string;
     payload: {
+      chargingProfileId?: number;
       chargingProfile: {
         chargingSchedule: Array<{ chargingSchedulePeriod: Array<{ limit: number }> }>;
       };
@@ -2622,6 +2736,78 @@ describe('runLoadManagementCycle', () => {
       .filter((c) => c[0] === 'ocpp_commands')
       .map((c) => JSON.parse(c[1]) as PublishedCommand);
   }
+
+  it('sends a charging station no limit bounds nothing, records it held, and claims its alert (I10)', async () => {
+    setResult('siteLoadManagement', [
+      {
+        isEnabled: true,
+        siteId: 'site-1',
+        strategy: 'equal_share',
+        appliedAllocations: null,
+        appliedAt: null,
+      },
+    ]);
+    oneCircuitSite([station1], { charging: true });
+
+    await runLoadManagementCycle(makeLogger(), 'site-1', { templatesDirs: ['/templates'] });
+
+    expect(ocppPublishes()).toEqual([]);
+    expect(heldState.record).toHaveBeenCalledWith(
+      expect.anything(),
+      ['sta_1'],
+      ['sta_1'],
+      expect.any(Date),
+    );
+    expect(heldState.claim).toHaveBeenCalledWith(
+      expect.anything(),
+      'site-1',
+      expect.any(Date),
+      expect.any(Date),
+    );
+    const [, , before, now] = heldState.claim.mock.calls[0] as [unknown, string, Date, Date];
+    expect(now.getTime() - before.getTime()).toBe(30 * 60_000);
+  });
+
+  it('keeps the held time of a station that goes offline, neither held nor released (I10)', async () => {
+    setResult('siteLoadManagement', [
+      {
+        isEnabled: true,
+        siteId: 'site-1',
+        strategy: 'equal_share',
+        appliedAllocations: null,
+        appliedAt: null,
+      },
+    ]);
+    oneCircuitSite([{ ...station1, isOnline: false }], { charging: true });
+
+    await runLoadManagementCycle(makeLogger(), 'site-1');
+
+    expect(heldState.record).toHaveBeenCalledWith(expect.anything(), [], [], expect.any(Date));
+  });
+
+  it('sends an idle station no limit bounds its limit and records nothing held (I10)', async () => {
+    setResult('siteLoadManagement', [
+      {
+        isEnabled: true,
+        siteId: 'site-1',
+        strategy: 'equal_share',
+        appliedAllocations: null,
+        appliedAt: null,
+      },
+    ]);
+    oneCircuitSite([station1]);
+
+    await runLoadManagementCycle(makeLogger(), 'site-1');
+
+    expect(ocppPublishes().some((c) => c.action === 'SetChargingProfile')).toBe(true);
+    expect(heldState.record).toHaveBeenCalledWith(
+      expect.anything(),
+      ['sta_1'],
+      [],
+      expect.any(Date),
+    );
+    expect(heldState.claim).not.toHaveBeenCalled();
+  });
 
   it('applies allocations for an enabled site, records them, and logs the cycle', async () => {
     setResult('siteLoadManagement', [
@@ -2643,14 +2829,25 @@ describe('runLoadManagementCycle', () => {
 
     expect(dbState.insertCalls.some((c) => c.table === 'loadAllocationLog')).toBe(true);
     // Circuit available = 40, single station capped by maxPower 100 -> allocated 40 -> 40000 W
-    // The credit replacement first (an unknown station may hold one), then the base.
-    const sent = ocppPublishes();
-    expect(sent).toHaveLength(2);
+    // The base, and one clear of the credit profile it may hold (B3), never a
+    // stack level 2 replacement.
+    const all = ocppPublishes();
+    expect(all).toHaveLength(2);
+    const sent = all.filter((c) => c.action === 'SetChargingProfile');
+    expect(sent).toHaveLength(1);
+    const clear = all.find((c) => c.action === 'ClearChargingProfile');
+    expect(clear?.payload.chargingProfileId).toBe(LOAD_MANAGEMENT_PROFILE_ID + 1);
+    const claimedCredit = (
+      dbState.updateCalls.find((c) => c.table === 'siteLoadManagement')?.values[
+        'appliedAllocations'
+      ] as Array<{ credit?: { limit: { pendingClears?: string[] } } }>
+    )[0]?.credit;
+    expect(claimedCredit?.limit.pendingClears).toEqual([clear?.commandId]);
+    expect((sent[0]?.payload.chargingProfile as unknown as { stackLevel: number }).stackLevel).toBe(
+      1,
+    );
     expect(
       sent[0]?.payload.chargingProfile.chargingSchedule[0]?.chargingSchedulePeriod[0]?.limit,
-    ).toBe(40000);
-    expect(
-      sent[1]?.payload.chargingProfile.chargingSchedule[0]?.chargingSchedulePeriod[0]?.limit,
     ).toBe(40000);
     // Recorded before sending, shared by every worker.
     const claim = dbState.updateCalls.find((c) => c.table === 'siteLoadManagement');
@@ -2668,7 +2865,7 @@ describe('runLoadManagementCycle', () => {
     );
   });
 
-  it('sends a station that takes no stack level 2 no credit replacement and stores no unknown credit (review M2)', async () => {
+  it('sends a station that takes no stack level 2 no credit profile or clear and stores no unknown credit (review M2)', async () => {
     setResult('siteLoadManagement', [
       {
         isEnabled: true,
@@ -2720,33 +2917,13 @@ describe('runLoadManagementCycle', () => {
 
     await runLoadManagementCycle(makeLogger(), 'site-1');
 
+    // The limit and the clear of the unknown credit profile, both after the log.
     expect(order).toEqual(['log', 'publish', 'publish']);
-    const [credit, sent] = ocppPublishes() as Array<PublishedCommand & { commandId?: string }>;
+    const sent = ocppPublishes().find((c) => c.action === 'SetChargingProfile');
     const logged = dbState.insertCalls[0]?.values as Record<string, unknown>;
     expect(logged['kind']).toBe('change');
     expect(logged['strategy']).toBe('equal_share');
     expect(logged['entries']).toEqual([
-      {
-        stationId: 'sta_1',
-        stationOcppId: 'CS-001',
-        unitId: null,
-        evseNumber: null,
-        scope: 'station',
-        mode: 'station',
-        limitKw: 40,
-        limitA: null,
-        phases: null,
-        rateUnit: 'W',
-        reason: 'reserved',
-        sessionId: null,
-        tariffId: null,
-        tariffMaxCurrentA: null,
-        profileId: LOAD_MANAGEMENT_PROFILE_ID + 1,
-        stackLevel: 2,
-        purpose: 'ChargingStationMaxProfile',
-        commandId: credit?.commandId,
-        refresh: false,
-      },
       {
         stationId: 'sta_1',
         stationOcppId: 'CS-001',
@@ -2866,6 +3043,102 @@ describe('runLoadManagementCycle', () => {
       expect.objectContaining({ siteId: 'site-1' }),
       'Load management cycle failed',
     );
+  });
+
+  it('sends no TxProfile whose refusal backoff runs, and the other EVSE its limit (D3)', async () => {
+    setResult('siteLoadManagement', [
+      {
+        isEnabled: true,
+        siteId: 'site-evse',
+        strategy: 'equal_share',
+        appliedAllocations: [
+          {
+            stationId: 'CS-001',
+            stationDbId: 'sta_1',
+            allocatedKw: 100,
+            limit: acceptedLimit(100),
+            evses: [
+              {
+                sessionId: 'ses_1',
+                transactionId: 'tx-1',
+                evseNumber: 1,
+                kind: 'ac',
+                limitKw: 2.3,
+                limitA: 10,
+                phases: 1,
+                rateUnit: 'A',
+                limit: {
+                  state: 'refused',
+                  commandId: 'tx-r',
+                  sentKw: 2.3,
+                  mightKw: null,
+                  refusals: 1,
+                  retryAfterMs: Date.now() + 20_000,
+                },
+              },
+            ],
+          },
+        ],
+        appliedAt: null,
+      },
+    ]);
+    oneCircuitSite([{ ...station1, loadBalancingMode: 'evse', evseLimitsRefusedAt: null }]);
+    setResult('connectors', [
+      {
+        stationId: 'sta_1',
+        evseDbId: 'evs_1',
+        evseNumber: 1,
+        unitId: null,
+        connectorType: 'Type2',
+        maxPowerKw: '22',
+        maxCurrentAmps: 32,
+      },
+      {
+        stationId: 'sta_1',
+        evseDbId: 'evs_2',
+        evseNumber: 2,
+        unitId: null,
+        connectorType: 'Type2',
+        maxPowerKw: '22',
+        maxCurrentAmps: 32,
+      },
+    ]);
+    const sessionRow = (n: number) => ({
+      stationId: 'sta_1',
+      sessionId: `ses_${String(n)}`,
+      transactionId: `tx-${String(n)}`,
+      evseDbId: `evs_${String(n)}`,
+      startedAt: new Date(`2026-06-04T10:0${String(n)}:00Z`),
+      chargingKind: 'ac',
+      evPhases: null,
+      tariffId: null,
+      tariffMaxCurrentA: n === 1 ? 16 : null,
+      segmentId: null,
+      segmentTariffId: null,
+      segmentMaxCurrentA: null,
+    });
+    setResult('chargingSessions', [sessionRow(1), sessionRow(2)]);
+
+    await runLoadManagementCycle(makeLogger(), 'site-evse');
+
+    const tx = pubsubState.publish.mock.calls
+      .filter((c) => c[0] === 'ocpp_commands')
+      .map((c) => JSON.parse(c[1]) as { payload: { chargingProfile: Record<string, unknown> } })
+      .filter((c) => c.payload.chargingProfile['chargingProfilePurpose'] === 'TxProfile')
+      .map((c) => c.payload.chargingProfile['transactionId']);
+    expect(tx).toEqual(['tx-2']);
+    // Its record stays refused and is not released (no clear of tx-1).
+    const clears = pubsubState.publish.mock.calls.filter(
+      (c) => c[0] === 'ocpp_commands' && c[1].includes('ClearChargingProfile'),
+    );
+    expect(clears).toHaveLength(0);
+    // The stored entry keeps what was sent last for tx-1 (L4): its kW, A and record,
+    // never this cycle's unsent value, so the box bound and the session cap read it.
+    const claim = dbState.updateCalls.find((c) => c.table === 'siteLoadManagement');
+    const stored = (claim?.values['appliedAllocations'] as AppliedAllocation[])[0]?.evses?.find(
+      (e) => e.transactionId === 'tx-1',
+    );
+    expect(stored).toMatchObject({ limitKw: 2.3, limitA: 10, limit: { state: 'refused' } });
   });
 
   it('sends each charging EVSE of a per-EVSE station its TxProfile after the station limit', async () => {
@@ -2990,7 +3263,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: new Date(Date.now() - 30_000),
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
 
     await runLoadManagementCycle(makeLogger(), 'site-stable');
 
@@ -3060,7 +3333,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: new Date(Date.now() - 1_000),
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
 
     await runLoadManagementCycle(makeLogger(), 'site-in-flight');
 
@@ -3077,7 +3350,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: new Date(Date.now() - LOAD_MANAGEMENT_REFRESH_MS - 1000),
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
 
     await runLoadManagementCycle(makeLogger(), 'site-stale');
 
@@ -3312,7 +3585,24 @@ describe('runLoadManagementCycle', () => {
         chargingSchedule: [{ chargingRateUnit: 'W', chargingSchedulePeriod: [{ limit: watts }] }],
       },
     });
-    setResult('chargingProfiles', [profile('sta_1', 11000), profile('sta_2', 30000)]);
+    // Each also holds a stored credit profile at its limit, so its credit is known
+    // (without one it would be unknown: reserved and cleared, B3).
+    const credit = (stationId: string, watts: number) => ({
+      stationId,
+      profileData: {
+        id: LOAD_MANAGEMENT_PROFILE_ID + 1,
+        stackLevel: 2,
+        chargingProfilePurpose: 'ChargingStationMaxProfile',
+        validTo: new Date(Date.now() + 600_000).toISOString(),
+        chargingSchedule: [{ chargingRateUnit: 'W', chargingSchedulePeriod: [{ limit: watts }] }],
+      },
+    });
+    setResult('chargingProfiles', [
+      profile('sta_1', 11000),
+      profile('sta_2', 30000),
+      credit('sta_1', 11000),
+      credit('sta_2', 30000),
+    ]);
     // The 40 kW circuit gives each 20 kW: CS-001 is raised, CS-002 cut and silent.
     pubsubState.reply = (command) =>
       command.stationId === 'CS-002' ? null : { response: { status: 'Accepted' } };
@@ -3324,7 +3614,11 @@ describe('runLoadManagementCycle', () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(ocppPublishes().map((c) => c.stationId)).toEqual(['CS-002']);
+    // CS-002's station limit and credit profile are cut; no clear goes out.
+    expect(ocppPublishes().map((c) => `${c.action}:${c.stationId}`)).toEqual([
+      'SetChargingProfile:CS-002',
+      'SetChargingProfile:CS-002',
+    ]);
     const stored = dbState.outcome.stored.at(-1) as AppliedAllocation[];
     const a = stored.find((e) => e.stationDbId === 'sta_1');
     const b = stored.find((e) => e.stationDbId === 'sta_2');
@@ -3378,14 +3672,12 @@ describe('runLoadManagementCycle', () => {
     // The cut never reached the station: it is a lost send, at its maximum
     // (no limit was known before).
     expect(last?.values['appliedAllocations']).toEqual([
-      // Not published: lost at what it held before (nothing known: unlimited).
+      // Not published: lost at what it held before (nothing known: unlimited),
+      // and the clear back to unknown with no backoff, so the next cycle sends it.
       {
         ...applied40Sent[0],
         limit: { ...applied40Sent[0]?.limit, state: 'lost' },
-        credit: {
-          ...applied40Sent[0]?.credit,
-          limit: { ...applied40Sent[0]?.credit.limit, state: 'lost' },
-        },
+        credit: { ...applied40Sent[0]?.credit, limit: { state: 'unknown', mightKw: null } },
       },
     ]);
   });
@@ -3489,7 +3781,8 @@ describe('runLoadManagementCycle', () => {
 
     await runLoadManagementCycle(makeLogger(), 'site-amps');
 
-    const schedule = ocppPublishes()[0]?.payload.chargingProfile.chargingSchedule[0] as unknown as {
+    const schedule = ocppPublishes().find((c) => c.action === 'SetChargingProfile')?.payload
+      .chargingProfile.chargingSchedule[0] as unknown as {
       chargingRateUnit: string;
       chargingSchedulePeriod: Array<{ limit: number }>;
     };
@@ -3508,19 +3801,81 @@ describe('runLoadManagementCycle', () => {
         appliedAt: null,
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([{ ...station1, ocppProtocol: 'ocpp2.1' }]);
     setResult('stationConfigurations', [
       { stationId: 'sta_1', variable: 'MaxExternalConstraintsId', value: '2147400000' },
     ]);
 
     await runLoadManagementCycle(makeLogger(), 'site-maxext');
 
-    const ids = ocppPublishes().map(
-      (c) =>
-        (c as unknown as { payload: { chargingProfile: { id: number } } }).payload.chargingProfile
-          .id,
-    );
-    expect(ids).toEqual([2147400002, 2147400001]);
+    const ids = ocppPublishes()
+      .filter((c) => c.action === 'SetChargingProfile')
+      .map(
+        (c) =>
+          (c as unknown as { payload: { chargingProfile: { id: number } } }).payload.chargingProfile
+            .id,
+      );
+    expect(ids).toEqual([2147400001]);
+    // With no record of the credit id, the clears name every id it may carry:
+    // the default and the one above the reported MaxExternalConstraintsId (M1).
+    const clears = ocppPublishes()
+      .filter((c) => c.action === 'ClearChargingProfile')
+      .map((c) => c.payload.chargingProfileId);
+    expect(clears.sort()).toEqual([LOAD_MANAGEMENT_PROFILE_ID + 1, 2147400002]);
+  });
+
+  it('clears the default id of an OCPP 2.x station without a MaxExternalConstraintsId report, plus the ids the allocation log recorded (M1)', async () => {
+    setResult('siteLoadManagement', [
+      {
+        isEnabled: true,
+        siteId: 'site-noreport',
+        strategy: 'equal_share',
+        appliedAllocations: null,
+        appliedAt: null,
+      },
+    ]);
+    oneCircuitSite([{ ...station1, ocppProtocol: 'ocpp2.1' }]);
+    creditLogState.ids.set('sta_1', [1_500_000_001, LOAD_MANAGEMENT_PROFILE_ID + 1]);
+
+    await runLoadManagementCycle(makeLogger(), 'site-noreport');
+
+    const clears = ocppPublishes()
+      .filter((c) => c.action === 'ClearChargingProfile')
+      .map((c) => c.payload.chargingProfileId);
+    expect(clears.sort()).toEqual([LOAD_MANAGEMENT_PROFILE_ID + 1, 1_500_000_001]);
+    // The log is read for the stations due a clear, over the longest a credit can hold.
+    expect(creditLogState.calls).toHaveLength(1);
+    expect(creditLogState.calls[0]).toMatchObject({
+      stationDbIds: ['sta_1'],
+    });
+    const sinceMs = creditLogState.calls[0]?.since.getTime() ?? 0;
+    expect(Date.now() - sinceMs).toBeGreaterThanOrEqual(CREDIT_PROFILE_MAX_HOLD_MS - 1_000);
+    expect(Date.now() - sinceMs).toBeLessThanOrEqual(CREDIT_PROFILE_MAX_HOLD_MS + 5_000);
+  });
+
+  it('keeps an unknown credit counted and clears nothing when the allocation log cannot be read (M1)', async () => {
+    setResult('siteLoadManagement', [
+      {
+        isEnabled: true,
+        siteId: 'site-logfail',
+        strategy: 'equal_share',
+        appliedAllocations: null,
+        appliedAt: null,
+      },
+    ]);
+    oneCircuitSite([{ ...station1, ocppProtocol: 'ocpp2.1' }]);
+    creditLogState.fails = true;
+
+    await runLoadManagementCycle(makeLogger(), 'site-logfail');
+
+    expect(ocppPublishes().filter((c) => c.action === 'ClearChargingProfile')).toHaveLength(0);
+    const stored = dbState.outcome.stored.at(-1) as AppliedAllocation[] | undefined;
+    const claim = dbState.updateCalls.find((c) => c.table === 'siteLoadManagement')?.values[
+      'appliedAllocations'
+    ] as AppliedAllocation[];
+    const entry = (stored ?? claim).find((e) => e.stationDbId === 'sta_1');
+    expect(entry?.credit?.limit.state).toBe('unknown');
+    expect(mightEnforceKw(entry, { nowMs: Date.now() })).toBeNull();
   });
 
   it('never queues a limit for an offline station (noQueue)', async () => {
@@ -3565,12 +3920,160 @@ describe('runLoadManagementCycle', () => {
     await runLoadManagementCycle(makeLogger(), 'site-raced');
 
     const actions = ocppPublishes().map((c) => `${c.action}:${c.stationId}`);
+    // The clear of the unknown credit profile, the limit, then the clears of the turn off.
     expect(actions).toEqual([
-      'SetChargingProfile:CS-001',
+      'ClearChargingProfile:CS-001',
       'SetChargingProfile:CS-001',
       'ClearChargingProfile:CS-001',
       'ClearChargingProfile:CS-001',
     ]);
+  });
+
+  describe('refusal backoff (D3, I9)', () => {
+    function backoffSite(retryAfterMs: number, appliedAt: Date | null): void {
+      setResult('siteLoadManagement', [
+        {
+          isEnabled: true,
+          siteId: 'site-backoff',
+          strategy: 'equal_share',
+          appliedAllocations: [
+            {
+              stationId: 'CS-001',
+              stationDbId: 'sta_1',
+              allocatedKw: 40,
+              reserved: true,
+              limit: {
+                state: 'refused',
+                commandId: 'cmd-r',
+                sentKw: 20,
+                mightKw: null,
+                refusals: 1,
+                retryAfterMs,
+              },
+            },
+          ],
+          appliedAt,
+        },
+      ]);
+      oneCircuitSite([station1]);
+    }
+
+    it('sends a refused station nothing while its backoff runs, and keeps it reserved', async () => {
+      backoffSite(Date.now() + 20_000, new Date(Date.now() - 6_000));
+      const log = makeLogger();
+
+      await runLoadManagementCycle(log, 'site-backoff');
+
+      expect(ocppPublishes()).toHaveLength(0);
+    });
+
+    it('sends nothing even on the refresh or a null applied_at while the backoff runs', async () => {
+      backoffSite(Date.now() + 20_000, null);
+
+      await runLoadManagementCycle(makeLogger(), 'site-backoff');
+
+      expect(
+        ocppPublishes().filter(
+          (c) => c.stationId === 'CS-001' && c.action === 'SetChargingProfile',
+        ),
+      ).toHaveLength(0);
+    });
+
+    it('sends the retry once the backoff passed', async () => {
+      backoffSite(Date.now() - 1, new Date(Date.now() - 6_000));
+
+      await runLoadManagementCycle(makeLogger(), 'site-backoff');
+
+      expect(
+        ocppPublishes().filter(
+          (c) => c.stationId === 'CS-001' && c.action === 'SetChargingProfile',
+        ),
+      ).toHaveLength(1);
+    });
+  });
+
+  describe('unknown credit clear (B3, review M2)', () => {
+    function creditSite(credit: Record<string, unknown>, appliedAt: Date | null): void {
+      setResult('siteLoadManagement', [
+        {
+          isEnabled: true,
+          siteId: 'site-credit',
+          strategy: 'equal_share',
+          appliedAllocations: [
+            {
+              stationId: 'CS-001',
+              stationDbId: 'sta_1',
+              allocatedKw: 40,
+              reserved: true,
+              limit: acceptedLimit(40),
+              credit: { limit: credit, until: '9999-12-31T23:59:59.000Z' },
+            },
+          ],
+          appliedAt,
+        },
+      ]);
+      oneCircuitSite([station1]);
+    }
+    const clears = (): PublishedCommand[] =>
+      ocppPublishes().filter((c) => c.action === 'ClearChargingProfile');
+    const storedCredit = (): Record<string, unknown> | undefined =>
+      (dbState.outcome.stored.at(-1) as Array<{ credit?: { limit: Record<string, unknown> } }>)[0]
+        ?.credit?.limit;
+
+    it('sends one clear for an unknown credit and records it as clearing', async () => {
+      creditSite({ state: 'unknown', mightKw: null }, new Date(Date.now() - 6_000));
+
+      await runLoadManagementCycle(makeLogger(), 'site-credit');
+
+      expect(clears()).toHaveLength(1);
+      expect(clears()[0]?.payload.chargingProfileId).toBe(LOAD_MANAGEMENT_PROFILE_ID + 1);
+      // Never a stack level 2 replacement of no known bound.
+      expect(
+        ocppPublishes().filter(
+          (c) =>
+            c.action === 'SetChargingProfile' &&
+            (c.payload.chargingProfile as unknown as { stackLevel: number }).stackLevel === 2,
+        ),
+      ).toHaveLength(0);
+    });
+
+    it('sends nothing while its clear waits for an answer within the wait', async () => {
+      creditSite(
+        { state: 'clearing', pendingClears: ['k1'], pendingClearIds: [1000000001], mightKw: null },
+        new Date(Date.now() - 1_000),
+      );
+
+      await runLoadManagementCycle(makeLogger(), 'site-credit');
+
+      expect(ocppPublishes()).toHaveLength(0);
+    });
+
+    it('counts a clear with no answer after the wait as refused and backs off', async () => {
+      creditSite(
+        { state: 'clearing', pendingClears: ['k1'], pendingClearIds: [1000000001], mightKw: null },
+        new Date(Date.now() - LOAD_MANAGEMENT_CUT_CONFIRM_MS - 1_000),
+      );
+
+      await runLoadManagementCycle(makeLogger(), 'site-credit');
+
+      expect(clears()).toHaveLength(0);
+      expect(storedCredit()).toMatchObject({ state: 'unknown', refusals: 1 });
+    });
+
+    const failed = { state: 'unknown', commandId: 'k1', mightKw: null, refusals: 1 };
+
+    it('sends no clear while the backoff runs', async () => {
+      creditSite({ ...failed, retryAfterMs: Date.now() + 20_000 }, null);
+      await runLoadManagementCycle(makeLogger(), 'site-credit');
+      expect(clears()).toHaveLength(0);
+    });
+
+    it('sends the clear again once the backoff passed', async () => {
+      creditSite({ ...failed, retryAfterMs: Date.now() - 1 }, null);
+      await runLoadManagementCycle(makeLogger(), 'site-credit');
+      expect(clears()).toHaveLength(1);
+      expect(storedCredit()).toMatchObject({ state: 'clearing', refusals: 1 });
+    });
   });
 
   it('treats a station with an unconfirmed limit as a fixed load and retries in the other unit', async () => {
@@ -3600,7 +4103,8 @@ describe('runLoadManagementCycle', () => {
       { stationId: 'sta_1', evseDbId: 'evse_1', maxPowerKw: '100' },
       { stationId: 'sta_2', evseDbId: 'evse_2', maxPowerKw: '11' },
     ]);
-    setResult('chargingSessions', [{ stationId: 'sta_1' }, { stationId: 'sta_2' }]);
+    // CS-002 is idle: a refused station is retried only without a session (I10).
+    setResult('chargingSessions', [{ stationId: 'sta_1' }]);
 
     await runLoadManagementCycle(makeLogger(), 'site-pending');
 
@@ -3646,6 +4150,7 @@ describe('runLoadManagementCycle', () => {
           // The kW allocated (the 45.8 A sent is 10.992 kW, below it).
           sentKw: 11,
           mightKw: null,
+          sentProfileIds: [LOAD_MANAGEMENT_PROFILE_ID],
         },
       },
     ]);
@@ -3671,11 +4176,21 @@ describe('runLoadManagementCycle', () => {
       { id: 'sta_2', stationId: 'CS-002', isOnline: false, loadPriority: 5, circuitId: 'c1' },
     ]);
     setResult('chargingSessions', [{ stationId: 'sta_1' }, { stationId: 'sta_2' }]);
-    // CS-002 holds the 15 kW profile it accepted earlier: reserved at that.
+    // CS-002 holds the 15 kW profile and credit profile it accepted earlier:
+    // reserved at that (without the stored credit profile its credit is unknown).
     setResult('chargingProfiles', [
       {
         stationId: 'sta_2',
         profileData: buildLoadManagementProfile(15_000, new Date())['chargingProfile'],
+      },
+      {
+        stationId: 'sta_2',
+        profileData: buildLoadManagementProfile(
+          15_000,
+          new Date(),
+          undefined,
+          new Date(Date.now() + 600_000),
+        )['chargingProfile'],
       },
     ]);
 
@@ -4182,7 +4697,14 @@ describe('unconfirmed load management limits', () => {
         {
           limit: { state: 'profiled', mightKw: 9, mightInW: true },
           credit: {
-            limit: { state: 'profiled', mightKw: 15, mightInW: true },
+            // The stored copy names its id and end: a clear of it needs no other.
+            limit: {
+              state: 'profiled',
+              mightKw: 15,
+              mightInW: true,
+              sentProfileIds: [LOAD_MANAGEMENT_PROFILE_ID + 1],
+              sentUntil: new Date(now - 30_000).toISOString(),
+            },
             until: new Date(now - 30_000).toISOString(),
           },
         },
@@ -6015,6 +6537,38 @@ describe('credit profiles that end with their readings (security case 334)', () 
     );
   });
 
+  it('sends no credit profile to a station whose credit is unknown, only its clear (H1)', async () => {
+    const measuredAt = new Date(Date.now() - 5_000);
+    site([
+      {
+        stationId: 'CS-001',
+        stationDbId: 'sta_1',
+        allocatedKw: 30,
+        limit: acceptedLimit(30),
+        credit: { limit: { state: 'unknown', mightKw: null }, until: '9999-12-31T23:59:59.000Z' },
+      },
+      { stationId: 'CS-002', stationDbId: 'sta_2', allocatedKw: 30, limit: acceptedLimit(30) },
+    ]);
+    reading(measuredAt);
+
+    await runLoadManagementCycle(makeLogger(), 'site-1');
+
+    const profiles = sentProfiles();
+    // CS-001 is counted unlimited and gets no credit profile until its clear resolved.
+    expect(profiles.some((p) => p.stationId === 'CS-001' && p.stackLevel === 2)).toBe(false);
+    expect(profiles.some((p) => p.stationId === 'CS-001' && p.stackLevel === 1)).toBe(true);
+    const clears = pubsubState.publish.mock.calls
+      .filter((c) => c[0] === 'ocpp_commands')
+      .map((c) => JSON.parse(c[1]) as { stationId: string; action: string })
+      .filter((c) => c.action === 'ClearChargingProfile');
+    expect(clears.map((c) => c.stationId)).toEqual(['CS-001']);
+    const stored = storedApplied().find((e) => e['stationDbId'] === 'sta_1');
+    expect(stored?.['credit']).toMatchObject({
+      until: '9999-12-31T23:59:59.000Z',
+      limit: { state: 'clearing' },
+    });
+  });
+
   it('gives a station that takes no stack level 2 the limit without readings only', async () => {
     site(
       [
@@ -6653,6 +7207,37 @@ describe('second load management review (v0.1.53)', () => {
     expect(allowances.every((a) => a.limitedBy === 'idle_allowance')).toBe(true);
   });
 
+  it('leaves room for the whole minimum of a charging station, its 6 A floor included', () => {
+    // Room for the 0.3 kW station minimum alone is not room for its 6 A session floor.
+    const idle = Array.from({ length: 4 }, (_, i) => idleStation(i + 1));
+    const busy = makeStation({
+      id: 'busy',
+      stationId: 'CS-BUSY',
+      maxPowerKw: 22,
+      minPowerKw: 0.3,
+      loadPriority: 9,
+      rateUnit: 'W',
+      circuitPhases: 3,
+      circuitVoltageV: 230,
+      sessions: [makeSession({ phases: 'L1' })],
+    });
+    const managed = [...idle, busy];
+    const hierarchy = site(managed);
+    const rates = new Map<string, StationRate>([
+      ...idle.map((s) => [s.id, rateOf] as const),
+      [busy.id, { ...rateOf, rateUnit: 'W' as const }],
+    ]);
+    const floor = stationMinKw(busy);
+    expect(floor).toBeGreaterThan(1);
+    const allowances = startAllowances(hierarchy, 'equal_share', managed, new Map(), rates);
+    const fixed = new Map<string, number>();
+    for (const a of allowances) fixed.set(a.stationDbId, a.allocatedKw);
+    const sessions = computeHierarchicalAllocation(hierarchy, 'equal_share', fixed);
+    const busyKw = sessions.find((a) => a.stationDbId === 'busy')?.allocatedKw ?? 0;
+    expect(busyKw).toBeGreaterThanOrEqual(floor - 1e-6);
+    expect(allowances.some((a) => a.allocatedKw > 0)).toBe(true);
+  });
+
   it('gives every idle station its allowance when the circuit holds them', () => {
     const idle = [idleStation(1), idleStation(2)];
     const fitted = fitIdleAllowances(
@@ -7017,14 +7602,12 @@ describe('reservedStationLimitsKw', () => {
     // a station that keeps its old 22 kW limit (it did not apply its retry)
     // next to one that applies its raise put 33 kW on the circuit. Each retry
     // now rests on the other station's reservation, never its unconfirmed cut.
-    const charging = (id: string): StationPowerInfo =>
-      makeStation({ id, stationId: id.toUpperCase(), maxPowerKw: 22, hasActiveSession: true });
     const tree = [
       node({
         type: 'panel',
         id: 'p1',
         maxContinuousKw: 100,
-        children: [node({ maxContinuousKw: 22, stations: [charging('s1'), charging('s2')] })],
+        children: [node({ maxContinuousKw: 22, stations: [idle('s1'), idle('s2')] })],
       }),
     ];
     const both = reservedStationLimitsKw(
@@ -7037,6 +7620,7 @@ describe('reservedStationLimitsKw', () => {
       [],
       ['s1', 's2'],
     );
+    // No room for either: both are sent 0.
     expect(both.get('s1')).toBe(0);
     expect(both.get('s2')).toBe(0);
     // A reservation below the circuit leaves the rest to the other.
@@ -7051,6 +7635,7 @@ describe('reservedStationLimitsKw', () => {
       ['s1', 's2'],
     );
     expect(room.get('s2')).toBeCloseTo(16, 6);
+    // s1 has no room next to s2's reservation: 0.
     expect(room.get('s1')).toBe(0);
     // Whatever each one keeps or applies, the two never pass the circuit.
     for (const [a, b] of [
@@ -7065,6 +7650,350 @@ describe('reservedStationLimitsKw', () => {
     expect(
       reservedStationLimitsKw([], 'equal_share', new Map([['s1', 22]]), [], ['s1']).get('s1'),
     ).toBe(0);
+  });
+  describe('the start allowance while a session charges (D4, I10)', () => {
+    const session = (id: string): NonNullable<StationPowerInfo['sessions']>[number] =>
+      ({
+        sessionId: id,
+        transactionId: id,
+        evseNumber: 1,
+        phases: 3,
+        startedAt: new Date('2026-11-27T08:00:00Z'),
+      }) as never;
+    const charger = (id: string, extra: Partial<StationPowerInfo> = {}): StationPowerInfo =>
+      makeStation({
+        id,
+        stationId: id.toUpperCase(),
+        maxPowerKw: 22,
+        rateUnit: 'A',
+        circuitVoltageV: 230,
+        circuitPhases: 3,
+        minPowerKw: 1,
+        sessions: [session(`${id}-1`)],
+        ...extra,
+      });
+    // A three-phase circuit; the other station's allocation leaves `roomKw`.
+    const site = (s1: StationPowerInfo): HierarchyNode[] => [
+      node({
+        type: 'panel',
+        id: 'p1',
+        maxContinuousKw: 100,
+        children: [
+          node({
+            maxContinuousKw: 22,
+            phases: 3,
+            perPhaseCapacityKw: 22 / 3,
+            stations: [s1, charger('s2')],
+          }),
+        ],
+      }),
+    ];
+    const othersLeaving = (roomKw: number) => [
+      { stationId: 'S2', stationDbId: 's2', allocatedKw: 22 - roomKw, currentDrawKw: 0 },
+    ];
+    // The station takes A: its limit holds every phase, so 6 A is 6 x 230 x 3 W.
+    const inA = new Map([['s1', { rateUnit: 'A' as const, voltageV: 230, phases: 3 }]]);
+    // A charging station is retried only while a known limit bounds it (`mightKw`, I10).
+    const retry = (
+      s1: StationPowerInfo,
+      roomKw: number,
+      reservation = 22,
+      mightKw: number | null = 22,
+    ): number | undefined =>
+      reservedStationLimitsKw(
+        site(s1),
+        'equal_share',
+        new Map([['s1', reservation]]),
+        othersLeaving(roomKw),
+        ['s1'],
+        new Map(),
+        inA,
+        mightKw == null ? new Map() : new Map([['s1', mightKw]]),
+      ).get('s1');
+
+    it('sends the room when it holds 6 A on every circuit phase', () => {
+      expect(retry(charger('s1'), 10)).toBeCloseTo(10, 6);
+      expect(retry(charger('s1'), 4.2)).toBeCloseTo(4.2, 6);
+    });
+
+    it('holds a charging station no limit bounds: no retry of any size (I10)', () => {
+      expect(retry(charger('s1'), 10, 22, null)).toBeUndefined();
+      expect(retry(charger('s1'), 0, 22, null)).toBeUndefined();
+    });
+
+    it('sends its floor up to what it might enforce when the room holds less', () => {
+      // 6 A on every phase as an A limit is 4.14 kW: a 1.5 kW room still gets it.
+      expect(retry(charger('s1'), 1.5)).toBeCloseTo(4.14, 6);
+      expect(retry(charger('s1'), 4)).toBeCloseTo(4.14, 6);
+      // A single-phase car needs 6 A too, which an A limit holds on every phase.
+      const onePhase = charger('s1', {
+        sessions: [{ ...session('c'), phases: 1 } as never],
+      });
+      expect(retry(onePhase, 2)).toBeCloseTo(4.14, 6);
+      // Two sessions of a station limited as a whole need 12 A.
+      const two = charger('s1', { sessions: [session('a'), session('b')] });
+      expect(retry(two, 6)).toBeCloseTo(8.28, 6);
+      expect(retry(two, 8.3)).toBeCloseTo(8.3, 6);
+    });
+
+    it('takes a minimum above 6 A, and a reservation below the allowance', () => {
+      expect(retry(charger('s1', { minPowerKw: 6 }), 5)).toBeCloseTo(6, 6);
+      expect(retry(charger('s1', { minPowerKw: 6 }), 7)).toBeCloseTo(7, 6);
+      expect(retry(charger('s1'), 10, 3)).toBeCloseTo(3, 6);
+    });
+
+    it('never raises what the station might enforce, and never sends 0 W while charging', () => {
+      const withMight = (
+        s1: StationPowerInfo,
+        roomKw: number,
+        mightKw: number,
+      ): number | undefined =>
+        reservedStationLimitsKw(
+          site(s1),
+          'equal_share',
+          new Map([['s1', 22]]),
+          othersLeaving(roomKw),
+          ['s1'],
+          new Map(),
+          inA,
+          new Map([['s1', mightKw]]),
+        ).get('s1');
+      // A lost record that might enforce 3 kW is sent at most 3 kW, below its allowance.
+      expect(withMight(charger('s1'), 1, 3)).toBeCloseTo(3, 6);
+      // With no room it is still sent its floor up to what it might enforce, never 0 W.
+      expect(retry(charger('s1'), 0)).toBeCloseTo(4.14, 6);
+      // Nothing it might enforce: held, never 0 W.
+      expect(withMight(charger('s1'), 0, 0)).toBeUndefined();
+      // An idle station is still sent 0 when it gets no room.
+      const idle = charger('s1', { hasActiveSession: false, sessions: [] });
+      expect(retry(idle, 0)).toBe(0);
+    });
+
+    it('sends a retried station limited per EVSE its TxProfiles, pausing sessions to its stop floor', async () => {
+      const acSession = (id: string, evseNumber: number) =>
+        ({
+          ...session(id),
+          kind: 'ac',
+          evseNumber,
+          evseDbId: `evs-${id}`,
+          ratingKw: 22,
+        }) as never;
+      const s1 = charger('s1', {
+        balancingMode: 'evse',
+        minPowerKw: 0,
+        sessions: [acSession('a', 1), acSession('b', 2)],
+      });
+      // s1 holds a 22 kW station limit but its credit profile is unknown: reserved at its
+      // maximum and retried (a known limit bounds it). s2 takes the rest.
+      const result = await allocateSite({
+        siteId: 'site-1',
+        strategy: 'equal_share',
+        hierarchy: site(s1),
+        stations: [s1],
+        previous: [
+          {
+            stationId: 'S1',
+            stationDbId: 's1',
+            allocatedKw: 22,
+            limit: acceptedLimit(22),
+            credit: {
+              limit: { state: 'unknown', mightKw: null },
+              until: '9999-12-31T23:59:59.000Z',
+            },
+          } as unknown as AppliedAllocation,
+        ],
+        storedLimits: new Map(),
+        energyAssets: 'read',
+        nowMs: Date.now(),
+      });
+      const retry = result.retries.find((r) => r.stationDbId === 's1');
+      expect(retry?.allocatedKw).toBeGreaterThan(0);
+      const limits = result.evseLimits.get('s1') ?? [];
+      expect(limits).toHaveLength(2);
+      // The retry carries every session at 6 A or pauses the rest.
+      for (const l of limits) {
+        expect(l.limitA == null || l.limitA === 0 || l.limitA >= 6 - 1e-6).toBe(true);
+      }
+    });
+
+    it('holds four charging DC stations no limit bounds and limits them once their sessions end (I10)', async () => {
+      const dc = (id: string): StationPowerInfo =>
+        charger(id, {
+          maxPowerKw: 50,
+          rateUnit: 'W',
+          minPowerKw: 0,
+          sessions: [{ ...session(`${id}-1`), kind: 'dc', ratingKw: 50 } as never],
+        });
+      let stations = ['d1', 'd2', 'd3', 'd4'].map(dc);
+      const tree = (): HierarchyNode[] => [
+        node({
+          type: 'panel',
+          id: 'p1',
+          maxContinuousKw: 100,
+          children: [
+            node({
+              maxContinuousKw: 22,
+              phases: 3,
+              perPhaseCapacityKw: 22 / 3,
+              stations: stations.map((st) => ({ ...st })),
+            }),
+          ],
+        }),
+      ];
+      const allocate = (previous: AppliedAllocation[] | null) =>
+        allocateSite({
+          siteId: 'site-1',
+          strategy: 'equal_share',
+          hierarchy: tree(),
+          stations,
+          previous,
+          storedLimits: new Map(),
+          energyAssets: 'read',
+          nowMs: Date.now(),
+        });
+      // Cycle 1: none limited yet, each reserved at its 50 kW maximum and charging:
+      // each is held, sent nothing, until its session ends.
+      const first = await allocate(null);
+      expect(first.retries).toEqual([]);
+      expect([...first.heldStations].sort()).toEqual(['d1', 'd2', 'd3', 'd4']);
+      expect([...first.reservedKw.keys()].sort()).toEqual(['d1', 'd2', 'd3', 'd4']);
+      // The sessions end: the next cycle sends each its limit, fitted alone.
+      stations = stations.map((st) => ({ ...st, hasActiveSession: false, sessions: [] }));
+      const second = await allocate(null);
+      expect([...second.heldStations]).toEqual([]);
+      expect(second.retries.map((r) => r.stationDbId).sort()).toEqual(['d1', 'd2', 'd3', 'd4']);
+      for (const r of second.retries) expect(r.allocatedKw).toBeLessThanOrEqual(22 + 1e-6);
+    });
+
+    it('holds a station with an open Charging Limit Check at its records and its test profiles at the maximum', async () => {
+      const idle = (id: string, extra: Partial<StationPowerInfo> = {}): StationPowerInfo =>
+        charger(id, { maxPowerKw: 22, rateUnit: 'W', minPowerKw: 0, ...extra });
+      const allocate = (stations: StationPowerInfo[], previous: AppliedAllocation[]) =>
+        allocateSite({
+          siteId: 'site-1',
+          strategy: 'equal_share',
+          hierarchy: [
+            node({
+              type: 'panel',
+              id: 'p1',
+              maxContinuousKw: 100,
+              children: [
+                node({ maxContinuousKw: 60, stations: stations.map((st) => ({ ...st })) }),
+              ],
+            }),
+          ],
+          stations,
+          previous,
+          storedLimits: new Map(),
+          energyAssets: 'read',
+          nowMs: Date.now(),
+        });
+      const held = (kw: number): AppliedAllocation =>
+        ({
+          stationId: 'C1',
+          stationDbId: 'c1',
+          allocatedKw: kw,
+          limit: acceptedLimit(kw),
+        }) as unknown as AppliedAllocation;
+      // A run is open, nothing sent yet: held and reserved at the limit it holds.
+      const open = await allocate(
+        [idle('c1', { limitCheck: { open: true, pendingTestProfiles: 0 } })],
+        [held(4)],
+      );
+      expect([...open.heldStations]).toEqual(['c1']);
+      expect(open.reservedKw.get('c1')).toBeCloseTo(4, 6);
+      expect(open.retries).toEqual([]);
+      expect(open.allocations.some((a) => a.stationDbId === 'c1')).toBe(false);
+      // A test profile awaits its clear after the run ended: still held, counted at its maximum.
+      const pending = await allocate(
+        [idle('c1', { limitCheck: { open: false, pendingTestProfiles: 1 } })],
+        [held(4)],
+      );
+      expect([...pending.heldStations]).toEqual(['c1']);
+      expect(pending.reservedKw.get('c1')).toBeCloseTo(22, 6);
+      expect(pending.retries).toEqual([]);
+      // The clear is confirmed: the station is managed again.
+      const free = await allocate([idle('c1')], [held(4)]);
+      expect([...free.heldStations]).toEqual([]);
+      expect(free.reservedKw.has('c1')).toBe(false);
+    });
+
+    it('limits a held station once every EVSE reports Available after a lost Ended (I10, M-c)', async () => {
+      const dc = (id: string, available: boolean): StationPowerInfo => ({
+        ...charger(id, {
+          maxPowerKw: 50,
+          rateUnit: 'W',
+          minPowerKw: 0,
+          sessions: [{ ...session(`${id}-1`), kind: 'dc', ratingKw: 50 } as never],
+        }),
+        evsesAllAvailable: available,
+      });
+      const allocate = (stations: StationPowerInfo[]) =>
+        allocateSite({
+          siteId: 'site-1',
+          strategy: 'equal_share',
+          hierarchy: [
+            node({
+              type: 'panel',
+              id: 'p1',
+              maxContinuousKw: 100,
+              children: [
+                node({
+                  maxContinuousKw: 22,
+                  phases: 3,
+                  perPhaseCapacityKw: 22 / 3,
+                  stations: stations.map((st) => ({ ...st })),
+                }),
+              ],
+            }),
+          ],
+          stations,
+          previous: null,
+          storedLimits: new Map(),
+          energyAssets: 'read',
+          nowMs: Date.now(),
+        });
+      // The Ended was lost: the session row stays active, the EVSE reports Available.
+      const ended = await allocate([dc('d1', true)]);
+      expect([...ended.heldStations]).toEqual([]);
+      const retry = ended.retries.find((r) => r.stationDbId === 'd1');
+      expect(retry?.allocatedKw).toBeGreaterThan(0);
+      expect(retry?.allocatedKw).toBeLessThanOrEqual(22 + 1e-6);
+      // A car still plugged in keeps the hold.
+      const plugged = await allocate([dc('d1', false)]);
+      expect([...plugged.heldStations]).toEqual(['d1']);
+      expect(plugged.retries).toEqual([]);
+    });
+
+    it('holds a station taking W with a known bound and no room, never 0 W, and sends it the room', () => {
+      const inW = new Map([['s1', { rateUnit: 'W' as const, voltageV: 230, phases: 3 }]]);
+      const sendW = (roomKw: number): number | undefined =>
+        reservedStationLimitsKw(
+          site(charger('s1', { rateUnit: 'W', minPowerKw: 0 })),
+          'equal_share',
+          new Map([['s1', 22]]),
+          othersLeaving(roomKw),
+          ['s1'],
+          new Map(),
+          inW,
+          new Map([['s1', 22]]),
+        ).get('s1');
+      expect(sendW(0)).toBeUndefined();
+      // A W limit counts in full on every phase: 3 kW of room is 1 kW on the phase left.
+      expect(sendW(3)).toBeCloseTo(1, 6);
+    });
+
+    it('gives a station limited per EVSE the 6 A floors of all its sessions', () => {
+      const two = charger('s1', {
+        balancingMode: 'evse',
+        sessions: [
+          { ...session('a'), kind: 'ac', evseNumber: 1 } as never,
+          { ...session('b'), kind: 'ac', evseNumber: 2 } as never,
+        ],
+      });
+      // No session is paused at 0 A: both keep their 6 A floors (D6).
+      expect(retry(two, 1)).toBeCloseTo(8.28, 6);
+    });
   });
 });
 
@@ -7182,5 +8111,247 @@ describe('clears that can remove the load management limit (review 8)', () => {
     expect(rule({ chargingProfilePurpose: 'TxProfile' })).toBe(false);
     expect(rule({ stackLevel: 0 })).toBe(false);
     expect(rule({ evseId: 1 })).toBe(false);
+  });
+});
+
+describe('session floors that do not fit (D6)', () => {
+  function circuit(stations: StationPowerInfo[]): HierarchyNode[] {
+    return [
+      {
+        type: 'panel',
+        id: 'p1',
+        name: 'Panel 1',
+        maxContinuousKw: 100,
+        safetyMarginKw: 0,
+        unmanagedLoadKw: 0,
+        currentDrawKw: 0,
+        stations: [],
+        children: circuitNodes(stations),
+        phases: 1,
+        breakerRatingAmps: 100,
+        voltageV: 230,
+        oversubscriptionRatio: 1.0,
+        phaseConnections: null,
+        phaseLoad: null,
+        perPhaseCapacityKw: null,
+      },
+    ];
+  }
+  function circuitNodes(stations: StationPowerInfo[]): HierarchyNode[] {
+    return [
+      {
+        type: 'circuit',
+        id: 'c1',
+        name: 'Circuit 1',
+        maxContinuousKw: 3,
+        safetyMarginKw: 0,
+        unmanagedLoadKw: 0,
+        currentDrawKw: 0,
+        stations,
+        children: [],
+        phases: 1,
+        breakerRatingAmps: 16,
+        voltageV: 230,
+        oversubscriptionRatio: 1.0,
+        phaseConnections: null,
+        phaseLoad: null,
+        perPhaseCapacityKw: null,
+      },
+    ];
+  }
+  const acSession = (id: string, evseNumber: number, startedAt: string) =>
+    ({
+      sessionId: id,
+      transactionId: `tx-${id}`,
+      evseNumber,
+      evseDbId: `evs-${id}`,
+      kind: 'ac',
+      ratingKw: 7.36,
+      ratingA: 32,
+      tariffId: null,
+      tariffMaxCurrentA: null,
+      phases: null,
+      startedAt: new Date(startedAt),
+    }) as never;
+  const charger = (id: string, extra: Partial<StationPowerInfo>): StationPowerInfo =>
+    makeStation({
+      id,
+      stationId: id.toUpperCase(),
+      circuitId: 'c1',
+      maxPowerKw: 22,
+      rateUnit: 'A',
+      circuitVoltageV: 230,
+      circuitPhases: 1,
+      ...extra,
+    });
+  // u: two sessions, 6 A each on 230 V is 2.76 kW; t: one session, priority higher.
+  const site = () => {
+    const u = charger('u', {
+      loadPriority: 1,
+      sessions: [
+        acSession('u-early', 1, '2026-11-27T08:00:00Z'),
+        acSession('u-late', 2, '2026-11-27T09:00:00Z'),
+      ],
+    });
+    const t = charger('t', {
+      loadPriority: 5,
+      sessions: [acSession('t-1', 1, '2026-11-27T08:30:00Z')],
+    });
+    return { u, t };
+  };
+  const run = (u: StationPowerInfo, t: StationPowerInfo, previousExtra: object = {}) =>
+    allocateSite({
+      siteId: 'site-1',
+      strategy: 'equal_share',
+      hierarchy: circuit([u, t]),
+      stations: [u, t],
+      previous: [
+        {
+          stationId: 'U',
+          stationDbId: 'u',
+          allocatedKw: 3,
+          limit: acceptedLimit(3),
+          ...previousExtra,
+        },
+        { stationId: 'T', stationDbId: 't', allocatedKw: 3, limit: acceptedLimit(3) },
+      ] as unknown as AppliedAllocation[],
+      storedLimits: new Map(),
+      energyAssets: 'read',
+      nowMs: Date.now(),
+    });
+  const kwOf = (result: { allocations: AllocationResult[] }, id: string): number =>
+    result.allocations.find((a) => a.stationDbId === id)?.allocatedKw ?? Number.NaN;
+
+  it('sends every station at least its session floors, never 0 A to a car', async () => {
+    const { u, t } = site();
+    const result = await run(u, t);
+    // u is cut first but sent its two 1.38 kW floors; t its one, though they do not fit.
+    expect(kwOf(result, 'u')).toBeCloseTo(2.76, 6);
+    expect(kwOf(result, 't')).toBeCloseTo(1.38, 6);
+  });
+
+  it('sends the base limit under a credit at least the session floors (I11)', async () => {
+    const b = charger('b', { sessions: [acSession('b-1', 1, '2026-11-27T08:00:00Z')] });
+    const [c1] = circuitNodes([b]);
+    if (c1 == null) throw new Error('no circuit');
+    // Without the battery reading the root has no room: the base share is 0.
+    const root: HierarchyNode = {
+      ...c1,
+      type: 'transformer',
+      id: 'root',
+      maxContinuousKw: 3,
+      stations: [],
+      supplyCreditKw: 3,
+      supplyLoadKw: 0,
+      fallbackSupplyLoadKw: 3,
+      fallbackSupplySinglePhaseLoadKw: 3,
+      energyAssets: [
+        {
+          id: 'ena_bat',
+          name: 'Battery',
+          type: 'battery',
+          phases: 1,
+          telemetry: 'api',
+          connection: 'transformer',
+          state: 'fresh',
+          creditKw: 3,
+          loadKw: 0,
+          creditApplied: true,
+          readingReceivedAt: new Date(),
+          socPercent: 80,
+          freshUntil: new Date(Date.now() + 10 * 60_000),
+        },
+      ],
+      children: [c1],
+    };
+    const result = await allocateSite({
+      siteId: 'site-1',
+      strategy: 'equal_share',
+      hierarchy: [root],
+      stations: [b],
+      previous: [
+        { stationId: 'B', stationDbId: 'b', allocatedKw: 3, limit: acceptedLimit(3) },
+      ] as unknown as AppliedAllocation[],
+      storedLimits: new Map(),
+      energyAssets: 'read',
+      nowMs: Date.now(),
+    });
+    expect(kwOf(result, 'b')).toBeGreaterThan(1.38);
+    // When the credit ends the base is in force: never below the 1.38 kW floor.
+    expect(result.baseKw.get('b')).toBeCloseTo(1.38, 6);
+  });
+
+  it('ends the latest session of the lowest-priority station whose floors do not fit', async () => {
+    const { u, t } = site();
+    const result = await run(u, t);
+    expect(result.sessionStops).toEqual([
+      { stationDbId: 'u', stationId: 'U', sessionId: 'u-late', transactionId: 'tx-u-late' },
+    ]);
+  });
+
+  it('sends no second stop while one in flight lets the floors fit', async () => {
+    const { u, t } = site();
+    const stop = { sessionId: 'u-late', transactionId: 'tx-u-late', commandId: 'c1' };
+    const result = await run(u, t, { sessionStops: [{ ...stop, sentAtMs: Date.now() }] });
+    expect(result.sessionStops).toEqual([]);
+    // The ended session keeps counting at its floor until the station reports it ended.
+    expect(kwOf(result, 'u')).toBeCloseTo(2.76, 6);
+    // A stop that timed out ends nothing: the next session goes.
+    const late = await run(u, t, { sessionStops: [{ ...stop, sentAtMs: 1 }] });
+    expect(late.sessionStops?.map((s) => s.sessionId)).toEqual(['u-early']);
+  });
+
+  it('ends as many sessions in one cycle as the floors need', async () => {
+    const { u, t } = site();
+    const [panel] = circuit([u, t]);
+    const [c1] = panel?.children ?? [];
+    if (panel == null || c1 == null) throw new Error('no circuit');
+    const result = await allocateSite({
+      siteId: 'site-1',
+      strategy: 'equal_share',
+      hierarchy: [{ ...panel, children: [{ ...c1, maxContinuousKw: 1.5 }] }],
+      stations: [u, t],
+      previous: [
+        { stationId: 'U', stationDbId: 'u', allocatedKw: 1, limit: acceptedLimit(1) },
+        { stationId: 'T', stationDbId: 't', allocatedKw: 1, limit: acceptedLimit(1) },
+      ] as unknown as AppliedAllocation[],
+      storedLimits: new Map(),
+      energyAssets: 'read',
+      nowMs: Date.now(),
+    });
+    expect(result.sessionStops?.map((s) => s.sessionId)).toEqual(['u-late', 'u-early']);
+  });
+
+  it('ends a session of a station held for its Charging Limit Check, which holds profiles only', async () => {
+    const { u, t } = site();
+    const held = { ...u, limitCheck: { open: true, pendingTestProfiles: 0 } };
+    const result = await run(held, t);
+    // u is reserved at the 3 kW it holds: after its latest session the floors still do not fit.
+    expect(result.sessionStops).toEqual([
+      { stationDbId: 'u', stationId: 'U', sessionId: 'u-late', transactionId: 'tx-u-late' },
+      { stationDbId: 't', stationId: 'T', sessionId: 't-1', transactionId: 'tx-t-1' },
+    ]);
+  });
+
+  it('never ends a session of a charging station no limit bounds (I10)', async () => {
+    const { u, t } = site();
+    const result = await run(u, t, { limit: { state: 'refused', mightKw: null } });
+    // u refused its limit: it is held until its sessions end, so t's session ends instead.
+    expect(result.sessionStops).toEqual([
+      { stationDbId: 't', stationId: 'T', sessionId: 't-1', transactionId: 'tx-t-1' },
+    ]);
+  });
+
+  it('ends a session of a station whose limit reply is lost (I11)', async () => {
+    const { u, t } = site();
+    const result = await run(u, t, {
+      limit: { state: 'lost', commandId: 'c1', sentKw: 3, mightKw: 3, sentInW: false },
+    });
+    expect(result.sessionStops?.[0]).toEqual({
+      stationDbId: 'u',
+      stationId: 'U',
+      sessionId: 'u-late',
+      transactionId: 'tx-u-late',
+    });
   });
 });

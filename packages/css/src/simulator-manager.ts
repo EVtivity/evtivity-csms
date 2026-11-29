@@ -96,6 +96,8 @@ export class SimulatorManager {
   // The model and serial number each running simulator reports in its
   // BootNotification, read when it started.
   private readonly startedIdentity = new Map<string, string>();
+  // The device profile each running simulator was built with (null: the OCPP specification).
+  private readonly startedDeviceProfile = new Map<string, string | null>();
   // Optional: when set, dispatchAction publishes a {commandId, success,
   // error?} message to css_command_results so the API can surface
   // simulator-side rejects (e.g. "Cable not plugged in") to the operator.
@@ -252,6 +254,7 @@ export class SimulatorManager {
           cs.security_profile,
           s.target_url,
           s.password,
+          s.device_profile,
           cs.model,
           cs.serial_number,
           cs.firmware_version,
@@ -340,6 +343,11 @@ export class SimulatorManager {
           console.log(
             `[simulator-manager] Model or serial number changed for ${stationId}, restarting`,
           );
+        } else if (
+          this.startedDeviceProfile.has(stationId) &&
+          this.startedDeviceProfile.get(stationId) !== deviceProfileOf(row)
+        ) {
+          console.log(`[simulator-manager] Device profile changed for ${stationId}, restarting`);
         } else if (existing.cssStationId === (row.id as string)) {
           // Same station still running. Leave healthy ones alone; restart one
           // that jammed during a cold-start storm (booted but never finished
@@ -456,6 +464,7 @@ export class SimulatorManager {
         serialNumber: identity.serialNumber,
         firmwareVersion: (current['firmware_version'] as string | null) ?? '1.0.0',
         evses: evsesByStation.get(stationPk) ?? [],
+        ...(deviceProfileOf(row) != null ? { deviceProfile: deviceProfileOf(row) as string } : {}),
         ...(passwordVal != null ? { password: passwordVal } : {}),
         ...(clientCertVal != null ? { clientCert: clientCertVal } : {}),
         ...(clientKeyVal != null ? { clientKey: clientKeyVal } : {}),
@@ -468,6 +477,7 @@ export class SimulatorManager {
         // Add to map BEFORE start() to prevent duplicate creation during async boot
         this.simulators.set(stationId, sim);
         this.startedIdentity.set(stationId, identity.key);
+        this.startedDeviceProfile.set(stationId, deviceProfileOf(row));
         await sim.start();
         this.clockAlignedScheduler.register(sim);
         console.log(`[simulator-manager] Started simulator: ${stationId}`);
@@ -477,6 +487,7 @@ export class SimulatorManager {
         // and the next sync starts a fresh simulator for the station.
         this.simulators.delete(stationId);
         this.startedIdentity.delete(stationId);
+        this.startedDeviceProfile.delete(stationId);
         await sim.stop().catch(() => {});
         const msg = err instanceof Error ? err.message : String(err);
         console.log(`[simulator-manager] Failed to start simulator ${stationId}: ${msg}`);
@@ -496,6 +507,7 @@ export class SimulatorManager {
         this.simulators.delete(stationId);
         this.healAttempts.delete(stationId);
         this.startedIdentity.delete(stationId);
+        this.startedDeviceProfile.delete(stationId);
         console.log(`[simulator-manager] Stopped simulator: ${stationId}`);
       }
     }
@@ -846,6 +858,12 @@ export class SimulatorManager {
 }
 
 type IdentityRow = Record<string, unknown>;
+
+/** The device profile a css_stations row names, or null. */
+function deviceProfileOf(row: Record<string, unknown>): string | null {
+  const value = row['device_profile'];
+  return typeof value === 'string' && value !== '' ? value : null;
+}
 
 /** The model and serial number a simulator reports for a station row. */
 function stationIdentity(

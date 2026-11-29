@@ -21,7 +21,11 @@ import { connectionName, permissionCatalog } from '@evtivity/lib';
 const DATABASE_URL =
   process.env['DATABASE_URL'] ?? 'postgres://evtivity:evtivity@localhost:5433/evtivity';
 
-const sql = postgres(DATABASE_URL, { max: 1, connection: { application_name: connectionName() } });
+const sql = postgres(DATABASE_URL, {
+  max: 1,
+  connection: { application_name: connectionName() },
+  infer: true,
+});
 const adminPermissions = permissionCatalog.defaultsFor('admin');
 
 try {

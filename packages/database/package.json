@@ -32,7 +32,7 @@
     "argon2": "^0.44.0",
     "drizzle-orm": "^0.45.2",
     "nanoid": "^6.0.1",
-    "postgres": "^3.4.5",
+    "postgres": "^4.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

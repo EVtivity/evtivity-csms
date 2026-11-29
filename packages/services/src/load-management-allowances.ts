@@ -10,7 +10,11 @@ import {
   EPSILON_KW,
 } from './load-management-model.js';
 import type { StationRate } from './load-management-profiles.js';
-import { toResult, computeHierarchicalAllocation } from './load-management-allocation.js';
+import {
+  toResult,
+  computeHierarchicalAllocation,
+  stationMinKw,
+} from './load-management-allocation.js';
 import { unitBoxKw } from './load-management-unit-boxes.js';
 
 /**
@@ -54,17 +58,53 @@ export function startAllowances(
   return fitIdleAllowances(roots, strategy, managed, reservedKw, idle, rates);
 }
 
-/** A station's start allowance: its minimum, else 6 A on every phase of its circuit, at most its maximum. */
-function startAllowanceKw(
+/**
+ * A station's start allowance: its minimum, else 6 A on every phase of its
+ * circuit per session, at most its maximum and its smallest unit box.
+ */
+export function startAllowanceKw(
   station: StationPowerInfo,
   rate: StationRate | undefined,
   sessions = 1,
 ): number {
+  const sixAmps = sixAmpsKw(station, rate, sessions);
+  return withinStationCaps(station, rate, station.minPowerKw > 0 ? station.minPowerKw : sixAmps);
+}
+
+/**
+ * The least a reserved station with charging sessions is sent as its retry,
+ * at most its maximum and its smallest unit box: its minimum, and for a
+ * limit in A 6 A on every phase of its circuit per session (an A limit holds
+ * every phase, so less would hold each car below 6 A). A W limit may land in
+ * full on one phase; its 6 A per session is the stop floor the caller adds.
+ */
+export function chargingRetryFloorKw(
+  station: StationPowerInfo,
+  rate: StationRate | undefined,
+  sessions: number,
+): number {
+  const sixAmps = rate?.rateUnit === 'W' ? 0 : sixAmpsKw(station, rate, sessions);
+  return withinStationCaps(station, rate, Math.max(station.minPowerKw, sixAmps));
+}
+
+function sixAmpsKw(
+  station: StationPowerInfo,
+  rate: StationRate | undefined,
+  sessions: number,
+): number {
   const voltageV = rate?.voltageV ?? station.circuitVoltageV;
   const phases = rate?.phases ?? station.circuitPhases ?? 1;
-  const sixAmpsKw =
-    voltageV != null && voltageV > 0 ? acMinimumKw(voltageV, phases) * Math.max(1, sessions) : 0;
-  let kw = station.minPowerKw > 0 ? station.minPowerKw : sixAmpsKw;
+  return voltageV != null && voltageV > 0
+    ? acMinimumKw(voltageV, phases) * Math.max(1, sessions)
+    : 0;
+}
+
+function withinStationCaps(
+  station: StationPowerInfo,
+  rate: StationRate | undefined,
+  wantedKw: number,
+): number {
+  let kw = wantedKw;
   if (station.maxPowerKw > 0) kw = Math.min(kw, station.maxPowerKw);
   const unitCap = smallestUnitBudgetKw(station, rate);
   if (unitCap != null) kw = Math.min(kw, unitCap);
@@ -125,7 +165,11 @@ export function fitIdleAllowances(
   for (const station of managed) {
     if (!station.isOnline || !station.hasActiveSession || fixed.has(station.id)) continue;
     const sessions = (station.sessions ?? []).length;
-    fixed.set(station.id, startAllowanceKw(station, rates.get(station.id), sessions));
+    // A charging station keeps room for its whole minimum, its 6 A session floors included.
+    fixed.set(
+      station.id,
+      Math.max(startAllowanceKw(station, rates.get(station.id), sessions), stationMinKw(station)),
+    );
   }
   const asStarting = (station: StationPowerInfo): StationPowerInfo => {
     const kw = wanted.get(station.id);

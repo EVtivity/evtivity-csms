@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   mergeLockedPlanEntries,
   patchSitePlanEntries,
-  recordChargingPlanProfileReply,
   writeSitePlan,
   type DepartureDb,
 } from '../lib/vehicle-departures.js';
@@ -73,89 +72,6 @@ describe('patchSitePlanEntries', () => {
         fakeTx(undefined).tx,
       ),
     ).toBe(0);
-  });
-});
-
-describe('recordChargingPlanProfileReply', () => {
-  const at = new Date('2026-11-02T01:05:00Z');
-  const sent = (state = 'sent', extra: Record<string, unknown> = {}) => [
-    entry('ses_1', { profile: { id: 7, hash: 'h', slotStartMs: 0, state, sentAt: 'x', ...extra } }),
-  ];
-  const profileOf = (fake: Fake) =>
-    (fake.sets[0]?.['plan'] as Array<{ profile: Record<string, unknown> }>)[0]?.profile;
-
-  it('marks a refused profile rejected with its time and the refused unit', async () => {
-    const fake = fakeTx(sent());
-    expect(
-      await recordChargingPlanProfileReply(
-        'sta_a',
-        7,
-        'rejected',
-        at,
-        { rejectedUnit: 'W' },
-        fake.tx,
-      ),
-    ).toEqual({ siteId: 'sit_a', changed: true, stale: false });
-    expect(profileOf(fake)).toMatchObject({
-      state: 'rejected',
-      rejectedAt: at.toISOString(),
-      repliedAt: at.toISOString(),
-      rejectedUnits: ['W'],
-    });
-  });
-
-  it('adds a second refused unit to a profile already rejected', async () => {
-    const fake = fakeTx(sent('rejected', { rejectedUnits: ['W'] }));
-    const result = await recordChargingPlanProfileReply(
-      'sta_a',
-      7,
-      'rejected',
-      at,
-      { rejectedUnit: 'A' },
-      fake.tx,
-    );
-    expect(result?.changed).toBe(true);
-    expect(profileOf(fake)?.['rejectedUnits']).toEqual(['W', 'A']);
-  });
-
-  it('records no answer as not sent, never as a refusal', async () => {
-    const fake = fakeTx(sent());
-    await recordChargingPlanProfileReply('sta_a', 7, 'not_sent', at, {}, fake.tx);
-    expect(profileOf(fake)).toMatchObject({ state: 'not_sent', repliedAt: at.toISOString() });
-    expect(profileOf(fake)?.['rejectedAt']).toBeUndefined();
-  });
-
-  it('ignores a reply to an older profile with another hash', async () => {
-    const fake = fakeTx(sent());
-    expect(
-      await recordChargingPlanProfileReply('sta_a', 7, 'rejected', at, { hash: 'old' }, fake.tx),
-    ).toEqual({ siteId: 'sit_a', changed: false, stale: true });
-    expect(fake.sets).toEqual([]);
-    const matching = fakeTx(sent());
-    await recordChargingPlanProfileReply('sta_a', 7, 'accepted', at, { hash: 'h' }, matching.tx);
-    expect(profileOf(matching)?.['state']).toBe('accepted');
-  });
-
-  it('writes nothing for the same answer again', async () => {
-    const fake = fakeTx(sent('accepted'));
-    expect(await recordChargingPlanProfileReply('sta_a', 7, 'accepted', at, {}, fake.tx)).toEqual({
-      siteId: 'sit_a',
-      changed: false,
-      stale: false,
-    });
-    expect(fake.sets).toEqual([]);
-  });
-
-  it('ignores a profile no plan entry sent', async () => {
-    expect(
-      await recordChargingPlanProfileReply('sta_a', 8, 'rejected', at, {}, fakeTx(sent()).tx),
-    ).toBeNull();
-    expect(
-      await recordChargingPlanProfileReply('sta_b', 7, 'rejected', at, {}, fakeTx(sent()).tx),
-    ).toBeNull();
-    expect(
-      await recordChargingPlanProfileReply('sta_a', 7, 'rejected', at, {}, fakeTx(undefined).tx),
-    ).toBeNull();
   });
 });
 

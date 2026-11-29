@@ -107,13 +107,19 @@ vi.mock('@evtivity/database', async () => ({
   panels: {},
   loadAllocationLog: {},
   loadAllocationEntries: {},
+  unmanagedLoads: {},
   isFleetChargingEnabled: () => isFleetChargingEnabledMock() as unknown,
   isFleetEnabled: () => isFleetEnabledMock() as unknown,
   markSitePlanStale: (...args: unknown[]) => markSitePlanStaleMock(...args) as unknown,
-  client: {},
+  client: (...args: unknown[]) => clientQueryMock(...args) as unknown,
   clearEvseLimitsRefused: (...args: unknown[]) => clearEvseLimitsRefusedMock(...args) as unknown,
+  setStationLoadLimitMethod: (...args: unknown[]) => setLimitMethodMock(...args) as unknown,
+  setStationLoadBalancingMode: (...args: unknown[]) => setModeMock(...args) as unknown,
+  applyStationLimitEvent: (...args: unknown[]) => applyLimitEventMock(...args) as unknown,
   toIsoOrNull: (value: Date | string | null) =>
     value == null ? null : new Date(value).toISOString(),
+  parseUnboundBreach: (value: unknown) =>
+    value != null && typeof (value as { since?: unknown }).since === 'string' ? value : null,
 }));
 
 vi.mock('../lib/charging-plan-view.js', async () => {
@@ -142,6 +148,11 @@ vi.mock('drizzle-orm', () => ({
   isNotNull: vi.fn(),
 }));
 
+vi.mock('@evtivity/services/station-limit-check.service', () => ({
+  stationLimitMethodStatuses: vi.fn(async (_sql: unknown, ids: string[]) =>
+    Promise.resolve(new Map(ids.map((id) => [id, 'confirmed']))),
+  ),
+}));
 vi.mock('../lib/site-access.js', () => ({
   getUserSiteIds: vi.fn().mockResolvedValue(null),
   isAllSiteUser: vi.fn().mockResolvedValue(true),
@@ -166,8 +177,9 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
       allocations,
       evseLimits: new Map(),
       evseDefaults: new Map(),
-      boxChecks: new Map(),
+      connectorStations: new Set<string>(),
       retries: [],
+      heldStations: new Set<string>(),
       storedLimits: new Map(),
       holdRaises: false,
     };
@@ -243,6 +255,17 @@ vi.mock('@evtivity/services/load-management-allocation', () => ({
 
 const siteAuditMock = vi.fn().mockResolvedValue(undefined);
 const clearEvseLimitsRefusedMock = vi.fn().mockResolvedValue(false);
+const setLimitMethodMock = vi.fn();
+const setModeMock = vi.fn();
+const MODE_WRITE = {
+  stationOcppId: 'STATION-001',
+  modeBefore: 'station',
+  evseLimitsRefusedAt: null,
+  methodBefore: null,
+};
+const STATION_KIND = { method: null, balancing_mode: 'station', unit_box_budgets: false };
+const clientQueryMock = vi.fn().mockResolvedValue([STATION_KIND]);
+const applyLimitEventMock = vi.fn().mockResolvedValue(true);
 const markSitePlanStaleMock = vi.fn().mockResolvedValue(true);
 const stationAuditMock = vi.fn().mockResolvedValue(undefined);
 vi.mock('../lib/load-management-audit.js', () => ({
@@ -255,6 +278,7 @@ import { loadManagementRoutes } from '../routes/load-management.js';
 import { clearLoadManagementProfiles } from '@evtivity/services/load-management-send';
 import { clearPlanProfilesOnDisable } from '@evtivity/services/load-management-plan-bridge';
 import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
+import { parseAppliedAllocations } from '@evtivity/services/load-limit-entries';
 
 const VALID_SITE_ID = 'sit_000000000001';
 const VALID_STATION_ID = 'sta_000000000001';
@@ -381,6 +405,10 @@ describe('Load management routes', () => {
     expect(body.config.isEnabled).toBe(true);
     expect(Array.isArray(body.hierarchy)).toBe(true);
     expect(Array.isArray(body.stations)).toBe(true);
+    for (const st of body.stations as Array<Record<string, unknown>>) {
+      expect(st['limitCheckStatus']).toBe('confirmed');
+      expect(st['limitRefusalBackoff']).toBe(false);
+    }
     // NODE_ENV test allows simulated battery and solar readings.
     expect(body.simulatedEnergyAssetsAllowed).toBe(true);
   });
@@ -461,8 +489,9 @@ describe('Load management routes', () => {
         creditValidToMs: null,
         evseLimits: new Map([[VALID_STATION_ID, [limit]]]),
         evseDefaults: new Map(),
-        boxChecks: new Map(),
+        connectorStations: new Set<string>(),
         retries: [],
+        heldStations: new Set<string>(),
         storedLimits: new Map(),
         holdRaises: false,
       });
@@ -504,8 +533,135 @@ describe('Load management routes', () => {
           phaseSwitchingSupported: false,
           phaseToUse: null,
           sessionId: 'ses_1',
+          idle: false,
         },
       ]);
+    });
+
+    async function getWithApplied(entries: unknown[]): Promise<Array<Record<string, unknown>>> {
+      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-entries')>(
+        '@evtivity/services/load-limit-entries',
+      );
+      vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
+      try {
+        setupDbResults([
+          {
+            siteId: VALID_SITE_ID,
+            strategy: 'equal_share',
+            isEnabled: true,
+            departureBufferMinutes: 30,
+            appliedAllocations: entries,
+          },
+        ]);
+        allocation(true);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/sites/${VALID_SITE_ID}/load-management`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(res.statusCode).toBe(200);
+        return JSON.parse(res.body).stations[0].evseLimits as Array<Record<string, unknown>>;
+      } finally {
+        vi.mocked(parseAppliedAllocations).mockImplementation(() => null);
+      }
+    }
+
+    function evseDefaultsEntry(method: 'evse_defaults' | undefined) {
+      const defaultOf = (evseNumber: number, limitA: number) => ({
+        evseNumber,
+        unitId: 'unt_box2',
+        kind: 'ac',
+        limitA,
+        limitKw: limitA * 0.69,
+        rateUnit: 'A',
+        stackLevel: 1,
+      });
+      return [
+        {
+          stationId: 'CS-1',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 8.28,
+          ...(method != null ? { method } : {}),
+          evseDefaults: [defaultOf(1, 6), defaultOf(4, 0), defaultOf(3, 6)],
+        },
+      ];
+    }
+
+    it('GET adds the idle EVSEs of a station on EVSE Default Limits with their default', async () => {
+      const limits = await getWithApplied(evseDefaultsEntry('evse_defaults'));
+      expect(limits.map((l) => [l['evseNumber'], l['idle']])).toEqual([
+        [1, false],
+        [3, true],
+        [4, true],
+      ]);
+      expect(limits[1]).toEqual({
+        evseNumber: 3,
+        unitId: 'unt_box2',
+        kind: 'ac',
+        limitA: 6,
+        limitKw: 6 * 0.69,
+        phases: null,
+        reason: 'evse_default',
+        paused: false,
+        phaseSwitchingSupported: false,
+        phaseToUse: null,
+        idle: true,
+        rateUnit: 'A',
+      });
+      expect(limits[2]).toMatchObject({ evseNumber: 4, limitA: 0, idle: true });
+    });
+
+    it('GET adds no idle EVSE to a station on the whole-station limit', async () => {
+      const limits = await getWithApplied(evseDefaultsEntry(undefined));
+      expect(limits).toHaveLength(1);
+      expect(limits[0]).toMatchObject({ evseNumber: 1, idle: false });
+    });
+
+    it('GET shows the unbound breach by OCPP id only while load management is on', async () => {
+      const breach = {
+        since: '2026-11-27T10:00:00.000Z',
+        nodes: [
+          {
+            nodeId: 'cir_1',
+            nodeName: 'Circuit',
+            nodeType: 'circuit',
+            stationDbIds: [VALID_STATION_ID, 'sta_unknown00001'],
+          },
+        ],
+      };
+      const get = async (isEnabled: boolean, unboundBreach: unknown) => {
+        setupDbResults([
+          {
+            siteId: VALID_SITE_ID,
+            strategy: 'equal_share',
+            isEnabled,
+            departureBufferMinutes: 30,
+            unboundBreach,
+          },
+        ]);
+        allocation(isEnabled);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/sites/${VALID_SITE_ID}/load-management`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(res.statusCode).toBe(200);
+        return JSON.parse(res.body).unboundBreach as unknown;
+      };
+      expect(await get(true, breach)).toEqual({
+        since: breach.since,
+        nodes: [
+          {
+            nodeId: 'cir_1',
+            nodeName: 'Circuit',
+            nodeType: 'circuit',
+            stationIds: ['STATION-001', 'sta_unknown00001'],
+          },
+        ],
+      });
+      expect(await get(false, breach)).toBeNull();
+      expect(await get(true, { since: breach.since, nodes: [] })).toBeNull();
+      expect(await get(true, null)).toBeNull();
     });
 
     it('GET shows phase switching of the EVSE and the phase its car is sent to', async () => {
@@ -550,8 +706,9 @@ describe('Load management routes', () => {
         creditValidToMs: null,
         evseLimits: new Map([[VALID_STATION_ID, [{ ...limit, phases: 1, phaseToUse: 2 }]]]),
         evseDefaults: new Map(),
-        boxChecks: new Map(),
+        connectorStations: new Set<string>(),
         retries: [],
+        heldStations: new Set<string>(),
         storedLimits: new Map(),
         holdRaises: false,
       });
@@ -615,12 +772,13 @@ describe('Load management routes', () => {
       expect(station.evseLimits).toEqual([]);
     });
 
-    it('PATCH load-balancing-mode stores the mode, clears a refusal, resends and audits', async () => {
+    it('PATCH load-balancing-mode stores the mode through its writer, clears a refusal and audits', async () => {
       clearEvseLimitsRefusedMock.mockResolvedValueOnce(true);
-      setupDbResults(
-        [{ loadBalancingMode: 'evse', evseLimitsRefusedAt: new Date('2026-11-24T09:00:00Z') }],
-        [{ id: VALID_STATION_ID, stationId: 'STATION-001' }],
-      );
+      setModeMock.mockResolvedValueOnce({
+        ...MODE_WRITE,
+        modeBefore: 'evse',
+        evseLimitsRefusedAt: new Date('2026-11-24T09:00:00Z'),
+      });
       const res = await app.inject({
         method: 'PATCH',
         url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-balancing-mode`,
@@ -634,7 +792,13 @@ describe('Load management routes', () => {
         loadBalancingMode: 'evse',
         evseLimitsRefusedAt: null,
       });
+      expect(setModeMock).toHaveBeenCalledWith(expect.anything(), {
+        siteId: VALID_SITE_ID,
+        stationId: VALID_STATION_ID,
+        mode: 'evse',
+      });
       expect(clearEvseLimitsRefusedMock).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID);
+      expect(stationAuditMock).toHaveBeenCalledTimes(1);
       expect(stationAuditMock).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID, {
         before: { loadBalancingMode: 'evse', evseLimitsRefusedAt: '2026-11-24T09:00:00.000Z' },
         after: { loadBalancingMode: 'evse', evseLimitsRefusedAt: null },
@@ -642,11 +806,160 @@ describe('Load management routes', () => {
       });
     });
 
+    it('PATCH load-limit-method stores the method, retires the old profiles and audits', async () => {
+      vi.mocked(clearLoadManagementProfiles).mockClear();
+      setLimitMethodMock.mockResolvedValueOnce({ before: null, stationOcppId: 'STATION-001' });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-method`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { method: 'evse_defaults_l0' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body)).toEqual({
+        id: VALID_STATION_ID,
+        stationId: 'STATION-001',
+        loadLimitMethod: 'evse_defaults_l0',
+      });
+      expect(setLimitMethodMock).toHaveBeenCalledWith(expect.anything(), {
+        siteId: VALID_SITE_ID,
+        stationId: VALID_STATION_ID,
+        method: 'evse_defaults_l0',
+      });
+      // The entry moves inside the method write's transaction, never as a second write.
+      expect(applyLimitEventMock).not.toHaveBeenCalled();
+      // Nothing is cleared at once: the old method's profiles keep bounding the
+      // station until the cycle no longer needs them (M1).
+      expect(clearLoadManagementProfiles).not.toHaveBeenCalled();
+      expect(stationAuditMock).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID, {
+        before: { loadLimitMethod: null },
+        after: { loadLimitMethod: 'evse_defaults_l0' },
+        notes: 'load limit method changed',
+      });
+    });
+
+    it('PATCH load-limit-method clears and audits nothing when the method is unchanged', async () => {
+      vi.mocked(clearLoadManagementProfiles).mockClear();
+      applyLimitEventMock.mockClear();
+      setLimitMethodMock.mockResolvedValueOnce({
+        before: 'station_max',
+        stationOcppId: 'STATION-001',
+      });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-method`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { method: 'station_max' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(applyLimitEventMock).not.toHaveBeenCalled();
+      expect(clearLoadManagementProfiles).not.toHaveBeenCalled();
+      expect(stationAuditMock).not.toHaveBeenCalled();
+    });
+
+    it('PATCH load-limit-method answers 409 and changes nothing while the station charges', async () => {
+      vi.mocked(clearLoadManagementProfiles).mockClear();
+      applyLimitEventMock.mockClear();
+      stationAuditMock.mockClear();
+      setLimitMethodMock.mockResolvedValueOnce({
+        before: null,
+        stationOcppId: 'STATION-001',
+        activeSession: true,
+      });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-method`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { method: 'evse_defaults_l0' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toMatchObject({ code: 'STATION_HAS_ACTIVE_SESSION' });
+      expect(applyLimitEventMock).not.toHaveBeenCalled();
+      expect(clearLoadManagementProfiles).not.toHaveBeenCalled();
+      expect(stationAuditMock).not.toHaveBeenCalled();
+    });
+
+    it('PATCH load-limit-method answers 409 when the writer refuses the Whole-Station Limit', async () => {
+      for (const method of ['station_max', null]) {
+        setLimitMethodMock.mockResolvedValueOnce({
+          before: 'evse_defaults_l1',
+          stationOcppId: 'STATION-001',
+          needsStationMode: true,
+        });
+        const res = await app.inject({
+          method: 'PATCH',
+          url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-method`,
+          headers: { authorization: `Bearer ${token}` },
+          payload: { method },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(JSON.parse(res.body)).toMatchObject({
+          code: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
+        });
+      }
+      expect(stationAuditMock).not.toHaveBeenCalled();
+    });
+
+    it('PATCH load-balancing-mode audits the method the writer set for a box station', async () => {
+      setModeMock.mockResolvedValueOnce({
+        ...MODE_WRITE,
+        methodBefore: 'station_max',
+        methodAfter: 'evse_defaults_l1',
+      });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-balancing-mode`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { mode: 'evse' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(stationAuditMock).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID, {
+        before: { loadLimitMethod: 'station_max' },
+        after: { loadLimitMethod: 'evse_defaults_l1' },
+        notes: 'load limit method set for per-EVSE balancing with unit box budgets',
+      });
+      expect(stationAuditMock).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID, {
+        before: { loadBalancingMode: 'station', evseLimitsRefusedAt: null },
+        after: { loadBalancingMode: 'evse', evseLimitsRefusedAt: null },
+        notes: 'load balancing mode changed',
+      });
+    });
+
+    it('PATCH load-balancing-mode answers 409 and audits nothing while a box station charges', async () => {
+      setModeMock.mockResolvedValueOnce({ ...MODE_WRITE, activeSession: true });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-balancing-mode`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { mode: 'evse' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(JSON.parse(res.body)).toMatchObject({ code: 'STATION_HAS_ACTIVE_SESSION' });
+      expect(clearEvseLimitsRefusedMock).not.toHaveBeenCalled();
+      expect(stationAuditMock).not.toHaveBeenCalled();
+    });
+
+    it('PATCH load-limit-method refuses an unknown method and a station of another site', async () => {
+      const bad = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-method`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { method: 'evse_defaults' },
+      });
+      expect(bad.statusCode).toBe(400);
+      setLimitMethodMock.mockResolvedValueOnce(undefined);
+      const missing = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-limit-method`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { method: null },
+      });
+      expect(missing.statusCode).toBe(404);
+      expect(JSON.parse(missing.body).code).toBe('STATION_NOT_FOUND');
+    });
+
     it('PATCH load-balancing-mode writes no audit row when nothing changed', async () => {
-      setupDbResults(
-        [{ loadBalancingMode: 'station', evseLimitsRefusedAt: null }],
-        [{ id: VALID_STATION_ID, stationId: 'STATION-001' }],
-      );
+      setModeMock.mockResolvedValueOnce(MODE_WRITE);
       const res = await app.inject({
         method: 'PATCH',
         url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-balancing-mode`,
@@ -665,7 +978,8 @@ describe('Load management routes', () => {
         payload: { mode: 'unit' },
       });
       expect(bad.statusCode).toBe(400);
-      setupDbResults([], []);
+      expect(setModeMock).not.toHaveBeenCalled();
+      setModeMock.mockResolvedValueOnce(undefined);
       const missing = await app.inject({
         method: 'PATCH',
         url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-balancing-mode`,
@@ -992,6 +1306,7 @@ describe('Load management routes', () => {
           createdAt: new Date('2025-01-01T00:00:00Z'),
         },
       ],
+      [{ count: 1 }],
       [{ logId: 1, stationOcppId: 'STATION-001', stationDbId: 'sta_1', limitKw: '45.000' }],
     );
     const response = await app.inject({
@@ -1001,14 +1316,15 @@ describe('Load management routes', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(Array.isArray(body)).toBe(true);
-    expect(body[0]).toHaveProperty('siteLimitKw', 100);
-    expect(body[0]).toHaveProperty('totalDrawKw', 50);
-    expect(body[0]).toHaveProperty('strategy', 'equal_share');
-    expect(body[0].allocations).toEqual([
+    expect(body).toHaveProperty('total', 1);
+    expect(Array.isArray(body.data)).toBe(true);
+    expect(body.data[0]).toHaveProperty('siteLimitKw', 100);
+    expect(body.data[0]).toHaveProperty('totalDrawKw', 50);
+    expect(body.data[0]).toHaveProperty('strategy', 'equal_share');
+    expect(body.data[0].allocations).toEqual([
       { stationId: 'STATION-001', stationDbId: 'sta_1', allocatedKw: 45 },
     ]);
-    expect(body[0]).toHaveProperty('createdAt');
+    expect(body.data[0]).toHaveProperty('createdAt');
   });
 
   // --- Depot charging plan (route-aware charging) ---

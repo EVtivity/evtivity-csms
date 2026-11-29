@@ -33,6 +33,7 @@ const RECORD_TYPES = new Set([
   'AppliedCredit',
   'AppliedEvseLimit',
   'AppliedEvseDefault',
+  'AppliedTxProfile',
   'LimitRecord',
 ]);
 
@@ -65,13 +66,10 @@ const ALLOWED_READS: Record<string, { fields: string[]; reason: string }> = {
     fields: ['limitKw', 'limitA'],
     reason: 'the EVSE limit last sent, compared with the draw; it only lowers that demand',
   },
-  'packages/services/src/load-management-unit-boxes.ts#evseLimitUnits': {
-    fields: ['limitKw', 'limitA'],
-    reason: 'the kW to A ratio of a sent EVSE limit, a unit conversion',
-  },
   'packages/services/src/session-profile-cap.ts#sessionProfileCapFrom': {
-    fields: ['limitKw'],
-    reason: 'caps the ISO 15118 profile at the EVSE limit sent; a cap only lowers it',
+    fields: ['limitKw', 'limitA'],
+    reason:
+      'caps the ISO 15118 profile at the EVSE limit or connector default sent (its current at the car phases); a cap only lowers it',
   },
   'packages/services/src/charging-plan-input.ts#unplannedHoldKw': {
     fields: ['reserved'],
@@ -139,7 +137,7 @@ describe('load management record value reads', () => {
 
   it('names the record types outside services only in the listed readers', () => {
     const pattern =
-      /\b(?:AppliedAllocation|AppliedCredit|AppliedEvseLimit|AppliedEvseDefault|parseAppliedAllocations)\b/;
+      /\b(?:AppliedAllocation|AppliedCredit|AppliedEvseLimit|AppliedEvseDefault|AppliedTxProfile|parseAppliedAllocations)\b/;
     const found = readdirSync(join(ROOT, 'packages'))
       .filter((pkg) => pkg !== 'services')
       .flatMap((pkg) => {

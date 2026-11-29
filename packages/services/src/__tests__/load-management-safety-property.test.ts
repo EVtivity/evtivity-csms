@@ -211,7 +211,9 @@ async function runSite(models: StationModel[], cycles: number): Promise<void> {
       }
       if (answer === 'silentApplied' || answer === 'silentDropped') return;
       const event: LimitEvent =
-        answer === 'accept' ? { type: 'accepted', commandId } : { type: 'rejected', commandId };
+        answer === 'accept'
+          ? { type: 'accepted', commandId }
+          : { type: 'rejected', commandId, atMs: Date.now() };
       reply(model.id, event);
       const raw = JSON.stringify({
         commandId,

@@ -133,7 +133,7 @@ function evseDefaultEntry(
     limitA: fields.rateUnit === 'A' ? fields.limit : value.limitA,
     phases: null,
     rateUnit: fields.rateUnit,
-    reason: 'unit_budget',
+    reason: value.reason ?? 'unit_budget',
     sessionId: null,
     tariffId: null,
     tariffMaxCurrentA: null,

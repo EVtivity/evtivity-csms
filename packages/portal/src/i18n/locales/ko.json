@@ -1091,7 +1091,17 @@
     "FLEET_HAS_CARDS": "이 플릿은 아직 RFID 카드를 소유하고 있습니다. 먼저 플릿에서 제거하세요.",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "플릿 사용자는 이 권한을 가질 수 없습니다",
     "INVALID_FLEET_IDS": "하나 이상의 fleetId가 존재하지 않습니다",
-    "TOKEN_MANAGED_BY_FLEET": "이 RFID 카드는 플릿 소유입니다. 변경하려면 플릿에 문의하세요."
+    "TOKEN_MANAGED_BY_FLEET": "이 RFID 카드는 플릿 소유입니다. 변경하려면 플릿에 문의하세요.",
+    "LIMIT_CHECK_NOT_FOUND": "충전 한도 테스트를 찾을 수 없습니다.",
+    "LIMIT_CHECK_RUNNING": "이 스테이션에 대한 충전 한도 테스트가 이미 실행 중입니다.",
+    "LIMIT_CHECK_STEP_NOT_READY": "이 단계는 보낼 준비가 되지 않았습니다.",
+    "LIMIT_CHECK_CONFIRMATION_REQUIRED": "전체 프로필 확인 없이 보내기를 확인하십시오.",
+    "LIMIT_CHECK_STATION_NOT_IDLE": "스테이션이 유휴 상태가 아닙니다: 모든 커넥터가 사용 가능으로 보고해야 합니다.",
+    "LIMIT_CHECK_NO_PROFILE_ID": "스테이션에 테스트 한도에 사용할 수 있는 프로필 ID가 없습니다.",
+    "LIMIT_CHECK_NOT_NEWEST": "스테이션의 현재 펌웨어와 OCPP 버전으로 실행된 가장 최근의 완료된 테스트만 적용할 수 있습니다.",
+    "STATION_NOT_ON_SITE": "스테이션에 사이트가 없습니다.",
+    "LIMIT_CHECK_METHOD_NOT_PASSED": "이 충전 제한 점검에서 해당 방식이 통과하지 못했습니다.",
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "이 충전소에는 유닛 퓨즈 정격이 있고 EVtivity가 EVSE별로 제한하므로 EVSE 기본 제한만 사용할 수 있습니다. 스테이션 전체 제한을 사용하려면 충전소가 EVSE에 분배하도록 설정하세요."
   },
   "validation": {
     "required": "필수 항목입니다",

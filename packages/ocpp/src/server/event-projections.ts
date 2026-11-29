@@ -49,6 +49,7 @@ import {
   alertStationWatchersIfAvailable,
   applyStationLimitEvent,
   markLoadManagementStale,
+  recordStationRateUnit,
   markEvseLimitsRefused,
   recordEvseLimitAccepted,
   type StationLimitEvent,
@@ -57,13 +58,10 @@ import {
   requestLoadManagementRecompute,
   getSimGeneralSettings,
   markSitePlanStale,
-  recordChargingPlanProfileReply,
 } from '@evtivity/database';
-import type { PlanProfileReplyOutcome } from '@evtivity/database';
 import { recordSessionPhases, recordAllocationEntryReply } from '@evtivity/database';
 import type { LoadAllocationReply } from '@evtivity/database';
 import { phasesFromReadings } from '@evtivity/lib/ev-phases';
-import { planProfileHash } from '@evtivity/services/charging-plan-profile-hash';
 import { getSecuritySeverity } from '@evtivity/lib/security-severity';
 import { paymentContext } from '../lib/payments.js';
 import { reportedCharacteristics, upsertStationConfiguration } from './station-configurations.js';
@@ -109,6 +107,7 @@ import {
 } from '@evtivity/lib';
 import { enqueueMaintenanceFanout } from '@evtivity/services/maintenance.service';
 import { enqueueStationRefresh } from '@evtivity/services/station-message.service';
+import { markStationLimitChecksOutOfDate } from '@evtivity/services/station-limit-check-marks';
 import { closeStationAttachmentOnIccidChange } from '@evtivity/services/sim-inventory.service';
 import {
   recordLowSignalMonitorFailure,
@@ -743,6 +742,15 @@ export function registerProjections(
     { retryOnConnectionError: true },
   );
 
+  // A firmware change voids the limit method a Charging Limit Check confirmed (fail-open).
+  const markLimitChecksOutOfDate = async (stationUuid: string): Promise<void> => {
+    try {
+      await markStationLimitChecksOutOfDate(sql, stationUuid);
+    } catch (err: unknown) {
+      logger.warn({ err, stationUuid }, 'Marking the Charging Limit Check out of date failed');
+    }
+  };
+
   safeSubscribe('ocpp.BootNotification', async (event: DomainEvent) => {
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
@@ -760,7 +768,7 @@ export function registerProjections(
 
     // Check if station is pending onboarding
     const [current] = await sql`
-      SELECT onboarding_status, iccid FROM charging_stations WHERE id = ${stationUuid}
+      SELECT onboarding_status, iccid, firmware_version FROM charging_stations WHERE id = ${stationUuid}
     `;
 
     // Persist the booted vendor string in metadata.bootVendor for diagnostic
@@ -793,6 +801,9 @@ export function registerProjections(
           updated_at = now()
         WHERE id = ${stationUuid}
       `;
+      if (firmwareVersion != null && current.firmware_version !== firmwareVersion) {
+        await markLimitChecksOutOfDate(stationUuid);
+      }
       // A reboot starts a new status ordering epoch: the station's clock may
       // have moved back, and its post-boot reports carry the current state.
       await startStatusOrderingEpoch(sql, stationUuid);
@@ -2141,6 +2152,7 @@ export function registerProjections(
       fwChange = await setStationFirmwareState(sql, stationUuid, 'failed');
     } else if (status === 'Installed') {
       fwChange = await setStationFirmwareState(sql, stationUuid, null);
+      await markLimitChecksOutOfDate(stationUuid);
     } else if (status === 'Idle' || status === 'DownloadFailed') {
       fwChange = await clearStationFirmwareInstalling(sql, stationUuid);
     }
@@ -3015,6 +3027,28 @@ export function registerProjections(
     }
   }
 
+  // The answer to a TxProfile another sender recorded before its send (safety
+  // spec I8d), matched by command id. Fail-open: an unmatched record stays
+  // counted and is cleared by the cycle.
+  async function recordTxProfileReply(
+    event: DomainEvent,
+    stationUuid: string,
+    outcome: 'accepted' | 'rejected' | 'lost',
+  ): Promise<void> {
+    const commandId = eventCommandId(event);
+    const request = (event.payload.request ?? {}) as Record<string, unknown>;
+    const profile = (request.chargingProfile ?? request.csChargingProfiles) as
+      | Record<string, unknown>
+      | undefined;
+    if (commandId == null || profile?.['chargingProfilePurpose'] !== 'TxProfile') return;
+    await applyLimitEvent(
+      event,
+      stationUuid,
+      { type: 'txProfileReply', outcome, commandId },
+      'Recording the TxProfile reply failed',
+    );
+  }
+
   function eventCommandId(event: DomainEvent): string | null {
     const commandId = event.payload.commandId;
     return typeof commandId === 'string' && commandId !== '' ? commandId : null;
@@ -3061,7 +3095,37 @@ export function registerProjections(
     }
   }
 
+  // The reply moves its record first; an accepted one also records the rate unit
+  // the station proved, so its next limits keep that unit.
   async function recordLoadManagementReply(
+    event: DomainEvent,
+    stationUuid: string,
+    accepted: boolean,
+  ): Promise<void> {
+    await applyLoadManagementReply(event, stationUuid, accepted);
+    if (!accepted) return;
+    const request = (event.payload.request ?? {}) as Record<string, unknown>;
+    const profile = request.chargingProfile ?? request.csChargingProfiles;
+    if (
+      evseLimitTransactionId(event) == null &&
+      evseDefaultNumber(event) == null &&
+      !isLoadManagementProfile(profile)
+    ) {
+      return;
+    }
+    const acceptedUnit = profileRateUnit(profile);
+    if (acceptedUnit == null) return;
+    try {
+      await recordStationRateUnit(sql, stationUuid, acceptedUnit);
+    } catch (err: unknown) {
+      logger.warn(
+        { err, stationId: event.aggregateId },
+        'Recording the rate unit a station accepted failed, its next limit unit is unchanged',
+      );
+    }
+  }
+
+  async function applyLoadManagementReply(
     event: DomainEvent,
     stationUuid: string,
     accepted: boolean,
@@ -3069,6 +3133,7 @@ export function registerProjections(
     const request = (event.payload.request ?? {}) as Record<string, unknown>;
     const profile = request.chargingProfile ?? request.csChargingProfiles;
     const transactionId = evseLimitTransactionId(event);
+    const evseDefault = evseDefaultNumber(event);
     if (transactionId != null) {
       const reasonCode = (
         event.payload.response as { statusInfo?: { reasonCode?: unknown } } | undefined
@@ -3078,12 +3143,18 @@ export function registerProjections(
         stationUuid,
         !accepted && reasonCode === 'TxNotFound'
           ? { type: 'evseGone', transactionId }
-          : { type: 'evseReply', accepted, commandId: eventCommandId(event), transactionId },
+          : {
+              type: 'evseReply',
+              accepted,
+              commandId: eventCommandId(event),
+              transactionId,
+              // A refused phase choice: the next TxProfile names none and goes out at once.
+              ...(!accepted && evseLimitNamesPhase(event) ? { phaseRefused: true } : {}),
+            },
         'Recording the reply to the per-EVSE limit failed',
       );
       return;
     }
-    const evseDefault = evseDefaultNumber(event);
     if (evseDefault != null) {
       await applyLimitEvent(
         event,
@@ -3156,9 +3227,14 @@ export function registerProjections(
     const raw = request.chargingProfile ?? request.csChargingProfiles;
     if (raw == null || typeof raw !== 'object') return null;
     const profile = raw as Record<string, unknown>;
+    // Load management sends defaults at stack level 1, or 0 for a station on
+    // EVSE defaults at level 0; its ids are above the station limit id.
+    const id = profile['id'] ?? profile['chargingProfileId'];
     if (
       profile['chargingProfilePurpose'] !== 'TxDefaultProfile' ||
-      profile['stackLevel'] !== LOAD_MANAGEMENT_STACK_LEVEL
+      (profile['stackLevel'] !== LOAD_MANAGEMENT_STACK_LEVEL && profile['stackLevel'] !== 0) ||
+      typeof id !== 'number' ||
+      id <= LOAD_MANAGEMENT_PROFILE_ID
     ) {
       return null;
     }
@@ -3230,56 +3306,6 @@ export function registerProjections(
     }
   }
 
-  // The station's answer to a depot plan TxProfile. A refusal leaves the
-  // station on its limit (the sum of its planned sessions): the plan marks the
-  // departure at risk and retries the profile after an hour. Fail-open.
-  async function recordPlanProfileReply(
-    event: DomainEvent,
-    stationUuid: string,
-    outcome: PlanProfileReplyOutcome,
-  ): Promise<void> {
-    const request = (event.payload.request ?? {}) as Record<string, unknown>;
-    const raw = request.chargingProfile ?? request.csChargingProfiles;
-    if (raw == null || typeof raw !== 'object') return;
-    const profile = raw as Record<string, unknown>;
-    const purpose = profile['chargingProfilePurpose'];
-    const id = profile['id'] ?? profile['chargingProfileId'];
-    if (purpose !== 'TxProfile' || typeof id !== 'number') return;
-    const schedule = Array.isArray(profile['chargingSchedule'])
-      ? (profile['chargingSchedule'] as unknown[])[0]
-      : undefined;
-    const unit =
-      schedule != null && typeof schedule === 'object'
-        ? (schedule as Record<string, unknown>)['chargingRateUnit']
-        : undefined;
-    try {
-      const result = await recordChargingPlanProfileReply(stationUuid, id, outcome, new Date(), {
-        hash: request.chargingProfile != null ? planProfileHash(request as never) : null,
-        rejectedUnit: unit === 'A' || unit === 'W' ? unit : null,
-      });
-      if (result?.stale === true) {
-        logger.info(
-          { stationId: event.aggregateId, profileId: id },
-          'Reply to an older depot plan profile ignored',
-        );
-      }
-      if (result != null && result.changed && outcome === 'rejected') {
-        logger.warn(
-          { stationId: event.aggregateId, profileId: id, response: event.payload.response },
-          'Station refused its depot plan profile, its station limit holds it',
-        );
-        await markSitePlanStale(result.siteId, 'profile_rejected', logger, {
-          departureAwareOnly: true,
-        });
-      }
-    } catch (err) {
-      logger.warn(
-        { err, stationId: event.aggregateId },
-        'Recording the reply to the depot plan profile failed',
-      );
-    }
-  }
-
   safeSubscribe('command.SetChargingProfile', async (event: DomainEvent) => {
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
@@ -3293,18 +3319,18 @@ export function registerProjections(
     if (event.payload.notSent === true) {
       await recordAllocationReply(event, stationUuid, 'not_sent');
       await recordLoadManagementSendLost(event, stationUuid);
-      await recordPlanProfileReply(event, stationUuid, 'not_sent');
+      await recordTxProfileReply(event, stationUuid, 'lost');
       await recomputeLoadManagement(event.aggregateId, 'limit_not_sent');
       return;
     }
     if (!accepted) {
       // A rejected load management limit (or an error reply, published with
-      // `error`) makes the station a fixed load until it accepts one.
+      // `error`) makes the station a fixed load until it accepts one. It asks
+      // for no recompute: the refused profile waits for its backoff.
       await recordAllocationReply(event, stationUuid, 'rejected');
       await recordLoadManagementReply(event, stationUuid, false);
       await recordEvseLimitRefusal(event, stationUuid);
-      await recordPlanProfileReply(event, stationUuid, 'rejected');
-      await recomputeLoadManagement(event.aggregateId, 'limit_rejected');
+      await recordTxProfileReply(event, stationUuid, 'rejected');
       return;
     }
 
@@ -3344,7 +3370,7 @@ export function registerProjections(
     await recordAllocationReply(event, stationUuid, 'accepted');
     await recordLoadManagementReply(event, stationUuid, true);
     await recordEvseLimitAcceptance(event, stationUuid);
-    await recordPlanProfileReply(event, stationUuid, 'accepted');
+    await recordTxProfileReply(event, stationUuid, 'accepted');
   });
 
   // The only writer that removes stored profiles after a clear: an Accepted
@@ -3352,6 +3378,25 @@ export function registerProjections(
   // their copies of this station go (Unknown: nothing matched, nothing goes).
   safeSubscribe('command.ClearChargingProfile', async (event: DomainEvent) => {
     const response = (event.payload.response ?? {}) as { status?: string };
+    // The clear load management sent for a credit profile of no known bound or
+    // a retired default: Accepted or Unknown means the station holds none,
+    // anything else keeps it and starts a backoff. Only the record waiting on
+    // this command changes: a clear by that profile id removes no other limit.
+    const commandId = eventCommandId(event);
+    let ownCreditClear = false;
+    if (commandId != null) {
+      const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
+      if (stationUuid == null) return;
+      const resolved = response.status === 'Accepted' || response.status === 'Unknown';
+      const notSent = event.payload.notSent === true;
+      ownCreditClear = await applyLimitEvent(
+        event,
+        stationUuid,
+        { type: 'creditClearReply', resolved, commandId, ...(notSent ? { notSent } : {}) },
+        'Recording the credit profile clear reply failed',
+      );
+      if (ownCreditClear && !resolved) return;
+    }
     if (response.status !== 'Accepted') return;
     const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
     if (stationUuid == null) return;
@@ -3392,6 +3437,7 @@ export function registerProjections(
     `;
     const siteId = await lookups.resolveSiteId(stationUuid);
     await notify.notifyChange('station.chargingProfiles', stationUuid, siteId);
+    if (ownCreditClear) return;
 
     // A clear that can match the load management profile (by its id, or by
     // criteria a station max profile at its stack level on EVSE 0 meets)
@@ -3782,7 +3828,23 @@ export function registerProjections(
     // TxProfile to (K15.FR.07); otherwise it answered NoChargingProfile and
     // nothing is sent.
     const transactionId = (payload.transactionId as string | null | undefined) ?? null;
-    if (transactionId == null) return;
+    if (transactionId == null) {
+      // On a load-managed station load management's own TxProfile or connector default
+      // carries the EV's limit: the next cycle reads the new needs.
+      try {
+        await requestLoadManagementRecompute(
+          sql,
+          { stationOcppId: event.aggregateId },
+          'iso15118_needs',
+        );
+      } catch (err: unknown) {
+        logger.warn(
+          { err, stationId: event.aggregateId },
+          'Load management recompute after the charging needs failed',
+        );
+      }
+      return;
+    }
     try {
       const { computeAndSendChargingProfile } =
         await import('../services/charging-profile-computer.js');
@@ -4012,6 +4074,20 @@ export function registerProjections(
     const eventType = event.payload.eventType;
     const stationId = event.payload.stationId;
     if ((eventType !== 'Started' && eventType !== 'Ended') || typeof stationId !== 'string') return;
+    // The station ended the transaction, so its TxProfiles end with it; a session
+    // the CSMS ended is not this event, so a TxProfile it may hold stays counted.
+    const transactionId = event.payload.transactionId;
+    if (eventType === 'Ended' && typeof transactionId === 'string' && transactionId !== '') {
+      const stationUuid = await lookups.resolveStationUuid(stationId);
+      if (stationUuid != null) {
+        await applyLimitEvent(
+          event,
+          stationUuid,
+          { type: 'txProfileEnded', transactionId },
+          'Dropping the TxProfiles of an ended transaction failed',
+        );
+      }
+    }
     await recomputeLoadManagement(
       stationId,
       eventType === 'Started' ? 'session_started' : 'session_ended',

@@ -6,12 +6,13 @@ import type { LoadAllocationStrategy } from '@evtivity/lib';
 import { conductorFactor } from '@evtivity/lib';
 import {
   acSessionFloorKw,
-  effectiveBalancingMode,
   sessionPhaseLabels,
   sessionShareOfAllocation,
   stationPhaseWeights,
   unitBudgetKw,
 } from './evse-limits.js';
+import { unitBoxKw } from './load-management-unit-boxes.js';
+import { evseDefaultsRateUnit, onEvseDefaultsMethod } from './load-management-evse-defaults.js';
 import { AC_MIN_CURRENT_A } from '@evtivity/lib/evse-allocation';
 import { phaseCountOf } from '@evtivity/lib/ev-phases';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
@@ -37,7 +38,7 @@ import {
   nodeCapacityKw,
   STEP_DOWN_SECONDARY_OF,
 } from './load-management-phases.js';
-import { sendRateUnit } from './load-management-rate-units.js';
+import { provenRateUnit, sendRateUnit } from './load-management-rate-units.js';
 
 /**
  * Order in which stations keep power: higher `loadPriority` first, then the
@@ -86,8 +87,9 @@ export function acSessionKwAt(
  * The most a station's sessions can draw under their tariff current limits and
  * unit budgets: the sum over its sessions of the EVSE rating (else the station
  * maximum), held to the tariff limit of an AC session, with the sessions of a
- * unit with a budget held to that budget together. Undefined while no session
- * has a limit or a budgeted unit, so such a station allocates as before.
+ * unit with a budget held to that budget together (on EVSE defaults in
+ * the unit of its defaults). Undefined while no session has a limit or a
+ * budgeted unit, so such a station allocates as before.
  */
 export function sessionCapKw(station: StationPowerInfo): number | undefined {
   const sessions = station.sessions ?? [];
@@ -112,12 +114,16 @@ export function sessionCapKw(station: StationPowerInfo): number | undefined {
       total += kw;
     }
   }
+  const onDefaults = onEvseDefaultsMethod(station);
+  const terms = { ...station, rateUnit: evseDefaultsRateUnit(station) };
   for (const [unitId, unitKw] of unitTotals) {
     const budget = budgets.get(unitId);
     const capKw =
       budget == null
         ? null
-        : unitBudgetKw(budget, station.circuitVoltageV, station.circuitPhases ?? 1);
+        : onDefaults
+          ? unitBoxKw(budget, terms, undefined)
+          : unitBudgetKw(budget, station.circuitVoltageV, station.circuitPhases ?? 1);
     total += capKw == null ? unitKw : Math.min(unitKw, capKw);
   }
   return Number.isFinite(total) ? total : undefined;
@@ -144,7 +150,7 @@ function stationHiKw(station: StationPowerInfo, unknownCap: number): number {
  * cannot reach the station's minimum as the station counts it.
  */
 export function boxCappedKw(station: StationPowerInfo, capKw: number): number {
-  return capKw < stationStopKw(station) - EPSILON_KW ? 0 : capKw;
+  return capKw < stationMinKw(station) - EPSILON_KW ? 0 : capKw;
 }
 
 /**
@@ -154,8 +160,15 @@ export function boxCappedKw(station: StationPowerInfo, capKw: number): number {
  * per phase (`phaseSplit`) reaches them whole. The cuts keep it while it fits.
  */
 export function stationMinKw(station: StationPowerInfo): number {
-  const split = splitFloorKw(station, station.sessions ?? []);
-  return Math.max(ownMinimumKw(station), split ?? acSessionFloorKw(station, countsInFull(station)));
+  return Math.max(ownMinimumKw(station), sessionFloorsKw(station));
+}
+
+/** The 6 A floors of every AC session of a station, in the unit its next limit goes out in. */
+export function sessionFloorsKw(station: StationPowerInfo): number {
+  return (
+    splitFloorKw(station, station.sessions ?? []) ??
+    acSessionFloorKw(station, countsInFull(station), sentWattLimit(station))
+  );
 }
 
 /**
@@ -186,28 +199,14 @@ function splitFloorKw(
   return floor;
 }
 
-/**
- * The least a station may be given before it stops: its minimum, except that
- * a station limited per EVSE pauses single sessions at 0 A (D1), so it runs
- * while its largest session's floor fits.
- */
-export function stationStopKw(station: StationPowerInfo): number {
-  if (effectiveBalancingMode(station) !== 'evse') return stationMinKw(station);
-  const inFull = countsInFull(station);
-  return Math.max(
-    ownMinimumKw(station),
-    0,
-    ...(station.sessions ?? []).map(
-      (s) => splitFloorKw(station, [s]) ?? acSessionFloorKw({ ...station, sessions: [s] }, inFull),
-    ),
-  );
+// A W limit the station holds does not carry the next limit: one sent in A spreads evenly.
+function sentWattLimit(station: StationPowerInfo): boolean {
+  return wattLimitPhaseLoad({ ...station, heldWattLimit: false }) != null;
 }
 
 function countsInFull(station: StationPowerInfo): boolean {
   return (
-    station.phaseSplit === true ||
-    wattLimitPhaseLoad(station) != null ||
-    singlePhaseChargerLoad(station) != null
+    station.phaseSplit === true || sentWattLimit(station) || singlePhaseChargerLoad(station) != null
   );
 }
 
@@ -228,7 +227,7 @@ function heldMinimums(
   stations: readonly StationPowerInfo[],
   availableKw: number,
 ): Map<string, number> {
-  const stop = stations.map(stationStopKw);
+  const stop = stations.map(stationMinKw);
   const full = stations.map((st, i) => Math.max(stationMinKw(st), stop[i] ?? 0));
   const base = stop.reduce((sum, v) => sum + v, 0);
   const extra = full.reduce((sum, v, i) => sum + v - (stop[i] ?? 0), 0);
@@ -275,7 +274,7 @@ function admitByMinimum(
   const stopped: StationPowerInfo[] = [];
   let minTotal = 0;
   for (const station of byPriority(stations)) {
-    const min = stationStopKw(station);
+    const min = stationMinKw(station);
     if (minTotal + min <= availableKw + EPSILON_KW) {
       admitted.push(station);
       minTotal += min;
@@ -423,11 +422,11 @@ export function reduceAllocations(
   const loadOf = (e: { station: StationPowerInfo; alloc: AllocationResult }): number =>
     e.alloc.allocatedKw * weightOf(e.station);
   // Two floors: the station's minimum, kept while the minimums fit, and the
-  // floor below which it stops (`stationStopKw`).
+  // floor below which it stops (`stationMinKw`).
   const fullOf = (e: { station: StationPowerInfo; alloc: AllocationResult }): number =>
     Math.min(stationMinKw(e.station), e.alloc.allocatedKw);
   const stopOf = (e: { station: StationPowerInfo; alloc: AllocationResult }): number =>
-    Math.min(stationStopKw(e.station), fullOf(e));
+    Math.min(stationMinKw(e.station), fullOf(e));
   let total = live.reduce((sum, e) => sum + loadOf(e), 0);
   if (total <= target + EPSILON_KW) return;
 
@@ -621,9 +620,10 @@ function markPhaseSplitStations(nodes: readonly HierarchyNode[]): void {
 
 /**
  * Sets each station's `rateUnit` to the unit it is sent its limit in, so the
- * phase accounting counts the limit the station holds: A once it accepted an
- * A limit (`acceptedUnits` of its record), then `sendRateUnit` with the units
- * it refused (after a refused W limit the station is sent and holds A).
+ * phase accounting counts the limit the station holds: the unit it proved
+ * (`provenRateUnit`: A once it accepted an A limit, kept on a refusal), else
+ * `sendRateUnit` with the units it refused (after a refused W limit the
+ * station is sent and holds A).
  */
 export function withSendRateUnits(
   stations: StationPowerInfo[],
@@ -632,8 +632,13 @@ export function withSendRateUnits(
   const byId = new Map((previous ?? []).map((a) => [a.stationDbId, a]));
   for (const station of stations) {
     const entry = byId.get(station.id);
+    // A unit the station proved is kept: no swap on a refusal.
+    const proven = provenRateUnit(station, entry?.acceptedUnits ?? []);
+    if (proven != null) {
+      station.rateUnit = proven;
+      continue;
+    }
     if (entry == null) continue;
-    if (entry.acceptedUnits?.includes('A') === true) station.rateUnit = 'A';
     const units = entry.rejectedUnits ?? [];
     if (units.length > 0) station.rateUnit = sendRateUnit(station, units);
   }

@@ -199,8 +199,10 @@ describe('createLoadManagementWorker', () => {
       { siteId: 'site-42', job: 'load-management' },
       'Processing load management for site',
     );
+    // With the notification templates, so held charging stations are alerted (I10).
     expect(mockRunLoadManagementCycle).toHaveBeenCalledWith(mockLog, 'site-42', {
       allowSimulatedEnergyAssets: false,
+      templatesDirs: expect.arrayContaining([expect.stringContaining('templates')]),
     });
     expect(mockLogJobCompleted).toHaveBeenCalledTimes(1);
     expect(mockLogJobCompleted.mock.calls[0]?.[0]).toBe(55);
@@ -219,6 +221,7 @@ describe('createLoadManagementWorker', () => {
 
     expect(mockRunLoadManagementCycle).toHaveBeenCalledWith(mockLog, 'site-43', {
       allowSimulatedEnergyAssets: true,
+      templatesDirs: expect.any(Array),
     });
   });
 

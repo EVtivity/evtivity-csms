@@ -1288,7 +1288,7 @@
           "circuits": [
             {
               "id": "cir_demogarage01",
-              "name": "EM4-MASTER-01 Boxes 1 to 8",
+              "name": "EM4-MASTER-01",
               "breakerRatingAmps": 350,
               "maxContinuousKw": 193.2
             }

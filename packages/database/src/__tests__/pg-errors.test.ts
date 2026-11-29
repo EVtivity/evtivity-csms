@@ -70,6 +70,12 @@ describe('pgConnectionErrorKind', () => {
     }
   });
 
+  it('a session the server ended for a transaction timeout is a lost connection', () => {
+    for (const code of ['25P03', '25P04']) {
+      expect(pgConnectionErrorKind(withCode(code)), code).toBe('interrupted');
+    }
+  });
+
   it('reads a drizzle-wrapped connection error from its cause', () => {
     const wrapped = Object.assign(new Error('Failed query'), {
       cause: withCode('CONNECT_TIMEOUT'),

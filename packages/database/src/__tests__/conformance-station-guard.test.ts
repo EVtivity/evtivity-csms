@@ -87,6 +87,8 @@ const BY_ID_ONLY = new Set([
   'database/src/lib/fleet-credit-limit.ts',
   'database/src/lib/free-vend-setting.ts',
   // A recompute request names the station by its id; a station on no circuit matches nothing.
+  // Held stations of the site the cycle names, by id.
+  'database/src/lib/load-management-held-stations.ts',
   'database/src/lib/load-management-recompute.ts',
   'database/src/lib/load-management-state.ts',
   'database/src/lib/load-management-tree.ts',
@@ -107,8 +109,9 @@ const BY_ID_ONLY = new Set([
   'database/src/lib/station-units-setting.ts',
   'database/src/lib/station-watch.ts',
   'database/src/lib/tariff-resolution.ts',
-  'database/src/lib/vehicle-departures.ts',
   'ocpi/src/routes/cpo/commands.ts',
+  // The limit method of the station of an ISO 15118 transaction, by the station id.
+  'ocpp/src/services/charging-needs.ts',
   // The departure plan site of a transaction at a station, by the station id.
   'ocpp/src/services/charging-profile-computer.ts',
   'services/src/ad-hoc-payment.service.ts',
@@ -120,8 +123,9 @@ const BY_ID_ONLY = new Set([
   'services/src/ai-evidence/state.ts',
   'services/src/ai-evidence/station.ts',
   // The protocol of the planned stations, by their ids.
-  'services/src/charging-plan-profile-sends.ts',
   'services/src/fleet-invoice.service.ts',
+  // The held stations an alert names, by their ids.
+  'services/src/load-management-held-alert.ts',
   // The configuration and unit EVSEs of the stations a cycle sends limits to, by their ids.
   'services/src/load-management-send.ts',
   'services/src/maintenance-check.ts',
@@ -133,8 +137,15 @@ const BY_ID_ONLY = new Set([
   'services/src/sim-inventory.service.ts',
   'services/src/station-data-plan.service.ts',
   'services/src/station-derived-status.ts',
+  // The station a Charging Limit Check runs on, by its id.
+  'services/src/station-limit-check-steps.ts',
+  // The stations of Charging Limit Check runs by their ids; the pending clear sweep is a
+  // protocol cron over the runs.
+  'services/src/station-limit-check.service.ts',
   'services/src/station-sim.service.ts',
   'services/src/support-case-notify.ts',
+  // The station row of a TxProfile send, by its OCPP identity.
+  'services/src/tx-profile-record.ts',
   'worker/src/driver-ai/analyze.ts',
   'worker/src/handlers/certificate-expiration-check.ts',
   'worker/src/handlers/offline-command-cleanup.ts',

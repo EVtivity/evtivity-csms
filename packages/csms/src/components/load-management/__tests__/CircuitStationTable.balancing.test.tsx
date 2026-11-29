@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -22,7 +23,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
-import { CircuitStationTable, type CircuitStationStatus } from '../CircuitStationTable';
+import type { CircuitStationStatus } from '../CircuitStationTable';
+import { InfrastructureDetail } from '../InfrastructureDetail';
 
 const STATION: CircuitStationStatus = {
   id: 'sta_one',
@@ -31,6 +33,8 @@ const STATION: CircuitStationStatus = {
   allocatedLimitKw: 11,
   maxPowerKw: 22,
   loadPriority: 5,
+  loadMinPowerKw: null,
+  rateUnit: 'A',
   isOnline: true,
   hasActiveSession: false,
   balancingMode: 'station',
@@ -40,15 +44,20 @@ const STATION: CircuitStationStatus = {
 function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <CircuitStationTable
-        siteId="sit_one"
-        stations={[station]}
-        strategy="equal_share"
-        canWrite={canWrite}
-        onRemove={() => undefined}
-      />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <InfrastructureDetail
+          siteId="sit_one"
+          selection={{ kind: 'station', id: station.id }}
+          hierarchy={[]}
+          stations={[station]}
+          transformers={[]}
+          canWrite={canWrite}
+          strategy="equal_share"
+          onRefresh={() => undefined}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 

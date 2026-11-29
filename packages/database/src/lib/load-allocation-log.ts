@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 import type postgres from 'postgres';
 import { isLoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
@@ -179,6 +179,40 @@ async function insertAllocationLog(
       })),
     );
   }
+}
+
+/**
+ * The distinct credit profile ids (station scope, stack level 2) the log recorded
+ * for each of `stationDbIds` since `since`, at any site (a station that moved
+ * may still hold a credit profile its former site sent): the ids a credit
+ * profile the station may still hold can carry. Throws on a failed read (the
+ * caller keeps the credit unknown).
+ */
+export async function recentCreditProfileIds(
+  stationDbIds: readonly string[],
+  since: Date,
+): Promise<Map<string, number[]>> {
+  const result = new Map<string, number[]>();
+  if (stationDbIds.length === 0) return result;
+  const rows = await db
+    .selectDistinct({
+      stationId: loadAllocationEntries.stationId,
+      profileId: loadAllocationEntries.profileId,
+    })
+    .from(loadAllocationEntries)
+    .where(
+      and(
+        inArray(loadAllocationEntries.stationId, [...stationDbIds]),
+        eq(loadAllocationEntries.scope, 'station'),
+        eq(loadAllocationEntries.stackLevel, 2),
+        gte(loadAllocationEntries.createdAt, since),
+      ),
+    );
+  for (const row of rows) {
+    if (row.stationId == null) continue;
+    result.set(row.stationId, [...(result.get(row.stationId) ?? []), row.profileId]);
+  }
+  return result;
 }
 
 /**

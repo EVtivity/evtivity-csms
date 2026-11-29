@@ -82,6 +82,14 @@ export interface EnergyAssetItem {
 }
 
 /** The fields of a hierarchy node the tree and the forms read. */
+/** What the left pane selected: the kind and the id of the item. */
+export interface InfrastructureSelection {
+  kind: 'transformer' | 'panel' | 'circuit' | 'station' | 'unit' | 'unmanaged';
+  id: string;
+  /** For a unit: the station it belongs to. */
+  stationId?: string;
+}
+
 export interface TreeNode {
   type?: 'panel' | 'circuit' | 'transformer';
   id: string;

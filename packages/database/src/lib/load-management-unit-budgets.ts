@@ -30,12 +30,23 @@
 // only while it still holds what that plan seeded (`onlyIf`: no audit when no
 // row changed).
 
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { circuitConductorPhases, evseChargingKind } from '@evtivity/lib';
 import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/lib/load-allocation';
 import { db } from '../config.js';
-import { panels, circuits, stationUnitLoadBudgets } from '../schema/load-management.js';
+import {
+  panels,
+  circuits,
+  siteLoadManagement,
+  stationUnitLoadBudgets,
+} from '../schema/load-management.js';
 import { chargingStations, connectors, evses, stationUnits } from '../schema/assets.js';
+import { chargingSessions } from '../schema/charging.js';
+import {
+  allocationsAfterMethodChange,
+  EVSE_MODE_UNIT_BOX_METHOD,
+  isWholeStationMethod,
+} from './load-management-state.js';
 import {
   type LoadTreeWriteContext,
   LoadTreeValidationError,
@@ -63,10 +74,17 @@ export type UnitBudgetRefusal =
   | 'station_not_found'
   | 'unit_not_found'
   | 'mixed_unit'
-  | 'kind_mismatch';
+  | 'kind_mismatch'
+  | 'active_session';
 
 export type UnitBudgetWriteResult =
-  | { ok: true; budget: UnitLoadBudgetView; changed: boolean }
+  | {
+      ok: true;
+      budget: UnitLoadBudgetView;
+      changed: boolean;
+      /** Set when the first budget of a station balanced per EVSE moved its method to EVSE Default Limits level 1. */
+      loadLimitMethod?: { before: string | null; after: string };
+    }
   | { ok: false; reason: UnitBudgetRefusal };
 
 export type UnitBudgetClearResult =
@@ -123,13 +141,54 @@ export async function unitChargingKind(
   return kind;
 }
 
+interface LockedStation {
+  circuitId: string | null;
+  stationOcppId: string;
+  loadLimitMethod: string | null;
+  loadBalancingMode: string;
+}
+
+/**
+ * The method a station takes when its first unit box budget lands: EVSE
+ * Default Limits level 1 for a station balanced per EVSE on the Whole-Station
+ * Limit, refused while it charges (a method change sends clears). Null when
+ * nothing changes. Runs under the station row lock.
+ */
+async function evseModeMethodOnFirstBudget(
+  tx: TreeTx,
+  station: LockedStation,
+  stationId: string,
+): Promise<{ before: string | null; after: string } | 'active_session' | null> {
+  if (station.loadBalancingMode !== 'evse' || !isWholeStationMethod(station.loadLimitMethod)) {
+    return null;
+  }
+  const [budget] = await tx
+    .select({ unitId: stationUnitLoadBudgets.unitId })
+    .from(stationUnitLoadBudgets)
+    .where(eq(stationUnitLoadBudgets.stationId, stationId))
+    .limit(1);
+  if (budget != null) return null;
+  const [active] = await tx
+    .select({ id: chargingSessions.id })
+    .from(chargingSessions)
+    .where(and(eq(chargingSessions.stationId, stationId), eq(chargingSessions.status, 'active')))
+    .limit(1);
+  if (active != null) return 'active_session';
+  return { before: station.loadLimitMethod, after: EVSE_MODE_UNIT_BOX_METHOD };
+}
+
 async function lockSiteStation(
   tx: TreeTx,
   siteId: string,
   stationId: string,
-): Promise<{ circuitId: string | null } | null> {
+): Promise<LockedStation | null> {
   const [station] = await tx
-    .select({ circuitId: chargingStations.circuitId })
+    .select({
+      circuitId: chargingStations.circuitId,
+      stationOcppId: chargingStations.stationId,
+      loadLimitMethod: chargingStations.loadLimitMethod,
+      loadBalancingMode: chargingStations.loadBalancingMode,
+    })
     .from(chargingStations)
     .where(and(eq(chargingStations.id, stationId), eq(chargingStations.siteId, siteId)))
     .for('update');
@@ -187,6 +246,15 @@ export async function setUnitLoadBudget(
 ): Promise<UnitBudgetWriteResult> {
   const { siteId, stationId, unitId, budget } = input;
   const outcome = await db.transaction(async (tx) => {
+    // The site row first, the lock order of every station event and method writer.
+    const [site] = await tx
+      .select({
+        appliedAllocations: siteLoadManagement.appliedAllocations,
+        nowMs: sql<number>`(extract(epoch FROM now()) * 1000)::float8`,
+      })
+      .from(siteLoadManagement)
+      .where(eq(siteLoadManagement.siteId, siteId))
+      .for('update');
     const station = await lockSiteStation(tx, siteId, stationId);
     if (station == null) return { ok: false as const, reason: 'station_not_found' as const };
     const unitName = await stationUnitName(tx, stationId, unitId);
@@ -223,6 +291,28 @@ export async function setUnitLoadBudget(
       .from(stationUnitLoadBudgets)
       .where(eq(stationUnitLoadBudgets.unitId, unitId));
     const previous = previousRow == null ? null : unitLoadBudgetView(previousRow);
+    const methodChange = await evseModeMethodOnFirstBudget(tx, station, stationId);
+    if (methodChange === 'active_session') {
+      return { ok: false as const, reason: 'active_session' as const };
+    }
+    if (methodChange != null) {
+      await tx
+        .update(chargingStations)
+        .set({ loadLimitMethod: methodChange.after, updatedAt: new Date() })
+        .where(eq(chargingStations.id, stationId));
+      if (site != null) {
+        const { next, changed } = allocationsAfterMethodChange(
+          site.appliedAllocations,
+          { stationUuid: stationId, stationId: station.stationOcppId },
+          methodChange.after,
+          site.nowMs,
+        );
+        await tx
+          .update(siteLoadManagement)
+          .set(changed ? { appliedAllocations: next, appliedAt: null } : { appliedAt: null })
+          .where(eq(siteLoadManagement.siteId, siteId));
+      }
+    }
     const [written] = await tx
       .insert(stationUnitLoadBudgets)
       .values({ unitId, stationId, ...values })
@@ -233,18 +323,33 @@ export async function setUnitLoadBudget(
       .returning();
     if (written == null) throw new Error('Unit load budget not written');
     const after = unitLoadBudgetView(written);
-    return { ok: true as const, budget: after, previous, unitName };
+    return { ok: true as const, budget: after, previous, unitName, methodChange };
   });
   if (!outcome.ok) return outcome;
   const changed = !sameBudget(outcome.previous, outcome.budget);
+  const method = outcome.methodChange ?? undefined;
   if (changed) {
     await writeTreeAudit(siteId, ctx, {
-      before: { unitBudget: outcome.previous },
-      after: { unitBudget: outcome.budget },
-      notes: `unit load budget set: ${outcome.unitName}`,
+      before: {
+        unitBudget: outcome.previous,
+        ...(method == null ? {} : { loadLimitMethod: method.before }),
+      },
+      after: {
+        unitBudget: outcome.budget,
+        ...(method == null ? {} : { loadLimitMethod: method.after }),
+      },
+      notes:
+        method == null
+          ? `unit load budget set: ${outcome.unitName}`
+          : `unit load budget set: ${outcome.unitName}, load limit method set to EVSE Default Limits level 1`,
     });
   }
-  return { ok: true, budget: outcome.budget, changed };
+  return {
+    ok: true,
+    budget: outcome.budget,
+    changed,
+    ...(method == null ? {} : { loadLimitMethod: method }),
+  };
 }
 
 /** Removes the budget of a unit of a station of the site; audited only when one existed. */

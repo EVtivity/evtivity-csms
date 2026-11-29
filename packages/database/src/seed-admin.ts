@@ -33,7 +33,10 @@ function rid(prefix: string): string {
   return `${prefix}_${s}`;
 }
 
-const sql = postgres(DATABASE_URL, { connection: { application_name: connectionName() } });
+const sql = postgres(DATABASE_URL, {
+  connection: { application_name: connectionName() },
+  infer: true,
+});
 
 try {
   const passwordHash = await argon2.hash(INITIAL_ADMIN_PASSWORD);

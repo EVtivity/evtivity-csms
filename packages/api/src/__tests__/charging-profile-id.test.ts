@@ -43,6 +43,7 @@ import {
   evseManagedClearConflict,
   txProfileConnectorWithoutTransaction,
   txProfileTransactionId,
+  assertNotLimitCheckProfileId,
   assertProfileIdAllowed,
   isReservedProfileId,
   mayOverrideLoadManagement,
@@ -79,6 +80,23 @@ describe('charging profile id against MaxExternalConstraintsId (K01.FR.81)', () 
         code: 'CHARGING_PROFILE_ID_RESERVED',
       }) as Error,
     );
+  });
+});
+
+describe('the Charging Limit Check test id range', () => {
+  it('refuses its ids with 400 CHARGING_PROFILE_ID_RESERVED and allows the ids around it', () => {
+    for (const id of [1_000_001_000, 1_000_001_016, 2 ** 30 - 1]) {
+      expect(() => {
+        assertNotLimitCheckProfileId(id);
+      }).toThrow(
+        expect.objectContaining({ statusCode: 400, code: 'CHARGING_PROFILE_ID_RESERVED' }) as Error,
+      );
+    }
+    for (const id of [1, 1_000_000_999, 2 ** 30]) {
+      expect(() => {
+        assertNotLimitCheckProfileId(id);
+      }).not.toThrow();
+    }
   });
 });
 
@@ -200,6 +218,24 @@ describe('profiles that would override load management', () => {
     selectRows.queue = [[]];
     expect(await loadManagementProfileConflict('CS-1', 'UsePriorityCharging', {})).toBeNull();
   });
+
+  it('refuses a remote start with a charging profile on a managed station only (review H2)', async () => {
+    const profile = { id: 7, stackLevel: 0, chargingProfilePurpose: 'TxProfile' };
+    for (const action of ['RequestStartTransaction', 'RemoteStartTransaction'] as const) {
+      selectRows.queue = [[{ id: 'sta_1' }], [{ id: 'sta_1' }]];
+      expect(
+        await loadManagementProfileConflict('CS-1', action, { chargingProfile: profile }),
+      ).toContain('remote start may not carry a charging profile');
+      selectRows.queue = [[]];
+      expect(
+        await loadManagementProfileConflict('CS-1', action, { chargingProfile: profile }),
+      ).toBeNull();
+      // Without a profile no database read is needed.
+      selectRows.queue = [];
+      expect(await loadManagementProfileConflict('CS-1', action, { idTag: 'A' })).toBeNull();
+    }
+    selectRows.queue = [];
+  });
 });
 
 describe('manual TxProfiles on a session the depot plan charges', () => {
@@ -233,6 +269,16 @@ describe('manual TxProfiles on a session the depot plan charges', () => {
   it('names a session per EVSE on a managed station in EVSE mode', async () => {
     selectRows.executed = [[{ id: 'sta_1', mode: 'evse' }]];
     expect(await isEvseManagedTransaction('CS-1', 'tx-1')).toBe(true);
+    expect(selectRows.executed).toHaveLength(0);
+  });
+
+  it('names every session of a station on a connector method, refused EVSE limits or not', async () => {
+    selectRows.executed = [[{ id: 'sta_1', mode: 'station', method: 'evse_defaults_l0' }]];
+    expect(await isEvseManagedTransaction('CS-1', 'tx-1')).toBe(true);
+    selectRows.executed = [
+      [{ id: 'sta_1', mode: 'station', method: 'evse_defaults_l1', refused: true }],
+    ];
+    expect(await isEvseManagedConnectorSession('CS-1', 2)).toBe(true);
     expect(selectRows.executed).toHaveLength(0);
   });
 
@@ -514,6 +560,30 @@ describe('unit box defaults belong to load management (I7)', () => {
     expect(await unitBoxDefaultConflict('CS-1', set('TxDefaultProfile', 1, 9))).toBeNull();
     expect(await unitBoxDefaultConflict('CS-1', set('TxDefaultProfile', 0, 3))).toBeNull();
     expect(await unitBoxDefaultConflict('CS-1', set('TxProfile', 1, 3))).toBeNull();
+    selectRows.executed = [];
+    selectRows.queue = [];
+  });
+
+  it('refuses another TxDefaultProfile at any level on a station held by its EVSE defaults at level 0', async () => {
+    const connector = (): void => {
+      selectRows.executed = [
+        [
+          { evse_id: 1, stack_level: 0 },
+          { evse_id: 2, stack_level: 0 },
+        ],
+      ];
+      selectRows.queue = [[{ id: 'sta_1' }], [{ id: 'sta_1' }], []];
+    };
+    connector();
+    expect(await unitBoxDefaultConflict('CS-1', set('TxDefaultProfile', 0, 2))).toBe(2);
+    connector();
+    expect(await unitBoxDefaultConflict('CS-1', set('TxDefaultProfile', 0, 0))).toBe(0);
+    connector();
+    expect(
+      await unitBoxDefaultClearConflict('CS-1', {
+        chargingProfileCriteria: { chargingProfilePurpose: 'TxDefaultProfile', stackLevel: 0 },
+      }),
+    ).toBe(true);
     selectRows.executed = [];
     selectRows.queue = [];
   });

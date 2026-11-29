@@ -152,6 +152,9 @@ export const OPERATOR_SESSION_EVENTS = ['session.EndRequestFailed'] as const;
 // Payment terminal alerts: sent to operators who manage the terminal's site
 export const OPERATOR_PAYMENT_TERMINAL_EVENTS = ['paymentTerminal.Offline'] as const;
 
+// Load management alerts: sent to operators who manage the site's load management
+export const OPERATOR_LOAD_MANAGEMENT_EVENTS = ['loadManagement.StationHeldCharging'] as const;
+
 // Site host events: notifications sent to a site's contact
 export const SITE_HOST_EVENTS = ['site.PayoutOnboarding'] as const;
 
@@ -200,6 +203,7 @@ export const OPERATOR_EVENT_TYPES = [
   ...OPERATOR_SUPPORT_EVENTS,
   ...OPERATOR_SESSION_EVENTS,
   ...OPERATOR_PAYMENT_TERMINAL_EVENTS,
+  ...OPERATOR_LOAD_MANAGEMENT_EVENTS,
   ...SITE_HOST_EVENTS,
   ...FLEET_BILLING_SYSTEM_EVENTS,
   ...FLEET_MANAGER_EVENTS,
@@ -1099,6 +1103,20 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'attempts', description: 'Number of failed end attempts' },
     { name: 'startedAt', description: 'Session start time' },
     { name: 'endedAt', description: 'Time the session was faulted' },
+  ],
+  'loadManagement.StationHeldCharging': [
+    {
+      name: 'breachNode',
+      description:
+        'Set only when stations load management cannot bound put this node over its limit (sent at once)',
+    },
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'email', description: 'Operator email address' },
+    { name: 'stationId', description: 'OCPP ID of the charging station' },
+    { name: 'siteName', description: 'Site name (empty when unknown)' },
+    { name: 'heldSince', description: 'Since when load management holds the station' },
+    { name: 'minutes', description: 'Minutes held before the alert is sent (30)' },
   ],
   'paymentTerminal.Offline': [
     { name: 'firstName', description: 'Operator first name' },

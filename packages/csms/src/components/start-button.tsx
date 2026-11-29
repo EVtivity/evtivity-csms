@@ -10,6 +10,8 @@ interface StartButtonProps {
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  testId?: string;
+  ariaLabel?: string;
 }
 
 export function StartButton({
@@ -17,9 +19,18 @@ export function StartButton({
   onClick,
   disabled,
   type = 'button',
+  testId,
+  ariaLabel,
 }: StartButtonProps): React.JSX.Element {
   return (
-    <Button type={type} className="gap-1.5" disabled={disabled} onClick={onClick}>
+    <Button
+      type={type}
+      className="gap-1.5"
+      disabled={disabled}
+      onClick={onClick}
+      data-testid={testId}
+      aria-label={ariaLabel}
+    >
       <Play className="h-4 w-4" />
       {label}
     </Button>

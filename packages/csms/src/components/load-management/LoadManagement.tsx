@@ -2,25 +2,28 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { AlertTriangle } from 'lucide-react';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
+import type { LoadAllocationStrategy, LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Pagination } from '@/components/ui/pagination';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { api } from '@/lib/api';
+import { FieldLabel } from './FieldHint';
 import { PanelTree } from './PanelTree';
+import { InfrastructureDetail, type InfrastructureSelection } from './InfrastructureDetail';
 import { PanelForm } from './PanelForm';
 import { TransformerForm } from './TransformerForm';
 import { EnergyAssetsCard } from './EnergyAssetsCard';
@@ -110,10 +113,13 @@ interface StationStatus {
   rateUnit: 'A' | 'W';
   /** The allocated value is power kept for the station as a fixed load, not a limit sent to it. */
   limitReserved?: boolean;
+  /** Charging with no limit load management can confirm: managed when its sessions end. */
+  heldUntilSessionsEnd?: boolean;
   isOnline: boolean;
   hasActiveSession: boolean;
   balancingMode?: 'station' | 'evse';
   evseLimitsRefusedAt?: string | null;
+  loadLimitMethod?: LoadLimitMethod | null;
   /** An AC session with a tariff current limit that load management does not apply (pricing:read only). */
   tariffLimitsNotEnforced?: boolean;
 }
@@ -149,6 +155,11 @@ interface LoadManagementData {
   stations: StationStatus[];
   /** The installation accepts simulated battery and solar readings. */
   simulatedEnergyAssetsAllowed?: boolean;
+  /** Nodes stations no limit bounds put over their limit (unavoidable breach). */
+  unboundBreach?: {
+    since: string;
+    nodes: { nodeId: string; nodeName: string; nodeType: string; stationIds: string[] }[];
+  } | null;
 }
 
 interface AllocationLogEntry {
@@ -179,6 +190,13 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
   const [showHistory, setShowHistory] = useState(false);
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const [addTransformerOpen, setAddTransformerOpen] = useState(false);
+  const [selection, setSelection] = useState<InfrastructureSelection | null>(null);
+  const deepLinkStationId = new URLSearchParams(window.location.search).get('station');
+  useEffect(() => {
+    if (deepLinkStationId != null) {
+      setSelection({ kind: 'station', id: deepLinkStationId });
+    }
+  }, [deepLinkStationId]);
   const canWrite = useHasPermission('loadManagement:write');
   const canReadPricing = useHasPermission('pricing:read');
 
@@ -206,12 +224,17 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
     enabled: canReadPricing,
   });
 
+  const [historyPage, setHistoryPage] = useState(1);
   const { data: history } = useQuery({
-    queryKey: ['sites', siteId, 'load-management', 'history'],
+    queryKey: ['sites', siteId, 'load-management', 'history', historyPage],
     queryFn: () =>
-      api.get<AllocationLogEntry[]>(`/v1/sites/${siteId}/load-management/history?limit=20`),
+      api.get<{ data: AllocationLogEntry[]; total: number }>(
+        `/v1/sites/${siteId}/load-management/history?page=${String(historyPage)}&limit=20`,
+      ),
     enabled: showHistory,
   });
+  const historyEntries = history?.data ?? [];
+  const historyPages = Math.ceil((history?.total ?? 0) / 20);
 
   // Sync the form only when the saved values change: the query refetches every
   // 5 seconds with a new config object, which reset unsaved edits.
@@ -277,6 +300,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
     (tariff) => tariff.currentLimitNotEnforcedSiteIds?.includes(siteId) === true,
   );
   const unenforcedStations = stations.filter((s) => s.tariffLimitsNotEnforced === true);
+  const heldStations = stations.filter((s) => s.heldUntilSessionsEnd === true);
 
   return (
     <div className="space-y-6">
@@ -318,6 +342,38 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
               </div>
             </Alert>
           )}
+          {isEnabled && data?.unboundBreach != null && (
+            <Alert variant="destructive" className="items-start" data-testid="unbound-breach">
+              <AlertCircle className="mt-0.5" />
+              <div>
+                <AlertTitle>{t('loadManagement.unboundBreachTitle')}</AlertTitle>
+                {data.unboundBreach.nodes.map((n) => (
+                  <AlertDescription key={n.nodeId}>
+                    {t('loadManagement.unboundBreachNode', {
+                      node: n.nodeName,
+                      stations: n.stationIds.join(', '),
+                    })}
+                  </AlertDescription>
+                ))}
+                <AlertDescription>{t('loadManagement.unboundBreachBody')}</AlertDescription>
+              </div>
+            </Alert>
+          )}
+          {isEnabled && heldStations.length > 0 && (
+            <Alert variant="warning" className="items-start" data-testid="held-charging-stations">
+              <AlertTriangle className="mt-0.5" />
+              <div>
+                <AlertTitle>
+                  {t('loadManagement.heldStationsTitle', { count: heldStations.length })}
+                </AlertTitle>
+                <AlertDescription>
+                  {t('loadManagement.heldStations', {
+                    stations: heldStations.map((s) => s.stationId).join(', '),
+                  })}
+                </AlertDescription>
+              </div>
+            </Alert>
+          )}
           {isEnabled && (
             <Alert variant="warning" data-testid="load-management-safety-notice">
               <AlertTriangle />
@@ -328,7 +384,11 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             </Alert>
           )}
           <div className="grid gap-2">
-            <Label htmlFor="strategy">{t('loadManagement.allocationStrategy')}</Label>
+            <FieldLabel
+              htmlFor="strategy"
+              label={t('loadManagement.allocationStrategy')}
+              hint={t('loadManagement.allocationStrategyHint')}
+            />
             <Select
               id="strategy"
               value={strategy}
@@ -423,23 +483,31 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
           ) : undefined
         }
       >
-        <PanelTree
-          siteId={siteId}
-          hierarchy={hierarchy}
-          stations={stations}
-          transformers={transformers}
-          canWrite={canWrite}
-          strategy={savedStrategy}
-          onRefresh={handleRefresh}
-        />
-        {hierarchy.length > 0 && (
-          <>
-            <p className="mt-3 text-xs text-muted-foreground">{t('loadManagement.minPowerHint')}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('loadManagement.balancingModeHint')}
-            </p>
-          </>
-        )}
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
+          <div className="min-w-0 max-h-[60vh] overflow-y-auto pr-1 lg:max-h-[calc(100vh-16rem)]">
+            <PanelTree
+              siteId={siteId}
+              hierarchy={hierarchy}
+              stations={stations}
+              transformers={transformers}
+              selection={selection}
+              onSelect={setSelection}
+              focusStationId={new URLSearchParams(window.location.search).get('station')}
+            />
+          </div>
+          <div className="min-w-0">
+            <InfrastructureDetail
+              siteId={siteId}
+              selection={selection}
+              hierarchy={hierarchy}
+              stations={stations}
+              transformers={transformers}
+              canWrite={canWrite}
+              strategy={savedStrategy}
+              onRefresh={handleRefresh}
+            />
+          </div>
+        </div>
       </TabPanel>
 
       <EnergyAssetsCard
@@ -476,9 +544,9 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
         </CardHeader>
         {showHistory && (
           <CardContent>
-            {history != null && history.length > 0 ? (
+            {historyEntries.length > 0 ? (
               <div className="space-y-3">
-                {history.map((entry) => (
+                {historyEntries.map((entry) => (
                   <div key={entry.id} className="border rounded-sm p-3 text-sm space-y-1">
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">
@@ -520,6 +588,11 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             ) : (
               <EmptyState>{t('loadManagement.noAllocations')}</EmptyState>
             )}
+            <Pagination
+              page={historyPage}
+              totalPages={historyPages}
+              onPageChange={setHistoryPage}
+            />
           </CardContent>
         )}
       </Card>

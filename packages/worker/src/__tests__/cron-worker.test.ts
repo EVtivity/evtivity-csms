@@ -118,6 +118,7 @@ const handlerMocks = {
   departureScheduleExpandHandler: vi.fn().mockResolvedValue(undefined),
   departureCloseHandler: vi.fn().mockResolvedValue(undefined),
   csmsUpdateCheckHandler: vi.fn().mockResolvedValue({ status: 'off' }),
+  limitCheckCleanupHandler: vi.fn().mockResolvedValue(undefined),
 };
 
 vi.mock('../handlers/report-scheduler.js', () => ({
@@ -219,6 +220,9 @@ vi.mock('../handlers/departure-schedule-expand.js', () => ({
 }));
 vi.mock('../handlers/departure-close.js', () => ({
   departureCloseHandler: (...a: unknown[]) => handlerMocks.departureCloseHandler(...a),
+}));
+vi.mock('../handlers/limit-check-cleanup.js', () => ({
+  limitCheckCleanupHandler: (...a: unknown[]) => handlerMocks.limitCheckCleanupHandler(...a),
 }));
 vi.mock('../handlers/csms-update-check.js', () => ({
   csmsUpdateCheckHandler: (...a: unknown[]) => handlerMocks.csmsUpdateCheckHandler(...a),
@@ -407,6 +411,7 @@ describe('cron-worker processor dispatch', () => {
       ['departure-schedule-expand', 'departureScheduleExpandHandler'],
       ['departure-close', 'departureCloseHandler'],
       ['csms-update-check', 'csmsUpdateCheckHandler'],
+      ['limit-check-cleanup', 'limitCheckCleanupHandler'],
     ];
 
     for (const [jobName, handlerKey] of routes) {

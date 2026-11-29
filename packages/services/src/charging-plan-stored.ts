@@ -190,6 +190,8 @@ export interface PlannedStations {
   sharing: Set<string>;
   /** The minimum of the planned sessions that get power, per station. */
   minKw: Map<string, number>;
+  /** Planned kW of the current slot per session id. */
+  sessionKw: Map<string, number>;
 }
 
 /** A slot power between 0 and the session minimum is not one a charger holds: 0 or the minimum. */
@@ -209,6 +211,7 @@ export function plannedStations(
   const plannedKw = new Map<string, number>();
   const minKw = new Map<string, number>();
   const plannedSessions = new Set<string>();
+  const sessionKw = new Map<string, number>();
   for (const entry of plannedEntries(entries)) {
     const session = active.get(entry.sessionId);
     if (session == null || session.stationDbId !== entry.stationDbId) continue;
@@ -216,6 +219,7 @@ export function plannedStations(
     plannedKw.set(entry.stationDbId, (plannedKw.get(entry.stationDbId) ?? 0) + kw);
     if (kw > 0) minKw.set(entry.stationDbId, (minKw.get(entry.stationDbId) ?? 0) + entry.minKw);
     plannedSessions.add(session.id);
+    sessionKw.set(session.id, kw);
   }
   const sharing = new Set<string>();
   for (const session of sessions) {
@@ -223,7 +227,7 @@ export function plannedStations(
       sharing.add(session.stationDbId);
     }
   }
-  return { plannedKw, sharing, minKw };
+  return { plannedKw, sharing, minKw, sessionKw };
 }
 
 /** A planned station that the panel or phase limits cut below its planned power. */

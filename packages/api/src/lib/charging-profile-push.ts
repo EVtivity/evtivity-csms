@@ -4,9 +4,11 @@
 import { eq, and } from 'drizzle-orm';
 import { db, chargingProfilePushes, chargingProfilePushStations } from '@evtivity/database';
 import { createLogger, UNCLEARABLE_PROFILE_PURPOSES } from '@evtivity/lib';
+import { isLimitCheckProfileId } from '@evtivity/lib/charging-limit-check';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import {
   isReservedProfileId,
+  limitCheckProfileIdMessage,
   maxExternalConstraintsIds,
   reservedProfileIdMessage,
 } from './charging-profile-id.js';
@@ -89,12 +91,17 @@ export async function processChargingProfilePush(
         batch.map(async (station) => {
           try {
             const maxExternalId = maxExternalIds.get(station.id);
-            if (maxExternalId != null && isReservedProfileId(template.profileId, maxExternalId)) {
+            const reservedReason = isLimitCheckProfileId(template.profileId)
+              ? limitCheckProfileIdMessage(template.profileId)
+              : maxExternalId != null && isReservedProfileId(template.profileId, maxExternalId)
+                ? reservedProfileIdMessage(template.profileId, maxExternalId)
+                : null;
+            if (reservedReason != null) {
               await db
                 .update(chargingProfilePushStations)
                 .set({
                   status: 'failed',
-                  errorInfo: reservedProfileIdMessage(template.profileId, maxExternalId),
+                  errorInfo: reservedReason,
                   updatedAt: new Date(),
                 })
                 .where(

@@ -45,8 +45,13 @@ function makeChain(): Record<string, unknown> {
 vi.mock('@evtivity/database', () => ({
   db: { select: vi.fn(() => makeChain()) },
   chargingStations: {},
+  stationUnits: {},
   markSitePlanStale: markSitePlanStaleMock,
   ...tree,
+}));
+
+vi.mock('@evtivity/services/station-derived-status', () => ({
+  buildUnitStatusSubquery: vi.fn(() => ({ __status__: true })),
 }));
 
 vi.mock('drizzle-orm', () => ({ eq: vi.fn(), and: vi.fn() }));
@@ -137,6 +142,7 @@ describe('Station Unit budget routes', () => {
         {
           unitId: UNIT,
           name: 'Box 1',
+          status: 'unknown',
           evseNumbers: [1, 2],
           chargingKind: 'ac',
           budget: { unitId: UNIT, kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null },
@@ -144,6 +150,7 @@ describe('Station Unit budget routes', () => {
         {
           unitId: 'unt_000000000002',
           name: 'Box 2',
+          status: 'unknown',
           evseNumbers: [3, 4],
           chargingKind: 'mixed',
           budget: null,

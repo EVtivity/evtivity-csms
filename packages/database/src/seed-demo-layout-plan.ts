@@ -50,6 +50,7 @@ import {
 } from '@evtivity/lib/load-allocation';
 import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
+import type { SimulatorDeviceProfileId } from '@evtivity/lib/simulator-device-profiles';
 import { layoutEquipmentRowId } from './lib/layout-equipment-id.js';
 
 /**
@@ -286,6 +287,16 @@ export interface LayoutDemoStation {
    * EVSE, set once when its first budget is written.
    */
   unitLoadBudget?: { maxCurrentA: number; phases: 1 | 3 };
+  /**
+   * The load limit method the station starts with, set through the method
+   * writer only while the station has none.
+   */
+  loadLimitMethod?: 'evse_defaults_l0';
+  /**
+   * The simulator device profile (`css_stations.device_profile`) the station runs,
+   * set on insert and on a rerun only while the column is null.
+   */
+  deviceProfile?: SimulatorDeviceProfileId;
 }
 
 export interface LayoutDemoPanel {
@@ -1948,7 +1959,11 @@ export const LAYOUT_DEMO: {
         panelOf('pnl_demogarage01', null, 'Main Distribution Board', 400, V230, [
           {
             id: 'cir_demogarage01',
-            name: 'EM4-MASTER-01 Boxes 1 to 8',
+            name: 'EM4-MASTER-01',
+            renamedFrom: [
+              { name: 'EM4-MASTER-01 Boxes 1 to 8', panelId: 'pnl_demogarage01' },
+              { name: 'EM4-MASTER-01 Unit', panelId: 'pnl_demogarage01' },
+            ],
             breakerRatingAmps: evseBreakerAmps(8 * LINDENHOF_BOX_AMPS),
             maxContinuousKw: round2(
               computeMaxContinuousKw(evseBreakerAmps(8 * LINDENHOF_BOX_AMPS), V230, 3),
@@ -1981,6 +1996,10 @@ export const LAYOUT_DEMO: {
           units: LINDENHOF_UNITS,
           // Each box's own 32 A fuse.
           unitLoadBudget: { maxCurrentA: 32, phases: 3 },
+          // Controlled from the start; a reviewer confirms it with the Check.
+          loadLimitMethod: 'evse_defaults_l0',
+          // Answers like the master a tester reported (GitHub discussion 64).
+          deviceProfile: 'abl_em4',
         },
       ],
     },

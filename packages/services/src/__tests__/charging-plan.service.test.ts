@@ -1074,6 +1074,21 @@ describe('departureAwareAllocation', () => {
     expect(dbMock.markSitePlanStale).not.toHaveBeenCalled();
   });
 
+  it('hands the cycle the slot power of each planned session (EVSE defaults)', async () => {
+    dbMock.getSitePlan.mockResolvedValue(storedPlan(12));
+    const sessionPlanKw = new Map<string, number>();
+    await departureAwareAllocation({
+      ...ctx,
+      sessionPlanKw,
+      hierarchy: [
+        panel('pnl_root', [circuit('cir_a', [planned, other], { maxContinuousKw: 40 })], {
+          maxContinuousKw: 100,
+        }),
+      ],
+    });
+    expect([...sessionPlanKw.values()]).toEqual([12]);
+  });
+
   it('plans again once a planned station confirms its limit, not while a reservation lasts', async () => {
     dbMock.getSitePlan.mockResolvedValue(null);
     dbMock.listPlanDepartures.mockResolvedValue([

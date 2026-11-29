@@ -61,7 +61,7 @@ export async function seedDemoDriverAvatars(
     const problem = generatedAvatarProblem(avatar);
     if (problem != null) throw new Error(`Demo avatar of ${row.id} refused: ${problem}`);
     const updated = await sql`
-      UPDATE drivers SET avatar_kind = 'generated', avatar_options = ${sql.json(avatar as unknown as postgres.JSONValue)},
+      UPDATE drivers SET avatar_kind = 'generated', avatar_options = ${sql.json(avatar)},
         avatar_updated_at = now(), updated_at = now()
       WHERE id = ${row.id} AND avatar_kind IS NULL AND erased_at IS NULL
       RETURNING id

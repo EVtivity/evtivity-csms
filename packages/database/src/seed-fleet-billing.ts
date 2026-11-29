@@ -905,7 +905,7 @@ export async function insertDemoAccountSession(
       ${session.tokenId ?? null}, ${session.transactionId}, 'completed', ${session.startedAt}, ${session.endedAt}, 0,
       ${session.energyWh}, ${String(session.energyWh)}, ${session.costCents},
       ${String(session.taxRate)}, ${breakdown.netCents}, ${breakdown.taxCents},
-      ${sql.json(breakdown as unknown as postgres.JSONValue)}, ${session.currency},
+      ${sql.json(breakdown)}, ${session.currency},
       'EVDisconnected', 'account', ${session.fleetId}, ${session.invoiceId},
       ${session.electricityCostCents}, ${session.startedAt}, ${session.endedAt},
       ${session.memberBilled})

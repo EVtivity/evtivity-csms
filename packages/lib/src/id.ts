@@ -54,6 +54,7 @@ export const ID_PREFIXES = {
   cssAuthCache: 'cac',
   cpTemplate: 'cpt',
   cpPush: 'cpp',
+  stationLimitCheck: 'slc',
   panel: 'pnl',
   circuit: 'cir',
   transformer: 'tfm',

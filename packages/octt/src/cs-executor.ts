@@ -51,7 +51,7 @@ function getSql(): ReturnType<typeof postgres> {
   if (sharedSql == null) {
     const url =
       process.env['DATABASE_URL'] ?? 'postgres://evtivity:evtivity@localhost:5433/evtivity';
-    sharedSql = postgres(url, { connection: { application_name: connectionName() } });
+    sharedSql = postgres(url, { connection: { application_name: connectionName() }, infer: true });
   }
   return sharedSql;
 }

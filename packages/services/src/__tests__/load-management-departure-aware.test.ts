@@ -26,6 +26,7 @@ const dbState = vi.hoisted(() => {
     'energyAssetReadings',
     'sessionTariffSegments',
     'stationUnitLoadBudgets',
+    'stationLimitChecks',
     'sites',
   ];
   const tables: Record<string, { __table: string }> = {};
@@ -38,7 +39,8 @@ const dbState = vi.hoisted(() => {
       from = t.__table;
       return c;
     };
-    for (const k of ['innerJoin', 'leftJoin', 'where', 'orderBy', 'limit']) c[k] = () => c;
+    for (const k of ['innerJoin', 'leftJoin', 'where', 'orderBy', 'groupBy', 'limit'])
+      c[k] = () => c;
     c['then'] = (ok: (v: unknown[]) => unknown, fail?: (e: unknown) => unknown) =>
       Promise.resolve(results.get(from) ?? []).then(ok, fail);
     return c;
@@ -78,14 +80,12 @@ vi.mock('drizzle-orm', () => ({
 
 const planMock = vi.hoisted(() => ({
   departureAwareAllocation: vi.fn(),
-  dispatchDepotPlanProfiles: vi.fn(),
   clearDepotPlanProfiles: vi.fn(),
 }));
 vi.mock('../charging-plan.service.js', () => ({
   departureAwareAllocation: planMock.departureAwareAllocation,
 }));
 vi.mock('../charging-plan-dispatch.js', () => ({
-  dispatchDepotPlanProfiles: planMock.dispatchDepotPlanProfiles,
   clearDepotPlanProfiles: planMock.clearDepotPlanProfiles,
 }));
 
@@ -330,6 +330,176 @@ describe('computeSiteAllocation for a departure-aware site', () => {
     );
   });
 
+  it('folds the plan power of a session into the connector default of its EVSE (defaults only)', async () => {
+    dbState.results.set('chargingStations', [
+      {
+        id: 'a',
+        stationId: 'A',
+        isOnline: true,
+        loadPriority: 5,
+        loadMinPowerKw: null,
+        circuitId: 'cir_a',
+        loadLimitMethod: 'evse_defaults_l1',
+      },
+    ]);
+    dbState.results.set('connectors', [
+      {
+        stationId: 'a',
+        evseDbId: 'ea1',
+        evseNumber: 1,
+        connectorType: 'Type2',
+        maxPowerKw: '7.68',
+        maxCurrentAmps: 32,
+      },
+      {
+        stationId: 'a',
+        evseDbId: 'ea2',
+        evseNumber: 2,
+        connectorType: 'Type2',
+        maxPowerKw: '7.68',
+        maxCurrentAmps: 32,
+      },
+    ]);
+    dbState.results.set('chargingSessions', [
+      {
+        stationId: 'a',
+        sessionId: 'ses_1',
+        transactionId: 'tx-1',
+        evseDbId: 'ea1',
+        chargingKind: 'ac',
+      },
+      {
+        stationId: 'a',
+        sessionId: 'ses_2',
+        transactionId: 'tx-2',
+        evseDbId: 'ea2',
+        chargingKind: 'ac',
+      },
+    ]);
+    planMock.departureAwareAllocation.mockImplementation(
+      async (ctx: { sessionPlanKw?: Map<string, number> }) => {
+        ctx.sessionPlanKw?.set('ses_1', 0);
+        ctx.sessionPlanKw?.set('ses_2', 3.6);
+        return [{ stationId: 'A', stationDbId: 'a', allocatedKw: 15, currentDrawKw: 0 }];
+      },
+    );
+    // Both defaults in force: the station is bounded, so the cycle allocates it.
+    const inForce = (evseNumber: number) => ({
+      evseNumber,
+      unitId: null,
+      kind: 'ac' as const,
+      rateUnit: 'A' as const,
+      limitA: 6,
+      limitKw: 1.44,
+      ratingKw: 7.68,
+      limit: {
+        state: 'accepted' as const,
+        commandId: `d${String(evseNumber)}`,
+        sentKw: 1.44,
+        mightKw: 1.44,
+      },
+    });
+    const previous = [
+      {
+        stationId: 'A',
+        stationDbId: 'a',
+        allocatedKw: 15,
+        limit: { state: 'unknown' as const, mightKw: null },
+        method: 'evse_defaults' as const,
+        evseDefaults: [inForce(1), inForce(2)],
+      },
+    ];
+    const result = await computeSiteAllocation('sit_1', 'departure_aware', previous, {
+      replan: true,
+    });
+    const defaults = new Map((result.evseDefaults.get('a') ?? []).map((d) => [d.evseNumber, d]));
+    // The plan pauses ses_1, held at its 6 A floor (D6); ses_2 gets 15 A at 240 V, in no TxProfile.
+    expect(defaults.get(1)?.limitA).toBe(6);
+    expect(defaults.get(2)?.limitA).toBe(15);
+    expect(defaults.get(2)?.reason).toBe('depot_plan');
+  });
+
+  it('holds a unit box station balanced per EVSE by its EVSE defaults only (unit box merge)', async () => {
+    planMock.departureAwareAllocation.mockResolvedValue(null);
+    dbState.results.set('chargingStations', [
+      {
+        id: 'a',
+        stationId: 'A',
+        isOnline: true,
+        loadPriority: 5,
+        loadMinPowerKw: null,
+        circuitId: 'cir_a',
+        loadBalancingMode: 'evse',
+        loadLimitMethod: 'evse_defaults_l1',
+      },
+    ]);
+    dbState.results.set(
+      'connectors',
+      [1, 2].map((evseNumber) => ({
+        stationId: 'a',
+        evseDbId: `ea${String(evseNumber)}`,
+        evseNumber,
+        unitId: 'u1',
+        connectorType: 'Type2',
+        maxPowerKw: '22',
+        maxCurrentAmps: 32,
+      })),
+    );
+    dbState.results.set(
+      'chargingSessions',
+      [1, 2].map((evseNumber) => ({
+        stationId: 'a',
+        sessionId: `ses_${String(evseNumber)}`,
+        transactionId: `tx-${String(evseNumber)}`,
+        evseDbId: `ea${String(evseNumber)}`,
+        chargingKind: 'ac',
+      })),
+    );
+    dbState.results.set('stationUnitLoadBudgets', [
+      {
+        stationId: 'a',
+        unitId: 'u1',
+        kind: 'ac',
+        maxCurrentA: '32.0',
+        phases: 3,
+        maxPowerKw: null,
+      },
+    ]);
+    const inForce = (evseNumber: number) => ({
+      evseNumber,
+      unitId: 'u1',
+      kind: 'ac' as const,
+      rateUnit: 'A' as const,
+      limitA: 6,
+      limitKw: 1.44,
+      ratingKw: 22,
+      limit: {
+        state: 'accepted' as const,
+        commandId: `d${String(evseNumber)}`,
+        sentKw: 1.44,
+        mightKw: 1.44,
+      },
+    });
+    const result = await computeSiteAllocation('sit_1', 'departure_aware', [
+      {
+        stationId: 'A',
+        stationDbId: 'a',
+        allocatedKw: 15,
+        limit: { state: 'unknown' as const, mightKw: null },
+        method: 'evse_defaults' as const,
+        evseDefaults: [inForce(1), inForce(2)],
+      },
+    ]);
+    expect(result.connectorStations.has('a')).toBe(true);
+    expect(result.evseLimits.get('a') ?? []).toEqual([]);
+    const defaults = result.evseDefaults.get('a') ?? [];
+    expect(defaults.map((d) => [d.evseNumber, d.stackLevel])).toEqual([
+      [1, 1],
+      [2, 1],
+    ]);
+    expect(defaults.reduce((sum, d) => sum + (d.limitA ?? 0), 0)).toBeLessThanOrEqual(25.6 + 1e-6);
+  });
+
   it('uses the planned allocations and lets only the cycle replan', async () => {
     planMock.departureAwareAllocation.mockResolvedValue([
       { stationId: 'A', stationDbId: 'a', allocatedKw: 45, currentDrawKw: 0 },
@@ -370,7 +540,7 @@ describe('computeSiteAllocation for a departure-aware site', () => {
   });
 });
 
-describe('the cycle sends the depot plan profiles after the station limits', () => {
+describe('the cycle clears held depot plan profiles after the station limits', () => {
   function siteRows(strategy: string, applied: unknown, appliedAt: Date | null): void {
     dbState.results.set('siteLoadManagement', [
       { siteId: 'sit_1', strategy, appliedAllocations: applied, appliedAt, isEnabled: true },
@@ -382,18 +552,18 @@ describe('the cycle sends the depot plan profiles after the station limits', () 
       { stationId: 'A', stationDbId: 'a', allocatedKw: 30, currentDrawKw: 0 },
       { stationId: 'B', stationDbId: 'b', allocatedKw: 30, currentDrawKw: 0 },
     ]);
-    planMock.dispatchDepotPlanProfiles.mockResolvedValue(1);
+    planMock.clearDepotPlanProfiles.mockResolvedValue(0);
   });
 
-  it('dispatches the plan profiles of a departure-aware site', async () => {
+  it('clears the held plan profiles of a departure-aware site, sending none', async () => {
     siteRows('departure_aware', null, null);
     await runLoadManagementCycle(makeLogger(), 'sit_1');
-    expect(planMock.dispatchDepotPlanProfiles).toHaveBeenCalledWith(
+    expect(planMock.clearDepotPlanProfiles).toHaveBeenCalledWith(
       expect.objectContaining({ siteId: 'sit_1' }),
     );
   });
 
-  it('dispatches them also when the station limits did not change', async () => {
+  it('clears them also when the station limits did not change', async () => {
     siteRows(
       'departure_aware',
       [
@@ -403,14 +573,12 @@ describe('the cycle sends the depot plan profiles after the station limits', () 
       new Date(),
     );
     await runLoadManagementCycle(makeLogger(), 'sit_1');
-    expect(planMock.dispatchDepotPlanProfiles).toHaveBeenCalledTimes(1);
+    expect(planMock.clearDepotPlanProfiles).toHaveBeenCalledTimes(1);
   });
 
-  it('never dispatches plan profiles for other strategies, it clears what is left', async () => {
-    planMock.clearDepotPlanProfiles.mockResolvedValue(0);
+  it('clears what is left for other strategies too', async () => {
     siteRows('equal_share', null, null);
     await runLoadManagementCycle(makeLogger(), 'sit_1');
-    expect(planMock.dispatchDepotPlanProfiles).not.toHaveBeenCalled();
     expect(planMock.clearDepotPlanProfiles).toHaveBeenCalledWith(
       expect.objectContaining({ siteId: 'sit_1' }),
     );
@@ -418,24 +586,12 @@ describe('the cycle sends the depot plan profiles after the station limits', () 
 
   it('keeps the cycle going when the clear fails', async () => {
     planMock.clearDepotPlanProfiles.mockRejectedValue(new Error('db down'));
-    siteRows('equal_share', null, null);
+    siteRows('departure_aware', null, null);
     const log = makeLogger();
     await runLoadManagementCycle(log, 'sit_1');
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ siteId: 'sit_1' }),
       'Depot plan profiles not cleared, the next cycle tries again',
-    );
-    expect(log.error).not.toHaveBeenCalled();
-  });
-
-  it('keeps the cycle going when the dispatch fails', async () => {
-    siteRows('departure_aware', null, null);
-    planMock.dispatchDepotPlanProfiles.mockRejectedValue(new Error('db down'));
-    const log = makeLogger();
-    await runLoadManagementCycle(log, 'sit_1');
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ siteId: 'sit_1' }),
-      'Depot plan profiles not sent, the station limits hold',
     );
     expect(log.error).not.toHaveBeenCalled();
   });

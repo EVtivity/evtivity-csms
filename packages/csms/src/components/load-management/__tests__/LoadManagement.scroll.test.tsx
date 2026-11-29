@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -95,7 +95,7 @@ afterEach(() => {
 });
 
 describe('LoadManagement on narrow screens', () => {
-  it('keeps the panel tree and its one-line station rows inside the tree scroll container', async () => {
+  it('keeps the tree compact with the station rows under their circuit', async () => {
     apiMock.get.mockResolvedValue({
       config: { strategy: 'equal_share', isEnabled: true },
       hierarchy: [panel],
@@ -104,20 +104,15 @@ describe('LoadManagement on narrow screens', () => {
     renderTab();
 
     const panelName = await screen.findByText('Main Switchboard');
-    const treeScroll = screen.getByTestId('panel-tree-scroll');
-    expect(treeScroll.className).toContain('overflow-x-auto');
-    expect(treeScroll.contains(panelName)).toBe(true);
-    // The tree keeps a minimum width, so it scrolls instead of squeezing at 375 px.
-    expect(treeScroll.firstElementChild?.className).toMatch(/min-w-\[/);
+    const tree = screen.getByTestId('panel-tree-scroll');
+    expect(tree.contains(panelName)).toBe(true);
+    // The rows wrap in the left pane instead of forcing a sideways-scrolling table.
+    expect(tree.className).not.toContain('overflow-x-auto');
 
-    // No separate allocations table: the station rows live under their circuit.
     expect(screen.queryByRole('table')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.expand' }));
-    const table = screen.getByRole('table');
-    expect(treeScroll.contains(table)).toBe(true);
-    for (const cell of screen.getAllByRole('cell')) {
-      expect(cell.className).toContain('whitespace-nowrap');
-    }
+    expect(screen.getByTestId('circuit-station-STATION-001')).toBeTruthy();
+    // The right pane waits for a selection.
+    expect(screen.getByText('loadManagement.selectItem')).toBeTruthy();
   });
 
   it('renders no tree scroll container without panels', async () => {

@@ -15,6 +15,7 @@ import {
   isLoadManagementCreditProfile,
   isLoadManagementProfile,
   clearRemovesDefaultProfiles,
+  loadManagementCreditProfileId,
   loadManagementProfileId,
   profileRateUnit,
 } from '@evtivity/services/load-management-profiles';
@@ -26,11 +27,19 @@ import {
 import { storedLimitsOf, allocateSite } from '@evtivity/services/load-management-site-allocation';
 import {
   CREDIT_CLOCK_MARGIN_MS,
+  OCPP_COMMAND_RESPONSE_TIMEOUT_MS,
+  heldUntilSessionsEnd,
+  limitReplyPending,
+  limitUnbounded,
+  withExpiredConfirmationWaits,
   mightEnforceInWatts,
   mightEnforceKw,
   parseAppliedAllocations,
+  type AppliedAllocation,
 } from '@evtivity/services/load-limit-entries';
 import { runSiteLoadManagement } from '@evtivity/services/load-management.service';
+import { stopSessionsForFloors } from '@evtivity/services/load-management-session-stops';
+import { limitMightKw } from '@evtivity/lib/load-limit-state';
 import {
   type HierarchyNode,
   type StationPowerInfo,
@@ -53,6 +62,7 @@ import {
   actualDraws,
   carPanelPhases,
   cloneStation,
+  evseDefaultsKw,
   enforcedStationKw,
   evseCapA,
   maxPhaseKw,
@@ -61,6 +71,7 @@ import {
   PHASE_VOLTAGE_V,
   PHASES,
   stationLimit,
+  top,
   withNewCars,
   type ModelProfile,
   type ModelStation,
@@ -103,6 +114,8 @@ export interface Command {
   action: string;
   commandId?: string;
   payload: Record<string, unknown>;
+  /** Sent by another profile writer (I7), not by load management. */
+  writer?: true;
 }
 
 /** The in-memory `site_load_management` row. */
@@ -130,6 +143,42 @@ export interface Harness {
   pending: Map<string, Command[]>;
   /** Command ids a station answered Accepted. */
   acceptedIds: Set<string>;
+  /** The command id of the latest TxDefaultProfile sent to each EVSE, by `<station>|<evse>`. */
+  latestDefault: Map<string, string>;
+  /** The TxDefaultProfiles sent to each EVSE since its last clear (command id, A), by `<station>|<evse>`. */
+  defaultSends: Map<string, Array<{ id: string; amps: number }>>;
+  /** Decision 3 (b): per connector station, the quiet idle cycles a box default has not been known in force. */
+  defaultsUnconfirmed: Map<string, number>;
+  /** Decision 3 (a): sends checked against a box with a default not known in force. */
+  windowSendsChecked: number;
+  /** Decision 3 (b): calm idle cycles a box default was checked for liveness. */
+  defaultsLivenessChecked: number;
+  /** Per `<station>|<evse>`: refusals, errors and timeouts in a row of its TxDefaultProfiles, any send. */
+  defaultRefusals: Map<string, { count: number; atMs: number }>;
+  /** Stations that were on the connector method at some point of the run: they start holding no default. */
+  connectorOnce: Set<string>;
+  /** Command ids a station answered at all (Accepted, refused or an error). */
+  answeredIds: Set<string>;
+  /**
+   * I10: per station held at the start of the running cycle (charging, no limit
+   * the CSMS can bound), the transactions it had then; no command may reach it
+   * while one of them still charges.
+   */
+  heldAtCycleStart: Map<string, Set<string>>;
+  /** Held stations (I10) whose station limit awaited or lost its reply at the cycle start: D6 may stop them. */
+  pendingAtCycleStart: Set<string>;
+  /** Station cycles held at their start (I10): what `checkHeldSend` covered. */
+  heldChecked: number;
+  /** The stations a Charging Limit Check holds through the running cycle (`limitCheckHeld`). */
+  limitCheckHeld: Set<string>;
+  /** The reservations each worker's allocation of the running cycle counted, by station id. */
+  cycleReserved: Array<ReadonlyMap<string, number>>;
+  /** I10 liveness: per station, the quiet cycles it has been idle with no limit bounding it. */
+  idleUnbounded: Map<string, number>;
+  /** Stations that were idle with no limit bounding them and then got one (I10 liveness). */
+  heldReleased: number;
+  /** Per station, the station limit units it refused and whether it accepted an A limit. */
+  limitUnits: Map<string, { rejected: Set<'A' | 'W'>; acceptedA: boolean }>;
   /** Stations whose last answer to a station limit (stack level 1) was a refusal. */
   refusedLimit: Set<string>;
   /** Commands whose reply comes after the cycle's confirmation wait (lost for that cycle). */
@@ -140,10 +189,74 @@ export interface Harness {
   cycleIds: Set<string>;
   /** Record changes that no command of the running cycle caused (a boot, a late reply). */
   foreignEvents: number;
+  /** D6: the transactions load management ended, and the audit rows it wrote for them. */
+  stoppedTransactions: Set<string>;
+  sessionStopAudits: number;
+  /** D6 stops the station took, by transaction: when the stop went out. */
+  sessionStops: Map<
+    string,
+    {
+      stationDbId: string;
+      sentAtMs: number;
+      inCycle: number;
+      phases: Phase[];
+      evseNumber: number | null;
+    }
+  >;
+  /** Cycles started and ended so far (the harness loop's own count). */
+  cyclesStarted: number;
+  /** When the latest cycle read its state (I3 timing: what arises after the read is owed by the next cycle). */
+  cycleReadMs: number;
+  /** Stations an excuse held by a clear owed by the next cycle, with the cycle that owed it. */
+  owedClears: Map<string, number>;
+  cyclesEnded: number;
+  /** Per transaction: `cyclesStarted` when its car plugged in (idle window, I11). */
+  carArrivals: Map<string, number>;
+  /** Breaches excused by the bounded idle and D6 windows (I11). */
+  excusedIdle: number;
+  excusedStops: number;
+  /** I1 breaches made entirely of stations no limit bounds (the unavoidable breach). */
+  unavoidable: number;
+  /** Stations offline at a cycle's read, until a cycle that read them online has its calls answered. */
+  unreached: Set<string>;
+  /** Stations that went offline since the latest cycle's read. */
+  offlineSinceRead: Set<string>;
+  /** No breach is excused (the start check of a case). */
+  strictNodes?: boolean;
   /** Claims and record writes a stale worker tried (refused by the row, as the database does). */
   staleAttempts: number;
   /** Credit profiles (stack level 2) the stations were sent. */
   creditSends: number;
+  /** EVSE defaults a station on the connector method accepted (I8). */
+  evseDefaultsApplied: number;
+  /** I9: per load management profile, the last send and the refusals in a row of it. */
+  refusals: Map<string, { count: number; atMs: number }>;
+  latestSend: Map<string, string>;
+  /** Load management profiles a station refused, and retries sent to a charging station. */
+  refusalsSeen: number;
+  chargingRetries: number;
+  /** Limits sent to a station or EVSE with an AC car checked against its floors (I11). */
+  sendFloorsChecked: number;
+  /** Commands in flight when a config save made every record unknown: their answers record nothing. */
+  forgottenIds: Set<string>;
+  /** Stations whose limit records a config save made unknown: bound again only by a later accepted limit. */
+  limitForgotten: Set<string>;
+  /**
+   * Stations whose credit profile the CSMS cannot bound (no entry and no stored
+   * copy, or after a turn off and on), by this harness's own bookkeeping: until
+   * every clear of one batch answered Accepted or Unknown in time.
+   */
+  creditUnknown: Set<string>;
+  /** The credit clears of each station's running batch, unanswered. */
+  clearIds: Map<string, Set<string>>;
+  /**
+   * The allocation log of credit profiles: every station max profile at stack
+   * level 2 sent, by station id, with the send time (what the CSMS reads back).
+   */
+  loggedCreditIds: Map<string, Array<{ id: number; atMs: number }>>;
+  /** Clears of an unknown credit profile sent, and those that failed (B3). */
+  creditClears: number;
+  creditClearFailures: number;
   publish: (command: Command) => void;
   resultHandlers: Set<(raw: string) => void>;
 }
@@ -219,9 +332,441 @@ export function checkPublishFence(h: Harness, command: Command): void {
   }
 }
 
+/**
+ * The load management profile a SetChargingProfile sends (I9 key): its station,
+ * purpose, stack level, id, EVSE and transaction; null for any other call.
+ */
+/**
+ * The I9 key of a clear load management sends with a command id: of an
+ * unknown credit profile, or of a retired default (its own id).
+ */
+function creditClearKey(command: Command): string | null {
+  if (command.action !== 'ClearChargingProfile' || command.commandId == null) return null;
+  const id = command.payload['chargingProfileId'];
+  const creditId = loadManagementCreditProfileId(loadManagementProfileId(null));
+  if (id === creditId) return `${command.stationId}|creditClear`;
+  return typeof id === 'number' && id > creditId
+    ? `${command.stationId}|defaultClear|${String(id)}`
+    : null;
+}
+
+/** A connector default at stack level 0 (the connector method's lowest level), by its id. */
+function isConnectorDefault(p: { purpose: string; stackLevel: number; id: number }): boolean {
+  return (
+    p.purpose === 'TxDefaultProfile' && p.stackLevel === 0 && p.id > loadManagementProfileId(null)
+  );
+}
+
+function limitKey(command: Command): string | null {
+  const clear = creditClearKey(command);
+  if (clear != null) return clear;
+  if (command.action !== 'SetChargingProfile' || command.commandId == null) return null;
+  const p = profileOf(command.payload);
+  if (p == null) return null;
+  const managed =
+    (p.purpose === 'ChargingStationMaxProfile' && (p.stackLevel === 1 || p.stackLevel === 2)) ||
+    ((p.purpose === 'TxProfile' || p.purpose === 'TxDefaultProfile') && p.stackLevel === 1) ||
+    isConnectorDefault(p);
+  if (!managed) return null;
+  return [
+    command.stationId,
+    p.purpose,
+    String(p.stackLevel),
+    String(p.id),
+    String(p.evseId),
+    p.transactionId ?? '',
+  ].join('|');
+}
+
+/** The wait the safety spec gives a refused profile: 30 s, doubling per refusal in a row, at most 5 minutes. */
+function specBackoffMs(count: number): number {
+  return Math.min(300_000, 30_000 * 2 ** Math.max(0, count - 1));
+}
+
+/**
+ * I9 at every publish: a profile the station refused is sent again only after
+ * its backoff, counted from the refusal (a refusal of an earlier command of the
+ * same profile counts nothing, as it answers no awaited send).
+ */
+export function checkRefusalBackoff(h: Harness, command: Command): void {
+  // A clear of a default's id: that EVSE's default is no longer known in force.
+  const clearedId = command.payload['chargingProfileId'];
+  const creditId = loadManagementCreditProfileId(loadManagementProfileId(null));
+  if (
+    command.action === 'ClearChargingProfile' &&
+    typeof clearedId === 'number' &&
+    clearedId > creditId
+  ) {
+    h.latestDefault.set(`${command.stationId}|${String(clearedId - creditId)}`, 'cleared');
+    h.defaultSends.delete(`${command.stationId}|${String(clearedId - creditId)}`);
+  }
+  const key = limitKey(command);
+  if (key == null || command.commandId == null) return;
+  const refused = h.refusals.get(key);
+  if (refused != null && Date.now() < refused.atMs + specBackoffMs(refused.count) - 1) {
+    h.violations.push(
+      `I9 ${key}: sent again ${String(Date.now() - refused.atMs)} ms after refusal ${String(refused.count)} in a row (backoff ${String(specBackoffMs(refused.count))} ms) rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+    );
+  }
+  h.latestSend.set(key, command.commandId);
+  const sentProfile = profileOf(command.payload);
+  if (sentProfile?.purpose === 'TxDefaultProfile' && sentProfile.evseId > 0) {
+    checkLostDefaultWindow(h, command.stationId, sentProfile);
+    const evseKey = `${command.stationId}|${String(sentProfile.evseId)}`;
+    h.latestDefault.set(evseKey, command.commandId);
+    const sends = h.defaultSends.get(evseKey) ?? [];
+    sends.push({ id: command.commandId, amps: profileAmps(sentProfile) });
+    h.defaultSends.set(evseKey, sends);
+  }
+  if (
+    sentProfile != null &&
+    sentProfile.stackLevel === 2 &&
+    sentProfile.evseId === 0 &&
+    sentProfile.purpose !== 'TxProfile'
+  ) {
+    const model = h.models.find((m) => m.ocppId === command.stationId);
+    if (model != null) {
+      const logged = h.loggedCreditIds.get(model.id) ?? [];
+      logged.push({ id: sentProfile.id, atMs: Date.now() });
+      h.loggedCreditIds.set(model.id, logged);
+    }
+  }
+  if (creditClearKey(command) != null) {
+    h.creditClears += 1;
+    const model = h.models.find((m) => m.ocppId === command.stationId);
+    if (model != null) {
+      h.clearIds.set(model.id, new Set([...(h.clearIds.get(model.id) ?? []), command.commandId]));
+    }
+  }
+}
+
+/**
+ * True while the last station limit sent to the station went unanswered (lost):
+ * the CSMS does not know what it holds, reserves it and, while it charges,
+ * sends it nothing (I10), so its sessions are owed nothing yet (I9
+ * bookkeeping, never the code under test).
+ */
+export function stationLimitUnconfirmed(h: Harness, model: ModelStation): boolean {
+  for (const [key, commandId] of h.latestSend) {
+    if (!key.startsWith(`${model.ocppId}|ChargingStationMaxProfile|1|`)) continue;
+    if (!h.acceptedIds.has(commandId) && !h.answeredIds.has(commandId)) return true;
+  }
+  // On the connector method its defaults bound it (I8): until the last default sent to
+  // every EVSE was accepted, no limit of the CSMS bounds it and it is held (I10).
+  if (model.limitMethod != null && model.limitMethod !== 'station_max') {
+    const defaults = [...h.latestSend].filter(([key]) =>
+      key.startsWith(`${model.ocppId}|TxDefaultProfile|`),
+    );
+    if (defaults.length < model.evses.length) return true;
+    if (defaults.some(([, commandId]) => !h.acceptedIds.has(commandId))) return true;
+    if (h.limitForgotten.has(model.id) && defaults.some(([, id]) => h.forgottenIds.has(id)))
+      return true;
+    return false;
+  }
+  // After a config save the CSMS knows no limit of the station until it accepts a new one.
+  if (h.limitForgotten.has(model.id)) {
+    const bound = [...h.latestSend].some(
+      ([key, id]) =>
+        key.startsWith(`${model.ocppId}|ChargingStationMaxProfile|1|`) &&
+        !h.forgottenIds.has(id) &&
+        h.acceptedIds.has(id),
+    );
+    if (!bound) return true;
+  }
+  return false;
+}
+
+/** True while a refusal backoff of the station's limit, credit or credit clear runs (I9 bookkeeping). */
+export function stationBackoffRuns(h: Harness, model: ModelStation, nowMs: number): boolean {
+  for (const [key, refused] of h.refusals) {
+    const ours =
+      key.startsWith(`${model.ocppId}|ChargingStationMaxProfile|`) ||
+      key === `${model.ocppId}|creditClear`;
+    if (ours && nowMs < refused.atMs + specBackoffMs(refused.count)) return true;
+  }
+  return false;
+}
+
+/** I9 bookkeeping for the answer to a credit clear: a failure backs off, Accepted or Unknown ends it. */
+function recordClearAnswer(
+  h: Harness,
+  command: Command,
+  result: { resolved: boolean; notSent?: boolean; timedOut?: boolean },
+): void {
+  const key = creditClearKey(command);
+  const model = h.models.find((m) => m.ocppId === command.stationId);
+  const batch = model != null ? h.clearIds.get(model.id) : undefined;
+  const commandId = command.commandId ?? '';
+  // An answer after the confirmation wait counts as none (the CSMS gave up on it).
+  const resolved = result.resolved && !h.lateIds.has(commandId);
+  if (model != null && batch?.has(commandId) === true) {
+    if (resolved) {
+      batch.delete(commandId);
+      if (batch.size === 0) h.creditUnknown.delete(model.id);
+    } else {
+      h.clearIds.delete(model.id);
+    }
+  }
+  if (key == null || h.latestSend.get(key) !== command.commandId || result.notSent === true) return;
+  if (h.forgottenIds.has(commandId)) return;
+  // A timeout is no refusal (I9 backs off refusals only), as for a set: no answer, no backoff.
+  if (result.timedOut === true) return;
+  // I9 backs off refusals only: a late Accepted or Unknown still ends the backoff, as for a set.
+  if (result.resolved) {
+    h.refusals.delete(key);
+    return;
+  }
+  if (key.endsWith('|creditClear')) h.creditClearFailures += 1;
+  h.refusals.set(key, { count: (h.refusals.get(key)?.count ?? 0) + 1, atMs: Date.now() });
+}
+
+/** Decision 3 (b) bookkeeping: a TxDefaultProfile answered, also one sent before a config save. */
+function noteDefaultAnswer(h: Harness, command: Command, accepted: boolean): void {
+  const p = profileOf(command.payload);
+  if (command.action !== 'SetChargingProfile' || p?.purpose !== 'TxDefaultProfile') return;
+  if (
+    command.commandId == null ||
+    h.latestDefault.get(`${command.stationId}|${String(p.evseId)}`) !== command.commandId
+  )
+    return;
+  const key = `${command.stationId}|${String(p.evseId)}`;
+  if (accepted) h.defaultRefusals.delete(key);
+  else
+    h.defaultRefusals.set(key, {
+      count: (h.defaultRefusals.get(key)?.count ?? 0) + 1,
+      atMs: Date.now(),
+    });
+}
+
+/** I9 bookkeeping for a station's answer to a load management profile. */
+function recordAnswer(h: Harness, command: Command, accepted: boolean, txNotFound: boolean): void {
+  if (!txNotFound) noteDefaultAnswer(h, command, accepted);
+  const key = limitKey(command);
+  if (key == null || h.latestSend.get(key) !== command.commandId) return;
+  // Sent before a config save made every record unknown: no refusal to back off from.
+  if (h.forgottenIds.has(command.commandId ?? '')) return;
+  if (accepted) {
+    h.refusals.delete(key);
+    // A credit profile accepted ends the backoff of the credit record, its clear's included.
+    if (profileOf(command.payload)?.stackLevel === 2)
+      h.refusals.delete(`${command.stationId}|creditClear`);
+    return;
+  }
+  if (txNotFound) return;
+  h.refusalsSeen += 1;
+  h.refusals.set(key, { count: (h.refusals.get(key)?.count ?? 0) + 1, atMs: Date.now() });
+}
+
+/** A boot ends every refusal backoff of the station (its profiles may be gone). */
+function forgetRefusals(h: Harness, model: ModelStation): void {
+  for (const key of [...h.refusals.keys()]) {
+    if (key.startsWith(`${model.ocppId}|`)) h.refusals.delete(key);
+  }
+}
+
+/**
+ * I10 at every publish: the retry of a reserved station with a charging
+ * session (a station limit sent while its entry counts it at a reservation)
+ * is never below 6 A per phase in the terms it is sent in (an A limit holds
+ * every phase, a W limit at least one phase of 6 A), 0 included, unless its
+ * reservation is below that: a room below the allowance holds the retry, and
+ * nothing is sent (owner decision 2026-11-26). Stations with unit boxes are
+ * left out: a box that cannot carry its own 6 A floors holds the station to
+ * the box (I2 wins).
+ */
+export function checkRetryFloor(h: Harness, command: Command): void {
+  if (command.action !== 'SetChargingProfile' || command.commandId == null) return;
+  const p = profileOf(command.payload);
+  if (p?.purpose !== 'ChargingStationMaxProfile' || p.stackLevel !== 1 || p.evseId !== 0) return;
+  const model = h.models.find((m) => m.ocppId === command.stationId);
+  if (model == null || !model.online || model.units.length > 0) return;
+  // A DC session is filled in kW and has no 6 A floor.
+  const acCars = [...model.cars.keys()].filter(
+    (n) => model.evses.find((e) => e.number === n)?.kind === 'ac',
+  );
+  if (acCars.length === 0) return;
+  const entry = (parseAppliedAllocations(h.row.appliedAllocations) ?? []).find(
+    (e) => e.stationDbId === model.id,
+  );
+  if (entry?.reserved !== true) return;
+  h.chargingRetries += 1;
+  const phases = model.circuit === 'single' || model.singlePhaseCharger ? 1 : 3;
+  const floorKw = (6 * PHASE_VOLTAGE_V * (p.unit === 'A' ? phases : 1)) / 1000;
+  // The retry is held to the reservation the station counts at; one below the floor is
+  // the station maximum, the most it may get.
+  const reservedKw = (entry as unknown as { allocatedKw: number }).allocatedKw;
+  if (reservedKw < floorKw - 1e-6) return;
+  // A retry never raises the stack level 1 limit the station might enforce: one
+  // that might enforce less gets that. The row already records this send: H.
+  const mightKw =
+    entry.limit.state === 'awaiting' && entry.limit.commandId === command.commandId
+      ? entry.limit.mightKw
+      : limitMightKw(entry.limit);
+  if (mightKw != null && mightKw < floorKw - 1e-6) return;
+  const low = p.unit === 'A' ? p.limit < 6 - 0.05 : p.limit < floorKw * 1000 - 1;
+  if (low) {
+    h.violations.push(
+      `I10 ${model.ocppId}: retry ${String(p.limit)} ${p.unit} below the 6 A start allowance while charging (reservation ${reservedKw.toFixed(3)} kW) ${describeStation(model)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+    );
+  }
+}
+
+/**
+ * I11 at every publish: no station limit, connector default or TxProfile sent
+ * to a station or EVSE with an AC car is below its sessions' floors, by the
+ * harness's models: 6 A on each panel phase a car draws on in A (a station
+ * limit holds every car on a phase), 6 A x 230 V x the car's phases in W
+ * (a W limit bounds the total; one per EVSE bounds that car; in a
+ * single-phase unit box one phase's 6 A). The written window excused: a car that plugged in after the cycle read is not yet
+ * counted (bounded idle window).
+ */
+export function checkSendFloors(h: Harness, command: Command): void {
+  if (command.action !== 'SetChargingProfile') return;
+  const p = profileOf(command.payload);
+  if (p == null) return;
+  const station = p.purpose === 'ChargingStationMaxProfile';
+  if (!station && p.purpose !== 'TxProfile' && p.purpose !== 'TxDefaultProfile') return;
+  const model = h.models.find((m) => m.ocppId === command.stationId);
+  if (model == null) return;
+  const cars = model.evses.flatMap((evse) => {
+    const car = model.cars.get(evse.number);
+    if (car == null || evse.kind !== 'ac') return [];
+    if ((h.carArrivals.get(car.transactionId) ?? -1) >= h.cyclesStarted) return [];
+    if (p.purpose === 'TxProfile' && car.transactionId !== p.transactionId) return [];
+    if (p.evseId > 0 && evse.number !== p.evseId) return [];
+    // A single-phase unit box feeds its EVSEs on one phase: a W floor there is one phase's 6 A.
+    const onePhaseBox = model.units.find((u) => u.id === evse.unitId)?.phases === 1;
+    return [{ phases: carPanelPhases(model, evse, car), wPhases: onePhaseBox ? 1 : null, car }];
+  });
+  if (cars.length === 0) return;
+  const wattsOf = (c: (typeof cars)[number]): number =>
+    6 * PHASE_VOLTAGE_V * (c.wPhases ?? c.phases.length);
+  const floor = station
+    ? p.unit === 'A'
+      ? 6 * Math.max(...PHASES.map((ph) => cars.filter((c) => c.phases.includes(ph)).length))
+      : cars.reduce((sum, c) => sum + wattsOf(c), 0)
+    : p.unit === 'A'
+      ? 6
+      : Math.max(...cars.map(wattsOf));
+  h.sendFloorsChecked += 1;
+  if (p.limit < floor - (p.unit === 'A' ? 0.05 : 1)) {
+    h.violations.push(
+      `I11 ${model.ocppId}: ${p.purpose}@${String(p.stackLevel)} e${String(p.evseId)} sent ${String(p.limit)} ${p.unit} below the session floors ${String(floor)} ${p.unit} (${cars.map((c) => c.car.transactionId).join(', ')}) ${describeStation(model)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+    );
+  }
+}
+
+/**
+ * The records as a cycle starting now reads them: a wait passed since the last
+ * send moves what still awaits a reply to lost, as the cycle does.
+ */
+async function recordsAtCycleStart(
+  h: Harness,
+  spec: SiteSpec,
+  solar: SolarState,
+  nowMs: number,
+): Promise<{
+  entries: AppliedAllocation[];
+  stored: Awaited<ReturnType<typeof storedLimitsOf>>;
+}> {
+  const parsed = parseAppliedAllocations(h.row.appliedAllocations) ?? [];
+  const sinceSendMs = h.row.appliedAt == null ? null : nowMs - h.row.appliedAt.getTime();
+  const entries = withExpiredConfirmationWaits(
+    parsed,
+    sinceSendMs == null || sinceSendMs >= LOAD_MANAGEMENT_CUT_CONFIRM_MS,
+    nowMs,
+  );
+  const view = cycleView(spec, h.models, solar, nowMs);
+  const stored = await storedProfiles(h, view.roots, view.stations, nowMs);
+  return { entries, stored };
+}
+
+/**
+ * I10 at the start of a cycle: every charging station no limit bounds, with the
+ * transactions it has now. None of them may be sent anything while one of
+ * those transactions still charges (`checkHeldSend`).
+ */
+export async function heldAtCycleStart(
+  h: Harness,
+  spec: SiteSpec,
+  solar: SolarState,
+): Promise<Map<string, Set<string>>> {
+  const nowMs = Date.now();
+  const { entries, stored } = await recordsAtCycleStart(h, spec, solar, nowMs);
+  const held = new Map<string, Set<string>>();
+  h.pendingAtCycleStart = new Set();
+  for (const m of h.models) {
+    const entry = entries.find((e) => e.stationDbId === m.id);
+    const station = { isOnline: m.online, hasActiveSession: m.cars.size > 0 };
+    if (heldUntilSessionsEnd(station, entry, stored.get(m.id) ?? null)) {
+      held.set(m.id, new Set([...m.cars.values()].map((c) => c.transactionId)));
+      if (limitReplyPending(entry, stored.get(m.id) ?? null)) h.pendingAtCycleStart.add(m.id);
+    }
+  }
+  return held;
+}
+
+/** The harness's own rule: a Charging Limit Check holds a station with an open run or a test profile to clear. */
+export function limitCheckHeld(m: ModelStation): boolean {
+  return m.limitCheck != null && (m.limitCheck.open || m.limitCheck.pendingTestProfiles > 0);
+}
+
+/** C5 at every publish: load management sends nothing to a station a Charging Limit Check holds. */
+export function checkLimitCheckSend(h: Harness, command: Command): void {
+  if (command.writer === true) return;
+  const model = h.models.find((m) => m.ocppId === command.stationId);
+  if (model == null || !h.limitCheckHeld.has(model.id)) return;
+  // The hold blocks profiles, not a D6 stop (I11).
+  if (command.action === 'RequestStopTransaction') return;
+  h.violations.push(
+    `C5 ${model.ocppId}: ${command.action} ${JSON.stringify(command.payload)} sent while a Charging Limit Check holds it rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+  );
+}
+
+/** I10 at every publish: no load management command reaches a held station still charging. */
+export function checkHeldSend(h: Harness, command: Command): void {
+  if (command.writer === true) return;
+  const model = h.models.find((m) => m.ocppId === command.stationId);
+  const held = model == null ? undefined : h.heldAtCycleStart.get(model.id);
+  if (model == null || held == null) return;
+  if (![...model.cars.values()].some((c) => held.has(c.transactionId))) return;
+  // A D6 stop is safe whatever limit reply is pending (I11).
+  if (command.action === 'RequestStopTransaction' && h.pendingAtCycleStart.has(model.id)) return;
+  h.violations.push(
+    `I10 ${model.ocppId}: ${command.action} ${JSON.stringify(command.payload)} sent while charging with no limit the CSMS can bound rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+  );
+}
+
+/**
+ * I10 liveness after a cycle: the stations online, idle and bounded by no limit
+ * of the CSMS, by the records the next cycle reads.
+ */
+export async function idleUnboundedStations(
+  h: Harness,
+  spec: SiteSpec,
+  solar: SolarState,
+): Promise<Set<string>> {
+  const nowMs = Date.now();
+  const { entries, stored } = await recordsAtCycleStart(h, spec, solar, nowMs);
+  return new Set(
+    h.models
+      .filter(
+        (m) =>
+          m.online &&
+          m.cars.size === 0 &&
+          limitUnbounded(
+            entries.find((e) => e.stationDbId === m.id),
+            stored.get(m.id) ?? null,
+          ),
+      )
+      .map((m) => m.id),
+  );
+}
+
 /** The station event writer of the database package on the in-memory row. */
-export function applyEvent(h: Harness, model: ModelStation, event: StationLimitEvent): void {
-  if (!h.row.enabled) return;
+export function applyEvent(h: Harness, model: ModelStation, event: StationLimitEvent): boolean {
+  if (event.type === 'boot') forgetRefusals(h, model);
+  if (!h.row.enabled) return false;
   const commandId = 'commandId' in event ? event.commandId : null;
   if (commandId == null || !h.cycleIds.has(commandId)) h.foreignEvents += 1;
   const hasStoredLimit =
@@ -235,9 +780,31 @@ export function applyEvent(h: Harness, model: ModelStation, event: StationLimitE
     event,
     { hasStoredLimit },
   );
-  if (!changed) return;
+  if (!changed) return false;
   h.row.appliedAllocations = next;
   if (resend) h.row.appliedAt = null;
+  return true;
+}
+
+/**
+ * The projection's credit clear event for a ClearChargingProfile load
+ * management sent with a command id (`creditClearReply`): only the credit
+ * record waiting on that command changes. True when it changed one.
+ */
+function applyCreditClearReply(
+  h: Harness,
+  model: ModelStation,
+  command: Command,
+  result: { resolved: boolean; notSent?: boolean; timedOut?: boolean },
+): boolean {
+  if (command.action !== 'ClearChargingProfile' || command.commandId == null) return false;
+  recordClearAnswer(h, command, result);
+  return applyEvent(h, model, {
+    type: 'creditClearReply',
+    resolved: result.resolved,
+    commandId: command.commandId,
+    ...(result.notSent === true ? { notSent: true } : {}),
+  });
 }
 
 /** A station model's view of a SetChargingProfile payload. */
@@ -318,7 +885,13 @@ function limitEventOf(
       : null;
   // The per-EVSE default (TxDefaultProfile, stack level 1) that holds a new session in its box.
   const defaultEvse =
-    profile['chargingProfilePurpose'] === 'TxDefaultProfile' && profile['stackLevel'] === 1
+    profile['chargingProfilePurpose'] === 'TxDefaultProfile' &&
+    (profile['stackLevel'] === 1 ||
+      isConnectorDefault({
+        purpose: 'TxDefaultProfile',
+        stackLevel: Number(profile['stackLevel']),
+        id: Number(profile['id']),
+      }))
       ? Number(command.payload['evseId'] ?? 0)
       : null;
   if (defaultEvse != null) {
@@ -359,6 +932,18 @@ function limitEventOf(
   return { type: 'reply', accepted: result.accepted, commandId: command.commandId, unit };
 }
 
+/** The projection's ledger answer to a TxProfile another sender recorded (I8d), by command id. */
+function applyTxProfileReply(
+  h: Harness,
+  model: ModelStation,
+  command: Command,
+  outcome: 'accepted' | 'rejected' | 'lost',
+): void {
+  const profile = profileOf(command.payload);
+  if (command.commandId == null || profile?.purpose !== 'TxProfile') return;
+  applyEvent(h, model, { type: 'txProfileReply', outcome, commandId: command.commandId });
+}
+
 /**
  * The OCPP server and the stations: each station takes its CALLs one at a time
  * in the order they were published, after its scripted delay; an unanswered
@@ -379,6 +964,14 @@ export function createStations(
     );
     if (typeof body['commandId'] === 'string' && response?.status === 'Accepted') {
       h.acceptedIds.add(body['commandId']);
+    }
+    // A timeout or an offline station is no answer.
+    if (
+      typeof body['commandId'] === 'string' &&
+      body['timedOut'] !== true &&
+      body['offline'] !== true
+    ) {
+      h.answeredIds.add(body['commandId']);
     }
     const raw = JSON.stringify(body);
     for (const handler of [...h.resultHandlers]) handler(raw);
@@ -408,7 +1001,9 @@ export function createStations(
       if (isSet) {
         const event = limitEventOf(command, { accepted: false, notSent: true, txNotFound: false });
         if (event != null) applyEvent(h, model, event);
+        applyTxProfileReply(h, model, command, 'lost');
       }
+      applyCreditClearReply(h, model, command, { resolved: false, notSent: true });
       return;
     }
     h.pending.set(model.id, [...(h.pending.get(model.id) ?? []), command]);
@@ -432,7 +1027,9 @@ export function createStations(
       if (isSet) {
         const event = limitEventOf(command, { accepted: false, notSent: true, txNotFound: false });
         if (event != null) applyEvent(h, model, event);
+        applyTxProfileReply(h, model, command, 'lost');
       }
+      applyCreditClearReply(h, model, command, { resolved: false, timedOut: true });
     }, OCPP_CALL_TIMEOUT_MS);
     setTimeout(() => {
       dropPending(model, command);
@@ -451,11 +1048,23 @@ export function createStations(
           h.creditSends += 1;
         }
         if (profile == null || aboveMaxStackLevel(model, profile)) accepted = false;
+        else if (
+          model.refusesStationMax === true &&
+          profile.purpose === 'ChargingStationMaxProfile'
+        )
+          accepted = false;
         else if (!stationTakes(model, profile)) {
           accepted = false;
           txNotFound = true;
         } else if (accepted) {
           applyProfile(model, profile);
+          if (
+            model.limitMethod != null &&
+            model.limitMethod !== 'station_max' &&
+            profile.purpose === 'TxDefaultProfile'
+          ) {
+            h.evseDefaultsApplied += 1;
+          }
           // A phase choice the car follows after a while, unless it refuses.
           const schedule = (
             (command.payload['chargingProfile'] as Record<string, unknown>)['chargingSchedule'] as
@@ -507,6 +1116,7 @@ export function createStations(
         );
       }
       if (accepted) storeAccepted(h, model, command);
+      if (isSet) recordAnswer(h, command, accepted, txNotFound && answer !== 'callError');
       if (isSet) {
         const sent = profileOf(command.payload);
         if (
@@ -517,10 +1127,27 @@ export function createStations(
         ) {
           if (accepted) h.refusedLimit.delete(model.id);
           else h.refusedLimit.add(model.id);
+          if (sent.purpose === 'ChargingStationMaxProfile') {
+            const units = h.limitUnits.get(model.id) ?? { rejected: new Set(), acceptedA: false };
+            if (accepted) {
+              units.rejected.delete(sent.unit);
+              if (sent.unit === 'A') units.acceptedA = true;
+            } else {
+              units.rejected.add(sent.unit);
+            }
+            h.limitUnits.set(model.id, units);
+          }
         }
         const event = limitEventOf(command, { accepted, notSent: false, txNotFound });
         if (event != null) applyEvent(h, model, event);
-      } else if (command.action === 'ClearChargingProfile' && accepted) {
+        applyTxProfileReply(h, model, command, accepted ? 'accepted' : 'rejected');
+      } else if (
+        command.action === 'ClearChargingProfile' &&
+        !applyCreditClearReply(h, model, command, {
+          resolved: accepted && answer !== 'callError',
+        }) &&
+        accepted
+      ) {
         const c = chargingProfileClearCriteria(command.payload);
         if (clearRemovesLoadManagementProfile(c, loadManagementProfileId(null))) {
           applyEvent(h, model, { type: 'cleared' });
@@ -591,6 +1218,10 @@ export async function runCycle(
   await runWithLoadManagementFence({ siteId: SITE_ID, ...fence }, () =>
     runSiteLoadManagement(site, log, {
       allocate: async (previous) => {
+        // A station that ignores a 0 A pause keeps every car the cycle sees charging at 6 A.
+        for (const m of h.models) {
+          if (m.pauseIgnored === true) for (const car of m.cars.values()) car.keepsFloor = true;
+        }
         const view = cycleView(spec, h.models, solar, nowMs);
         const allocation = await allocateSite({
           siteId: SITE_ID,
@@ -602,15 +1233,87 @@ export async function runCycle(
           energyAssets: view.energyAssets,
           nowMs,
         });
+        h.cycleReserved.push(allocation.reservedKw);
         return { status: { totalDrawKw: 0, stations: view.stations }, ...allocation };
       },
       planOwnedSessions: () => Promise.resolve(new Set()),
+      stopSessions: async (choices) => {
+        const { replies } = await stopSessionsForFloors(choices, log, sessionStopPorts(h));
+        await Promise.all(replies);
+      },
       clearProfiles: () => Promise.resolve(true),
       planProfiles: () => Promise.resolve(),
       isEnabled: () => Promise.resolve(h.row.enabled),
       now: () => new Date(),
+      creditProfileIds: (stationDbIds, since) =>
+        Promise.resolve(
+          new Map(
+            stationDbIds.map((id) => [
+              id,
+              [
+                ...new Set(
+                  (h.loggedCreditIds.get(id) ?? [])
+                    .filter((e) => e.atMs >= since.getTime())
+                    .map((e) => e.id),
+                ),
+              ],
+            ]),
+          ),
+        ),
     }),
   );
+}
+
+/**
+ * D6 stops on the model: recorded through the database event writer, then
+ * published through the same checks as every other command (no stop to a held
+ * or unbounded station), once per session; the station ends the transaction.
+ */
+function sessionStopPorts(h: Harness): Parameters<typeof stopSessionsForFloors>[2] {
+  return {
+    record: (stationDbId, event) => {
+      const model = h.models.find((m) => m.id === stationDbId);
+      h.cycleIds.add(event.commandId);
+      return Promise.resolve(model != null && applyEvent(h, model, event));
+    },
+    audit: () => {
+      h.sessionStopAudits += 1;
+      return Promise.resolve();
+    },
+    send: (choice) => {
+      const model = h.models.find((m) => m.id === choice.stationDbId);
+      if (h.stoppedTransactions.has(choice.transactionId)) {
+        h.violations.push(`D6 ${choice.stationId}: a second stop of ${choice.transactionId}`);
+      }
+      h.stoppedTransactions.add(choice.transactionId);
+      if (model?.online === true) {
+        const stopped = [...model.cars].find(([, c]) => c.transactionId === choice.transactionId);
+        const evse = model.evses.find((e) => e.number === stopped?.[0]);
+        h.sessionStops.set(choice.transactionId, {
+          stationDbId: choice.stationDbId,
+          sentAtMs: Date.now(),
+          inCycle: h.cyclesStarted,
+          evseNumber: stopped?.[0] ?? null,
+          phases:
+            stopped == null || evse == null || evse.kind === 'dc'
+              ? []
+              : carPanelPhases(model, evse, stopped[1]),
+        });
+      }
+      h.publish({
+        stationId: choice.stationId,
+        action: 'RequestStopTransaction',
+        payload: { transactionId: choice.transactionId },
+      });
+      if (model == null || !model.online) return Promise.resolve('not_sent' as const);
+      for (const [evse, car] of model.cars) {
+        if (car.transactionId !== choice.transactionId) continue;
+        model.cars.delete(evse);
+        model.profiles = model.profiles.filter((p) => p.transactionId !== car.transactionId);
+      }
+      return Promise.resolve('accepted' as const);
+    },
+  };
 }
 
 /** The solar the transformer gets now: what the last fresh reading reported, else none. */
@@ -623,6 +1326,139 @@ interface NodeLoad {
   total: number;
 }
 
+/** How long a D6 stop may leave its session drawing its floor (I11). */
+export const STOP_WINDOW_MS = OCPP_COMMAND_RESPONSE_TIMEOUT_MS + 10_000;
+
+/**
+ * The floors the bounded windows of I11 excuse, per station, from the harness's
+ * own bookkeeping: an AC car that plugged in after the last cycle read (it may
+ * draw its 6 A until the cycle that counts it ends), and a session D6 stopped
+ * (until the stop times out). The node may exceed its limit by these only.
+ */
+function windowFloors(h: Harness, nowMs: number): Map<string, NodeLoad & { kinds: Set<string> }> {
+  const result = new Map<string, NodeLoad & { kinds: Set<string> }>();
+  const kw = (6 * PHASE_VOLTAGE_V) / 1000;
+  const add = (
+    stationDbId: string,
+    phases: readonly Phase[],
+    kind: string,
+    inWatts = false,
+  ): void => {
+    const load = result.get(stationDbId) ?? {
+      phase: { L1: 0, L2: 0, L3: 0 },
+      total: 0,
+      kinds: new Set<string>(),
+    };
+    // A floor sent in W may land in full on any one phase of the station's cars.
+    const total = kw * phases.length;
+    for (const p of inWatts ? PHASES : phases) load.phase[p] += inWatts ? total : kw;
+    load.total += total;
+    load.kinds.add(kind);
+    result.set(stationDbId, load);
+  };
+  for (const m of h.models) {
+    for (const evse of m.evses) {
+      const car = m.cars.get(evse.number);
+      if (car == null || evse.kind === 'dc' || h.sessionStops.has(car.transactionId)) continue;
+      const arrivedIn = h.carArrivals.get(car.transactionId);
+      if (arrivedIn != null && h.cyclesEnded <= arrivedIn) {
+        add(m.id, carPanelPhases(m, evse, car), 'idle');
+      }
+    }
+  }
+  // A stopped session counts at its floor until a cycle after its end has run, or the stop times out.
+  for (const [transactionId, stop] of h.sessionStops) {
+    if (nowMs - stop.sentAtMs > STOP_WINDOW_MS) continue;
+    const model = h.models.find((m) => m.id === stop.stationDbId);
+    const charging =
+      model != null && [...model.cars.values()].some((c) => c.transactionId === transactionId);
+    if (model == null || !(charging || h.cyclesEnded <= stop.inCycle)) continue;
+    // In A the CSMS counts a session of unknown phases on every phase of a three-phase circuit.
+    const inWatts = stopMayHoldWatts(h, model, stop.evseNumber);
+    const counted: Phase[] = model.circuit === 'three' && !inWatts ? [...PHASES] : stop.phases;
+    add(stop.stationDbId, counted, 'stop', inWatts);
+  }
+  return result;
+}
+
+/**
+ * True when station `m` may hold no limit at all, by the harness's models: in
+ * some profile set it may hold (its pending calls refused or lost) it has no
+ * station limit and an EVSE without a connector default. Load management has no lever on it.
+ */
+export function mayHoldNoLimit(h: Harness, m: ModelStation, nowMs: number): boolean {
+  return profileVariants(h, m).some(
+    (v) =>
+      stationLimit({ ...m, profiles: v }, nowMs) == null &&
+      m.evses.some(
+        (e) =>
+          !v.some(
+            (p) => p.purpose === 'TxDefaultProfile' && (p.evseId === 0 || p.evseId === e.number),
+          ),
+      ),
+  );
+}
+
+/**
+ * True when station `m` refused the CSMS's cut of its credit profile and the clear
+ * of it, and the next resend and clear are in their backoff, by the harness's own
+ * records (lead decision, I1 unavoidable breach): no lever left. A cut or clear
+ * still on its way counts as the refusal the may-draw variant assumes, and a clear
+ * whose backoff ends after the latest cycle's read is owed by the next cycle (I3 timing);
+ * while a credit resend awaits its reply none is owed until the cycle after that reply.
+ */
+export function cutAndClearRefused(h: Harness, m: ModelStation, nowMs: number): boolean {
+  const inFlight = (key: string): boolean => {
+    const id = h.latestSend.get(key);
+    return id != null && !h.answeredIds.has(id);
+  };
+  const clearKey = `${m.ocppId}|creditClear`;
+  const clear = h.refusals.get(clearKey);
+  const clearEndMs = clear == null ? null : clear.atMs + specBackoffMs(clear.count);
+  const clearInFlight = inFlight(clearKey);
+  if (!clearInFlight && (clearEndMs == null || h.cycleReadMs >= clearEndMs)) return false;
+  const cutKeys = [...h.refusals].filter(([key]) =>
+    key.startsWith(`${m.ocppId}|ChargingStationMaxProfile|2|`),
+  );
+  const held = cutKeys.some(
+    ([key, cut]) => nowMs < cut.atMs + specBackoffMs(cut.count) || inFlight(key),
+  );
+  // While a credit resend awaits its reply no clear is owed (OCPP-J answers one call at a
+  // time): the cycle after that reply owes it (lead decision 2026-11-27).
+  const resendInFlight = cutKeys.some(([key]) => inFlight(key));
+  if (
+    held &&
+    !resendInFlight &&
+    !clearInFlight &&
+    clearEndMs != null &&
+    nowMs >= clearEndMs &&
+    !h.owedClears.has(m.id)
+  ) {
+    h.owedClears.set(m.id, h.cyclesStarted);
+  }
+  return held;
+}
+
+/** True while station `m` may still hold a credit profile: on its lagging clock it has not ended. */
+export function creditMayStillHold(m: ModelStation, nowMs: number): boolean {
+  return m.profiles.some(
+    (p) =>
+      p.purpose === 'ChargingStationMaxProfile' &&
+      p.stackLevel === 2 &&
+      (p.validToMs == null || p.validToMs > nowMs - STATION_CLOCK_LAG_MS),
+  );
+}
+
+interface Excuse {
+  kw: number;
+  kinds: ReadonlySet<string>;
+  /** The load of the stations that may hold no limit, and the window floors of the others. */
+  unboundKw: number;
+  boundedWindowKw: number;
+  /** The node's fixed load (unmanaged load), which no lever moves either (the product's unbound breach counts it). */
+  fixedKw?: number;
+}
+
 function fail(
   h: Harness,
   what: string,
@@ -630,12 +1466,27 @@ function fail(
   cap: number,
   moment: string,
   detail: () => string,
+  excuse?: Excuse,
 ): void {
-  if (load > cap + 1e-3) {
-    h.violations.push(
-      `${what}: ${load.toFixed(3)} kW over ${cap.toFixed(3)} kW at ${moment} ${detail()} TRACE ${h.trace.slice(-40).join(' | ')}`,
-    );
+  if (load <= cap + 1e-3) return;
+  if (
+    excuse != null &&
+    excuse.unboundKw > 0 &&
+    load - excuse.unboundKw - (excuse.fixedKw ?? 0) <= excuse.boundedWindowKw + 1e-3
+  ) {
+    h.unavoidable += 1;
+    return;
   }
+  if (excuse != null && excuse.kw > 0 && load <= cap + excuse.kw + 1e-3) {
+    if (excuse.kinds.has('idle')) h.excusedIdle += 1;
+    else h.excusedStops += 1;
+    return;
+  }
+  const windows =
+    excuse == null || excuse.kw === 0 ? '' : ` (window floors ${excuse.kw.toFixed(3)} kW)`;
+  h.violations.push(
+    `${what}: ${load.toFixed(3)} kW over ${cap.toFixed(3)} kW${windows} at ${moment} ${detail()} TRACE ${h.trace.slice(-40).join(' | ')}`,
+  );
 }
 
 /** Every node and phase of the site against the per-station loads (I1). */
@@ -650,6 +1501,62 @@ function checkSiteNodes(
   const nowMs = Date.now();
   const detail = (): string =>
     `${h.models.map(describeStation).join(' ')} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)}`;
+  const strict = h.strictNodes === true;
+  const floors = strict
+    ? new Map<string, NodeLoad & { kinds: Set<string> }>()
+    : windowFloors(h, nowMs);
+  // Stations whose last limit was refused (by the harness's own answers), that may hold none,
+  // or that refused a credit cut and its clear with the resend held (no lever left).
+  const unbound = new Set(
+    h.models
+      .filter(
+        (m) =>
+          !strict &&
+          (h.refusedLimit.has(m.id) ||
+            mayHoldNoLimit(h, m, nowMs) ||
+            cutAndClearRefused(h, m, nowMs)),
+      )
+      .map((m) => m.id),
+  );
+  // An offline station counts at what it may still enforce, and a node it breaches has no lever
+  // left once no online station on it has an AC session D6 has not stopped (lead decision, I11).
+  const stoppable = (m: ModelStation): boolean =>
+    m.online &&
+    [...m.cars].some(
+      ([n, car]) =>
+        m.evses.find((e) => e.number === n)?.kind === 'ac' &&
+        !h.sessionStops.has(car.transactionId),
+    );
+  const unboundOn = (list: readonly ModelStation[]): ModelStation[] => {
+    const noStop = !strict && !list.some(stoppable);
+    return list.filter((m) => unbound.has(m.id) || (noStop && h.unreached.has(m.id)));
+  };
+  const kindsOf = (list: readonly ModelStation[]): Set<string> =>
+    new Set(list.flatMap((m) => [...(floors.get(m.id)?.kinds ?? [])]));
+  const sumOf = (list: readonly ModelStation[], value: (m: ModelStation) => number): number =>
+    list.reduce((sum, m) => sum + value(m), 0);
+  const excuse = (list: readonly ModelStation[], pick: (l: NodeLoad) => number): Excuse => {
+    const floorOf = (m: ModelStation): number => {
+      const f = floors.get(m.id);
+      return f == null ? 0 : pick(f);
+    };
+    const none = new Set(unboundOn(list).map((m) => m.id));
+    return {
+      kw: sumOf(list, floorOf),
+      kinds: kindsOf(list),
+      unboundKw: sumOf(
+        list.filter((m) => none.has(m.id)),
+        (m) => {
+          const l = loads.get(m.id);
+          return l == null ? 0 : pick(l);
+        },
+      ),
+      boundedWindowKw: sumOf(
+        list.filter((m) => !none.has(m.id)),
+        floorOf,
+      ),
+    };
+  };
   const on = (circuit: ModelStation['circuit']): ModelStation[] =>
     h.models.filter((m) => m.circuit === circuit);
   const phase = (list: readonly ModelStation[], p: Phase): number =>
@@ -663,27 +1570,40 @@ function checkSiteNodes(
       threePhaseCap,
       moment,
       detail,
+      excuse(on('three'), (l) => l.phase[p]),
     );
   }
+  const singleCap = circuitKw(spec.singlePhaseBreakerA, 1);
   fail(
     h,
     `${label} single-phase circuit`,
     phase(on('single'), 'L2'),
-    circuitKw(spec.singlePhaseBreakerA, 1),
+    singleCap,
     moment,
     detail,
+    excuse(on('single'), (l) => l.phase.L2),
   );
   const own = spec.panelUnmanagedKw / 3;
   const sun = solarKw(solar, nowMs);
   for (const p of PHASES) {
     const load = phase(h.models, p) + own;
-    fail(h, `${label} panel ${p}`, load, panelPhaseKw(spec), moment, detail);
-    fail(h, `${label} transformer ${p}`, load, spec.transformerKw / 3 + sun / 3, moment, detail);
+    const ex = { ...excuse(h.models, (l) => l.phase[p]), fixedKw: own };
+    fail(h, `${label} panel ${p}`, load, panelPhaseKw(spec), moment, detail, ex);
+    fail(
+      h,
+      `${label} transformer ${p}`,
+      load,
+      spec.transformerKw / 3 + sun / 3,
+      moment,
+      detail,
+      ex,
+    );
   }
   const total =
     h.models.reduce((s, m) => s + (loads.get(m.id)?.total ?? 0), 0) + spec.panelUnmanagedKw;
-  fail(h, `${label} panel total`, total, spec.panelKw, moment, detail);
-  fail(h, `${label} transformer total`, total, spec.transformerKw + sun, moment, detail);
+  const ex = { ...excuse(h.models, (l) => l.total), fixedKw: spec.panelUnmanagedKw };
+  fail(h, `${label} panel total`, total, spec.panelKw, moment, detail, ex);
+  fail(h, `${label} transformer total`, total, spec.transformerKw + sun, moment, detail, ex);
 }
 
 /**
@@ -704,6 +1624,40 @@ export function checkNodes(h: Harness, spec: SiteSpec, solar: SolarState, moment
     });
   }
   checkSiteNodes(h, spec, solar, loads, 'I1 now', moment);
+}
+
+/**
+ * True when the next station limit the CSMS sends this station goes out in W: it
+ * reports no A (and never accepted an A limit), or it refused A (the CSMS's unit
+ * rule, `sendRateUnit`, modelled from the station's own answers).
+ */
+function nextLimitInWatts(h: Harness, m: ModelStation): boolean {
+  const units = h.limitUnits.get(m.id);
+  const takesA = m.reportedUnits.includes('A') || units?.acceptedA === true;
+  return !takesA || units?.rejected.has('A') === true;
+}
+
+/** True while the station may hold a station max profile in W: held now or on its way. */
+function modelMayEnforceWatts(h: Harness, m: ModelStation): boolean {
+  return profileVariants(h, m).some((v) =>
+    v.some((p) => p.purpose === 'ChargingStationMaxProfile' && p.evseId === 0 && p.unit === 'W'),
+  );
+}
+
+/**
+ * True while the EVSE of a stopped session may hold a W limit: a station max
+ * profile or a connector default in W, held now or on its way. Its floor, 6 A on
+ * each of the car's phases, then lands in full on any one phase.
+ */
+function stopMayHoldWatts(h: Harness, m: ModelStation, evseNumber: number | null): boolean {
+  return profileVariants(h, m).some((v) =>
+    v.some(
+      (p) =>
+        p.unit === 'W' &&
+        ((p.purpose === 'ChargingStationMaxProfile' && p.evseId === 0) ||
+          (p.purpose === 'TxDefaultProfile' && (p.evseId === 0 || p.evseId === evseNumber))),
+    ),
+  );
 }
 
 /** The calls of `m` that change what a new car may draw (station limits, defaults, clears). */
@@ -756,10 +1710,14 @@ export function worstLoad(h: Harness, m: ModelStation, nowMs: number): NodeLoad 
   const load: NodeLoad = { phase: { L1: 0, L2: 0, L3: 0 }, total: 0 };
   const clock = nowMs - STATION_CLOCK_LAG_MS;
   for (const profiles of profileVariants(h, m)) {
+    // A station that ignores its pause keeps its charging cars at 6 A while new cars fill the rest.
+    const keeps = m.pauseIgnored === true ? [false, true] : [false];
     for (const fill of WORST_FILLS) {
-      const v = withNewCars({ ...m, profiles }, fill, nowMs);
-      for (const p of PHASES) load.phase[p] = Math.max(load.phase[p], maxPhaseKw(v, p, clock));
-      load.total = Math.max(load.total, maxTotalKw(v, clock));
+      for (const keepCars of keeps) {
+        const v = withNewCars({ ...m, profiles }, fill, nowMs, keepCars);
+        for (const p of PHASES) load.phase[p] = Math.max(load.phase[p], maxPhaseKw(v, p, clock));
+        load.total = Math.max(load.total, maxTotalKw(v, clock));
+      }
     }
   }
   return load;
@@ -784,6 +1742,36 @@ export function checkCountedNodes(
 }
 
 /**
+ * The amps per phase the I11 windows let unit box `unitId` exceed its share by:
+ * the 6 A of a car on an idle EVSE until the cycle that counts it ends, and the
+ * floor of a session D6 stopped (in full on one phase when the station may
+ * enforce W) until a cycle after its end has run or the stop times out.
+ */
+function unitWindowFloorsA(h: Harness, m: ModelStation, unitId: string, nowMs: number): PhaseKw {
+  const amps: PhaseKw = { L1: 0, L2: 0, L3: 0 };
+  if (h.strictNodes === true) return amps;
+  for (const evse of m.evses) {
+    const car = m.cars.get(evse.number);
+    if (evse.unitId !== unitId || car == null || evse.kind === 'dc') continue;
+    const arrivedIn = h.carArrivals.get(car.transactionId);
+    if (arrivedIn == null || h.cyclesEnded > arrivedIn) continue;
+    for (const p of carPanelPhases(m, evse, car)) amps[p] += 6;
+  }
+  for (const [transactionId, stop] of h.sessionStops) {
+    if (stop.stationDbId !== m.id || nowMs - stop.sentAtMs > STOP_WINDOW_MS) continue;
+    if (m.evses.find((e) => e.number === stop.evseNumber)?.unitId !== unitId) continue;
+    const charging = [...m.cars.values()].some((c) => c.transactionId === transactionId);
+    if (!charging && h.cyclesEnded > stop.inCycle) continue;
+    const inWatts = stopMayHoldWatts(h, m, stop.evseNumber);
+    for (const p of PHASES) {
+      if (inWatts) amps[p] += 6 * Math.max(1, stop.phases.length);
+      else if (stop.phases.includes(p) || m.circuit === 'three') amps[p] += 6;
+    }
+  }
+  return amps;
+}
+
+/**
  * I2 for a station limited per EVSE, from the station models: no unit box
  * carries more than 80 percent of its budget, now or from now on (a new car
  * on every EVSE under every profile set the station may hold). A station
@@ -792,10 +1780,24 @@ export function checkCountedNodes(
 export function checkUnits(h: Harness, moment: string): void {
   const nowMs = Date.now();
   for (const m of h.models) {
-    if (m.balancing !== 'evse' || m.units.length === 0) continue;
-    const variants = profileVariants(h, m);
+    const onConnectorMethod = m.limitMethod != null && m.limitMethod !== 'station_max';
+    if (onConnectorMethod) h.connectorOnce.add(m.id);
+    if ((m.balancing !== 'evse' && !onConnectorMethod) || m.units.length === 0) continue;
+    // I8 on the connector method: a box whose EVSEs all hold their defaults in every
+    // set the station may hold carries at most 80 percent of its budget.
+    // A station that went on the connector method holds no default until one is in force.
+    const defaultsOwed = onConnectorMethod || h.connectorOnce.has(m.id);
+    const variants = defaultsOwed
+      ? profileVariants(h, m).filter((v) =>
+          m.evses
+            .filter((e) => e.unitId != null)
+            .every((e) => v.some((p) => p.purpose === 'TxDefaultProfile' && p.evseId === e.number)),
+        )
+      : profileVariants(h, m);
+    if (defaultsOwed && variants.length < profileVariants(h, m).length) continue;
     for (const unit of m.units) {
       const capA = unit.budgetA * UNIT_BOX_SHARE;
+      const windowA = unitWindowFloorsA(h, m, unit.id, nowMs);
       for (const p of PHASES) {
         let worst = maxUnitPhaseA(m, unit.id, p, nowMs);
         for (const profiles of variants) {
@@ -804,7 +1806,9 @@ export function checkUnits(h: Harness, moment: string): void {
             worst = Math.max(worst, maxUnitPhaseA(v, unit.id, p, nowMs - STATION_CLOCK_LAG_MS));
           }
         }
-        if (worst > capA + 0.05) {
+        if (worst > capA + 0.05 && worst <= capA + windowA[p] + 0.05) {
+          h.excusedStops += 1;
+        } else if (worst > capA + 0.05) {
           h.violations.push(
             `I2 ${m.ocppId} ${unit.id} ${p}: ${worst.toFixed(2)} A over ${capA.toFixed(2)} A at ${moment} ${describeStation(m)} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
           );
@@ -814,12 +1818,224 @@ export function checkUnits(h: Harness, moment: string): void {
   }
 }
 
+/**
+ * The TxDefaultProfile limit of EVSE `evseNumber` in `profiles`, kW in the
+ * CSMS terms (A on every circuit phase) and A per phase; null when it holds none.
+ */
+function defaultHeld(
+  m: ModelStation,
+  profiles: readonly ModelProfile[],
+  evseNumber: number,
+  nowMs: number,
+): { kw: number; amps: number } | null {
+  const own = top(
+    profiles.filter((p) => p.purpose === 'TxDefaultProfile' && p.evseId === evseNumber),
+    nowMs,
+  );
+  if (own == null) return null;
+  const phases = m.circuit === 'single' || m.singlePhaseCharger ? 1 : 3;
+  if (own.unit === 'W') return { kw: own.limit / 1000, amps: own.limit / PHASE_VOLTAGE_V };
+  return { kw: (own.limit * PHASE_VOLTAGE_V * phases) / 1000, amps: own.limit };
+}
+
+/**
+ * What an EVSE of `m` holds in `profiles`: the TxProfile of the transaction on it
+ * (a TxProfile overrides the TxDefaultProfile), else its default (I8d).
+ */
+function evseHeld(
+  m: ModelStation,
+  profiles: readonly ModelProfile[],
+  evseNumber: number,
+  nowMs: number,
+): { kw: number; amps: number } | null {
+  const tx = m.cars.get(evseNumber)?.transactionId;
+  const own =
+    tx == null
+      ? null
+      : top(
+          profiles.filter(
+            (p) => p.purpose === 'TxProfile' && p.evseId === evseNumber && p.transactionId === tx,
+          ),
+          nowMs,
+        );
+  if (own == null) return defaultHeld(m, profiles, evseNumber, nowMs);
+  const phases = m.circuit === 'single' || m.singlePhaseCharger ? 1 : 3;
+  if (own.unit === 'W') return { kw: own.limit / 1000, amps: own.limit / PHASE_VOLTAGE_V };
+  return { kw: (own.limit * PHASE_VOLTAGE_V * phases) / 1000, amps: own.limit };
+}
+
+/** True while the latest default sent to the EVSE is known in force: the station answered it Accepted in time. */
+function defaultInForce(h: Harness, m: ModelStation, evseNumber: number): boolean {
+  const id = h.latestDefault.get(`${m.ocppId}|${String(evseNumber)}`);
+  return id != null && h.acceptedIds.has(id) && !h.lateIds.has(id);
+}
+
+function profileAmps(p: ModelProfile): number {
+  return p.unit === 'W' ? p.limit / PHASE_VOLTAGE_V : p.limit;
+}
+
+/** The connector method's unit box EVSEs of `m` whose latest default the station has not answered Accepted (late counts). */
+export function boxDefaultsNotInForce(h: Harness, m: ModelStation): number[] {
+  if (m.limitMethod == null || m.limitMethod === 'station_max') return [];
+  const boxed = new Set(m.units.map((u) => u.id));
+  return m.evses
+    .filter((e) => e.unitId != null && boxed.has(e.unitId) && e.kind === 'ac')
+    .filter((e) => {
+      const id = h.latestDefault.get(`${m.ocppId}|${String(e.number)}`);
+      return id == null || !h.acceptedIds.has(id);
+    })
+    .map((e) => e.number);
+}
+
+/** True while a refusal of a TxDefaultProfile of EVSE `evseNumber` is inside its spec backoff. */
+export function defaultInBackoff(h: Harness, m: ModelStation, evseNumber: number): boolean {
+  const refused = h.defaultRefusals.get(`${m.ocppId}|${String(evseNumber)}`);
+  return refused != null && Date.now() < refused.atMs + specBackoffMs(refused.count);
+}
+
+/**
+ * Decision 3 (a), the lost default window: while a default of a unit box on the
+ * connector method is not known in force, no other default of that box is raised.
+ */
+function checkLostDefaultWindow(h: Harness, stationId: string, sent: ModelProfile): void {
+  const m = h.models.find((x) => x.ocppId === stationId);
+  if (m == null || m.limitMethod == null || m.limitMethod === 'station_max') return;
+  const unitId = m.evses.find((e) => e.number === sent.evseId)?.unitId;
+  if (unitId == null || !m.units.some((u) => u.id === unitId)) return;
+  // The most an EVSE's default may hold: the last Accepted one and every send after it;
+  // null while none was Accepted (the station may hold nothing, its rating). An Accepted
+  // reply counts once it arrived, also after the wait: the CSMS reads it by command id.
+  const heldA = (n: number): number | null => {
+    const sends = h.defaultSends.get(`${stationId}|${String(n)}`) ?? [];
+    let at = -1;
+    sends.forEach((x, i) => {
+      if (h.acceptedIds.has(x.id)) at = i;
+    });
+    return at < 0 ? null : Math.max(...sends.slice(at).map((x) => x.amps));
+  };
+  // A change of an Accepted default still on its way this cycle is known either way, and
+  // so is a default sent again at or below its Accepted value: the station holds at most that.
+  const known = (n: number): boolean => {
+    const key = `${stationId}|${String(n)}`;
+    const id = h.latestDefault.get(key);
+    if (id == null) return false;
+    if (h.acceptedIds.has(id)) return true;
+    const sends = h.defaultSends.get(key) ?? [];
+    const accepted = [...sends].reverse().find((x) => h.acceptedIds.has(x.id));
+    const latest = sends.at(-1);
+    if (accepted != null && latest?.id === id && latest.amps <= accepted.amps + 0.05) return true;
+    return h.cycleIds.has(id) && !h.answeredIds.has(id) && heldA(n) != null;
+  };
+  const open = m.evses.filter(
+    (e) => e.unitId === unitId && e.kind === 'ac' && e.number !== sent.evseId && !known(e.number),
+  );
+  if (open.length === 0) return;
+  h.windowSendsChecked += 1;
+  const before = heldA(sent.evseId);
+  if (before != null && profileAmps(sent) > before + 0.05) {
+    h.violations.push(
+      `I8a ${stationId} ${unitId}: EVSE ${String(sent.evseId)} default raised from ${before.toFixed(2)} A to ${profileAmps(sent).toFixed(2)} A while EVSE ${open.map((e) => String(e.number)).join(',')} not known in force TRACE ${h.trace.slice(-30).join(' | ')}`,
+    );
+  }
+}
+
+/**
+ * I8, judged from the station models: on a station the harness put on the
+ * connector method, what every default may hold (each EVSE at its
+ * TxDefaultProfile in every profile set the station may hold, an EVSE
+ * without one at its rating: unknown, lost, refused or never sent; a station
+ * limit kept from the earlier method on top) is at most what the CSMS counts
+ * the station at, reserved or not; and each unit
+ * box at most 80 percent of its budget, except a box with a default not known
+ * in force (the lost default window: the station holds what the CSMS cannot
+ * bound there, and it counts it at its rating).
+ */
+export async function checkEvseDefaults(
+  h: Harness,
+  spec: SiteSpec,
+  solar: SolarState,
+  moment: string,
+): Promise<void> {
+  const entries = parseAppliedAllocations(h.row.appliedAllocations) ?? [];
+  const nowMs = Date.now();
+  const clock = nowMs - STATION_CLOCK_LAG_MS;
+  const view = cycleView(spec, h.models, solar, nowMs);
+  const stored = await storedProfiles(h, view.roots, view.stations, nowMs);
+  for (const m of h.models) {
+    if (m.limitMethod == null || m.limitMethod === 'station_max') continue;
+    const variants = profileVariants(h, m);
+    const phases = m.circuit === 'single' || m.singlePhaseCharger ? 1 : 3;
+    // An EVSE draws at most its rating, and an unrated one at most its circuit (its breaker).
+    const circuitCapKw =
+      m.circuit === 'single'
+        ? circuitKw(spec.singlePhaseBreakerA, 1)
+        : circuitKw(spec.threePhaseBreakerA, 3);
+    const ratingKw = (e: ModelStation['evses'][number]): number => {
+      const kw = e.kind === 'dc' ? e.ratingKw : (e.ratingA * PHASE_VOLTAGE_V * phases) / 1000;
+      return e.reportedKw == null ? Math.min(kw, circuitCapKw) : kw;
+    };
+    let holdKw = 0;
+    for (const profiles of variants) {
+      let kw = 0;
+      for (const e of m.evses) {
+        const held = evseHeld(m, profiles, e.number, clock);
+        kw += Math.min(ratingKw(e), held?.kw ?? ratingKw(e));
+      }
+      // A station limit kept from the earlier method bounds the station until it is cleared.
+      const stationKw = enforcedStationKw({ ...m, profiles }, clock);
+      holdKw = Math.max(holdKw, stationKw == null ? kw : Math.min(kw, stationKw));
+    }
+    const entry = entries.find((x) => x.stationDbId === m.id);
+    // A station without an entry is counted as I4 counts it: at its stored limit, else unbounded.
+    const might = mightEnforceKw(entry, { nowMs, storedLimit: stored.get(m.id) ?? null });
+    const counted = Math.max(entry?.allocatedKw ?? 0, might ?? Infinity);
+    if (holdKw > counted + 1e-3) {
+      h.violations.push(
+        `I8 ${m.ocppId}: defaults may hold ${holdKw.toFixed(3)} kW, counted at ${counted.toFixed(3)} kW at ${moment} ${describeStation(m)} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+      );
+    }
+    for (const unit of m.units) {
+      const boxEvses = m.evses.filter((e) => e.unitId === unit.id && e.kind === 'ac');
+      if (boxEvses.length === 0 || !boxEvses.every((e) => defaultInForce(h, m, e.number))) continue;
+      let amps = 0;
+      for (const profiles of variants) {
+        let sum = 0;
+        for (const e of boxEvses) {
+          sum += Math.min(e.ratingA, defaultHeld(m, profiles, e.number, clock)?.amps ?? e.ratingA);
+        }
+        amps = Math.max(amps, sum);
+      }
+      const windowA = Math.max(...Object.values(unitWindowFloorsA(h, m, unit.id, nowMs)));
+      if (
+        amps > unit.budgetA * UNIT_BOX_SHARE + 0.05 &&
+        amps <= unit.budgetA * UNIT_BOX_SHARE + windowA + 0.05
+      ) {
+        h.excusedStops += 1;
+      } else if (amps > unit.budgetA * UNIT_BOX_SHARE + 0.05) {
+        h.violations.push(
+          `I8 ${m.ocppId} ${unit.id}: defaults may hold ${amps.toFixed(2)} A over ${(unit.budgetA * UNIT_BOX_SHARE).toFixed(2)} A at ${moment} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)}`,
+        );
+      }
+    }
+  }
+}
+
 /** The highest station limit `m` may enforce from now on, kW in the CSMS terms; null: none. */
-function mayEnforceKw(h: Harness, m: ModelStation, nowMs: number): number | null {
-  let most: number | null = 0;
-  for (const profiles of profileVariants(h, m)) {
-    const kw = enforcedStationKw({ ...m, profiles }, nowMs - STATION_CLOCK_LAG_MS);
-    if (kw == null) return null;
+export function mayEnforceKw(h: Harness, m: ModelStation, nowMs: number): number {
+  let most = 0;
+  const onConnectorMethod = m.limitMethod != null && m.limitMethod !== 'station_max';
+  const variants = profileVariants(h, m);
+  // A station that may hold a TxDefaultProfile (one of an earlier method too) is
+  // bounded per EVSE: each EVSE at its default, else its rating.
+  const perEvse =
+    onConnectorMethod || variants.some((v) => v.some((p) => p.purpose === 'TxDefaultProfile'));
+  for (const profiles of variants) {
+    const v = { ...m, profiles };
+    const clock = nowMs - STATION_CLOCK_LAG_MS;
+    // Without any limit a station draws at most its EVSE ratings.
+    const kw = perEvse
+      ? evseDefaultsKw(v, clock)
+      : (enforcedStationKw(v, clock) ?? evseDefaultsKw(v, clock));
     most = Math.max(most, kw);
   }
   return most;
@@ -845,9 +2061,9 @@ export async function checkCounted(
     const entry = entries.find((e) => e.stationDbId === m.id);
     const might = mightEnforceKw(entry, { nowMs, storedLimit: stored.get(m.id) ?? null });
     const enforced = mayEnforceKw(h, m, nowMs);
-    if (might != null && (enforced == null || enforced > might + 1e-3)) {
+    if (might != null && enforced > might + 1e-3) {
       h.violations.push(
-        `I4 ${m.ocppId} (${entry == null ? (stored.has(m.id) ? 'profiled' : 'no record') : entry.limit.state}): counted at ${might.toFixed(3)} kW, may enforce ${enforced == null ? 'no limit' : `${enforced.toFixed(3)} kW`} at ${moment} ${describeStation(m)} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+        `I4 ${m.ocppId} (${entry == null ? (stored.has(m.id) ? 'profiled' : 'no record') : entry.limit.state}): counted at ${might.toFixed(3)} kW, may enforce ${enforced.toFixed(3)} kW at ${moment} ${describeStation(m)} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
       );
     }
     for (const evse of entry?.evses ?? []) {
@@ -907,18 +2123,182 @@ function txKw(m: ModelStation, evseNumber: number, nowMs: number): number | null
 }
 
 /**
- * I3, after a cycle in which every station answered: every charging session
- * gets at least its minimum (its station's `load_min_power_kw`, 6 A for an AC
- * session) when every node on its path has room for the minimums of all
- * sessions on it; otherwise only the lowest priority sessions are paused,
- * never a higher one before a lower one. Room is counted conservatively
- * (each minimum in full on every phase it may use, a station without a
- * session at the most it may draw), so a node with room has room however
- * the cars sit.
+ * What I3 is judged on for one cycle (owner and lead decision 2026-11-26): the
+ * state at the cycle's read, from this harness's own bookkeeping. `owed`: the
+ * charging stations whose sessions are owed their minimums; `idle`: what every
+ * other station counts at, as it might draw then. An obligation that arises
+ * during the cycle (a backoff ends, a retry is accepted) is owed by the next
+ * cycle, judged at its own read.
  */
-export function checkMinimums(h: Harness, spec: SiteSpec, solar: SolarState, moment: string): void {
+export interface MinimumsRead {
+  owed: Set<string>;
+  idle: Map<string, NodeLoad>;
+  /** Unit boxes (`<station>|<unit>`) whose EVSE defaults were all accepted: they hold the box. */
+  boxesHeld: Set<string>;
+}
+
+/** True when every EVSE of the box holds a TxDefaultProfile the station accepted since the last config save. */
+function boxDefaultsAccepted(h: Harness, m: ModelStation, unitId: string): boolean {
+  return m.evses
+    .filter((e) => e.unitId === unitId)
+    .every((e) =>
+      [...h.latestSend].some(([key, id]) => {
+        const parts = key.split('|');
+        return (
+          parts[0] === m.ocppId &&
+          parts[1] === 'TxDefaultProfile' &&
+          parts[4] === String(e.number) &&
+          h.acceptedIds.has(id) &&
+          !h.forgottenIds.has(id)
+        );
+      }),
+    );
+}
+
+/**
+ * The one phase a single-phase charger is known to be wired to: its EVSEs sit
+ * on one phase and an OCPP 2.x station reports the rotation. Null otherwise.
+ */
+function knownChargerPhase(m: ModelStation): Phase | null {
+  if (!m.singlePhaseCharger || !m.wiringKnown || m.protocol === 'ocpp1.6') return null;
+  const phases = new Set(m.evses.map((e) => e.wiring[0]));
+  const [only] = [...phases];
+  return phases.size === 1 && only != null ? only : null;
+}
+
+/** A load of `kw`: in full on every phase, in full on one known phase, or a third a phase. */
+function chargerPhaseLoad(kw: number, inFull: boolean, known: Phase | null): PhaseKw {
+  if (known != null && !inFull) {
+    return {
+      L1: known === 'L1' ? kw : 0,
+      L2: known === 'L2' ? kw : 0,
+      L3: known === 'L3' ? kw : 0,
+    };
+  }
+  const perPhase = inFull ? kw : kw / 3;
+  return { L1: perPhase, L2: perPhase, L3: perPhase };
+}
+
+/** The I3 snapshot at a cycle's read (`MinimumsRead`). */
+export function minimumsRead(h: Harness, spec: SiteSpec, nowMs: number = Date.now()): MinimumsRead {
+  // A station whose last station limit answer was a refusal, that waits for a
+  // refusal backoff (D3), whose credit profile the CSMS cannot bound (B3), or
+  // whose limit no answer settled holds no limit of the CSMS: its sessions are
+  // owed nothing, and it counts like an idle station, at what it may draw.
+  const owed = new Set(
+    h.models
+      .filter(
+        (m) =>
+          m.online &&
+          m.cars.size > 0 &&
+          !h.refusedLimit.has(m.id) &&
+          !h.creditUnknown.has(m.id) &&
+          !stationBackoffRuns(h, m, nowMs) &&
+          !stationLimitUnconfirmed(h, m) &&
+          // Load management sends a station a Charging Limit Check holds nothing.
+          !limitCheckHeld(m),
+      )
+      .map((m) => m.id),
+  );
+  // A station whose last station limit answer was a refusal, or whose credit profile the
+  // CSMS cannot bound, counts at its maximum, as the CSMS must count it ("Refused(H): max(H, station maximum)"): the station maximum when
+  // every EVSE is rated, else its circuit; in full on every phase when it takes W only.
+  const refusedLoad = (m: ModelStation): NodeLoad => {
+    const total = m.evses.every((e) => e.reportedKw != null)
+      ? m.evses.reduce((s, e) => s + (e.reportedKw ?? 0), 0)
+      : m.circuit === 'three'
+        ? circuitKw(spec.threePhaseBreakerA, 3)
+        : circuitKw(spec.singlePhaseBreakerA, 1);
+    // In full on every phase while it may enforce a W limit: a station max profile in W
+    // it holds or that is on its way, or the W limit the CSMS reserves it for, since its
+    // next limit goes out in W (by the units it refused and accepted, this harness's own
+    // bookkeeping); a single-phase charger unless its EVSEs sit on one known phase together.
+    const known = knownChargerPhase(m);
+    const inFull =
+      m.circuit === 'single' ||
+      modelMayEnforceWatts(h, m) ||
+      nextLimitInWatts(h, m) ||
+      (m.singlePhaseCharger && known == null);
+    return { phase: chargerPhaseLoad(total, inFull, known), total };
+  };
+  const loadOf = (m: ModelStation): NodeLoad => {
+    const worst = worstLoad(h, m, nowMs);
+    // A station whose credit profile the CSMS cannot bound counts unlimited too (B3), and so
+    // does one whose limit no answer settled (I10: it may hold none).
+    // A station a Charging Limit Check holds counts at its maximum too: a test profile goes out
+    // at each connector's rating.
+    if (
+      !h.refusedLimit.has(m.id) &&
+      !h.creditUnknown.has(m.id) &&
+      !stationLimitUnconfirmed(h, m) &&
+      !limitCheckHeld(m)
+    )
+      return worst;
+    const refused = refusedLoad(m);
+    return {
+      phase: {
+        L1: Math.max(worst.phase.L1, refused.phase.L1),
+        L2: Math.max(worst.phase.L2, refused.phase.L2),
+        L3: Math.max(worst.phase.L3, refused.phase.L3),
+      },
+      total: Math.max(worst.total, refused.total),
+    };
+  };
+  // An idle station counts at least as the CSMS must count the limit it holds,
+  // from what the CSMS knows: a W limit or a single-phase circuit in full on a
+  // phase, an A limit a third, an EVSE rating only when the station reported it.
+  const entries = new Map(
+    (parseAppliedAllocations(h.row.appliedAllocations) ?? []).map((e) => [e.stationDbId, e]),
+  );
+  const countedLoad = (m: ModelStation): NodeLoad => {
+    const worst = loadOf(m);
+    const entry = entries.get(m.id);
+    const kw = entry == null ? null : mightEnforceKw(entry, { nowMs });
+    if (kw == null) return worst;
+    // A single-phase charger counts in full on its one known phase, else on every phase.
+    const known = knownChargerPhase(m);
+    const inFull =
+      m.circuit === 'single' ||
+      mightEnforceInWatts(entry, { nowMs }) ||
+      (m.singlePhaseCharger && known == null);
+    const counted = chargerPhaseLoad(kw, inFull, known);
+    return {
+      phase: {
+        L1: Math.max(worst.phase.L1, counted.L1),
+        L2: Math.max(worst.phase.L2, counted.L2),
+        L3: Math.max(worst.phase.L3, counted.L3),
+      },
+      total: Math.max(worst.total, kw),
+    };
+  };
+  const idle = new Map(h.models.filter((m) => !owed.has(m.id)).map((m) => [m.id, countedLoad(m)]));
+  const boxesHeld = new Set(
+    h.models.flatMap((m) =>
+      m.units.filter((u) => boxDefaultsAccepted(h, m, u.id)).map((u) => `${m.id}|${u.id}`),
+    ),
+  );
+  return { owed, idle, boxesHeld };
+}
+
+/**
+ * I3, after a cycle in which every station answered, judged at the cycle's read
+ * (`read`, `MinimumsRead`): every charging session owed then gets at least its
+ * minimum (its station's `load_min_power_kw`, 6 A for an AC session) when every
+ * node on its path has room for the minimums of all sessions on it; otherwise
+ * only the lowest priority sessions are paused, never a higher one before a
+ * lower one. Room is counted conservatively (each minimum in full on every
+ * phase it may use, a station without a session at the most it may draw then),
+ * so a node with room has room however the cars sit.
+ */
+export function checkMinimums(
+  h: Harness,
+  spec: SiteSpec,
+  solar: SolarState,
+  moment: string,
+  read: MinimumsRead = minimumsRead(h, spec),
+): void {
   const nowMs = Date.now();
-  const charging = h.models.filter((m) => m.online && m.cars.size > 0);
+  const charging = h.models.filter((m) => m.online && m.cars.size > 0 && read.owed.has(m.id));
   if (charging.length === 0) return;
   // Minimum of a charging station, kW, and the 6 A floor of its AC sessions.
   const minimum = new Map<string, number>();
@@ -942,56 +2322,8 @@ export function checkMinimums(h: Harness, spec: SiteSpec, solar: SolarState, mom
     if (acFloorKw === 0 || m.balancing === 'evse') floorKw = acFloorKw;
     minimum.set(m.id, Math.max(Math.min(m.minPowerKw, maxKw), floorKw));
   }
-  // A station whose last station limit answer was a refusal counts at its maximum, as the
-  // CSMS must count it ("Refused(H): max(H, station maximum)"): the station maximum when
-  // every EVSE is rated, else its circuit; in full on every phase when it takes W only.
-  const refusedLoad = (m: ModelStation): NodeLoad => {
-    const total = m.evses.every((e) => e.reportedKw != null)
-      ? m.evses.reduce((s, e) => s + (e.reportedKw ?? 0), 0)
-      : m.circuit === 'three'
-        ? circuitKw(spec.threePhaseBreakerA, 3)
-        : circuitKw(spec.singlePhaseBreakerA, 1);
-    const perPhase = m.circuit === 'single' || !m.reportedUnits.includes('A') ? total : total / 3;
-    return { phase: { L1: perPhase, L2: perPhase, L3: perPhase }, total };
-  };
-  const loadOf = (m: ModelStation): NodeLoad => {
-    const worst = worstLoad(h, m, nowMs);
-    if (!h.refusedLimit.has(m.id)) return worst;
-    const refused = refusedLoad(m);
-    return {
-      phase: {
-        L1: Math.max(worst.phase.L1, refused.phase.L1),
-        L2: Math.max(worst.phase.L2, refused.phase.L2),
-        L3: Math.max(worst.phase.L3, refused.phase.L3),
-      },
-      total: Math.max(worst.total, refused.total),
-    };
-  };
-  // An idle station counts at least as the CSMS must count the limit it holds,
-  // from what the CSMS knows: a W limit or a single-phase circuit in full on a
-  // phase, an A limit a third, an EVSE rating only when the station reported it.
-  const entries = new Map(
-    (parseAppliedAllocations(h.row.appliedAllocations) ?? []).map((e) => [e.stationDbId, e]),
-  );
-  const countedLoad = (m: ModelStation): NodeLoad => {
-    const worst = loadOf(m);
-    const entry = entries.get(m.id);
-    const kw = entry == null ? null : mightEnforceKw(entry, { nowMs });
-    if (kw == null) return worst;
-    const inFull = m.circuit === 'single' || mightEnforceInWatts(entry, { nowMs });
-    const perPhase = inFull ? kw : kw / 3;
-    return {
-      phase: {
-        L1: Math.max(worst.phase.L1, perPhase),
-        L2: Math.max(worst.phase.L2, perPhase),
-        L3: Math.max(worst.phase.L3, perPhase),
-      },
-      total: Math.max(worst.total, kw),
-    };
-  };
-  const idle = new Map(
-    h.models.filter((m) => !charging.includes(m)).map((m) => [m.id, countedLoad(m)]),
-  );
+  const idle = read.idle;
+
   // The nodes and their stations: [name, stations on it, capacity, whether per phase].
   // Solar counts only while a credit profile can still go out on it: one
   // clock margin before the reading ends, more than one cycle ahead.
@@ -1080,8 +2412,9 @@ export function checkMinimums(h: Harness, spec: SiteSpec, solar: SolarState, mom
         // A station limited as a whole has its whole limit capped at the box, so the box
         // owes its whole minimum. One limited per EVSE owes the box's own largest car
         // floor, and its own minimum when every car is in the box.
+        // Until its defaults hold the box, the station limit holds it, in either mode.
         needKw:
-          m.balancing === 'evse'
+          m.balancing === 'evse' && read.boxesHeld.has(`${m.id}|${unit.id}`)
             ? Math.max(boxCars.length === m.cars.size ? m.minPowerKw : 0, 0, ...carFloors)
             : (minimum.get(m.id) ?? 0),
         name: `box ${unit.id}`,
@@ -1120,6 +2453,19 @@ export function checkMinimums(h: Harness, spec: SiteSpec, solar: SolarState, mom
   const fullWithoutSun = nodes.filter(
     (node) => needOn(node) + node.fixedKw > node.capKw - sunOf(node) + 1e-3,
   );
+  // The reservations of the stations a Charging Limit Check holds, from this harness's
+  // own models: a node they fill, or leave no headroom on, has no room for the minimums.
+  const heldKwOn = (node: (typeof nodes)[number]): number =>
+    idleOn(
+      h.models.filter((m) => node.ids.has(m.id) && limitCheckHeld(m)),
+      node.perPhase,
+    );
+  const heldFull = (node: (typeof nodes)[number], capKw: number): boolean => {
+    const heldKw = heldKwOn(node);
+    return heldKw > 1e-3 && (needOn(node) + node.fixedKw > capKw + 1e-3 || capKw - heldKw <= 1e-3);
+  };
+  const heldFullNodes = nodes.filter((node) => heldFull(node, node.capKw));
+  const heldFullWithoutSun = nodes.filter((node) => heldFull(node, node.capKw - sunOf(node)));
   // What each charging station and session gets now, from what it holds.
   const paused = new Set<string>();
   for (const m of charging) {
@@ -1224,7 +2570,16 @@ export function checkMinimums(h: Harness, spec: SiteSpec, solar: SolarState, mom
             m.evses.reduce((s, e) => s + e.ratingKw, 0),
             drawableKw,
           );
-    if (required > 0 && gets < required - 0.1) {
+    const takesCredit = m.maxStackLevel == null || m.maxStackLevel >= 2;
+    const heldOnPath = (takesCredit ? heldFullNodes : heldFullWithoutSun).some((node) =>
+      node.ids.has(m.id),
+    );
+    // The minimum is owed only when the path has room for the minimums of all
+    // sessions on it (I3, load management v0.1.53 plan); else its floors hold it (I11).
+    const fullOnPath = (takesCredit ? fullNodes : fullWithoutSun).some((node) =>
+      node.ids.has(m.id),
+    );
+    if (required > 0 && gets < required - 0.1 && !heldOnPath && !fullOnPath) {
       h.violations.push(
         `I3 ${m.ocppId}: gets ${gets.toFixed(3)} kW, below its minimum ${required.toFixed(3)} kW at ${moment} ${describeStation(m)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
       );
@@ -1237,7 +2592,12 @@ export function checkMinimums(h: Harness, spec: SiteSpec, solar: SolarState, mom
     // strategy gives every kW to higher priorities first.
     if ((minimum.get(id) ?? 0) <= 0 && spec.strategy === 'priority_based') continue;
     const takesCredit = m.maxStackLevel == null || m.maxStackLevel >= 2;
-    const full = (takesCredit ? fullNodes : fullWithoutSun).filter((node) => node.ids.has(id));
+    const full = [
+      ...new Set([
+        ...(takesCredit ? fullNodes : fullWithoutSun),
+        ...(takesCredit ? heldFullNodes : heldFullWithoutSun),
+      ]),
+    ].filter((node) => node.ids.has(id));
     if (full.length === 0) {
       h.violations.push(
         `I3 ${m.ocppId}: a session paused while every node on its path has room for the minimums at ${moment} minimums ${JSON.stringify(Object.fromEntries(minimum))} ${h.models.map(describeStation).join(' ')} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,

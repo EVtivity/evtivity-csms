@@ -39,7 +39,19 @@ import {
 export type LoadManagedProfileAction =
   | 'SetChargingProfile'
   | 'ClearChargingProfile'
-  | 'UsePriorityCharging';
+  | 'UsePriorityCharging'
+  | 'RequestStartTransaction'
+  | 'RemoteStartTransaction';
+
+/** The refusal of a manual TxProfile to a load managed station. */
+export function txProfileLoadManagedMessage(): string {
+  return "Load management limits this station: it takes one TxProfile per session, load management's own, so a TxProfile may not be sent to it";
+}
+
+/** The refusal of a remote start that carries a charging profile to a load managed station. */
+export function remoteStartProfileMessage(): string {
+  return 'Load management limits this station: a remote start may not carry a charging profile';
+}
 
 /**
  * The one rule of every other writer of charging profiles on a station load
@@ -51,7 +63,9 @@ export type LoadManagedProfileAction =
  * session (by transaction, or by connector in 1.6); a UsePriorityCharging; a
  * ClearChargingProfile that could remove the station limit, the credit
  * profile, a plan TxProfile or an EVSE limit; a unit box default lifted,
- * replaced or cleared (`unitBoxDefaultConflict`). Reads the database only for a
+ * replaced or cleared (`unitBoxDefaultConflict`); a remote start carrying a
+ * charging profile; any TxProfile, since a load managed station takes one per
+ * session, load management's own (K01.FR.06). Reads the database only for a
  * command that could. `maxExternalId`: the station's MaxExternalConstraintsId
  * when the caller read it already.
  */
@@ -61,6 +75,13 @@ export async function loadManagementProfileConflict(
   payload: Record<string, unknown>,
   options: { maxExternalId?: number | null } = {},
 ): Promise<string | null> {
+  if (action === 'RequestStartTransaction' || action === 'RemoteStartTransaction') {
+    // Its TxProfile reaches the transaction before load management can record it.
+    if (payload['chargingProfile'] == null) return null;
+    return (await isLoadManagedStationIdentity(stationIdentity))
+      ? remoteStartProfileMessage()
+      : null;
+  }
   if (action === 'UsePriorityCharging') {
     return (await isLoadManagedStationIdentity(stationIdentity))
       ? usePriorityChargingMessage()
@@ -125,6 +146,9 @@ export async function loadManagementProfileConflict(
     if (await isEvseManagedConnectorSession(stationIdentity, connector)) {
       return evseManagedConnectorMessage(connector);
     }
+  }
+  if (profile.purpose === 'TxProfile' && (await isLoadManagedStationIdentity(stationIdentity))) {
+    return txProfileLoadManagedMessage();
   }
   return null;
 }

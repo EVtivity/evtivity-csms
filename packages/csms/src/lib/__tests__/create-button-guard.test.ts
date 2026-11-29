@@ -38,9 +38,9 @@ const SHARED_FILES = ['components/create-button.tsx', 'components/add-icon-butto
  * accepts, not a different look.
  */
 const ALLOWED: Record<string, string> = {
-  'components/load-management/PanelTree.tsx|loadManagement.addCircuit':
+  'components/load-management/InfrastructureDetail.tsx|loadManagement.addCircuit':
     'a ghost icon in the panel row toolbar, sized and styled like its Edit and Delete siblings',
-  'components/load-management/PanelTree.tsx|loadManagement.addStation':
+  'components/load-management/InfrastructureDetail.tsx|loadManagement.addStation':
     'a ghost icon in the circuit row toolbar, sized and styled like its Edit and Delete siblings',
   'components/ai/AiPanel.tsx|ai.newChat':
     'a ghost icon in the assistant panel header, styled like the other header icons',
@@ -72,10 +72,14 @@ const OUTLINE: Record<string, string> = {
     'adds a variable row inside the template create form',
   'components/fleet/FleetReservationsTab.tsx|fleets.addStation':
     'adds a station row inside the bulk reservation form',
-  'components/load-management/PanelTree.tsx|loadManagement.addSubPanel':
-    'adds a sub-panel row inside the panel tree, under the blue Add Panel of its card',
-  'components/load-management/PanelTree.tsx|loadManagement.addUnmanagedLoad':
-    'adds a load row inside the panel tree, under the blue Add Panel of its card',
+  'components/load-management/InfrastructureDetail.tsx|loadManagement.addCircuit':
+    'secondary detail header action next to the panel Edit of the right pane',
+  'components/load-management/InfrastructureDetail.tsx|loadManagement.addSubPanel':
+    'secondary detail header action next to the panel Edit of the right pane',
+  'components/load-management/InfrastructureDetail.tsx|loadManagement.addUnmanagedLoad':
+    'secondary detail header action next to the Edit of the panel and circuit cards',
+  'components/load-management/InfrastructureDetail.tsx|loadManagement.addStation':
+    'secondary detail header action next to the circuit Edit of the right pane',
   'components/load-management/LoadManagement.tsx|loadManagement.addTransformer':
     'secondary card header action next to the blue Add Panel of Electrical Infrastructure',
   'components/station/station-unit-actions.tsx|stationUnits.createUnit':

@@ -284,7 +284,7 @@ export async function faultUnbilledSession(
         net_cents = 0,
         tax_cents = 0,
         cost_breakdown = jsonb_set(
-          ${sql.json(zeroCostBreakdown('net') as unknown as postgres.JSONValue)}::jsonb,
+          ${sql.json(zeroCostBreakdown('net'))}::jsonb,
           '{basis}',
           to_jsonb(COALESCE(tax_basis, 'net'))
         ),
@@ -311,7 +311,7 @@ export async function storeRunningCost(
     SET current_cost_cents = ${breakdown.grossCents},
         net_cents = ${breakdown.netCents},
         tax_cents = ${breakdown.taxCents},
-        cost_breakdown = ${sql.json(breakdown as unknown as postgres.JSONValue)},
+        cost_breakdown = ${sql.json(breakdown)},
         updated_at = now()
     WHERE id = ${sessionId} AND status = 'active'
     RETURNING id
@@ -331,7 +331,7 @@ export async function storeFinalCost(
         current_cost_cents = ${breakdown.grossCents},
         net_cents = ${breakdown.netCents},
         tax_cents = ${breakdown.taxCents},
-        cost_breakdown = ${sql.json(breakdown as unknown as postgres.JSONValue)},
+        cost_breakdown = ${sql.json(breakdown)},
         updated_at = now()
     WHERE id = ${sessionId}
   `;

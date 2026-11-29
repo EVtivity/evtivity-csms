@@ -6,13 +6,16 @@ import {
   creditTransition,
   limitTransition,
   profiledLimit,
+  UNKNOWN_LIMIT,
   type LimitRecord,
 } from '@evtivity/lib/load-limit-state';
 import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/lib/energy-supply';
 import { LOAD_MANAGEMENT_CYCLE_MS } from '../load-management-send.js';
 import {
   CREDIT_CLOCK_MARGIN_MS,
-  creditReplacementEnd,
+  creditClearDue,
+  creditCutAndClearRefused,
+  creditClearProfileIds,
   drawBoundKw,
   isLimitReserved,
   entriesAfterConfigSave,
@@ -28,16 +31,28 @@ import {
   parseAppliedAllocations,
   RaiseBasisChanged,
   retryStationIds,
+  heldUntilSessionsEnd,
+  limitUnbounded,
+  lockedWithExpiredLimitWaits,
   SendClassificationChanged,
   stationCredit,
+  retryHeldForCredit,
+  stationRetryInBackoff,
+  hasUnconfirmedLimit,
+  evseLimitInBackoff,
+  evseDefaultInBackoff,
   UNKNOWN_CREDIT,
-  UNKNOWN_CREDIT_REPLACEMENT_MS,
+  entriesWithCreditClears,
   withExpiredConfirmationWaits,
+  withoutUnknownCredits,
   type AppliedAllocation,
   type LimitSendCommand,
   limitSettlesOnReplies,
+  limitRecordStatus,
+  stationLimitRecordView,
 } from '../load-limit-entries.js';
 import type { StationPowerInfo } from '../load-management-model.js';
+import { withoutUnholdableCredits } from '../load-management-site-allocation.js';
 
 const NOW = Date.parse('2026-11-24T12:00:00Z');
 
@@ -62,7 +77,7 @@ function station(id: string, extra: Partial<StationPowerInfo> = {}): StationPowe
     maxPowerKw: 50,
     loadPriority: 5,
     isOnline: true,
-    hasActiveSession: true,
+    hasActiveSession: false,
     ...extra,
   } as StationPowerInfo;
 }
@@ -115,13 +130,57 @@ describe('parseAppliedAllocations', () => {
     expect(parsed?.credit).toBeUndefined();
     expect(parsed?.evses?.[0]?.limit).toEqual({ state: 'lost', mightKw: 5 });
   });
+
+  it('reads a unit box default of an entry on a station limit as a retired EVSE default', () => {
+    const boxDefault = (evseNumber: number, commandId: string) => ({
+      evseNumber,
+      unitId: 'u1',
+      kind: 'ac',
+      limitA: 12.8,
+      limitKw: 2.944,
+      rateUnit: 'A',
+      limit: accepted(2.944, commandId),
+    });
+    const [legacy, onDefaults] =
+      parseAppliedAllocations([
+        {
+          stationId: 'A',
+          stationDbId: 'a',
+          allocatedKw: 7,
+          limit: accepted(7),
+          evseDefaults: [boxDefault(1, 'd1'), boxDefault(2, 'd2')],
+          retiredDefaults: [boxDefault(2, 'r2')],
+        },
+        {
+          stationId: 'B',
+          stationDbId: 'b',
+          allocatedKw: 7,
+          limit: accepted(7),
+          method: 'evse_defaults',
+          evseDefaults: [boxDefault(1, 'd1')],
+        },
+      ]) ?? [];
+    expect(legacy?.evseDefaults).toBeUndefined();
+    expect(legacy?.retiredDefaults?.map((d) => [d.evseNumber, d.limit?.commandId])).toEqual([
+      [2, 'r2'],
+      [1, 'd1'],
+    ]);
+    expect(legacy?.retiredDefaults?.[1]?.limit).toEqual(accepted(2.944, 'd1'));
+    expect(onDefaults?.evseDefaults?.map((d) => d.evseNumber)).toEqual([1]);
+    expect(onDefaults?.retiredDefaults).toBeUndefined();
+  });
 });
 
 describe('mightEnforceKw', () => {
-  it('is unlimited for no entry and no stored profile, else the stored profile', () => {
+  it('is unlimited for no entry unless a stored credit profile bounds the credit (B3)', () => {
     expect(mightEnforceKw(undefined, { nowMs: NOW })).toBeNull();
+    // A stored station limit alone: a credit profile whose reply was lost may hold.
     expect(
       mightEnforceKw(undefined, { nowMs: NOW, storedLimit: { limit: profiledLimit(11) } }),
+    ).toBeNull();
+    const credit = { limit: profiledLimit(9), until: new Date(NOW + 60_000).toISOString() };
+    expect(
+      mightEnforceKw(undefined, { nowMs: NOW, storedLimit: { limit: profiledLimit(11), credit } }),
     ).toBe(11);
   });
 
@@ -176,9 +235,11 @@ describe('mightEnforceKw', () => {
 
   it('leaves a refused credit profile at what the station held before', () => {
     const sent = creditTransition(NO_CREDIT_LIMIT, { type: 'send', commandId: 'c', kw: 30 });
-    expect(creditTransition(sent, { type: 'rejected', commandId: 'c' })).toEqual({
+    expect(creditTransition(sent, { type: 'rejected', commandId: 'c', atMs: NOW })).toEqual({
       state: 'lost',
       mightKw: 30,
+      refusals: 1,
+      retryAfterMs: NOW + 30_000,
     });
   });
 });
@@ -218,13 +279,119 @@ describe('reservations', () => {
     ]);
   });
 
-  it('does not reserve a station without an entry that holds a stored profile (Profiled)', () => {
+  it('holds every charging station no limit bounds until its sessions end, still reserved (I10)', () => {
+    const charging = { hasActiveSession: true };
+    const stations = [
+      station('lost', charging),
+      station('refused', charging),
+      station('unknown', charging),
+      station('fresh', charging),
+      station('booted', charging),
+      station('known', charging),
+      station('idle'),
+    ];
+    const previous = [
+      entry('lost', lost),
+      entry('refused', { state: 'refused', mightKw: null }),
+      entry('unknown', { state: 'unknown', mightKw: null }),
+      entry('booted', limitTransition(accepted(5), { type: 'boot' })),
+      entry('known', accepted(9), {
+        credit: { limit: { state: 'unknown', mightKw: null }, until: '9999-12-31T23:59:59.000Z' },
+      }),
+      entry('idle', lost),
+    ];
+    const reserved = limitReservations(stations, previous, { nowMs: NOW });
+    expect([...reserved.keys()]).toEqual([
+      'lost',
+      'refused',
+      'unknown',
+      'fresh',
+      'booted',
+      'known',
+      'idle',
+    ]);
+    const held = stations
+      .filter((s) =>
+        heldUntilSessionsEnd(
+          s,
+          previous.find((e) => e.stationDbId === s.id),
+        ),
+      )
+      .map((s) => s.id);
+    expect(held).toEqual(['lost', 'refused', 'unknown', 'fresh', 'booted']);
+    // A known station limit bounds the one whose credit is unknown: it is retried.
+    expect(retryStationIds(stations, previous, NOW)).toEqual(['known', 'idle']);
+    // Once its session ends a held station is retried in the next cycle.
+    const ended = stations.map((s) => ({ ...s, hasActiveSession: false }));
+    expect(retryStationIds(ended, previous, NOW)).toEqual([
+      'lost',
+      'refused',
+      'unknown',
+      'fresh',
+      'booted',
+      'known',
+      'idle',
+    ]);
+    expect(heldUntilSessionsEnd({ isOnline: false, hasActiveSession: true }, undefined)).toBe(
+      false,
+    );
+    // A lost Ended leaves the session open: every EVSE reporting Available ends the hold too.
+    expect(
+      heldUntilSessionsEnd(
+        { isOnline: true, hasActiveSession: true, evsesAllAvailable: true },
+        undefined,
+      ),
+    ).toBe(false);
+    expect(
+      heldUntilSessionsEnd(
+        { isOnline: true, hasActiveSession: true, evsesAllAvailable: false },
+        undefined,
+      ),
+    ).toBe(true);
+  });
+
+  it('counts a station on EVSE defaults bounded only while every default is in force (I10)', () => {
+    const onDefaults = (states: LimitRecord[]): AppliedAllocation =>
+      entry(
+        'a',
+        { state: 'unknown', mightKw: null },
+        {
+          method: 'evse_defaults',
+          evseDefaults: states.map((limit, i) => ({
+            evseNumber: i + 1,
+            unitId: null,
+            kind: 'ac',
+            limitA: 6,
+            limitKw: 4.14,
+            rateUnit: 'A',
+            stackLevel: 1,
+            ratingKw: 11,
+            reason: 'station_share',
+            limit,
+          })),
+        },
+      );
+    expect(limitUnbounded(onDefaults([accepted(4.14), accepted(4.14)]))).toBe(false);
+    expect(limitUnbounded(onDefaults([accepted(4.14), lost]))).toBe(true);
+    expect(limitUnbounded(onDefaults([]))).toBe(true);
+    expect(limitUnbounded(undefined, { limit: profiledLimit(16) })).toBe(false);
+    expect(limitUnbounded(undefined, null)).toBe(true);
+  });
+
+  it('reserves a station without an entry at a stored profile alone, not with a stored credit (B3)', () => {
     const stations = [station('a')];
     const stored = new Map([['a', { limit: profiledLimit(16) }]]);
-    expect([...limitReservations(stations, null, { nowMs: NOW, storedLimits: stored })]).toEqual(
-      [],
-    );
-    expect(retryStationIds(stations, null, NOW, stored)).toEqual([]);
+    // Its credit profile is unknown: reserved and retried, so its clear goes out.
+    expect([...limitReservations(stations, null, { nowMs: NOW, storedLimits: stored })]).toEqual([
+      ['a', 50],
+    ]);
+    expect(retryStationIds(stations, null, NOW, stored)).toEqual(['a']);
+    const credit = { limit: profiledLimit(16), until: new Date(NOW + 60_000).toISOString() };
+    const withCredit = new Map([['a', { limit: profiledLimit(16), credit }]]);
+    expect([
+      ...limitReservations(stations, null, { nowMs: NOW, storedLimits: withCredit }),
+    ]).toEqual([]);
+    expect(retryStationIds(stations, null, NOW, withCredit)).toEqual([]);
   });
 
   it('counts an unrated station (no maximum) at its circuit capacity, unknown or refused (review 2)', () => {
@@ -260,7 +427,15 @@ describe('reservations', () => {
     const offline = [station('a', { isOnline: false }), station('b', { isOnline: false })];
     const reserved = limitReservations(offline, null, {
       nowMs: NOW,
-      storedLimits: new Map([['a', { limit: profiledLimit(16) }]]),
+      storedLimits: new Map([
+        [
+          'a',
+          {
+            limit: profiledLimit(16),
+            credit: { limit: profiledLimit(12), until: new Date(NOW + 60_000).toISOString() },
+          },
+        ],
+      ]),
     });
     expect([...reserved]).toEqual([
       ['a', 16],
@@ -298,6 +473,21 @@ describe('the send claims', () => {
       rejectedUnits: ['W'],
       limit: { state: 'awaiting', commandId: 'cut-b', sentKw: 8, mightKw: null },
     });
+  });
+
+  it('keeps the stop ledger of the locked row when a stop writer raced the cycle (D6)', () => {
+    const stop = { sessionId: 's1', transactionId: 'tx1', commandId: 'c1', sentAtMs: NOW - 1000 };
+    const replied = { ...stop, reply: 'accepted' as const, repliedAtMs: NOW - 500 };
+    // The stop and its reply were stored after the cycle read the row.
+    const read = [entry('a', accepted(20)), entry('b', accepted(10), { sessionStops: [stop] })];
+    const locked = [
+      entry('a', accepted(20), { sessionStops: [replied] }),
+      entry('b', accepted(10)),
+    ];
+    const out = entriesForCuts(read, locked, [send('b', 8, 'cut-b')], new Set(), NOW);
+    expect(out[0]?.sessionStops).toEqual([replied]);
+    // A ledger the locked row no longer holds is not written back.
+    expect(out[1]?.sessionStops).toBeUndefined();
   });
 
   it('refuses a cut the locked state makes a raise, so nothing is written', () => {
@@ -459,6 +649,7 @@ describe('the send claims', () => {
       commandId: 'cr',
       sentKw: 25,
       mightKw: 30,
+      sentUntil: until,
     });
     const lost = entriesAfterFailures(out, [
       { stationDbId: 'a', commandId: 'cr', target: 'credit', kind: 'timeout' },
@@ -496,13 +687,58 @@ describe('an operator save of the site config', () => {
   it('makes every record unknown when the save turns load management off', () => {
     const [off] = entriesAfterConfigSave(held, { turnsOff: true }) ?? [];
     expect(off?.limit).toEqual({ state: 'unknown', mightKw: null });
-    expect(off?.credit).toBeUndefined();
+    // The turn off's clears are not confirmed: the credit is unknown, cleared again (B3).
+    expect(off?.credit).toEqual({
+      ...UNKNOWN_CREDIT,
+      limit: { state: 'unknown', mightKw: null, sentKw: 40 },
+    });
+    expect(creditClearDue(off?.credit, NOW)).toBe(true);
     expect(mightEnforceKw(off, { nowMs: NOW })).toBeNull();
+    // Also for a station that held none.
+    const [none] = entriesAfterConfigSave([entry('b', accepted(5))], { turnsOff: true }) ?? [];
+    expect(none?.credit).toEqual(UNKNOWN_CREDIT);
     expect(entriesAfterConfigSave(null, { turnsOff: false })).toBeNull();
+  });
+
+  it('keeps every refusal count and backoff through a save that turns it off (L2, D3)', () => {
+    const backoff = { refusals: 2, retryAfterMs: NOW + 60_000 };
+    const refusedEntry = entry(
+      'a',
+      { state: 'refused', commandId: 'r', sentKw: 5, mightKw: null, ...backoff },
+      {
+        credit: {
+          limit: { state: 'unknown', mightKw: null, ...backoff },
+          until: '9999-12-31T23:59:59.000Z',
+        },
+        evses: [
+          {
+            sessionId: 's',
+            transactionId: 't',
+            evseNumber: 1,
+            limitKw: 4,
+            limitA: null,
+            phases: null,
+            rateUnit: 'W',
+            kind: 'ac',
+            limit: { state: 'refused', commandId: 'e', sentKw: 4, mightKw: null, ...backoff },
+          } as never,
+        ],
+      },
+    );
+    const [off] = entriesAfterConfigSave([refusedEntry], { turnsOff: true }) ?? [];
+    expect(off?.limit).toEqual({ state: 'unknown', mightKw: null, sentKw: 5, ...backoff });
+    expect(off?.credit?.limit).toEqual({ state: 'unknown', mightKw: null, ...backoff });
+    expect(off?.evses?.[0]?.limit).toEqual({
+      state: 'unknown',
+      mightKw: null,
+      sentKw: 4,
+      ...backoff,
+    });
+    expect(stationRetryInBackoff(off, NOW + 1)).toBe(true);
   });
 });
 
-describe('unit box defaults (TxDefaultProfile records)', () => {
+describe('EVSE default records (TxDefaultProfile)', () => {
   const value = {
     evseNumber: 2,
     unitId: 'u1',
@@ -520,11 +756,15 @@ describe('unit box defaults (TxDefaultProfile records)', () => {
   });
 
   it('records a default send, keeps a cut a cut, and refuses one the locked state makes a raise', () => {
-    const cycle = entry('a', accepted(10), { evseDefaults: [{ ...value }] });
+    const cycle = entry('a', accepted(10), {
+      method: 'evse_defaults',
+      evseDefaults: [{ ...value }],
+    });
     const [first] = entriesForCuts([cycle], [cycle], [send(2.944)], new Set(), NOW);
     expect(evseDefaultMightKw(first?.evseDefaults?.[0] ?? value)).toBeNull();
     expect(first?.evseDefaults?.[0]?.limit?.state).toBe('awaiting');
     const held = entry('a', accepted(10), {
+      method: 'evse_defaults',
       evseDefaults: [{ ...value, limit: accepted(1, 'd0') }],
     });
     expect(() => entriesForCuts([cycle], [held], [send(2.944)], new Set(), NOW)).toThrow(
@@ -534,9 +774,10 @@ describe('unit box defaults (TxDefaultProfile records)', () => {
 
   it('keeps a default the send releases until its clear goes out, then drops it', () => {
     const locked = entry('a', accepted(10), {
+      method: 'evse_defaults',
       evseDefaults: [{ ...value, limit: accepted(2.944, 'd0') }],
     });
-    const cycle = entry('a', accepted(10));
+    const cycle = entry('a', accepted(10), { method: 'evse_defaults' });
     const keys = new Set([defaultReleaseKey('a', 2)]);
     const [kept] = entriesForCuts([cycle], [locked], [], keys, NOW);
     expect(kept?.evseDefaults?.[0]?.evseNumber).toBe(2);
@@ -546,6 +787,7 @@ describe('unit box defaults (TxDefaultProfile records)', () => {
 
   it('moves a default whose send timed out to lost at the higher of sent and held', () => {
     const locked = entry('a', accepted(10), {
+      method: 'evse_defaults',
       evseDefaults: [
         {
           ...value,
@@ -570,20 +812,13 @@ describe('unit box defaults (TxDefaultProfile records)', () => {
 
   it('makes every default unknown when a config save turns load management off', () => {
     const locked = entry('a', accepted(10), {
+      method: 'evse_defaults',
       evseDefaults: [{ ...value, limit: accepted(2.944, 'd0') }],
     });
     const [off] = entriesAfterConfigSave([locked], { turnsOff: true }) ?? [];
     expect(off?.evseDefaults?.[0]?.limit?.state).toBe('unknown');
     const [kept] = entriesAfterConfigSave([locked], { turnsOff: false }) ?? [];
     expect(kept?.evseDefaults?.[0]?.limit?.state).toBe('accepted');
-  });
-
-  it('holds the raises when a box default no longer holds its box at the second claim', () => {
-    const locked = entry('a', accepted(10));
-    const counted = new Map([['a', { countedKw: 10, reserved: false, boxesHold: () => false }]]);
-    expect(() => entriesForRaises([locked], [], new Set(), NOW, counted)).toThrow(
-      RaiseBasisChanged,
-    );
   });
 });
 
@@ -654,6 +889,19 @@ describe('a held raise (energy assets unknown)', () => {
   });
 });
 
+describe('lockedWithExpiredLimitWaits', () => {
+  it('moves an awaiting limit of the locked row to lost and keeps the credit record as it is', () => {
+    const awaiting: LimitRecord = { state: 'awaiting', commandId: 'c-1', sentKw: 4, mightKw: 9 };
+    const clearing: LimitRecord = { state: 'awaiting', commandId: 'c-2', sentKw: 3, mightKw: 9 };
+    const [locked] = lockedWithExpiredLimitWaits(
+      [entry('a', awaiting, { credit: { limit: clearing, until: '9999-12-31T23:59:59.000Z' } })],
+      NOW,
+    );
+    expect(locked?.limit.state).toBe('lost');
+    expect(locked?.credit?.limit).toEqual(clearing);
+  });
+});
+
 describe('withExpiredConfirmationWaits', () => {
   const awaiting: LimitRecord = { state: 'awaiting', commandId: 'c-1', sentKw: 4, mightKw: 9 };
 
@@ -693,8 +941,7 @@ describe('withExpiredConfirmationWaits', () => {
 });
 
 describe('unknown credit profile (A2, I4)', () => {
-  it('treats the credit profile of a station with an unknown limit as unknown', () => {
-    expect(stationCredit(undefined, null)).toBe(UNKNOWN_CREDIT);
+  it('carries the credit profile an entry records, and none for an entry without one', () => {
     expect(stationCredit(entry('a', accepted(4)))).toBeUndefined();
     // An entry records the credit itself: none after a boot means none may hold
     // (review M2), and an unknown one is carried in the entry.
@@ -716,7 +963,11 @@ describe('unknown credit profile (A2, I4)', () => {
       new Set(),
       NOW,
     );
-    expect(sent?.credit).toMatchObject({ until, limit: { state: 'awaiting', mightKw: null } });
+    // The end it may hold is never shortened by a send (H1); the cycle sends none from unknown.
+    expect(sent?.credit).toMatchObject({
+      until: UNKNOWN_CREDIT.until,
+      limit: { state: 'awaiting', mightKw: null },
+    });
     // The base is accepted first: the old credit profile may still hold.
     const baseAccepted = { ...sent, limit: accepted(0, 'base-a') } as AppliedAllocation;
     expect(mightEnforceKw(baseAccepted, { nowMs: NOW })).toBeNull();
@@ -759,31 +1010,229 @@ describe('credit reading lifetime floor (review M4)', () => {
   });
 });
 
-describe('unknown credit replacement (review M2)', () => {
+describe('unknown credit clear (B3, review M2)', () => {
   const refusedFromUnknown: LimitRecord = { state: 'lost', mightKw: null };
+  const unknownEntry = (credit = UNKNOWN_CREDIT): AppliedAllocation =>
+    entry('a', accepted(4), { credit });
 
-  it('sends a first replacement that outlasts every credit profile, and keeps its end on a resend', () => {
-    expect(creditReplacementEnd(UNKNOWN_CREDIT, NOW, LOAD_MANAGEMENT_CYCLE_MS)?.getTime()).toBe(
-      NOW + UNKNOWN_CREDIT_REPLACEMENT_MS,
+  it('counts a station without an entry as possibly holding a credit profile, unless one is stored', () => {
+    expect(stationCredit(undefined, null)).toBe(UNKNOWN_CREDIT);
+    expect(stationCredit(undefined, undefined)).toBe(UNKNOWN_CREDIT);
+    // A stored station limit alone: a credit profile whose reply was lost may hold.
+    expect(stationCredit(undefined, { limit: profiledLimit(7) })).toBe(UNKNOWN_CREDIT);
+    const stored = { limit: profiledLimit(9), until: new Date(NOW + 60_000).toISOString() };
+    expect(stationCredit(undefined, { limit: profiledLimit(7), credit: stored })).toBe(stored);
+    // An entry records the credit itself: none after an answered clear.
+    expect(stationCredit(entry('a', accepted(4)), { limit: profiledLimit(7) })).toBeUndefined();
+    expect(
+      mightEnforceKw(undefined, { nowMs: NOW, storedLimit: { limit: profiledLimit(7) } }),
+    ).toBeNull();
+  });
+
+  it('is due one clear for a credit replacement refused once, during its backoff (cx-1b)', () => {
+    const until = new Date(NOW + 300_000).toISOString();
+    const refused = creditTransition(
+      {
+        state: 'awaiting',
+        commandId: 'c1',
+        sentKw: 1,
+        mightKw: 18,
+        sentProfileIds: [1_000_000_001],
+      },
+      { type: 'rejected', commandId: 'c1', atMs: NOW },
     );
-    const end = new Date(NOW + 300_000).toISOString();
-    const refused = { limit: refusedFromUnknown, until: end };
-    // A refused replacement is sent again with its own end, never a later one.
+    expect(creditClearDue({ limit: refused, until }, NOW + 1)).toBe(true);
+    // Not after the backoff (the credit is sent again then), nor after a refused clear.
+    expect(creditClearDue({ limit: refused, until }, NOW + 31_000)).toBe(false);
     expect(
-      creditReplacementEnd(refused, NOW + 60_000, LOAD_MANAGEMENT_CYCLE_MS)?.toISOString(),
-    ).toBe(end);
-    // Within a cycle of that end nothing is sent: the record ends by itself.
+      creditClearDue({ limit: { ...refused, clearRetryAfterMs: NOW + 30_000 }, until }, NOW + 1),
+    ).toBe(false);
     expect(
-      creditReplacementEnd(
-        refused,
-        Date.parse(end) - LOAD_MANAGEMENT_CYCLE_MS,
-        LOAD_MANAGEMENT_CYCLE_MS,
+      creditClearDue({ limit: { ...refused, clearRetryAfterMs: NOW + 1 }, until }, NOW + 1),
+    ).toBe(true);
+    expect(creditClearDue({ limit: { ...refused, refusals: 2 }, until }, NOW + 1)).toBe(true);
+    // Nothing to clear once it ended, or when it holds nothing.
+    expect(
+      creditClearDue({ limit: refused, until: new Date(NOW - 120_000).toISOString() }, NOW),
+    ).toBe(false);
+    expect(creditClearDue({ limit: { ...refused, mightKw: 0, sentKw: 0 }, until }, NOW + 1)).toBe(
+      false,
+    );
+    const noId = { ...refused };
+    delete noId.sentProfileIds;
+    expect(creditClearDue({ limit: noId, until }, NOW + 1)).toBe(false);
+  });
+
+  it('is due one clear for a credit of no known bound, none while one waits or backs off', () => {
+    expect(creditClearDue(UNKNOWN_CREDIT, NOW)).toBe(true);
+    const until = new Date(NOW + 300_000).toISOString();
+    expect(creditClearDue({ limit: refusedFromUnknown, until }, NOW)).toBe(true);
+    expect(creditClearDue({ limit: accepted(5), until }, NOW)).toBe(false);
+    expect(creditClearDue(undefined, NOW)).toBe(false);
+    const clearing = creditTransition(UNKNOWN_LIMIT, {
+      type: 'clear',
+      commandIds: ['k'],
+      profileIds: [1_000_000_001],
+    });
+    expect(creditClearDue({ limit: clearing, until }, NOW)).toBe(false);
+    const inFlight = creditTransition(UNKNOWN_LIMIT, { type: 'send', commandId: 's', kw: 3 });
+    expect(creditClearDue({ limit: inFlight, until }, NOW)).toBe(false);
+    const failed = creditTransition(clearing, { type: 'rejected', commandId: 'k', atMs: NOW });
+    expect(creditClearDue({ limit: failed, until }, NOW + 29_999)).toBe(false);
+    expect(creditClearDue({ limit: failed, until }, NOW + 30_000)).toBe(true);
+    // A credit that can no longer hold needs no clear.
+    const ended = new Date(NOW - CREDIT_CLOCK_MARGIN_MS - 1).toISOString();
+    expect(creditClearDue({ limit: refusedFromUnknown, until: ended }, NOW)).toBe(false);
+  });
+
+  it('records the clears in the claim only for a credit still due them', () => {
+    const accepted5 = { limit: accepted(5), until: new Date(NOW + 60_000).toISOString() };
+    const { entries, recorded } = entriesWithCreditClears(
+      [unknownEntry(), entry('b', accepted(4), { credit: accepted5 })],
+      [
+        { stationDbId: 'a', commandIds: ['k1', 'k3'], profileIds: [1_000_000_001, 2_000_000_001] },
+        { stationDbId: 'b', commandIds: ['k2'], profileIds: [1_000_000_001] },
+      ],
+      NOW,
+    );
+    expect([...recorded]).toEqual(['k1', 'k3']);
+    expect(entries[0]?.credit?.limit).toEqual({
+      state: 'clearing',
+      pendingClears: ['k1', 'k3'],
+      pendingClearIds: [1_000_000_001, 2_000_000_001],
+      mightKw: null,
+    });
+    expect(entries[1]?.credit).toEqual(accepted5);
+  });
+
+  it('clears by the id a credit was sent with, else every candidate id (M1)', () => {
+    const v21 = { profileId: 1_000_000_000, ocpp2x: true, profileIdReported: true };
+    const sentWith = {
+      ...UNKNOWN_CREDIT,
+      limit: { ...UNKNOWN_LIMIT, sentProfileIds: [2_000_000_001] },
+    };
+    expect(creditClearProfileIds(sentWith, v21)).toEqual([2_000_000_001]);
+    // Every id the station may hold from a send (A accepted, B lost): both, no candidates.
+    const both = {
+      ...UNKNOWN_CREDIT,
+      limit: { ...UNKNOWN_LIMIT, sentProfileIds: [1_500_000_001, 2_000_000_001] },
+    };
+    expect(creditClearProfileIds(both, v21)).toEqual([1_500_000_001, 2_000_000_001]);
+    // No record: every id a credit profile may carry, deduplicated.
+    expect(creditClearProfileIds(UNKNOWN_CREDIT, v21)).toEqual([1_000_000_001]);
+    expect(creditClearProfileIds(UNKNOWN_CREDIT, { ...v21, profileId: 2_000_000_000 })).toEqual([
+      1_000_000_001, 2_000_000_001,
+    ]);
+    // A 2.x station that never reported MaxExternalConstraintsId was only ever sent the default.
+    expect(creditClearProfileIds(UNKNOWN_CREDIT, { ...v21, profileIdReported: false })).toEqual([
+      1_000_000_001,
+    ]);
+    // The ids the allocation log recorded join the candidates, deduplicated.
+    expect(
+      creditClearProfileIds(
+        UNKNOWN_CREDIT,
+        { ...v21, profileId: 2_000_000_000 },
+        [1_700_000_001, 2_000_000_001],
       ),
-    ).toBeNull();
-    // A credit of a known bound needs no replacement.
+    ).toEqual([1_000_000_001, 2_000_000_001, 1_700_000_001]);
+    // A record of the sent id needs no log.
+    expect(creditClearProfileIds(sentWith, v21, [1_700_000_001])).toEqual([2_000_000_001]);
+    // OCPP 1.6 has no such variable: the default id only.
     expect(
-      creditReplacementEnd({ limit: accepted(5), until: end }, NOW, LOAD_MANAGEMENT_CYCLE_MS),
-    ).toBeNull();
+      creditClearProfileIds(UNKNOWN_CREDIT, { profileId: 1_000_000_000, ocpp2x: false }),
+    ).toEqual([1_000_000_001]);
+  });
+
+  it('never shortens the end of a credit the station may hold when a credit is sent (H1)', () => {
+    const until = new Date(NOW + 600_000).toISOString();
+    const lost = entry('a', accepted(4), {
+      credit: { limit: { state: 'lost', mightKw: 9 }, until },
+    });
+    const [after] = entriesForCuts(
+      [lost],
+      [lost],
+      [
+        {
+          stationDbId: 'a',
+          commandId: 'c2',
+          kw: 5,
+          target: 'credit',
+          validTo: new Date(NOW + 60_000).toISOString(),
+          profileId: 1_000_000_001,
+        },
+      ],
+      new Set(),
+      NOW,
+    );
+    expect(after?.credit?.until).toBe(until);
+    expect(after?.credit?.limit).toMatchObject({
+      state: 'awaiting',
+      sentProfileIds: [1_000_000_001],
+    });
+  });
+
+  it('keeps a clearing credit unlimited and reserved, and waits for its answer', () => {
+    const [clearing] = entriesWithCreditClears(
+      [unknownEntry()],
+      [{ stationDbId: 'a', commandIds: ['k1'], profileIds: [1_000_000_001] }],
+      NOW,
+    ).entries;
+    expect(mightEnforceKw(clearing, { nowMs: NOW })).toBeNull();
+    expect(isLimitReserved(station('a'), clearing, NOW)).toBe(true);
+    expect(hasUnconfirmedLimit(clearing, NOW)).toBe(true);
+    // Nothing else to send meanwhile: no retry of the accepted station limit.
+    expect(stationRetryInBackoff(clearing, NOW)).toBe(true);
+    expect(retryStationIds([station('a')], clearing != null ? [clearing] : [], NOW)).toEqual([]);
+  });
+
+  it('never holds a cut of the station limit for the credit profile clear (seed 1)', () => {
+    const [clearing] = entriesWithCreditClears(
+      [unknownEntry()],
+      [{ stationDbId: 'a', commandIds: ['k1'], profileIds: [1_000_000_001] }],
+      NOW,
+    ).entries;
+    expect(retryHeldForCredit(clearing, NOW)).toBe(true);
+    // A retry below the accepted 4 kW is a cut and goes out; one at or above it waits.
+    expect(stationRetryInBackoff(clearing, NOW, null, 3.5)).toBe(false);
+    expect(stationRetryInBackoff(clearing, NOW, null, 4)).toBe(true);
+    expect(stationRetryInBackoff(clearing, NOW, null, 6)).toBe(true);
+    const previous = clearing != null ? [clearing] : [];
+    expect(
+      retryStationIds([station('a')], previous, NOW, new Map(), { includeCreditHeld: true }),
+    ).toEqual(['a']);
+  });
+
+  it('treats a clear with no answer after the wait as refused: unknown, backing off', () => {
+    const [clearing] = entriesWithCreditClears(
+      [unknownEntry()],
+      [{ stationDbId: 'a', commandIds: ['k1'], profileIds: [1_000_000_001] }],
+      NOW,
+    ).entries;
+    const [expired] = withExpiredConfirmationWaits(clearing != null ? [clearing] : [], true, NOW);
+    expect(expired?.credit?.limit).toEqual({
+      state: 'unknown',
+      mightKw: null,
+      refusals: 1,
+      retryAfterMs: NOW + 30_000,
+    });
+    expect(stationRetryInBackoff(expired, NOW + 1)).toBe(true);
+    expect(stationRetryInBackoff(expired, NOW + 30_000)).toBe(false);
+  });
+
+  it('puts an unpublished clear back to unknown with no backoff, so the next cycle sends it', () => {
+    const [clearing] = entriesWithCreditClears(
+      [unknownEntry()],
+      [{ stationDbId: 'a', commandIds: ['k1'], profileIds: [1_000_000_001] }],
+      NOW,
+    ).entries;
+    const [after] = entriesAfterFailures(
+      clearing != null ? [clearing] : [],
+      [{ stationDbId: 'a', commandId: 'k1', target: 'credit', kind: 'unpublished' }],
+      new Set(),
+      NOW,
+    );
+    expect(after?.credit?.limit).toEqual({ state: 'unknown', mightKw: null });
+    expect(creditClearDue(after?.credit, NOW)).toBe(true);
   });
 
   it('reserves a station with a refused replacement only until the replacement would have ended', () => {
@@ -797,6 +1246,73 @@ describe('unknown credit replacement (review M2)', () => {
   });
 });
 
+describe('refusal backoff (D3, I9)', () => {
+  const sent = (record: LimitRecord, id: string): LimitRecord =>
+    limitTransition(record, { type: 'send', commandId: id, kw: 6 });
+  const refuse = (record: LimitRecord, id: string, atMs: number): LimitRecord =>
+    limitTransition(record, { type: 'rejected', commandId: id, atMs });
+  const refused = refuse(sent(profiledLimit(4), 'r1'), 'r1', NOW);
+
+  it('counts a refused record as unconfirmed once its backoff passed, so the retry goes at once (L1)', () => {
+    const e = entry('a', refused);
+    expect(hasUnconfirmedLimit(e, NOW + 29_999)).toBe(false);
+    expect(hasUnconfirmedLimit(e, NOW + 30_000)).toBe(true);
+  });
+
+  it('keeps a refused station reserved, but sends no retry until its backoff passed', () => {
+    const e = entry('a', refused);
+    expect(isLimitReserved(station('a'), e, NOW + 1_000)).toBe(true);
+    expect(stationRetryInBackoff(e, NOW + 29_999)).toBe(true);
+    expect(retryStationIds([station('a')], [e], NOW + 29_999)).toEqual([]);
+    expect(retryStationIds([station('a')], [e], NOW + 30_000)).toEqual(['a']);
+    // The reservation holds meanwhile (fail closed).
+    expect(
+      limitReservations([station('a', { maxPowerKw: 22 })], [e], { nowMs: NOW + 1 }).get('a'),
+    ).toBe(22);
+  });
+
+  it('doubles the wait per refusal in a row, and an accepted reply ends it', () => {
+    const second = refuse(sent(refused, 'r2'), 'r2', NOW + 30_000);
+    expect(retryStationIds([station('a')], [entry('a', second)], NOW + 89_999)).toEqual([]);
+    expect(retryStationIds([station('a')], [entry('a', second)], NOW + 90_000)).toEqual(['a']);
+    const ok = limitTransition(sent(second, 'r3'), { type: 'accepted', commandId: 'r3' });
+    const third = refuse(sent(ok, 'r4'), 'r4', NOW + 100_000);
+    expect(third.refusals).toBe(1);
+    expect(stationRetryInBackoff(entry('a', third), NOW + 100_000 + 30_000)).toBe(false);
+  });
+
+  it('backs off a refused credit profile that may still hold', () => {
+    const until = new Date(NOW + 600_000).toISOString();
+    const credit = creditTransition(
+      creditTransition(profiledLimit(4), { type: 'send', commandId: 'k1', kw: 9 }),
+      { type: 'rejected', commandId: 'k1', atMs: NOW },
+    );
+    const e = entry('a', accepted(4), { credit: { limit: credit, until } });
+    expect(isLimitReserved(station('a'), e, NOW + 1)).toBe(true);
+    expect(retryStationIds([station('a')], [e], NOW + 1)).toEqual([]);
+    expect(hasUnconfirmedLimit(e, NOW + 1)).toBe(false);
+    expect(hasUnconfirmedLimit(e, NOW + 30_000)).toBe(true);
+    // A lost station limit is still retried (without the credit profile).
+    const lostBase = limitTransition(sent(UNKNOWN_LIMIT, 'b'), { type: 'timeout', commandId: 'b' });
+    const both = entry('a', lostBase, { credit: { limit: credit, until } });
+    expect(retryStationIds([station('a')], [both], NOW + 1)).toEqual(['a']);
+  });
+
+  it('does not count a refused EVSE limit or default in backoff as unconfirmed', () => {
+    const lost = limitTransition(sent(UNKNOWN_LIMIT, 'x'), { type: 'timeout', commandId: 'x' });
+    const e = entry('a', accepted(5), {
+      evses: [{ sessionId: 's', transactionId: 't', evseNumber: 1, limitKw: 3, limit: refused }],
+      evseDefaults: [{ evseNumber: 2, limitKw: 3, limit: refused }],
+    } as never);
+    expect(hasUnconfirmedLimit(e, NOW + 1)).toBe(false);
+    expect(evseLimitInBackoff(e.evses?.[0], NOW + 1)).toBe(true);
+    expect(evseDefaultInBackoff(e.evseDefaults?.[0], NOW + 1)).toBe(true);
+    expect(evseLimitInBackoff(e.evses?.[0], NOW + 30_000)).toBe(false);
+    // A lost record is retried at once, as before.
+    expect(hasUnconfirmedLimit(entry('a', lost), NOW)).toBe(true);
+  });
+});
+
 describe('limitSettlesOnReplies (review C3)', () => {
   it('is true for no entry, an unknown and an awaiting limit, false for one that lasts', () => {
     const entry = (state: string) =>
@@ -806,5 +1322,130 @@ describe('limitSettlesOnReplies (review C3)', () => {
     expect(limitSettlesOnReplies(entry('awaiting'))).toBe(true);
     for (const state of ['accepted', 'refused', 'lost'])
       expect(limitSettlesOnReplies(entry(state))).toBe(false);
+  });
+});
+
+describe('withoutUnknownCredits', () => {
+  const unknownCredit = {
+    limit: { state: 'unknown' as const, mightKw: null },
+    until: '9999-12-31T23:59:59.000Z',
+  };
+  const knownCredit = { limit: accepted(4), until: '9999-12-31T23:59:59.000Z' };
+
+  it('drops only the unknown credit of a listed station', () => {
+    const entries = [
+      entry('a', accepted(3), { credit: unknownCredit }),
+      entry('b', accepted(3), { credit: unknownCredit }),
+      entry('c', accepted(3), { credit: knownCredit }),
+    ];
+    const kept = withoutUnknownCredits(entries, new Set(['a', 'c']));
+    expect(kept.map((e) => e.credit)).toEqual([undefined, unknownCredit, knownCredit]);
+  });
+
+  it('never reserves a station of stack level 1 for an unknown credit after a config save', () => {
+    const saved = entriesAfterConfigSave([entry('one', accepted(3))], { turnsOff: false }) ?? [];
+    const afterSave = [{ ...(saved[0] as AppliedAllocation), credit: unknownCredit }];
+    const levelOne = station('one', { maxStackLevel: 1 });
+    expect([...limitReservations([levelOne], afterSave, { nowMs: NOW }).keys()]).toEqual(['one']);
+    const view = withoutUnholdableCredits(afterSave, [levelOne]);
+    expect([...limitReservations([levelOne], view, { nowMs: NOW }).keys()]).toEqual([]);
+    // A station that takes a credit profile stays reserved until its clear is answered.
+    const levelTwo = station('one', { maxStackLevel: 2 });
+    const kept = withoutUnholdableCredits(afterSave, [levelTwo]);
+    expect([...limitReservations([levelTwo], kept, { nowMs: NOW }).keys()]).toEqual(['one']);
+  });
+});
+
+describe('stationLimitRecordView (the Check switch-over read)', () => {
+  const value = {
+    evseNumber: 1,
+    unitId: null,
+    kind: 'ac' as const,
+    limitA: 16,
+    limitKw: 11,
+    rateUnit: 'A' as const,
+  };
+  const records: Array<[LimitRecord | undefined, string]> = [
+    [accepted(11), 'accepted'],
+    [profiledLimit(11), 'accepted'],
+    [{ state: 'awaiting', commandId: 'c', sentKw: 11, mightKw: null }, 'awaiting'],
+    [{ state: 'refused', mightKw: null, refusals: 1 }, 'refused'],
+    [{ state: 'lost', sentKw: 11, mightKw: null }, 'lost'],
+    [UNKNOWN_LIMIT, 'unknown'],
+    [{ state: 'clearing', commandId: 'c', mightKw: null }, 'unknown'],
+    [undefined, 'unknown'],
+  ];
+
+  it.each(records)('reads %o as %s', (record, status) => {
+    expect(limitRecordStatus(record)).toBe(status);
+  });
+
+  it('lists each connector default with its EVSE and the retired station limit', () => {
+    const view = stationLimitRecordView(
+      entry('a', accepted(20), {
+        method: 'evse_defaults',
+        evseDefaults: [
+          { ...value, limit: accepted(11) },
+          { ...value, evseNumber: 2, limit: { state: 'refused', mightKw: null } },
+          { ...value, evseNumber: 3 },
+        ],
+        retiredLimit: accepted(20),
+      }),
+    );
+    expect(view).toEqual({
+      kind: 'evse_defaults',
+      records: [
+        { evseNumber: 1, status: 'accepted' },
+        { evseNumber: 2, status: 'refused' },
+        { evseNumber: 3, status: 'unknown' },
+      ],
+      retired: [{ evseNumber: 0 }],
+    });
+  });
+
+  it('reads the station limit and the retired defaults still to clear', () => {
+    const lost: LimitRecord = { state: 'lost', sentKw: 20, mightKw: null };
+    const view = stationLimitRecordView(
+      entry('a', lost, { retiredDefaults: [{ ...value, evseNumber: 4, limit: accepted(11) }] }),
+    );
+    expect(view).toEqual({
+      kind: 'station_limit',
+      records: [{ evseNumber: 0, status: 'lost' }],
+      retired: [{ evseNumber: 4 }],
+    });
+    expect(stationLimitRecordView(entry('a', accepted(20))).retired).toEqual([]);
+  });
+});
+
+describe('credit cut and clear refused (I1 unavoidable breach, lead decision)', () => {
+  const until = new Date(NOW + 300_000).toISOString();
+  const lost: LimitRecord = {
+    state: 'lost',
+    mightKw: 18,
+    refusals: 1,
+    retryAfterMs: NOW + 30_000,
+    clearRefusals: 1,
+    clearRetryAfterMs: NOW + 35_000,
+  };
+  const withCredit = (limit: LimitRecord): AppliedAllocation =>
+    entry('a', accepted(1), { credit: { limit, until } });
+
+  it('holds while the credit resend and the clear are both in their backoff', () => {
+    expect(creditCutAndClearRefused(withCredit(lost), NOW + 1)).toBe(true);
+  });
+
+  it('ends once the resend or the clear may go out, or with nothing held', () => {
+    expect(creditCutAndClearRefused(withCredit(lost), NOW + 30_000)).toBe(false);
+    expect(creditCutAndClearRefused(withCredit({ ...lost, clearRetryAfterMs: NOW }), NOW + 1)).toBe(
+      false,
+    );
+    const noClear: LimitRecord = { ...lost };
+    delete noClear.clearRetryAfterMs;
+    expect(creditCutAndClearRefused(withCredit(noClear), NOW + 1)).toBe(false);
+    expect(creditCutAndClearRefused(withCredit({ ...lost, mightKw: 0 }), NOW + 1)).toBe(false);
+    expect(creditCutAndClearRefused(withCredit({ ...lost, state: 'refused' }), NOW + 1)).toBe(
+      false,
+    );
+    expect(creditCutAndClearRefused(entry('a', accepted(1)), NOW + 1)).toBe(false);
   });
 });

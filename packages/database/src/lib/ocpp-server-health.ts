@@ -198,7 +198,7 @@ export async function writeOcppInstanceHealth(
       ${snapshot.totalPingsSent},
       ${snapshot.totalPongsReceived},
       ${snapshot.serverStartedAt.toISOString()},
-      ${snapshot.config == null ? null : sql.json(snapshot.config as unknown as postgres.JSONValue)},
+      ${snapshot.config == null ? null : sql.json(snapshot.config)},
       now()
     )
     ON CONFLICT (id) DO UPDATE SET

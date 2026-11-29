@@ -368,6 +368,7 @@ const NO_S3 = 'no S3 storage is configured in the test database';
 const NO_DEPOT_SYSTEM = 'the matrix fixtures hold no bus depot system';
 const NO_DEPOT_SITE = 'the matrix sites are not Depot sites';
 const NO_UNIT = 'the matrix fixtures hold no station unit';
+const NO_LIMIT_CHECK = 'the matrix fixtures hold no Charging Limit Check run';
 const DEPOT_PROOF = { kind: 'password', password: 'TestPassword1' } as const;
 
 const st = (f: SiteFixture): string => `/stations/${f.station}`;
@@ -1824,6 +1825,23 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
         {
           url: (a, f) => `/sites/${a.site}/stations/${f.station}/load-min-power`,
           body: () => ({ loadMinPowerKw: 4 }),
+          code: 'STATION_NOT_FOUND',
+        },
+      ],
+    },
+  ),
+  s(
+    'PATCH',
+    '/sites/:id/stations/:stationId/load-limit-method',
+    'loadManagement:write',
+    (f) => `${sit(f)}/stations/${f.station}/load-limit-method`,
+    'STATION_NOT_FOUND',
+    {
+      body: () => ({ method: 'evse_defaults_l0' }),
+      mixed: [
+        {
+          url: (a, f) => `/sites/${a.site}/stations/${f.station}/load-limit-method`,
+          body: () => ({ method: 'evse_defaults_l0' }),
           code: 'STATION_NOT_FOUND',
         },
       ],
@@ -4115,6 +4133,72 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
   // Station units: the site check answers before any unit is read, so a
   // unit id that does not exist is enough for the restricted callers.
+  // Charging Limit Check: the station's site first; the fixtures hold no run and their
+  // stations are offline, so the own-site controls end there.
+  s(
+    'GET',
+    '/stations/:id/limit-checks',
+    'loadManagement:read',
+    (f) => `${st(f)}/limit-checks`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+    },
+  ),
+  s(
+    'GET',
+    '/stations/:id/limit-checks/status',
+    'smartCharging:read',
+    (f) => `${st(f)}/limit-checks/status`,
+    'STATION_NOT_FOUND',
+    { unsited: true },
+  ),
+  s(
+    'GET',
+    '/stations/:id/limit-checks/:checkId',
+    'loadManagement:read',
+    (f) => `${st(f)}/limit-checks/slc_000000000000`,
+    'STATION_NOT_FOUND',
+    { unsited: true, adminStatus: 404, control: ctl(404, 'LIMIT_CHECK_NOT_FOUND', NO_LIMIT_CHECK) },
+  ),
+  s(
+    'POST',
+    '/stations/:id/limit-checks',
+    'loadManagement:write',
+    (f) => `${st(f)}/limit-checks`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({}),
+      control: ctl(400, 'STATION_OFFLINE', OFFLINE),
+    },
+  ),
+  s(
+    'POST',
+    '/stations/:id/limit-checks/:checkId/run',
+    'loadManagement:write',
+    (f) => `${st(f)}/limit-checks/slc_000000000000/run`,
+    'STATION_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({}),
+      control: ctl(404, 'LIMIT_CHECK_NOT_FOUND', NO_LIMIT_CHECK),
+    },
+  ),
+  ...(['cancel', 'apply'] as const).map((action) =>
+    s(
+      'POST',
+      `/stations/:id/limit-checks/:checkId/${action}`,
+      'loadManagement:write',
+      (f) => `${st(f)}/limit-checks/slc_000000000000/${action}`,
+      'STATION_NOT_FOUND',
+      {
+        unsited: true,
+        ...(action === 'apply' ? { body: () => ({ method: 'station_max' }) } : {}),
+        control: ctl(404, 'LIMIT_CHECK_NOT_FOUND', NO_LIMIT_CHECK),
+      },
+    ),
+  ),
   s('GET', '/stations/:id/units', 'stations:read', (f) => `${st(f)}/units`, 'STATION_NOT_FOUND', {
     unsited: true,
   }),
@@ -4445,7 +4529,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'GET',
     '/stations/:id/charging-profiles',
-    'stations:read',
+    'smartCharging:read',
     (f) => `${st(f)}/charging-profiles`,
     'STATION_NOT_FOUND',
     {
@@ -4455,7 +4539,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'POST',
     '/stations/:id/charging-profiles/refresh',
-    'stations:write, smartCharging:write',
+    'smartCharging:write',
     (f) => `${st(f)}/charging-profiles/refresh`,
     'STATION_NOT_FOUND',
     { unsited: true, body: () => ({}), control: ctl(400, 'STATION_OFFLINE', OFFLINE) },
@@ -4463,7 +4547,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'POST',
     '/stations/:id/charging-profiles/composite',
-    'stations:write, smartCharging:write',
+    'smartCharging:write',
     (f) => `${st(f)}/charging-profiles/composite`,
     'STATION_NOT_FOUND',
     { unsited: true, body: () => ({}), control: ctl(400, 'STATION_OFFLINE', OFFLINE) },
@@ -4471,7 +4555,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'POST',
     '/stations/:id/charging-profiles/clear',
-    'stations:write, smartCharging:write',
+    'smartCharging:write',
     (f) => `${st(f)}/charging-profiles/clear`,
     'STATION_NOT_FOUND',
     { unsited: true, body: () => ({}), control: ctl(400, 'STATION_OFFLINE', OFFLINE) },
@@ -4479,7 +4563,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'POST',
     '/stations/:id/charging-profiles/push',
-    'stations:write, smartCharging:write',
+    'smartCharging:write',
     (f) => `${st(f)}/charging-profiles/push`,
     'STATION_NOT_FOUND',
     {

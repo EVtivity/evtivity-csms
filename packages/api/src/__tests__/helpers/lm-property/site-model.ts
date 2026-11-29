@@ -15,6 +15,7 @@ import { circuitPhaseShare } from '@evtivity/services/load-management-phases';
 import {
   alignSessionPhases,
   evseSessions,
+  stationEvsesOf,
   stationMaxPowerKw,
   unitEvsesOf,
 } from '@evtivity/services/load-management-site-status';
@@ -135,6 +136,8 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     rateUnit: chargingRateUnitFor(reported),
     supportedRateUnits: supportedRateUnits(reported),
     profileId: loadManagementProfileId(null),
+    profileIdReported: ocpp2x && model.reportsProfileId === true,
+    ocpp2x,
     maxStackLevel: model.maxStackLevel,
     evseDrawKw,
     drawMeasured: draws.size > 0,
@@ -152,6 +155,10 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
       maxPowerKw: null,
     })),
     usesUnits: model.units.length > 0,
+    stationEvses: stationEvsesOf(connectorRows, PHASE_VOLTAGE_V).get(model.id) ?? [],
+    limitMethod: model.limitMethod ?? null,
+    provenRateUnits: [],
+    ...(model.limitCheck != null ? { limitCheck: { ...model.limitCheck } } : {}),
   };
 }
 

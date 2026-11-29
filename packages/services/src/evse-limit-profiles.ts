@@ -1,12 +1,22 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { randomUUID } from 'node:crypto';
 import {
   chargingNeedsProfileId,
   loadManagementDefaultProfileId,
 } from '@evtivity/lib/charging-profile-ids';
 import { parseLimitRecord, type LimitRecord } from '@evtivity/lib/load-limit-state';
-import { evseDefaultMightKw, evseMightKw } from './load-limit-entries.js';
+import {
+  isLoadAllocationReason,
+  type LoadAllocationReason,
+} from '@evtivity/lib/load-allocation-reasons';
+import {
+  evseDefaultMightKw,
+  evseMightKw,
+  retiredDefaultClearsDue,
+  type AppliedAllocation,
+} from './load-limit-entries.js';
 import type { EvseLimitResult } from './evse-limits.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
 import type { ChargingRateUnit, StationPowerInfo } from './load-management-model.js';
@@ -208,6 +218,8 @@ export interface EvseLimitRelease {
   /** The station's database id (left out by callers that build a release by hand). */
   stationDbId?: string;
   transactionId: string;
+  /** The ClearChargingProfile's command id, its record's pending clear until answered. */
+  commandId?: string;
 }
 
 /**
@@ -248,13 +260,24 @@ export function evseLimitReleases(
  */
 export interface EvseDefaultValue {
   evseNumber: number;
-  unitId: string;
+  /** The EVSE's unit; null for a connector default of an EVSE without one. */
+  unitId: string | null;
   kind: 'ac' | 'dc';
   /** A per phase for an AC box; null for DC. */
   limitA: number | null;
-  /** AC: `limitA` x circuit voltage (one phase, what a W limit sends); DC: the kW. */
+  /**
+   * A unit box default: AC `limitA` x circuit voltage (one phase, what a W
+   * limit sends), DC the kW. A connector default: what the EVSE may draw at
+   * `limitA` on every phase of its circuit (the station limit terms), DC the kW.
+   */
   limitKw: number;
   rateUnit: ChargingRateUnit;
+  /** A connector default (`evseDefaultLimits`): the stack level it goes out at. */
+  stackLevel?: 0 | 1;
+  /** A connector default: the EVSE's rating in the station limit terms, kW; null: unrated. */
+  ratingKw?: number | null;
+  /** What set the value, for the allocation log; absent: the unit box budget. */
+  reason?: LoadAllocationReason;
 }
 
 /** One TxDefaultProfile as stored with its station in `applied_allocations`, keyed by EVSE number. */
@@ -288,17 +311,21 @@ export function buildEvseDefaultProfile(
     value.rateUnit === 'A'
       ? Math.floor((value.limitA ?? 0) * 10 + 1e-6) / 10
       : Math.floor(value.limitKw * 1000);
+  const stackLevel = value.stackLevel ?? LOAD_MANAGEMENT_STACK_LEVEL;
+  // A Relative schedule starts with each transaction, the shape the tester's
+  // master accepted at stack level 0; it needs no startSchedule.
+  const relative = stackLevel === 0;
   return {
     evseId: value.evseNumber,
     chargingProfile: {
       id: profileId,
-      stackLevel: LOAD_MANAGEMENT_STACK_LEVEL,
+      stackLevel,
       chargingProfilePurpose: 'TxDefaultProfile',
-      chargingProfileKind: 'Absolute',
+      chargingProfileKind: relative ? 'Relative' : 'Absolute',
       chargingSchedule: [
         {
           id: 1,
-          startSchedule: startSchedule.toISOString(),
+          ...(relative ? {} : { startSchedule: startSchedule.toISOString() }),
           chargingRateUnit: value.rateUnit,
           chargingSchedulePeriod: [{ startPeriod: 0, limit: Math.max(0, limit) }],
         },
@@ -320,7 +347,7 @@ export function parseAppliedEvseDefaults(value: unknown): AppliedEvseDefault[] {
       !Number.isInteger(evseNumber) ||
       evseNumber < 1 ||
       seen.has(evseNumber) ||
-      typeof e['unitId'] !== 'string' ||
+      (typeof e['unitId'] !== 'string' && e['unitId'] !== null) ||
       typeof e['limitKw'] !== 'number' ||
       !Number.isFinite(e['limitKw']) ||
       (e['kind'] !== 'ac' && e['kind'] !== 'dc') ||
@@ -336,6 +363,14 @@ export function parseAppliedEvseDefaults(value: unknown): AppliedEvseDefault[] {
       limitA: typeof e['limitA'] === 'number' && Number.isFinite(e['limitA']) ? e['limitA'] : null,
       limitKw: e['limitKw'],
       rateUnit: e['rateUnit'],
+      ...(e['stackLevel'] === 0 || e['stackLevel'] === 1 ? { stackLevel: e['stackLevel'] } : {}),
+      ...(e['ratingKw'] === null ||
+      (typeof e['ratingKw'] === 'number' && Number.isFinite(e['ratingKw']))
+        ? { ratingKw: e['ratingKw'] }
+        : {}),
+      ...(typeof e['reason'] === 'string' && isLoadAllocationReason(e['reason'])
+        ? { reason: e['reason'] }
+        : {}),
       ...(e['limit'] != null ? { limit: parseLimitRecord(e['limit']) } : {}),
     });
   }
@@ -381,6 +416,10 @@ export interface EvseDefaultRelease {
   stationDbId: string;
   evseNumber: number;
   chargingProfileId: number;
+  /** The ClearChargingProfile's command id: its answer settles the retired record. */
+  commandId: string;
+  /** A clear sent again for a default retired earlier whose clear was not confirmed. */
+  retired?: true;
 }
 
 /**
@@ -408,6 +447,45 @@ export function evseDefaultReleases(
         stationDbId,
         evseNumber: d.evseNumber,
         chargingProfileId,
+        commandId: randomUUID(),
+      });
+    }
+  }
+  return releases;
+}
+
+/**
+ * The clears due for the retired defaults of the online managed stations
+ * (`retiredDefaultClearsDue`): none answered Accepted or Unknown yet, none waits
+ * for an answer or a backoff. A station in `held` (charging, unbounded) is sent
+ * nothing, and one in `waiting` keeps them until its new limit is in force.
+ */
+export function retiredDefaultReleases(
+  entries: readonly AppliedAllocation[],
+  stations: ReadonlyMap<string, StationPowerInfo>,
+  held: ReadonlySet<string>,
+  nowMs: number,
+  /** Stations whose new limits are not in force yet: their old defaults still bound them. */
+  waiting: ReadonlySet<string> = new Set(),
+  /** `<station>:<evse>` of the EVSEs sent a new default: it replaces the retired one by its id. */
+  replaced: ReadonlySet<string> = new Set(),
+): EvseDefaultRelease[] {
+  const releases: EvseDefaultRelease[] = [];
+  for (const entry of entries) {
+    const station = stations.get(entry.stationDbId);
+    if (station == null || !station.isOnline || held.has(entry.stationDbId)) continue;
+    if (waiting.has(entry.stationDbId)) continue;
+    for (const d of retiredDefaultClearsDue(entry, nowMs)) {
+      if (replaced.has(`${entry.stationDbId}:${String(d.evseNumber)}`)) continue;
+      const chargingProfileId = loadManagementDefaultProfileId(station.profileId, d.evseNumber);
+      if (chargingProfileId == null) continue;
+      releases.push({
+        stationId: station.stationId,
+        stationDbId: entry.stationDbId,
+        evseNumber: d.evseNumber,
+        chargingProfileId,
+        commandId: randomUUID(),
+        retired: true,
       });
     }
   }

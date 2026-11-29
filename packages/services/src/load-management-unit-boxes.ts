@@ -2,31 +2,23 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { conductorFactor } from '@evtivity/lib';
-import { evseDefaultMightKw, evseMightKw, type AppliedAllocation } from './load-limit-entries.js';
 import {
   acSessionFloorKw,
-  effectiveBalancingMode,
   deliveredShare,
   unitBudgetKw,
   unitContinuousA,
   unitContinuousKw,
   unitPhaseFactor,
 } from './evse-limits.js';
-import type { EvseLimitResult } from './evse-limits.js';
-import { evseLimitRateUnit } from './evse-limit-profiles.js';
-import type { AppliedEvseLimit, EvseDefaultValue } from './evse-limit-profiles.js';
 import type { StationPowerInfo, UnitBudgetInfo } from './load-management-model.js';
 import type { StationRate } from './load-management-profiles.js';
 
-/** The defaults and the station-wide cap of one station's unit boxes for a cycle (`unitBoxPlan`). */
+/** The station-wide cap of one station's unit boxes for a cycle (`unitBoxPlan`). */
 export interface UnitBoxPlan {
-  /** The TxDefaultProfile of every EVSE of a box with a budget (a station limited per EVSE only). */
-  defaults: EvseDefaultValue[];
   /** The most the station limit may be (the smallest box that may pass its budget), kW; null: none. */
   capKw: number | null;
   /**
-   * The least any box that may pass its budget delivers to its sessions (held
-   * by a cap or by its defaults), kW at 80 percent of its budget on the phases
+   * The least any box that may pass its budget delivers to its sessions, kW at 80 percent of its budget on the phases
    * those sessions charge on (`boxDeliveredKw`).
    */
   capBoxKw: number | null;
@@ -36,138 +28,26 @@ export interface UnitBoxPlan {
    * station's own minimum while every session charges in one: the station stops.
    */
   carriesMinimum: boolean;
-  /** A box whose EVSEs together could pass its budget is held by its defaults alone. */
-  heldByDefaults: boolean;
-}
-
-/** The per-phase A of a TxProfile record of `kw` (an AC box), the single-phase worst case when unknown. */
-function evseLimitUnits(limit: AppliedEvseLimit, kw: number, voltageV: number): number {
-  if (limit.kind === 'dc') return kw;
-  if (limit.limitA != null && limit.limitKw > 0) return (kw * limit.limitA) / limit.limitKw;
-  return (kw * 1000) / voltageV;
 }
 
 /**
- * What one unit box may carry with the records `entry` holds and this
- * cycle's values (`limits`, `defaults`): over its EVSEs the higher of what
- * the session's TxProfile and the EVSE's TxDefaultProfile might hold, each
- * at most the EVSE rating; a record unknown, refused or never sent counts at
- * the rating. A per phase for an AC box (every EVSE on one phase, the worst
- * case), kW for a DC box.
+ * The unit box cap of one station on a station limit (I2): it is sent at most
+ * a box budget as its station limit while that box may carry more than its
+ * budget: its EVSE ratings together pass it. A station with unit box budgets balanced per EVSE is
+ * held by its EVSE Default Limits instead (`evseDefaultLimits`).
  */
-export function unitBoxLoad(
-  station: StationPowerInfo,
-  budget: UnitBudgetInfo,
-  entry: AppliedAllocation | undefined,
-  limits: readonly EvseLimitResult[],
-  defaults: readonly EvseDefaultValue[],
-  voltageV: number,
-): number {
-  let load = 0;
-  for (const evse of station.unitEvses ?? []) {
-    if (evse.unitId !== budget.unitId) continue;
-    const rating =
-      budget.kind === 'dc' ? (evse.ratingKw ?? Number.POSITIVE_INFINITY) : evse.ratingA;
-    const session = (station.sessions ?? []).find((s) => s.evseNumber === evse.evseNumber);
-    let tx = 0;
-    if (session != null) {
-      const stored = entry?.evses?.find((e) => e.transactionId === session.transactionId);
-      const might = stored != null ? evseMightKw(stored) : null;
-      if (stored == null || might == null) tx = rating;
-      else {
-        const sent = limits.find((l) => l.transactionId === session.transactionId);
-        const sentUnits =
-          sent == null ? 0 : budget.kind === 'dc' ? sent.limitKw : (sent.limitA ?? rating);
-        tx = Math.max(evseLimitUnits(stored, might, voltageV), sentUnits);
-      }
-    }
-    const held = entry?.evseDefaults?.find((d) => d.evseNumber === evse.evseNumber);
-    const heldMight = held != null ? evseDefaultMightKw(held) : null;
-    const value = defaults.find((d) => d.evseNumber === evse.evseNumber);
-    const toUnits = (kw: number): number => (budget.kind === 'dc' ? kw : (kw * 1000) / voltageV);
-    const def =
-      heldMight == null
-        ? rating
-        : Math.max(toUnits(heldMight), value != null ? toUnits(value.limitKw) : 0);
-    load += Math.min(rating, Math.max(tx, def));
-  }
-  return load;
-}
-
-/**
- * The unit box defaults and cap of one station (I2, second round decision b).
- * A station limited per EVSE gets a TxDefaultProfile on every EVSE of a box
- * with a budget, at 80 percent of the budget: an EVSE with a session its
- * session's EVSE limit, the free EVSEs an even share of what the sessions
- * leave. Any station is sent at most a box budget as its station limit while
- * that box may carry more than its budget (`unitBoxLoad`): the cycle the
- * defaults first go out, while one is not accepted or was refused, a station
- * limited as a whole, and one that refused per-EVSE limits.
- */
-export function unitBoxPlan(
-  station: StationPowerInfo,
-  entry: AppliedAllocation | undefined,
-  limits: readonly EvseLimitResult[],
-  rate: StationRate | undefined,
-  options: { sendDefaults: boolean },
-): UnitBoxPlan {
+export function unitBoxPlan(station: StationPowerInfo, rate: StationRate | undefined): UnitBoxPlan {
   const voltageV = rate?.voltageV ?? station.circuitVoltageV ?? 230;
-  const perEvse = options.sendDefaults && effectiveBalancingMode(station) === 'evse';
-  const defaults: EvseDefaultValue[] = [];
   let capKw: number | null = null;
   let capBoxKw: number | null = null;
   let carriesMinimum = true;
   let boxedKw = 0;
   const boxedEvses = new Set<number>();
-  let heldByDefaults = false;
   for (const budget of station.unitBudgets ?? []) {
     const budgetUnits = budget.kind === 'dc' ? unitContinuousKw(budget) : unitContinuousA(budget);
     if (budgetUnits == null) continue;
     const evses = (station.unitEvses ?? []).filter((e) => e.unitId === budget.unitId);
     if (evses.length === 0) continue;
-    const boxDefaults: EvseDefaultValue[] = [];
-    if (perEvse) {
-      const busy = new Map<number, number>();
-      for (const evse of evses) {
-        const session = (station.sessions ?? []).find((s) => s.evseNumber === evse.evseNumber);
-        if (session == null) continue;
-        const limit = limits.find((l) => l.transactionId === session.transactionId);
-        const rating = budget.kind === 'dc' ? (evse.ratingKw ?? budgetUnits) : evse.ratingA;
-        const value =
-          limit == null
-            ? Math.min(rating, budgetUnits)
-            : budget.kind === 'dc'
-              ? limit.limitKw
-              : (limit.limitA ?? Math.min(rating, budgetUnits));
-        busy.set(evse.evseNumber, value);
-      }
-      const free = evses.length - busy.size;
-      const left = budgetUnits - [...busy.values()].reduce((sum, v) => sum + v, 0);
-      const share = free > 0 ? Math.max(0, left / free) : 0;
-      for (const evse of evses) {
-        const units = busy.get(evse.evseNumber) ?? share;
-        boxDefaults.push(
-          budget.kind === 'dc'
-            ? {
-                evseNumber: evse.evseNumber,
-                unitId: budget.unitId,
-                kind: 'dc',
-                limitA: null,
-                limitKw: units,
-                rateUnit: 'W',
-              }
-            : {
-                evseNumber: evse.evseNumber,
-                unitId: budget.unitId,
-                kind: 'ac',
-                limitA: units,
-                limitKw: (units * voltageV) / 1000,
-                rateUnit: evseLimitRateUnit(station, 'ac'),
-              },
-        );
-      }
-      defaults.push(...boxDefaults);
-    }
     const ratings = evses.reduce(
       (sum, e) =>
         sum + (budget.kind === 'dc' ? (e.ratingKw ?? Number.POSITIVE_INFINITY) : e.ratingA),
@@ -184,21 +64,17 @@ export function unitBoxPlan(
     if (boxKw != null && (capBoxKw == null || boxKw < capBoxKw)) capBoxKw = boxKw;
     if (boxKw != null) {
       const numbers = new Set(evses.map((e) => e.evseNumber));
-      const boxSessions = (station.sessions ?? []).filter((s) => numbers.has(s.evseNumber));
-      // A station limited per EVSE pauses single sessions of the box at 0 A, so
-      // the box needs only its largest session's floor; one limited as a whole all.
-      const floors = boxSessions.map((s) => acSessionFloorKw({ ...station, sessions: [s] }, true));
-      const needKw =
-        effectiveBalancingMode(station) === 'evse'
-          ? Math.max(0, ...floors)
-          : acSessionFloorKw({ ...station, sessions: boxSessions }, true);
+      const circuitPhases = rate?.phases ?? station.circuitPhases ?? 1;
+      const onOnePhase =
+        budget.kind === 'ac' && unitPhaseFactor(budget.phases, circuitPhases) !== 3;
+      // A single-phase box carries each of its sessions on its one phase, whatever the car.
+      const boxSessions = (station.sessions ?? [])
+        .filter((s) => numbers.has(s.evseNumber))
+        .map((s) => (onOnePhase ? { ...s, phases: 'L1', measuredPhases: 'L1' } : s));
+      const needKw = acSessionFloorKw({ ...station, sessions: boxSessions }, true);
       if (boxKw < needKw - 1e-6) carriesMinimum = false;
       boxedKw += boxKw;
       for (const n of numbers) boxedEvses.add(n);
-    }
-    if (unitBoxLoad(station, budget, entry, limits, boxDefaults, voltageV) <= budgetUnits + 1e-9) {
-      heldByDefaults = true;
-      continue;
     }
     const kw = unitBoxKw(budget, station, rate);
     if (kw != null && (capKw == null || kw < capKw)) capKw = kw;
@@ -215,11 +91,9 @@ export function unitBoxPlan(
     carriesMinimum = false;
   }
   return {
-    defaults,
     capKw,
     capBoxKw,
     carriesMinimum,
-    heldByDefaults: heldByDefaults && capKw == null,
   };
 }
 

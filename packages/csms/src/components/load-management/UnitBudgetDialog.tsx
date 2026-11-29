@@ -23,6 +23,7 @@ import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { RemoveButton } from '@/components/remove-button';
 import { api } from '@/lib/api';
+import { FieldLabel } from './FieldHint';
 import { getErrorMessage } from '@/lib/error-message';
 import type { UnitBudgetUnit } from './StationUnitBudgetRows';
 
@@ -175,9 +176,11 @@ export function UnitBudgetDialog({
             {kind === 'ac' ? (
               <>
                 <div className="space-y-1.5">
-                  <Label htmlFor="unit-budget-current">
-                    {t('loadManagement.unitBudgetMaxCurrent')}
-                  </Label>
+                  <FieldLabel
+                    htmlFor="unit-budget-current"
+                    label={t('loadManagement.unitBudgetMaxCurrent')}
+                    hint={t('loadManagement.unitBudgetFuseHint')}
+                  />
                   <DecimalInput
                     id="unit-budget-current"
                     value={current}
@@ -212,7 +215,11 @@ export function UnitBudgetDialog({
               </>
             ) : (
               <div className="space-y-1.5">
-                <Label htmlFor="unit-budget-power">{t('loadManagement.unitBudgetMaxPower')}</Label>
+                <FieldLabel
+                  htmlFor="unit-budget-power"
+                  label={t('loadManagement.unitBudgetMaxPower')}
+                  hint={t('loadManagement.unitBudgetPowerHint')}
+                />
                 <DecimalInput
                   id="unit-budget-power"
                   value={power}
@@ -233,7 +240,7 @@ export function UnitBudgetDialog({
           </DialogBody>
           <DialogFooter>
             {unit.budget != null && (
-              <div className="sm:mr-auto">
+              <div className="sm:mr-auto [&>button]:w-full sm:[&>button]:w-auto">
                 <RemoveButton
                   label={t('loadManagement.unitBudgetRemove')}
                   disabled={remove.isPending || save.isPending}

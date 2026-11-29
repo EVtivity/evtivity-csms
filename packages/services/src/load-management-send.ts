@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
-import { eq, and, inArray, isNotNull } from 'drizzle-orm';
+import { eq, and, inArray, isNotNull, like, or } from 'drizzle-orm';
 import {
   db,
   chargingStations,
@@ -18,9 +18,15 @@ import type { LoadAllocationEntryInput, LoadAllocationHeader } from '@evtivity/d
 import {
   entriesAfterFailures,
   entriesForCuts,
+  entriesWithCreditClears,
+  entriesWithLimitClears,
+  entriesWithTxProfileClears,
   entriesForRaises,
   cutsBeforeRaises,
   defaultReleaseKey,
+  lockedWithExpiredLimitWaits,
+  parseAppliedAllocations,
+  withoutUnknownCredits,
   RaiseBasisChanged,
   SendClassificationChanged,
   type AppliedAllocation,
@@ -86,6 +92,14 @@ export interface PreparedLimitCommand {
     | { scope: 'evseDefault'; command: EvseDefaultCommand };
 }
 
+/** One ClearChargingProfile by the credit profile id, for a credit of no known bound. */
+export interface PreparedCreditClear {
+  stationId: string;
+  stationDbId: string;
+  commandId: string;
+  chargingProfileId: number;
+}
+
 /** The commands of one send, in their groups: cuts go out before raises. */
 export interface AllocationSend {
   stationCuts: PreparedLimitCommand[];
@@ -95,6 +109,18 @@ export interface AllocationSend {
   releases: EvseLimitRelease[];
   /** The defaults no longer needed, cleared by id with the raises. */
   defaultReleases: EvseDefaultRelease[];
+  /**
+   * Credit profiles of no known bound, cleared by id with the cuts. Their
+   * stations are reserved, so no raise waits for them.
+   */
+  creditClears: PreparedCreditClear[];
+  /**
+   * The station limit and credit profile a station on EVSE defaults may
+   * still hold from its earlier method, cleared by id with the cuts.
+   */
+  limitClears: PreparedCreditClear[];
+  /** Clears by exact id of TxProfiles other senders sent a station on EVSE defaults. */
+  txProfileClears?: PreparedCreditClear[];
   /**
    * Stations the allocation counts at a reservation (an unconfirmed or refused
    * limit): no raise depends on their cut, so it is not awaited.
@@ -152,8 +178,18 @@ export function limitSendCommand(command: PreparedLimitCommand): LimitSendComman
     kw: command.enforcedKw,
     target: validTo != null ? 'credit' : 'station',
     ...(validTo != null ? { validTo: validTo.toISOString() } : {}),
+    ...profileIdField(command.payload),
     ...((command.source.rate?.rateUnit ?? 'W') === 'W' ? { watts: true } : {}),
   };
+}
+
+/** The id of a SetChargingProfile payload's profile (2.x `id`, 1.6 `chargingProfileId`). */
+function profileIdField(payload: Record<string, unknown>): { profileId?: number } {
+  const profile = (payload['chargingProfile'] ?? payload['csChargingProfiles']) as
+    | Record<string, unknown>
+    | undefined;
+  const id = profile?.['id'] ?? profile?.['chargingProfileId'];
+  return typeof id === 'number' ? { profileId: id } : {};
 }
 
 function sendFailure(
@@ -245,7 +281,7 @@ export async function clearLoadManagementProfiles(
       log.warn({ err }, 'Reading MaxExternalConstraintsId failed, clearing by the default id');
     }
   }
-  // The unit box defaults go too, by the id of each EVSE of a unit.
+  // The defaults go too, by the id of each EVSE of a unit or of a station on EVSE defaults.
   const unitEvses = new Map<string, number[]>();
   if (unique.length > 0) {
     try {
@@ -253,7 +289,12 @@ export async function clearLoadManagementProfiles(
         .select({ stationId: chargingStations.stationId, evseNumber: evses.evseId })
         .from(evses)
         .innerJoin(chargingStations, eq(evses.stationId, chargingStations.id))
-        .where(and(inArray(chargingStations.stationId, unique), isNotNull(evses.unitId)));
+        .where(
+          and(
+            inArray(chargingStations.stationId, unique),
+            or(isNotNull(evses.unitId), like(chargingStations.loadLimitMethod, 'evse_defaults%')),
+          ),
+        );
       for (const row of rows) {
         unitEvses.set(row.stationId, [...(unitEvses.get(row.stationId) ?? []), row.evseNumber]);
       }
@@ -323,6 +364,8 @@ export interface CreditLimit {
   previousBaseKw?: number;
   /** End of the credit profile. */
   validTo: Date;
+  /** The most the credit profile may be sent at (a retry never raises the one held). */
+  maxCreditKw?: number;
 }
 
 /** One SetChargingProfile of a send: a station limit, or its credit profile (`validTo`). */
@@ -367,10 +410,11 @@ export function limitCommands(
         commands.push({ allocation, kw, enforcedKw: enforced(allocation, kw), ...held });
       continue;
     }
+    const creditKw = limit.maxCreditKw == null ? kw : Math.min(kw, limit.maxCreditKw);
     commands.push({
       allocation,
-      kw,
-      enforcedKw: enforced(allocation, kw),
+      kw: creditKw,
+      enforcedKw: enforced(allocation, creditKw),
       validTo: limit.validTo,
       ...held,
     });
@@ -491,6 +535,7 @@ async function dispatchEvseLimitRelease(
         chargingProfileId: chargingNeedsProfileId(release.stationId, release.transactionId),
       },
       noQueue: true,
+      ...(release.commandId != null ? { commandId: release.commandId } : {}),
     });
     return true;
   } catch (err: unknown) {
@@ -510,6 +555,7 @@ async function dispatchEvseDefaultRelease(
       stationId: release.stationId,
       action: 'ClearChargingProfile',
       payload: { chargingProfileId: release.chargingProfileId },
+      commandId: release.commandId,
       noQueue: true,
     });
     return true;
@@ -526,6 +572,12 @@ export interface AllocationSendOptions {
   /** Stations counted at a reservation (`AllocationSend.reservedStations`). */
   reserved?: ReadonlySet<string>;
   credit?: ReadonlyMap<string, CreditLimit>;
+  /** Each station's credit profile ids to clear (`creditClearProfileIds`). */
+  creditClears?: readonly { stationId: string; stationDbId: string; profileIds: number[] }[];
+  /** Each EVSE defaults station's retired station limit and credit ids to clear. */
+  limitClears?: readonly { stationId: string; stationDbId: string; profileIds: number[] }[];
+  /** Each EVSE defaults station's TxProfile ids of other senders to clear. */
+  txProfileClears?: readonly { stationId: string; stationDbId: string; profileIds: number[] }[];
   creditOnly?: boolean;
   evse?: readonly EvseLimitCommand[];
   evseReleases?: readonly EvseLimitRelease[];
@@ -597,10 +649,72 @@ export function prepareAllocationSend(
     evseCuts: [...evseOrder.cuts.map(evse), ...defaultOrder.cuts.map(evseDefault)],
     evseRaises: [...evseOrder.raises.map(evse), ...defaultOrder.raises.map(evseDefault)],
     stationRaises: raises.map(station),
-    releases: [...(options.evseReleases ?? [])],
+    releases: (options.evseReleases ?? []).map((r) => ({
+      ...r,
+      commandId: r.commandId ?? randomUUID(),
+    })),
     defaultReleases: [...(options.defaultReleases ?? [])],
+    creditClears: (options.creditClears ?? []).flatMap((c) =>
+      c.profileIds.map((chargingProfileId) => ({
+        stationId: c.stationId,
+        stationDbId: c.stationDbId,
+        commandId: randomUUID(),
+        chargingProfileId,
+      })),
+    ),
+    limitClears: (options.limitClears ?? []).flatMap((c) =>
+      c.profileIds.map((chargingProfileId) => ({
+        stationId: c.stationId,
+        stationDbId: c.stationDbId,
+        commandId: randomUUID(),
+        chargingProfileId,
+      })),
+    ),
+    txProfileClears: (options.txProfileClears ?? []).flatMap((c) =>
+      c.profileIds.map((chargingProfileId) => ({
+        stationId: c.stationId,
+        stationDbId: c.stationDbId,
+        commandId: randomUUID(),
+        chargingProfileId,
+      })),
+    ),
     reservedStations: [...(options.reserved ?? [])],
   };
+}
+
+/** The clears of a send grouped per station: a credit resolves only once all of them answered. */
+function creditClearsByStation(
+  clears: readonly PreparedCreditClear[],
+): { stationDbId: string; commandIds: string[]; profileIds: number[] }[] {
+  const byStation = new Map<string, { commandIds: string[]; profileIds: number[] }>();
+  for (const c of clears) {
+    const group = byStation.get(c.stationDbId) ?? { commandIds: [], profileIds: [] };
+    group.commandIds.push(c.commandId);
+    group.profileIds.push(c.chargingProfileId);
+    byStation.set(c.stationDbId, group);
+  }
+  return [...byStation].map(([stationDbId, group]) => ({ stationDbId, ...group }));
+}
+
+async function dispatchCreditClear(
+  pubsub: PubSubClient,
+  clear: PreparedCreditClear,
+  log: ServiceLogger,
+): Promise<boolean> {
+  try {
+    // Not queued: a late clear could remove a credit profile sent after it.
+    await publishOcppCommand(pubsub, {
+      stationId: clear.stationId,
+      action: 'ClearChargingProfile',
+      payload: { chargingProfileId: clear.chargingProfileId },
+      commandId: clear.commandId,
+      noQueue: true,
+    });
+    return true;
+  } catch (err: unknown) {
+    log.error({ err, stationId: clear.stationId }, 'Failed to clear the unknown credit profile');
+    return false;
+  }
 }
 
 /**
@@ -668,11 +782,51 @@ export async function dispatchAllocationSend(
     );
     return group.filter((_, i) => !published[i]);
   };
+  const clearsPublished = Promise.all(
+    send.creditClears.map((c) => dispatchCreditClear(pubsub, c, log)),
+  );
+  const limitClearsPublished = Promise.all(
+    send.limitClears.map((c) => dispatchCreditClear(pubsub, c, log)),
+  );
+  const txClearsPublished = Promise.all(
+    (send.txProfileClears ?? []).map((c) => dispatchCreditClear(pubsub, c, log)),
+  );
   const unpublishedCuts = [
     ...(await cutGroup(send.stationCuts)),
     ...(await cutGroup(send.evseCuts)),
   ];
   await Promise.all(waits);
+  for (const [i, ok] of (await clearsPublished).entries()) {
+    const clear = send.creditClears[i];
+    if (ok || clear == null) continue;
+    failures.push({
+      stationDbId: clear.stationDbId,
+      commandId: clear.commandId,
+      target: 'credit',
+      kind: 'unpublished',
+    });
+  }
+  for (const [i, ok] of (await limitClearsPublished).entries()) {
+    const clear = send.limitClears[i];
+    if (ok || clear == null) continue;
+    failures.push({
+      stationDbId: clear.stationDbId,
+      commandId: clear.commandId,
+      target: 'retiredLimit',
+      kind: 'unpublished',
+    });
+  }
+  for (const [i, ok] of (await txClearsPublished).entries()) {
+    const clear = send.txProfileClears?.[i];
+    if (ok || clear == null) continue;
+    failures.push({
+      stationDbId: clear.stationDbId,
+      commandId: clear.commandId,
+      target: 'txProfile',
+      profileId: clear.chargingProfileId,
+      kind: 'unpublished',
+    });
+  }
   const unpublishedIds = new Set(unpublishedCuts.map((c) => c.commandId));
   for (const c of unpublishedCuts) addFailure(c, 'unpublished');
   for (const c of unconfirmed) if (!unpublishedIds.has(c.commandId)) addFailure(c, 'timeout');
@@ -704,11 +858,35 @@ export async function dispatchAllocationSend(
     const released = await Promise.all(
       send.releases.map((r) => dispatchEvseLimitRelease(pubsub, r, log)),
     );
-    heldReleases.push(...send.releases.filter((_, i) => !released[i]));
+    for (const [i, r] of send.releases.entries()) {
+      if (released[i] === true) continue;
+      heldReleases.push(r);
+      // The raise claim recorded its clear on the TxProfile record: sent again next cycle.
+      if (r.stationDbId != null && r.commandId != null) {
+        failures.push({
+          stationDbId: r.stationDbId,
+          commandId: r.commandId,
+          target: 'txProfile',
+          profileId: chargingNeedsProfileId(r.stationId, r.transactionId),
+          kind: 'unpublished',
+        });
+      }
+    }
     const defaultsReleased = await Promise.all(
       send.defaultReleases.map((r) => dispatchEvseDefaultRelease(pubsub, r, log)),
     );
-    heldReleases.push(...send.defaultReleases.filter((_, i) => !defaultsReleased[i]));
+    for (const [i, r] of send.defaultReleases.entries()) {
+      if (defaultsReleased[i] === true) continue;
+      heldReleases.push(r);
+      // The raise claim retired it: an unpublished clear is sent again next cycle.
+      failures.push({
+        stationDbId: r.stationDbId,
+        commandId: r.commandId,
+        target: 'retiredDefault',
+        evseNumber: r.evseNumber,
+        kind: 'unpublished',
+      });
+    }
     const stationUnpublished = await publishAll(send.stationRaises);
     // A publish error is ambiguous (the message may have reached the station):
     // a raise is counted at the higher of what it sent and what it held.
@@ -822,6 +1000,14 @@ export async function runLimitSend(input: {
   counted: ReadonlyMap<string, CountedLimit>;
   log: ServiceLogger;
   onLogFailure?: (err: unknown) => void;
+  /**
+   * The cycle read the records after the last send's confirmation wait, so what
+   * still awaits a reply in the locked row is lost, as the cycle decided on it:
+   * a station sent nothing this cycle keeps it lost, not in flight.
+   */
+  waitsExpired?: boolean;
+  /** Stations that hold no credit profile: an unknown credit of theirs in the locked row is dropped. */
+  withoutCredit?: ReadonlySet<string>;
 }): Promise<{ claimed: boolean; outcome: AllocationSendOutcome | null }> {
   const { siteId, send, log, nowMs } = input;
   const retried = new Set(send.reservedStations);
@@ -832,18 +1018,68 @@ export async function runLimitSend(input: {
       : limitSendCommand(c),
   );
   const raises = [...send.evseRaises, ...send.stationRaises].map(limitSendCommand);
+  const evseReleaseClears = new Map(
+    send.releases
+      .filter((r) => r.stationDbId != null && r.commandId != null)
+      .map((r) => [`${r.stationDbId ?? ''}:${r.transactionId}`, r.commandId ?? ''] as const),
+  );
   const releaseKeys = new Set([
     ...send.releases
       .filter((r) => r.stationDbId != null)
       .map((r) => `${r.stationDbId ?? ''}:${r.transactionId}`),
-    ...send.defaultReleases.map((r) => defaultReleaseKey(r.stationDbId, r.evseNumber)),
+    ...send.defaultReleases
+      .filter((r) => r.retired !== true)
+      .map((r) => defaultReleaseKey(r.stationDbId, r.evseNumber)),
   ]);
+  const defaultClears = new Map(
+    send.defaultReleases.map((r) => [
+      defaultReleaseKey(r.stationDbId, r.evseNumber),
+      { commandId: r.commandId, chargingProfileId: r.chargingProfileId },
+    ]),
+  );
+  const view = (locked: unknown): unknown => {
+    const entries = parseAppliedAllocations(locked);
+    return entries == null || input.withoutCredit == null
+      ? locked
+      : withoutUnknownCredits(entries, input.withoutCredit);
+  };
+  let recordedClears = new Set<string>();
   let claimed: boolean;
   try {
     claimed = await claimAndLogAllocations({
       siteId,
       applied: input.applied,
-      mergeLocked: (locked) => entriesForCuts(input.applied, locked, cuts, releaseKeys, nowMs),
+      mergeLocked: (locked) => {
+        const withCredit = entriesWithCreditClears(
+          entriesForCuts(
+            input.applied,
+            input.waitsExpired === true
+              ? lockedWithExpiredLimitWaits(view(locked), nowMs)
+              : view(locked),
+            cuts,
+            releaseKeys,
+            nowMs,
+          ),
+          creditClearsByStation(send.creditClears),
+          nowMs,
+        );
+        const withLimits = entriesWithLimitClears(
+          withCredit.entries,
+          creditClearsByStation(send.limitClears),
+          nowMs,
+        );
+        const withTx = entriesWithTxProfileClears(
+          withLimits.entries,
+          send.txProfileClears ?? [],
+          nowMs,
+        );
+        recordedClears = new Set([
+          ...withCredit.recorded,
+          ...withLimits.recorded,
+          ...withTx.recorded,
+        ]);
+        return withTx.entries;
+      },
       // A send with raises is complete only once the raise claim records them:
       // until then the next cycle (any worker) sends again.
       ...(input.appliedAt != null ? { appliedAt: raises.length > 0 ? null : input.appliedAt } : {}),
@@ -862,29 +1098,48 @@ export async function runLimitSend(input: {
   if (!claimed) return { claimed: false, outcome: null };
   // A cycle that lost its site lock after the claim sends nothing.
   if (!(await loadManagementFenceHolds(client, siteId))) return { claimed: true, outcome: null };
-  const outcome = await dispatchAllocationSend(siteId, send, log, {
-    holdRaises: input.holdRaises,
-    beforeRaises: async () => {
-      try {
-        return await writeLoadManagementRecords(
-          client,
-          siteId,
-          (locked) => entriesForRaises(locked, raises, releaseKeys, nowMs, input.counted),
-          input.appliedAt != null ? { appliedAt: input.appliedAt } : {},
-        );
-      } catch (err: unknown) {
-        if (err instanceof RaiseBasisChanged) {
-          log.info(
-            { siteId, stationDbId: err.stationDbId, reason: err.reason },
-            'Load management raises held back: a station changed since the allocation, ordered again next cycle',
+  const outcome = await dispatchAllocationSend(
+    siteId,
+    {
+      ...send,
+      creditClears: send.creditClears.filter((c) => recordedClears.has(c.commandId)),
+      limitClears: send.limitClears.filter((c) => recordedClears.has(c.commandId)),
+      txProfileClears: (send.txProfileClears ?? []).filter((c) => recordedClears.has(c.commandId)),
+    },
+    log,
+    {
+      holdRaises: input.holdRaises,
+      beforeRaises: async () => {
+        try {
+          return await writeLoadManagementRecords(
+            client,
+            siteId,
+            (locked) =>
+              entriesForRaises(
+                view(locked),
+                raises,
+                releaseKeys,
+                nowMs,
+                input.counted,
+                defaultClears,
+                evseReleaseClears,
+              ),
+            input.appliedAt != null ? { appliedAt: input.appliedAt } : {},
           );
+        } catch (err: unknown) {
+          if (err instanceof RaiseBasisChanged) {
+            log.info(
+              { siteId, stationDbId: err.stationDbId, reason: err.reason },
+              'Load management raises held back: a station changed since the allocation, ordered again next cycle',
+            );
+            return false;
+          }
+          log.warn({ err, siteId }, 'Load management raises not recorded, held back');
           return false;
         }
-        log.warn({ err, siteId }, 'Load management raises not recorded, held back');
-        return false;
-      }
+      },
     },
-  });
+  );
   if (!outcome.sent) {
     try {
       await writeLoadManagementRecords(

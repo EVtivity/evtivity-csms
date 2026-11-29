@@ -37,6 +37,11 @@ export function loadManagementProfileId(
 
 export const LOAD_MANAGEMENT_STACK_LEVEL = 1;
 
+// The stack level of the EVSE defaults of a station whose TxDefaultProfiles
+// at stack level 1 are refused (OCPP 1.6 section 3.13.2: a profile of the same
+// purpose and stack level replaces the one on the station).
+export const EVSE_DEFAULTS_L0_STACK_LEVEL = 0;
+
 // The credit profile (security case 334): a limit that rests on a battery or
 // solar reading (its credit, or a battery load the reading lowered) goes to
 // the station as a second ChargingStationMaxProfile one stack level above the
@@ -93,8 +98,9 @@ export function loadManagementCreditProfileId(profileId: number): number {
 /**
  * The EVSE numbers of the unit box defaults (`loadManagementDefaultProfileId`)
  * a ClearChargingProfile with these criteria can remove: by a default's id,
- * or with no id by criteria a TxDefaultProfile at stack level 1 on an EVSE
- * meets (`all`: every EVSE). An empty list: none.
+ * or with no id by criteria a TxDefaultProfile at stack level 1 (or 0, the
+ * EVSE defaults at level 0) on an EVSE meets (`all`: every EVSE). An
+ * empty list: none.
  */
 export function clearRemovesDefaultProfiles(
   criteria: {
@@ -112,7 +118,9 @@ export function clearRemovesDefaultProfiles(
   const matches =
     (criteria.chargingProfilePurpose == null ||
       criteria.chargingProfilePurpose === 'TxDefaultProfile') &&
-    (criteria.stackLevel == null || criteria.stackLevel === LOAD_MANAGEMENT_STACK_LEVEL);
+    (criteria.stackLevel == null ||
+      criteria.stackLevel === LOAD_MANAGEMENT_STACK_LEVEL ||
+      criteria.stackLevel === EVSE_DEFAULTS_L0_STACK_LEVEL);
   if (!matches || criteria.evseId === 0) return [];
   return criteria.evseId == null ? 'all' : [criteria.evseId];
 }

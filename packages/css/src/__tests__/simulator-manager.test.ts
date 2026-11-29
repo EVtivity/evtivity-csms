@@ -766,6 +766,32 @@ describe('SimulatorManager station sync', () => {
     expect(factory).toHaveBeenCalledTimes(2);
   });
 
+  it('passes the device profile and restarts a running station whose device profile changed', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const state = { rows: [{ id: 'pk1', station_id: 'CS-1' }] as Row[], evses: [] };
+    const created: SimStub[] = [];
+    const factory = vi.fn((config: StationConfig) => {
+      const sim = makeSim(config);
+      created.push(sim);
+      return sim as unknown as StationSimulator;
+    });
+    const manager = new SimulatorManager(makeSql(state), undefined, factory);
+
+    await sync(manager);
+    expect(created[0]?.config.deviceProfile).toBeUndefined();
+    await sync(manager);
+    expect(factory).toHaveBeenCalledTimes(1);
+
+    state.rows[0] = { ...state.rows[0], device_profile: 'abl_em4' } as Row;
+    await sync(manager);
+    expect(created[0]?.stop).toHaveBeenCalledTimes(1);
+    expect(logged('Device profile changed for CS-1, restarting')).toBe(true);
+    expect(created[1]?.config.deviceProfile).toBe('abl_em4');
+
+    await sync(manager);
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
   it('boots with the identity stored at its start, not the one read when the sync began', async () => {
     const SimulatorManager = await loadManagerClass();
     // The sync read the old row; the row was corrected before this station's turn.

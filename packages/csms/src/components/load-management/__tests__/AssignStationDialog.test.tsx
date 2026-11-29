@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -51,17 +52,19 @@ function renderDialog(): {
   const onAssigned = vi.fn();
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <AssignStationDialog
-        siteId="sit_1"
-        circuitId="cir_1"
-        stations={[STATION]}
-        assignedStationIds={[]}
-        open
-        onClose={onClose}
-        onAssigned={onAssigned}
-      />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <AssignStationDialog
+          siteId="sit_1"
+          circuitId="cir_1"
+          stations={[STATION]}
+          assignedStationIds={[]}
+          open
+          onClose={onClose}
+          onAssigned={onAssigned}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
   return { onClose, onAssigned };
 }
@@ -70,6 +73,13 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+/** The refusal line, apart from the Charging Limit Check note above the list. */
+function refusal(): HTMLElement | undefined {
+  return screen
+    .queryAllByRole('alert')
+    .find((el) => el.getAttribute('data-testid') !== 'assign-station-limit-check');
+}
 
 describe('AssignStationDialog', () => {
   it('shows the refusal when the panel cannot take the station and stays open', async () => {
@@ -84,7 +94,7 @@ describe('AssignStationDialog', () => {
     fireEvent.click(screen.getByText('EM4-MASTER-01'));
     fireEvent.click(screen.getAllByText('loadManagement.addStation').at(-1) as HTMLElement);
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toBe(
+      expect(refusal()?.textContent).toBe(
         'Total connected capacity (352 kW) exceeds panel effective capacity (220.8 kW)',
       );
     });
@@ -108,6 +118,25 @@ describe('AssignStationDialog', () => {
       expect(onAssigned).toHaveBeenCalled();
     });
     expect(onClose).toHaveBeenCalled();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(refusal()).toBeUndefined();
+  });
+
+  it('asks to run the Charging Limit Check and links the selected station', async () => {
+    renderDialog();
+    const note = await screen.findByTestId('assign-station-limit-check');
+    expect(note.querySelector('a')).toBeNull();
+    fireEvent.click(screen.getByText('EM4-MASTER-01'));
+    expect(note.querySelector('a')?.getAttribute('href')).toBe(
+      '/sites/sit_1?tab=load-management&station=sta_1&check=1',
+    );
+  });
+
+  it('scrolls the station list inside the dialog and keeps the buttons in view', () => {
+    renderDialog();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('max-h-[90dvh]');
+    const body = dialog.querySelector('[data-dialog-body]');
+    expect(body?.contains(screen.getByText('EM4-MASTER-01'))).toBe(true);
+    expect(body?.contains(screen.getByRole('button', { name: 'common.cancel' }))).toBe(false);
   });
 });

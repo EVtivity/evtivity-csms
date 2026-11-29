@@ -5,8 +5,20 @@ import type { Sql } from 'postgres';
 import type { PubSubClient } from '@evtivity/lib';
 import { publishOcppCommand } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
-import { getDefaultMaxPowerW, isFleetChargingEnabled, markSitePlanStale } from '@evtivity/database';
+import { evMaxPowerW, requestedEnergyWh } from '@evtivity/lib/ev-charging-needs-limit';
+import {
+  getDefaultMaxPowerW,
+  isFleetChargingEnabled,
+  isIso15118Enabled,
+  markSitePlanStale,
+} from '@evtivity/database';
+import {
+  iso15118SendDecision,
+  type Iso15118ScheduleInput,
+  type Iso15118SendDecision,
+} from '@evtivity/services/iso15118-send-decision';
 import { sessionProfileCap } from '@evtivity/services/session-profile-cap';
+import { recordTxProfileSend } from '@evtivity/services/tx-profile-record';
 import {
   applyStationLimitEvent,
   markLoadManagementStale,
@@ -34,95 +46,6 @@ interface ChargingSchedulePeriod {
 
 /** The default number of periods when the EV sends no maxScheduleTuples. */
 const DEFAULT_MAX_SCHEDULE_TUPLES = 24;
-
-/** Smallest remaining time the departure-based rate divides by (60 s). */
-const MIN_REMAINING_SECONDS = 60;
-
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function params(needs: Record<string, unknown>, key: string): Record<string, unknown> | null {
-  const value = needs[key];
-  return value != null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-}
-
-/**
- * The most power the EV accepts, in W, from its charging needs. ISO 15118-20
- * (v2xChargingParameters.maxChargePower) wins over the ISO 15118-2 AC and DC
- * parameters. AC power is current times voltage, per phase.
- */
-export function evMaxPowerW(needs: Record<string, unknown>, fallbackW: number): number {
-  const v2x = params(needs, 'v2xChargingParameters');
-  const v2xMax = num(v2x?.maxChargePower);
-  if (v2xMax != null) return v2xMax;
-
-  const requested =
-    typeof needs.requestedEnergyTransfer === 'string' ? needs.requestedEnergyTransfer : '';
-  const dc = params(needs, 'dcChargingParameters');
-  if (requested.startsWith('DC') && dc != null) {
-    const maxPower = num(dc.evMaxPower);
-    if (maxPower != null) return maxPower;
-    const current = num(dc.evMaxCurrent);
-    const voltage = num(dc.evMaxVoltage);
-    if (current != null && voltage != null) return current * voltage;
-    return fallbackW;
-  }
-
-  const ac = params(needs, 'acChargingParameters');
-  if (ac != null) {
-    const current = num(ac.evMaxCurrent);
-    const voltage = num(ac.evMaxVoltage);
-    if (current != null && voltage != null) {
-      return current * voltage * (requested === 'AC_three_phase' ? 3 : 1);
-    }
-  }
-  return fallbackW;
-}
-
-/**
- * The energy the EV asks for, in Wh: energyAmount of the ISO 15118-2 AC or DC
- * parameters, or evTargetEnergyRequest of the ISO 15118-20 parameters.
- */
-export function requestedEnergyWh(needs: Record<string, unknown>): number | null {
-  const candidates = [
-    num(params(needs, 'acChargingParameters')?.energyAmount),
-    num(params(needs, 'dcChargingParameters')?.energyAmount),
-    num(params(needs, 'v2xChargingParameters')?.evTargetEnergyRequest),
-  ];
-  return candidates.find((v) => v != null && v > 0) ?? null;
-}
-
-/**
- * The schedule limit in W: the lower of what the EV accepts, the connector
- * and the session cap (its tariff current limit and the
- * EVSE limit load management holds), and, when the EV gave a departure time
- * and an energy amount, the rate that delivers that energy by the departure
- * time.
- */
-export function scheduleLimitW(input: {
-  evMaxW: number;
-  connectorMaxW: number | null;
-  sessionCapW?: number | null;
-  energyWh: number | null;
-  departureTime: string | null;
-  now: Date;
-}): number {
-  let limit = input.evMaxW;
-  if (input.connectorMaxW != null) limit = Math.min(limit, input.connectorMaxW);
-  if (input.sessionCapW != null) limit = Math.min(limit, input.sessionCapW);
-  if (input.departureTime != null && input.energyWh != null) {
-    const departure = new Date(input.departureTime).getTime();
-    if (Number.isFinite(departure)) {
-      const remainingSeconds = Math.max(
-        MIN_REMAINING_SECONDS,
-        (departure - input.now.getTime()) / 1000,
-      );
-      limit = Math.min(limit, input.energyWh / (remainingSeconds / 3600));
-    }
-  }
-  return Math.max(0, Math.round(limit));
-}
 
 /**
  * The site of the session when the depot plan charges it: fleet charging is
@@ -172,19 +95,44 @@ export async function computeAndSendChargingProfile(
   const { stationUuid, stationOcppId, evseId, transactionId, chargingNeeds, maxScheduleTuples } =
     input;
 
-  // The depot plan sends this session's TxProfile; the EV's needs only make
-  // the next load management cycle plan again with them.
-  const plannedSiteId = await departurePlanSiteId(sql, stationUuid, transactionId);
-  if (plannedSiteId != null) {
-    await markSitePlanStale(plannedSiteId, 'charging_needs', undefined, {
-      departureAwareOnly: true,
+  const [iso15118Enabled, plannedSiteId, cap] = await Promise.all([
+    isIso15118Enabled(),
+    departurePlanSiteId(sql, stationUuid, transactionId),
+    sessionProfileCap(stationUuid, transactionId),
+  ]);
+  const decide = (
+    current: Awaited<ReturnType<typeof sessionProfileCap>>,
+    schedule?: Iso15118ScheduleInput,
+  ): Iso15118SendDecision =>
+    iso15118SendDecision({
+      iso15118Enabled,
+      transactionId,
+      station: current.station,
+      depotPlanned: plannedSiteId != null,
+      cap: current,
+      ...(schedule != null ? { schedule } : {}),
     });
+  const whether = decide(cap);
+  if (!whether.send) {
+    if (whether.reason === 'depot_plan' && plannedSiteId != null) {
+      // The depot plan sends this session's TxProfile; the needs make the next cycle plan again.
+      await markSitePlanStale(plannedSiteId, 'charging_needs', undefined, {
+        departureAwareOnly: true,
+      });
+    } else if (whether.reason === 'load_managed') {
+      // The next cycle folds the EV's limit into load management's own value for the session.
+      try {
+        await requestLoadManagementRecompute(sql, { stationOcppId }, 'iso15118_needs');
+      } catch (err: unknown) {
+        logger.warn(
+          { err, stationId: stationOcppId },
+          'Asking load management to fold the ISO 15118 limit into its own session limit failed',
+        );
+      }
+    }
     return;
   }
 
-  const evMaxW = evMaxPowerW(chargingNeeds, await getDefaultMaxPowerW());
-
-  // Connector limit of the EVSE.
   let connectorMaxW: number | null = null;
   const connectorRows = await sql`
     SELECT max(c.max_power_kw) AS max_power_kw FROM connectors c
@@ -194,21 +142,16 @@ export async function computeAndSendChargingProfile(
   if (connectorRows[0]?.max_power_kw != null) {
     connectorMaxW = Number(connectorRows[0].max_power_kw) * 1000;
   }
-
-  // The same profile id as the EVSE limit: never allow more than it, or the tariff limit.
-  const { capKw: sessionCapKw, perEvse } = await sessionProfileCap(stationUuid, transactionId);
-
-  const departureTime =
-    typeof chargingNeeds.departureTime === 'string' ? chargingNeeds.departureTime : null;
-  const limitFor = (capKw: number | null): number =>
-    scheduleLimitW({
-      evMaxW,
-      connectorMaxW,
-      sessionCapW: capKw == null ? null : Math.floor(capKw * 1000),
-      energyWh: requestedEnergyWh(chargingNeeds),
-      departureTime,
-      now,
-    });
+  const schedule: Iso15118ScheduleInput = {
+    evMaxW: evMaxPowerW(chargingNeeds, await getDefaultMaxPowerW()),
+    connectorMaxW,
+    energyWh: requestedEnergyWh(chargingNeeds),
+    departureTime:
+      typeof chargingNeeds.departureTime === 'string' ? chargingNeeds.departureTime : null,
+    nowMs: now.getTime(),
+  };
+  const decision = decide(cap, schedule);
+  if (!decision.send) return;
 
   const profileId = chargingNeedsProfileId(stationOcppId, transactionId);
   const send = async (limit: number): Promise<void> => {
@@ -243,7 +186,7 @@ export async function computeAndSendChargingProfile(
     // checked against it (K15.FR.11/12) even when the send is slow.
     const stored: StoredChargingNeedsProfile = { payload, renegotiations: 0 };
     await sql`
-      UPDATE ev_charging_needs SET csms_charging_profile = ${sql.json(stored as never)}
+      UPDATE ev_charging_needs SET csms_charging_profile = ${sql.json(stored)}
       WHERE station_id = ${stationUuid} AND evse_id = ${evseId}
     `;
 
@@ -257,6 +200,12 @@ export async function computeAndSendChargingProfile(
         commandId,
         kw: limit / 1000,
       });
+      await recordTxProfileSend(
+        sql,
+        stationUuid,
+        payload as unknown as Record<string, unknown>,
+        commandId,
+      );
     } catch (err: unknown) {
       // Unrecorded, the profile could hold more than its EVSE record says: it is not sent.
       logger.warn(
@@ -270,30 +219,30 @@ export async function computeAndSendChargingProfile(
       action: 'SetChargingProfile',
       payload: payload as unknown as Record<string, unknown>,
       commandId,
+      noQueue: true,
     });
   };
 
-  const limit = limitFor(sessionCapKw);
+  const limit = decision.limitW ?? 0;
   await send(limit);
   // A load management cut that landed after the cap was read: the profile sent
   // above replaced it, so send the lower limit at once.
-  let after: Awaited<ReturnType<typeof sessionProfileCap>> | null = null;
+  let after: Iso15118SendDecision | null = null;
   try {
-    after = await sessionProfileCap(stationUuid, transactionId);
+    after = decide(await sessionProfileCap(stationUuid, transactionId), schedule);
   } catch (err: unknown) {
     logger.warn(
       { err, stationId: stationOcppId, transactionId },
       'Reading the session cap again after the ISO 15118 profile failed, load management resends its limit',
     );
   }
-  if (after != null) {
-    const lowered = limitFor(after.capKw);
-    if (lowered < limit) await send(lowered);
+  if (after?.send === true && after.limitW != null && after.limitW < limit) {
+    await send(after.limitW);
   }
 
   // The profile replaced the EVSE limit of the transaction (one profile id):
   // the next cycle sends that limit again. A failed re-read cannot rule that out.
-  if (perEvse || after == null || after.perEvse) {
+  if (decision.resendLimits || after == null || (after.send && after.resendLimits)) {
     try {
       await markLoadManagementStale(sql, stationOcppId);
       await requestLoadManagementRecompute(sql, { stationOcppId }, 'iso15118_profile');

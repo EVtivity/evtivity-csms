@@ -488,7 +488,68 @@ describe('CommandListener', () => {
       expect.objectContaining({
         eventType: 'command.ClearChargingProfile',
         aggregateId: 'CS-001',
-        payload: { request: { chargingProfileId: 3 }, response: { status: 'Accepted' } },
+        payload: {
+          request: { chargingProfileId: 3 },
+          response: { status: 'Accepted' },
+          commandId: 'cmd-ccp',
+        },
+      }),
+    );
+  });
+
+  it('publishes command.ClearChargingProfile with the error when the clear fails', async () => {
+    await createAndStart();
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
+      new Error('CALLERROR InternalError: busy'),
+    );
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-ccp-err',
+        stationId: 'CS-001',
+        action: 'ClearChargingProfile',
+        payload: { chargingProfileId: 3 },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'command.ClearChargingProfile',
+        aggregateId: 'CS-001',
+        payload: {
+          request: { chargingProfileId: 3 },
+          error: 'CALLERROR InternalError: busy',
+          commandId: 'cmd-ccp-err',
+        },
+      }),
+    );
+  });
+
+  it('publishes a not queued clear of an offline station as not sent', async () => {
+    await createAndStart();
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
+      new Error('Station CS-001 is not connected'),
+    );
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-ccp-off',
+        stationId: 'CS-001',
+        action: 'ClearChargingProfile',
+        payload: { chargingProfileId: 3 },
+        noQueue: true,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'command.ClearChargingProfile',
+        payload: {
+          request: { chargingProfileId: 3 },
+          error: 'Station offline, command not queued',
+          notSent: true,
+          commandId: 'cmd-ccp-off',
+        },
       }),
     );
   });

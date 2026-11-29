@@ -184,6 +184,15 @@ describe('notification-dispatch', () => {
       expect(result['idleStartedAt']).toMatch(/^Mar 5, 2026, 8:04\sAM$/);
     });
 
+    it('formats heldSince (load management held station alert) in the recipient timezone', () => {
+      const { formatDateVariables } = notificationDispatchModule;
+      const result = formatDateVariables(
+        { heldSince: '2026-03-05T08:04:09.000Z' },
+        'America/New_York',
+      );
+      expect(result['heldSince']).toMatch(/^Mar 5, 2026, 3:04\sAM$/);
+    });
+
     it('formats offlineSince (payment terminal offline alert) like the other date variables', () => {
       const { formatDateVariables } = notificationDispatchModule;
       const result = formatDateVariables({ offlineSince: '2026-03-05T08:04:09.000Z' }, 'UTC');

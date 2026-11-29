@@ -50,6 +50,8 @@ export interface ModelCar {
   switchTo: { phase: 1 | 2 | 3; atMs: number } | null;
   /** The car does not follow a phase choice. */
   refusesSwitch: boolean;
+  /** It was charging when its station, which ignores a 0 A pause, got a new limit: it keeps 6 A. */
+  keepsFloor?: boolean;
 }
 
 export interface ModelUnit {
@@ -82,10 +84,20 @@ export interface ModelStation {
   connection: number;
   /** The station's `load_min_power_kw` (0: none). */
   minPowerKw: number;
+  /** Refuses every ChargingStationMaxProfile, as a master with extenders does (discussion 64). */
+  refusesStationMax?: boolean;
+  /** An OCPP 2.x station that reports MaxExternalConstraintsId: the CSMS knows its profile ids. */
+  reportsProfileId?: boolean;
+  /** The operator's limit method; a connector method holds the station by its TxDefaultProfiles. */
+  limitMethod?: 'station_max' | 'evse_defaults_l0' | 'evse_defaults_l1' | null;
+  /** Accepts a 0 A limit but each AC car keeps drawing 6 A on its phases. */
+  pauseIgnored?: boolean;
+  /** A Charging Limit Check holds the station: a run is open, or test profiles await their clear. */
+  limitCheck?: { open: boolean; pendingTestProfiles: number } | null;
 }
 
 /** The OCPP composite: the highest stack level of a purpose that is valid now. */
-function top(profiles: readonly ModelProfile[], nowMs: number): ModelProfile | null {
+export function top(profiles: readonly ModelProfile[], nowMs: number): ModelProfile | null {
   let best: ModelProfile | null = null;
   for (const p of profiles) {
     if (p.validToMs != null && p.validToMs <= nowMs) continue;
@@ -179,6 +191,9 @@ interface Draw {
   phases: Phase[];
   capA: number;
   unitId: string | null;
+  ac: boolean;
+  /** The car keeps drawing 6 A whatever its limit (`ModelCar.keepsFloor`). */
+  keepsFloor: boolean;
 }
 
 function draws(station: ModelStation, nowMs: number): Draw[] {
@@ -191,6 +206,8 @@ function draws(station: ModelStation, nowMs: number): Draw[] {
       phases: carPanelPhases(station, evse, car),
       capA: evseCapA(station, evse, car, nowMs),
       unitId: evse.unitId,
+      ac: evse.kind !== 'dc',
+      keepsFloor: car.keepsFloor === true,
     });
   }
   return result;
@@ -201,6 +218,17 @@ function draws(station: ModelStation, nowMs: number): Draw[] {
  * however the station shares its limit among them.
  */
 export function maxPhaseKw(station: ModelStation, phase: Phase, nowMs: number): number {
+  const floorKw = ignoredPauseFloors(station, nowMs).filter((d) => d.phases.includes(phase)).length;
+  return Math.max(limitedPhaseKw(station, phase, nowMs), (floorKw * 6 * PHASE_VOLTAGE_V) / 1000);
+}
+
+/** The AC cars of a station that ignores a 0 A pause that keep drawing 6 A. */
+function ignoredPauseFloors(station: ModelStation, nowMs: number): Draw[] {
+  if (station.pauseIgnored !== true) return [];
+  return draws(station, nowMs).filter((d) => d.ac && d.keepsFloor);
+}
+
+function limitedPhaseKw(station: ModelStation, phase: Phase, nowMs: number): number {
   const list = draws(station, nowMs).filter((d) => d.phases.includes(phase));
   const limit = stationLimit(station, nowMs);
   const extra = localGenerationKw(station, nowMs);
@@ -220,6 +248,14 @@ export function maxPhaseKw(station: ModelStation, phase: Phase, nowMs: number): 
 
 /** The most the station's cars can draw in all, kW. */
 export function maxTotalKw(station: ModelStation, nowMs: number): number {
+  const floorA = ignoredPauseFloors(station, nowMs).reduce(
+    (sum, d) => sum + 6 * d.phases.length,
+    0,
+  );
+  return Math.max(limitedTotalKw(station, nowMs), (floorA * PHASE_VOLTAGE_V) / 1000);
+}
+
+function limitedTotalKw(station: ModelStation, nowMs: number): number {
   const list = draws(station, nowMs);
   const limit = stationLimit(station, nowMs);
   const extra = localGenerationKw(station, nowMs);
@@ -237,6 +273,18 @@ export function maxTotalKw(station: ModelStation, nowMs: number): number {
 
 /** The most current a unit box carries on `phase`, A. */
 export function maxUnitPhaseA(
+  station: ModelStation,
+  unitId: string,
+  phase: Phase,
+  nowMs: number,
+): number {
+  const floors = ignoredPauseFloors(station, nowMs).filter(
+    (d) => d.unitId === unitId && d.phases.includes(phase),
+  ).length;
+  return Math.max(limitedUnitPhaseA(station, unitId, phase, nowMs), floors * 6);
+}
+
+function limitedUnitPhaseA(
   station: ModelStation,
   unitId: string,
   phase: Phase,
@@ -269,6 +317,49 @@ export function enforcedStationKw(station: ModelStation, nowMs: number): number 
   return kw + localGenerationKw(station, nowMs);
 }
 
+/**
+ * What a station on the connector method enforces, kW in the CSMS terms: each
+ * EVSE at its own TxDefaultProfile (A on every circuit phase), else its rating;
+ * the station max profile on top when it holds one.
+ */
+export function evseDefaultsKw(station: ModelStation, nowMs: number): number {
+  const phases = station.circuit === 'single' || station.singlePhaseCharger ? 1 : 3;
+  let sum = 0;
+  for (const evse of station.evses) {
+    // A TxProfile of the EVSE's transaction replaces its TxDefaultProfile (1.6 3.13.2, 2.x K08).
+    const car = station.cars.get(evse.number);
+    const tx =
+      car == null
+        ? null
+        : top(
+            station.profiles.filter(
+              (p) => p.purpose === 'TxProfile' && p.transactionId === car.transactionId,
+            ),
+            nowMs,
+          );
+    const own =
+      tx ??
+      top(
+        station.profiles.filter(
+          (p) => p.purpose === 'TxDefaultProfile' && p.evseId === evse.number,
+        ),
+        nowMs,
+      );
+    const ratingKw =
+      evse.kind === 'dc' ? evse.ratingKw : (evse.ratingA * PHASE_VOLTAGE_V * phases) / 1000;
+    const kw =
+      own == null
+        ? ratingKw
+        : own.unit === 'W'
+          ? own.limit / 1000
+          : (own.limit * PHASE_VOLTAGE_V * phases) / 1000;
+    sum += Math.min(ratingKw, kw);
+  }
+  const withGeneration = sum + localGenerationKw(station, nowMs);
+  const limit = enforcedStationKw(station, nowMs);
+  return limit == null ? withGeneration : Math.min(withGeneration, limit);
+}
+
 /** Applies an accepted SetChargingProfile: the same id, or the same slot, is replaced. */
 export function applyProfile(station: ModelStation, profile: ModelProfile): void {
   station.profiles = station.profiles.filter(
@@ -282,6 +373,8 @@ export function applyProfile(station: ModelStation, profile: ModelProfile): void
       ),
   );
   station.profiles.push(profile);
+  // A station that ignores a 0 A pause keeps every car already charging at its 6 A.
+  if (station.pauseIgnored === true) for (const car of station.cars.values()) car.keepsFloor = true;
 }
 
 /** Applies an accepted ClearChargingProfile; true when it removed a profile. */
@@ -334,10 +427,12 @@ export function withNewCars(
   station: ModelStation,
   fill: { phases: 1 | 3; grid: Phase | null },
   startedAtMs: number,
+  keepCars = false,
 ): ModelStation {
   const copy = cloneStation(station);
   copy.online = true;
   for (const evse of copy.evses) {
+    if (keepCars && copy.cars.has(evse.number)) continue;
     const onGrid = fill.grid == null ? 0 : Math.max(0, evse.wiring.indexOf(fill.grid));
     copy.cars.set(evse.number, {
       sessionId: `worst-${station.id}-${String(evse.number)}`,

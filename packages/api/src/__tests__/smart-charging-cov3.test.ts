@@ -323,6 +323,15 @@ describe('smart charging routes', () => {
       expect(res.json<{ error: string }>().error).toContain('not available in OCPP 1.6');
     });
 
+    it('refuses a profile id of the Charging Limit Check test range', async () => {
+      const res = await send('POST', '/v1/smart-charging/templates', {
+        ...createBody,
+        profileId: 1_000_001_005,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'CHARGING_PROFILE_ID_RESERVED' });
+    });
+
     it('answers 409 when the profile id is already used', async () => {
       queue([{ id: 'cpt_other' }]);
       const res = await send('POST', '/v1/smart-charging/templates', {
@@ -459,6 +468,14 @@ describe('smart charging routes', () => {
       expect(res.json<{ error: string }>().error).toBe(
         'recurrencyKind is required when profileKind is Recurring',
       );
+    });
+
+    it('refuses a new profile id of the Charging Limit Check test range', async () => {
+      const res = await send('PATCH', '/v1/smart-charging/templates/cpt_1', {
+        profileId: 1_073_741_823,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'CHARGING_PROFILE_ID_RESERVED' });
     });
 
     it('answers 409 when another template holds the profile id', async () => {

@@ -20,6 +20,7 @@ const stationLimit = config.CSS_STATION_LIMIT;
 const sql = postgres(databaseUrl, {
   max: config.DB_POOL_MAX,
   connection: { application_name: connectionName() },
+  infer: true,
 });
 const pubsub = new RedisPubSubClient(redisUrl);
 const manager = new SimulatorManager(sql, pubsub);

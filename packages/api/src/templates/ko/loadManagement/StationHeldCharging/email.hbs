@@ -1,0 +1,15 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}님, 안녕하세요.{{else}}안녕하세요.{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>부하 관리되지 않는 충전소</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>충전소 {{stationId}}{{#if siteName}}({{siteName}}){{/if}}이(가) {{heldSince}}부터 부하 관리가 확인할 수 있는 제한 없이 충전 중입니다. 부하 관리는 이 충전소의 전력을 예약해 두고 세션이 끝나면 제한을 보냅니다.</p>
+{{#if breachNode}}<p
+  style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>제한을 확인할 수 없는 다른 충전소와 함께 지금 {{breachNode}}의 한도를 초과하고 있습니다. 부하 관리로는 더 이상 조치할 수 없으니 즉시 조치하십시오.</p>{{/if}}
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>이 상태가 계속되면 충전소 연결과 충전 프로필 응답을 확인하세요.</p>

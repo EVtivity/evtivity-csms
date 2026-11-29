@@ -1,8 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { apiMock } = vi.hoisted(() => ({
@@ -22,7 +23,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
-import { CircuitStationTable, type CircuitStationStatus } from '../CircuitStationTable';
+import type { CircuitStationStatus } from '../CircuitStationTable';
+import { InfrastructureDetail } from '../InfrastructureDetail';
 
 const STATION: CircuitStationStatus = {
   id: 'sta_units',
@@ -31,6 +33,8 @@ const STATION: CircuitStationStatus = {
   allocatedLimitKw: 44,
   maxPowerKw: 88,
   loadPriority: 5,
+  loadMinPowerKw: null,
+  rateUnit: 'A',
   isOnline: true,
   hasActiveSession: true,
   balancingMode: 'evse',
@@ -64,18 +68,23 @@ const REPLY = {
   ],
 };
 
-function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
+function renderUnit(unitId: string, station: CircuitStationStatus, canWrite = true): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <CircuitStationTable
-        siteId="sit_units"
-        stations={[station]}
-        strategy="equal_share"
-        canWrite={canWrite}
-        onRemove={() => undefined}
-      />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <InfrastructureDetail
+          siteId="sit_units"
+          selection={{ kind: 'unit', id: unitId, stationId: station.id }}
+          hierarchy={[]}
+          stations={[station]}
+          transformers={[]}
+          canWrite={canWrite}
+          strategy="equal_share"
+          onRefresh={() => undefined}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -85,56 +94,115 @@ afterEach(() => {
 });
 
 describe('CircuitStationTable unit budgets', () => {
-  it('shows a sub-row per unit with its budget and the limits of its EVSEs', async () => {
+  it('lists the units under the station row in the tree', async () => {
     apiMock.get.mockResolvedValue(REPLY);
-    renderTable(STATION, true);
-    const box1 = await screen.findByTestId('unit-budget-row-unt_box1');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { CircuitStationTable } = await import('../CircuitStationTable');
+    const { render } = await import('@testing-library/react');
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <CircuitStationTable
+            siteId="sit_units"
+            stations={[STATION]}
+            selectedId={null}
+            onSelect={() => undefined}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const units = await screen.findByTestId('circuit-station-units-EM4-MASTER-01');
+    expect(units.textContent).toContain('Box 1');
+    expect(units.textContent).toContain('Box 2');
+    expect(units.textContent).toContain('Box 3');
+  });
+
+  it('shows the unit detail with its budget and the limits of its EVSEs', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    renderUnit('unt_box1', STATION);
+    await screen.findByText('Box 1');
     expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/sit_units/stations/sta_units/unit-budgets');
-    expect(within(box1).getByTestId('unit-budget-value').textContent).toBe(
-      'loadManagement.unitBudgetAcThreePhase:{"amps":"32"}',
-    );
-    expect(within(box1).getByTestId('unit-budget-limits').textContent).toContain(
-      'loadManagement.unitBudgetEvseLimit:{"evse":1,"limit":"16 A"}',
-    );
-    expect(within(box1).getByTestId('unit-budget-limits').textContent).toContain(
-      '"limit":"loadManagement.unitBudgetPaused"',
-    );
-    const box2 = screen.getByTestId('unit-budget-row-unt_box2');
-    expect(within(box2).getByTestId('unit-budget-value').textContent).toBe(
+    expect(screen.getByTestId('unit-budget-value').textContent).toBe('32 A');
+    expect(screen.getByTestId('unit-budget-phases').textContent).toBe('3');
+    expect(screen.getByText('16 A')).toBeTruthy();
+    expect(screen.getByText('loadManagement.unitBudgetPaused')).toBeTruthy();
+  });
+
+  it('shows no budget for a unit without one and none for a mixed unit', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    renderUnit('unt_box2', STATION);
+    await screen.findByText('Box 2');
+    expect(screen.getByTestId('unit-budget-value').textContent).toBe(
       'loadManagement.unitBudgetNone',
     );
-    const box3 = screen.getByTestId('unit-budget-row-unt_box3');
-    expect(box3.textContent).toContain('loadManagement.unitBudgetMixed');
-    expect(within(box3).queryByRole('button')).toBeNull();
+    cleanup();
+    renderUnit('unt_box3', STATION);
+    await screen.findByText('Box 3');
+    expect(screen.getByText('loadManagement.unitBudgetMixed')).toBeTruthy();
+  });
+
+  const DEFAULTS_STATION: CircuitStationStatus = {
+    ...STATION,
+    loadLimitMethod: 'evse_defaults_l1',
+    evseLimits: [
+      { evseNumber: 1, unitId: 'unt_box1', kind: 'ac', limitA: 12.8, limitKw: 8.83, paused: false },
+      {
+        evseNumber: 2,
+        unitId: 'unt_box1',
+        kind: 'ac',
+        limitA: 12.8,
+        limitKw: 8.83,
+        paused: false,
+        idle: true,
+      },
+      {
+        evseNumber: 4,
+        unitId: 'unt_box2',
+        kind: 'ac',
+        limitA: 0,
+        limitKw: 0,
+        paused: false,
+        idle: true,
+      },
+    ],
+  };
+
+  it('shows a muted line per idle EVSE and the unit total against the budget on EVSE Default Limits', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    renderUnit('unt_box1', DEFAULTS_STATION);
+    await screen.findByText('Box 1');
+    expect(screen.getAllByText('12.8 A').length).toBe(2);
+    expect(screen.getByTestId('unit-budget-total').textContent).toBe(
+      'loadManagement.unitDefaultsTotal:{"total":"25.6","limit":"25.6","rating":"32","percent":80,"unit":"A"}',
+    );
+    cleanup();
+    renderUnit('unt_box2', DEFAULTS_STATION);
+    await screen.findByText('Box 2');
+    expect(screen.getByText('0 A')).toBeTruthy();
+    expect(screen.queryByTestId('unit-budget-total')).toBeNull();
+  });
+
+  it('shows no unit total on the whole-station limit', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    renderUnit('unt_box1', { ...DEFAULTS_STATION, loadLimitMethod: 'station_max' });
+    await screen.findByText('Box 1');
+    expect(screen.queryByTestId('unit-budget-total')).toBeNull();
   });
 
   it('opens the unit budget dialog from Edit', async () => {
     apiMock.get.mockResolvedValue(REPLY);
-    renderTable(STATION, true);
-    fireEvent.click(
-      await screen.findByLabelText('loadManagement.unitBudgetEditFor:{"unit":"Box 2"}'),
-    );
+    renderUnit('unt_box2', STATION);
+    await screen.findByText('Box 2');
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
     expect(
       screen.getByRole('dialog', { name: 'loadManagement.unitBudgetTitle:{"unit":"Box 2"}' }),
     ).toBeTruthy();
   });
 
-  it('shows the budgets read only without loadManagement:write', async () => {
+  it('shows the unit read only without loadManagement:write', async () => {
     apiMock.get.mockResolvedValue(REPLY);
-    renderTable(STATION, false);
-    const box1 = await screen.findByTestId('unit-budget-row-unt_box1');
-    expect(within(box1).queryByRole('button')).toBeNull();
-  });
-
-  it('reads no unit budgets for a station without units', () => {
-    renderTable({ ...STATION, usesUnits: false }, true);
-    expect(apiMock.get).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('unit-budget-row-unt_box1')).toBeNull();
-  });
-
-  it('says when the budgets could not be read', async () => {
-    apiMock.get.mockRejectedValue(new Error('down'));
-    renderTable(STATION, true);
-    expect(await screen.findByText('loadManagement.unitBudgetLoadFailed')).toBeTruthy();
+    renderUnit('unt_box1', STATION, false);
+    await screen.findByText('Box 1');
+    expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
   });
 });

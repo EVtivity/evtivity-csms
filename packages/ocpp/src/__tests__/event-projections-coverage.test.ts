@@ -475,6 +475,55 @@ describe('Event projections - coverage expansion', () => {
     registerProjections(eventBus, mockPubSub);
   }
 
+  describe('command.SetChargingProfile - load management recompute (D3)', () => {
+    const request = {
+      evseId: 0,
+      chargingProfile: {
+        id: 1_000_000_000,
+        stackLevel: 1,
+        chargingProfilePurpose: 'ChargingStationMaxProfile',
+        chargingProfileKind: 'Absolute',
+        chargingSchedule: [
+          {
+            id: 1,
+            chargingRateUnit: 'W',
+            chargingSchedulePeriod: [{ startPeriod: 0, limit: 7000 }],
+          },
+        ],
+      },
+    };
+    const triggers = (): unknown[] => mockRequestRecompute.mock.calls.map((c) => c[2]);
+
+    it('asks for no recompute after a refusal: the refused limit waits for its backoff', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }]);
+      await eventBus.emit(
+        'command.SetChargingProfile',
+        makeDomainEvent('command.SetChargingProfile', 'CS-001', {
+          commandId: 'cmd-r',
+          request,
+          response: { status: 'Rejected' },
+        }),
+      );
+      expect(triggers()).not.toContain('limit_rejected');
+      expect(triggers()).toHaveLength(0);
+    });
+
+    it('still asks for one after a limit the station never decided on', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }]);
+      await eventBus.emit(
+        'command.SetChargingProfile',
+        makeDomainEvent('command.SetChargingProfile', 'CS-001', {
+          commandId: 'cmd-n',
+          request,
+          notSent: true,
+        }),
+      );
+      expect(triggers()).toContain('limit_not_sent');
+    });
+  });
+
   // ---- station.Connected ----
 
   describe('station.Connected - station gone (WHERE EXISTS returns 0)', () => {
@@ -4671,6 +4720,43 @@ describe('Event projections - coverage expansion', () => {
       );
       await vi.advanceTimersByTimeAsync(0);
       expect(mockComputeAndSendChargingProfile).not.toHaveBeenCalled();
+    });
+
+    // NoChargingProfile (a connector default station, no transaction): the station charges
+    // on its TxDefaultProfile, so the next cycle must read the new needs into it.
+    it('asks for a load management recompute after a NoChargingProfile answer', async () => {
+      await setup();
+      mockRequestRecompute.mockClear();
+      setupSqlResults([{ id: 'sta_000000000001' }], [], [{ site_id: 'sit_test' }]);
+      await eventBus.emit(
+        'ocpp.NotifyEVChargingNeeds',
+        makeDomainEvent('ocpp.NotifyEVChargingNeeds', 'CS-TEST', {
+          evseId: 1,
+          chargingNeeds: { requestedEnergyTransfer: 'AC_single_phase' },
+          transactionId: null,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const calls = mockRequestRecompute.mock.calls.filter((c) => c[2] === 'iso15118_needs');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.[1]).toEqual({ stationOcppId: 'CS-TEST' });
+    });
+
+    it('leaves the recompute to the profile computer when it addresses a transaction', async () => {
+      await setup();
+      mockRequestRecompute.mockClear();
+      setupSqlResults([{ id: 'sta_000000000001' }], [], [{ site_id: 'sit_test' }]);
+      await eventBus.emit(
+        'ocpp.NotifyEVChargingNeeds',
+        makeDomainEvent('ocpp.NotifyEVChargingNeeds', 'CS-TEST', {
+          evseId: 1,
+          chargingNeeds: { requestedEnergyTransfer: 'AC_single_phase' },
+          transactionId: 'tx-1',
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockComputeAndSendChargingProfile).toHaveBeenCalled();
+      expect(mockRequestRecompute.mock.calls.some((c) => c[2] === 'iso15118_needs')).toBe(false);
     });
   });
   describe('prepaid tokens (C17)', () => {

@@ -34,6 +34,7 @@ const {
   stationSupplyPhases,
   stationSinglePhase,
   stationsWithAcEvse,
+  stationsWithAllEvsesAvailable,
 } = await import('../load-management-site-status.js');
 const {
   singlePhaseChargerLoad,
@@ -42,7 +43,6 @@ const {
   stationSplitWeights,
   fixedPhaseLoad,
   stationMinKw,
-  stationStopKw,
   reduceAllocations,
 } = await import('../load-management-allocation.js');
 const { withPhaseWeights } = await import('../load-management-site-allocation.js');
@@ -780,17 +780,36 @@ describe('phase cuts in phase terms (review C3 integration finding)', () => {
     expect([...stationsWithAcEvse(rows)].sort()).toEqual(['mixed', 'untyped']);
   });
 
-  it('keeps every session floor while it fits, stops a station limited per EVSE only below one', () => {
+  it('names a station whose in-service connectors all report Available (I10, M-c)', () => {
+    const at = new Date('2026-11-26T10:00:00Z');
+    const rows = [
+      { stationId: 'free', status: 'available', statusReportedAt: at, retired: false },
+      { stationId: 'free', status: 'available', statusReportedAt: at, retired: false },
+      { stationId: 'plugged', status: 'available', statusReportedAt: at, retired: false },
+      { stationId: 'plugged', status: 'occupied', statusReportedAt: at, retired: false },
+      { stationId: 'retired', status: 'available', statusReportedAt: at, retired: false },
+      { stationId: 'retired', status: 'charging', statusReportedAt: at, retired: true },
+      { stationId: 'gone', status: 'available', statusReportedAt: at, retired: true },
+      // Available from before the session started (its plug-in report lost), or never reported.
+      { stationId: 'stale', status: 'available', statusReportedAt: at, retired: false },
+      { stationId: 'unreported', status: 'available', statusReportedAt: null, retired: false },
+    ];
+    const started = new Map([
+      ['free', at.getTime() - 60_000],
+      ['stale', at.getTime() + 60_000],
+    ]);
+    expect([...stationsWithAllEvsesAvailable(rows, started)].sort()).toEqual(['free', 'retired']);
+  });
+
+  it('keeps every session floor while it fits, also on a station limited per EVSE', () => {
     const sessions = [1, 2].map((n) =>
       session({ evseNumber: n, phases: 'L1L2L3', phaseSwitching: false }),
     );
     const perEvse = station({ id: 'e', rateUnit: 'A', balancingMode: 'evse', sessions });
     const whole = { ...perEvse, balancingMode: 'station' as const };
-    // 6 A on three phases: 4.14 kW a session.
+    // 6 A on three phases: 4.14 kW a session, no session paused at 0 A (D6).
     expect(stationMinKw(perEvse)).toBeCloseTo(8.28, 6);
-    expect(stationStopKw(perEvse)).toBeCloseTo(4.14, 6);
     expect(stationMinKw(whole)).toBeCloseTo(8.28, 6);
-    expect(stationStopKw(whole)).toBeCloseTo(8.28, 6);
     // A cut takes another station's surplus before a session floor.
     const other = station({
       id: 'o',
@@ -834,9 +853,10 @@ describe('phase cuts in phase terms (review C3 integration finding)', () => {
         } as AllocationResult,
       },
     ];
+    // Below its two floors it stops; the send raises it to them and D6 ends a session.
     reduceAllocations(tight, 6);
-    expect(tight[0]!.alloc.allocatedKw).toBeCloseTo(6, 6);
-    expect(tight[0]!.alloc.limitedBy).not.toBe('min_power_stop');
+    expect(tight[0]!.alloc.allocatedKw).toBe(0);
+    expect(tight[0]!.alloc.limitedBy).toBe('min_power_stop');
   });
 
   it('scales an own minimum by what reaches cars that may share a phase', () => {

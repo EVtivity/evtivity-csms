@@ -200,6 +200,8 @@ export const siteLoadManagement = pgTable(
     // both so the next cycle sends.
     appliedAllocations: jsonb('applied_allocations'),
     appliedAt: timestamp('applied_at', { withTimezone: true }),
+    // The nodes charging stations no limit bounds put over their limit, and since when (I1).
+    unboundBreach: jsonb('unbound_breach'),
     recomputeRequestedAt: timestamp('recompute_requested_at', { withTimezone: true }),
     // Raised by each holder of the site lock; a claim of an older holder writes and sends nothing.
     cycleFence: bigint('cycle_fence', { mode: 'number' }).notNull().default(0),

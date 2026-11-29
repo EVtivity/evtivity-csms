@@ -37,7 +37,9 @@ import { formatDateTime } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { compositeScheduleAnchor, ocppProfileId } from '@/lib/charging-profile-display';
-import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
+import { useHasPermission } from '@/lib/auth';
+import { LimitCheckLoadManagementLine } from '@/components/station/limit-check/LimitCheckLoadManagementLine';
+import type { LimitMethodStatusView } from '@/components/station/limit-check/limit-check-types';
 
 interface ChargingProfile {
   id: number;
@@ -146,8 +148,7 @@ export function StationChargingProfilesTab({
   const totalPages = data != null ? Math.ceil(data.total / limit) : 1;
 
   // The charging profile commands need smartCharging:write.
-  const canSend = useCanSendOcppCommand();
-  const canManageProfiles = canSend('SetChargingProfile');
+  const canManageProfiles = useHasPermission('smartCharging:write');
 
   // Templates for push dialog
   const { data: templates } = useQuery({
@@ -236,11 +237,30 @@ export function StationChargingProfilesTab({
     setPushResult(null);
   }
 
+  const limitStatus = useQuery({
+    queryKey: ['stations', stationId, 'limit-checks', 'status'],
+    queryFn: () => api.get<LimitMethodStatusView>(`/v1/stations/${stationId}/limit-checks/status`),
+  });
   const compositeSchedule = compositeMutation.data;
   const periods = compositeSchedule?.schedule?.chargingSchedulePeriod ?? [];
 
   return (
     <>
+      <TabPanel
+        title={t('stations.smartChargingTab')}
+        description={t('stations.smartChargingDescription')}
+        isLoading={limitStatus.isLoading}
+        isError={limitStatus.isError}
+        onRetry={() => void limitStatus.refetch()}
+      >
+        {limitStatus.data != null && (
+          <LimitCheckLoadManagementLine
+            stationId={stationId}
+            status={limitStatus.data}
+            timezone={timezone}
+          />
+        )}
+      </TabPanel>
       <TabPanel
         title={t('stations.chargingProfiles')}
         isLoading={isLoading}

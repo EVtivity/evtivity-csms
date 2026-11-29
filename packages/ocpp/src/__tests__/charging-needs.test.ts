@@ -6,6 +6,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
   enabled: vi.fn(() => Promise.resolve(true)),
   rows: [] as Array<{ transactionId: string }>,
+  connectorRows: [] as unknown[],
+  connectorArgs: [] as unknown[][],
 }));
 
 vi.mock('@evtivity/database', () => {
@@ -18,6 +20,10 @@ vi.mock('@evtivity/database', () => {
     evses: {},
     evChargingNeeds: {},
     isIso15118Enabled: mocks.enabled,
+    client: (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      mocks.connectorArgs.push(values);
+      return Promise.resolve(mocks.connectorRows);
+    },
   };
 });
 
@@ -45,6 +51,26 @@ describe('scheduledChargingTransaction', () => {
   it('returns null when ISO 15118 smart charging is turned off', async () => {
     mocks.enabled.mockResolvedValue(false);
     await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBeNull();
+  });
+
+  it('returns null for every station load management holds (K18.FR.04, one TxProfile per session)', async () => {
+    mocks.connectorRows = [{ managed: true, enabled: true, load_limit_method: 'evse_defaults_l1' }];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBeNull();
+    mocks.connectorRows = [{ managed: true, enabled: true, load_limit_method: 'evse_defaults_l0' }];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBeNull();
+    mocks.connectorRows = [{ managed: true, enabled: true, load_limit_method: 'station_max' }];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBeNull();
+    mocks.connectorRows = [{ managed: true, enabled: true, load_limit_method: null }];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBeNull();
+    mocks.connectorRows = [
+      { managed: true, enabled: false, load_limit_method: 'evse_defaults_l1' },
+    ];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBe('tx-1');
+    mocks.connectorRows = [{ managed: false, enabled: true, load_limit_method: 'station_max' }];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBe('tx-1');
+    mocks.connectorRows = [];
+    await expect(scheduledChargingTransaction('sta_1', 1)).resolves.toBe('tx-1');
+    expect(mocks.connectorArgs.at(-1)).toEqual(['sta_1']);
   });
 
   it('returns null for an unknown station', async () => {

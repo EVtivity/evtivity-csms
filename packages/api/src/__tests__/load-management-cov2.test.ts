@@ -61,6 +61,9 @@ function makeChain() {
   return chain;
 }
 
+vi.mock('@evtivity/services/station-limit-check.service', () => ({
+  stationLimitMethodStatuses: vi.fn(async () => Promise.resolve(new Map())),
+}));
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: (_request: unknown, permission: string) =>
     requestHasPermissionMock(permission) as unknown,
@@ -103,11 +106,13 @@ vi.mock('@evtivity/database', () => ({
   circuits: {},
   panels: {},
   loadAllocationLog: {},
+  unmanagedLoads: {},
   markSitePlanStale: vi.fn().mockResolvedValue(true),
   client: {},
   clearEvseLimitsRefused: vi.fn().mockResolvedValue(false),
   toIsoOrNull: (value: Date | string | null) =>
     value == null ? null : new Date(value).toISOString(),
+  parseUnboundBreach: () => null,
   isFleetChargingEnabled: () => isFleetChargingEnabledMock() as unknown,
   isFleetEnabled: () => isFleetEnabledMock() as unknown,
 }));
@@ -160,8 +165,9 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
       allocations,
       evseLimits: new Map(),
       evseDefaults: new Map(),
-      boxChecks: new Map(),
+      connectorStations: new Set<string>(),
       retries: [],
+      heldStations: new Set<string>(),
       storedLimits: new Map(),
       holdRaises: false,
     };
@@ -428,8 +434,9 @@ describe('Load management routes (hierarchy and site scope)', () => {
       creditValidToMs: null,
       evseLimits: new Map(),
       evseDefaults: new Map(),
-      boxChecks: new Map(),
+      connectorStations: new Set<string>(),
       retries: [],
+      heldStations: new Set<string>(),
       storedLimits: new Map(),
       holdRaises: false,
     }));

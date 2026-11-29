@@ -53,6 +53,7 @@ import {
 import { authorize } from '../middleware/rbac.js';
 import { templateStateError } from '../lib/charging-profile-template-rules.js';
 import { chargingProfileTemplateCondition } from '../lib/template-protocols.js';
+import { assertNotLimitCheckProfileId } from '../lib/charging-profile-id.js';
 
 // OCPP 2.1 ChargingProfilePurposeEnumType minus the two purposes excluded from
 // templates: TxProfile (needs a transactionId per station) and
@@ -623,7 +624,10 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         body: zodSchema(createTemplateBody),
         response: {
           201: itemResponse(templateItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Validation error', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
+          ]),
           404: errorWith('Site or template not found', [
             ERROR_CODES.SITE_NOT_FOUND,
             ERROR_CODES.TEMPLATE_NOT_FOUND,
@@ -661,6 +665,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       // any shared station. The DB has a UNIQUE constraint on profile_id which
       // is the source of truth under concurrency; we still pre-check for a fast
       // 409 response and rely on the constraint to backstop races.
+      assertNotLimitCheckProfileId(body.profileId);
       const existingByProfileId = await db
         .select({ id: chargingProfileTemplates.id })
         .from(chargingProfileTemplates)
@@ -741,7 +746,10 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         body: zodSchema(updateTemplateBody),
         response: {
           200: itemResponse(templateItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Validation error', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
+          ]),
           404: errorWith('Template or site not found', [
             ERROR_CODES.TEMPLATE_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
@@ -791,6 +799,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         return;
       }
 
+      if (body.profileId !== undefined) assertNotLimitCheckProfileId(body.profileId);
       // Reject profileId collisions with other templates.
       if (body.profileId !== undefined && body.profileId !== existing.profileId) {
         const collision = await db

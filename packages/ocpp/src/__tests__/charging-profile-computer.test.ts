@@ -4,9 +4,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { PubSubClient } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+import type { TxProfileStation } from '@evtivity/services/iso15118-send-decision';
 
 const fleetMock = vi.hoisted(() => ({
   isFleetChargingEnabled: vi.fn(() => Promise.resolve(false)),
+  isIso15118Enabled: vi.fn(() => Promise.resolve(true)),
   markSitePlanStale: vi.fn(() => Promise.resolve(true)),
   markLoadManagementStale: vi.fn(() => Promise.resolve(true)),
   requestLoadManagementRecompute: vi.fn(() => Promise.resolve()),
@@ -16,6 +18,7 @@ const fleetMock = vi.hoisted(() => ({
 vi.mock('@evtivity/database', async (importOriginal) => ({
   getDefaultMaxPowerW: vi.fn(() => Promise.resolve(11000)),
   isFleetChargingEnabled: fleetMock.isFleetChargingEnabled,
+  isIso15118Enabled: fleetMock.isIso15118Enabled,
   markSitePlanStale: fleetMock.markSitePlanStale,
   markLoadManagementStale: fleetMock.markLoadManagementStale,
   requestLoadManagementRecompute: fleetMock.requestLoadManagementRecompute,
@@ -34,6 +37,7 @@ const capMock = vi.hoisted(() => {
         transactionId,
       ),
       perEvse: false,
+      station: null as TxProfileStation | null,
     })),
   };
 });
@@ -43,10 +47,8 @@ import {
   computeAndSendChargingProfile,
   departurePlanSiteId,
   renegotiateChargingNeedsProfile,
-  evMaxPowerW,
-  requestedEnergyWh,
-  scheduleLimitW,
 } from '../services/charging-profile-computer.js';
+import { evMaxPowerW, requestedEnergyWh } from '@evtivity/lib/ev-charging-needs-limit';
 
 const sqlCalls: string[] = [];
 const sqlValues: unknown[][] = [];
@@ -134,42 +136,6 @@ describe('requestedEnergyWh', () => {
   });
 });
 
-describe('scheduleLimitW', () => {
-  it('takes the lowest of EV, connector and session cap', () => {
-    expect(
-      scheduleLimitW({
-        evMaxW: 22000,
-        connectorMaxW: 11000,
-        sessionCapW: 7000,
-        energyWh: null,
-        departureTime: null,
-        now: NOW,
-      }),
-    ).toBe(7000);
-    expect(
-      scheduleLimitW({
-        evMaxW: 22000,
-        connectorMaxW: 11000,
-        energyWh: null,
-        departureTime: null,
-        now: NOW,
-      }),
-    ).toBe(11000);
-  });
-
-  it('lowers the limit to the rate that delivers the energy by departure', () => {
-    expect(
-      scheduleLimitW({
-        evMaxW: 22000,
-        connectorMaxW: null,
-        energyWh: 10000,
-        departureTime: '2026-10-13T14:00:00.000Z',
-        now: NOW,
-      }),
-    ).toBe(2500);
-  });
-});
-
 describe('computeAndSendChargingProfile', () => {
   let pubsub: PubSubClient;
 
@@ -208,6 +174,8 @@ describe('computeAndSendChargingProfile', () => {
 
     const command = sentCommand(pubsub);
     expect(command.action).toBe('SetChargingProfile');
+    // Recorded on the station entry, so never queued for a later reconnect (review M2).
+    expect(command.noQueue).toBe(true);
     const id = chargingNeedsProfileId('CS-1', 'tx-1');
     expect(command.payload).toEqual({
       evseId: 1,
@@ -258,6 +226,126 @@ describe('computeAndSendChargingProfile', () => {
       (c) => c[0] === 'ocpp_commands',
     );
     expect(published).toHaveLength(0);
+  });
+
+  it('records the TxProfile by its profile id and command id before it goes out (I8d)', async () => {
+    const sql = createSqlMock([{ max_power_kw: 22 }], []);
+    await computeAndSendChargingProfile(
+      sql as never,
+      pubsub,
+      {
+        stationUuid: 'sta_1',
+        stationOcppId: 'CS-1',
+        evseId: 1,
+        transactionId: 'tx-1',
+        chargingNeeds: {
+          requestedEnergyTransfer: 'AC_three_phase',
+          acChargingParameters: { evMinCurrent: 6, evMaxCurrent: 32, evMaxVoltage: 230 },
+        },
+        maxScheduleTuples: 3,
+      },
+      NOW,
+    );
+    const command = sentCommand(pubsub);
+    const recorded = fleetMock.applyStationLimitEvent.mock.calls.map(
+      (c) => (c as unknown[])[2] as Record<string, unknown>,
+    );
+    expect(recorded).toContainEqual(
+      expect.objectContaining({
+        type: 'txProfileSent',
+        evseNumber: 1,
+        profileId: chargingNeedsProfileId('CS-1', 'tx-1'),
+        transactionId: 'tx-1',
+        commandId: command.commandId,
+      }),
+    );
+  });
+
+  it('sends no profile when its TxProfile record cannot be written', async () => {
+    fleetMock.applyStationLimitEvent
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('database down'));
+    const sql = createSqlMock([{ max_power_kw: 22 }], []);
+    await computeAndSendChargingProfile(
+      sql as never,
+      pubsub,
+      {
+        stationUuid: 'sta_1',
+        stationOcppId: 'CS-1',
+        evseId: 1,
+        transactionId: 'tx-1',
+        chargingNeeds: {
+          requestedEnergyTransfer: 'AC_three_phase',
+          acChargingParameters: { evMinCurrent: 6, evMaxCurrent: 32, evMaxVoltage: 230 },
+        },
+        maxScheduleTuples: 3,
+      },
+      NOW,
+    );
+    const published = (pubsub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c) => c[0] === 'ocpp_commands',
+    );
+    expect(published).toHaveLength(0);
+  });
+
+  it('sends a load-managed station on any method no TxProfile and asks for a recompute', async () => {
+    for (const loadLimitMethod of ['station_max', 'evse_defaults_l1', 'evse_defaults_l0']) {
+      vi.mocked(pubsub.publish).mockClear();
+      fleetMock.requestLoadManagementRecompute.mockClear();
+      capMock.sessionProfileCap.mockResolvedValueOnce({
+        capKw: 7,
+        perEvse: true,
+        station: { managed: true, loadManagementEnabled: true, loadLimitMethod },
+      });
+      const sql = createSqlMock([{ max_power_kw: 22 }], []);
+      await computeAndSendChargingProfile(
+        sql as never,
+        pubsub,
+        {
+          stationUuid: 'sta_1',
+          stationOcppId: 'CS-1',
+          evseId: 1,
+          transactionId: 'tx-1',
+          chargingNeeds: {
+            requestedEnergyTransfer: 'AC_three_phase',
+            acChargingParameters: { evMinCurrent: 6, evMaxCurrent: 32, evMaxVoltage: 230 },
+          },
+          maxScheduleTuples: 3,
+        },
+        NOW,
+      );
+      const published = (pubsub.publish as ReturnType<typeof vi.fn>).mock.calls.filter(
+        (c) => c[0] === 'ocpp_commands',
+      );
+      expect(published, loadLimitMethod).toHaveLength(0);
+      expect(fleetMock.applyStationLimitEvent).not.toHaveBeenCalled();
+      expect(fleetMock.requestLoadManagementRecompute).toHaveBeenCalledWith(
+        sql,
+        { stationOcppId: 'CS-1' },
+        'iso15118_needs',
+      );
+    }
+  });
+
+  it('sends nothing once the ISO 15118 setting is off', async () => {
+    fleetMock.isIso15118Enabled.mockResolvedValueOnce(false);
+    const sql = createSqlMock([{ max_power_kw: 22 }], []);
+    await computeAndSendChargingProfile(
+      sql as never,
+      pubsub,
+      {
+        stationUuid: 'sta_1',
+        stationOcppId: 'CS-1',
+        evseId: 1,
+        transactionId: 'tx-1',
+        chargingNeeds: { requestedEnergyTransfer: 'AC_single_phase' },
+        maxScheduleTuples: 3,
+      },
+      NOW,
+    );
+    expect(vi.mocked(pubsub.publish)).not.toHaveBeenCalled();
+    expect(fleetMock.applyStationLimitEvent).not.toHaveBeenCalled();
+    expect(fleetMock.requestLoadManagementRecompute).not.toHaveBeenCalled();
   });
 
   it('never allows more than the EVSE limit or the tariff limit of the session', async () => {
@@ -360,6 +448,32 @@ describe('computeAndSendChargingProfile', () => {
     );
     const sends = vi.mocked(pubsub.publish).mock.calls.filter((c) => c[0] === 'ocpp_commands');
     expect(sends).toHaveLength(1);
+    // Not limited per EVSE: the profile replaced no EVSE limit, so nothing is resent.
+    expect(fleetMock.markLoadManagementStale).not.toHaveBeenCalled();
+  });
+
+  it('asks load management to resend the EVSE limit the profile replaced on a station limited per EVSE', async () => {
+    const perEvse = { capKw: 6.9, perEvse: true, station: null };
+    capMock.sessionProfileCap.mockResolvedValueOnce(perEvse).mockResolvedValueOnce(perEvse);
+    const sql = createSqlMock([{ max_power_kw: 22 }], []);
+    await computeAndSendChargingProfile(
+      sql as never,
+      pubsub,
+      {
+        stationUuid: 'sta_1',
+        stationOcppId: 'CS-1',
+        evseId: 1,
+        transactionId: 'tx-1',
+        chargingNeeds: { requestedEnergyTransfer: 'AC_three_phase' },
+      },
+      NOW,
+    );
+    expect(fleetMock.markLoadManagementStale).toHaveBeenCalledWith(sql, 'CS-1');
+    expect(fleetMock.requestLoadManagementRecompute).toHaveBeenCalledWith(
+      sql,
+      { stationOcppId: 'CS-1' },
+      'iso15118_profile',
+    );
   });
 
   it('sends 0 W while load management pauses the EVSE', async () => {

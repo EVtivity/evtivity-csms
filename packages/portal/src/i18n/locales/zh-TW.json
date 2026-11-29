@@ -1091,7 +1091,17 @@
     "FLEET_HAS_CARDS": "該車隊仍擁有 RFID 卡。請先將其從車隊中移除。",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "車隊使用者不能擁有此權限",
     "INVALID_FLEET_IDS": "一個或多個 fleetId 不存在",
-    "TOKEN_MANAGED_BY_FLEET": "此 RFID 卡屬於您的車隊。如需變更，請聯絡您的車隊。"
+    "TOKEN_MANAGED_BY_FLEET": "此 RFID 卡屬於您的車隊。如需變更，請聯絡您的車隊。",
+    "LIMIT_CHECK_NOT_FOUND": "找不到充電限制檢查。",
+    "LIMIT_CHECK_RUNNING": "此充電樁已有充電限制檢查正在執行。",
+    "LIMIT_CHECK_STEP_NOT_READY": "此步驟尚未準備好傳送。",
+    "LIMIT_CHECK_CONFIRMATION_REQUIRED": "請確認在未完整檢查設定檔的情況下傳送。",
+    "LIMIT_CHECK_STATION_NOT_IDLE": "充電樁不是閒置狀態：每個連接器都必須回報可用。",
+    "LIMIT_CHECK_NO_PROFILE_ID": "充電樁沒有可用於測試限制的空閒設定檔 ID。",
+    "LIMIT_CHECK_NOT_NEWEST": "只能套用最新完成的檢查，且須在充電樁目前的韌體和 OCPP 版本上執行。",
+    "STATION_NOT_ON_SITE": "充電樁未關聯充電站。",
+    "LIMIT_CHECK_METHOD_NOT_PASSED": "此充電限值檢查未通過該方法。",
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。"
   },
   "validation": {
     "required": "此欄位為必填項",

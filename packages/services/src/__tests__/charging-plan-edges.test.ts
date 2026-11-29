@@ -3,7 +3,7 @@
 
 // Edge cases of the depot planner helpers: held depot requests, the planned
 // cut check, preconditioning windows and their slot draw, and the stored slot
-// lookups.
+// index.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { PlanDepartureRow, PlanSessionRow } from '@evtivity/database';
@@ -21,7 +21,6 @@ const {
 } = await import('../charging-plan-input.js');
 const { bindDepartures } = await import('../charging-plan-binding.js');
 const { plannedStationCut, storedSlotIndex } = await import('../charging-plan-stored.js');
-const { storedSlots } = await import('../charging-plan-profile-sends.js');
 const { withRejectedProfiles } = await import('../charging-plan.service.js');
 
 const NOW = Date.UTC(2026, 10, 2, 1, 0, 0);
@@ -264,17 +263,6 @@ describe('stored slots', () => {
     expect(storedSlotIndex(starts, NOW + 20 * MIN)).toBe(1);
     expect(storedSlotIndex(starts, NOW + 31 * MIN)).toBe(-1);
     expect(storedSlotIndex([new Date(NOW).toISOString(), 42], NOW + 20 * MIN)).toBe(0);
-  });
-
-  it('reads the slots from an index on', () => {
-    const starts = [
-      new Date(NOW).toISOString(),
-      new Date(NOW + 15 * MIN).toISOString(),
-      new Date(NOW + 30 * MIN).toISOString(),
-    ];
-    const slots = storedSlots(starts, 1);
-    expect(slots.map((s) => s.startMs)).toEqual([NOW + 15 * MIN, NOW + 30 * MIN]);
-    expect(slots[0]!.endMs).toBe(NOW + 30 * MIN);
   });
 });
 

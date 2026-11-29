@@ -360,6 +360,7 @@ export const SYSTEM_EVENT_TYPES = [
   'supportCase.DriverClosed',
   'session.EndRequestFailed',
   'paymentTerminal.Offline',
+  'loadManagement.StationHeldCharging',
   'site.PayoutOnboarding',
   'fleet.CreditLimitWarning',
   'fleet.CreditLimitReached',
@@ -767,6 +768,15 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'attempts',
     'startedAt',
     'endedAt',
+  ],
+  'loadManagement.StationHeldCharging': [
+    'firstName',
+    'lastName',
+    'email',
+    'stationId',
+    'siteName',
+    'heldSince',
+    'minutes',
   ],
   'paymentTerminal.Offline': [
     'firstName',

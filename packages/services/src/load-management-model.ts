@@ -9,6 +9,7 @@ import type {
   TransformerKind,
 } from '@evtivity/lib';
 import type { PhaseRotation } from '@evtivity/lib/phase-rotation';
+import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
 
 export interface PhaseLoad {
@@ -54,6 +55,10 @@ export interface EvseSessionInfo {
   rotation?: PhaseRotation | null;
   /** The EVSE reports SmartChargingCtrlr.ACPhaseSwitchingSupported true (OCPP 2.x only). */
   phaseSwitching?: boolean;
+  /** What the EV's ISO 15118 charging needs limit it to now, kW; null: no needs. */
+  evNeedsKw?: number | null;
+  /** The depot plan's power for the session in the current slot, kW; null: not planned. */
+  planKw?: number | null;
   /** The EVSE phase (1 to 3) the session is sent to charge on (phaseToUse); null: none chosen. */
   phaseToUse?: number | null;
   /** When the station was first sent `phaseToUse` for the session, ms. */
@@ -66,6 +71,17 @@ export interface EvseSessionInfo {
    * phase accounting counts the session on both until then (`withPendingPhases`).
    */
   pendingPhases?: string | null;
+}
+
+/** One EVSE of a station (`stationEvsesOf`); `unitId` null without a unit. */
+export interface StationEvseInfo {
+  evseNumber: number;
+  unitId: string | null;
+  kind: 'ac' | 'dc';
+  /** Per-phase current rating, A. */
+  ratingA: number;
+  /** Highest connector rating, kW; null when unrated. */
+  ratingKw: number | null;
 }
 
 /** One EVSE of a unit box. */
@@ -98,6 +114,13 @@ export interface StationPowerInfo {
   loadPriority: number;
   isOnline: boolean;
   hasActiveSession: boolean;
+  /** Every in-service connector of the station reports Available: no car is plugged in. */
+  evsesAllAvailable?: boolean;
+  /**
+   * The station's Charging Limit Check (`station_limit_checks`): a run is open,
+   * and how many test profiles of its runs still await a confirmed clear.
+   */
+  limitCheck?: { open: boolean; pendingTestProfiles: number };
   departureTime: Date | null;
   /** Lowest power in kW a charging session gets before it is stopped (0: none). */
   minPowerKw: number;
@@ -112,6 +135,10 @@ export interface StationPowerInfo {
   supportedRateUnits?: ChargingRateUnit[];
   /** Id of the station's load management profile (`loadManagementProfileId`). */
   profileId: number;
+  /** The station reported its MaxExternalConstraintsId, so `profileId` follows it. */
+  profileIdReported?: boolean;
+  /** The station speaks OCPP 2.0.1 or 2.1 (it may report MaxExternalConstraintsId). */
+  ocpp2x?: boolean;
   /**
    * Highest charging profile stack level the station reports it takes (2.1
    * `SmartChargingCtrlr.ProfileStackLevel`, 1.6 `ChargeProfileMaxStackLevel`);
@@ -157,6 +184,12 @@ export interface StationPowerInfo {
   unitBudgets?: UnitBudgetInfo[];
   /** The station groups its EVSEs in units (physical charger boxes). */
   usesUnits?: boolean;
+  /** Every EVSE of the station (`stationEvsesOf`; the EVSE defaults). */
+  stationEvses?: StationEvseInfo[];
+  /** The operator's limit method (the station load limit method column); null: not confirmed. */
+  limitMethod?: LoadLimitMethod | null;
+  /** Rate units the station accepted a load management limit in (stored per station). */
+  provenRateUnits?: ChargingRateUnit[];
   /**
    * AC phases the charger is wired to (2.x SupplyPhases of the station, or of
    * every EVSE): 1 for a single-phase charger, 3 for three-phase; null when

@@ -15,6 +15,11 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { AppError, chargingProfileClearCriteria, evseChargingKind } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
 import {
+  LIMIT_CHECK_PROFILE_ID_MAX,
+  LIMIT_CHECK_PROFILE_ID_MIN,
+  isLimitCheckProfileId,
+} from '@evtivity/lib/charging-limit-check';
+import {
   db,
   chargingStations,
   stationConfigurations,
@@ -30,6 +35,7 @@ import {
   loadManagementProfileId,
   loadManagementCreditProfileId,
 } from '@evtivity/services/load-management-profiles';
+import { stationLimitedPerEvse } from '@evtivity/services/session-profile-cap';
 import { ERROR_CODES } from './error-codes.generated.js';
 
 const MAX_EXTERNAL_CONSTRAINTS_ID = 'MaxExternalConstraintsId';
@@ -103,6 +109,21 @@ export function assertProfileIdAllowed(
   if (maxExternalId != null && isReservedProfileId(profileId, maxExternalId)) {
     throw new AppError(
       reservedProfileIdMessage(profileId, maxExternalId),
+      400,
+      ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
+    );
+  }
+}
+
+export function limitCheckProfileIdMessage(profileId: number): string {
+  return `Charging profile id ${String(profileId)} is reserved for the test profiles of the Charging Limit Check (${String(LIMIT_CHECK_PROFILE_ID_MIN)} to ${String(LIMIT_CHECK_PROFILE_ID_MAX)})`;
+}
+
+/** Throws 400 CHARGING_PROFILE_ID_RESERVED for an id of the Charging Limit Check's test range. */
+export function assertNotLimitCheckProfileId(profileId: number): void {
+  if (isLimitCheckProfileId(profileId)) {
+    throw new AppError(
+      limitCheckProfileIdMessage(profileId),
       400,
       ERROR_CODES.CHARGING_PROFILE_ID_RESERVED,
     );
@@ -250,31 +271,41 @@ export async function loadManagedClearConflict(
   return clearRemovesLoadManagement(criteria, maxExternalId);
 }
 
-// ---- Load management owns the unit box defaults ----
+// ---- Load management owns the unit box and EVSE defaults ----
 //
 // On a managed station with unit budgets, load management sends a
 // TxDefaultProfile at its stack level on every EVSE of a box with a budget
 // (`loadManagementDefaultProfileId`): a transaction that starts there is held
-// to the box until its TxProfile arrives. Another TxDefaultProfile at that
-// stack level or above on EVSE 0 or a box EVSE, a profile with a default id,
-// or a clear that can remove a default would lift that bound.
+// to the box until its TxProfile arrives. A station on the connector method is
+// held by such a default on every EVSE, at the method's stack level (0 or 1).
+// Another TxDefaultProfile at that stack level or above on EVSE 0 or such an
+// EVSE, a profile with a default id, or a clear that can remove a default
+// would lift that bound.
 
-/** The EVSE numbers of the station's unit boxes with a budget, while load management manages it. */
-async function managedUnitBoxEvses(stationIdentity: string): Promise<Set<number>> {
+/** Per EVSE number, the lowest stack level a default of load management holds there. */
+async function managedDefaultEvses(stationIdentity: string): Promise<Map<number, number>> {
   // Managed as `loadManagedStationIds` decides: on a circuit of a panel of its
   // own site, with load management on at that site.
-  const rows = (await db.execute(sql`SELECT e.evse_id
+  const rows = (await db.execute(sql`SELECT e.evse_id,
+      CASE WHEN st.load_limit_method = 'evse_defaults_l0' THEN 0 ELSE 1 END AS stack_level
     FROM evses e
     JOIN charging_stations st ON st.id = e.station_id
-    JOIN station_unit_load_budgets b ON b.unit_id = e.unit_id AND b.station_id = e.station_id
     JOIN circuits c ON c.id = st.circuit_id
     JOIN panels p ON p.id = c.panel_id AND p.site_id = st.site_id
     JOIN site_load_management slm ON slm.site_id = st.site_id AND slm.is_enabled = true
-    WHERE st.station_id = ${stationIdentity}`)) as unknown as Array<{ evse_id: number | string }>;
-  return new Set(rows.map((r) => Number(r.evse_id)));
+    WHERE st.station_id = ${stationIdentity} AND e.evse_id >= 1
+      AND (st.load_limit_method LIKE 'evse_defaults%' OR EXISTS (
+        SELECT 1 FROM station_unit_load_budgets b
+        WHERE b.unit_id = e.unit_id AND b.station_id = e.station_id))`)) as unknown as Array<{
+    evse_id: number | string;
+    stack_level?: number | string | null;
+  }>;
+  return new Map(
+    rows.map((r) => [Number(r.evse_id), Number(r.stack_level ?? LOAD_MANAGEMENT_STACK_LEVEL)]),
+  );
 }
 
-/** The EVSE whose unit box default a SetChargingProfile would lift or replace, else null. */
+/** The EVSE whose load management default a SetChargingProfile would lift or replace, else null. */
 export async function unitBoxDefaultConflict(
   stationIdentity: string,
   payload: Record<string, unknown>,
@@ -283,26 +314,26 @@ export async function unitBoxDefaultConflict(
   const rawEvse = payload['evseId'] ?? payload['connectorId'];
   const evse = typeof rawEvse === 'number' && Number.isInteger(rawEvse) ? rawEvse : null;
   const asDefault =
-    profile.purpose === 'TxDefaultProfile' &&
-    profile.stackLevel != null &&
-    profile.stackLevel >= LOAD_MANAGEMENT_STACK_LEVEL &&
-    evse != null;
+    profile.purpose === 'TxDefaultProfile' && profile.stackLevel != null && evse != null;
   const byId = profile.profileId != null && profile.profileId > LOAD_MANAGEMENT_PROFILE_ID;
   if (!asDefault && !byId) return null;
-  const boxEvses = await managedUnitBoxEvses(stationIdentity);
-  if (boxEvses.size === 0) return null;
-  if (asDefault && (evse === 0 || boxEvses.has(evse))) return evse;
+  const levels = await managedDefaultEvses(stationIdentity);
+  if (levels.size === 0) return null;
+  if (asDefault) {
+    const level = evse === 0 ? Math.min(...levels.values()) : levels.get(evse);
+    if (level != null && (profile.stackLevel ?? -1) >= level) return evse;
+  }
   if (byId) {
     const profileId = loadManagementProfileId(
       (await maxExternalConstraintsIdByIdentity(stationIdentity))?.toString() ?? null,
     );
     const evseNumber = (profile.profileId ?? 0) - profileId - 1;
-    if (boxEvses.has(evseNumber)) return evseNumber;
+    if (levels.has(evseNumber)) return evseNumber;
   }
   return null;
 }
 
-/** True when a ClearChargingProfile (2.1 or 1.6 form) could remove a unit box default. */
+/** True when a ClearChargingProfile (2.1 or 1.6 form) could remove a load management default. */
 export async function unitBoxDefaultClearConflict(
   stationIdentity: string,
   payload: Record<string, unknown>,
@@ -320,21 +351,21 @@ export async function unitBoxDefaultClearConflict(
   ) {
     return false;
   }
-  const boxEvses = await managedUnitBoxEvses(stationIdentity);
-  if (boxEvses.size === 0) return false;
+  const levels = await managedDefaultEvses(stationIdentity);
+  if (levels.size === 0) return false;
   const profileId = loadManagementProfileId(
     (await maxExternalConstraintsIdByIdentity(stationIdentity))?.toString() ?? null,
   );
   const removed = clearRemovesDefaultProfiles(criteria, profileId);
-  return removed === 'all' || removed.some((n) => boxEvses.has(n));
+  return removed === 'all' || removed.some((n) => levels.has(n));
 }
 
 export function unitBoxDefaultMessage(evseNumber: number): string {
-  return `The profile would lift or replace the load management default limit of EVSE ${String(evseNumber)}, which holds its unit box to its budget`;
+  return `The profile would lift or replace the load management default limit of EVSE ${String(evseNumber)}, which holds it within its unit box budget or its connector limit`;
 }
 
 export function unitBoxDefaultClearMessage(): string {
-  return 'The clear could remove a load management default limit that holds a unit box to its budget; only load management clears it';
+  return 'The clear could remove a load management default limit of a unit box or a connector; only load management clears it';
 }
 
 export function loadManagedClearMessage(): string {
@@ -514,6 +545,8 @@ export function plannedSessionMessage(transactionId: string): string {
 interface EvseManagedStationRow {
   id: string;
   mode: string;
+  method: string | null;
+  refused: boolean;
 }
 
 interface CappedSessionRow {
@@ -530,13 +563,14 @@ async function evseManagedStation(
     'transactionId' in session
       ? sql`cs.transaction_id = ${session.transactionId}`
       : sql`e.evse_id = ${session.connectorId}`;
-  const stations = (await db.execute(sql`SELECT st.id, st.load_balancing_mode AS mode
+  const stations = (await db.execute(sql`SELECT st.id, st.load_balancing_mode AS mode,
+      st.load_limit_method AS method,
+      (st.evse_limits_refused_at IS NOT NULL) AS refused
     FROM charging_stations st
     JOIN circuits c ON c.id = st.circuit_id
     JOIN panels p ON p.id = c.panel_id AND p.site_id = st.site_id
     JOIN site_load_management slm ON slm.site_id = st.site_id AND slm.is_enabled = true
     WHERE st.station_id = ${stationIdentity}
-      AND st.evse_limits_refused_at IS NULL
       AND EXISTS (
         SELECT 1 FROM charging_sessions cs
         LEFT JOIN evses e ON e.id = cs.evse_id
@@ -545,7 +579,14 @@ async function evseManagedStation(
     LIMIT 1`)) as unknown as EvseManagedStationRow[];
   const station = stations[0];
   if (station == null) return false;
-  if (station.mode === 'evse') return true;
+  const rule = {
+    managed: true,
+    loadLimitMethod: station.method ?? null,
+    balancingMode: station.mode,
+    evseLimitsRefused: station.refused,
+  };
+  if (stationLimitedPerEvse(rule)) return true;
+  if (rule.evseLimitsRefused) return false;
   // An AC session with a tariff current limit in force (the open segment's,
   // else the session's) makes the station per EVSE, as the cycle decides it.
   const capped = (await db.execute(sql`SELECT cs.id AS session_id, cs.charging_kind,
@@ -573,7 +614,7 @@ async function evseManagedStation(
             ) === 'dc'
           ? 'dc'
           : 'ac';
-    if (kind === 'ac') return true;
+    if (kind === 'ac') return stationLimitedPerEvse({ ...rule, acTariffSession: true });
   }
   return false;
 }

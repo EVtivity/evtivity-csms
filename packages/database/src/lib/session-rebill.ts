@@ -166,7 +166,7 @@ export async function completeRebilledSession(
         current_cost_cents = ${breakdown.grossCents},
         net_cents = ${breakdown.netCents},
         tax_cents = ${breakdown.taxCents},
-        cost_breakdown = ${sql.json(breakdown as unknown as postgres.JSONValue)},
+        cost_breakdown = ${sql.json(breakdown)},
         electricity_cost_cents = COALESCE(electricity_cost_cents, ${electricityCostCents}::integer),
         rebill_status = ${input.outcome},
         rebill_claimed_at = NULL,

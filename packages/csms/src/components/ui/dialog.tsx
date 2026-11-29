@@ -96,7 +96,9 @@ function OpenDialog({
         registerDescription,
       }}
     >
-      <div className="fixed inset-0 z-50">
+      {/* The dialog renders where it is opened (a nowrap `text-xs` table cell, say): reset
+          the text styles it would inherit from there. */}
+      <div className="fixed inset-0 z-50 whitespace-normal text-start text-base font-normal">
         {/* Black in every theme: a `foreground` tint is near white in dark mode. */}
         <div
           data-testid="dialog-backdrop"
@@ -137,7 +139,8 @@ function DialogContent({
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
       className={cn(
-        'relative z-50 w-full max-w-lg rounded-lg border bg-background p-6 shadow-lg grid gap-4',
+        // One shrinkable column: a long id or word wraps instead of widening the dialog.
+        'relative z-50 grid w-full max-w-lg grid-cols-1 gap-4 break-words rounded-lg border bg-background p-6 shadow-lg',
         scrollable && 'flex max-h-[90dvh] flex-col',
         className,
       )}
@@ -165,7 +168,8 @@ function DialogHeader({
 }: React.HTMLAttributes<HTMLDivElement>): React.JSX.Element {
   return (
     <div
-      className={cn('flex flex-col space-y-1.5 text-center sm:text-left', className)}
+      // Right padding keeps a long title clear of the close button.
+      className={cn('flex flex-col space-y-1.5 pr-6 text-center sm:text-left', className)}
       {...props}
     />
   );
@@ -178,7 +182,7 @@ function DialogTitle({
   const { titleId } = React.useContext(DialogContext);
   return (
     <h2
-      className={cn('text-lg font-semibold leading-none tracking-tight', className)}
+      className={cn('text-lg font-semibold leading-tight tracking-tight', className)}
       {...props}
       id={titleId}
     />

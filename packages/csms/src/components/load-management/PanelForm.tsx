@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
+import { FieldLabel } from './FieldHint';
 import {
   PANEL_VOLTAGES,
   SUB_PANEL_PHASE_CONNECTIONS,
@@ -249,7 +250,7 @@ export function PanelForm({
           </DialogTitle>
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit}>
-          <DialogBody className="grid gap-6">
+          <DialogBody className="grid grid-cols-1 gap-6">
             <div className="grid gap-2">
               <Label htmlFor="panel-name">{t('loadManagement.panelName')}</Label>
               <Input
@@ -297,7 +298,11 @@ export function PanelForm({
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="voltage">{t('loadManagement.voltage')}</Label>
+                <FieldLabel
+                  htmlFor="voltage"
+                  label={t('loadManagement.voltage')}
+                  {...(phases === 3 ? { hint: t('loadManagement.threePhaseVoltageHint') } : {})}
+                />
                 <Select
                   id="voltage"
                   value={voltageV}
@@ -311,14 +316,8 @@ export function PanelForm({
                     </option>
                   ))}
                 </Select>
-                {hasSubmitted && errors.voltageV != null ? (
+                {hasSubmitted && errors.voltageV != null && (
                   <p className="text-sm text-destructive">{errors.voltageV}</p>
-                ) : (
-                  phases === 3 && (
-                    <p className="text-xs text-muted-foreground">
-                      {t('loadManagement.threePhaseVoltageHint')}
-                    </p>
-                  )
                 )}
               </div>
             </div>
@@ -353,9 +352,11 @@ export function PanelForm({
 
             {showPhaseConnections && (
               <div className="grid gap-2">
-                <Label htmlFor="panel-phase-connections">
-                  {t('loadManagement.subPanelPhaseConnections')}
-                </Label>
+                <FieldLabel
+                  htmlFor="panel-phase-connections"
+                  label={t('loadManagement.subPanelPhaseConnections')}
+                  hint={t('loadManagement.subPanelPhaseConnectionsHint')}
+                />
                 <Select
                   id="panel-phase-connections"
                   value={phaseConnections ?? ''}
@@ -370,14 +371,19 @@ export function PanelForm({
                     </option>
                   ))}
                 </Select>
-                <p className="text-xs text-muted-foreground">
-                  {t('loadManagement.subPanelPhaseConnectionsHint')}
-                </p>
               </div>
             )}
 
             <div className="grid gap-2">
-              <Label htmlFor="panel-transformer">{t('loadManagement.fedByTransformer')}</Label>
+              <FieldLabel
+                htmlFor="panel-transformer"
+                label={t('loadManagement.fedByTransformer')}
+                hint={
+                  effectiveParentId == null
+                    ? t('loadManagement.fedByTransformerHelpTop')
+                    : t('loadManagement.fedByTransformerHelpSub')
+                }
+              />
               <Select
                 id="panel-transformer"
                 value={selectedTransformerId ?? ''}
@@ -395,17 +401,14 @@ export function PanelForm({
                   </option>
                 ))}
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {effectiveParentId == null
-                  ? t('loadManagement.fedByTransformerHelpTop')
-                  : t('loadManagement.fedByTransformerHelpSub')}
-              </p>
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="oversubscription-ratio">
-                {t('loadManagement.oversubscriptionRatio')}
-              </Label>
+              <FieldLabel
+                htmlFor="oversubscription-ratio"
+                label={t('loadManagement.oversubscriptionRatio')}
+                hint={t('loadManagement.oversubscriptionWarning')}
+              />
               <DecimalInput
                 id="oversubscription-ratio"
                 value={oversubscriptionRatio}
@@ -415,9 +418,6 @@ export function PanelForm({
               {hasSubmitted && errors.oversubscriptionRatio && (
                 <p className="text-sm text-destructive">{errors.oversubscriptionRatio}</p>
               )}
-              <p className="text-xs text-muted-foreground">
-                {t('loadManagement.oversubscriptionWarning')}
-              </p>
             </div>
 
             <div className="rounded-md bg-muted p-3">

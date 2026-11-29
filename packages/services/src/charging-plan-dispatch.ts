@@ -1,15 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Departure-aware allocation of a depot site: builds the planner input from the
-// site's panel and circuit tree, binds departures to the sessions charging for
-// them, plans when the stored plan is stale, writes the plan and the readiness
-// of every departure (writeSitePlan), and turns the current slot of the plan
-// into fixed allocations for the load management cycle.
+// Plan TxProfiles of a depot site. A load-managed station takes one TxProfile per
+// session, load management's own, so the depot plan sends none: these functions
+// only clear the plan TxProfiles a station may still hold from before.
 
 import {
   getSitePlan,
-  isFleetChargingEnabled,
   isOperatorStation,
   listPlanSessions,
   patchSitePlanEntries,
@@ -19,74 +16,15 @@ import {
 } from '@evtivity/database';
 import { and, inArray } from 'drizzle-orm';
 import { publishOcppCommand } from '@evtivity/lib';
-import type { LoadAllocationStrategy, PubSubClient, ServiceLogger } from '@evtivity/lib';
+import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import type { EvseLimitResult } from './evse-limits.js';
-import { stationRates } from './load-management-send.js';
-import {
-  type ChargingRateUnit,
-  type HierarchyNode,
-  type StationPowerInfo,
-} from './load-management-model.js';
-import { type AppliedAllocation } from './load-limit-entries.js';
-import { sessionTariffCapKw } from './charging-plan-input.js';
+import { type StationPowerInfo } from './load-management-model.js';
+import { heldForLimitCheck } from './load-limit-entries.js';
 import {
   type PlanProfileState,
   type StoredPlanEntry,
   parseStoredEntries,
-  storedSlotIndex,
 } from './charging-plan-stored.js';
-import {
-  storedSlots,
-  sendCandidates,
-  readPlanProfileInputs,
-  planProfileSends,
-  type PlanProfileSend,
-} from './charging-plan-profile-sends.js';
-
-export interface PlanDispatchContext {
-  siteId: string;
-  hierarchy: HierarchyNode[];
-  /** Every station of the site. */
-  stations: StationPowerInfo[];
-  reservedKw: ReadonlyMap<string, number>;
-  /** The allocations last sent: the units each station rejected. */
-  previous: readonly AppliedAllocation[] | null;
-  log: ServiceLogger;
-  nowMs?: number;
-  pubsub?: PubSubClient;
-  /** This cycle's EVSE limits of the stations limited per EVSE, by station database id. */
-  evseLimits?: ReadonlyMap<string, readonly EvseLimitResult[]>;
-}
-
-/**
- * The most each charging session of the site may draw in its plan profile:
- * its tariff limit, and on a station limited per EVSE the EVSE limit held by
- * the session's own maximum (its tariff or its connector rating). A limit set
- * by the station's share is left out: the plan already splits the station.
- */
-export function planSessionCapsKw(
-  stations: readonly StationPowerInfo[],
-  evseLimits: ReadonlyMap<string, readonly EvseLimitResult[]> = new Map(),
-): Map<string, number> {
-  const caps = new Map<string, number>();
-  const lower = (sessionId: string, kw: number | null): void => {
-    if (kw == null || !Number.isFinite(kw) || kw < 0) return;
-    const held = caps.get(sessionId);
-    caps.set(sessionId, held != null ? Math.min(held, kw) : kw);
-  };
-  for (const station of stations) {
-    for (const session of station.sessions ?? []) {
-      lower(session.sessionId, sessionTariffCapKw(station, session.sessionId));
-    }
-    for (const limit of evseLimits.get(station.id) ?? []) {
-      if (limit.reason === 'tariff_limit' || limit.reason === 'connector_max') {
-        lower(limit.sessionId, limit.limitKw);
-      }
-    }
-  }
-  return caps;
-}
 
 /** A profile the station may still hold (not cleared, and once sent). */
 function liveProfile(profile: PlanProfileState | undefined): profile is PlanProfileState {
@@ -164,18 +102,27 @@ export interface PlanClearContext {
   pubsub?: PubSubClient;
 }
 
+/** Stations a Charging Limit Check holds: sent no plan profile clear. */
+function limitCheckHeldIds(stations: readonly StationPowerInfo[]): Set<string> {
+  return new Set(stations.filter((st) => heldForLimitCheck(st)).map((st) => st.id));
+}
+
 /**
- * Clears every plan TxProfile of a site that no longer follows its plan
- * (strategy changed, fleet charging off). Returns the number of clears sent.
+ * Clears every plan TxProfile a site's stations may still hold, never to a
+ * station a Charging Limit Check holds. A load-managed station takes one
+ * TxProfile per session, load management's own (K01.FR.06): the depot plan
+ * sends none, its slot power goes into the session's EVSE limit or connector
+ * default. Returns the number of clears sent.
  */
 export async function clearDepotPlanProfiles(ctx: PlanClearContext): Promise<number> {
   const stored = await getSitePlan(ctx.siteId);
   const entries = parseStoredEntries(stored?.plan);
   if (!entries.some((e) => liveProfile(e.profile))) return 0;
   const sessions = await listPlanSessions(ctx.stations.map((st) => st.id));
+  const held = limitCheckHeldIds(ctx.stations);
   return clearPlanProfiles(
     ctx.siteId,
-    entries,
+    entries.filter((e) => !held.has(e.stationDbId)),
     sessions,
     new Map(ctx.stations.map((st) => [st.id, st.stationId])),
     ctx.log,
@@ -218,139 +165,15 @@ export async function clearSitePlanProfiles(
 }
 
 /**
- * The sessions whose TxProfile the depot plan owns: on a departure-aware site
- * with fleet charging on, every planned session; on any site, a session whose
- * station may still hold its plan profile (its clear is still due, and a
- * profile sent with the same id would be cleared with it).
+ * The sessions whose station may still hold a plan TxProfile from before: its
+ * clear is still due, and an EVSE limit sent with the same id would be
+ * cleared with it. Load management sends every other session its own.
  */
-export async function planOwnedSessionIds(
-  siteId: string,
-  strategy: LoadAllocationStrategy,
-): Promise<Set<string>> {
+export async function planOwnedSessionIds(siteId: string): Promise<Set<string>> {
   const stored = await getSitePlan(siteId);
-  const entries = parseStoredEntries(stored?.plan);
-  if (entries.length === 0) return new Set();
-  const planning = strategy === 'departure_aware' && (await isFleetChargingEnabled());
   return new Set(
-    entries
-      .filter((e) => (planning && e.left !== true) || liveProfile(e.profile))
+    parseStoredEntries(stored?.plan)
+      .filter((e) => liveProfile(e.profile))
       .map((e) => e.sessionId),
   );
-}
-
-/**
- * Sends the plan profiles of a departure-aware site after its station
- * limits: the station limit stays the ceiling (a station that refuses the
- * profile is held by its limit, the sum of its planned sessions). The sent
- * state is stored in the plan before each publish, and put back when the
- * publish fails, so the next cycle sends it again. Sessions that left the plan
- * get their profile cleared; with fleet charging off every profile is cleared.
- * Returns the number of profiles sent.
- */
-export async function dispatchDepotPlanProfiles(ctx: PlanDispatchContext): Promise<number> {
-  const nowMs = ctx.nowMs ?? Date.now();
-  const pubsub = ctx.pubsub ?? getPubSub();
-  if (!(await isFleetChargingEnabled())) {
-    await clearDepotPlanProfiles({ ...ctx, nowMs, pubsub });
-    return 0;
-  }
-  const stationIds = ctx.stations.map((s) => s.id);
-  const [stored, sessions] = await Promise.all([
-    getSitePlan(ctx.siteId),
-    listPlanSessions(stationIds),
-  ]);
-  if (stored == null) return 0;
-  const entries = parseStoredEntries(stored.plan);
-  const left = entries.filter((e) => e.left === true);
-  if (left.length > 0) {
-    await clearPlanProfiles(
-      ctx.siteId,
-      left,
-      sessions,
-      new Map(ctx.stations.map((st) => [st.id, st.stationId])),
-      ctx.log,
-      pubsub,
-      nowMs,
-    );
-  }
-  const slotIndex = storedSlotIndex(stored.slotStarts, nowMs);
-  const slots = storedSlots(stored.slotStarts, slotIndex);
-  const slotStartMs = slots[0]?.startMs;
-  if (slotStartMs == null || entries.length === 0) return 0;
-  // Nothing due this slot: no profile reads at all.
-  if (
-    sendCandidates(
-      { entries, sessions, stations: ctx.stations, reservedKw: ctx.reservedKw, nowMs },
-      slotStartMs,
-    ).length === 0
-  ) {
-    return 0;
-  }
-  const rejected = new Map<string, readonly ChargingRateUnit[]>();
-  for (const a of ctx.previous ?? []) {
-    if (a.rejectedUnits != null) rejected.set(a.stationDbId, a.rejectedUnits);
-  }
-  const inputs = await readPlanProfileInputs(ctx.stations, sessions);
-  const sends = planProfileSends({
-    entries,
-    sessions,
-    stations: ctx.stations,
-    reservedKw: ctx.reservedKw,
-    rates: stationRates(ctx.hierarchy, rejected),
-    stationMaxPeriods: inputs.stations,
-    evseMaxTuples: inputs.evses,
-    sessionPhases: inputs.phases,
-    ocpp21Stations: inputs.ocpp21,
-    sessionCapKw: planSessionCapsKw(ctx.stations, ctx.evseLimits),
-    slots,
-    slotIndex,
-    nowMs,
-  });
-  if (sends.length === 0) return 0;
-  await patchSitePlanEntries(
-    ctx.siteId,
-    sends.map((send) => ({
-      sessionId: send.sessionId,
-      patch: { profile: send.profile as unknown as Record<string, unknown> },
-    })),
-  );
-  let sent = 0;
-  const failed: PlanProfileSend[] = [];
-  for (const send of sends) {
-    try {
-      await publishOcppCommand(pubsub, {
-        stationId: send.stationOcppId,
-        action: 'SetChargingProfile',
-        payload: send.payload as unknown as Record<string, unknown>,
-        noQueue: true,
-      });
-      sent += 1;
-    } catch (err: unknown) {
-      ctx.log.warn(
-        { err, siteId: ctx.siteId, stationId: send.stationOcppId, sessionId: send.sessionId },
-        'Plan profile not sent, the next cycle sends it again',
-      );
-      failed.push(send);
-    }
-  }
-  if (failed.length > 0) {
-    try {
-      await patchSitePlanEntries(
-        ctx.siteId,
-        failed.map((send) => ({
-          sessionId: send.sessionId,
-          patch: {
-            profile:
-              send.previous != null ? (send.previous as unknown as Record<string, unknown>) : null,
-          },
-        })),
-      );
-    } catch (err: unknown) {
-      ctx.log.warn(
-        { err, siteId: ctx.siteId },
-        'Plan profile state not restored after a failed send',
-      );
-    }
-  }
-  return sent;
 }

@@ -7,6 +7,7 @@ import { and, eq } from 'drizzle-orm';
 import {
   db,
   chargingStations,
+  stationUnits,
   circuitPhaseDefault,
   clearUnitLoadBudget,
   readStationUnits,
@@ -14,6 +15,7 @@ import {
   setUnitLoadBudget,
   unitChargingKind,
 } from '@evtivity/database';
+import { buildUnitStatusSubquery } from '@evtivity/services/station-derived-status';
 import type { UnitLoadBudgetInput } from '@evtivity/database';
 import { hasAtMostDecimals } from '@evtivity/lib';
 import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/lib/load-allocation';
@@ -102,6 +104,11 @@ const unitBudgetsItem = z
           .object({
             unitId: z.string().describe('Station Unit ID'),
             name: z.string().describe('Unit name'),
+            status: z
+              .string()
+              .describe(
+                'The status the unit shows: the station status rule applied to the unit connectors',
+              ),
             evseNumbers: z.array(z.number().int()).describe('OCPP EVSE numbers of the unit'),
             chargingKind: z
               .enum(['ac', 'dc', 'mixed'])
@@ -152,6 +159,12 @@ async function sendRefusal(reply: FastifyReply, reason: string): Promise<void> {
       await reply.status(400).send({
         error: 'The unit holds AC and DC EVSEs: it takes no budget',
         code: 'UNIT_LOAD_BUDGET_MIXED_UNIT',
+      });
+      return;
+    case 'active_session':
+      await reply.status(409).send({
+        error: 'The station has an active charging session',
+        code: 'STATION_HAS_ACTIVE_SESSION',
       });
       return;
     default:
@@ -220,11 +233,19 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      const [units, budgets, defaultPhases] = await Promise.all([
+      const [units, budgets, defaultPhases, statuses] = await Promise.all([
         readStationUnits(station.id),
         readUnitLoadBudgets([station.id]),
         circuitPhaseDefault(db, station.circuitId),
+        db
+          .select({
+            unitId: stationUnits.id,
+            status: buildUnitStatusSubquery(stationUnits.stationId, stationUnits.id),
+          })
+          .from(stationUnits)
+          .where(eq(stationUnits.stationId, station.id)),
       ]);
+      const statusByUnit = new Map(statuses.map((row) => [row.unitId, row.status]));
       const byUnit = new Map(budgets.map((b) => [b.unitId, b]));
       const kinds = await Promise.all(units.map((u) => unitChargingKind(db, u.id)));
       return {
@@ -235,6 +256,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
           return {
             unitId: unit.id,
             name: unit.name,
+            status: statusByUnit.get(unit.id) ?? 'unknown',
             evseNumbers: unit.evseNumbers,
             chargingKind: kinds[index] ?? null,
             budget:
@@ -263,7 +285,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Set the budget of a Station Unit',
         description:
-          'An AC unit takes a current per phase, a DC unit a power. A unit whose EVSEs mix AC and DC takes no budget (400 UNIT_LOAD_BUDGET_MIXED_UNIT), and a budget of the other kind answers 400 UNIT_LOAD_BUDGET_KIND_MISMATCH. An AC budget without phases takes the phases of the station circuit.',
+          'An AC unit takes a current per phase, a DC unit a power. A unit whose EVSEs mix AC and DC takes no budget (400 UNIT_LOAD_BUDGET_MIXED_UNIT), and a budget of the other kind answers 400 UNIT_LOAD_BUDGET_KIND_MISMATCH. An AC budget without phases takes the phases of the station circuit. The first budget of a station balanced per EVSE on the Whole-Station Limit (station_max or no pick) sets its limit method to evse_defaults_l1 in the same commit; that write is refused while the station charges (409 STATION_HAS_ACTIVE_SESSION).',
         operationId: 'setStationUnitLoadBudget',
         security: [{ bearerAuth: [] }],
         params: zodSchema(unitParams),
@@ -280,6 +302,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
             { field: z.string().optional().describe('The input to fix') },
           ),
           404: notFound,
+          409: errorWith('Active charging session', [ERROR_CODES.STATION_HAS_ACTIVE_SESSION]),
         },
       },
     },

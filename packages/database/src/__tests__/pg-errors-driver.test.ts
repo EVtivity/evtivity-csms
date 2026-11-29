@@ -41,6 +41,7 @@ async function listen(onSocket: (socket: net.Socket) => void): Promise<number> {
 
 async function queryError(port: number): Promise<unknown> {
   const sql = postgres(`postgres://evtivity:evtivity@127.0.0.1:${String(port)}/evtivity`, {
+    infer: true,
     connection: { application_name: connectionName() },
     connect_timeout: 1,
     // No type lookup after the startup, so the test statement is the first one sent.

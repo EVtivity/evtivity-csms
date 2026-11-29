@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * OCPP 2.1 composite schedule (K08) of the simulator: combines the stored
- * charging profiles that apply to an EVSE with the EVSE's local limit.
+ * OCPP 2.1 composite schedule (K08), shared by the station simulator and the
+ * Charging Limit Check: combines the charging profiles that apply to an EVSE
+ * with the EVSE's local limit.
  *
  * At every point in time the valid profile with the highest stackLevel of each
  * purpose sets that purpose's limit (an EVSE-specific profile wins over one on

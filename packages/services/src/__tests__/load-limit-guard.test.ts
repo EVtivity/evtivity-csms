@@ -44,6 +44,7 @@ const RECORD_NAMES = new Set([
   'limitMightKw',
   'limitTransition',
   'creditTransition',
+  'txProfiles',
 ]);
 
 /**

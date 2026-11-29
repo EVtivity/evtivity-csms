@@ -10,7 +10,15 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '../ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../ui/dialog';
+import { Alert, AlertDescription } from '../ui/alert';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 
 afterEach(() => {
@@ -300,5 +308,104 @@ describe('Dialog', () => {
       if (form != null) fireEvent.submit(form);
       expect(onConfirm).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('Dialog on phones', () => {
+  it('keeps its content to one shrinkable column so long ids wrap', () => {
+    render(
+      <Dialog open onOpenChange={() => {}}>
+        <DialogContent>
+          <DialogHeader data-testid="header">
+            <DialogTitle>EM4-MASTER-01-VERY-LONG-STATION-IDENTIFIER</DialogTitle>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('grid-cols-1');
+    expect(dialog.className).toContain('break-words');
+    // The title stays clear of the absolute close button.
+    expect(screen.getByTestId('header').className).toContain('pr-6');
+  });
+
+  it('resets the text styles it would inherit from a nowrap table cell it is opened from', () => {
+    render(
+      <table>
+        <tbody>
+          <tr>
+            <td className="whitespace-nowrap text-xs">
+              <Dialog open onOpenChange={() => {}}>
+                <DialogContent>
+                  <DialogTitle>Check</DialogTitle>
+                </DialogContent>
+              </Dialog>
+            </td>
+          </tr>
+        </tbody>
+      </table>,
+    );
+    const root = screen.getByTestId('dialog-backdrop').parentElement;
+    expect(root?.className).toContain('whitespace-normal');
+    expect(root?.className).toContain('text-base');
+    expect(root?.className).toContain('font-normal');
+    expect(root?.className).toContain('text-start');
+  });
+
+  it('ConfirmDialog scrolls its message and children between a fixed title and footer', () => {
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => {}}
+        title="Remove station"
+        description="Remove it from the circuit."
+        confirmLabel="Remove"
+        onConfirm={() => {}}
+      >
+        <p>Long error</p>
+      </ConfirmDialog>,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('max-h-[90dvh]');
+    const body = dialog.querySelector('[data-dialog-body]');
+    expect(body?.contains(screen.getByText('Long error'))).toBe(true);
+    expect(body?.contains(screen.getByText('Remove it from the circuit.'))).toBe(true);
+    expect(body?.contains(dialog.querySelector('h2'))).toBe(false);
+    expect(body?.contains(screen.getByRole('button', { name: 'Remove' }))).toBe(false);
+  });
+
+  it('ConfirmDialog asForm keeps the scrolling body and the footer in its form', () => {
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => {}}
+        title="Rename"
+        description="New name."
+        confirmLabel="Save"
+        onConfirm={() => {}}
+        asForm
+      >
+        <input aria-label="Name" />
+      </ConfirmDialog>,
+    );
+    const form = screen.getByRole('dialog').querySelector('form');
+    expect(form?.querySelector('[data-dialog-body]')?.contains(screen.getByLabelText('Name'))).toBe(
+      true,
+    );
+    expect(form?.contains(screen.getByRole('button', { name: 'Save' }))).toBe(true);
+  });
+});
+
+describe('Alert', () => {
+  it('lets its text column shrink so a long message wraps inside the alert', () => {
+    render(
+      <Alert data-testid="alert">
+        <svg />
+        <AlertDescription>no-spaces-in-this-very-long-error-message</AlertDescription>
+      </Alert>,
+    );
+    const alert = screen.getByTestId('alert');
+    expect(alert.className).toContain('[&>div]:min-w-0');
+    expect(alert.className).toContain('break-words');
   });
 });

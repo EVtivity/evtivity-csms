@@ -53,6 +53,77 @@ describe('sessionProfileCapFrom', () => {
     ).toBeCloseTo(3.68, 9);
   });
 
+  it('caps a session on a connector method at its EVSE connector default, 0 without one', () => {
+    const connector = [
+      {
+        stationId: 'CS-1',
+        stationDbId: 'sta_1',
+        allocatedKw: 22,
+        method: 'evse_defaults',
+        evseDefaults: [
+          { evseNumber: 2, unitId: 'u1', kind: 'ac', limitA: 12.8, limitKw: 8.832, rateUnit: 'A' },
+        ],
+      },
+    ];
+    const base = {
+      appliedAllocations: connector,
+      managed: true,
+      loadLimitMethod: 'evse_defaults_l0',
+    };
+    const onTwo = sessionProfileCapFrom(input({ ...base, evseNumber: 2 }));
+    expect(onTwo).toEqual({
+      capKw: 8.832,
+      perEvse: true,
+      station: {
+        managed: true,
+        loadManagementEnabled: true,
+        loadLimitMethod: 'evse_defaults_l0',
+      },
+    });
+    expect(sessionProfileCapFrom(input({ ...base, evseNumber: 3 }))).toEqual({
+      capKw: 0,
+      perEvse: true,
+      station: {
+        managed: true,
+        loadManagementEnabled: true,
+        loadLimitMethod: 'evse_defaults_l0',
+      },
+    });
+    // A one-phase car gets the default's current on its one phase.
+    expect(
+      sessionProfileCapFrom(input({ ...base, evseNumber: 2, evPhases: 'L1' })).capKw,
+    ).toBeCloseTo((12.8 * 230) / 1000, 9);
+    // A refusal of per-EVSE TxProfiles does not lift the connector method.
+    expect(
+      sessionProfileCapFrom(input({ ...base, evseNumber: 2, evseLimitsRefused: true })).perEvse,
+    ).toBe(true);
+  });
+
+  it('names the station as load management knows it, for the TxProfile send decision', () => {
+    const base = {
+      transactionId: 'tx-1',
+      stationDbId: 'sta_1',
+      kind: 'ac' as const,
+      evPhases: null,
+      tariffMaxCurrentA: null,
+      circuit: null,
+      appliedAllocations: null,
+      managed: true,
+      loadManagementEnabled: true,
+      loadLimitMethod: 'evse_defaults_l1',
+    };
+    expect(sessionProfileCapFrom(base).station).toEqual({
+      managed: true,
+      loadManagementEnabled: true,
+      loadLimitMethod: 'evse_defaults_l1',
+    });
+    expect(sessionProfileCapFrom({ ...base, managed: false }).station?.managed).toBe(false);
+    expect(
+      sessionProfileCapFrom({ ...base, loadManagementEnabled: false }).station
+        ?.loadManagementEnabled,
+    ).toBe(false);
+  });
+
   it('caps at the EVSE limit load management holds for the transaction', () => {
     expect(sessionProfileCapFrom(input({ appliedAllocations: applied(6.9) })).capKw).toBe(6.9);
     expect(

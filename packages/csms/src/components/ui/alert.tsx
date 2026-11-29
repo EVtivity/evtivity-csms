@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 // description text. The previous implementation absolutely positioned the SVG
 // at the top-left, which left single-line alerts looking misaligned.
 const alertVariants = cva(
-  'relative w-full rounded-lg border p-4 flex items-center gap-3 [&>svg]:h-4 [&>svg]:w-4 [&>svg]:shrink-0',
+  'relative w-full rounded-lg border p-4 flex items-center gap-3 break-words [&>div]:min-w-0 [&>svg]:h-4 [&>svg]:w-4 [&>svg]:shrink-0',
   {
     variants: {
       variant: {

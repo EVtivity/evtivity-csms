@@ -78,7 +78,11 @@ import {
   reportedFieldChange,
   type ReportedStationField,
 } from '../lib/station-reported-fields.js';
-import { assertProfileIdAllowed, maxExternalConstraintsIds } from '../lib/charging-profile-id.js';
+import {
+  assertNotLimitCheckProfileId,
+  assertProfileIdAllowed,
+  maxExternalConstraintsIds,
+} from '../lib/charging-profile-id.js';
 import {
   loadManagementProfileConflict,
   templateProfilePayload,
@@ -5885,7 +5889,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.get(
     '/stations/:id/charging-profiles',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorize('smartCharging:read')],
       schema: {
         tags: ['Stations'],
         summary: 'List charging profiles for a station',
@@ -5973,7 +5977,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/charging-profiles/refresh',
     {
-      onRequest: [authorize(...ocppCommandRoutePermissions('GetChargingProfiles'))],
+      onRequest: [authorize('smartCharging:write')],
       schema: {
         tags: ['Stations'],
         summary: 'Refresh charging profiles from the station via OCPP GetChargingProfiles',
@@ -6093,7 +6097,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/charging-profiles/composite',
     {
-      onRequest: [authorize(...ocppCommandRoutePermissions('GetCompositeSchedule'))],
+      onRequest: [authorize('smartCharging:write')],
       schema: {
         tags: ['Stations'],
         summary: 'Get composite charging schedule from the station',
@@ -6213,7 +6217,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/charging-profiles/clear',
     {
-      onRequest: [authorize(...ocppCommandRoutePermissions('ClearChargingProfile'))],
+      onRequest: [authorize('smartCharging:write')],
       schema: {
         tags: ['Stations'],
         summary: 'Clear charging profiles from the station',
@@ -6379,7 +6383,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/charging-profiles/push',
     {
-      onRequest: [authorize(...ocppCommandRoutePermissions('SetChargingProfile'))],
+      onRequest: [authorize('smartCharging:write')],
       schema: {
         tags: ['Stations'],
         summary: 'Push a charging profile template to this station',
@@ -6479,6 +6483,7 @@ export function stationRoutes(app: FastifyInstance): void {
       const maxExternalId = isOcpp21(station.ocppProtocol)
         ? (await maxExternalConstraintsIds([id])).get(id)
         : undefined;
+      assertNotLimitCheckProfileId(template.profileId);
       if (isOcpp21(station.ocppProtocol)) {
         assertProfileIdAllowed(template.profileId, maxExternalId);
       }

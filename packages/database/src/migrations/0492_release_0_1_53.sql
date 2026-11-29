@@ -363,3 +363,137 @@ WHERE jsonb_typeof(slm.applied_allocations) = 'array'
     WHERE jsonb_typeof(x.e) = 'object' AND NOT (x.e ? 'limit')
   );
 -- end of load management block D
+--> statement-breakpoint
+-- v0.1.53 simulator device profiles: a simulator station that answers like one
+-- named charger model instead of the OCPP specification. Null on every existing
+-- row: the station follows the specification of its OCPP version.
+ALTER TABLE "css_stations" ADD COLUMN IF NOT EXISTS "device_profile" varchar(40);
+--> statement-breakpoint
+ALTER TABLE "css_stations" DROP CONSTRAINT IF EXISTS "css_stations_device_profile_check";
+--> statement-breakpoint
+ALTER TABLE "css_stations" ADD CONSTRAINT "css_stations_device_profile_check"
+  CHECK ("device_profile" IS NULL OR "device_profile" IN ('abl_em4'));
+-- end of simulator device profile block
+--> statement-breakpoint
+-- v0.1.53 limit method and proven rate units: how load management holds a
+-- station to its allocation (null: not confirmed, one station limit as before),
+-- and the charging rate units the station accepted a load management limit in.
+-- Null on every existing row.
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "load_limit_method" varchar(24);
+--> statement-breakpoint
+ALTER TABLE "charging_stations" DROP CONSTRAINT IF EXISTS "charging_stations_load_limit_method_check";
+--> statement-breakpoint
+-- History note: an earlier build of this unreleased file stored the EVSE Default Limits
+-- method as connector_defaults_l1 and _l0 (and the station entry method connector_defaults).
+UPDATE "charging_stations"
+SET "load_limit_method" = replace("load_limit_method", 'connector_defaults_', 'evse_defaults_')
+WHERE "load_limit_method" IN ('connector_defaults_l1', 'connector_defaults_l0');
+--> statement-breakpoint
+UPDATE "site_load_management"
+SET "applied_allocations" = replace(
+  "applied_allocations"::text, '"method": "connector_defaults"', '"method": "evse_defaults"'
+)::jsonb
+WHERE "applied_allocations"::text LIKE '%"method": "connector_defaults"%';
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_load_limit_method_check"
+  CHECK ("load_limit_method" IS NULL OR "load_limit_method" IN ('station_max', 'evse_defaults_l1', 'evse_defaults_l0'));
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "load_limit_rate_units" varchar(3);
+--> statement-breakpoint
+ALTER TABLE "charging_stations" DROP CONSTRAINT IF EXISTS "charging_stations_load_limit_rate_units_check";
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_load_limit_rate_units_check"
+  CHECK ("load_limit_rate_units" IS NULL OR "load_limit_rate_units" IN ('A', 'W', 'A,W'));
+-- end of limit method block
+--> statement-breakpoint
+-- v0.1.53 held charging stations: since when load management holds a charging
+-- station it cannot bound until its sessions end, and when operators were told.
+-- Null on every existing row.
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "load_held_since" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "load_held_alerted_at" timestamp with time zone;
+-- end of held charging station block
+--> statement-breakpoint
+-- v0.1.53 unavoidable breach: the nodes charging stations load management cannot bound
+-- put over their limit, the stations, and since when. Null on every existing row.
+ALTER TABLE "site_load_management" ADD COLUMN IF NOT EXISTS "unbound_breach" jsonb;
+-- end of unavoidable breach block
+--> statement-breakpoint
+-- v0.1.53 load management, block E: the Charging Limit Check runs of a station
+-- (one open run per station). A new table: every statement is idempotent.
+CREATE TABLE IF NOT EXISTS "station_limit_checks" (
+  "id" text PRIMARY KEY NOT NULL,
+  "station_id" text NOT NULL,
+  "status" varchar(16) DEFAULT 'running' NOT NULL,
+  "incomplete_reason" varchar(32),
+  "ocpp_protocol" varchar(20),
+  "firmware_version" varchar(255),
+  "started_by" text,
+  "started_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "finished_at" timestamp with time zone,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "busy_until" timestamp with time zone,
+  "steps" jsonb DEFAULT '[]'::jsonb NOT NULL,
+  "known_profiles" jsonb,
+  "pending_clears" jsonb DEFAULT '[]'::jsonb NOT NULL,
+  "result" jsonb,
+  "applied_method" varchar(32),
+  "applied_by" text,
+  "applied_at" timestamp with time zone,
+  "follow_state" varchar(16) DEFAULT 'pending' NOT NULL,
+  "follow_evidence" jsonb
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_station_id_charging_stations_id_fk"
+    FOREIGN KEY ("station_id") REFERENCES "charging_stations"("id") ON DELETE cascade;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_started_by_users_id_fk"
+    FOREIGN KEY ("started_by") REFERENCES "users"("id") ON DELETE set null;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_applied_by_users_id_fk"
+    FOREIGN KEY ("applied_by") REFERENCES "users"("id") ON DELETE set null;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" DROP CONSTRAINT IF EXISTS "station_limit_checks_status_check";
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_status_check"
+  CHECK ("status" IN ('running', 'completed', 'incomplete', 'cancelled'));
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" DROP CONSTRAINT IF EXISTS "station_limit_checks_method_check";
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" DROP COLUMN IF EXISTS "proposed_method";
+--> statement-breakpoint
+UPDATE "station_limit_checks"
+SET "applied_method" = replace("applied_method", 'connector_defaults_', 'evse_defaults_')
+WHERE "applied_method" IN ('connector_defaults_l1', 'connector_defaults_l0');
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_method_check"
+  CHECK ("applied_method" IS NULL OR "applied_method" IN ('station_max', 'evse_defaults_l1', 'evse_defaults_l0'));
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" DROP CONSTRAINT IF EXISTS "station_limit_checks_incomplete_reason_check";
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_incomplete_reason_check"
+  CHECK ("incomplete_reason" IS NULL OR "incomplete_reason" IN ('session_started', 'station_not_idle', 'station_offline', 'abandoned', 'command_failed'));
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" DROP CONSTRAINT IF EXISTS "station_limit_checks_follow_check";
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" ADD CONSTRAINT "station_limit_checks_follow_check"
+  CHECK ("follow_state" IN ('pending', 'confirmed', 'not_followed'));
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_station_limit_checks_station"
+  ON "station_limit_checks" ("station_id", "started_at" DESC, "id" DESC);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_station_limit_checks_running"
+  ON "station_limit_checks" ("station_id") WHERE "status" = 'running';
+--> statement-breakpoint
+ALTER TABLE "station_limit_checks" ADD COLUMN IF NOT EXISTS "out_of_date_at" timestamp with time zone;
+--> statement-breakpoint
+INSERT INTO cronjobs (name, schedule, status, next_run_at)
+SELECT 'limit-check-cleanup', '*/5 * * * *', 'pending', NOW()
+WHERE NOT EXISTS (SELECT 1 FROM cronjobs WHERE name = 'limit-check-cleanup');
+-- end of load management block E

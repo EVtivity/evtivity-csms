@@ -87,7 +87,7 @@ export async function refreshCreditProfiles(
       refresh: true,
     }),
     holdRaises: false,
-    counted: countedLimits(applied, previousById, storedLimits, nowMs, new Map()),
+    counted: countedLimits(applied, previousById, storedLimits, nowMs),
     log,
   });
 }
@@ -102,13 +102,10 @@ export function countedLimits(
   previousById: ReadonlyMap<string, AppliedAllocation>,
   storedLimits: ReadonlyMap<string, StoredLimit>,
   nowMs: number,
-  boxChecks: ReadonlyMap<string, (entry: AppliedAllocation) => boolean>,
 ): Map<string, CountedLimit> {
   const counted = new Map<string, CountedLimit>();
   for (const entry of applied) {
-    const boxesHold = boxChecks.get(entry.stationDbId);
     counted.set(entry.stationDbId, {
-      ...(boxesHold != null ? { boxesHold } : {}),
       countedKw: mightEnforceKw(previousById.get(entry.stationDbId), {
         nowMs,
         storedLimit: storedLimits.get(entry.stationDbId) ?? null,

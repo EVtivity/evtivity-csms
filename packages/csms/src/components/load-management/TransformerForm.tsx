@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
+import { FieldLabel } from './FieldHint';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
 import {
@@ -235,25 +236,64 @@ export function TransformerForm({
           </DialogTitle>
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit} noValidate>
-          <DialogBody className="grid gap-6">
-            <div className="grid gap-2">
-              <Label htmlFor="transformer-kind">{t('loadManagement.transformerKind')}</Label>
-              <Select
-                id="transformer-kind"
-                value={kind}
-                onChange={(e) => {
-                  changeKind(e.target.value as TransformerKind);
-                }}
-                className={invalidClass('kind')}
-              >
-                <option value="service">{t('loadManagement.kindService')}</option>
-                <option value="step_down">{t('loadManagement.kindStepDown')}</option>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {kind === 'service'
-                  ? t('loadManagement.kindServiceHelp')
-                  : t('loadManagement.kindStepDownHelp')}
-              </p>
+          <DialogBody className="grid grid-cols-1 gap-6">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-start">
+              <div className="grid gap-2">
+                <FieldLabel
+                  htmlFor="transformer-kind"
+                  label={t('loadManagement.transformerKind')}
+                  hint={
+                    kind === 'service'
+                      ? t('loadManagement.kindServiceHelp')
+                      : t('loadManagement.kindStepDownHelp')
+                  }
+                />
+                <Select
+                  id="transformer-kind"
+                  value={kind}
+                  onChange={(e) => {
+                    changeKind(e.target.value as TransformerKind);
+                  }}
+                  className={invalidClass('kind')}
+                >
+                  <option value="service">{t('loadManagement.kindService')}</option>
+                  <option value="step_down">{t('loadManagement.kindStepDown')}</option>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <FieldLabel
+                  htmlFor="transformer-kva"
+                  label={t('loadManagement.ratedKva')}
+                  hint={t('loadManagement.ratedKvaHelp')}
+                />
+                <Select
+                  id="transformer-kva"
+                  value={kvaChoice}
+                  onChange={(e) => {
+                    setKvaChoice(e.target.value);
+                  }}
+                  className={invalidClass('ratedKva')}
+                >
+                  <option value={UNRATED}>{t('loadManagement.ratedKvaUnknown')}</option>
+                  {standardKvaRatings(kind).map((kva) => (
+                    <option key={kva} value={String(kva)}>
+                      {formatKva(kva)}
+                    </option>
+                  ))}
+                  <option value={CUSTOM}>{t('loadManagement.ratedKvaCustom')}</option>
+                </Select>
+                {kvaChoice === CUSTOM && (
+                  <DecimalInput
+                    id="transformer-custom-kva"
+                    value={customKva}
+                    onChange={setCustomKva}
+                    className={invalidClass('ratedKva')}
+                  />
+                )}
+                {fieldError('ratedKva') != null && (
+                  <p className="text-sm text-destructive">{fieldError('ratedKva')}</p>
+                )}
+              </div>
             </div>
 
             <div className="grid gap-2">
@@ -274,45 +314,6 @@ export function TransformerForm({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div className="grid gap-2">
-                <Label htmlFor="transformer-kva">{t('loadManagement.ratedKva')}</Label>
-                <Select
-                  id="transformer-kva"
-                  value={kvaChoice}
-                  onChange={(e) => {
-                    setKvaChoice(e.target.value);
-                  }}
-                  className={invalidClass('ratedKva')}
-                >
-                  <option value={UNRATED}>{t('loadManagement.ratedKvaUnknown')}</option>
-                  {standardKvaRatings(kind).map((kva) => (
-                    <option key={kva} value={String(kva)}>
-                      {formatKva(kva)}
-                    </option>
-                  ))}
-                  <option value={CUSTOM}>{t('loadManagement.ratedKvaCustom')}</option>
-                </Select>
-              </div>
-              {kvaChoice === CUSTOM && (
-                <div className="grid gap-2">
-                  <Label htmlFor="transformer-custom-kva">{t('loadManagement.customKva')}</Label>
-                  <DecimalInput
-                    id="transformer-custom-kva"
-                    value={customKva}
-                    onChange={setCustomKva}
-                    className={invalidClass('ratedKva')}
-                  />
-                  {fieldError('ratedKva') != null && (
-                    <p className="text-sm text-destructive">{fieldError('ratedKva')}</p>
-                  )}
-                </div>
-              )}
-            </div>
-            <p className="-mt-4 text-xs text-muted-foreground">
-              {t('loadManagement.ratedKvaHelp')}
-            </p>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
                 <Label htmlFor="transformer-phases">{t('loadManagement.phases')}</Label>
                 <Select
                   id="transformer-phases"
@@ -329,7 +330,11 @@ export function TransformerForm({
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="transformer-voltage">{t('loadManagement.secondaryVoltage')}</Label>
+                <FieldLabel
+                  htmlFor="transformer-voltage"
+                  label={t('loadManagement.secondaryVoltage')}
+                  {...(phases === 3 ? { hint: t('loadManagement.threePhaseVoltageHint') } : {})}
+                />
                 <Select
                   id="transformer-voltage"
                   value={voltage}
@@ -345,21 +350,19 @@ export function TransformerForm({
                     </option>
                   ))}
                 </Select>
-                {fieldError('secondaryVoltageV') != null ? (
+                {fieldError('secondaryVoltageV') != null && (
                   <p className="text-sm text-destructive">{fieldError('secondaryVoltageV')}</p>
-                ) : (
-                  phases === 3 && (
-                    <p className="text-xs text-muted-foreground">
-                      {t('loadManagement.threePhaseVoltageHint')}
-                    </p>
-                  )
                 )}
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div className="grid gap-2">
-                <Label htmlFor="transformer-power-factor">{t('loadManagement.powerFactor')}</Label>
+                <FieldLabel
+                  htmlFor="transformer-power-factor"
+                  label={t('loadManagement.powerFactor')}
+                  hint={t('loadManagement.powerFactorHelp')}
+                />
                 <DecimalInput
                   id="transformer-power-factor"
                   value={powerFactor}
@@ -367,18 +370,16 @@ export function TransformerForm({
                   decimalScale={2}
                   className={invalidClass('powerFactor')}
                 />
-                {fieldError('powerFactor') != null ? (
+                {fieldError('powerFactor') != null && (
                   <p className="text-sm text-destructive">{fieldError('powerFactor')}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t('loadManagement.powerFactorHelp')}
-                  </p>
                 )}
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="transformer-loading-limit">
-                  {t('loadManagement.loadingLimit')}
-                </Label>
+                <FieldLabel
+                  htmlFor="transformer-loading-limit"
+                  label={t('loadManagement.loadingLimit')}
+                  hint={t('loadManagement.loadingLimitHelp')}
+                />
                 <Input
                   id="transformer-loading-limit"
                   type="number"
@@ -389,12 +390,8 @@ export function TransformerForm({
                   }}
                   className={invalidClass('loadingLimitPercent')}
                 />
-                {fieldError('loadingLimitPercent') != null ? (
+                {fieldError('loadingLimitPercent') != null && (
                   <p className="text-sm text-destructive">{fieldError('loadingLimitPercent')}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t('loadManagement.loadingLimitHelp')}
-                  </p>
                 )}
               </div>
             </div>
@@ -414,7 +411,11 @@ export function TransformerForm({
 
             {kind === 'step_down' && (
               <div className="grid gap-2">
-                <Label htmlFor="transformer-fed-from">{t('loadManagement.fedFromPanel')}</Label>
+                <FieldLabel
+                  htmlFor="transformer-fed-from"
+                  label={t('loadManagement.fedFromPanel')}
+                  hint={t('loadManagement.fedFromPanelHelp')}
+                />
                 <Select
                   id="transformer-fed-from"
                   value={fedFromPanelId}
@@ -430,12 +431,8 @@ export function TransformerForm({
                     </option>
                   ))}
                 </Select>
-                {fieldError('fedFromPanelId') != null ? (
+                {fieldError('fedFromPanelId') != null && (
                   <p className="text-sm text-destructive">{fieldError('fedFromPanelId')}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {t('loadManagement.fedFromPanelHelp')}
-                  </p>
                 )}
               </div>
             )}

@@ -369,6 +369,10 @@ export {
   recordEvseLimitAccepted,
   recordPhaseToUseRefused,
   writeLoadManagementRecords,
+  recordStationRateUnit,
+  setStationLoadLimitMethod,
+  setStationLoadBalancingMode,
+  type BalancingModeWrite,
 } from './lib/load-management-state.js';
 export {
   loadManagementCycleStart,
@@ -377,7 +381,11 @@ export {
   requestLoadManagementRecompute,
 } from './lib/load-management-recompute.js';
 export type { LoadManagementRecomputeTarget } from './lib/load-management-recompute.js';
-export { claimAndLogAllocations, recordAllocationEntryReply } from './lib/load-allocation-log.js';
+export {
+  claimAndLogAllocations,
+  recentCreditProfileIds,
+  recordAllocationEntryReply,
+} from './lib/load-allocation-log.js';
 export {
   currentLoadManagementFence,
   loadManagementFenceHolds,
@@ -430,6 +438,18 @@ export type {
   UnitLoadBudgetRow,
   UnitLoadBudgetView,
 } from './lib/load-management-unit-budgets.js';
+export {
+  claimHeldStationAlerts,
+  LOAD_HELD_ALERT_MINUTES,
+  parseUnboundBreach,
+  recordHeldStations,
+  recordUnboundBreach,
+} from './lib/load-management-held-stations.js';
+export type {
+  HeldStationAlert,
+  UnboundBreach,
+  UnboundBreachRecord,
+} from './lib/load-management-held-stations.js';
 export {
   createEnergyAsset,
   deleteEnergyAsset,
@@ -788,7 +808,6 @@ export {
   patchSitePlanEntries,
   pruneEndedDepartures,
   readinessUpdateSql,
-  recordChargingPlanProfileReply,
   updateDepartureSchedule,
   updateScheduledDeparture,
   vehicleDayDepartureCounts,
@@ -855,8 +874,6 @@ export type {
   NewVehicleDeparture,
   NewVehicleDepartureSchedule,
   PlanDepartureRow,
-  PlanProfileReplyOptions,
-  PlanProfileReplyOutcome,
   PlanSessionRow,
   ScheduleChanges,
   SitePlanSettings,

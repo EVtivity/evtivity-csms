@@ -5,7 +5,6 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, type Mock }
 import type { EventBus, DomainEvent, PubSubClient } from '@evtivity/lib';
 import { isDcConnector } from '@evtivity/lib/connector-power';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
-import { planProfileHash } from '@evtivity/services/charging-plan-profile-hash';
 
 // SQL mock: records every tagged-template call (strings + interpolated values)
 // and returns configurable results per call index. `count` is derived so
@@ -105,6 +104,11 @@ const mockApplyReservationCancellation = vi.fn().mockResolvedValue({
   feeCurrency: null,
 });
 const mockNotifyReservationDriver = vi.fn().mockResolvedValue(undefined);
+const mockMarkLimitChecksOutOfDate = vi.fn().mockResolvedValue(true);
+vi.mock('@evtivity/services/station-limit-check-marks', () => ({
+  markStationLimitChecksOutOfDate: (...args: unknown[]) =>
+    mockMarkLimitChecksOutOfDate(...args) as unknown,
+}));
 vi.mock('@evtivity/services/reservation-expiry', () => ({
   cancelHoldsForStationOutage: (...args: unknown[]) =>
     mockCancelHoldsForStationOutage(...args) as unknown,
@@ -227,7 +231,6 @@ vi.mock('../../../database/src/lib/audit.js', () => ({
   writeAudit: (...args: unknown[]) => mockWriteAudit(...args) as unknown,
 }));
 
-const mockRecordPlanReply = vi.hoisted(() => vi.fn());
 const mockMarkSitePlanStale = vi.hoisted(() => vi.fn());
 const mockRecordAllocationReply = vi.hoisted(() => vi.fn());
 
@@ -235,7 +238,6 @@ vi.mock('@evtivity/database', async () => ({
   // The session audit of a CSMS stop or fault (tested in payment-stop.test.ts).
   writeCsmsSessionAudit: vi.fn().mockResolvedValue(undefined),
   // The depot plan writes (tested in database charging-plan-state.test.ts).
-  recordChargingPlanProfileReply: mockRecordPlanReply,
   markSitePlanStale: mockMarkSitePlanStale,
   // The allocation log reply write (tested on a real database, integration 190).
   recordAllocationEntryReply: mockRecordAllocationReply,
@@ -754,6 +756,24 @@ describe('Event projections - coverage round 2', () => {
       expect(sqlCalls[1]?.strings.join('')).toContain('UPDATE site_load_management');
     });
 
+    it('marks the Charging Limit Check out of date when a boot reports another firmware', async () => {
+      planProtocol = 'ocpp2.1';
+      await setup();
+      setupSqlResults(
+        STA,
+        [{ onboarding_status: 'accepted', firmware_version: '0.9' }],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [{ site_id: null }],
+        [{ ocpp_protocol: 'ocpp2.1' }],
+      );
+      await emit('ocpp.BootNotification', 'CS-1', { firmwareVersion: '1.0', model: 'M' });
+      expect(mockMarkLimitChecksOutOfDate).toHaveBeenCalledWith(expect.anything(), 'sta_0001');
+    });
+
     it('accepted station: leaves availability alone and pushes 2.1 SetVariables config', async () => {
       mockGetDataPlanValues.mockResolvedValue(
         planValues({
@@ -768,7 +788,7 @@ describe('Event projections - coverage round 2', () => {
       await setup();
       setupSqlResults(
         STA, // resolveStationUuid
-        [{ onboarding_status: 'accepted' }], // SELECT onboarding_status
+        [{ onboarding_status: 'accepted', firmware_version: '1.0' }], // SELECT onboarding_status
         [], // UPDATE charging_stations (accepted)
         [], // reset the status report timestamps (new ordering epoch)
         [], // UPDATE firmware_state (a reboot ends an install)
@@ -782,6 +802,7 @@ describe('Event projections - coverage round 2', () => {
         model: 'M',
         vendorName: 'Acme',
       });
+      expect(mockMarkLimitChecksOutOfDate).not.toHaveBeenCalled();
       // Boot never sets availability directly: it only recomputes it from its
       // inputs, so a disable or fault survives a reboot.
       expect(findSql(/availability = 'available'/)).toBeUndefined();
@@ -1403,82 +1424,19 @@ describe('Event projections - coverage round 2', () => {
       },
     };
 
-    it('records a refused depot plan profile and replans the depot', async () => {
-      mockRecordPlanReply.mockResolvedValue({ siteId: 'sit_1', changed: true });
-      mockMarkSitePlanStale.mockResolvedValue(true);
+    it('replans no depot for a refused TxProfile: the depot plan sends none', async () => {
       await setup();
       setupSqlResults(STA);
       await emit('command.SetChargingProfile', 'CS-1', {
         response: { status: 'Rejected' },
         request: planRequest,
       });
-      expect(mockRecordPlanReply).toHaveBeenCalledWith(
-        'sta_0001',
-        1_500_000_000,
-        'rejected',
-        expect.any(Date),
-        { hash: planProfileHash(planRequest as never), rejectedUnit: null },
-      );
-      expect(mockMarkSitePlanStale).toHaveBeenCalledWith(
-        'sit_1',
+      expect(mockMarkSitePlanStale).not.toHaveBeenCalledWith(
+        expect.anything(),
         'profile_rejected',
         expect.anything(),
-        { departureAwareOnly: true },
+        expect.anything(),
       );
-    });
-
-    it('records an accepted depot plan profile without a replan', async () => {
-      mockRecordPlanReply.mockResolvedValue({ siteId: 'sit_1', changed: true });
-      await setup();
-      setupSqlResults(STA, [], [], [{ site_id: null }]);
-      await emit('command.SetChargingProfile', 'CS-1', {
-        response: { status: 'Accepted' },
-        request: planRequest,
-      });
-      expect(mockRecordPlanReply).toHaveBeenCalledWith(
-        'sta_0001',
-        1_500_000_000,
-        'accepted',
-        expect.any(Date),
-        expect.objectContaining({ hash: expect.any(String) }),
-      );
-      expect(mockMarkSitePlanStale).not.toHaveBeenCalled();
-    });
-
-    it('records a profile the station never answered as not sent, without a replan', async () => {
-      mockRecordPlanReply.mockResolvedValue({ siteId: 'sit_1', changed: true, stale: false });
-      await setup();
-      setupSqlResults(STA);
-      await emit('command.SetChargingProfile', 'CS-1', {
-        error: 'No response',
-        notSent: true,
-        request: {
-          ...planRequest,
-          chargingProfile: {
-            ...planRequest.chargingProfile,
-            chargingSchedule: [{ id: 1, chargingRateUnit: 'W', chargingSchedulePeriod: [] }],
-          },
-        },
-      });
-      expect(mockRecordPlanReply).toHaveBeenCalledWith(
-        'sta_0001',
-        1_500_000_000,
-        'not_sent',
-        expect.any(Date),
-        expect.objectContaining({ rejectedUnit: 'W' }),
-      );
-      expect(mockMarkSitePlanStale).not.toHaveBeenCalled();
-    });
-
-    it('ignores a reply to an older profile', async () => {
-      mockRecordPlanReply.mockResolvedValue({ siteId: 'sit_1', changed: false, stale: true });
-      await setup();
-      setupSqlResults(STA);
-      await emit('command.SetChargingProfile', 'CS-1', {
-        response: { status: 'Rejected' },
-        request: planRequest,
-      });
-      expect(mockMarkSitePlanStale).not.toHaveBeenCalled();
     });
 
     it('does nothing when station did not Accept', async () => {
@@ -1567,14 +1525,22 @@ describe('Event projections - coverage round 2', () => {
         commandId: 'cmd-1',
       });
       expect(findSql(/FOR UPDATE OF slm/)?.values).toContain('sta_0001');
+      // A refusal waits for its backoff: it nulls no applied_at and asks for no recompute.
       const upd = findSql(/UPDATE site_load_management/);
-      expect(upd?.strings.join('')).toContain('applied_at = NULL');
+      expect(upd?.strings.join('')).not.toContain('applied_at');
       expect(upd?.values[0]).toEqual([
         {
           stationDbId: 'sta_0001',
           allocatedKw: 7,
           rejectedUnits: ['W'],
-          limit: { state: 'refused', commandId: 'cmd-1', sentKw: 7, mightKw: null },
+          limit: {
+            state: 'refused',
+            commandId: 'cmd-1',
+            sentKw: 7,
+            mightKw: null,
+            refusals: 1,
+            retryAfterMs: expect.any(Number),
+          },
         },
       ]);
       expect(findSql(/INSERT INTO charging_profiles/)).toBeUndefined();
@@ -1650,6 +1616,9 @@ describe('Event projections - coverage round 2', () => {
           acceptedUnits: ['A'],
         },
       ]);
+      // The unit the station proved stays on the station (B4a).
+      const proven = findSql(/SET load_limit_rate_units/);
+      expect(proven?.values).toContain('A');
     });
 
     it('routes the reply to a unit box TxDefaultProfile to the default of its EVSE', async () => {
@@ -1884,13 +1853,88 @@ describe('Event projections - coverage round 2', () => {
         request: { chargingProfileId: 1_000_000_000 },
         response: { status: 'Accepted' },
       });
-      // The station may hold no limit now: unknown, and the site sends at once.
+      // The waiting send went out after the clear: it keeps its command, unbounded, and the site resends.
       const upd = findSql(/UPDATE site_load_management/);
       expect(upd?.strings.join('')).toContain('applied_at = NULL');
       expect((upd?.values[0] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
-        state: 'unknown',
+        state: 'awaiting',
+        commandId: 'cmd-1',
         mightKw: null,
+        sentKw: 7,
       });
+    });
+
+    const clearingCredit = [
+      {
+        site_id: 'sit_1',
+        applied_allocations: [
+          {
+            stationDbId: 'sta_0001',
+            allocatedKw: 7,
+            limit: { state: 'accepted', commandId: 'cmd-1', sentKw: 7, mightKw: 7 },
+            credit: {
+              limit: {
+                state: 'clearing',
+                pendingClears: ['clr-1'],
+                pendingClearIds: [1000000001],
+                mightKw: null,
+              },
+              until: '9999-12-31T23:59:59.000Z',
+            },
+          },
+        ],
+        station_id: 'CS-1',
+        on_circuit: true,
+      },
+    ];
+
+    it.each(['Accepted', 'Unknown'])(
+      'drops an unknown credit when its own clear is answered %s, and keeps the station limit (B3)',
+      async (status) => {
+        await setup();
+        // A further site row read would let a station limit reset write a second time.
+        setupSqlResults(
+          STA,
+          clearingCredit,
+          [],
+          [],
+          [],
+          [{ site_id: 'sit_1' }],
+          clearingCredit,
+          [],
+        );
+        await emit('command.ClearChargingProfile', 'CS-1', {
+          request: { chargingProfileId: 1_000_000_001 },
+          response: { status },
+          commandId: 'clr-1',
+        });
+        const updates = sqlCalls.filter((c) =>
+          /UPDATE site_load_management/.test(c.strings.join(' ')),
+        );
+        // One write: the credit goes, the station limit stays, no resend is asked.
+        expect(updates).toHaveLength(1);
+        expect(updates[0]?.strings.join('')).not.toContain('applied_at = NULL');
+        const [written] = updates[0]?.values[0] as Array<Record<string, unknown>>;
+        expect(written).not.toHaveProperty('credit');
+        expect(written?.['limit']).toEqual(clearingCredit[0]?.applied_allocations[0]?.limit);
+      },
+    );
+
+    it('keeps an unknown credit and backs off when its clear fails (B3)', async () => {
+      await setup();
+      setupSqlResults(STA, clearingCredit, []);
+      await emit('command.ClearChargingProfile', 'CS-1', {
+        request: { chargingProfileId: 1_000_000_001 },
+        error: 'CALLERROR InternalError: busy',
+        commandId: 'clr-1',
+      });
+      const upd = findSql(/UPDATE site_load_management/);
+      const [written] = upd?.values[0] as Array<Record<string, unknown>>;
+      expect((written?.['credit'] as Record<string, unknown>)['limit']).toMatchObject({
+        state: 'unknown',
+        refusals: 1,
+      });
+      expect(findSql(/DELETE FROM charging_profiles/)).toBeUndefined();
     });
 
     it('a clear of an EVSE limit TxProfile id marks nothing (review 8)', async () => {
@@ -1964,6 +2008,7 @@ describe('Event projections - coverage round 2', () => {
       expect((upd?.values[0] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
         state: 'unknown',
         mightKw: null,
+        sentKw: 7,
       });
     });
 
@@ -3535,6 +3580,21 @@ describe('Event projections - coverage round 2', () => {
       expect(findSql(/INSERT INTO firmware_updates .* ON CONFLICT/s)).toBeDefined();
       // No campaign linked -> no campaign station update
       expect(findSql(/UPDATE firmware_campaign_stations/)).toBeUndefined();
+    });
+
+    it('marks the Charging Limit Check out of date on Installed only', async () => {
+      await setup();
+      mockMarkLimitChecksOutOfDate.mockClear();
+      setupSqlResults(STA, [{ campaign_id: null }], [], []);
+      await emit('ocpp.FirmwareStatusNotification', 'CS-1', { status: 'Installed', requestId: 5 });
+      expect(mockMarkLimitChecksOutOfDate).toHaveBeenCalledWith(expect.anything(), 'sta_0001');
+      mockMarkLimitChecksOutOfDate.mockClear();
+      setupSqlResults(STA, [{ campaign_id: null }], []);
+      await emit('ocpp.FirmwareStatusNotification', 'CS-1', {
+        status: 'Downloading',
+        requestId: 6,
+      });
+      expect(mockMarkLimitChecksOutOfDate).not.toHaveBeenCalled();
     });
 
     it('records a failed install on InstallationFailed', async () => {

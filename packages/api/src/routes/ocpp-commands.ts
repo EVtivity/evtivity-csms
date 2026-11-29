@@ -18,6 +18,7 @@ import {
 } from '@evtivity/lib';
 import { eq, and, isNull } from 'drizzle-orm';
 import {
+  client,
   db,
   stationConfigurations,
   stationAuditLog,
@@ -28,6 +29,7 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorResponse } from '../lib/response-schemas.js';
 import { ocppCommandQueued, ocppCommandQueuedBody } from '../lib/ocpp-command-queued.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { recordTxProfileSendByIdentity } from '@evtivity/services/tx-profile-record';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { assertFirmwareSignature } from '../lib/firmware-signature.js';
 import {
@@ -140,6 +142,7 @@ interface CommandResult {
   error?: string;
   queued?: boolean;
   timedOut?: boolean;
+  offline?: boolean;
   code?: string;
 }
 
@@ -149,6 +152,7 @@ const commandResponses = {
   400: errorResponse,
   403: errorResponse,
   404: errorResponse,
+  409: errorResponse,
   500: itemResponse(ocppCommandError),
   502: itemResponse(ocppCommandError),
   504: itemResponse(ocppCommandError),
@@ -359,7 +363,12 @@ async function dispatchCommandRaw(
     }
   }
 
-  if (action === 'ClearChargingProfile' || action === 'UsePriorityCharging') {
+  if (
+    action === 'ClearChargingProfile' ||
+    action === 'UsePriorityCharging' ||
+    action === 'RequestStartTransaction' ||
+    action === 'RemoteStartTransaction'
+  ) {
     const conflict = await loadManagementProfileConflict(stationId, action, payload);
     if (conflict != null) {
       return {
@@ -371,6 +380,11 @@ async function dispatchCommandRaw(
 
   const commandId = crypto.randomUUID();
   app.log.info({ commandId, stationId, action }, 'OCPP command requested');
+  // Recorded before the publish (safety spec I8d); unrecorded, it is not sent. A
+  // recorded TxProfile is never queued: a late delivery could land after a boot dropped its record.
+  const noQueue =
+    action === 'SetChargingProfile' &&
+    (await recordTxProfileSendByIdentity(client, stationId, payload, commandId));
 
   try {
     const reply = await awaitPubSubReply<CommandResult>(pubsub, {
@@ -378,7 +392,14 @@ async function dispatchCommandRaw(
       commandId,
       timeoutMs: RESPONSE_TIMEOUT_MS,
       send: () =>
-        publishOcppCommand(pubsub, { commandId, stationId, action, payload, version: ocppVersion }),
+        publishOcppCommand(pubsub, {
+          commandId,
+          stationId,
+          action,
+          payload,
+          version: ocppVersion,
+          ...(noQueue ? { noQueue: true } : {}),
+        }),
     });
     const result: CommandResult = reply ?? {
       commandId,
@@ -403,6 +424,14 @@ async function dispatchCommandRaw(
       return {
         code: 202,
         body: ocppCommandQueuedBody(stationId, action, result.error),
+      };
+    }
+
+    if (result.offline === true) {
+      void recordCommandAudit(app, actor, stationInternalId, action, payload, 'offline, not sent');
+      return {
+        code: 409,
+        body: { error: 'Station is offline, the profile was not sent', code: 'STATION_OFFLINE' },
       };
     }
 

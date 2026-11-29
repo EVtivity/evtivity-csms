@@ -1,14 +1,11 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The unit box TxDefaultProfiles and the station-wide box cap (second round
-// decision b of the load management safety spec).
+// The station-wide unit box cap (second round decision b of the load
+// management safety spec) and the TxDefaultProfile helpers.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { FakeDb } from './helpers/fake-db.js';
-import type { LimitRecord } from '@evtivity/lib/load-limit-state';
-import type { EvseLimitResult } from '../evse-limits.js';
-import type { AppliedAllocation } from '../load-limit-entries.js';
 import type { StationPowerInfo, UnitEvseInfo } from '../load-management-model.js';
 
 vi.mock('@evtivity/database', async () => {
@@ -17,7 +14,7 @@ vi.mock('@evtivity/database', async () => {
   return fakeDatabaseModule(fake, { isOperatorStation: () => 'OPERATOR_STATION' });
 });
 
-const { unitBoxPlan, unitBoxLoad, unitBoxKw } = await import('../load-management-unit-boxes.js');
+const { unitBoxPlan, unitBoxKw } = await import('../load-management-unit-boxes.js');
 const { clearRemovesDefaultProfiles } = await import('../load-management-profiles.js');
 const { boxCappedKw } = await import('../load-management-allocation.js');
 const profiles = await import('../evse-limit-profiles.js');
@@ -25,10 +22,6 @@ const profiles = await import('../evse-limit-profiles.js');
 const V = 230;
 const RATE = { rateUnit: 'A' as const, voltageV: V, phases: 3, profileId: 1_000_000_000 };
 const BOX_KW = (32 * 0.8 * V * 3) / 1000;
-
-function accepted(kw: number, commandId: string): LimitRecord {
-  return { state: 'accepted', commandId, sentKw: kw, mightKw: kw };
-}
 
 /** Parkhaus Lindenhof: one station, 8 boxes of 2 EVSEs, 32 A three-phase box budgets. */
 function lindenhof(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo {
@@ -88,80 +81,18 @@ function lindenhof(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo 
   };
 }
 
-function limit(evseNumber: number, amps: number): EvseLimitResult {
-  return {
-    sessionId: `ses_${String(evseNumber)}`,
-    transactionId: `tx-${String(evseNumber)}`,
-    evseNumber,
-    unitId: `u${String(Math.ceil(evseNumber / 2))}`,
-    kind: 'ac',
-    limitA: amps,
-    limitKw: (amps * V * 3) / 1000,
-    phases: 3,
-    reason: 'unit_budget',
-    paused: false,
-  };
-}
-
-const LIMITS = [limit(1, 16), limit(3, 16)];
-
-/** The entry after every TxProfile and default of `plan` was accepted. */
-function acceptedEntry(plan: ReturnType<typeof unitBoxPlan>): AppliedAllocation {
-  return {
-    stationId: 'EM4-MASTER-01',
-    stationDbId: 'sta',
-    allocatedKw: 30,
-    limit: accepted(30, 'st'),
-    evses: LIMITS.map((l) => ({
-      ...profiles.appliedEvseLimit(l, 'A'),
-      limit: accepted(l.limitKw, `tx${String(l.evseNumber)}`),
-    })),
-    evseDefaults: plan.defaults.map((d) => ({
-      ...d,
-      limit: accepted(d.limitKw, `d${String(d.evseNumber)}`),
-    })),
-  };
-}
-
-describe('unit box defaults', () => {
-  it('gives a busy EVSE its session limit and the free EVSEs what the sessions leave', () => {
-    const plan = unitBoxPlan(lindenhof(), undefined, LIMITS, RATE, { sendDefaults: true });
-    const byEvse = new Map(plan.defaults.map((d) => [d.evseNumber, d]));
-    expect(plan.defaults).toHaveLength(16);
-    expect(byEvse.get(1)?.limitA).toBe(16);
-    expect(byEvse.get(2)?.limitA).toBeCloseTo(25.6 - 16, 6);
-    expect(byEvse.get(5)?.limitA).toBeCloseTo(12.8, 6);
-    expect(byEvse.get(5)?.limitKw).toBeCloseTo((12.8 * V) / 1000, 6);
-    expect(byEvse.get(5)?.rateUnit).toBe('A');
+describe('unit box cap', () => {
+  it('caps a station on a station limit at one box while its EVSE ratings pass the budget', () => {
+    for (const st of [
+      lindenhof(),
+      lindenhof({ balancingMode: 'station' }),
+      lindenhof({ evseLimitsRefusedAt: new Date() }),
+    ]) {
+      expect(unitBoxPlan(st, RATE).capKw).toBeCloseTo(BOX_KW, 6);
+    }
   });
 
-  it('sends a W-only station its defaults in W at the single-phase worst case', () => {
-    const st = lindenhof({ supportedRateUnits: ['W'] });
-    const plan = unitBoxPlan(
-      st,
-      undefined,
-      LIMITS,
-      { ...RATE, rateUnit: 'W' },
-      { sendDefaults: true },
-    );
-    const free = plan.defaults.find((d) => d.evseNumber === 5);
-    expect(free?.rateUnit).toBe('W');
-    const payload = profiles.buildEvseDefaultProfile(
-      1_000_000_006,
-      free ?? plan.defaults[0]!,
-      new Date(),
-    );
-    const profile = payload['chargingProfile'] as Record<string, unknown>;
-    expect(profile['chargingProfilePurpose']).toBe('TxDefaultProfile');
-    expect(profile['stackLevel']).toBe(1);
-    expect(payload['evseId']).toBe(5);
-    const period = (profile['chargingSchedule'] as Array<Record<string, unknown>>)[0]?.[
-      'chargingSchedulePeriod'
-    ] as Array<Record<string, unknown>>;
-    expect(period[0]?.['limit']).toBe(Math.floor(12.8 * V));
-  });
-
-  it('holds a DC box in kW', () => {
+  it('caps a DC box in kW', () => {
     const st = lindenhof({
       unitEvses: [
         { evseNumber: 1, unitId: 'd1', kind: 'dc', ratingA: 200, ratingKw: 150 },
@@ -170,84 +101,7 @@ describe('unit box defaults', () => {
       unitBudgets: [{ unitId: 'd1', kind: 'dc', maxCurrentA: null, phases: null, maxPowerKw: 200 }],
       sessions: [],
     });
-    const plan = unitBoxPlan(st, undefined, [], RATE, { sendDefaults: true });
-    expect(plan.defaults.map((d) => [d.kind, d.limitKw, d.rateUnit])).toEqual([
-      ['dc', 80, 'W'],
-      ['dc', 80, 'W'],
-    ]);
-    expect(plan.capKw).toBeCloseTo(160, 6);
-  });
-
-  it('holds the station to one box until its defaults are accepted (Parkhaus Lindenhof)', () => {
-    const st = lindenhof();
-    const first = unitBoxPlan(st, undefined, LIMITS, RATE, { sendDefaults: true });
-    expect(first.capKw).toBeCloseTo(BOX_KW, 6);
-    expect(first.heldByDefaults).toBe(false);
-    const entry = acceptedEntry(first);
-    const later = unitBoxPlan(st, entry, LIMITS, RATE, { sendDefaults: true });
-    expect(later.capKw).toBeNull();
-    expect(later.heldByDefaults).toBe(true);
-    // Every box stays within 80 percent of its budget with what the station may hold.
-    for (const budget of st.unitBudgets ?? []) {
-      expect(unitBoxLoad(st, budget, entry, LIMITS, later.defaults, V)).toBeLessThanOrEqual(
-        25.6 + 1e-6,
-      );
-    }
-  });
-
-  it('counts a refused, unknown or lost default at the EVSE rating', () => {
-    const st = lindenhof();
-    const plan = unitBoxPlan(st, undefined, LIMITS, RATE, { sendDefaults: true });
-    const entry = acceptedEntry(plan);
-    for (const record of [
-      { state: 'refused', mightKw: null },
-      { state: 'unknown', mightKw: null },
-    ] as LimitRecord[]) {
-      const changed: AppliedAllocation = {
-        ...entry,
-        evseDefaults: (entry.evseDefaults ?? []).map((d) =>
-          d.evseNumber === 6 ? { ...d, limit: record } : d,
-        ),
-      };
-      expect(unitBoxPlan(st, changed, LIMITS, RATE, { sendDefaults: true }).capKw).toBeCloseTo(
-        BOX_KW,
-        6,
-      );
-    }
-    // A default lost while raising counts at the higher of sent and held.
-    const lost: AppliedAllocation = {
-      ...entry,
-      evseDefaults: (entry.evseDefaults ?? []).map((d) =>
-        d.evseNumber === 6
-          ? { ...d, limit: { state: 'lost', commandId: 'x', sentKw: 7, mightKw: 7 } }
-          : d,
-      ),
-    };
-    expect(unitBoxPlan(st, lost, LIMITS, RATE, { sendDefaults: true }).capKw).toBeCloseTo(
-      BOX_KW,
-      6,
-    );
-  });
-
-  it('counts a session whose TxProfile was never sent at the EVSE rating', () => {
-    const st = lindenhof();
-    const plan = unitBoxPlan(st, undefined, LIMITS, RATE, { sendDefaults: true });
-    const entry = { ...acceptedEntry(plan), evses: [] };
-    expect(unitBoxPlan(st, entry, LIMITS, RATE, { sendDefaults: true }).capKw).toBeCloseTo(
-      BOX_KW,
-      6,
-    );
-  });
-
-  it('sends no defaults to a station limited as a whole or one that refused per-EVSE limits', () => {
-    for (const st of [
-      lindenhof({ balancingMode: 'station' }),
-      lindenhof({ evseLimitsRefusedAt: new Date() }),
-    ]) {
-      const plan = unitBoxPlan(st, undefined, [], RATE, { sendDefaults: true });
-      expect(plan.defaults).toEqual([]);
-      expect(plan.capKw).toBeCloseTo(BOX_KW, 6);
-    }
+    expect(unitBoxPlan(st, RATE).capKw).toBeCloseTo(160, 6);
   });
 
   it('clears a default the station no longer needs by its id, and skips a reserved station', () => {
@@ -274,6 +128,7 @@ describe('unit box defaults', () => {
         stationDbId: 'sta',
         evseNumber: 4,
         chargingProfileId: 1_000_000_005,
+        commandId: expect.any(String) as unknown,
       },
     ]);
     expect(profiles.evseDefaultReleases(previous, [], new Map())).toEqual([]);
@@ -297,7 +152,9 @@ describe('clearRemovesDefaultProfiles', () => {
     expect(
       clearRemovesDefaultProfiles({ ...none, chargingProfilePurpose: 'TxProfile' }, id),
     ).toEqual([]);
-    expect(clearRemovesDefaultProfiles({ ...none, stackLevel: 0 }, id)).toEqual([]);
+    // EVSE defaults at stack level 0 share the ids, so a level 0 clear can remove them.
+    expect(clearRemovesDefaultProfiles({ ...none, stackLevel: 0 }, id)).toBe('all');
+    expect(clearRemovesDefaultProfiles({ ...none, stackLevel: 2 }, id)).toEqual([]);
   });
 });
 
@@ -339,14 +196,13 @@ describe('a single-phase box on a three-phase station (review M3)', () => {
   });
 
   it('pauses a station whose box cannot carry its own minimum or its sessions floor', () => {
-    const carries = (st: StationPowerInfo): boolean =>
-      unitBoxPlan(st, undefined, [], RATE, { sendDefaults: false }).carriesMinimum;
+    const carries = (st: StationPowerInfo): boolean => unitBoxPlan(st, RATE).carriesMinimum;
     // One one-phase car needs 6 A on its phase: 1.38 kW fits the 2.944 kW box.
     expect(carries(oneCar)).toBe(true);
     // A 6 kW own minimum does not, whatever the station limit allows on the other phases.
     expect(carries({ ...oneCar, minPowerKw: 6 })).toBe(false);
     // Two one-phase cars on a 10 A box need 2 x 6 A on its phase: 1.84 kW is too little
-    // for a station limited as a whole; one limited per EVSE pauses one of them instead.
+    // for a station limited as a whole.
     const two = lindenhof({
       minPowerKw: 0,
       balancingMode: 'station',
@@ -360,7 +216,8 @@ describe('a single-phase box on a three-phase station (review M3)', () => {
       })),
     });
     expect(carries(two)).toBe(false);
-    expect(carries({ ...two, balancingMode: 'evse' })).toBe(true);
+    // No session is paused at 0 A: both floors count, also limited per EVSE (D6).
+    expect(carries({ ...two, balancingMode: 'evse' })).toBe(false);
   });
 
   it('holds each box to the floors of its own sessions only', () => {
@@ -387,7 +244,7 @@ describe('a single-phase box on a three-phase station (review M3)', () => {
         },
       ],
     });
-    expect(unitBoxPlan(st, undefined, [], RATE, { sendDefaults: false }).carriesMinimum).toBe(true);
+    expect(unitBoxPlan(st, RATE).carriesMinimum).toBe(true);
   });
 });
 
@@ -406,8 +263,7 @@ describe('what a unit box delivers to its sessions (review C3)', () => {
         measuredPhases: p.measured,
       })),
     });
-  const delivered = (st: StationPowerInfo): number | null =>
-    unitBoxPlan(st, undefined, [], RATE, { sendDefaults: false }).capBoxKw;
+  const delivered = (st: StationPowerInfo): number | null => unitBoxPlan(st, RATE).capBoxKw;
   const phaseKw = (32 * 0.8 * V) / 1000;
 
   it('gives two one-phase cars on one phase that phase only', () => {
@@ -463,5 +319,27 @@ describe('holdToBoxes (review I3 H1)', () => {
     // An even spread under the cap passes unchanged.
     const even = { stationId: 'S', stationDbId: 'sta', allocatedKw: 11.59, currentDrawKw: 0 };
     expect(holdToBoxes(even, st, 17.664, true)).toBe(even);
+  });
+});
+
+describe('a single-phase box', () => {
+  it('counts the sessions of a single-phase box on its one phase', () => {
+    const single = {
+      unitId: 'u1',
+      kind: 'ac' as const,
+      maxCurrentA: 16,
+      phases: 1,
+      maxPowerKw: null,
+    };
+    // Two cars with unaligned phases: the box still carries one car's 6 A on its phase.
+    const unaligned = lindenhof({
+      minPowerKw: 0,
+      unitBudgets: [single],
+      sessions: [
+        { ...lindenhof().sessions![0]!, phases: null, measuredPhases: null },
+        { ...lindenhof().sessions![1]!, phases: null, measuredPhases: null },
+      ],
+    });
+    expect(unitBoxPlan(unaligned, RATE).carriesMinimum).toBe(true);
   });
 });

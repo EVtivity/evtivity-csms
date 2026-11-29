@@ -8,6 +8,7 @@ import {
   OPERATOR_SUPPORT_EVENTS,
   OPERATOR_SESSION_EVENTS,
   OPERATOR_PAYMENT_TERMINAL_EVENTS,
+  OPERATOR_LOAD_MANAGEMENT_EVENTS,
   SITE_HOST_EVENTS,
   FLEET_BILLING_SYSTEM_EVENTS,
   FLEET_MANAGER_EVENTS,
@@ -33,6 +34,10 @@ export function SystemEvents(): React.JSX.Element {
         {
           title: t('notifications.paymentTerminalAlertEvents'),
           events: OPERATOR_PAYMENT_TERMINAL_EVENTS,
+        },
+        {
+          title: t('notifications.loadManagementAlertEvents'),
+          events: OPERATOR_LOAD_MANAGEMENT_EVENTS,
         },
         { title: t('notifications.siteHostEvents'), events: SITE_HOST_EVENTS },
         { title: t('notifications.fleetBillingAlertEvents'), events: FLEET_BILLING_SYSTEM_EVENTS },

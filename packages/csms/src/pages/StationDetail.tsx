@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { stationAvailabilityActions } from '@/lib/station-availability-actions';
@@ -123,6 +123,9 @@ export function StationDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const [detailsTab, setDetailsTab] = useTab('info');
+  useEffect(() => {
+    if (detailsTab === 'charging-profiles') setDetailsTab('smart-charging');
+  }, [detailsTab, setDetailsTab]);
   const { t } = useTranslation();
   const canReadAuthorizeLog = useHasPermission('drivers:read');
   const canReadAudit = useHasPermission('audit:read');
@@ -144,6 +147,7 @@ export function StationDetail(): React.JSX.Element {
   } = useFeatureFlags();
   const showInsightsTab = useHasPermission('aiInsights:read') && aiInsightsEnabled;
   const canReadTerminals = useHasPermission('paymentTerminals:read');
+  const canReadSmartCharging = useHasPermission('smartCharging:read');
   const { available: terminalsAvailable } = usePaymentTerminalFeature();
   const showTerminalsTab = canReadTerminals && terminalsAvailable;
 
@@ -433,7 +437,9 @@ export function StationDetail(): React.JSX.Element {
           <TabsTrigger value="configurations">{t('stations.configurations')}</TabsTrigger>
           <TabsTrigger value="data-plan">{t('dataPlan.title')}</TabsTrigger>
           <TabsTrigger value="firmware-history">{t('stations.firmwareUpdates')}</TabsTrigger>
-          <TabsTrigger value="charging-profiles">{t('stations.chargingProfiles')}</TabsTrigger>
+          {canReadSmartCharging && (
+            <TabsTrigger value="smart-charging">{t('stations.smartChargingTab')}</TabsTrigger>
+          )}
           {station.ocppProtocol !== 'ocpp1.6' && (
             <TabsTrigger value="charging-needs">{t('stations.chargingNeedsTab')}</TabsTrigger>
           )}
@@ -576,14 +582,16 @@ export function StationDetail(): React.JSX.Element {
           <StationFirmwareTab stationId={station.id} timezone={siteTimezone} />
         </TabsContent>
 
-        <TabsContent value="charging-profiles">
-          <StationChargingProfilesTab
-            stationId={station.id}
-            timezone={siteTimezone}
-            isOnline={station.isOnline}
-            ocppProtocol={station.ocppProtocol}
-          />
-        </TabsContent>
+        {canReadSmartCharging && (
+          <TabsContent value="smart-charging">
+            <StationChargingProfilesTab
+              stationId={station.id}
+              timezone={siteTimezone}
+              isOnline={station.isOnline}
+              ocppProtocol={station.ocppProtocol}
+            />
+          </TabsContent>
+        )}
 
         {station.ocppProtocol !== 'ocpp1.6' && (
           <TabsContent value="charging-needs">

@@ -79,6 +79,10 @@ import {
 } from './lib/load-management-tree.js';
 import { readUnitLoadBudgets, setUnitLoadBudget } from './lib/load-management-unit-budgets.js';
 import {
+  setStationLoadBalancingMode,
+  setStationLoadLimitMethod,
+} from './lib/load-management-state.js';
+import {
   createEnergyAsset,
   deleteEnergyAsset,
   recordEnergyAssetReading,
@@ -148,11 +152,11 @@ const DAY_MS = 86_400_000;
 const DEPOT_DEMO_EXPANSION_DAYS = 8;
 
 /**
- * The connector defaults of the plan before the North American plugs: a
+ * The EVSE defaults of the plan before the North American plugs: a
  * rerun moves a demo connector from them to this plan's only while it still
  * holds them (an operator's own change stays).
  */
-const EARLIER_CONNECTOR_DEFAULTS = {
+const EARLIER_EVSE_DEFAULTS = {
   dc: { type: 'CCS2', css: 'dc_ccs2' },
   ac: { type: 'Type2', kw: 22, css: 'ac_type2', powerW: 22000, voltage: 230, phases: 3 },
 } as const;
@@ -556,14 +560,14 @@ async function seedSite(
         if (isDc) {
           await sql`
             UPDATE connectors SET connector_type = ${connector.type}
-            WHERE id = ${conId} AND connector_type = ${EARLIER_CONNECTOR_DEFAULTS.dc.type}
+            WHERE id = ${conId} AND connector_type = ${EARLIER_EVSE_DEFAULTS.dc.type}
           `;
           await sql`
             UPDATE css_evses SET connector_type = ${connector.css}
-            WHERE id = ${cevId} AND connector_type = ${EARLIER_CONNECTOR_DEFAULTS.dc.css}
+            WHERE id = ${cevId} AND connector_type = ${EARLIER_EVSE_DEFAULTS.dc.css}
           `;
         } else {
-          const ac = EARLIER_CONNECTOR_DEFAULTS.ac;
+          const ac = EARLIER_EVSE_DEFAULTS.ac;
           await sql`
             UPDATE connectors SET connector_type = ${connector.type},
               max_power_kw = ${String(connector.kw)}, max_current_amps = ${connector.amps}
@@ -581,11 +585,34 @@ async function seedSite(
     // The fleet simulator runs every station but the offline one.
     const cssId = `css_demolayout${n}`;
     await sql`
-      INSERT INTO css_stations (id, station_id, target_url, password, source_type, enabled)
+      INSERT INTO css_stations (id, station_id, target_url, password, source_type, enabled,
+        device_profile)
       VALUES (${cssId}, ${station.stationId}, ${ocppWsUrl}, 'password', 'seed',
-        ${station.offline !== true})
+        ${station.offline !== true}, ${station.deviceProfile ?? null})
       ON CONFLICT DO NOTHING
     `;
+    // A simulator an earlier demo seeded without its device profile gets it once.
+    if (station.deviceProfile != null) {
+      const profiled = await sql`
+        UPDATE css_stations SET device_profile = ${station.deviceProfile}, updated_at = now()
+        WHERE station_id = ${station.stationId} AND device_profile IS NULL
+        RETURNING id
+      `;
+      if (profiled.length > 0) {
+        await writeAudit(
+          { table: stationAuditLog, idColumn: 'station_id' },
+          {
+            entityId: station.id,
+            entityIdSnapshot: station.stationId,
+            action: 'updated',
+            ...auditActor(ctx),
+            before: { deviceProfile: null },
+            after: { deviceProfile: station.deviceProfile },
+            notes: 'Site layout demo: simulator device profile set',
+          },
+        );
+      }
+    }
     for (let e = 1; e <= evseCount; e++) {
       await sql`
         INSERT INTO css_evses (id, css_station_id, evse_id, connector_id, connector_type,
@@ -1264,11 +1291,13 @@ async function seedUnitLoadBudgets(
     if (result.ok && result.changed) written++;
   }
   if (existing.size === 0 && written > 0) {
-    const moved = await sql<{ id: string }[]>`
-      UPDATE charging_stations SET load_balancing_mode = 'evse', updated_at = now()
-      WHERE id = ${stationId} AND load_balancing_mode = 'station'
-      RETURNING id`;
-    if (moved.length > 0) {
+    const [station] = await sql<{ mode: string }[]>`
+      SELECT load_balancing_mode AS mode FROM charging_stations WHERE id = ${stationId}`;
+    const moved =
+      station?.mode === 'station'
+        ? await setStationLoadBalancingMode(sql, { siteId, stationId, mode: 'evse' })
+        : undefined;
+    if (moved != null && moved.activeSession !== true && moved.modeBefore === 'station') {
       await writeAudit(
         { table: stationAuditLog, idColumn: 'station_id' },
         {
@@ -1286,6 +1315,37 @@ async function seedUnitLoadBudgets(
   return written;
 }
 
+/**
+ * Gives a demo station its load limit method through the method writer while
+ * it has none, so an operator's pick stays. Returns 1 when it wrote one.
+ */
+async function seedLoadLimitMethod(
+  sql: postgres.Sql,
+  siteId: string,
+  stationId: string,
+  method: 'evse_defaults_l0',
+  ctx: DemoFeatureContext,
+): Promise<number> {
+  const [station] = await sql<{ method: string | null }[]>`
+    SELECT load_limit_method AS method FROM charging_stations WHERE id = ${stationId}`;
+  if (station == null || station.method != null) return 0;
+  const result = await setStationLoadLimitMethod(sql, { siteId, stationId, method });
+  if (result == null || result.activeSession === true || result.before === method) return 0;
+  await writeAudit(
+    { table: stationAuditLog, idColumn: 'station_id' },
+    {
+      entityId: stationId,
+      entityIdSnapshot: stationId,
+      action: 'updated',
+      ...auditActor(ctx),
+      before: { loadLimitMethod: result.before },
+      after: { loadLimitMethod: method },
+      notes: 'Site layout demo: EVSE Default Limits level 0',
+    },
+  );
+  return 1;
+}
+
 export interface LayoutDemoCounts {
   stations: number;
   /** Stations of the earlier plan moved to the site of their charger type. */
@@ -1295,6 +1355,8 @@ export interface LayoutDemoCounts {
   units: number;
   /** Unit load budgets created on those stations. */
   unitBudgets: number;
+  /** Load limit methods set on demo stations that had none. */
+  limitMethods: number;
   terminals: number;
   /** Active display messages created on demo stations. */
   messages: number;
@@ -1762,6 +1824,23 @@ export async function seedLayoutDemo(
     else if (await regroupLayout(site, seeded, ctx)) layouts++;
     await seedPowerWiring(site, ctx);
   }
+  // Before the budgets: a station with unit box budgets balanced per EVSE takes EVSE Default
+  // Limits, so its picked method must be in place when the budgets and the mode land.
+  let limitMethods = 0;
+  for (const site of LAYOUT_DEMO.sites) {
+    for (const station of site.stations) {
+      if (station.loadLimitMethod == null || !(present.get(site.id) ?? []).includes(station.id)) {
+        continue;
+      }
+      limitMethods += await seedLoadLimitMethod(
+        sql,
+        site.id,
+        station.id,
+        station.loadLimitMethod,
+        ctx,
+      );
+    }
+  }
   // After the circuits, so each budget lands on a station of its tree.
   let unitBudgets = 0;
   for (const site of LAYOUT_DEMO.sites) {
@@ -1831,6 +1910,7 @@ export async function seedLayoutDemo(
     layouts,
     units,
     unitBudgets,
+    limitMethods,
     terminals,
     faultInsights,
     messages,

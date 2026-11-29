@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { conductorFactor } from '@evtivity/lib';
-import { CONTINUOUS_LOAD_FACTOR } from '@evtivity/lib/load-allocation';
+import { CONTINUOUS_LOAD_FACTOR, isEvseDefaultsMethod } from '@evtivity/lib/load-allocation';
 import { AC_MIN_CURRENT_A, acMinimumKw, allocateEvseLimits } from '@evtivity/lib/evse-allocation';
 import type { EvseConstraint, EvseDemand, EvseLimitStrategy } from '@evtivity/lib/evse-allocation';
 import { phaseCountOf } from '@evtivity/lib/ev-phases';
@@ -121,10 +121,13 @@ export interface EvseLimitResult {
 /**
  * How load management limits a station this cycle: per EVSE when the operator
  * chose it or an AC session has a tariff current limit, unless the station
- * refused a per-EVSE limit (then one station limit only).
+ * refused a per-EVSE limit (then one station limit only) or is on connector
+ * defaults.
  */
 export function effectiveBalancingMode(station: StationPowerInfo): LoadBalancingMode {
   if (station.evseLimitsRefusedAt != null) return 'station';
+  // A station on EVSE defaults is held by its TxDefaultProfiles, never TxProfiles.
+  if (isEvseDefaultsMethod(station.limitMethod)) return 'station';
   if (station.balancingMode === 'evse') return 'evse';
   const capped = (station.sessions ?? []).some(
     (s) => s.kind === 'ac' && s.tariffMaxCurrentA != null,
@@ -229,6 +232,36 @@ export function deliveredShare(
 }
 
 /**
+ * A session's 6 A floor under a W limit on a three-phase circuit, kW: 6 A on
+ * each of its phases, on one phase when they are unknown (lead decision
+ * 2026-11-27). A W limit counts in full on every phase, so one phase's floor
+ * bounds a car of any phase count.
+ */
+export function wattSessionFloorKw(
+  session: Pick<EvseSessionInfo, 'phases' | 'measuredPhases'> | undefined,
+  voltageV: number,
+): number {
+  const count =
+    phaseCountOf(session?.phases ?? null) ?? phaseCountOf(session?.measuredPhases ?? null) ?? 1;
+  return (AC_MIN_CURRENT_A * voltageV * count) / 1000;
+}
+
+/**
+ * The floor of a limit sent for one session, in the limit's unit (I11): 6 A
+ * in A, one phase's 6 A floor in whole W (`wattSessionFloorKw`); 0 for a DC
+ * session or one not known.
+ */
+export function sessionLimitFloor(
+  session: Pick<EvseSessionInfo, 'kind' | 'phases' | 'measuredPhases'> | undefined,
+  rate: { rateUnit: 'A' | 'W'; voltageV: number } | undefined,
+): number {
+  if (session?.kind !== 'ac') return 0;
+  if (rate?.rateUnit === 'A') return AC_MIN_CURRENT_A;
+  if (rate == null || !(rate.voltageV > 0)) return 0;
+  return Math.ceil(wattSessionFloorKw(session, rate.voltageV) * 1000);
+}
+
+/**
  * The kW a station must be given so each of its AC sessions gets 6 A on the
  * phases it charges on, counted the way the hierarchy counts the station; its
  * DC sessions share the limit at the same current. A
@@ -241,6 +274,7 @@ export function deliveredShare(
 export function acSessionFloorKw(
   station: Pick<StationPowerInfo, 'sessions' | 'circuitVoltageV' | 'circuitPhases'>,
   countedInFull = false,
+  inW = false,
 ): number {
   const voltageV = station.circuitVoltageV;
   const sessions = station.sessions ?? [];
@@ -256,6 +290,9 @@ export function acSessionFloorKw(
     (sum, s) => sum + (AC_MIN_CURRENT_A * voltageV * dcPhases(s)) / 1000,
     0,
   );
+  if (countedInFull && inW && circuitPhases >= 3) {
+    return ac.reduce((sum, s) => sum + wattSessionFloorKw(s, voltageV), 0) + dcFullKw;
+  }
   if (countedInFull) {
     // Only the phase count matters here: the measured count when the phases
     // could not be aligned to the panel, else all the circuit's phases.
@@ -339,8 +376,8 @@ export function stationProfileWatts(
  * conductor phases (or the station takes A), else in one kW budget with AC
  * levels converted at the circuit voltage. Each AC session is held to its
  * tariff limit and its EVSE rating, the sessions of a unit with a budget to
- * that budget together, and each AC session gets 6 A or is paused at 0 A; a DC
- * session gets a kW share and is never paused. Empty without a circuit
+ * that budget together, and each AC session gets at least 6 A, never 0 A (D6:
+ * floors that do not fit end a session); a DC session gets a kW share. Empty without a circuit
  * voltage or a session: the station limit alone applies.
  */
 export function computeEvseLimits(
@@ -351,9 +388,17 @@ export function computeEvseLimits(
   phaseWeights: PhaseLoad | null = null,
   nowMs: number = Date.now(),
 ): EvseLimitResult[] {
-  const sessions = station.sessions ?? [];
   const voltageV = rate?.voltageV ?? station.circuitVoltageV;
   const circuitPhases = rate?.phases ?? station.circuitPhases ?? 1;
+  const boxOf = new Map((station.unitBudgets ?? []).map((b) => [b.unitId, b]));
+  // A session of unknown phases in a single-phase box charges on the box's one phase.
+  const sessions = (station.sessions ?? []).map((s) => {
+    const box = s.unitId != null ? boxOf.get(s.unitId) : undefined;
+    const onOnePhase = box?.kind === 'ac' && unitPhaseFactor(box.phases, circuitPhases) !== 3;
+    return onOnePhase && s.kind === 'ac' && phaseCountOf(s.phases) == null
+      ? { ...s, measuredPhases: s.measuredPhases ?? 'L1' }
+      : s;
+  });
   if (sessions.length === 0 || voltageV == null || !(voltageV > 0)) return [];
   const allocation = Math.max(0, allocationKw);
   const hasDc = sessions.some((s) => s.kind === 'dc');
@@ -433,11 +478,28 @@ export function computeEvseLimits(
 
   const tariffBound = new Map<string, boolean>();
   const drawBound = new Map<string, boolean>();
+  // The depot plan's slot power and the EV's ISO 15118 limit, which the station
+  // gets in this TxProfile only (one TxProfile per session, K01.FR.06).
+  const ownCapOf = (s: EvseSessionInfo): { kw: number; reason: LoadAllocationReason } | null => {
+    let cap: { kw: number; reason: LoadAllocationReason } | null = null;
+    for (const [kw, reason] of [
+      [s.planKw, 'depot_plan'],
+      [s.evNeedsKw, 'connector_max'],
+    ] as const) {
+      if (kw == null || !Number.isFinite(kw) || kw < 0) continue;
+      if (cap == null || kw < cap.kw) cap = { kw, reason };
+    }
+    return cap;
+  };
+  const ownBound = new Map<string, LoadAllocationReason>();
   const demands: EvseDemand[] = sessions.map((s, index) => {
     const drawCapKw = measuredDemandCapKw(s, nowMs);
+    const own = ownCapOf(s);
     if (s.kind === 'dc') {
       const rating = s.ratingKw ?? Number.POSITIVE_INFINITY;
-      const level = Math.min(rating, allocation);
+      const level = Math.min(rating, allocation, own?.kw ?? Number.POSITIVE_INFINITY);
+      if (own != null && own.kw <= Math.min(rating, allocation))
+        ownBound.set(s.sessionId, own.reason);
       drawBound.set(s.sessionId, drawCapKw != null && drawCapKw < level);
       return {
         key: s.sessionId,
@@ -450,12 +512,19 @@ export function computeEvseLimits(
     }
     const ratingA = s.ratingA ?? (s.ratingKw != null ? s.ratingKw / kwPerAmp(s) : null);
     const tariffA = s.tariffMaxCurrentA;
+    // Never below 6 A: an AC session held by its plan or its EV keeps its floor (the
+    // station limit, the sum of the plan, holds the station; EVSE limits never pause, D6).
+    const ownA = own != null ? Math.max(AC_MIN_CURRENT_A, own.kw / kwPerAmp(s)) : null;
     const maxLevel = Math.min(
       tariffA ?? Number.POSITIVE_INFINITY,
       ratingA ?? Number.POSITIVE_INFINITY,
+      ownA ?? Number.POSITIVE_INFINITY,
       EVSE_LIMIT_MAX_A,
     );
     tariffBound.set(s.sessionId, tariffA != null && tariffA <= maxLevel);
+    if (own != null && ownA != null && ownA <= maxLevel && !(tariffA != null && tariffA < ownA)) {
+      ownBound.set(s.sessionId, own.reason);
+    }
     // Never below 6 A: the minimum share of an AC session stays its to take.
     const drawCapA = drawCapKw != null ? Math.max(6, drawCapKw / kwPerAmp(s)) : null;
     drawBound.set(s.sessionId, drawCapA != null && drawCapA < maxLevel);
@@ -482,16 +551,17 @@ export function computeEvseLimits(
   return sessions.map((s) => {
     const limit = limits.get(s.sessionId);
     const level = limit?.level ?? 0;
-    const paused = limit?.paused === true;
     const reason: LoadAllocationReason =
       limit == null || limit.limitedBy === 'ac_min_pause'
-        ? 'ac_min_pause'
+        ? 'station_share'
         : limit.limitedBy === 'own_max'
           ? drawBound.get(s.sessionId) === true
             ? 'measured_draw'
-            : tariffBound.get(s.sessionId) === true
-              ? 'tariff_limit'
-              : 'connector_max'
+            : ownBound.get(s.sessionId) != null
+              ? (ownBound.get(s.sessionId) as LoadAllocationReason)
+              : tariffBound.get(s.sessionId) === true
+                ? 'tariff_limit'
+                : 'connector_max'
           : limit.constraintId?.startsWith('unit:') === true
             ? 'unit_budget'
             : 'station_share';
@@ -509,7 +579,7 @@ export function computeEvseLimits(
         paused: false,
       };
     }
-    const limitA = paused ? 0 : floorTenth(level);
+    const limitA = Math.max(AC_MIN_CURRENT_A, floorTenth(level));
     const phases = circuitPhases >= 3 ? (phaseCount(s) ?? 3) : 1;
     // phaseToUse only with numberPhases 1 (K01.FR.19).
     const phaseToUse = phases === 1 && s.phaseToUse != null ? s.phaseToUse : null;
@@ -525,7 +595,7 @@ export function computeEvseLimits(
       limitKw: (limitA * voltageV * phaseFactor(s)) / 1000,
       phases,
       reason,
-      paused,
+      paused: false,
     };
   });
 }

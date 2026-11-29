@@ -25,6 +25,7 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
     'innerJoin',
     'for',
     'onConflictDoUpdate',
+    'limit',
   ]) {
     chain[m] = vi.fn((...args: unknown[]) => {
       entry.calls.push([m, args]);
@@ -88,6 +89,7 @@ beforeEach(() => {
 describe('setUnitLoadBudget', () => {
   it('stores an AC budget with the circuit phases and audits it', async () => {
     state.results = [
+      [],
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1'), type2('evs_2')],
@@ -127,6 +129,7 @@ describe('setUnitLoadBudget', () => {
 
   it('takes one phase on a single-phase circuit', async () => {
     state.results = [
+      [],
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1')],
@@ -142,7 +145,12 @@ describe('setUnitLoadBudget', () => {
   });
 
   it('refuses a unit whose EVSEs mix AC and DC', async () => {
-    state.results = [[{ circuitId: null }], [{ name: 'Box 1' }], [type2('evs_1'), ccs('evs_2')]];
+    state.results = [
+      [],
+      [{ circuitId: null }],
+      [{ name: 'Box 1' }],
+      [type2('evs_1'), ccs('evs_2')],
+    ];
     const result = await setUnitLoadBudget(
       { ...INPUT, budget: { kind: 'dc', maxPowerKw: 50 } },
       CTX,
@@ -153,7 +161,12 @@ describe('setUnitLoadBudget', () => {
   });
 
   it('refuses an EVSE holding both kinds as a mixed unit', async () => {
-    state.results = [[{ circuitId: null }], [{ name: 'Box 1' }], [type2('evs_1'), ccs('evs_1')]];
+    state.results = [
+      [],
+      [{ circuitId: null }],
+      [{ name: 'Box 1' }],
+      [type2('evs_1'), ccs('evs_1')],
+    ];
     const result = await setUnitLoadBudget(
       { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3 } },
       CTX,
@@ -162,7 +175,7 @@ describe('setUnitLoadBudget', () => {
   });
 
   it('refuses a budget of the other kind', async () => {
-    state.results = [[{ circuitId: null }], [{ name: 'Box 1' }], [ccs('evs_1')]];
+    state.results = [[], [{ circuitId: null }], [{ name: 'Box 1' }], [ccs('evs_1')]];
     const result = await setUnitLoadBudget(
       { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3 } },
       CTX,
@@ -171,11 +184,11 @@ describe('setUnitLoadBudget', () => {
   });
 
   it('answers a station of another site and a unit of another station', async () => {
-    state.results = [[]];
+    state.results = [[], []];
     expect(
       await setUnitLoadBudget({ ...INPUT, budget: { kind: 'dc', maxPowerKw: 50 } }, CTX),
     ).toEqual({ ok: false, reason: 'station_not_found' });
-    state.results = [[{ circuitId: null }], []];
+    state.results = [[], [{ circuitId: null }], []];
     state.index = 0;
     expect(
       await setUnitLoadBudget({ ...INPUT, budget: { kind: 'dc', maxPowerKw: 50 } }, CTX),
@@ -183,14 +196,14 @@ describe('setUnitLoadBudget', () => {
   });
 
   it('asks for the phases of a station on no circuit', async () => {
-    state.results = [[{ circuitId: null }], [{ name: 'Box 1' }], [type2('evs_1')]];
+    state.results = [[], [{ circuitId: null }], [{ name: 'Box 1' }], [type2('evs_1')]];
     await expect(
       setUnitLoadBudget({ ...INPUT, budget: { kind: 'ac', maxCurrentA: 32 } }, CTX),
     ).rejects.toBeInstanceOf(LoadTreeValidationError);
   });
 
   it('refuses an AC fuse whose 80 percent stays below 6 A', async () => {
-    state.results = [[{ circuitId: 'cir_1' }], [{ name: 'Box 1' }], [type2('evs_1')]];
+    state.results = [[], [{ circuitId: 'cir_1' }], [{ name: 'Box 1' }], [type2('evs_1')]];
     const refused = setUnitLoadBudget(
       { ...INPUT, budget: { kind: 'ac', maxCurrentA: 7.4, phases: 3 } },
       CTX,
@@ -201,6 +214,7 @@ describe('setUnitLoadBudget', () => {
 
   it('writes no audit row for the same budget', async () => {
     state.results = [
+      [],
       [{ circuitId: null }],
       [{ name: 'Box 1' }],
       [type2('evs_1')],
@@ -217,6 +231,7 @@ describe('setUnitLoadBudget', () => {
 
   it('accepts a unit with no typed connector', async () => {
     state.results = [
+      [],
       [{ circuitId: null }],
       [{ name: 'Box 1' }],
       [],
@@ -228,6 +243,107 @@ describe('setUnitLoadBudget', () => {
       CTX,
     );
     expect(result).toMatchObject({ ok: true, budget: { kind: 'dc', maxPowerKw: 50 } });
+  });
+  describe('the first budget of a station balanced per EVSE', () => {
+    const evseStation = (method: string | null) => ({
+      circuitId: 'cir_1',
+      stationOcppId: 'CS-1',
+      loadLimitMethod: method,
+      loadBalancingMode: 'evse',
+    });
+    const methodUpdate = () =>
+      state.ops.find(
+        (o) =>
+          o.op === 'update' &&
+          o.calls.some(([m, args]) => m === 'set' && 'loadLimitMethod' in (args[0] as object)),
+      );
+
+    it('sets EVSE Default Limits level 1 on the Whole-Station Limit and audits it', async () => {
+      for (const method of [null, 'station_max']) {
+        state.results = [
+          [{ appliedAllocations: [], nowMs: 1000 }],
+          [evseStation(method)],
+          [{ name: 'Box 1' }],
+          [type2('evs_1')],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [acRow()],
+        ];
+        state.index = 0;
+        state.ops = [];
+        writeAuditMock.mockReset();
+        const result = await setUnitLoadBudget(
+          { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3 } },
+          CTX,
+        );
+        expect(result).toMatchObject({
+          ok: true,
+          loadLimitMethod: { before: method, after: 'evse_defaults_l1' },
+        });
+        const set = methodUpdate()?.calls.find(([m]) => m === 'set')?.[1][0];
+        expect(set).toMatchObject({ loadLimitMethod: 'evse_defaults_l1' });
+        const audit = writeAuditMock.mock.calls[0]?.[1] as Record<string, unknown>;
+        expect(audit).toMatchObject({
+          before: { loadLimitMethod: method },
+          after: { loadLimitMethod: 'evse_defaults_l1' },
+        });
+      }
+    });
+
+    it('refuses while the station charges and writes nothing', async () => {
+      state.results = [
+        [],
+        [evseStation(null)],
+        [{ name: 'Box 1' }],
+        [type2('evs_1')],
+        [],
+        [],
+        [{ id: 'ses_1' }],
+      ];
+      const result = await setUnitLoadBudget(
+        { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3 } },
+        CTX,
+      );
+      expect(result).toEqual({ ok: false, reason: 'active_session' });
+      expect(state.ops.some((o) => o.op === 'insert' || o.op === 'update')).toBe(false);
+    });
+
+    it('changes no method once the station has a budget, or on EVSE Default Limits', async () => {
+      state.results = [
+        [],
+        [evseStation(null)],
+        [{ name: 'Box 1' }],
+        [type2('evs_1')],
+        [],
+        [{ unitId: 'unt_2' }],
+        [acRow()],
+      ];
+      const second = await setUnitLoadBudget(
+        { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3 } },
+        CTX,
+      );
+      expect(second).not.toHaveProperty('loadLimitMethod');
+      expect(methodUpdate()).toBeUndefined();
+      state.results = [
+        [],
+        [evseStation('evse_defaults_l0')],
+        [{ name: 'Box 1' }],
+        [type2('evs_1')],
+        [],
+        [acRow()],
+      ];
+      state.index = 0;
+      state.ops = [];
+      const defaults = await setUnitLoadBudget(
+        { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3 } },
+        CTX,
+      );
+      expect(defaults).not.toHaveProperty('loadLimitMethod');
+      expect(methodUpdate()).toBeUndefined();
+    });
   });
 });
 

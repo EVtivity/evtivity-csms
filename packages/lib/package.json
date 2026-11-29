@@ -62,6 +62,9 @@
     "./load-allocation": {
       "import": "./src/load-allocation.ts"
     },
+    "./ev-charging-needs-limit": {
+      "import": "./src/ev-charging-needs-limit.ts"
+    },
     "./ev-phases": {
       "import": "./src/ev-phases.ts"
     },
@@ -91,6 +94,12 @@
     },
     "./charging-profile-ids": {
       "import": "./src/charging-profile-ids.ts"
+    },
+    "./composite-schedule": {
+      "import": "./src/composite-schedule.ts"
+    },
+    "./charging-limit-check": {
+      "import": "./src/charging-limit-check.ts"
     },
     "./departure-schedule": {
       "import": "./src/departure-schedule.ts"
@@ -169,6 +178,9 @@
     },
     "./css-evse-supply": {
       "import": "./src/css-evse-supply.ts"
+    },
+    "./simulator-device-profiles": {
+      "import": "./src/simulator-device-profiles.ts"
     },
     "./toast-durations": {
       "import": "./src/toast-durations.ts"
@@ -328,7 +340,7 @@
     "nodemailer": "^10.0.11",
     "otpauth": "^9.5.0",
     "pino": "^9.6.0",
-    "postgres": "^3.4.8",
+    "postgres": "^4.1.1",
     "reflect-metadata": "^0.2.2",
     "tsyringe": "^4.8.0",
     "undici": "^8.11.2",

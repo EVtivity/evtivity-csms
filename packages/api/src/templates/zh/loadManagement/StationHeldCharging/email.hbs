@@ -1,0 +1,15 @@
+<p
+  style="color:#4b5563;font-size:16px;line-height:1.6;margin:0 0 16px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<h2
+  style="color:#1a1a1a;margin:0 0 8px 0;font-size:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>充电桩未受负载管理</h2>
+<p
+  style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>充电桩 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}自 {{heldSince}} 起在充电，但负载管理无法确认其限值。负载管理为其预留功率，并在其充电会话结束后发送限值。</p>
+{{#if breachNode}}<p
+  style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>它与其他无法限值的充电桩一起，现在使 {{breachNode}} 超过其限值。负载管理已无法处理：请立即采取措施。</p>{{/if}}
+<p
+  style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
+>如果持续如此，请检查充电桩的连接及其对充电配置文件的响应。</p>

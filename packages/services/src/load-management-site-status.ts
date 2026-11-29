@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, and, gte, desc, inArray, isNull } from 'drizzle-orm';
+import { eq, and, gte, desc, inArray, isNull, sql } from 'drizzle-orm';
 import {
   db,
   circuits,
@@ -15,11 +15,13 @@ import {
   isOperatorStation,
   sessionTariffSegments,
   stationUnitLoadBudgets,
+  stationLimitChecks,
 } from '@evtivity/database';
 import { evseChargingKind } from '@evtivity/lib';
 import { UNRATED_AC_EVSE_A, unitBudgetKw } from './evse-limits.js';
 import { EV_PHASES } from '@evtivity/lib/ev-phases';
-import { EVSE_LIMITS_REFUSAL_RETRY_MS } from '@evtivity/lib/load-allocation';
+import { evNeedsLimitW } from '@evtivity/lib/ev-charging-needs-limit';
+import { EVSE_LIMITS_REFUSAL_RETRY_MS, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
 import type { EvPhases } from '@evtivity/lib/ev-phases';
 import {
   parseConnectorPhaseRotations,
@@ -33,6 +35,7 @@ import type {
   UnitBudgetInfo,
   EvseSessionInfo,
   UnitEvseInfo,
+  StationEvseInfo,
   Phase,
   StationPowerInfo,
   PhaseLoad,
@@ -43,6 +46,8 @@ import {
   PROFILE_STACK_LEVEL_VARIABLES,
   chargingRateUnitFor,
   supportedRateUnits,
+  provenRateUnit,
+  parseStationRateUnits,
 } from './load-management-rate-units.js';
 import { loadManagementProfileId } from './load-management-profiles.js';
 
@@ -258,6 +263,33 @@ export function stationsWithAcEvse(
 }
 
 /**
+ * The stations whose in-service connectors all reported Available (at least
+ * one) after the latest start of an open session there: no car is plugged
+ * in, whatever session rows are still open. A status from before the session
+ * started (its plug-in report lost) never counts.
+ */
+export function stationsWithAllEvsesAvailable(
+  connectorRows: ReadonlyArray<{
+    stationId: string;
+    status?: string | null;
+    statusReportedAt?: Date | null;
+    retired?: boolean | null;
+  }>,
+  latestSessionStartMs: ReadonlyMap<string, number> = new Map(),
+): Set<string> {
+  const seen = new Set<string>();
+  const notAvailable = new Set<string>();
+  for (const row of connectorRows) {
+    if (row.retired === true) continue;
+    seen.add(row.stationId);
+    const reportedMs = row.statusReportedAt?.getTime() ?? Number.NEGATIVE_INFINITY;
+    const since = latestSessionStartMs.get(row.stationId) ?? Number.NEGATIVE_INFINITY;
+    if (row.status !== 'available' || !(reportedMs > since)) notAvailable.add(row.stationId);
+  }
+  return new Set([...seen].filter((id) => !notAvailable.has(id)));
+}
+
+/**
  * Per station, the EVSEs of its units (`StationPowerInfo.unitEvses`): number,
  * unit, kind and rating. An EVSE with no typed connector counts as AC; the
  * per-phase current rating of an unrated EVSE is `UNRATED_AC_EVSE_A`, of one
@@ -275,23 +307,43 @@ export function unitEvsesOf(
   }>,
   voltageV = 230,
 ): Map<string, UnitEvseInfo[]> {
+  return evsesOf(connectorRows, voltageV, true) as Map<string, UnitEvseInfo[]>;
+}
+
+/**
+ * Per station, every EVSE (number 1 and up) with its unit (null without one),
+ * kind and rating, by the rules of `unitEvsesOf`: the EVSE defaults cover
+ * every EVSE of the station.
+ */
+export function stationEvsesOf(
+  connectorRows: Parameters<typeof unitEvsesOf>[0],
+  voltageV = 230,
+): Map<string, StationEvseInfo[]> {
+  return evsesOf(connectorRows, voltageV, false);
+}
+
+function evsesOf(
+  connectorRows: Parameters<typeof unitEvsesOf>[0],
+  voltageV: number,
+  unitsOnly: boolean,
+): Map<string, StationEvseInfo[]> {
   const evses = new Map<
     string,
     {
       stationId: string;
       evseNumber: number;
-      unitId: string;
+      unitId: string | null;
       connectors: Array<{ connectorType: string | null; maxPowerKw: string | null }>;
       ratingKw: number | null;
       ratingA: number | null;
     }
   >();
   for (const row of connectorRows) {
-    if (row.unitId == null || row.evseNumber == null) continue;
+    if ((unitsOnly && row.unitId == null) || row.evseNumber == null || row.evseNumber < 1) continue;
     const evse = evses.get(row.evseDbId) ?? {
       stationId: row.stationId,
       evseNumber: row.evseNumber,
-      unitId: row.unitId,
+      unitId: row.unitId ?? null,
       connectors: [],
       ratingKw: null,
       ratingA: null,
@@ -303,7 +355,7 @@ export function unitEvsesOf(
     if (amps != null && (evse.ratingA == null || amps > evse.ratingA)) evse.ratingA = amps;
     evses.set(row.evseDbId, evse);
   }
-  const result = new Map<string, UnitEvseInfo[]>();
+  const result = new Map<string, StationEvseInfo[]>();
   for (const evse of evses.values()) {
     const list = result.get(evse.stationId) ?? [];
     list.push({
@@ -491,6 +543,8 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       loadBalancingMode: chargingStations.loadBalancingMode,
       evseLimitsRefusedAt: chargingStations.evseLimitsRefusedAt,
       usesUnits: chargingStations.usesUnits,
+      loadLimitMethod: chargingStations.loadLimitMethod,
+      loadLimitRateUnits: chargingStations.loadLimitRateUnits,
       circuitPhaseRotation: circuits.phaseRotation,
       ocppProtocol: chargingStations.ocppProtocol,
     })
@@ -513,6 +567,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     chargingNeedsRows,
     rateUnitRows,
     unitBudgetRows,
+    limitCheckRows,
   ] = await Promise.all([
     db
       .select({
@@ -523,6 +578,9 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         connectorType: connectors.connectorType,
         maxPowerKw: connectors.maxPowerKw,
         maxCurrentAmps: connectors.maxCurrentAmps,
+        status: connectors.status,
+        statusReportedAt: connectors.statusReportedAt,
+        retired: sql<boolean>`(${connectors.retiredAt} IS NOT NULL OR ${evses.retiredAt} IS NOT NULL)`,
       })
       .from(connectors)
       .innerJoin(evses, eq(connectors.evseId, evses.id))
@@ -578,6 +636,8 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       .select({
         stationId: evChargingNeeds.stationId,
         departureTime: evChargingNeeds.departureTime,
+        evseId: evChargingNeeds.evseId,
+        chargingNeeds: evChargingNeeds.chargingNeeds,
       })
       .from(evChargingNeeds)
       .where(inArray(evChargingNeeds.stationId, stationDbIds)),
@@ -614,7 +674,28 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       })
       .from(stationUnitLoadBudgets)
       .where(inArray(stationUnitLoadBudgets.stationId, stationDbIds)),
+    db
+      .select({
+        stationId: stationLimitChecks.stationId,
+        open: sql<boolean>`bool_or(${stationLimitChecks.status} = 'running')`,
+        pending: sql<number>`coalesce(sum(jsonb_array_length(${stationLimitChecks.pendingClears})), 0)::int`,
+      })
+      .from(stationLimitChecks)
+      .where(
+        and(
+          inArray(stationLimitChecks.stationId, stationDbIds),
+          sql`(${stationLimitChecks.status} = 'running' OR jsonb_array_length(${stationLimitChecks.pendingClears}) > 0)`,
+        ),
+      )
+      .groupBy(stationLimitChecks.stationId),
   ]);
+  const limitChecks = new Map(
+    limitCheckRows.map((r) => [r.stationId, { open: r.open, pendingTestProfiles: r.pending }]),
+  );
+  const limitCheckOf = (id: string): Pick<StationPowerInfo, 'limitCheck'> => {
+    const check = limitChecks.get(id);
+    return check != null ? { limitCheck: check } : {};
+  };
   const unitBudgetsByStation = new Map<string, UnitBudgetInfo[]>();
   for (const row of unitBudgetRows) {
     const list = unitBudgetsByStation.get(row.stationId) ?? [];
@@ -686,7 +767,17 @@ export async function getSitePowerStatus(siteId: string): Promise<{
   }
   const sessionsByStation = evseSessions(connectorRows, activeSessions);
   const unitEvsesByStation = unitEvsesOf(connectorRows);
+  const stationEvsesByStation = stationEvsesOf(connectorRows);
   const acStations = stationsWithAcEvse(connectorRows);
+  const latestSessionStartMs = new Map<string, number>();
+  for (const row of activeSessions) {
+    const ms = row.startedAt?.getTime() ?? Number.POSITIVE_INFINITY;
+    latestSessionStartMs.set(
+      row.stationId,
+      Math.max(latestSessionStartMs.get(row.stationId) ?? -Infinity, ms),
+    );
+  }
+  const allAvailableStations = stationsWithAllEvsesAvailable(connectorRows, latestSessionStartMs);
 
   // Most recent power reading per EVSE, summed per station. A reading without
   // an EVSE is the station total and counts only when the station sent no
@@ -746,6 +837,16 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     }
   }
 
+  // What each EV's ISO 15118 needs limit it to now, kW, by station and EVSE number.
+  const evNeedsKw = new Map<string, number>();
+  const needsAtMs = Date.now();
+  for (const row of chargingNeedsRows) {
+    const needs = row.chargingNeeds;
+    if (needs == null || typeof needs !== 'object') continue;
+    const w = evNeedsLimitW(needs as Record<string, unknown>, needsAtMs);
+    if (w != null) evNeedsKw.set(`${row.stationId}:${String(row.evseId)}`, w / 1000);
+  }
+
   const refusalCutoffMs = Date.now() - EVSE_LIMITS_REFUSAL_RETRY_MS;
   let totalDrawKw = 0;
   const stationInfos: StationPowerInfo[] = stationRows.map((station) => {
@@ -768,6 +869,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         measuredPhases: s.phases,
         rotation: rotationOf(s),
         phaseSwitching: phaseSwitchingSupported(caps, s.evseNumber),
+        evNeedsKw: evNeedsKw.get(`${station.id}:${String(s.evseNumber)}`) ?? null,
       })),
       rotationOf,
     );
@@ -779,6 +881,8 @@ export async function getSitePowerStatus(siteId: string): Promise<{
           : stationSinglePhase(caps, evseNumbersByStation.get(station.id) ?? [])
         : null;
     const refusedAt = station.evseLimitsRefusedAt ?? null;
+    const provenRateUnits = parseStationRateUnits(station.loadLimitRateUnits);
+    const reportedRateUnits = reportedUnits.get(station.id) ?? [];
     return {
       id: station.id,
       stationId: station.stationId,
@@ -789,11 +893,19 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       loadPriority: station.loadPriority,
       isOnline: station.isOnline,
       hasActiveSession: activeStationIds.has(station.id),
+      evsesAllAvailable: allAvailableStations.has(station.id),
+      ...limitCheckOf(station.id),
       departureTime: stationDeparture.get(station.id) ?? null,
       minPowerKw: station.loadMinPowerKw != null ? Number(station.loadMinPowerKw) : 0,
-      rateUnit: chargingRateUnitFor(reportedUnits.get(station.id) ?? []),
-      supportedRateUnits: supportedRateUnits(reportedUnits.get(station.id) ?? []),
+      rateUnit:
+        provenRateUnit({
+          provenRateUnits,
+          supportedRateUnits: supportedRateUnits(reportedRateUnits),
+        }) ?? chargingRateUnitFor(reportedRateUnits),
+      supportedRateUnits: supportedRateUnits(reportedRateUnits),
+      provenRateUnits,
       profileId: loadManagementProfileId(maxExternalIds.get(station.id)),
+      profileIdReported: maxExternalIds.has(station.id),
       maxStackLevel: maxStackLevels.get(station.id) ?? null,
       evseDrawKw: Object.fromEntries(evsePower.get(station.id) ?? []),
       drawMeasured: stationPower.has(station.id),
@@ -808,6 +920,8 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       supplyPanelPhase,
       unitBudgets: unitBudgetsByStation.get(station.id) ?? [],
       usesUnits: station.usesUnits,
+      stationEvses: stationEvsesByStation.get(station.id) ?? [],
+      limitMethod: isLoadLimitMethod(station.loadLimitMethod) ? station.loadLimitMethod : null,
       ocpp2x: isOcpp2x(station.ocppProtocol),
     };
   });

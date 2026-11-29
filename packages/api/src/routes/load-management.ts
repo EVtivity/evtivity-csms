@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, desc, inArray, isNotNull } from 'drizzle-orm';
+import { eq, and, desc, inArray, isNotNull, count } from 'drizzle-orm';
 import {
   db,
   siteLoadManagement,
@@ -18,15 +18,22 @@ import {
   markSitePlanStale,
   client,
   clearEvseLimitsRefused,
+  setStationLoadBalancingMode,
   toIsoOrNull,
   circuits as circuitsTable,
   panels as panelsTable,
+  unmanagedLoads as unmanagedLoadsTable,
+  parseUnboundBreach,
 } from '@evtivity/database';
 import { effectiveBalancingMode } from '@evtivity/services/evse-limits';
-import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib';
+import { changeStationLoadLimitMethod } from '@evtivity/services/station-limit-method';
+import { stationLimitMethodStatuses } from '@evtivity/services/station-limit-check.service';
+import { stationRetryInBackoff } from '@evtivity/services/load-limit-entries';
+import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
 import { zodSchema } from '../lib/zod-schema.js';
+import { paginationQuery } from '../lib/pagination.js';
 import { config as apiConfig } from '../lib/config.js';
-import { itemResponse, arrayResponse, errorWith } from '../lib/response-schemas.js';
+import { itemResponse, paginatedResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
 import { nodeCapacityKw } from '@evtivity/services/load-management-phases';
@@ -34,8 +41,11 @@ import { clearLoadManagementProfiles } from '@evtivity/services/load-management-
 import { clearPlanProfilesOnDisable } from '@evtivity/services/load-management-plan-bridge';
 import {
   entriesAfterConfigSave,
+  evseDefaultViews,
   parseAppliedAllocations,
+  type AppliedAllocation,
 } from '@evtivity/services/load-limit-entries';
+import { stationChargingKind } from '@evtivity/lib/connector-power';
 import { stationConnectedKw } from '@evtivity/services/load-management-site-status';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
 import { getUserSiteIds, isAllSiteUser } from '../lib/site-access.js';
@@ -131,17 +141,6 @@ const patchBalancingModeBody = z.object({
     .describe(
       'station: one limit for the whole station; evse: also a limit per charging EVSE (sessions with a tariff current limit are limited per EVSE in either mode). Setting it lets a station that refused per-EVSE limits take them again.',
     ),
-});
-
-const historyQuery = z.object({
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(200)
-    .optional()
-    .default(50)
-    .describe('Number of history entries to return, max 200'),
 });
 
 const hierarchyStationSchema = z
@@ -248,6 +247,15 @@ const evseLimitItem = z
       .string()
       .optional()
       .describe('Charging session of the EVSE; only with sessions:read'),
+    idle: z
+      .boolean()
+      .describe(
+        'True for an EVSE without a session on a station on EVSE Default Limits: the limit is its current default (TxDefaultProfile)',
+      ),
+    rateUnit: z
+      .enum(['A', 'W'])
+      .optional()
+      .describe('Rate unit the EVSE default is sent in; only on an idle EVSE'),
   })
   .loose();
 
@@ -255,6 +263,9 @@ const loadStationItem = z
   .object({
     id: z.string().describe('Station identifier'),
     stationId: z.string().describe('OCPP station ID'),
+    chargingKind: z
+      .enum(['ac', 'dc'])
+      .describe('Charging kind of the station, from its in-service connectors'),
     currentDrawKw: z.number().describe('Current power draw in kW'),
     allocatedLimitKw: z
       .number()
@@ -264,6 +275,11 @@ const loadStationItem = z
       .boolean()
       .describe(
         'True when allocatedLimitKw is power load management keeps for the station (offline with an active session, or its last limit not confirmed) as a fixed load, not a limit sent to it',
+      ),
+    heldUntilSessionsEnd: z
+      .boolean()
+      .describe(
+        'True when the station is charging with no limit load management can confirm: it is reserved at its maximum, sent nothing, and managed when its sessions end',
       ),
     loadPriority: z.number().describe('Load priority from 1 (lowest) to 10 (highest)'),
     loadMinPowerKw: z
@@ -291,9 +307,33 @@ const loadStationItem = z
       .describe(
         'When the station refused a per-EVSE limit (ISO 8601); it gets one station limit until the balancing mode is set again',
       ),
+    loadLimitMethod: z
+      .enum(LOAD_LIMIT_METHODS)
+      .nullable()
+      .describe(
+        'How load management holds the station to its allocation, as the operator picked it: station_max (Whole-Station Limit), evse_defaults_l1 or evse_defaults_l0 (one TxDefaultProfile per connector at stack level 1 or 0); null: no pick, the Whole-Station Limit',
+      ),
+    provenRateUnits: z
+      .array(z.enum(['A', 'W']))
+      .describe('Rate units the station accepted a load management limit in'),
+    limitCheckStatus: z
+      .enum(['confirmed', 'not_confirmed', 'out_of_date', 'failed'])
+      .describe(
+        'Charging Limit Check status of the method: confirmed by a check, not confirmed, out of date after a firmware change, or failed (the last check found no method)',
+      ),
+    limitRefusalBackoff: z
+      .boolean()
+      .describe('The station refused its station limit and waits for the refusal backoff'),
     evseLimits: z
       .array(evseLimitItem)
-      .describe('The limit of each charging EVSE this cycle (empty in station mode)'),
+      .describe(
+        'The limit of each charging EVSE this cycle (empty in station mode), then on a station on EVSE Default Limits each idle EVSE with its current default (idle true)',
+      ),
+    unitBoxBudgets: z
+      .boolean()
+      .describe(
+        'True when a unit of the station has a load budget; balanced per EVSE, such a station takes EVSE Default Limits only',
+      ),
     usesUnits: z
       .boolean()
       .describe(
@@ -307,6 +347,50 @@ const loadStationItem = z
       ),
   })
   .loose();
+
+/** The EVSE defaults of a station on EVSE Default Limits whose EVSE has no session this cycle. */
+function idleEvseDefaults(
+  entry: AppliedAllocation | undefined,
+  charging: ReadonlyArray<{ evseNumber: number }>,
+): Array<Record<string, unknown>> {
+  const busy = new Set(charging.map((l) => l.evseNumber));
+  return evseDefaultViews(entry)
+    .filter((d) => !busy.has(d.evseNumber))
+    .sort((a, b) => a.evseNumber - b.evseNumber)
+    .map((d) => ({
+      evseNumber: d.evseNumber,
+      unitId: d.unitId,
+      kind: d.kind,
+      limitA: d.limitA,
+      limitKw: d.limitKw,
+      phases: null,
+      reason: 'evse_default',
+      paused: false,
+      phaseSwitchingSupported: false,
+      phaseToUse: null,
+      idle: true,
+      rateUnit: d.rateUnit,
+    }));
+}
+
+function unboundBreachView(
+  breach: ReturnType<typeof parseUnboundBreach>,
+  ocppIds: ReadonlyMap<string, string>,
+): {
+  since: string;
+  nodes: { nodeId: string; nodeName: string; nodeType: string; stationIds: string[] }[];
+} | null {
+  if (breach == null || breach.nodes.length === 0) return null;
+  return {
+    since: breach.since,
+    nodes: breach.nodes.map((n) => ({
+      nodeId: n.nodeId,
+      nodeName: n.nodeName,
+      nodeType: n.nodeType,
+      stationIds: n.stationDbIds.map((id) => ocppIds.get(id) ?? id),
+    })),
+  };
+}
 
 const loadManagementItem = z
   .object({
@@ -325,6 +409,26 @@ const loadManagementItem = z
       .array(hierarchyNodeSchema)
       .describe('Electrical hierarchy of panels and circuits at the site'),
     stations: z.array(loadStationItem).describe('Stations and their current allocation state'),
+    unboundBreach: z
+      .object({
+        since: z.string().describe('When the breach was first recorded (ISO time)'),
+        nodes: z
+          .array(
+            z.object({
+              nodeId: z.string(),
+              nodeName: z.string(),
+              nodeType: z.string().describe('panel, circuit or transformer'),
+              stationIds: z
+                .array(z.string())
+                .describe('OCPP ids of the stations no limit bounds below the node'),
+            }),
+          )
+          .describe('The nodes over their limit'),
+      })
+      .nullable()
+      .describe(
+        'Charging stations load management cannot bound put these nodes over their limit, with no lever left (I1 unavoidable breach); null when none',
+      ),
     simulatedEnergyAssetsAllowed: z
       .boolean()
       .describe(
@@ -364,6 +468,26 @@ const loadMinPowerItem = z
       .number()
       .nullable()
       .describe('Minimum power in kW of a charging session, or null for none'),
+  })
+  .loose();
+
+const patchLoadLimitMethodBody = z.object({
+  method: z
+    .enum(LOAD_LIMIT_METHODS)
+    .nullable()
+    .describe(
+      'station_max (Whole-Station Limit): one station max profile; evse_defaults_l1 or evse_defaults_l0 (EVSE Default Limits): one TxDefaultProfile per connector at stack level 1 (Absolute) or 0 (Relative), whose limits add up to at most the allocation, with no station max or credit profile; null: no pick, the Whole-Station Limit. A station with unit box budgets balanced per EVSE takes EVSE Default Limits only',
+    ),
+});
+
+const loadLimitMethodItem = z
+  .object({
+    id: z.string().describe('Station identifier'),
+    stationId: z.string().describe('OCPP station ID'),
+    loadLimitMethod: z
+      .enum(LOAD_LIMIT_METHODS)
+      .nullable()
+      .describe('The limit method now stored; null: no pick, the Whole-Station Limit'),
   })
   .loose();
 
@@ -425,15 +549,19 @@ function hierarchyStations(nodes: readonly HierarchyNode[]): HierarchyStation[] 
 }
 
 /** Connected kW of each station of the tree, its Station Units held to their budgets. */
-async function connectedKwByStation(nodes: readonly HierarchyNode[]): Promise<Map<string, number>> {
+async function connectedKwByStation(
+  nodes: readonly HierarchyNode[],
+): Promise<{ connected: Map<string, number>; kinds: Map<string, 'ac' | 'dc'> }> {
   const stations = new Map(hierarchyStations(nodes).map((s) => [s.id, s]));
-  const result = new Map<string, number>();
-  if (stations.size === 0) return result;
+  const connected = new Map<string, number>();
+  const kinds = new Map<string, 'ac' | 'dc'>();
+  if (stations.size === 0) return { connected, kinds };
   const rows = await db
     .select({
       stationId: evses.stationId,
       evseDbId: evses.id,
       unitId: evses.unitId,
+      connectorType: connectors.connectorType,
       maxPowerKw: connectors.maxPowerKw,
     })
     .from(connectors)
@@ -442,7 +570,7 @@ async function connectedKwByStation(nodes: readonly HierarchyNode[]): Promise<Ma
   for (const [id, station] of stations) {
     const stationRows = rows.filter((r) => r.stationId === id);
     if (stationRows.length === 0) continue;
-    result.set(
+    connected.set(
       id,
       stationConnectedKw(
         stationRows,
@@ -451,13 +579,58 @@ async function connectedKwByStation(nodes: readonly HierarchyNode[]): Promise<Ma
         station.circuitPhases ?? 1,
       ),
     );
+    kinds.set(id, stationChargingKind(stationRows));
   }
-  return result;
+  return { connected, kinds };
 }
 
 /**
  * Annotate hierarchy nodes with computed availableKw and utilization.
  */
+/** The unmanaged loads of the site, by their panel or circuit. */
+async function siteUnmanagedLoads(siteId: string): Promise<
+  Array<{
+    id: number;
+    name: string;
+    estimatedDrawKw: number;
+    panelId: string | null;
+    circuitId: string | null;
+  }>
+> {
+  const rows = await db
+    .select({
+      id: unmanagedLoadsTable.id,
+      name: unmanagedLoadsTable.name,
+      estimatedDrawKw: unmanagedLoadsTable.estimatedDrawKw,
+      panelId: unmanagedLoadsTable.panelId,
+      circuitId: unmanagedLoadsTable.circuitId,
+    })
+    .from(unmanagedLoadsTable)
+    .leftJoin(panelsTable, eq(unmanagedLoadsTable.panelId, panelsTable.id))
+    .where(eq(panelsTable.siteId, siteId));
+  const circuitRows = await db
+    .select({
+      id: unmanagedLoadsTable.id,
+      name: unmanagedLoadsTable.name,
+      estimatedDrawKw: unmanagedLoadsTable.estimatedDrawKw,
+      panelId: unmanagedLoadsTable.panelId,
+      circuitId: unmanagedLoadsTable.circuitId,
+    })
+    .from(unmanagedLoadsTable)
+    .leftJoin(circuitsTable, eq(unmanagedLoadsTable.circuitId, circuitsTable.id))
+    .leftJoin(panelsTable, eq(circuitsTable.panelId, panelsTable.id))
+    .where(eq(panelsTable.siteId, siteId));
+  const byId = new Map<number, (typeof rows)[number]>();
+  for (const row of [...rows, ...circuitRows]) byId.set(row.id, row);
+  return [...byId.values()].map((row) => ({
+    id: row.id,
+    name: row.name,
+    estimatedDrawKw: Number(row.estimatedDrawKw),
+    panelId: row.panelId,
+    circuitId: row.circuitId,
+  }));
+}
+
 /** The operator phase rotation of each circuit of the site, by circuit id. */
 async function circuitRotations(siteId: string): Promise<Map<string, string | null>> {
   const rows = await db
@@ -472,6 +645,13 @@ function annotateHierarchy(
   nodes: HierarchyNode[],
   connectedKw: ReadonlyMap<string, number>,
   rotations: ReadonlyMap<string, string | null> = new Map(),
+  loads: ReadonlyArray<{
+    id: number;
+    name: string;
+    estimatedDrawKw: number;
+    panelId: string | null;
+    circuitId: string | null;
+  }> = [],
 ): unknown[] {
   return nodes.map((node) => {
     // currentDrawKw already holds the unmanaged loads of the node and of every
@@ -552,11 +732,15 @@ function annotateHierarchy(
             isOnline: s.isOnline,
             hasActiveSession: s.hasActiveSession,
           })),
-          unmanagedLoads: [],
+          unmanagedLoads: loads
+            .filter((load) => load.circuitId === circuit.id)
+            .map(({ id, name, estimatedDrawKw }) => ({ id, name, estimatedDrawKw })),
         };
       }),
-      childPanels: annotateHierarchy(panelChildren, connectedKw, rotations),
-      unmanagedLoads: [],
+      childPanels: annotateHierarchy(panelChildren, connectedKw, rotations, loads),
+      unmanagedLoads: loads
+        .filter((load) => load.panelId === node.id)
+        .map(({ id, name, estimatedDrawKw }) => ({ id, name, estimatedDrawKw })),
     };
   });
 }
@@ -605,7 +789,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
       const strategy = config?.strategy ?? 'equal_share';
       // The same computation as the control loop, with the power it keeps
       // for offline stations, so the UI shows the limits the stations get.
-      const { status, hierarchy, managed, reservedKw, allocations, evseLimits } =
+      const { status, hierarchy, managed, reservedKw, allocations, evseLimits, heldStations } =
         await computeSiteAllocation(
           id,
           strategy,
@@ -631,6 +815,15 @@ export function loadManagementRoutes(app: FastifyInstance): void {
       const managedIds = new Set(enabled ? managed.map((s) => s.id) : []);
       const showSessions = await requestHasPermission(request, 'sessions:read');
       const showPricing = await requestHasPermission(request, 'pricing:read');
+      const limitCheckStatuses = await stationLimitMethodStatuses(
+        client,
+        status.stations.map((st) => st.id),
+      );
+      const appliedEntries = new Map(
+        (parseAppliedAllocations(config?.appliedAllocations) ?? []).map((e) => [e.stationDbId, e]),
+      );
+      const nowMs = Date.now();
+      const { connected, kinds: stationKinds } = await connectedKwByStation(hierarchy);
       return {
         config:
           config != null
@@ -642,16 +835,19 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             : null,
         hierarchy: annotateHierarchy(
           hierarchy,
-          await connectedKwByStation(hierarchy),
+          connected,
           await circuitRotations(id),
+          await siteUnmanagedLoads(id),
         ),
         stations: status.stations.map((s) => ({
           id: s.id,
           stationId: s.stationId,
+          chargingKind: stationKinds.get(s.id) ?? 'ac',
           currentDrawKw: s.currentDrawKw,
           maxPowerKw: s.maxPowerKw,
           allocatedLimitKw: allocationMap.get(s.id) ?? null,
           limitReserved: reservedIds.has(s.id),
+          heldUntilSessionsEnd: heldStations.has(s.id),
           loadPriority: s.loadPriority,
           loadMinPowerKw: s.minPowerKw > 0 ? s.minPowerKw : null,
           rateUnit: s.rateUnit,
@@ -660,21 +856,34 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           balancingMode: s.balancingMode ?? 'station',
           effectiveBalancingMode: effectiveBalancingMode(s),
           evseLimitsRefusedAt: toIsoOrNull(s.evseLimitsRefusedAt ?? null),
+          loadLimitMethod: s.limitMethod ?? null,
+          provenRateUnits: s.provenRateUnits ?? [],
+          limitCheckStatus: limitCheckStatuses.get(s.id) ?? 'not_confirmed',
+          limitRefusalBackoff: enabled && stationRetryInBackoff(appliedEntries.get(s.id), nowMs),
+          unitBoxBudgets: (s.unitBudgets ?? []).length > 0,
           usesUnits: s.usesUnits === true,
-          evseLimits: (enabled ? (evseLimits.get(s.id) ?? []) : []).map((l) => ({
-            evseNumber: l.evseNumber,
-            unitId: l.unitId,
-            kind: l.kind,
-            limitA: l.limitA,
-            limitKw: l.limitKw,
-            phases: l.phases,
-            reason: l.reason,
-            paused: l.paused,
-            phaseSwitchingSupported:
-              (s.sessions ?? []).find((x) => x.sessionId === l.sessionId)?.phaseSwitching === true,
-            phaseToUse: l.phaseToUse ?? null,
-            ...(showSessions ? { sessionId: l.sessionId } : {}),
-          })),
+          evseLimits: [
+            ...(enabled ? (evseLimits.get(s.id) ?? []) : []).map((l) => ({
+              evseNumber: l.evseNumber,
+              unitId: l.unitId,
+              kind: l.kind,
+              limitA: l.limitA,
+              limitKw: l.limitKw,
+              phases: l.phases,
+              reason: l.reason,
+              paused: l.paused,
+              phaseSwitchingSupported:
+                (s.sessions ?? []).find((x) => x.sessionId === l.sessionId)?.phaseSwitching ===
+                true,
+              phaseToUse: l.phaseToUse ?? null,
+              ...(showSessions ? { sessionId: l.sessionId } : {}),
+              idle: false,
+            })),
+            ...idleEvseDefaults(
+              enabled ? appliedEntries.get(s.id) : undefined,
+              enabled ? (evseLimits.get(s.id) ?? []) : [],
+            ),
+          ],
           ...(showPricing
             ? {
                 tariffLimitsNotEnforced:
@@ -683,6 +892,10 @@ export function loadManagementRoutes(app: FastifyInstance): void {
               }
             : {}),
         })),
+        unboundBreach: unboundBreachView(
+          enabled ? parseUnboundBreach(config.unboundBreach) : null,
+          new Map(status.stations.map((s) => [s.id, s.stationId])),
+        ),
         simulatedEnergyAssetsAllowed: apiConfig.ENERGY_ASSETS_ALLOW_SIMULATED,
       };
     },
@@ -1032,7 +1245,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         tags: ['Load Management'],
         summary: 'Choose how load management limits a station: one station limit, or per EVSE',
         description:
-          'evse sends each charging EVSE its own limit (a TxProfile per transaction) besides the station limit. Sessions with a tariff current limit are limited per EVSE in either mode. Setting the mode clears a stored refusal of per-EVSE limits, and the site sends its limits again on the next cycle.',
+          'evse sends each charging EVSE its own limit (a TxProfile per transaction) besides the station limit. Sessions with a tariff current limit are limited per EVSE in either mode. Setting the mode clears a stored refusal of per-EVSE limits, and the site sends its limits again on the next cycle. While the station limit method is an EVSE default method (evse_defaults_l1 or evse_defaults_l0) the stored mode is kept but ignored: every EVSE is limited by its own default; it applies again when the method changes back. Setting evse on a station with unit box budgets whose method is the Whole-Station Limit (station_max or no pick) sets the method to evse_defaults_l1 first; that change is refused while the station charges.',
         operationId: 'updateStationLoadBalancingMode',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteStationParams),
@@ -1040,6 +1253,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(loadBalancingModeItem),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith('Active charging session', [ERROR_CODES.STATION_HAS_ACTIVE_SESSION]),
         },
       },
     },
@@ -1053,30 +1267,33 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
       }
 
-      // Bound to the URL site, like the load priority.
-      const [previous] = await db
-        .select({
-          loadBalancingMode: chargingStations.loadBalancingMode,
-          evseLimitsRefusedAt: chargingStations.evseLimitsRefusedAt,
-        })
-        .from(chargingStations)
-        .where(and(eq(chargingStations.id, stationId), eq(chargingStations.siteId, id)));
-      const [updated] = await db
-        .update(chargingStations)
-        .set({ loadBalancingMode: body.mode, updatedAt: new Date() })
-        .where(and(eq(chargingStations.id, stationId), eq(chargingStations.siteId, id)))
-        .returning({ id: chargingStations.id, stationId: chargingStations.stationId });
-
-      if (updated == null || previous == null) {
+      const written = await setStationLoadBalancingMode(client, {
+        siteId: id,
+        stationId,
+        mode: body.mode,
+      });
+      if (written == null) {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
       }
-
-      const refusalCleared = await clearEvseLimitsRefused(client, updated.id);
-      // The next cycle sends the limits in the mode chosen, not at the refresh interval.
-      await db
-        .update(siteLoadManagement)
-        .set({ appliedAt: null })
-        .where(eq(siteLoadManagement.siteId, id));
+      if (written.activeSession === true) {
+        return reply.status(409).send({
+          error: 'The station has an active charging session',
+          code: 'STATION_HAS_ACTIVE_SESSION',
+        });
+      }
+      if (written.methodAfter != null) {
+        await writeStationLoadAudit(request, stationId, {
+          before: { loadLimitMethod: written.methodBefore },
+          after: { loadLimitMethod: written.methodAfter },
+          notes: 'load limit method set for per-EVSE balancing with unit box budgets',
+        });
+      }
+      const refusalCleared = await clearEvseLimitsRefused(client, stationId);
+      const previous = {
+        loadBalancingMode: written.modeBefore,
+        evseLimitsRefusedAt: written.evseLimitsRefusedAt,
+      };
+      const updated = { id: stationId, stationId: written.stationOcppId };
 
       if (previous.loadBalancingMode !== body.mode || refusalCleared) {
         await writeStationLoadAudit(request, updated.id, {
@@ -1097,6 +1314,76 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         loadBalancingMode: body.mode,
         evseLimitsRefusedAt: null,
       };
+    },
+  );
+
+  // PATCH /sites/:id/stations/:stationId/load-limit-method
+  app.patch(
+    '/sites/:id/stations/:stationId/load-limit-method',
+    {
+      onRequest: [authorize('loadManagement:write')],
+      onResponse: [replanSiteAfterWrite('load_management_changed', 'id')],
+      schema: {
+        tags: ['Load Management'],
+        summary: 'Confirm how load management holds a station to its allocation',
+        description:
+          'Load management never switches the method by itself. A change is refused while the station has an active charging session, and the Whole-Station Limit (station_max or null) on a station with unit box budgets balanced per EVSE. The station counts unlimited until it accepts its limits in the new method; the next cycle sends them. Profiles of the old method stay counted until load management no longer needs them and their clears are confirmed: the station limit and credit profile once every connector default is in force, EVSE defaults once the station limit is.',
+        operationId: 'updateStationLoadLimitMethod',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(siteStationParams),
+        body: zodSchema(patchLoadLimitMethodBody),
+        response: {
+          200: itemResponse(loadLimitMethodItem),
+          404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith(
+            'Active charging session, or the Whole-Station Limit on a station balanced per EVSE with unit box budgets',
+            [
+              ERROR_CODES.STATION_HAS_ACTIVE_SESSION,
+              ERROR_CODES.LOAD_LIMIT_METHOD_NEEDS_STATION_MODE,
+            ],
+          ),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id, stationId } = request.params as { id: string; stationId: string };
+      const body = request.body as z.infer<typeof patchLoadLimitMethodBody>;
+
+      const { userId } = request.user as { userId: string };
+      const siteIds = await getUserSiteIds(userId);
+      if (!siteInScope(siteIds, id)) {
+        return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+      }
+      const result = await changeStationLoadLimitMethod(client, {
+        siteId: id,
+        stationId,
+        method: body.method,
+      });
+      if (result.kind === 'not_found') {
+        return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+      }
+      if (result.kind === 'active_session') {
+        return reply.status(409).send({
+          error: 'The station has an active charging session',
+          code: 'STATION_HAS_ACTIVE_SESSION',
+        });
+      }
+      if (result.kind === 'evse_defaults_only') {
+        return reply.status(409).send({
+          error:
+            'A station with unit box budgets balanced per EVSE takes EVSE Default Limits only; set the balancing mode to Station for the Whole-Station Limit',
+          code: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
+        });
+      }
+      // Nothing is cleared here: the cycle clears the old method's profiles once none is needed.
+      if (result.changed) {
+        await writeStationLoadAudit(request, stationId, {
+          before: { loadLimitMethod: result.before },
+          after: { loadLimitMethod: body.method },
+          notes: 'load limit method changed',
+        });
+      }
+      return { id: stationId, stationId: result.stationOcppId, loadLimitMethod: body.method };
     },
   );
 
@@ -1179,16 +1466,16 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           'The allocation changes of the site, newest first (the periodic resends and credit profile resends are left out), each with its station limits read from the allocation log entries.',
         operationId: 'getSiteLoadManagementHistory',
         security: [{ bearerAuth: [] }],
-        querystring: zodSchema(historyQuery),
+        querystring: zodSchema(paginationQuery),
         response: {
-          200: arrayResponse(historyItem),
+          200: paginatedResponse(historyItem),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
         },
       },
     },
     async (request, reply) => {
       const { id } = request.params as { id: string };
-      const { limit } = request.query as z.infer<typeof historyQuery>;
+      const { page, limit } = request.query as z.infer<typeof paginationQuery>;
 
       const { userId } = request.user as { userId: string };
       const siteIds = await getUserSiteIds(userId);
@@ -1197,12 +1484,20 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const rows = await db
-        .select()
-        .from(loadAllocationLog)
-        .where(and(eq(loadAllocationLog.siteId, id), eq(loadAllocationLog.kind, 'change')))
-        .orderBy(desc(loadAllocationLog.createdAt), desc(loadAllocationLog.id))
-        .limit(limit);
+      const conditions = and(
+        eq(loadAllocationLog.siteId, id),
+        eq(loadAllocationLog.kind, 'change'),
+      );
+      const [rows, totalRows] = await Promise.all([
+        db
+          .select()
+          .from(loadAllocationLog)
+          .where(conditions)
+          .orderBy(desc(loadAllocationLog.createdAt), desc(loadAllocationLog.id))
+          .limit(limit)
+          .offset((page - 1) * limit),
+        db.select({ count: count() }).from(loadAllocationLog).where(conditions),
+      ]);
       // A header without entries (written by an earlier release's worker) has no per-station detail.
       const stationRows =
         rows.length === 0
@@ -1240,15 +1535,18 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         ]);
       }
 
-      return rows.map((row) => ({
-        id: row.id,
-        siteLimitKw: Number(row.siteLimitKw),
-        totalDrawKw: Number(row.totalDrawKw),
-        availableKw: Number(row.availableKw),
-        strategy: row.strategy,
-        allocations: byLog.get(row.id) ?? [],
-        createdAt: row.createdAt.toISOString(),
-      }));
+      return {
+        data: rows.map((row) => ({
+          id: row.id,
+          siteLimitKw: Number(row.siteLimitKw),
+          totalDrawKw: Number(row.totalDrawKw),
+          availableKw: Number(row.availableKw),
+          strategy: row.strategy,
+          allocations: byLog.get(row.id) ?? [],
+          createdAt: row.createdAt.toISOString(),
+        })),
+        total: totalRows[0]?.count ?? 0,
+      };
     },
   );
 }

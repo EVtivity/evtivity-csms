@@ -5,11 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogForm,
 } from './dialog';
 import { Button } from './button';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
@@ -55,10 +57,10 @@ export function ConfirmDialog({
 
   const body = (
     <>
-      <div className="space-y-4">
+      <DialogBody className="space-y-4">
         <DialogDescription>{description}</DialogDescription>
         {children}
-      </div>
+      </DialogBody>
       <DialogFooter className="flex-col-reverse md:flex-row">
         <Button
           type="button"
@@ -94,21 +96,21 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} dismissible={!isPending}>
-      <DialogContent className="max-w-[95vw] md:max-w-md">
+      <DialogContent scrollable className="max-w-[95vw] md:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         {asForm ? (
-          <form
+          <DialogForm
             noValidate
-            className="grid gap-4"
+            className="gap-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (!isPending) confirm();
             }}
           >
             {body}
-          </form>
+          </DialogForm>
         ) : (
           body
         )}

@@ -34,6 +34,9 @@ const connectionString = dbConfig.DATABASE_URL;
  */
 const client = postgres(connectionString, {
   connection: { application_name: connectionName() },
+  // postgres.js 4 leaves parameter types to the server by default, which turns a Date in an
+  // untyped spot (date_trunc, interval arithmetic, jsonb_build_object) into a query error.
+  infer: true,
   onnotice: () => {},
   max: dbConfig.DB_POOL_MAX,
   idle_timeout: dbConfig.DB_POOL_IDLE_TIMEOUT,

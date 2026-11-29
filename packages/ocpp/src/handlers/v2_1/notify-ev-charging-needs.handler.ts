@@ -26,7 +26,8 @@ export async function handleNotifyEVChargingNeeds(
   // seconds (K15.FR.08), so the CSMS answers Accepted, for scheduled and
   // dynamic control alike (K15.FR.03, K18.FR.03, K19.FR.03).
   // Without one it answers NoChargingProfile: the station then uses its
-  // TxDefaultProfile (K18.FR.04, K19.FR.04). Never Rejected, which tells an
+  // TxDefaultProfile (K18.FR.04, K19.FR.04), as does a load-managed station: load
+  // management folds the EV's limit into its own value. Never Rejected, which tells an
   // ISO 15118-20 station to stop the transaction (K18.FR.22, Q01.FR.06).
   const transactionId = await scheduledChargingTransaction(ctx.stationDbId, request.evseId);
 

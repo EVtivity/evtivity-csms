@@ -12,10 +12,11 @@ interface SearchInputProps {
   placeholder?: string;
   className?: string;
   id?: string;
+  ariaLabel?: string;
 }
 
 export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
-  { value, onDebouncedChange, placeholder = 'Search...', className, id },
+  { value, onDebouncedChange, placeholder = 'Search...', className, id, ariaLabel },
   ref,
 ) {
   const [input, setInput] = useState(value);
@@ -46,6 +47,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
       <Input
         ref={ref}
         id={id}
+        aria-label={ariaLabel}
         value={input}
         onChange={(e) => {
           setInput(e.target.value);

@@ -320,10 +320,10 @@ async function insertAction(ctx: Context, a: DemoActionRow): Promise<void> {
     VALUES (
       ${a.id}, ${a.job}, ${a.insightId}, ${null}, ${a.station.siteId}, ${a.station.id},
       ${a.sessionId}, ${a.action.operationId}, ${a.action.method}, ${a.action.path},
-      ${sql.json(a.args as postgres.JSONValue)}, ${aiArgsHash(a.args)},
-      ${sql.json(a.summary as postgres.JSONValue)}, ${sql.json(a.precondition as postgres.JSONValue)},
+      ${sql.json(a.args)}, ${aiArgsHash(a.args)},
+      ${sql.json(a.summary)}, ${sql.json(a.precondition)},
       ${a.dedupKey}, ${a.status}, ${a.expiresAt}, ${a.decidedBy}, ${a.decidedAt}, ${a.executedAt},
-      ${a.result == null ? null : sql.json(a.result as postgres.JSONValue)}, ${a.createdAt},
+      ${a.result == null ? null : sql.json(a.result)}, ${a.createdAt},
       ${a.executedAt ?? a.decidedAt ?? (a.status === 'expired' ? a.expiresAt : a.createdAt)}
     )
     ON CONFLICT DO NOTHING

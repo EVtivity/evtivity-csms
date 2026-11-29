@@ -3,6 +3,7 @@
 
 import {
   creditTransition,
+  limitInBackoff,
   limitMayBeWatts,
   limitMightKw,
   limitTransition,
@@ -16,13 +17,19 @@ import {
   ENERGY_ASSET_FUTURE_SKEW_MS,
   ENERGY_ASSET_READING_TTL_RANGE,
 } from '@evtivity/lib/energy-supply';
+import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
 import {
   parseAppliedEvseDefaults,
   parseAppliedEvseLimits,
   type AppliedEvseDefault,
   type AppliedEvseLimit,
+  type EvseDefaultValue,
 } from './evse-limit-profiles.js';
 import type { ChargingRateUnit, PhaseLoad, StationPowerInfo } from './load-management-model.js';
+import {
+  LOAD_MANAGEMENT_PROFILE_ID,
+  loadManagementCreditProfileId,
+} from './load-management-profiles.js';
 
 // The load management state of each station as stored in
 // `site_load_management.applied_allocations`, and the one rule that reads it
@@ -44,20 +51,14 @@ export interface AppliedCredit {
 /** The record of a station that holds no credit profile: it adds nothing. */
 export const NO_CREDIT_LIMIT: LimitRecord = profiledLimit(0);
 
-/** A credit profile the station may hold that nothing records: unlimited until a send replaces it. */
+/**
+ * A credit profile the station may hold that nothing records: unlimited until
+ * one ClearChargingProfile by the credit profile id is answered (`creditClearDue`).
+ */
 export const UNKNOWN_CREDIT: AppliedCredit = {
   limit: UNKNOWN_LIMIT,
   until: '9999-12-31T23:59:59.000Z',
 };
-
-/**
- * How long the profile that replaces an unknown credit profile lasts: longer
- * than any credit profile the CSMS sends (a reading's measurement time, at most
- * 30 s ahead, plus its lifetime, at most 600 s), so the station counts the
- * replacement, never the old profile, once it accepts it.
- */
-export const UNKNOWN_CREDIT_REPLACEMENT_MS =
-  ENERGY_ASSET_READING_TTL_RANGE.max * 1000 + ENERGY_ASSET_FUTURE_SKEW_MS + 30_000;
 
 /**
  * How long a credit profile may still hold past its end at the station: a
@@ -65,6 +66,14 @@ export const UNKNOWN_CREDIT_REPLACEMENT_MS =
  * for the same reason, K01.FR.40).
  */
 export const CREDIT_CLOCK_MARGIN_MS = 60_000;
+
+/**
+ * The longest a credit profile can hold after it was sent: the longest reading
+ * lifetime, the future skew a reading may carry and the station clock margin.
+ * The allocation log of that window names every credit id a station may hold.
+ */
+export const CREDIT_PROFILE_MAX_HOLD_MS =
+  ENERGY_ASSET_READING_TTL_RANGE.max * 1000 + ENERGY_ASSET_FUTURE_SKEW_MS + CREDIT_CLOCK_MARGIN_MS;
 
 /** True while a credit profile ending at `until` may still hold at the station. */
 export function creditMayHold(until: string, nowMs: number): boolean {
@@ -77,21 +86,116 @@ export function creditBoundUnknown(credit: AppliedCredit): boolean {
 }
 
 /**
- * The end of the replacement sent for a credit profile of no known bound, or
- * null when none is sent (a known bound, or a replacement whose end is within
- * `minLeftMs`). A first replacement lasts `UNKNOWN_CREDIT_REPLACEMENT_MS`,
- * longer than any credit profile sent before; a resend keeps that end, so a
- * refused replacement still ends (review M2).
+ * True when the cycle sends one ClearChargingProfile by the credit profile id
+ * for this credit: no bound is known (nothing records it, or a credit send got
+ * no answer from unknown), no clear or credit send waits for its answer, and no
+ * refusal backoff runs. The station stays counted at what it may hold until the
+ * clear is answered Accepted or Unknown.
  */
-export function creditReplacementEnd(
+export function creditClearDue(credit: AppliedCredit | undefined, nowMs: number): boolean {
+  if (credit == null || !creditMayHold(credit.until, nowMs)) return false;
+  if (!creditBoundUnknown(credit)) return refusedCreditClearDue(credit, nowMs);
+  const state = credit.limit.state;
+  return state !== 'clearing' && state !== 'awaiting' && !limitInBackoff(credit.limit, nowMs);
+}
+
+/**
+ * True for a credit profile whose replacement the station refused (its refusal
+ * backoff runs): the cycle clears it by its id instead of leaving it in force
+ * until the backoff passes. A ClearChargingProfile is not the refused profile
+ * sent again. The clear keeps the bound and the backoff; a refused clear backs
+ * off on its own (30 s, doubling per refused clear in a row).
+ */
+function refusedCreditClearDue(credit: AppliedCredit, nowMs: number): boolean {
+  const record = credit.limit;
+  return (
+    record.state === 'lost' &&
+    !(record.clearRetryAfterMs != null && nowMs < record.clearRetryAfterMs) &&
+    limitInBackoff(record, nowMs) &&
+    (limitMightKw(record) ?? 0) > EPSILON_KW &&
+    creditSentIdKnown(credit)
+  );
+}
+
+/** The credit profile id of a station's default load management profile id. */
+const DEFAULT_CREDIT_PROFILE_ID = loadManagementCreditProfileId(LOAD_MANAGEMENT_PROFILE_ID);
+
+/** The most the credit profile a station may hold might enforce, kW; null: no bound. */
+export function creditMightKw(credit: AppliedCredit): number | null {
+  return limitMightKw(credit.limit);
+}
+
+/** True when the credit record names the profile ids it was sent with. */
+export function creditSentIdKnown(credit: AppliedCredit): boolean {
+  return (credit.limit.sentProfileIds ?? []).length > 0;
+}
+
+/**
+ * The credit profile ids a clear of `credit` must name: the id it was sent
+ * with, else every id a credit profile of load management may carry: the
+ * default, the one of an OCPP 2.x station's current MaxExternalConstraintsId
+ * report (the CSMS derives ids from that report only; OCPP 1.6 has none), and
+ * every id the allocation log recorded for it at stack level 2 within
+ * `CREDIT_PROFILE_MAX_HOLD_MS` (`loggedIds`).
+ */
+export function creditClearProfileIds(
   credit: AppliedCredit,
+  station: Pick<StationPowerInfo, 'profileId' | 'ocpp2x' | 'profileIdReported'>,
+  loggedIds: readonly number[] = [],
+): number[] {
+  const sent = credit.limit.sentProfileIds ?? [];
+  if (sent.length > 0) return [...sent];
+  const reported =
+    station.ocpp2x === true && station.profileIdReported === true
+      ? [loadManagementCreditProfileId(station.profileId)]
+      : [];
+  return [...new Set([DEFAULT_CREDIT_PROFILE_ID, ...reported, ...loggedIds])];
+}
+
+/**
+ * A TxProfile another sender sent the station (ISO 15118, depot plan, an
+ * operator) that it may still hold: kept per EVSE and exact profile id until
+ * its transaction ends or a clear of that id answers Accepted or Unknown.
+ */
+export interface AppliedTxProfile {
+  evseNumber: number;
+  profileId: number;
+  transactionId: string;
+  /** The most it may hold, kW; null counts at the EVSE rating. */
+  mightKw: number | null;
+  /** The kW of the last send (null: its rating), what it holds once that send is accepted. */
+  sentKw?: number | null;
+  /** When the last send was recorded (epoch ms, the database clock). */
+  sentAtMs?: number;
+  limit: LimitRecord;
+}
+
+/**
+ * How long a recorded TxProfile send may stay unanswered: the command reply
+ * timeout plus one cycle. Recorded sends are never queued for an offline station,
+ * so no later delivery exists; past it the record counts as lost and is cleared.
+ */
+export const OCPP_COMMAND_RESPONSE_TIMEOUT_MS = 35_000;
+export const TX_PROFILE_REPLY_BOUND_MS = OCPP_COMMAND_RESPONSE_TIMEOUT_MS + 10_000;
+
+/**
+ * True while a TxProfile send is in flight and inside its reply bound. A record
+ * stored without a send time (an earlier release) is in flight until a claim
+ * stamps it (`withTxProfileSendTimes`), so its bound starts then, never at 0.
+ */
+function txProfileInFlight(t: AppliedTxProfile, nowMs: number): boolean {
+  if (t.limit.state !== 'awaiting') return false;
+  return t.sentAtMs == null || nowMs - t.sentAtMs < TX_PROFILE_REPLY_BOUND_MS;
+}
+
+/** The records with an awaiting send that has no send time stamped at `nowMs` (database time). */
+export function withTxProfileSendTimes(
+  records: readonly AppliedTxProfile[],
   nowMs: number,
-  minLeftMs: number,
-): Date | null {
-  if (!creditBoundUnknown(credit)) return null;
-  if (credit.limit.state === 'unknown') return new Date(nowMs + UNKNOWN_CREDIT_REPLACEMENT_MS);
-  const endMs = Date.parse(credit.until);
-  return endMs - nowMs > minLeftMs ? new Date(endMs) : null;
+): AppliedTxProfile[] {
+  return records.map((t) =>
+    t.limit.state === 'awaiting' && t.sentAtMs == null ? { ...t, sentAtMs: nowMs } : t,
+  );
 }
 
 /** One station's entry in `site_load_management.applied_allocations`. */
@@ -113,10 +217,84 @@ export interface AppliedAllocation {
   credit?: AppliedCredit;
   /** The per-EVSE limits (TxProfiles), each with its own record. */
   evses?: AppliedEvseLimit[];
-  /** The TxDefaultProfiles of its unit box EVSEs, one per EVSE number, each with its own record. */
+  /** On EVSE defaults: its TxDefaultProfiles, one per EVSE number, each with its own record. */
   evseDefaults?: AppliedEvseDefault[];
+  /**
+   * Defaults the station no longer gets (a method change, a unit box no longer
+   * needed) that it may still hold: each stays until the clear of its profile
+   * id answers Accepted or Unknown, in the credit clearing pattern.
+   */
+  retiredDefaults?: AppliedEvseDefault[];
+  /**
+   * On EVSE defaults: the station limit the station may still hold from
+   * its earlier method, cleared once every connector default is in force and
+   * kept until that clear answers Accepted or Unknown.
+   */
+  retiredLimit?: LimitRecord;
+  /** TxProfiles of other senders the station may hold (safety spec I8d). */
+  txProfiles?: AppliedTxProfile[];
+  /**
+   * Sessions load management ended because the station cannot pause them and
+   * their floors do not fit (D6): one stop per session, recorded before the send.
+   */
+  sessionStops?: AppliedSessionStop[];
   /** The station's share of the limit per phase when split per phase. */
   phaseWeights?: PhaseLoad;
+  /**
+   * The station is held to its allocation by its EVSE defaults
+   * (`evseDefaults`, one per EVSE), not by its station limit (safety spec I8).
+   */
+  method?: 'evse_defaults';
+}
+
+/** One RequestStopTransaction load management sent (D6), with its reply. */
+export interface AppliedSessionStop {
+  sessionId: string;
+  transactionId: string;
+  commandId: string;
+  sentAtMs: number;
+  reply?: SessionStopReply;
+  repliedAtMs?: number;
+}
+
+export type SessionStopReply = 'accepted' | 'rejected' | 'not_sent';
+
+const SESSION_STOP_REPLIES: readonly SessionStopReply[] = ['accepted', 'rejected', 'not_sent'];
+
+export function parseAppliedSessionStops(value: unknown): AppliedSessionStop[] {
+  if (!Array.isArray(value)) return [];
+  const out: AppliedSessionStop[] = [];
+  for (const item of value as unknown[]) {
+    if (item == null || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (
+      typeof r['sessionId'] !== 'string' ||
+      typeof r['transactionId'] !== 'string' ||
+      typeof r['commandId'] !== 'string' ||
+      typeof r['sentAtMs'] !== 'number'
+    ) {
+      continue;
+    }
+    const reply = SESSION_STOP_REPLIES.find((x) => x === r['reply']);
+    out.push({
+      sessionId: r['sessionId'],
+      transactionId: r['transactionId'],
+      commandId: r['commandId'],
+      sentAtMs: r['sentAtMs'],
+      ...(reply != null ? { reply } : {}),
+      ...(typeof r['repliedAtMs'] === 'number' ? { repliedAtMs: r['repliedAtMs'] } : {}),
+    });
+  }
+  return out;
+}
+
+/** The stops a cycle's entry carries over: those of sessions still active on the station. */
+export function carriedSessionStops(
+  prev: AppliedAllocation | undefined,
+  activeSessionIds: ReadonlySet<string>,
+): { sessionStops?: AppliedSessionStop[] } {
+  const kept = (prev?.sessionStops ?? []).filter((s) => activeSessionIds.has(s.sessionId));
+  return kept.length > 0 ? { sessionStops: kept } : {};
 }
 
 export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | null {
@@ -138,8 +316,18 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
     const rejectedUnits = unitsOf(row['rejectedUnits']);
     const acceptedUnits = unitsOf(row['acceptedUnits']);
     const evses = parseAppliedEvseLimits(row['evses']);
-    const evseDefaults = parseAppliedEvseDefaults(row['evseDefaults']);
+    const onDefaults = row['method'] === 'evse_defaults';
+    const listed = parseAppliedEvseDefaults(row['evseDefaults']);
+    const evseDefaults = onDefaults ? listed : [];
+    // A unit box default of an entry on a station limit is a retired EVSE default:
+    // it counts at its EVSE rating until its clear is answered (fail closed).
+    const retiredDefaults = retiredWith(
+      parseAppliedEvseDefaults(row['retiredDefaults']),
+      onDefaults ? [] : listed,
+    );
     const credit = parseCredit(row['credit']);
+    const txProfiles = parseAppliedTxProfiles(row['txProfiles']);
+    const sessionStops = parseAppliedSessionStops(row['sessionStops']);
     result.push({
       stationId: row['stationId'],
       stationDbId: row['stationDbId'],
@@ -155,7 +343,58 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
       ...(credit != null ? { credit } : {}),
       ...(evses.length > 0 ? { evses } : {}),
       ...(evseDefaults.length > 0 ? { evseDefaults } : {}),
+      ...(retiredDefaults.length > 0 ? { retiredDefaults } : {}),
+      ...(row['retiredLimit'] != null
+        ? { retiredLimit: parseLimitRecord(row['retiredLimit']) }
+        : {}),
+      ...(txProfiles.length > 0 ? { txProfiles } : {}),
+      ...(sessionStops.length > 0 ? { sessionStops } : {}),
       ...parsePhaseWeights(row['phaseWeights']),
+      ...(onDefaults ? { method: 'evse_defaults' as const } : {}),
+    });
+  }
+  return result;
+}
+
+/** The retired defaults with `retiring` added, a retired one of the same EVSE kept. */
+function retiredWith(
+  retired: AppliedEvseDefault[],
+  retiring: readonly AppliedEvseDefault[],
+): AppliedEvseDefault[] {
+  const evses = new Set(retired.map((d) => d.evseNumber));
+  return [...retired, ...retiring.filter((d) => !evses.has(d.evseNumber))];
+}
+
+export function parseAppliedTxProfiles(value: unknown): AppliedTxProfile[] {
+  if (!Array.isArray(value)) return [];
+  const result: AppliedTxProfile[] = [];
+  for (const item of value as unknown[]) {
+    if (item == null || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const evseNumber = t['evseNumber'];
+    const profileId = t['profileId'];
+    const transactionId = t['transactionId'];
+    if (
+      typeof evseNumber !== 'number' ||
+      !Number.isInteger(evseNumber) ||
+      typeof profileId !== 'number' ||
+      !Number.isInteger(profileId) ||
+      typeof transactionId !== 'string'
+    ) {
+      continue;
+    }
+    const might = t['mightKw'];
+    result.push({
+      evseNumber,
+      profileId,
+      transactionId,
+      // A might that does not parse counts at the EVSE rating.
+      mightKw: typeof might === 'number' && Number.isFinite(might) && might >= 0 ? might : null,
+      ...(typeof t['sentKw'] === 'number' || t['sentKw'] === null ? { sentKw: t['sentKw'] } : {}),
+      ...(typeof t['sentAtMs'] === 'number' && Number.isFinite(t['sentAtMs'])
+        ? { sentAtMs: t['sentAtMs'] }
+        : {}),
+      limit: parseLimitRecord(t['limit']),
     });
   }
   return result;
@@ -211,27 +450,374 @@ export function stationLimitRecord(
 
 /**
  * The credit profile record of a station: its entry's, else its stored credit
- * profile's. A station without an entry whose stack level 1 limit is unknown
- * (no record, no stored profile) may still hold one, so its credit is unknown
- * too until a send replaces it.
+ * profile's, else unknown. An entry without a credit records that none may
+ * hold (a cycle drops a credit only once it can no longer hold or a clear of
+ * it was answered), also after a boot. A station without an entry may still
+ * hold a credit profile nothing stored (its accepted reply was lost, or the
+ * entries were lost with a config save), so it counts as unknown.
  */
 export function stationCredit(
   entry: AppliedAllocation | undefined,
   storedLimit?: StoredLimit | null,
 ): AppliedCredit | undefined {
-  const credit = entry != null ? entry.credit : (storedLimit?.credit ?? undefined);
-  if (credit != null) return credit;
-  // An entry without a credit records that none may hold (a cycle drops a
-  // credit only once it can no longer hold), also after a boot.
-  if (entry != null) return undefined;
-  return stationLimitRecord(entry, storedLimit).state === 'unknown' ? UNKNOWN_CREDIT : undefined;
+  if (entry != null) return entry.credit;
+  return storedLimit?.credit ?? UNKNOWN_CREDIT;
 }
 
-/** The highest stack level 1 limit the station might enforce; null: unlimited. */
+/**
+ * What a station on EVSE defaults might draw (safety spec I8): the sum
+ * over its EVSEs of what each default might hold, a default unknown, refused or
+ * never sent at the EVSE rating; null (unlimited) when an EVSE is unrated or
+ * the entry lists none.
+ */
+export function evseDefaultsMightKw(entry: AppliedAllocation): number | null {
+  const defaults = entry.evseDefaults ?? [];
+  if (defaults.length === 0) return null;
+  let sum = 0;
+  for (const d of defaults) {
+    const defaultKw =
+      inLostDefaultWindow(d) || retiredDefaultPending(entry, d.evseNumber)
+        ? (d.ratingKw ?? null)
+        : (evseDefaultMightKw(d) ?? d.ratingKw ?? null);
+    const txKw = txProfileMightKw(entry, d.evseNumber, d.ratingKw ?? null);
+    if (defaultKw == null || txKw === null) return null;
+    sum += Math.max(defaultKw, txKw ?? 0);
+  }
+  // A TxProfile on an EVSE with no default of its own counts on top.
+  const covered = new Set(defaults.map((d) => d.evseNumber));
+  for (const t of entry.txProfiles ?? []) {
+    if (covered.has(t.evseNumber)) continue;
+    if (t.mightKw == null) return null;
+    sum += t.mightKw;
+  }
+  return sum;
+}
+
+/**
+ * The most the TxProfiles the station may still hold on EVSE `evseNumber` might
+ * enforce, kW: undefined when none is pending, null when one has no known bound
+ * and the EVSE has no rating.
+ */
+function txProfileMightKw(
+  entry: AppliedAllocation,
+  evseNumber: number,
+  ratingKw: number | null,
+): number | null | undefined {
+  let kw: number | null | undefined;
+  for (const t of entry.txProfiles ?? []) {
+    if (t.evseNumber !== evseNumber) continue;
+    const might = t.mightKw ?? ratingKw;
+    if (might == null) return null;
+    kw = Math.max(kw ?? 0, might);
+  }
+  return kw;
+}
+
+/** The TxProfile records a cycle's entry carries over from the station's previous one. */
+export function carriedTxProfiles(prev: AppliedAllocation | undefined): {
+  txProfiles?: AppliedTxProfile[];
+} {
+  return prev?.txProfiles != null ? { txProfiles: prev.txProfiles } : {};
+}
+
+/** True while a TxProfile of another sender may still hold on EVSE `evseNumber`. */
+export function txProfilePending(
+  entry: AppliedAllocation | undefined,
+  evseNumber: number,
+): boolean {
+  return (entry?.txProfiles ?? []).some((t) => t.evseNumber === evseNumber);
+}
+
+/**
+ * Load management's own TxProfile of a session as a ledger record: what the
+ * station may hold for it, by its exact profile id, counted until a clear of it
+ * is answered. `clearCommandId`: the clear already going out for it.
+ */
+export function evseLimitLedgerRecord(
+  stationOcppId: string,
+  limit: AppliedEvseLimit,
+  nowMs: number,
+  clearCommandId?: string,
+): AppliedTxProfile {
+  const record = limit.limit ?? UNKNOWN_LIMIT;
+  const profileId = chargingNeedsProfileId(stationOcppId, limit.transactionId);
+  return {
+    evseNumber: limit.evseNumber,
+    profileId,
+    transactionId: limit.transactionId,
+    mightKw: limitMightKw(record),
+    sentKw: record.sentKw ?? null,
+    sentAtMs: nowMs,
+    limit:
+      clearCommandId != null
+        ? creditTransition(record, {
+            type: 'clear',
+            commandIds: [clearCommandId],
+            profileIds: [profileId],
+          })
+        : record,
+  };
+}
+
+/** The entry with `records` added to its TxProfile ledger, replacing any of the same EVSE and id. */
+export function withLedgerRecords(
+  entry: AppliedAllocation,
+  records: readonly AppliedTxProfile[],
+): AppliedAllocation {
+  if (records.length === 0) return entry;
+  const same = (a: AppliedTxProfile, b: AppliedTxProfile) =>
+    a.profileId === b.profileId && a.evseNumber === b.evseNumber;
+  const kept = (entry.txProfiles ?? []).filter((t) => !records.some((r) => same(r, t)));
+  return { ...entry, txProfiles: [...kept, ...records] };
+}
+
+/** True while a TxProfile record may be cleared now: settled, not clearing, not in a backoff. */
+function txProfileClearable(t: AppliedTxProfile, nowMs: number): boolean {
+  return (
+    t.limit.state !== 'clearing' && !txProfileInFlight(t, nowMs) && !limitInBackoff(t.limit, nowMs)
+  );
+}
+
+/**
+ * The TxProfiles due a ClearChargingProfile by their exact id now: none in
+ * flight inside its reply bound (its send may still reach the station after the
+ * clear; an awaiting one past it is lost), none clearing, none in a refusal
+ * backoff. On EVSE defaults every such record; on the station limit only
+ * the records of transactions not in `activeTransactions` (a session the station
+ * or the CSMS ended), so the ledger of a station-limit station stays bounded,
+ * and none when the caller does not know the active transactions. A record stays counted until its clear is
+ * answered.
+ */
+export function txProfileClearsDue(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  activeTransactions?: ReadonlySet<string>,
+): AppliedTxProfile[] {
+  const records = entry?.txProfiles ?? [];
+  if (onEvseDefaults(entry)) return records.filter((t) => txProfileClearable(t, nowMs));
+  if (activeTransactions == null) return [];
+  return records.filter(
+    (t) => txProfileClearable(t, nowMs) && !activeTransactions.has(t.transactionId),
+  );
+}
+
+/**
+ * True while a connector default's reply is lost or unknown (safety spec I8,
+ * lost default window): it counts at its EVSE rating and is sent again at the
+ * value it was last sent with only, never a raise.
+ */
+export function inLostDefaultWindow(evseDefault: AppliedEvseDefault): boolean {
+  const state = evseDefault.limit?.state;
+  return state === 'lost' || state === 'unknown';
+}
+
+/** True while a retired default of EVSE `evseNumber` may still hold: its clear is not confirmed. */
+export function retiredDefaultPending(
+  entry: AppliedAllocation | undefined,
+  evseNumber: number,
+): boolean {
+  return (entry?.retiredDefaults ?? []).some((d) => d.evseNumber === evseNumber);
+}
+
+/** The retired defaults of the entry due a ClearChargingProfile now: none waits for an answer or a backoff. */
+export function retiredDefaultClearsDue(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+): AppliedEvseDefault[] {
+  return (entry?.retiredDefaults ?? []).filter((d) => {
+    const record = d.limit ?? UNKNOWN_LIMIT;
+    return record.state !== 'clearing' && !limitInBackoff(record, nowMs);
+  });
+}
+
+/**
+ * Per EVSE number, what each connector default the station keeps this cycle
+ * (its refusal backoff runs, so it is not sent again) may hold, kW: its might,
+ * else its EVSE rating, else unbounded.
+ */
+export function keptEvseDefaultsKw(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+): Map<number, number> {
+  const kept = new Map<number, number>();
+  if (!onEvseDefaults(entry)) return kept;
+  for (const d of entry?.evseDefaults ?? []) {
+    if (d.limit == null || !limitInBackoff(d.limit, nowMs)) continue;
+    kept.set(d.evseNumber, evseDefaultMightKw(d) ?? d.ratingKw ?? Number.POSITIVE_INFINITY);
+  }
+  return kept;
+}
+
+/**
+ * True when the station limit retired by a move to EVSE defaults is
+ * cleared now: every connector default is in force (it keeps bounding the
+ * station until then), no clear of it waits for an answer and no refusal
+ * backoff runs.
+ */
+export function retiredLimitClearDue(entry: AppliedAllocation | undefined, nowMs: number): boolean {
+  const record = entry?.retiredLimit;
+  if (record == null || !onEvseDefaults(entry)) return false;
+  if (record.state === 'clearing' || limitInBackoff(record, nowMs)) return false;
+  return !isLimitReserved({ isOnline: true }, entry, nowMs);
+}
+
+/** The lost default window of a station on EVSE defaults (safety spec I8). */
+export interface LostDefaultWindow {
+  /**
+   * Per EVSE number: a default not known in force that goes out again at its last
+   * sent value (`sentKw`, kept by its record), and what it counts at (its rating).
+   */
+  resend: Map<number, { value: EvseDefaultValue; resendKw: number; countKw: number }>;
+  /** Per EVSE number: the most a sibling default in a box with a lost one may be sent, kW (never a raise). */
+  capKw: Map<number, number>;
+}
+
+/**
+ * The defaults of a station on EVSE defaults whose reply is lost or
+ * unknown: each is sent again at its last value only and counts at its EVSE
+ * rating. No other default of a box with a default not known in force (lost,
+ * unknown or refused, a retired one included) is raised until it is Accepted.
+ * A default in its refusal backoff is kept as it is (`keptEvseDefaultsKw`).
+ */
+export function lostDefaultWindow(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+): LostDefaultWindow {
+  const window: LostDefaultWindow = { resend: new Map(), capKw: new Map() };
+  if (!onEvseDefaults(entry)) return window;
+  const defaults = entry?.evseDefaults ?? [];
+  const retired = entry?.retiredDefaults ?? [];
+  // A send from a record of no known value (awaiting with no might) is not known in force either.
+  const notInForce = (d: AppliedEvseDefault): boolean =>
+    inLostDefaultWindow(d) ||
+    d.limit?.state === 'refused' ||
+    (d.limit?.state === 'awaiting' && d.limit.mightKw == null);
+  const boxes = new Set<string>();
+  for (const d of [...defaults, ...retired]) {
+    if (d.unitId == null) continue;
+    if (notInForce(d) || txProfilePending(entry, d.evseNumber)) boxes.add(d.unitId);
+  }
+  for (const d of defaults) {
+    // A refused default of a unit box retries its last value too: a new one could raise the box.
+    const retried = inLostDefaultWindow(d) || (d.limit?.state === 'refused' && d.unitId != null);
+    const sentKw = d.limit?.sentKw;
+    if (!retried || sentKw == null || (d.limit != null && limitInBackoff(d.limit, nowMs))) continue;
+    const value: EvseDefaultValue = { ...d };
+    delete (value as AppliedEvseDefault).limit;
+    window.resend.set(d.evseNumber, {
+      value,
+      resendKw: sentKw,
+      countKw: d.ratingKw ?? Number.POSITIVE_INFINITY,
+    });
+  }
+  // A sibling keeps what it is known to hold: its default, else its retired one.
+  const siblings = new Set(
+    [...defaults, ...retired]
+      .filter((d) => d.unitId != null && boxes.has(d.unitId))
+      .map((d) => d.evseNumber),
+  );
+  for (const evseNumber of siblings) {
+    if (window.resend.has(evseNumber)) continue;
+    const current = defaults.find((d) => d.evseNumber === evseNumber);
+    const own = current ?? retired.find((d) => d.evseNumber === evseNumber);
+    if (own == null) continue;
+    if (notInForce(own)) {
+      // A new default replaces a retired one by its id, and one in flight its own send:
+      // never above what that one was sent.
+      if (current == null || own.limit?.state === 'awaiting') {
+        window.capKw.set(evseNumber, own.limit?.sentKw ?? 0);
+      }
+      continue;
+    }
+    window.capKw.set(evseNumber, evseDefaultMightKw(own) ?? 0);
+  }
+  return window;
+}
+
+/** True for an entry of a station held by its EVSE defaults. */
+export function onEvseDefaults(entry: AppliedAllocation | undefined): boolean {
+  return entry?.method === 'evse_defaults';
+}
+
+/** What a view shows of one limit record. */
+export type LimitRecordStatus = 'accepted' | 'awaiting' | 'refused' | 'lost' | 'unknown';
+
+export interface StationLimitRecordView {
+  kind: 'evse_defaults' | 'station_limit';
+  /** The records of the station's method: the station limit (EVSE 0), else one per connector default. */
+  records: Array<{ evseNumber: number; status: LimitRecordStatus }>;
+  /** Retired records of the earlier method still to clear: the station limit (EVSE 0) or EVSE defaults. */
+  retired: Array<{ evseNumber: number }>;
+}
+
+/** A record's status for the views; a stored accepted profile (`profiled`) is accepted, a clear unknown. */
+export function limitRecordStatus(record: LimitRecord | undefined): LimitRecordStatus {
+  switch (record?.state) {
+    case 'accepted':
+    case 'profiled':
+      return 'accepted';
+    case 'awaiting':
+      return 'awaiting';
+    case 'refused':
+      return 'refused';
+    case 'lost':
+      return 'lost';
+    default:
+      return 'unknown';
+  }
+}
+
+/** The view of a station's limit records, for the switch-over of a Charging Limit Check. */
+export function stationLimitRecordView(entry: AppliedAllocation): StationLimitRecordView {
+  if (onEvseDefaults(entry)) {
+    return {
+      kind: 'evse_defaults',
+      records: (entry.evseDefaults ?? []).map((d) => ({
+        evseNumber: d.evseNumber,
+        status: limitRecordStatus(d.limit),
+      })),
+      retired: entry.retiredLimit != null ? [{ evseNumber: 0 }] : [],
+    };
+  }
+  return {
+    kind: 'station_limit',
+    records: [{ evseNumber: 0, status: limitRecordStatus(entry.limit) }],
+    retired: (entry.retiredDefaults ?? []).map((d) => ({ evseNumber: d.evseNumber })),
+  };
+}
+
+/** The value of one EVSE default of a station on EVSE defaults, for the views. */
+export interface EvseDefaultView {
+  evseNumber: number;
+  unitId: string | null;
+  kind: 'ac' | 'dc';
+  limitA: number | null;
+  limitKw: number;
+  rateUnit: ChargingRateUnit;
+}
+
+/** The EVSE defaults of a station on EVSE defaults; empty on a station limit. */
+export function evseDefaultViews(entry: AppliedAllocation | undefined): EvseDefaultView[] {
+  if (entry == null || !onEvseDefaults(entry)) return [];
+  return (entry.evseDefaults ?? []).map((d) => ({
+    evseNumber: d.evseNumber,
+    unitId: d.unitId,
+    kind: d.kind,
+    limitA: d.limitA,
+    limitKw: d.limitKw,
+    rateUnit: d.rateUnit,
+  }));
+}
+
+/**
+ * The highest stack level 1 limit the station might enforce; null: unlimited.
+ * A station on EVSE defaults: what its defaults might hold.
+ */
 export function baseMightKw(
   entry: AppliedAllocation | undefined,
   storedLimit?: StoredLimit | null,
 ): number | null {
+  if (entry != null && onEvseDefaults(entry)) return evseDefaultsMightKw(entry);
   return limitMightKw(stationLimitRecord(entry, storedLimit));
 }
 
@@ -246,9 +832,13 @@ export function mightEnforceKw(
   options: MightOptions,
 ): number | null {
   const base = baseMightKw(entry, options.storedLimit);
+  // A station on EVSE defaults is sent no credit: its defaults bound it.
+  if (onEvseDefaults(entry)) return base;
   const credit = stationCredit(entry, options.storedLimit);
   if (base == null || credit == null || !creditMayHold(credit.until, options.nowMs)) return base;
-  const creditKw = limitMightKw(credit.limit);
+  // A clear of a credit of a known bound (a refused replacement) keeps that bound until answered.
+  const creditKw =
+    credit.limit.state === 'clearing' ? credit.limit.mightKw : limitMightKw(credit.limit);
   return creditKw == null ? null : Math.max(base, creditKw);
 }
 
@@ -262,6 +852,13 @@ export function mightEnforceInWatts(
   entry: AppliedAllocation | undefined,
   options: MightOptions,
 ): boolean {
+  if (entry != null && onEvseDefaults(entry)) {
+    // A recorded TxProfile with a known bound is a W limit (`txProfileSendEvent` reads W schedules only).
+    return (
+      (entry.evseDefaults ?? []).some((d) => d.limit != null && limitMayBeWatts(d.limit)) ||
+      (entry.txProfiles ?? []).some((t) => t.mightKw != null)
+    );
+  }
   if (limitMayBeWatts(stationLimitRecord(entry, options.storedLimit))) return true;
   const credit = stationCredit(entry, options.storedLimit);
   return (
@@ -300,10 +897,15 @@ export function drawBoundKw(
   return Math.max(might ?? stationMaximumKw(station), station.currentDrawKw, 0);
 }
 
-/** True when the record is not in force as sent: lost, refused, unknown, or in flight with no known bound. */
+/** True when the record is not in force as sent: lost, refused, unknown, clearing, or in flight with no known bound. */
 function recordNotInForce(record: LimitRecord): boolean {
   if (record.state === 'awaiting') return limitMightKw(record) == null;
-  return record.state === 'lost' || record.state === 'refused' || record.state === 'unknown';
+  return (
+    record.state === 'lost' ||
+    record.state === 'refused' ||
+    record.state === 'unknown' ||
+    record.state === 'clearing'
+  );
 }
 
 /**
@@ -313,19 +915,118 @@ function recordNotInForce(record: LimitRecord): boolean {
  * unknown: a boot, a cleared profile, a station with no entry and no stored
  * profile; a send in flight to a station that held no limit).
  */
+/**
+ * True while the station's Charging Limit Check holds it: a run is open, or a
+ * test profile of a run still awaits its confirmed clear. Load management
+ * sends it nothing (`SiteAllocation.heldStations`) and keeps it reserved.
+ */
+export function heldForLimitCheck(station: Pick<StationPowerInfo, 'limitCheck'>): boolean {
+  const check = station.limitCheck;
+  return check != null && (check.open || check.pendingTestProfiles > 0);
+}
+
 export function isLimitReserved(
-  station: Pick<StationPowerInfo, 'isOnline'>,
+  station: Pick<StationPowerInfo, 'isOnline'> & Partial<Pick<StationPowerInfo, 'limitCheck'>>,
   entry: AppliedAllocation | undefined,
   nowMs: number,
   storedLimit: StoredLimit | null = null,
 ): boolean {
   if (!station.isOnline) return true;
+  if (heldForLimitCheck(station)) return true;
+  if (entry != null && onEvseDefaults(entry)) {
+    // Every default must be in force as sent, and no retired default or other
+    // sender's TxProfile may still hold (safety spec I8, I8d).
+    const defaults = entry.evseDefaults ?? [];
+    return (
+      defaults.length === 0 ||
+      (entry.retiredDefaults ?? []).length > 0 ||
+      (entry.txProfiles ?? []).length > 0 ||
+      defaults.some((d) => recordNotInForce(d.limit ?? UNKNOWN_LIMIT))
+    );
+  }
   if (entry == null && (storedLimit == null || limitMightKw(storedLimit.limit) == null)) {
     return true;
   }
   if (recordNotInForce(stationLimitRecord(entry, storedLimit))) return true;
   const credit = stationCredit(entry, storedLimit);
   return credit != null && creditMayHold(credit.until, nowMs) && recordNotInForce(credit.limit);
+}
+
+/**
+ * True when no limit of the CSMS bounds the station (safety spec I10): its
+ * station limit, or on EVSE defaults any of its defaults, is not in
+ * force as sent (never limited, a boot, refused, lost, timed out, unknown).
+ */
+export function limitUnbounded(
+  entry: AppliedAllocation | undefined,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  if (entry != null && onEvseDefaults(entry)) {
+    const defaults = entry.evseDefaults ?? [];
+    return (
+      defaults.length === 0 ||
+      (entry.retiredDefaults ?? []).length > 0 ||
+      defaults.some((d) => recordNotInForce(d.limit ?? UNKNOWN_LIMIT))
+    );
+  }
+  if (entry == null && (storedLimit == null || limitMightKw(storedLimit.limit) == null)) {
+    return true;
+  }
+  return recordNotInForce(stationLimitRecord(entry, storedLimit));
+}
+
+/**
+ * True for an online station with a charging session that no limit bounds
+ * (I10): it is sent nothing of any kind, stays reserved, and is sent its
+ * limit in the first cycle after its last session ends or every EVSE reports
+ * Available (a lost Ended leaves the session open).
+ */
+export function heldUntilSessionsEnd(
+  station: Pick<StationPowerInfo, 'isOnline' | 'hasActiveSession' | 'evsesAllAvailable'>,
+  entry: AppliedAllocation | undefined,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  return station.isOnline && mayBeCharging(station) && limitUnbounded(entry, storedLimit);
+}
+
+/**
+ * True while the station refused the cut of its credit profile and the clear of
+ * it, and both the credit resend and the clear are in their backoff: the CSMS has
+ * no lever left on what the credit holds (I1 unavoidable breach).
+ */
+export function creditCutAndClearRefused(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+): boolean {
+  const record = entry?.credit?.limit;
+  return (
+    record != null &&
+    record.state === 'lost' &&
+    limitInBackoff(record, nowMs) &&
+    record.clearRetryAfterMs != null &&
+    nowMs < record.clearRetryAfterMs &&
+    (limitMightKw(record) ?? 0) > EPSILON_KW
+  );
+}
+
+/**
+ * True while the station limit awaits its reply or lost it (no reply in time):
+ * the station may hold the limit sent or the one before, and ending a session
+ * is safe whichever (D6 may stop its sessions).
+ */
+export function limitReplyPending(
+  entry: AppliedAllocation | undefined,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  const record = stationLimitRecord(entry, storedLimit);
+  return record.state === 'awaiting' || record.state === 'lost';
+}
+
+/** A session is open and some EVSE does not report Available, so a car may be charging. */
+export function mayBeCharging(
+  station: Pick<StationPowerInfo, 'hasActiveSession' | 'evsesAllAvailable'>,
+): boolean {
+  return station.hasActiveSession && station.evsesAllAvailable !== true;
 }
 
 /** The fixed load of every reserved station (`isLimitReserved`), at its draw bound. */
@@ -341,10 +1042,13 @@ export function limitReservations(
     const storedLimit = options.storedLimits?.get(station.id) ?? null;
     if (!isLimitReserved(station, entry, options.nowMs, storedLimit)) continue;
     const kw =
-      entry?.limit.state === 'refused'
+      entry?.limit.state === 'refused' && !onEvseDefaults(entry)
         ? Math.max(stationMaximumKw(station), station.currentDrawKw, 0)
         : drawBoundKw(station, entry, { nowMs: options.nowMs, storedLimit });
-    reserved.set(station.id, kw);
+    // A test profile is sent at each connector's own rating, so the station counts at its maximum.
+    const testKw =
+      (station.limitCheck?.pendingTestProfiles ?? 0) > 0 ? stationMaximumKw(station) : 0;
+    reserved.set(station.id, Math.max(kw, testKw));
   }
   return reserved;
 }
@@ -352,14 +1056,21 @@ export function limitReservations(
 /**
  * The entries with every record that still awaits a reply moved to lost, once
  * the confirmation wait of the last send has passed ("Confirmation wait (5 s)
- * expires: Awaiting to Lost"), so the station is reserved and retried.
+ * expires: Awaiting to Lost"), so the station is reserved and retried. A
+ * credit clear with no answer counts as refused at `nowMs`: the credit stays
+ * unknown and its clear waits for a backoff.
  */
 export function withExpiredConfirmationWaits(
   entries: readonly AppliedAllocation[],
   waitPassed: boolean,
+  nowMs: number = Date.now(),
 ): AppliedAllocation[] {
   if (!waitPassed) return [...entries];
   const expire = (record: LimitRecord, credit = false): LimitRecord => {
+    const pending = record.pendingClears?.[0];
+    if (credit && record.state === 'clearing' && pending != null) {
+      return creditTransition(record, { type: 'rejected', commandId: pending, atMs: nowMs });
+    }
     if (record.state !== 'awaiting' || record.commandId == null) return record;
     const event: LimitEvent = { type: 'timeout', commandId: record.commandId };
     return credit ? creditTransition(record, event) : limitTransition(record, event);
@@ -380,14 +1091,73 @@ export function withExpiredConfirmationWaits(
           ),
         }
       : {}),
+    ...(entry.retiredDefaults != null
+      ? {
+          retiredDefaults: entry.retiredDefaults.map((d) =>
+            d.limit != null ? { ...d, limit: expire(d.limit, true) } : d,
+          ),
+        }
+      : {}),
+    ...(entry.retiredLimit != null ? { retiredLimit: expire(entry.retiredLimit, true) } : {}),
+    // Only the cycle's own clears expire here: another sender's send settles by its reply.
+    ...(entry.txProfiles != null
+      ? {
+          txProfiles: entry.txProfiles.map((t) =>
+            t.limit.state === 'clearing' ? { ...t, limit: expire(t.limit, true) } : t,
+          ),
+        }
+      : {}),
   }));
 }
 
 /**
- * True while any limit of the entry is sent and not confirmed (awaiting a
- * reply, or lost): the station limit, the credit, an EVSE limit or a box default.
+ * The locked entries of a claim with every limit record that still awaits a
+ * reply moved to lost, when the cycle decided on the records after the last
+ * send's confirmation wait: a station the cycle sends nothing keeps them lost,
+ * not in flight. A credit clear keeps its record: its reply or timeout settles it.
  */
-export function hasUnconfirmedLimit(entry: AppliedAllocation | undefined): boolean {
+export function lockedWithExpiredLimitWaits(locked: unknown, nowMs: number): AppliedAllocation[] {
+  const entries = parseAppliedAllocations(locked) ?? [];
+  return withExpiredConfirmationWaits(entries, true, nowMs).map((entry, i) => {
+    const credit = entries[i]?.credit;
+    const retiredDefaults = entries[i]?.retiredDefaults;
+    const retiredLimit = entries[i]?.retiredLimit;
+    const stored = entries[i]?.txProfiles;
+    const txProfiles = stored != null ? withTxProfileSendTimes(stored, nowMs) : undefined;
+    return {
+      ...entry,
+      ...(credit != null ? { credit } : {}),
+      ...(retiredDefaults != null ? { retiredDefaults } : {}),
+      ...(retiredLimit != null ? { retiredLimit } : {}),
+      ...(txProfiles != null ? { txProfiles } : {}),
+    };
+  });
+}
+
+/**
+ * The entries without the unknown credit of each station in `stationIds`: a
+ * station that takes no stack level 2 profile refuses a credit profile (K01),
+ * so it holds none, also after a config save marked every credit unknown.
+ */
+export function withoutUnknownCredits(
+  entries: readonly AppliedAllocation[],
+  stationIds: ReadonlySet<string>,
+): AppliedAllocation[] {
+  return entries.map((entry) => {
+    if (entry.credit == null || !stationIds.has(entry.stationDbId)) return entry;
+    if (!creditBoundUnknown(entry.credit)) return entry;
+    const rest = { ...entry };
+    delete rest.credit;
+    return rest;
+  });
+}
+
+/**
+ * True while any limit of the entry is sent and not confirmed (awaiting a
+ * reply, or lost) and not waiting for a refusal backoff: the station limit,
+ * the credit, an EVSE limit or a box default.
+ */
+export function hasUnconfirmedLimit(entry: AppliedAllocation | undefined, nowMs: number): boolean {
   if (entry == null) return false;
   const records = [
     entry.limit,
@@ -395,7 +1165,23 @@ export function hasUnconfirmedLimit(entry: AppliedAllocation | undefined): boole
     ...(entry.evses ?? []).map((e) => e.limit),
     ...(entry.evseDefaults ?? []).map((d) => d.limit),
   ];
-  return records.some((r) => r?.state === 'awaiting' || r?.state === 'lost');
+  // A retired profile due its clear is sent at once, not at the refresh.
+  if (
+    retiredDefaultClearsDue(entry, nowMs).length > 0 ||
+    retiredLimitClearDue(entry, nowMs) ||
+    txProfileClearsDue(entry, nowMs).length > 0
+  ) {
+    return true;
+  }
+  // A refused record whose backoff passed is due its retry now, not at the refresh.
+  return records.some(
+    (r) =>
+      (r?.state === 'awaiting' ||
+        r?.state === 'lost' ||
+        r?.state === 'clearing' ||
+        r?.state === 'refused') &&
+      !limitInBackoff(r, nowMs),
+  );
 }
 
 /**
@@ -408,19 +1194,104 @@ export function limitSettlesOnReplies(entry: AppliedAllocation | undefined): boo
   return entry.limit.state === 'unknown' || entry.limit.state === 'awaiting';
 }
 
-/** The online stations that are reserved: each is sent a retry limit fitted with the others. */
+/** True while a credit profile that may still hold was refused and its backoff runs. */
+export function creditRetryInBackoff(credit: AppliedCredit | undefined, nowMs: number): boolean {
+  return (
+    credit != null && creditMayHold(credit.until, nowMs) && limitInBackoff(credit.limit, nowMs)
+  );
+}
+
+/**
+ * True while the station waits and has nothing else to be sent: its station
+ * limit was refused and its backoff runs, or its station limit is in force
+ * while its credit profile waits for a backoff or for the answer to its
+ * clear. It stays reserved meanwhile. A station whose credit waits but whose
+ * station limit is lost or unknown is retried without the credit profile.
+ * With `retryKw`, a retry below the station limit it may enforce is a cut,
+ * which never waits for the credit profile.
+ */
+export function stationRetryInBackoff(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+  retryKw: number | null = null,
+): boolean {
+  // A station on EVSE defaults is retried at once: each default that waits
+  // for its backoff is left out of the send on its own (`evseDefaultInBackoff`).
+  if (onEvseDefaults(entry)) return false;
+  const base = stationLimitRecord(entry, storedLimit);
+  if (limitInBackoff(base, nowMs)) return true;
+  if (recordNotInForce(base)) return false;
+  if (!creditWaitHoldsRetry(stationCredit(entry, storedLimit), nowMs)) return false;
+  if (retryKw == null) return true;
+  const might = limitMightKw(base);
+  return might != null && retryKw >= might - EPSILON_KW;
+}
+
+/** True while a credit profile that may still hold waits for its backoff or its clear's answer. */
+function creditWaitHoldsRetry(credit: AppliedCredit | undefined, nowMs: number): boolean {
+  return (
+    creditRetryInBackoff(credit, nowMs) ||
+    (credit != null && creditMayHold(credit.until, nowMs) && credit.limit.state === 'clearing')
+  );
+}
+
+/**
+ * True while only a credit profile's wait holds the station's retry: its
+ * station limit is in force. The retry still goes out when it is a cut.
+ */
+export function retryHeldForCredit(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  if (onEvseDefaults(entry)) return false;
+  const base = stationLimitRecord(entry, storedLimit);
+  if (limitInBackoff(base, nowMs) || recordNotInForce(base)) return false;
+  return creditWaitHoldsRetry(stationCredit(entry, storedLimit), nowMs);
+}
+
+/** True while the EVSE's TxProfile was refused and its backoff runs. */
+export function evseLimitInBackoff(evse: AppliedEvseLimit | undefined, nowMs: number): boolean {
+  return evse?.limit != null && limitInBackoff(evse.limit, nowMs);
+}
+
+/** True while the EVSE's TxDefaultProfile was refused and its backoff runs. */
+export function evseDefaultInBackoff(
+  evseDefault: AppliedEvseDefault | undefined,
+  nowMs: number,
+): boolean {
+  return evseDefault?.limit != null && limitInBackoff(evseDefault.limit, nowMs);
+}
+
+/**
+ * The online stations that are reserved and due a retry (a station whose
+ * refusal backoff runs waits, still reserved, and so does one held until its
+ * sessions end): each is sent a retry limit fitted with the others.
+ */
 export function retryStationIds(
   stations: readonly StationPowerInfo[],
   previous: readonly AppliedAllocation[] | null,
   nowMs: number,
   storedLimits: ReadonlyMap<string, StoredLimit> = new Map(),
+  options: { includeCreditHeld?: boolean } = {},
 ): string[] {
   const byId = new Map((previous ?? []).map((a) => [a.stationDbId, a]));
   return stations
-    .filter(
-      (s) =>
-        s.isOnline && isLimitReserved(s, byId.get(s.id), nowMs, storedLimits.get(s.id) ?? null),
-    )
+    .filter((s) => {
+      const entry = byId.get(s.id);
+      const stored = storedLimits.get(s.id) ?? null;
+      const held =
+        stationRetryInBackoff(entry, nowMs, stored) &&
+        !(options.includeCreditHeld === true && retryHeldForCredit(entry, nowMs, stored));
+      return (
+        s.isOnline &&
+        isLimitReserved(s, entry, nowMs, stored) &&
+        !held &&
+        !heldUntilSessionsEnd(s, entry, stored) &&
+        !heldForLimitCheck(s)
+      );
+    })
     .map((s) => s.id);
 }
 
@@ -458,6 +1329,8 @@ export interface LimitSendCommand {
   evseNumber?: number;
   /** The credit profile's end. */
   validTo?: string;
+  /** The profile id the command sends (stored on the record: a credit clear needs it). */
+  profileId?: number;
   /** The limit goes out in W. */
   watts?: boolean;
   /** A reserved station's retry: fitted jointly, so the claim does not check it as a cut. */
@@ -475,18 +1348,13 @@ export class SendClassificationChanged extends Error {
 export interface CountedLimit {
   countedKw: number | null;
   reserved: boolean;
-  /**
-   * The allocation sent the station above a unit box budget because its box
-   * defaults held the box: false once the stored records no longer do.
-   */
-  boxesHold?: (entry: AppliedAllocation) => boolean;
 }
 
 /** The second claim found a station counted lower than it might now enforce: no raise goes out. */
 export class RaiseBasisChanged extends Error {
   constructor(
     readonly stationDbId: string,
-    readonly reason: 'missing' | 'might_rose' | 'reserved' | 'box_bound',
+    readonly reason: 'missing' | 'might_rose' | 'reserved',
   ) {
     super(`Load management raises held: station ${stationDbId} ${reason}`);
   }
@@ -513,6 +1381,8 @@ function sendOne(
     commandId: command.commandId,
     kw: command.kw,
     ...(command.watts === true ? { watts: true } : {}),
+    ...(command.profileId != null ? { profileId: command.profileId } : {}),
+    ...(command.validTo != null ? { until: command.validTo } : {}),
   };
   if (command.target === 'station') {
     if (options.checkCut && command.retry !== true) {
@@ -539,12 +1409,10 @@ function sendOne(
       entry.credit != null && creditMayHold(entry.credit.until, options.nowMs)
         ? entry.credit
         : null;
-    // Until the reply the station may hold either, so the later end counts. An
-    // unknown profile has no end of its own: the replacement outlasts it.
+    // Until the reply the station may hold either, so the later end counts:
+    // the end is never shortened below one the station may still hold.
     const keepUntil =
-      held != null && held.limit.state !== 'unknown' && Date.parse(held.until) > Date.parse(until)
-        ? held.until
-        : until;
+      held != null && Date.parse(held.until) > Date.parse(until) ? held.until : until;
     return {
       ...entry,
       credit: { limit: creditTransition(held?.limit ?? NO_CREDIT_LIMIT, event), until: keepUntil },
@@ -637,6 +1505,18 @@ export function entriesForCuts(
       };
       if (current.credit != null) next = { ...next, credit: current.credit };
       else delete next.credit;
+      // The retired defaults of the locked row win: their clear answers land there.
+      if (current.retiredDefaults != null) {
+        next = { ...next, retiredDefaults: current.retiredDefaults };
+      } else delete next.retiredDefaults;
+      if (current.retiredLimit != null) next = { ...next, retiredLimit: current.retiredLimit };
+      else delete next.retiredLimit;
+      if (current.txProfiles != null) {
+        next = { ...next, txProfiles: withTxProfileSendTimes(current.txProfiles, nowMs) };
+      } else delete next.txProfiles;
+      // The stop ledger of the locked row wins: its stops and replies land there.
+      if (current.sessionStops != null) next = { ...next, sessionStops: current.sessionStops };
+      else delete next.sessionStops;
       if (allEvses.length === 0) delete next.evses;
       if (allDefaults.length === 0) delete next.evseDefaults;
     }
@@ -654,6 +1534,44 @@ export function entriesForCuts(
   });
 }
 
+/** A ClearChargingProfile of a default the send releases, by `defaultReleaseKey`. */
+export interface DefaultClearCommand {
+  commandId: string;
+  chargingProfileId: number;
+}
+
+/**
+ * The entry with a released default moved to `retiredDefaults`, its record in
+ * clearing by `clear`; a default already retired gets the clear again. It
+ * stays counted until the clear answers Accepted or Unknown.
+ */
+function retireDefault(
+  entry: AppliedAllocation,
+  evseNumber: number,
+  clear: DefaultClearCommand,
+): AppliedAllocation {
+  const event: LimitEvent = {
+    type: 'clear',
+    commandIds: [clear.commandId],
+    profileIds: [clear.chargingProfileId],
+  };
+  const current = entry.evseDefaults?.find((d) => d.evseNumber === evseNumber);
+  const retired = entry.retiredDefaults?.find((d) => d.evseNumber === evseNumber);
+  const base = retired ?? current;
+  if (base == null) return entry;
+  const moved: AppliedEvseDefault = {
+    ...base,
+    limit: creditTransition(base.limit ?? UNKNOWN_LIMIT, event),
+  };
+  return {
+    ...entry,
+    retiredDefaults: [
+      ...(entry.retiredDefaults ?? []).filter((d) => d.evseNumber !== evseNumber),
+      moved,
+    ],
+  };
+}
+
 /** The locked entries with the raises of the send recorded as sends and the released EVSE records dropped. */
 export function entriesForRaises(
   locked: unknown,
@@ -661,6 +1579,8 @@ export function entriesForRaises(
   released: ReadonlySet<string>,
   nowMs: number,
   counted: ReadonlyMap<string, CountedLimit> = new Map(),
+  defaultClears: ReadonlyMap<string, DefaultClearCommand> = new Map(),
+  evseReleaseClears: ReadonlyMap<string, string> = new Map(),
 ): AppliedAllocation[] {
   const entries = parseAppliedAllocations(locked) ?? [];
   const byId = new Map(entries.map((e) => [e.stationDbId, e]));
@@ -684,17 +1604,24 @@ export function entriesForRaises(
     if (!basis.reserved && isLimitReserved({ isOnline: true }, entry, nowMs)) {
       throw new RaiseBasisChanged(entry.stationDbId, 'reserved');
     }
-    if (basis.boxesHold != null && !basis.boxesHold(entry)) {
-      throw new RaiseBasisChanged(entry.stationDbId, 'box_bound');
-    }
   }
   return entries.map((entry) => {
     let next: AppliedAllocation = entry;
     if (next.evses != null && released.size > 0) {
-      const kept = next.evses.filter(
-        (e) => !released.has(`${entry.stationDbId}:${e.transactionId}`),
-      );
+      const key = (e: AppliedEvseLimit) => `${entry.stationDbId}:${e.transactionId}`;
+      const kept = next.evses.filter((e) => !released.has(key(e)));
+      // A released TxProfile stays counted as a ledger record until its clear is answered.
+      const ledger = next.evses
+        .filter((e) => released.has(key(e)))
+        .map((e) =>
+          evseLimitLedgerRecord(entry.stationId, e, nowMs, evseReleaseClears.get(key(e))),
+        );
       next = kept.length > 0 ? { ...next, evses: kept } : withoutEvses(next);
+      next = withLedgerRecords(next, ledger);
+    }
+    for (const d of [...(next.evseDefaults ?? []), ...(next.retiredDefaults ?? [])]) {
+      const clear = defaultClears.get(defaultReleaseKey(entry.stationDbId, d.evseNumber));
+      if (clear != null) next = retireDefault(next, d.evseNumber, clear);
     }
     if (next.evseDefaults != null && released.size > 0) {
       const kept = next.evseDefaults.filter(
@@ -730,10 +1657,134 @@ function withoutEvses(entry: AppliedAllocation): AppliedAllocation {
 export interface LimitSendFailure {
   stationDbId: string;
   commandId: string;
-  target: 'station' | 'credit' | 'evse' | 'evseDefault';
+  target:
+    | 'station'
+    | 'credit'
+    | 'evse'
+    | 'evseDefault'
+    | 'retiredDefault'
+    | 'retiredLimit'
+    | 'txProfile';
   transactionId?: string;
   evseNumber?: number;
+  /** The exact profile id of a `txProfile` clear. */
+  profileId?: number;
   kind: 'timeout' | 'unpublished';
+}
+
+/** The ClearChargingProfiles of a send for one credit of no known bound (`creditClearDue`). */
+export interface CreditClearCommand {
+  stationDbId: string;
+  /** One command per credit profile id (`creditClearProfileIds`). */
+  commandIds: string[];
+  /** The profile id each command clears, by position. */
+  profileIds: number[];
+}
+
+/**
+ * The entries with the credit of each clear moved to clearing, recorded in the
+ * claim before the clears go out, for every credit still due one. Returns the
+ * command ids recorded: only those are published.
+ */
+export function entriesWithCreditClears(
+  entries: readonly AppliedAllocation[],
+  clears: readonly CreditClearCommand[],
+  nowMs: number,
+): { entries: AppliedAllocation[]; recorded: Set<string> } {
+  const recorded = new Set<string>();
+  const byStation = new Map(clears.map((c) => [c.stationDbId, c]));
+  const next = entries.map((entry) => {
+    const clear = byStation.get(entry.stationDbId);
+    if (clear == null || !creditClearDue(entry.credit, nowMs) || entry.credit == null) return entry;
+    for (const commandId of clear.commandIds) recorded.add(commandId);
+    return {
+      ...entry,
+      credit: {
+        ...entry.credit,
+        limit: creditTransition(entry.credit.limit, {
+          type: 'clear',
+          commandIds: clear.commandIds,
+          profileIds: clear.profileIds,
+        }),
+      },
+    };
+  });
+  return { entries: next, recorded };
+}
+
+/**
+ * The entries with the retired station limit of each clear moved to clearing,
+ * recorded in the claim before the clears go out, for every one still due.
+ * Returns the command ids recorded: only those are published.
+ */
+export function entriesWithLimitClears(
+  entries: readonly AppliedAllocation[],
+  clears: readonly CreditClearCommand[],
+  nowMs: number,
+): { entries: AppliedAllocation[]; recorded: Set<string> } {
+  const recorded = new Set<string>();
+  const byStation = new Map(clears.map((c) => [c.stationDbId, c]));
+  const next = entries.map((entry) => {
+    const clear = byStation.get(entry.stationDbId);
+    if (clear == null || entry.retiredLimit == null || !retiredLimitClearDue(entry, nowMs)) {
+      return entry;
+    }
+    for (const commandId of clear.commandIds) recorded.add(commandId);
+    return {
+      ...entry,
+      retiredLimit: creditTransition(entry.retiredLimit, {
+        type: 'clear',
+        commandIds: clear.commandIds,
+        profileIds: clear.profileIds,
+      }),
+    };
+  });
+  return { entries: next, recorded };
+}
+
+/** The ClearChargingProfiles of a send for the TxProfiles a station may still hold, by exact id. */
+export interface TxProfileClearCommand {
+  stationDbId: string;
+  commandId: string;
+  chargingProfileId: number;
+}
+
+/**
+ * The entries with each TxProfile of a clear moved to clearing, recorded in
+ * the claim before the clears go out, for every one still due. Returns the
+ * command ids recorded: only those are published.
+ */
+export function entriesWithTxProfileClears(
+  entries: readonly AppliedAllocation[],
+  clears: readonly TxProfileClearCommand[],
+  nowMs: number,
+): { entries: AppliedAllocation[]; recorded: Set<string> } {
+  const recorded = new Set<string>();
+  const next = entries.map((entry) => {
+    const own = clears.filter((c) => c.stationDbId === entry.stationDbId);
+    if (own.length === 0 || entry.txProfiles == null) return entry;
+    // The cycle chose the clears (by method and active transactions); the claim checks they settled.
+    const due = new Set(
+      (entry.txProfiles ?? []).filter((t) => txProfileClearable(t, nowMs)).map((t) => t.profileId),
+    );
+    return {
+      ...entry,
+      txProfiles: entry.txProfiles.map((t) => {
+        const clear = own.find((c) => c.chargingProfileId === t.profileId);
+        if (clear == null || !due.has(t.profileId)) return t;
+        recorded.add(clear.commandId);
+        return {
+          ...t,
+          limit: creditTransition(t.limit, {
+            type: 'clear',
+            commandIds: [clear.commandId],
+            profileIds: [t.profileId],
+          }),
+        };
+      }),
+    };
+  });
+  return { entries: next, recorded };
 }
 
 /**
@@ -766,6 +1817,33 @@ export function entriesAfterFailures(
             credit: { ...next.credit, limit: creditTransition(next.credit.limit, event) },
           };
         }
+      } else if (failure.target === 'retiredLimit') {
+        if (next.retiredLimit != null) {
+          next = { ...next, retiredLimit: creditTransition(next.retiredLimit, event) };
+        }
+      } else if (failure.target === 'txProfile') {
+        if (next.txProfiles != null) {
+          next = {
+            ...next,
+            txProfiles: next.txProfiles.map((t) =>
+              t.profileId === failure.profileId &&
+              t.limit.pendingClears?.includes(failure.commandId)
+                ? { ...t, limit: creditTransition(t.limit, event) }
+                : t,
+            ),
+          };
+        }
+      } else if (failure.target === 'retiredDefault') {
+        if (next.retiredDefaults != null) {
+          next = {
+            ...next,
+            retiredDefaults: next.retiredDefaults.map((d) =>
+              d.evseNumber === failure.evseNumber
+                ? { ...d, limit: creditTransition(d.limit ?? UNKNOWN_LIMIT, event) }
+                : d,
+            ),
+          };
+        }
       } else if (failure.target === 'evseDefault') {
         if (next.evseDefaults != null) {
           next = {
@@ -789,13 +1867,21 @@ export function entriesAfterFailures(
 }
 
 /**
+ * An unknown record that keeps the refusal count and backoff of `record` (and
+ * the profile it last sent): only an accepted reply or a boot ends a backoff.
+ */
+function unknownKeepingBackoff(record: LimitRecord): LimitRecord {
+  return limitTransition(record, { type: 'cleared' });
+}
+
+/**
  * The records after an operator saves the site's load management config
  * (safety spec, "Operator saves load management config"): each station keeps
  * its limit, credit and EVSE records (what it may hold does not change with a
  * save) and loses only its allocation, so the next cycle allocates and sends
  * again. A save that turns load management off sends clears that remove the
- * limits and defaults: every record becomes unknown, so a site turned on again counts each
- * station unlimited until it accepts a limit.
+ * limits and defaults: every record becomes unknown (the credit profile too), so a
+ * site turned on again counts each station unlimited until it accepts a limit.
  */
 export function entriesAfterConfigSave(
   locked: unknown,
@@ -808,19 +1894,51 @@ export function entriesAfterConfigSave(
       stationId: entry.stationId,
       stationDbId: entry.stationDbId,
       allocatedKw: 0,
-      limit: options.turnsOff ? UNKNOWN_LIMIT : entry.limit,
+      limit: options.turnsOff ? unknownKeepingBackoff(entry.limit) : entry.limit,
       ...(entry.rejectedUnits != null ? { rejectedUnits: entry.rejectedUnits } : {}),
       ...(entry.acceptedUnits != null ? { acceptedUnits: entry.acceptedUnits } : {}),
-      ...(!options.turnsOff && entry.credit != null ? { credit: entry.credit } : {}),
+      ...(entry.method != null ? { method: entry.method } : {}),
+      ...(entry.sessionStops != null ? { sessionStops: entry.sessionStops } : {}),
+      // The clears of a turn off are not confirmed: a credit profile may stay,
+      // so it is unknown until a cycle's clear of it is answered (B3).
+      ...(options.turnsOff
+        ? {
+            credit: {
+              ...UNKNOWN_CREDIT,
+              ...(entry.credit != null ? { limit: unknownKeepingBackoff(entry.credit.limit) } : {}),
+            },
+          }
+        : entry.credit != null
+          ? { credit: entry.credit }
+          : {}),
     };
-    const evses = entry.evses?.map((e) => (options.turnsOff ? { ...e, limit: UNKNOWN_LIMIT } : e));
+    const evses = entry.evses?.map((e) =>
+      options.turnsOff ? { ...e, limit: unknownKeepingBackoff(e.limit ?? UNKNOWN_LIMIT) } : e,
+    );
     const evseDefaults = entry.evseDefaults?.map((d) =>
-      options.turnsOff ? { ...d, limit: UNKNOWN_LIMIT } : d,
+      options.turnsOff ? { ...d, limit: unknownKeepingBackoff(d.limit ?? UNKNOWN_LIMIT) } : d,
+    );
+    // A retired default may still hold whatever the save: its clear is still owed.
+    const retiredDefaults = entry.retiredDefaults?.map((d) =>
+      options.turnsOff ? { ...d, limit: unknownKeepingBackoff(d.limit ?? UNKNOWN_LIMIT) } : d,
+    );
+    // A TxProfile of another sender may still hold whatever the save.
+    const txProfiles = entry.txProfiles?.map((t) =>
+      options.turnsOff ? { ...t, limit: unknownKeepingBackoff(t.limit) } : t,
     );
     return {
       ...kept,
+      ...(txProfiles != null && txProfiles.length > 0 ? { txProfiles } : {}),
       ...(evses != null && evses.length > 0 ? { evses } : {}),
       ...(evseDefaults != null && evseDefaults.length > 0 ? { evseDefaults } : {}),
+      ...(retiredDefaults != null && retiredDefaults.length > 0 ? { retiredDefaults } : {}),
+      ...(entry.retiredLimit != null
+        ? {
+            retiredLimit: options.turnsOff
+              ? unknownKeepingBackoff(entry.retiredLimit)
+              : entry.retiredLimit,
+          }
+        : {}),
     };
   });
 }

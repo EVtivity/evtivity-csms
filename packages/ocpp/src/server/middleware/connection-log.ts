@@ -16,7 +16,7 @@ export async function logConnectionEvent(
   try {
     await sql`
       INSERT INTO connection_logs (station_id, event, remote_address, metadata)
-      VALUES (${stationDbId}, ${event}, ${remoteAddress}, ${sql.json(metadata as Parameters<postgres.Sql['json']>[0])})
+      VALUES (${stationDbId}, ${event}, ${remoteAddress}, ${sql.json(metadata)})
     `;
   } catch (err) {
     // Best-effort logging; do not fail the auth flow, but surface the failure
@@ -82,7 +82,7 @@ async function flushWindow(key: string, window: FailureWindow): Promise<void> {
   try {
     await window.sql`
       UPDATE connection_logs
-      SET metadata = COALESCE(metadata, '{}'::jsonb) || ${window.sql.json(patch as Parameters<postgres.Sql['json']>[0])}
+      SET metadata = COALESCE(metadata, '{}'::jsonb) || ${window.sql.json(patch)}
       WHERE id = ${rowId}
     `;
   } catch (err) {
