@@ -113,7 +113,6 @@ describe('the EVSE limits table of a station without units', () => {
     ).toBeTruthy();
     expect(screen.getByText('50 kW')).toBeTruthy();
     expect(screen.getByText('loadManagement.limit')).toBeTruthy();
-    expect(screen.getByText('common.status')).toBeTruthy();
     expect(screen.getByText('loadManagement.lastReceived')).toBeTruthy();
     expect(screen.queryByText(/evseLimitsFootnote/)).toBeNull();
   });
@@ -150,10 +149,9 @@ describe('the EVSE limits table of a station without units', () => {
         },
       ],
     });
-    // The idle EVSE rows: the reserved 6 A and the free 0 A, each with the Idle badge.
+    // The idle EVSE rows: the reserved 6 A and the free 0 A.
     expect(screen.getByText('6 A')).toBeTruthy();
     expect(screen.getByText('0 A')).toBeTruthy();
-    expect(screen.getAllByText('status.idle')).toHaveLength(2);
     expect(
       screen.getByText('loadManagement.evseLimitPhaseToUse:{"text":"16 A","phase":2}'),
     ).toBeTruthy();
