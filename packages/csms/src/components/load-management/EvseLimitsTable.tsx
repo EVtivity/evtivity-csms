@@ -94,7 +94,7 @@ export function EvseLimitsTable({
             <TableHead>
               <span className="inline-flex items-center gap-1.5">
                 {t('loadManagement.limit')}
-                <Tooltip content={t('loadManagement.limitUnitHint')} side="top">
+                <Tooltip content={t('loadManagement.evseLimitHint')} side="top">
                   <span
                     tabIndex={0}
                     className="rounded-sm text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
