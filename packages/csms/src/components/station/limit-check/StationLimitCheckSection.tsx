@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { passedMethod, shapeStepIds } from '@evtivity/lib/charging-limit-check';
 import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import { Button } from '@/components/ui/button';
@@ -215,7 +215,7 @@ export function StationLimitCheckSection({
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="general" className="space-y-6">
+        <TabsContent value="general">
           <TabPanel
             description={t('limitCheck.description')}
             isLoading={status.isLoading}
@@ -236,7 +236,7 @@ export function StationLimitCheckSection({
             <div className="space-y-4">
               {run != null && run.status === 'completed' && currentFailed != null && (
                 <Alert variant="warning" className="items-start">
-                  <TriangleAlert className="mt-0.5 h-4 w-4" aria-hidden="true" />
+                  <AlertTriangle className="mt-0.5 h-4 w-4" aria-hidden="true" />
                   <AlertDescription>
                     {t('limitCheck.currentMethodFailed', {
                       method: methodLabel(currentMethod),
@@ -348,7 +348,7 @@ export function StationLimitCheckSection({
           )}
         </TabsContent>
 
-        <TabsContent value="history" className="space-y-6">
+        <TabsContent value="history">
           <TabPanel
             title={t('limitCheck.history')}
             body="flush"
@@ -404,7 +404,7 @@ export function StationLimitCheckSection({
           const tabSteps =
             run?.steps.filter((s) => s.id.startsWith(`${m.shape}_`) || s.id === m.shape) ?? [];
           return (
-            <TabsContent key={m.key} value={m.key} className="space-y-4">
+            <TabsContent key={m.key} value={m.key}>
               <TabPanel
                 title={methodLabel(m.method)}
                 description={t(`limitCheck.tabs.${m.key}Desc` as const)}

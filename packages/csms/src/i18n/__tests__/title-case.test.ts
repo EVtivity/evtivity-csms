@@ -44,6 +44,10 @@ const LABEL_KEY =
 /** Intentional exceptions: accessible names, tooltips and sentences, not visible labels. */
 const ALLOWED: Readonly<Record<string, ReadonlySet<string>>> = {
   csms: new Set([
+    'limitCheck.runTitle',
+    'limitCheck.tabs.stationDesc',
+    'limitCheck.tabs.l1Desc',
+    'limitCheck.tabs.l0Desc',
     'nav.unassignedCasesCount_one',
     'nav.unassignedCasesCount_other',
     'nav.collapseSidebar',

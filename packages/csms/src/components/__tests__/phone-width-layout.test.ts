@@ -77,14 +77,13 @@ describe('Phone-width layouts', () => {
     expect(eventSettings.match(/<div className="min-w-0 space-y-4">/g)).toHaveLength(2);
   });
 
-  it('wraps the load management panel and circuit rows and their actions', () => {
+  it('keeps the load management rows on one line with truncated names', () => {
+    // The tree rows never wrap on a phone: names truncate, badges keep their size.
+    expect(panelTree).toContain('<span className="min-w-0 truncate">{circuit.name}</span>');
     expect(panelTree).toContain(
-      '<Badge variant="warning" className="max-w-full whitespace-normal text-xs">',
+      'className={`flex w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1',
     );
-    expect(panelTree).toContain('<div className="flex flex-wrap gap-2 pl-4">');
-    expect(panelTree).toMatch(
-      /<div className="flex flex-wrap items-center gap-2">\s+<p className="text-sm font-medium">\{circuit\.name\}<\/p>/,
-    );
+    expect(panelTree).toContain('className="shrink-0 text-xs"');
   });
 
   it('lets a value and its note break onto the next line in detail rows', () => {
