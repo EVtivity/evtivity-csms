@@ -180,8 +180,14 @@ export function StationLimitCheckSection({
   const methodLabel = (method: LoadLimitMethod): string =>
     t(`limitCheck.methods.${method}` as const);
   const methodStates = METHOD_TABS.map((m) => {
-    const shapeStep = run?.steps.find((s) => s.id === shapeStepIds(m.shape).shape);
-    const state = shapeStep != null && isStepState(shapeStep.state) ? shapeStep.state : null;
+    const steps =
+      run?.steps.filter((s) => s.id.startsWith(`${m.shape}_`) || s.id === m.shape) ?? [];
+    const state = steps.some((s) => isStepState(s.state) && s.state === 'failed')
+      ? 'failed'
+      : (() => {
+          const shapeStep = steps.find((s) => s.id === shapeStepIds(m.shape).shape);
+          return shapeStep != null && isStepState(shapeStep.state) ? shapeStep.state : null;
+        })();
     return { ...m, state };
   });
   const currentFailed = methodStates.find(

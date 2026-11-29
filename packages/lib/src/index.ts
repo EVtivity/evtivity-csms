@@ -318,7 +318,6 @@ export {
   isEvseDefaultsMethod,
   evseDefaultsStackLevel,
   evseDefaultsOnly,
-  allowedLoadLimitMethods,
 } from './load-allocation.js';
 export type {
   LoadAllocationStrategy,

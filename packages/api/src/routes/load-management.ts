@@ -27,9 +27,16 @@ import {
 } from '@evtivity/database';
 import { effectiveBalancingMode } from '@evtivity/services/evse-limits';
 import { changeStationLoadLimitMethod } from '@evtivity/services/station-limit-method';
-import { stationLimitMethodStatuses } from '@evtivity/services/station-limit-check.service';
+import {
+  stationLimitCheckPassedMethods,
+  stationLimitMethodStatuses,
+} from '@evtivity/services/station-limit-check.service';
 import { stationRetryInBackoff } from '@evtivity/services/load-limit-entries';
 import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
+import {
+  chargingNeedsProfileId,
+  loadManagementDefaultProfileId,
+} from '@evtivity/lib/charging-profile-ids';
 import { zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { config as apiConfig } from '../lib/config.js';
@@ -37,14 +44,23 @@ import { itemResponse, paginatedResponse, errorWith } from '../lib/response-sche
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
 import { nodeCapacityKw } from '@evtivity/services/load-management-phases';
+import {
+  buildLoadManagementProfile,
+  limitInUnit,
+} from '@evtivity/services/load-management-profiles';
 import { clearLoadManagementProfiles } from '@evtivity/services/load-management-send';
 import { clearPlanProfilesOnDisable } from '@evtivity/services/load-management-plan-bridge';
 import {
   entriesAfterConfigSave,
   evseDefaultViews,
   parseAppliedAllocations,
+  stationLimitRecordView,
   type AppliedAllocation,
 } from '@evtivity/services/load-limit-entries';
+import {
+  buildEvseDefaultProfile,
+  buildEvseLimitProfile,
+} from '@evtivity/services/evse-limit-profiles';
 import { stationChargingKind } from '@evtivity/lib/connector-power';
 import { stationConnectedKw } from '@evtivity/services/load-management-site-status';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
@@ -252,6 +268,23 @@ const evseLimitItem = z
       .describe(
         'True for an EVSE without a session on a station on EVSE Default Limits: the limit is its current default (TxDefaultProfile)',
       ),
+    limitAt: z
+      .string()
+      .nullable()
+      .describe('When this EVSE limit was last sent (ISO 8601); null when none is recorded'),
+    profileId: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'The profile id load management uses for this limit (TxProfile or TxDefaultProfile); null when the station has no stored limit',
+      ),
+    profile: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .describe(
+        'The SetChargingProfile load management sends for this limit; null when the station has no stored limit',
+      ),
     rateUnit: z
       .enum(['A', 'W'])
       .optional()
@@ -266,6 +299,33 @@ const loadStationItem = z
     chargingKind: z
       .enum(['ac', 'dc'])
       .describe('Charging kind of the station, from its in-service connectors'),
+    limitAppliedAt: z
+      .string()
+      .nullable()
+      .describe(
+        'When the applied limits were last sent to the station (ISO 8601); null before the first cycle',
+      ),
+    stationLimit: z
+      .object({
+        allocatedKw: z.number().describe('The station limit, in kW'),
+        limitA: z
+          .number()
+          .nullable()
+          .describe('The station limit in A when it goes out as current; null otherwise'),
+        rateUnit: z.enum(['A', 'W']).describe('Rate unit the station limit goes out in'),
+        status: z
+          .enum(['accepted', 'awaiting', 'refused', 'lost', 'unknown'])
+          .describe(
+            'What the station limit record holds: in force, pending, refused, unanswered or unknown',
+          ),
+        profileId: z.number().int().describe('Charging profile id of the station limit'),
+        profile: z.record(z.string(), z.unknown()).describe('The SetChargingProfile sent'),
+        limitAt: z.string().nullable().describe('When the limit was last sent (ISO 8601)'),
+      })
+      .nullable()
+      .describe(
+        'The station limit load management holds the station to; null on EVSE Default Limits or while unmanaged',
+      ),
     currentDrawKw: z.number().describe('Current power draw in kW'),
     allocatedLimitKw: z
       .number()
@@ -321,6 +381,12 @@ const loadStationItem = z
       .describe(
         'Charging Limit Check status of the method: confirmed by a check, not confirmed, out of date after a firmware change, or failed (the last check found no method)',
       ),
+    limitCheckPassedMethod: z
+      .enum(LOAD_LIMIT_METHODS)
+      .nullable()
+      .describe(
+        'The method the newest Charging Limit Check on the current firmware passed, so the UI marks that option Confirmed',
+      ),
     limitRefusalBackoff: z
       .boolean()
       .describe('The station refused its station limit and waits for the refusal backoff'),
@@ -350,27 +416,84 @@ const loadStationItem = z
 
 /** The EVSE defaults of a station on EVSE Default Limits whose EVSE has no session this cycle. */
 function idleEvseDefaults(
+  stationProfileId: number,
   entry: AppliedAllocation | undefined,
   charging: ReadonlyArray<{ evseNumber: number }>,
+  times: ReadonlyMap<number, string>,
+  now: Date,
 ): Array<Record<string, unknown>> {
   const busy = new Set(charging.map((l) => l.evseNumber));
   return evseDefaultViews(entry)
     .filter((d) => !busy.has(d.evseNumber))
     .sort((a, b) => a.evseNumber - b.evseNumber)
-    .map((d) => ({
-      evseNumber: d.evseNumber,
-      unitId: d.unitId,
-      kind: d.kind,
-      limitA: d.limitA,
-      limitKw: d.limitKw,
-      phases: null,
-      reason: 'evse_default',
-      paused: false,
-      phaseSwitchingSupported: false,
-      phaseToUse: null,
-      idle: true,
-      rateUnit: d.rateUnit,
-    }));
+    .map((d) => {
+      const profileId = loadManagementDefaultProfileId(stationProfileId, d.evseNumber);
+      return {
+        evseNumber: d.evseNumber,
+        unitId: d.unitId,
+        kind: d.kind,
+        limitA: d.limitA,
+        limitKw: d.limitKw,
+        phases: null,
+        reason: 'evse_default',
+        paused: false,
+        phaseSwitchingSupported: false,
+        phaseToUse: null,
+        idle: true,
+        rateUnit: d.rateUnit,
+        limitAt: times.get(d.evseNumber) ?? null,
+        profileId,
+        profile:
+          profileId == null
+            ? null
+            : buildEvseDefaultProfile(
+                profileId,
+                {
+                  evseNumber: d.evseNumber,
+                  unitId: d.unitId,
+                  kind: d.kind,
+                  limitA: d.limitA,
+                  limitKw: d.limitKw,
+                  rateUnit: d.rateUnit,
+                  stackLevel: d.stackLevel,
+                },
+                now,
+              ),
+      };
+    });
+}
+
+/** The last time each EVSE of the site's stations received its limit, from the allocation log. */
+async function evseLimitTimes(
+  siteId: string,
+  stationOcppIds: readonly string[],
+): Promise<Map<string, Map<number, string>>> {
+  const result = new Map<string, Map<number, string>>();
+  if (stationOcppIds.length === 0) return result;
+  const rows = await db
+    .select({
+      stationOcppId: loadAllocationEntries.stationOcppId,
+      evseNumber: loadAllocationEntries.evseNumber,
+      at: loadAllocationLog.createdAt,
+    })
+    .from(loadAllocationEntries)
+    .innerJoin(loadAllocationLog, eq(loadAllocationEntries.logId, loadAllocationLog.id))
+    .where(
+      and(
+        eq(loadAllocationEntries.siteId, siteId),
+        inArray(loadAllocationEntries.stationOcppId, [...stationOcppIds]),
+        isNotNull(loadAllocationEntries.evseNumber),
+      ),
+    );
+  for (const row of rows) {
+    if (row.evseNumber == null) continue;
+    const perEvse = result.get(row.stationOcppId) ?? new Map<number, string>();
+    const iso = row.at.toISOString();
+    const current = perEvse.get(row.evseNumber);
+    if (current == null || iso > current) perEvse.set(row.evseNumber, iso);
+    result.set(row.stationOcppId, perEvse);
+  }
+  return result;
 }
 
 function unboundBreachView(
@@ -523,6 +646,43 @@ const historyItem = z
           .loose(),
       )
       .describe('The station limits of this allocation, from the allocation log entries'),
+    rows: z
+      .array(
+        z
+          .object({
+            stationId: z.string().describe('OCPP station identifier'),
+            stationDbId: z.string().nullable().describe('Station database ID'),
+            unitName: z
+              .string()
+              .nullable()
+              .describe('The unit box the EVSE belongs to at send time; null for a station row'),
+            evseNumber: z
+              .number()
+              .int()
+              .nullable()
+              .describe('OCPP EVSE number; null for a station row'),
+            scope: z
+              .enum(['station', 'evse'])
+              .describe('Whether the row is a station or an EVSE limit'),
+            allocatedKw: z.number().describe('Limit sent, in kW'),
+            limitA: z
+              .number()
+              .nullable()
+              .describe('Limit sent in A for an AC limit; null otherwise'),
+            rateUnit: z
+              .enum(['A', 'W'])
+              .nullable()
+              .describe('Rate unit the limit went out in; null when unknown'),
+            profileId: z.number().int().nullable().describe('Charging profile id of the limit'),
+            stackLevel: z.number().int().nullable().describe('Charging profile stack level'),
+            purpose: z.string().nullable().describe('Charging profile purpose'),
+            reason: z.string().nullable().describe('What set the limit'),
+          })
+          .loose(),
+      )
+      .describe(
+        'One row per station limit and per EVSE limit of this allocation, stations first, then their units and EVSEs',
+      ),
     createdAt: z.string().describe('Timestamp of the allocation cycle'),
   })
   .loose();
@@ -819,11 +979,36 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         client,
         status.stations.map((st) => st.id),
       );
+      const limitCheckPassedMethods = await stationLimitCheckPassedMethods(
+        client,
+        status.stations.map((st) => st.id),
+      );
       const appliedEntries = new Map(
         (parseAppliedAllocations(config?.appliedAllocations) ?? []).map((e) => [e.stationDbId, e]),
       );
       const nowMs = Date.now();
+      const nowDate = new Date(nowMs);
       const { connected, kinds: stationKinds } = await connectedKwByStation(hierarchy);
+      const stationCircuits = new Map<string, { voltageV: number; phases: number }>();
+      const walkCircuits = (nodes: readonly HierarchyNode[]): void => {
+        for (const node of nodes) {
+          if (
+            node.type === 'circuit' &&
+            typeof node.voltageV === 'number' &&
+            typeof node.phases === 'number'
+          ) {
+            for (const station of node.stations) {
+              stationCircuits.set(station.id, { voltageV: node.voltageV, phases: node.phases });
+            }
+          }
+          walkCircuits(node.children);
+        }
+      };
+      walkCircuits(hierarchy);
+      const evseTimes = await evseLimitTimes(
+        id,
+        status.stations.map((s) => s.stationId),
+      );
       return {
         config:
           config != null
@@ -839,59 +1024,119 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           await circuitRotations(id),
           await siteUnmanagedLoads(id),
         ),
-        stations: status.stations.map((s) => ({
-          id: s.id,
-          stationId: s.stationId,
-          chargingKind: stationKinds.get(s.id) ?? 'ac',
-          currentDrawKw: s.currentDrawKw,
-          maxPowerKw: s.maxPowerKw,
-          allocatedLimitKw: allocationMap.get(s.id) ?? null,
-          limitReserved: reservedIds.has(s.id),
-          heldUntilSessionsEnd: heldStations.has(s.id),
-          loadPriority: s.loadPriority,
-          loadMinPowerKw: s.minPowerKw > 0 ? s.minPowerKw : null,
-          rateUnit: s.rateUnit,
-          isOnline: s.isOnline,
-          hasActiveSession: s.hasActiveSession,
-          balancingMode: s.balancingMode ?? 'station',
-          effectiveBalancingMode: effectiveBalancingMode(s),
-          evseLimitsRefusedAt: toIsoOrNull(s.evseLimitsRefusedAt ?? null),
-          loadLimitMethod: s.limitMethod ?? null,
-          provenRateUnits: s.provenRateUnits ?? [],
-          limitCheckStatus: limitCheckStatuses.get(s.id) ?? 'not_confirmed',
-          limitRefusalBackoff: enabled && stationRetryInBackoff(appliedEntries.get(s.id), nowMs),
-          unitBoxBudgets: (s.unitBudgets ?? []).length > 0,
-          usesUnits: s.usesUnits === true,
-          evseLimits: [
-            ...(enabled ? (evseLimits.get(s.id) ?? []) : []).map((l) => ({
-              evseNumber: l.evseNumber,
-              unitId: l.unitId,
-              kind: l.kind,
-              limitA: l.limitA,
-              limitKw: l.limitKw,
-              phases: l.phases,
-              reason: l.reason,
-              paused: l.paused,
-              phaseSwitchingSupported:
-                (s.sessions ?? []).find((x) => x.sessionId === l.sessionId)?.phaseSwitching ===
-                true,
-              phaseToUse: l.phaseToUse ?? null,
-              ...(showSessions ? { sessionId: l.sessionId } : {}),
-              idle: false,
-            })),
-            ...idleEvseDefaults(
-              enabled ? appliedEntries.get(s.id) : undefined,
-              enabled ? (evseLimits.get(s.id) ?? []) : [],
-            ),
-          ],
-          ...(showPricing
-            ? {
-                tariffLimitsNotEnforced:
-                  !managedIds.has(s.id) &&
-                  (s.sessions ?? []).some((x) => x.kind === 'ac' && x.tariffMaxCurrentA != null),
-              }
-            : {}),
-        })),
+        stations: status.stations.map((s) => {
+          const allocatedLimitKw = allocationMap.get(s.id) ?? null;
+          const limitAppliedAt = toIsoOrNull(config?.appliedAt ?? null);
+          const circuit = stationCircuits.get(s.id);
+          const stationEntry = appliedEntries.get(s.id);
+          const stationLimitView =
+            stationEntry != null ? stationLimitRecordView(stationEntry) : null;
+          const stationLimit =
+            enabled &&
+            allocatedLimitKw != null &&
+            (s.limitMethod == null || s.limitMethod === 'station_max') &&
+            circuit != null
+              ? {
+                  allocatedKw: allocatedLimitKw,
+                  limitA:
+                    s.rateUnit === 'A'
+                      ? limitInUnit(allocatedLimitKw * 1000, {
+                          rateUnit: s.rateUnit,
+                          voltageV: circuit.voltageV,
+                          phases: circuit.phases,
+                        })
+                      : null,
+                  rateUnit: s.rateUnit,
+                  status:
+                    stationLimitView?.kind === 'station_limit'
+                      ? (stationLimitView.records[0]?.status ?? 'unknown')
+                      : 'unknown',
+                  profileId: s.profileId,
+                  profile: buildLoadManagementProfile(allocatedLimitKw * 1000, nowDate, {
+                    rateUnit: s.rateUnit,
+                    voltageV: circuit.voltageV,
+                    phases: circuit.phases,
+                    profileId: s.profileId,
+                  }),
+                  limitAt: limitAppliedAt,
+                }
+              : null;
+          return {
+            id: s.id,
+            stationId: s.stationId,
+            chargingKind: stationKinds.get(s.id) ?? 'ac',
+            limitAppliedAt,
+            currentDrawKw: s.currentDrawKw,
+            maxPowerKw: s.maxPowerKw,
+            allocatedLimitKw,
+            stationLimit,
+            limitReserved: reservedIds.has(s.id),
+            heldUntilSessionsEnd: heldStations.has(s.id),
+            loadPriority: s.loadPriority,
+            loadMinPowerKw: s.minPowerKw > 0 ? s.minPowerKw : null,
+            rateUnit: s.rateUnit,
+            isOnline: s.isOnline,
+            hasActiveSession: s.hasActiveSession,
+            balancingMode: s.balancingMode ?? 'station',
+            effectiveBalancingMode: effectiveBalancingMode(s),
+            evseLimitsRefusedAt: toIsoOrNull(s.evseLimitsRefusedAt ?? null),
+            loadLimitMethod: s.limitMethod ?? null,
+            provenRateUnits: s.provenRateUnits ?? [],
+            limitCheckStatus: limitCheckStatuses.get(s.id) ?? 'not_confirmed',
+            limitCheckPassedMethod: limitCheckPassedMethods.get(s.id) ?? null,
+            limitRefusalBackoff: enabled && stationRetryInBackoff(appliedEntries.get(s.id), nowMs),
+            unitBoxBudgets: (s.unitBudgets ?? []).length > 0,
+            usesUnits: s.usesUnits === true,
+            evseLimits: [
+              ...(enabled ? (evseLimits.get(s.id) ?? []) : []).map((l) => {
+                const record = appliedEntries
+                  .get(s.id)
+                  ?.evses?.find((x) => x.sessionId === l.sessionId);
+                return {
+                  evseNumber: l.evseNumber,
+                  unitId: l.unitId,
+                  kind: l.kind,
+                  limitA: l.limitA,
+                  limitKw: l.limitKw,
+                  phases: l.phases,
+                  reason: l.reason,
+                  paused: l.paused,
+                  phaseSwitchingSupported:
+                    (s.sessions ?? []).find((x) => x.sessionId === l.sessionId)?.phaseSwitching ===
+                    true,
+                  phaseToUse: l.phaseToUse ?? null,
+                  ...(showSessions ? { sessionId: l.sessionId } : {}),
+                  idle: false,
+                  limitAt: evseTimes.get(s.stationId)?.get(l.evseNumber) ?? null,
+                  // The TxProfile id hashes the transaction id, so it stays behind
+                  // the session gate like sessionId: inverting the hash would leak it.
+                  profileId:
+                    !showSessions || record == null
+                      ? null
+                      : chargingNeedsProfileId(s.stationId, l.transactionId),
+                  profile:
+                    !showSessions || record == null
+                      ? null
+                      : buildEvseLimitProfile(s.stationId, l, s.rateUnit, nowDate),
+                };
+              }),
+              ...idleEvseDefaults(
+                s.profileId,
+                enabled ? appliedEntries.get(s.id) : undefined,
+                enabled ? (evseLimits.get(s.id) ?? []) : [],
+                evseTimes.get(s.stationId) ?? new Map(),
+                nowDate,
+              ),
+            ],
+            ...(showPricing
+              ? {
+                  tariffLimitsNotEnforced:
+                    !managedIds.has(s.id) &&
+                    (s.sessions ?? []).some((x) => x.kind === 'ac' && x.tariffMaxCurrentA != null),
+                }
+              : {}),
+          };
+        }),
         unboundBreach: unboundBreachView(
           enabled ? parseUnboundBreach(config.unboundBreach) : null,
           new Map(status.stations.map((s) => [s.id, s.stationId])),
@@ -1287,6 +1532,12 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           after: { loadLimitMethod: written.methodAfter },
           notes: 'load limit method set for per-EVSE balancing with unit box budgets',
         });
+      } else if (written.methodBefore != null) {
+        await writeStationLoadAudit(request, stationId, {
+          before: { loadLimitMethod: written.methodBefore },
+          after: { loadLimitMethod: null },
+          notes: 'load limit method reset to the Whole-Station Limit for station balancing',
+        });
       }
       const refusalCleared = await clearEvseLimitsRefused(client, stationId);
       const previous = {
@@ -1499,7 +1750,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         db.select({ count: count() }).from(loadAllocationLog).where(conditions),
       ]);
       // A header without entries (written by an earlier release's worker) has no per-station detail.
-      const stationRows =
+      const entryRows =
         rows.length === 0
           ? []
           : await db
@@ -1507,44 +1758,105 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                 logId: loadAllocationEntries.logId,
                 stationOcppId: loadAllocationEntries.stationOcppId,
                 stationDbId: loadAllocationEntries.stationId,
+                unitName: loadAllocationEntries.unitName,
+                evseNumber: loadAllocationEntries.evseNumber,
+                scope: loadAllocationEntries.scope,
                 limitKw: loadAllocationEntries.limitKw,
+                limitA: loadAllocationEntries.limitA,
+                rateUnit: loadAllocationEntries.rateUnit,
+                profileId: loadAllocationEntries.profileId,
+                stackLevel: loadAllocationEntries.stackLevel,
+                purpose: loadAllocationEntries.purpose,
+                reason: loadAllocationEntries.reason,
               })
               .from(loadAllocationEntries)
               .where(
-                and(
-                  inArray(
-                    loadAllocationEntries.logId,
-                    rows.map((row) => row.id),
-                  ),
-                  eq(loadAllocationEntries.scope, 'station'),
+                inArray(
+                  loadAllocationEntries.logId,
+                  rows.map((row) => row.id),
                 ),
               )
               .orderBy(loadAllocationEntries.id);
       const byLog = new Map<
         number,
-        { stationId: string; stationDbId: string | null; allocatedKw: number }[]
+        Array<{
+          stationId: string;
+          stationDbId: string | null;
+          unitName: string | null;
+          evseNumber: number | null;
+          scope: 'station' | 'evse';
+          allocatedKw: number;
+          limitA: number | null;
+          rateUnit: 'A' | 'W' | null;
+          profileId: number | null;
+          stackLevel: number | null;
+          purpose: string | null;
+          reason: string | null;
+        }>
       >();
-      for (const entry of stationRows) {
+      for (const entry of entryRows) {
+        const raw = entry as unknown as Record<string, unknown>;
         byLog.set(entry.logId, [
           ...(byLog.get(entry.logId) ?? []),
           {
             stationId: entry.stationOcppId,
             stationDbId: entry.stationDbId,
+            unitName: entry.unitName ?? null,
+            evseNumber: entry.evseNumber ?? null,
+            scope: entry.scope === 'evse' ? 'evse' : 'station',
             allocatedKw: Number(entry.limitKw),
+            limitA: entry.limitA == null ? null : Number(entry.limitA),
+            rateUnit: entry.rateUnit === 'A' || entry.rateUnit === 'W' ? entry.rateUnit : null,
+            profileId: typeof raw['profileId'] === 'number' ? raw['profileId'] : null,
+            stackLevel: typeof raw['stackLevel'] === 'number' ? raw['stackLevel'] : null,
+            purpose: typeof raw['purpose'] === 'string' ? raw['purpose'] : null,
+            reason: typeof raw['reason'] === 'string' ? raw['reason'] : null,
           },
         ]);
       }
+      for (const list of byLog.values()) {
+        list.sort(
+          (a, b) =>
+            a.stationId.localeCompare(b.stationId) ||
+            Number(b.scope === 'station') - Number(a.scope === 'station') ||
+            (a.unitName ?? '').localeCompare(b.unitName ?? '') ||
+            (a.evseNumber ?? 0) - (b.evseNumber ?? 0),
+        );
+      }
 
       return {
-        data: rows.map((row) => ({
-          id: row.id,
-          siteLimitKw: Number(row.siteLimitKw),
-          totalDrawKw: Number(row.totalDrawKw),
-          availableKw: Number(row.availableKw),
-          strategy: row.strategy,
-          allocations: byLog.get(row.id) ?? [],
-          createdAt: row.createdAt.toISOString(),
-        })),
+        data: rows.map((row) => {
+          const list = byLog.get(row.id) ?? [];
+          return {
+            id: row.id,
+            siteLimitKw: Number(row.siteLimitKw),
+            totalDrawKw: Number(row.totalDrawKw),
+            availableKw: Number(row.availableKw),
+            strategy: row.strategy,
+            allocations: list
+              .filter((r) => r.scope === 'station')
+              .map((r) => ({
+                stationId: r.stationId,
+                stationDbId: r.stationDbId,
+                allocatedKw: r.allocatedKw,
+              })),
+            rows: list.map((r) => ({
+              stationId: r.stationId,
+              stationDbId: r.stationDbId,
+              unitName: r.unitName,
+              evseNumber: r.evseNumber,
+              scope: r.scope,
+              allocatedKw: r.allocatedKw,
+              limitA: r.limitA,
+              rateUnit: r.rateUnit,
+              profileId: r.profileId,
+              stackLevel: r.stackLevel,
+              purpose: r.purpose,
+              reason: r.reason,
+            })),
+            createdAt: row.createdAt.toISOString(),
+          };
+        }),
         total: totalRows[0]?.count ?? 0,
       };
     },

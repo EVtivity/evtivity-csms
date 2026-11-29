@@ -889,6 +889,40 @@ export async function stationLimitMethodStatuses(
   return out;
 }
 
+/** The method each station's newest finished check passed, while it still
+ * counts (the station's current firmware, not marked out of date); a station
+ * without such a run has no entry. The CSMS marks that method's option. */
+export async function stationLimitCheckPassedMethods(
+  sql: postgres.Sql,
+  stationIds: readonly string[],
+): Promise<Map<string, LoadLimitMethod>> {
+  const out = new Map<string, LoadLimitMethod>();
+  if (stationIds.length === 0) return out;
+  const ids = [...stationIds];
+  const [stations, finished] = await Promise.all([
+    sql<{ id: string; firmware: string | null }[]>`
+      SELECT id, firmware_version AS firmware FROM charging_stations WHERE id = ANY(${ids})`,
+    sql<CheckRow[]>`
+      SELECT DISTINCT ON (station_id) * FROM station_limit_checks
+      WHERE station_id = ANY(${ids}) AND status <> 'running'
+      ORDER BY station_id, started_at DESC, id DESC`,
+  ]);
+  const finishedBy = new Map(finished.map((r) => [r.station_id, r]));
+  for (const station of stations) {
+    const f = finishedBy.get(station.id);
+    if (f == null) continue;
+    const passed = passedMethod(f.result);
+    if (
+      passed != null &&
+      (f.firmware_version ?? null) === (station.firmware ?? null) &&
+      f.out_of_date_at == null
+    ) {
+      out.set(station.id, passed);
+    }
+  }
+  return out;
+}
+
 export interface LimitSwitchOver {
   managed: boolean;
   method: string | null;

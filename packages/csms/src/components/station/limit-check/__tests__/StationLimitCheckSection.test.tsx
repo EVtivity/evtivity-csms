@@ -462,6 +462,29 @@ describe('StationLimitCheckSection', () => {
     });
   });
 
+  it('marks a method tab Failed when any of its steps failed', async () => {
+    mockApi(
+      run({
+        awaitingConfirmation: false,
+        steps: [
+          step('settings', 'passed'),
+          step('profiles', 'passed'),
+          step('connector_default_l1', 'passed'),
+          {
+            ...step('connector_default_l1_update', 'failed'),
+            summary: { code: 'rejected', params: { failed: 1, count: 1 } },
+          },
+          step('connector_default_l1_pause', 'skipped'),
+        ],
+      }),
+      'slc_1',
+    );
+    renderTab();
+    expect(
+      await within(screen.getByTestId('limit-check-tab-l1')).findByText('limitCheck.states.failed'),
+    ).toBeTruthy();
+  });
+
   it('shows the history on its own tab', async () => {
     mockApi(run({}), 'slc_1');
     renderTab();

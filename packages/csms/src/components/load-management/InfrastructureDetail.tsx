@@ -1,35 +1,18 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
-import {
-  allowedLoadLimitMethods,
-  evseDefaultsOnly,
-  isEvseDefaultsMethod,
-  isLoadLimitMethod,
-  type LoadAllocationStrategy,
-  type LoadLimitMethod,
-} from '@evtivity/lib/load-allocation';
+import { type LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { DecimalInput } from '@/components/ui/decimal-input';
 import { Select } from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
-import { StartButton } from '@/components/start-button';
 import { HintedLabel } from './FieldHint';
 import { EmptyState } from '@/components/ui/content-state';
 import { api } from '@/lib/api';
@@ -41,16 +24,13 @@ import { CircuitForm } from './CircuitForm';
 import { UnmanagedLoadForm } from './UnmanagedLoadForm';
 import { AssignStationDialog } from './AssignStationDialog';
 import { TransformerForm } from './TransformerForm';
-import { METHOD_STATUS_VARIANT } from '@/components/station/limit-check/limit-check-types';
-import {
-  stationOnEvseDefaults,
-  type BalancingMode,
-  type CircuitStationStatus,
-} from './CircuitStationTable';
+import { stationOnEvseDefaults, type CircuitStationStatus } from './CircuitStationTable';
 import { unitBudgetsQueryKey, type UnitBudgetUnit } from './StationUnitBudgetRows';
-import { StationEvseLimitsRow } from './StationEvseLimitsRow';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
-import { evseLimitValueText, unitDefaultsTotalText } from './evse-limit-text';
+import { unitDefaultsSummary, type EvseLimitsSummaryValue } from './evse-limit-text';
+import { EvseLimitsTable } from './EvseLimitsTable';
+import { StationLimitTable } from './StationLimitTable';
+import { StationLimitSettingsForm } from './StationLimitSettingsForm';
 import {
   formatKva,
   supplyStateKey,
@@ -62,14 +42,8 @@ import {
 
 export type { InfrastructureSelection } from './load-management-types';
 
-const LimitCheckDialog = lazy(async () => {
-  const m = await import('@/components/station/limit-check/LimitCheckDialog');
-  return { default: m.LimitCheckDialog };
-});
-
 const PRIORITIES = Array.from({ length: 10 }, (_, i) => i + 1);
 const DEFAULT_PRIORITY = 5;
-const MIN_POWER_MAX_KW = 1000;
 
 interface DetailUnmanaged {
   id: number;
@@ -156,10 +130,6 @@ function findUnmanaged(nodes: DetailNode[], id: string): DetailUnmanaged | null 
     if (nested != null) return nested;
   }
   return null;
-}
-
-function isBalancingMode(value: string): value is BalancingMode {
-  return value === 'station' || value === 'evse';
 }
 
 /** The allocation of a node or station, full width, bar only. */
@@ -366,25 +336,48 @@ function CircuitFacts({ circuit }: { circuit: DetailCircuit }): React.JSX.Elemen
   );
 }
 
+/** The Total / Max card of a station's EVSE table: the limits' sum over the bound load management holds it to. */
+function stationEvseSummary(station: CircuitStationStatus): EvseLimitsSummaryValue | null {
+  const limits = station.evseLimits ?? [];
+  const max = station.allocatedLimitKw ?? station.maxPowerKw;
+  if (limits.length === 0 || max <= 0) return null;
+  return {
+    total: limits.reduce((sum, l) => sum + l.limitKw, 0),
+    max,
+    unit: 'kW',
+    maxHint: 'loadManagement.evseLimitsMaxStationHint',
+  };
+}
+
+/** The note under an EVSE table without limits, by the station's state. */
+function emptyEvseLimitsNote(station: CircuitStationStatus, t: TFunction): string {
+  if (station.allocatedLimitKw != null || station.limitReserved === true) {
+    return t('loadManagement.evseLimitsNoneYet');
+  }
+  return t('loadManagement.evseLimitsEmpty');
+}
+
 /**
  * The facts of one unit box in two columns: its kind, its fuse rating and
  * phases (or its power), then the limits of its EVSEs.
  */
 function UnitBody({
+  siteId,
   station,
   unit,
+  canWrite,
 }: {
+  siteId: string;
   station: CircuitStationStatus;
   unit: UnitBudgetUnit;
+  canWrite: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const unitLimits = (station.evseLimits ?? []).filter((l) => l.unitId === unit.unitId);
-  const limits = unitLimits.filter((l) => l.idle !== true);
-  const idle = unitLimits.filter((l) => l.idle === true);
   const evseDefaults = stationOnEvseDefaults(station);
-  const total =
+  const summary =
     evseDefaults && unit.chargingKind !== 'mixed'
-      ? unitDefaultsTotalText(unitLimits, unit.budget, t)
+      ? unitDefaultsSummary(unitLimits, unit.budget)
       : null;
   const kindText =
     unit.chargingKind === 'mixed'
@@ -424,46 +417,18 @@ function UnitBody({
           </FactPair>
         )}
       </div>
-      {unitLimits.length > 0 && (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('loadManagement.evse')}</TableHead>
-              <TableHead>{t('loadManagement.limitUnit')}</TableHead>
-              <TableHead>{t('common.status')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {limits.map((l) => (
-              <TableRow key={l.evseNumber}>
-                <TableCell>{l.evseNumber}</TableCell>
-                <TableCell>{evseLimitValueText(l, t)}</TableCell>
-                <TableCell />
-              </TableRow>
-            ))}
-            {idle.map((l) => (
-              <TableRow key={l.evseNumber}>
-                <TableCell>{l.evseNumber}</TableCell>
-                <TableCell className="text-muted-foreground">{evseLimitValueText(l, t)}</TableCell>
-                <TableCell>
-                  <Badge variant="outline">{t('status.idle')}</Badge>
-                </TableCell>
-              </TableRow>
-            ))}
-            {total != null && (
-              <TableRow>
-                <TableCell
-                  colSpan={3}
-                  className="text-muted-foreground"
-                  data-testid="unit-budget-total"
-                >
-                  {total}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      )}
+      <StationLimitSettingsForm
+        siteId={siteId}
+        station={station}
+        canWrite={canWrite}
+        initialCheckOpen={false}
+      />
+      {station.stationLimit != null && <StationLimitTable limit={station.stationLimit} />}
+      <EvseLimitsTable
+        limits={unitLimits}
+        summary={summary}
+        emptyNote={station.stationLimit != null ? null : emptyEvseLimitsNote(station, t)}
+      />
     </div>
   );
 }
@@ -516,7 +481,7 @@ function UnitCard({
         )}
       </CardHeader>
       <CardContent className="space-y-3">
-        <UnitBody station={station} unit={unit} />
+        <UnitBody siteId={siteId} station={station} unit={unit} canWrite={canWrite} />
       </CardContent>
       {editOpen && (
         <UnitBudgetDialog
@@ -531,41 +496,6 @@ function UnitCard({
         />
       )}
     </Card>
-  );
-}
-
-function MinPowerInput({
-  station,
-  onSave,
-}: {
-  station: CircuitStationStatus;
-  onSave: (kw: number | null) => void;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const saved = station.loadMinPowerKw != null ? String(station.loadMinPowerKw) : '';
-  const [value, setValue] = useState(saved);
-  useEffect(() => {
-    setValue(saved);
-  }, [saved]);
-
-  function commit(): void {
-    if (value === saved) return;
-    const kw = value.trim() === '' ? null : Number(value);
-    if (kw != null && (!Number.isFinite(kw) || kw < 0 || kw > MIN_POWER_MAX_KW)) {
-      setValue(saved);
-      return;
-    }
-    onSave(kw);
-  }
-
-  return (
-    <DecimalInput
-      aria-label={t('loadManagement.minPowerFor', { stationId: station.stationId })}
-      value={value}
-      onChange={setValue}
-      onBlur={commit}
-      className="w-full"
-    />
   );
 }
 
@@ -599,47 +529,9 @@ function StationBody({
       api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-priority`, { loadPriority }),
     onSuccess: invalidate,
   });
-  const minPowerMutation = useMutation({
-    mutationFn: (loadMinPowerKw: number | null) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-min-power`, { loadMinPowerKw }),
-    onSuccess: invalidate,
-  });
-  const balancingMutation = useMutation({
-    mutationFn: (mode: BalancingMode) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-balancing-mode`, { mode }),
-    onSuccess: invalidate,
-  });
-  const [pendingMethod, setPendingMethod] = useState<LoadLimitMethod | null>(null);
-  const limitMethodMutation = useMutation({
-    mutationFn: (method: LoadLimitMethod) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-limit-method`, { method }),
-    onSuccess: invalidate,
-  });
-
-  const [checkOpen, setCheckOpen] = useState(initialCheckOpen);
   const priority = station.loadPriority ?? DEFAULT_PRIORITY;
   const priorityEditable = canWrite && strategy === 'priority_based';
-  const writeError =
-    priorityMutation.error ??
-    minPowerMutation.error ??
-    balancingMutation.error ??
-    limitMethodMutation.error;
-  const limitMethod = station.loadLimitMethod ?? null;
-  const balancingMode = station.balancingMode ?? 'station';
-  const unitBoxBudgets = station.unitBoxBudgets === true;
-  const methodChoice = { unitBoxBudgets, balancingMode };
-  const defaultsOnly = evseDefaultsOnly(methodChoice);
-  const methodOptions = allowedLoadLimitMethods(methodChoice).filter(
-    (m) => !(limitMethod == null && m === 'station_max'),
-  );
-  if (limitMethod != null && !methodOptions.includes(limitMethod)) methodOptions.push(limitMethod);
-  const methodLabel = (m: LoadLimitMethod | null): string =>
-    m == null
-      ? t('loadManagement.limitMethods.none')
-      : defaultsOnly && m === 'evse_defaults_l1'
-        ? t('loadManagement.limitMethods.evse_defaults_l1_default')
-        : t(`loadManagement.limitMethods.${m}`);
-  const balancingLocked = isEvseDefaultsMethod(limitMethod) && !unitBoxBudgets;
+  const writeError = priorityMutation.error;
 
   return (
     <div className="space-y-4">
@@ -656,203 +548,55 @@ function StationBody({
         currentKw={station.currentDrawKw}
         limitKw={station.allocatedLimitKw ?? station.maxPowerKw}
       />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        {strategy === 'priority_based' && (
-          <div className="grid gap-2">
-            <HintedLabel
-              label={t('loadManagement.priority')}
-              hint={t('loadManagement.priorityHint')}
-            />
-            {priorityEditable ? (
-              <Select
-                aria-label={t('loadManagement.priorityFor', { stationId: station.stationId })}
-                value={priority}
-                onChange={(e) => {
-                  priorityMutation.mutate(Number(e.target.value));
-                }}
-                className="w-full"
-              >
-                {PRIORITIES.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </Select>
-            ) : (
-              <span className="text-sm">{priority}</span>
-            )}
-          </div>
-        )}
+      {strategy === 'priority_based' && (
         <div className="grid gap-2">
           <HintedLabel
-            label={t('loadManagement.minPower')}
-            hint={t('loadManagement.minPowerHint')}
+            label={t('loadManagement.priority')}
+            hint={t('loadManagement.priorityHint')}
           />
-          {canWrite ? (
-            <MinPowerInput
-              station={station}
-              onSave={(kw) => {
-                minPowerMutation.mutate(kw);
-              }}
-            />
-          ) : (
-            <span className="text-sm">{station.loadMinPowerKw ?? t('common.na')}</span>
-          )}
-        </div>
-        <div className="grid gap-2">
-          <HintedLabel
-            label={t('loadManagement.limitUnit')}
-            hint={t('loadManagement.limitUnitHint')}
-          />
-          <span className="text-sm" data-testid="circuit-station-rate-unit">
-            {station.rateUnit ?? 'W'}
-          </span>
-        </div>
-      </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="grid gap-2" data-testid="circuit-station-balancing">
-          <HintedLabel
-            label={t('loadManagement.balancingMode')}
-            hint={t('loadManagement.balancingModeHint')}
-          />
-          {balancingLocked ? (
-            <span
-              className="text-sm"
-              data-testid="circuit-station-balancing-locked"
-              title={t('loadManagement.balancingModeLockedNote')}
-            >
-              {t('loadManagement.balancingModeSetByMethod')}
-            </span>
-          ) : canWrite ? (
+          {priorityEditable ? (
             <Select
-              aria-label={t('loadManagement.balancingModeFor', { stationId: station.stationId })}
-              value={balancingMode}
-              disabled={balancingMutation.isPending}
+              aria-label={t('loadManagement.priorityFor', { stationId: station.stationId })}
+              value={priority}
               onChange={(e) => {
-                if (isBalancingMode(e.target.value)) balancingMutation.mutate(e.target.value);
+                priorityMutation.mutate(Number(e.target.value));
               }}
               className="w-full"
             >
-              <option value="station">{t('loadManagement.balancingModeStation')}</option>
-              <option value="evse">{t('loadManagement.balancingModeEvse')}</option>
-            </Select>
-          ) : (
-            <span className="text-sm">
-              {balancingMode === 'evse'
-                ? t('loadManagement.balancingModeEvse')
-                : t('loadManagement.balancingModeStation')}
-            </span>
-          )}
-          {station.evseLimitsRefusedAt != null && (
-            <Badge
-              variant="warning"
-              title={t('loadManagement.evseLimitsRefusedNote')}
-              data-testid="circuit-station-evse-refused"
-            >
-              {t('loadManagement.evseLimitsRefused')}
-            </Badge>
-          )}
-        </div>
-        <div className="grid gap-2" data-testid="circuit-station-limit-method">
-          <div className="flex items-center gap-2">
-            <HintedLabel
-              label={t('loadManagement.limitMethod')}
-              hint={t('loadManagement.limitMethodHint')}
-            />
-            {station.limitCheckStatus != null && (
-              <Badge
-                variant={METHOD_STATUS_VARIANT[station.limitCheckStatus]}
-                data-testid="circuit-station-limit-check"
-              >
-                {t(`limitCheck.methodStatuses.${station.limitCheckStatus}` as const)}
-              </Badge>
-            )}
-          </div>
-          {canWrite ? (
-            <Select
-              aria-label={t('loadManagement.limitMethodFor', { stationId: station.stationId })}
-              value={limitMethod ?? ''}
-              disabled={limitMethodMutation.isPending}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (isLoadLimitMethod(value)) setPendingMethod(value);
-              }}
-              className="w-full"
-            >
-              {limitMethod == null && (
-                <option value="" disabled={defaultsOnly}>
-                  {methodLabel(null)}
-                </option>
-              )}
-              {methodOptions.map((m) => (
-                <option key={m} value={m} disabled={defaultsOnly && !isEvseDefaultsMethod(m)}>
-                  {methodLabel(m)}
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
                 </option>
               ))}
             </Select>
           ) : (
-            <span className="text-sm">{methodLabel(limitMethod)}</span>
+            <span className="text-sm">{priority}</span>
           )}
         </div>
-        <div className="grid content-end gap-2">
-          <StartButton
-            label={canWrite ? t('loadManagement.runCheck') : t('loadManagement.viewCheck')}
-            onClick={() => {
-              setCheckOpen(true);
-            }}
-            testId="circuit-station-run-limit-check"
-            ariaLabel={t('loadManagement.limitCheckFor', { stationId: station.stationId })}
-          />
-          {station.limitRefusalBackoff === true && (
-            <Badge variant="warning" data-testid="circuit-station-refusal-backoff">
-              {t('loadManagement.runLimitCheck')}
-            </Badge>
-          )}
-        </div>
-      </div>
+      )}
       {writeError != null && (
         <p className="text-sm text-destructive">
           {getErrorMessage(writeError, t, 'loadManagement.saveFailed')}
         </p>
       )}
       {station.usesUnits !== true && (
-        <Table>
-          <TableBody>
-            <StationEvseLimitsRow
-              stationId={station.id}
-              evseLimits={station.evseLimits ?? []}
-              colSpan={1}
-            />
-          </TableBody>
-        </Table>
+        <StationLimitSettingsForm
+          siteId={siteId}
+          station={station}
+          canWrite={canWrite}
+          initialCheckOpen={initialCheckOpen}
+        />
       )}
-      {checkOpen && (
-        <Suspense fallback={null}>
-          <LimitCheckDialog
-            open={checkOpen}
-            onOpenChange={setCheckOpen}
-            stationId={station.id}
-            stationOcppId={station.stationId}
-            isOnline={station.isOnline}
-          />
-        </Suspense>
+      {station.usesUnits !== true && station.stationLimit != null && (
+        <StationLimitTable limit={station.stationLimit} />
       )}
-      <ConfirmDialog
-        open={pendingMethod != null}
-        onOpenChange={(open) => {
-          if (!open) setPendingMethod(null);
-        }}
-        title={t('loadManagement.limitMethodConfirmTitle')}
-        description={t('loadManagement.limitMethodConfirmDescription', {
-          stationId: station.stationId,
-          method: methodLabel(pendingMethod),
-        })}
-        confirmLabel={t('loadManagement.limitMethodConfirm')}
-        onConfirm={() => {
-          if (pendingMethod != null) limitMethodMutation.mutate(pendingMethod);
-          setPendingMethod(null);
-        }}
-      />
+      {station.usesUnits !== true && (
+        <EvseLimitsTable
+          limits={station.evseLimits ?? []}
+          summary={stationEvseSummary(station)}
+          emptyNote={station.stationLimit != null ? null : emptyEvseLimitsNote(station, t)}
+        />
+      )}
     </div>
   );
 }

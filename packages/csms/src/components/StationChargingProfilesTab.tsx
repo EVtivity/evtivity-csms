@@ -38,8 +38,6 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { compositeScheduleAnchor, ocppProfileId } from '@/lib/charging-profile-display';
 import { useHasPermission } from '@/lib/auth';
-import { LimitCheckLoadManagementLine } from '@/components/station/limit-check/LimitCheckLoadManagementLine';
-import type { LimitMethodStatusView } from '@/components/station/limit-check/limit-check-types';
 
 interface ChargingProfile {
   id: number;
@@ -237,10 +235,6 @@ export function StationChargingProfilesTab({
     setPushResult(null);
   }
 
-  const limitStatus = useQuery({
-    queryKey: ['stations', stationId, 'limit-checks', 'status'],
-    queryFn: () => api.get<LimitMethodStatusView>(`/v1/stations/${stationId}/limit-checks/status`),
-  });
   const compositeSchedule = compositeMutation.data;
   const periods = compositeSchedule?.schedule?.chargingSchedulePeriod ?? [];
 
@@ -249,18 +243,7 @@ export function StationChargingProfilesTab({
       <TabPanel
         title={t('stations.smartChargingTab')}
         description={t('stations.smartChargingDescription')}
-        isLoading={limitStatus.isLoading}
-        isError={limitStatus.isError}
-        onRetry={() => void limitStatus.refetch()}
-      >
-        {limitStatus.data != null && (
-          <LimitCheckLoadManagementLine
-            stationId={stationId}
-            status={limitStatus.data}
-            timezone={timezone}
-          />
-        )}
-      </TabPanel>
+      />
       <TabPanel
         title={t('stations.chargingProfiles')}
         isLoading={isLoading}

@@ -1,0 +1,85 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Eye } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { formatNumberUpTo } from '@/lib/formatting';
+import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import type { StationLimitView } from './evse-limit-text';
+import { ChargingProfileDialog } from './ChargingProfileDialog';
+
+/** The limit of a station held by one station limit: a one-row table like the EVSE table. */
+export function StationLimitTable({ limit }: { limit: StationLimitView }): React.JSX.Element {
+  const { t } = useTranslation();
+  const timezone = useUserTimezone();
+  const [viewProfile, setViewProfile] = useState<{
+    evseNumber: number;
+    profileId: number;
+    profile: Record<string, unknown>;
+  } | null>(null);
+  const limitText =
+    limit.rateUnit === 'A' && limit.limitA != null
+      ? `${formatNumberUpTo(limit.allocatedKw, 1)} kW (${formatNumberUpTo(limit.limitA, 1)} A)`
+      : `${formatNumberUpTo(limit.allocatedKw, 1)} kW`;
+  return (
+    <>
+      <Separator className="mb-4" />
+      <p className="mb-4 text-2xl font-semibold leading-none tracking-tight">
+        {t('loadManagement.stationLimit')}
+      </p>
+      <Table>
+        <TableHeader className="bg-muted">
+          <TableRow>
+            <TableHead>{t('loadManagement.limit')}</TableHead>
+            <TableHead>{t('loadManagement.lastReceived')}</TableHead>
+            <TableHead>{t('loadManagement.profile')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow>
+            <TableCell>{limitText}</TableCell>
+            <TableCell className="text-muted-foreground">
+              {limit.limitAt != null ? formatDateTime(limit.limitAt, timezone) : t('common.na')}
+            </TableCell>
+            <TableCell>
+              <div className="flex items-center gap-1">
+                <span className="text-muted-foreground">{limit.profileId}</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    setViewProfile({
+                      evseNumber: 0,
+                      profileId: limit.profileId,
+                      profile: limit.profile,
+                    });
+                  }}
+                  aria-label={t('common.view')}
+                >
+                  <Eye className="h-4 w-4" />
+                </Button>
+              </div>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+      <ChargingProfileDialog
+        value={viewProfile}
+        onClose={() => {
+          setViewProfile(null);
+        }}
+      />
+    </>
+  );
+}

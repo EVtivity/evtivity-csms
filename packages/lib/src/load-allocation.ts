@@ -212,13 +212,6 @@ export function evseDefaultsOnly(station: LoadLimitMethodChoice): boolean {
   return station.unitBoxBudgets && station.balancingMode === 'evse';
 }
 
-/** The limit methods a station may pick, its default first (a station without a pick: the first). */
-export function allowedLoadLimitMethods(station: LoadLimitMethodChoice): LoadLimitMethod[] {
-  return evseDefaultsOnly(station)
-    ? ['evse_defaults_l1', 'evse_defaults_l0']
-    : ['station_max', 'evse_defaults_l1', 'evse_defaults_l0'];
-}
-
 /** True for a method that limits the station through its EVSE defaults. */
 export function isEvseDefaultsMethod(
   method: LoadLimitMethod | null | undefined,

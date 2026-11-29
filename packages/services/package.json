@@ -139,6 +139,9 @@
     "./evse-limits": {
       "import": "./src/evse-limits.ts"
     },
+    "./evse-limit-profiles": {
+      "import": "./src/evse-limit-profiles.ts"
+    },
     "./iso15118-send-decision": {
       "import": "./src/iso15118-send-decision.ts"
     },

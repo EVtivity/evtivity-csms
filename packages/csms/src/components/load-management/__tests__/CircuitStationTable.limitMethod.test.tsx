@@ -82,36 +82,51 @@ describe('CircuitStationTable limit method', () => {
     }));
   }
 
-  it('shows a station without a pick as the Whole-Station Limit default and saves the chosen one', async () => {
+  it('offers only the Whole-Station Limit on station balancing', () => {
     apiMock.patch.mockResolvedValue({});
     renderTable(STATION, true);
     const cell = screen.getByTestId('circuit-station-limit-method');
     const select = within(cell).getByRole('combobox');
-    expect((select as HTMLSelectElement).value).toBe('');
-    expect(optionsOf(select)).toEqual([
-      { value: '', label: 'loadManagement.limitMethods.none', disabled: false },
-      {
-        value: 'evse_defaults_l1',
-        label: 'loadManagement.limitMethods.evse_defaults_l1',
-        disabled: false,
-      },
-      {
-        value: 'evse_defaults_l0',
-        label: 'loadManagement.limitMethods.evse_defaults_l0',
-        disabled: false,
-      },
+    expect((select as HTMLSelectElement).value).toBe('station_max');
+    expect(optionsOf(select).map((o) => o.value)).toEqual(['station_max']);
+  });
+
+  it('saves a chosen method on per-EVSE balancing', async () => {
+    apiMock.patch.mockResolvedValue({});
+    renderTable({ ...STATION, balancingMode: 'evse' }, true);
+    const cell = screen.getByTestId('circuit-station-limit-method');
+    const select = within(cell).getByRole('combobox');
+    expect(optionsOf(select).map((o) => o.value)).toEqual([
+      'station_max',
+      'evse_defaults_l1',
+      'evse_defaults_l0',
     ]);
     fireEvent.change(select, { target: { value: 'evse_defaults_l0' } });
     expect(apiMock.patch).not.toHaveBeenCalled();
-    fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', {
-        name: 'loadManagement.limitMethodConfirm',
-      }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(apiMock.patch).toHaveBeenCalledWith(
         '/v1/sites/sit_one/stations/sta_one/load-limit-method',
         { method: 'evse_defaults_l0' },
+      );
+    });
+  });
+
+  it('offers the Whole-Station Limit on per-EVSE balancing with a stored level method', async () => {
+    apiMock.patch.mockResolvedValue({});
+    renderTable({ ...STATION, balancingMode: 'evse', loadLimitMethod: 'evse_defaults_l0' }, true);
+    const select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
+    expect(optionsOf(select).map((o) => o.value)).toEqual([
+      'station_max',
+      'evse_defaults_l1',
+      'evse_defaults_l0',
+    ]);
+    fireEvent.change(select, { target: { value: 'station_max' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalledWith(
+        '/v1/sites/sit_one/stations/sta_one/load-limit-method',
+        { method: 'station_max' },
       );
     });
   });
@@ -121,44 +136,71 @@ describe('CircuitStationTable limit method', () => {
     apiMock.patch.mockRejectedValue(
       new ApiError(409, { error: 'active session', code: 'STATION_HAS_ACTIVE_SESSION' }),
     );
-    renderTable({ ...STATION, hasActiveSession: true }, true);
+    renderTable({ ...STATION, hasActiveSession: true, balancingMode: 'evse' }, true);
     const cell = screen.getByTestId('circuit-station-limit-method');
     fireEvent.change(within(cell).getByRole('combobox'), {
       target: { value: 'evse_defaults_l1' },
     });
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(/loadManagement\.limitMethodConfirmDescription/)).toBeDefined();
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: 'loadManagement.limitMethodConfirm' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     expect(await screen.findByText(/STATION_HAS_ACTIVE_SESSION|active session/)).toBeDefined();
   });
 
-  it('offers no (none) choice once a method is picked', () => {
+  it('marks the method the check passed on its option, whatever is selected', () => {
+    renderTable(
+      {
+        ...STATION,
+        balancingMode: 'evse',
+        loadLimitMethod: 'evse_defaults_l1',
+        limitCheckPassedMethod: 'evse_defaults_l1',
+      },
+      true,
+    );
+    const select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
+    const l1 = Array.from((select as HTMLSelectElement).options).find(
+      (o) => o.value === 'evse_defaults_l1',
+    );
+    expect(l1?.textContent).toBe(
+      'loadManagement.limitMethodConfirmed:{"method":"loadManagement.limitMethods.evse_defaults_l1"}',
+    );
+    expect(screen.queryByTestId('circuit-station-limit-check')).toBeNull();
+    fireEvent.change(select, { target: { value: 'evse_defaults_l0' } });
+    const afterPick = Array.from((select as HTMLSelectElement).options).find(
+      (o) => o.value === 'evse_defaults_l1',
+    );
+    expect(afterPick?.textContent).toBe(
+      'loadManagement.limitMethodConfirmed:{"method":"loadManagement.limitMethods.evse_defaults_l1"}',
+    );
+    cleanup();
+    renderTable({ ...STATION, balancingMode: 'evse' }, true);
+    expect(screen.queryByTestId('circuit-station-limit-check')).toBeNull();
+  });
+
+  it('marks the Whole-Station Limit option when the check passed it', () => {
+    renderTable({ ...STATION, limitCheckPassedMethod: 'station_max' }, true);
+    const select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
+    const pick = Array.from((select as HTMLSelectElement).options).find(
+      (o) => o.value === 'station_max',
+    );
+    expect(pick?.textContent).toBe(
+      'loadManagement.limitMethodConfirmed:{"method":"loadManagement.limitMethods.station_max"}',
+    );
+  });
+
+  it('shows the Whole-Station Limit on station balancing, not the stored method', () => {
     renderTable({ ...STATION, loadLimitMethod: 'evse_defaults_l1' }, true);
     const select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
+    expect((select as HTMLSelectElement).value).toBe('station_max');
+  });
+
+  it('offers the three methods on per-EVSE balancing to a station with unit box budgets', () => {
+    const box = { ...STATION, unitBoxBudgets: true, balancingMode: 'evse' as const };
+    renderTable({ ...box, loadLimitMethod: 'evse_defaults_l1' }, true);
+    let select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
+    expect((select as HTMLSelectElement).value).toBe('evse_defaults_l1');
     expect(optionsOf(select).map((o) => o.value)).toEqual([
       'station_max',
       'evse_defaults_l1',
       'evse_defaults_l0',
-    ]);
-  });
-
-  it('offers only EVSE Default Limits to a station with unit box budgets balanced per EVSE', () => {
-    const box = { ...STATION, unitBoxBudgets: true, balancingMode: 'evse' as const };
-    renderTable({ ...box, loadLimitMethod: 'evse_defaults_l1' }, true);
-    let select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
-    expect(optionsOf(select)).toEqual([
-      {
-        value: 'evse_defaults_l1',
-        label: 'loadManagement.limitMethods.evse_defaults_l1_default',
-        disabled: false,
-      },
-      {
-        value: 'evse_defaults_l0',
-        label: 'loadManagement.limitMethods.evse_defaults_l0',
-        disabled: false,
-      },
     ]);
     const balancing = screen.getByTestId('circuit-station-balancing');
     expect(within(balancing).queryByTestId('circuit-station-balancing-locked')).toBeNull();
@@ -166,35 +208,27 @@ describe('CircuitStationTable limit method', () => {
     cleanup();
     renderTable(box, true);
     select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
-    expect(optionsOf(select)[0]).toEqual({
-      value: '',
-      label: 'loadManagement.limitMethods.none',
-      disabled: true,
-    });
+    expect((select as HTMLSelectElement).value).toBe('station_max');
     cleanup();
     renderTable({ ...box, balancingMode: 'station', loadLimitMethod: 'evse_defaults_l1' }, true);
     select = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
-    expect(optionsOf(select).map((o) => o.value)).toEqual([
-      'station_max',
-      'evse_defaults_l1',
-      'evse_defaults_l0',
-    ]);
+    expect((select as HTMLSelectElement).value).toBe('station_max');
+    expect(optionsOf(select).map((o) => o.value)).toEqual(['station_max']);
   });
 
-  it('shows the method read only without loadManagement:write', () => {
+  it('shows the Whole-Station Limit read only on station balancing without loadManagement:write', () => {
     renderTable({ ...STATION, loadLimitMethod: 'evse_defaults_l1' }, false);
     const cell = screen.getByTestId('circuit-station-limit-method');
     expect(within(cell).queryByRole('combobox')).toBeNull();
-    expect(within(cell).getByText('loadManagement.limitMethods.evse_defaults_l1')).toBeDefined();
+    expect(within(cell).getByText('loadManagement.limitMethods.station_max')).toBeDefined();
   });
 
   it('opens the Charging Limit Check of the row: Run Check with write, View Check without', async () => {
     apiMock.get.mockResolvedValue({ data: [], total: 0 });
-    renderTable({ ...STATION, limitCheckStatus: 'out_of_date', limitRefusalBackoff: true }, false);
+    renderTable({ ...STATION, limitCheckStatus: 'out_of_date' }, false);
     expect(screen.getByTestId('circuit-station-limit-check').textContent).toBe(
       'limitCheck.methodStatuses.out_of_date',
     );
-    expect(screen.getByTestId('circuit-station-refusal-backoff')).toBeDefined();
     const view = screen.getByTestId('circuit-station-run-limit-check');
     expect(view.textContent).toBe('loadManagement.viewCheck');
     fireEvent.click(view);
@@ -204,22 +238,15 @@ describe('CircuitStationTable limit method', () => {
     expect(screen.getByTestId('circuit-station-run-limit-check').textContent).toBe(
       'loadManagement.runCheck',
     );
-    expect(screen.queryByTestId('circuit-station-refusal-backoff')).toBeNull();
   });
 
-  it('locks the balancing mode while the method is an EVSE default method without unit box budgets', () => {
-    for (const method of ['evse_defaults_l1', 'evse_defaults_l0'] as const) {
+  it('keeps the balancing select for every method', () => {
+    for (const method of ['evse_defaults_l1', 'evse_defaults_l0', 'station_max'] as const) {
       renderTable({ ...STATION, balancingMode: 'station', loadLimitMethod: method }, true);
       const cell = screen.getByTestId('circuit-station-balancing');
-      expect(within(cell).getByTestId('circuit-station-balancing-locked').textContent).toBe(
-        'loadManagement.balancingModeSetByMethod',
-      );
-      expect(within(cell).queryByRole('combobox')).toBeNull();
+      expect(within(cell).queryByTestId('circuit-station-balancing-locked')).toBeNull();
+      expect(within(cell).getByRole('combobox')).toBeDefined();
       cleanup();
     }
-    renderTable({ ...STATION, balancingMode: 'station', loadLimitMethod: 'station_max' }, true);
-    const cell = screen.getByTestId('circuit-station-balancing');
-    expect(within(cell).queryByTestId('circuit-station-balancing-locked')).toBeNull();
-    expect(within(cell).getByRole('combobox')).toBeDefined();
   });
 });

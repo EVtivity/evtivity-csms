@@ -19,7 +19,36 @@ export interface EvseLimitView {
   phaseToUse?: number | null;
   /** An EVSE without a session on a station on EVSE Default Limits: the limit is its default. */
   idle?: boolean;
+  /** When this EVSE limit was last sent (ISO 8601). */
+  limitAt?: string | null;
+  /** The profile id the station holds for this limit; null: none sent. */
+  profileId?: number | null;
+  /** The SetChargingProfile load management sends for this limit; null: none stored. */
+  profile?: Record<string, unknown> | null;
 }
+
+/** What the station limit record holds. */
+export type StationLimitStatus = 'accepted' | 'awaiting' | 'refused' | 'lost' | 'unknown';
+
+/** The station limit of a station held by one station limit, as the reply carries it. */
+export interface StationLimitView {
+  allocatedKw: number;
+  limitA: number | null;
+  rateUnit: 'A' | 'W' | null;
+  status: StationLimitStatus;
+  profileId: number;
+  profile: Record<string, unknown>;
+  limitAt: string | null;
+}
+
+/** The badge variant of a station limit record status. */
+export const STATION_LIMIT_STATUS_VARIANT = {
+  accepted: 'success',
+  awaiting: 'info',
+  refused: 'destructive',
+  lost: 'warning',
+  unknown: 'outline',
+} as const;
 
 /** The fuse or power rating of a unit, as the unit budgets reply holds it. */
 export interface UnitBudgetRating {
@@ -73,26 +102,45 @@ function limitValue(limit: EvseLimitView): string {
     : `${formatNumberUpTo(limit.limitKw, 2)} kW`;
 }
 
-/**
- * "Unit total 25.6 of 25.6 A (80 percent of 32 A)": the EVSE defaults of a unit
- * against the continuous limit of its budget; null without a rating or EVSEs.
- */
-export function unitDefaultsTotalText(
+export type EvseLimitsSummaryUnit = 'A' | 'kW';
+
+/** The Total / Max line of an EVSE table: the limits' sum over the bound they may reach. */
+export interface EvseLimitsSummaryValue {
+  total: number;
+  max: number;
+  unit: EvseLimitsSummaryUnit;
+  /** The i18n key of the tooltip that explains how the Max is calculated. */
+  maxHint: 'loadManagement.evseLimitsMaxUnitHint' | 'loadManagement.evseLimitsMaxStationHint';
+}
+
+/** "Total 13.6 / Max 25.6 A", the one-line form of the summary. */
+export function evseLimitsSummaryText(
+  total: number,
+  max: number,
+  unit: EvseLimitsSummaryUnit,
+  t: TFunction,
+): string {
+  return t('loadManagement.evseLimitsSummary', {
+    total: formatNumberUpTo(total, 1),
+    max: formatNumberUpTo(max, 1),
+    unit,
+  });
+}
+
+/** The EVSE defaults of a unit against the continuous limit of its budget; null without a rating or EVSEs. */
+export function unitDefaultsSummary(
   limits: readonly EvseLimitView[],
   budget: UnitBudgetRating | null,
-  t: TFunction,
-): string | null {
+): EvseLimitsSummaryValue | null {
   if (budget == null || limits.length === 0) return null;
   const rating = budget.kind === 'ac' ? budget.maxCurrentA : budget.maxPowerKw;
   if (rating == null) return null;
   const ac = budget.kind === 'ac';
   const total = limits.reduce((sum, l) => sum + (ac ? (l.limitA ?? 0) : l.limitKw), 0);
-  const digits = ac ? 1 : 2;
-  return t('loadManagement.unitDefaultsTotal', {
-    total: formatNumberUpTo(total, digits),
-    limit: formatNumberUpTo(rating * CONTINUOUS_LOAD_FACTOR, digits),
-    rating: formatNumberUpTo(rating, digits),
-    percent: Math.round(CONTINUOUS_LOAD_FACTOR * 100),
+  return {
+    total,
+    max: rating * CONTINUOUS_LOAD_FACTOR,
     unit: ac ? 'A' : 'kW',
-  });
+    maxHint: 'loadManagement.evseLimitsMaxUnitHint',
+  };
 }

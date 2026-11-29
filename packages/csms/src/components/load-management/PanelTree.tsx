@@ -496,6 +496,7 @@ function CircuitNode({
               stations={mergedStations}
               filter={ctx.filter}
               selectedId={ctx.selection?.kind === 'station' ? ctx.selection.id : null}
+              selectedUnitId={ctx.selection?.kind === 'unit' ? ctx.selection.id : null}
               onSelect={ctx.onSelect}
             />
           )}

@@ -12,6 +12,7 @@ import {
   isEvseDefaultsMethod,
   type LoadLimitMethod,
 } from '@evtivity/lib/load-allocation';
+import type { StationLimitView } from './evse-limit-text';
 import { Badge } from '@/components/ui/badge';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
@@ -44,12 +45,18 @@ export interface CircuitStationStatus {
   unitBoxBudgets?: boolean;
   /** The Charging Limit Check status of the method. */
   limitCheckStatus?: 'confirmed' | 'not_confirmed' | 'out_of_date' | 'failed';
+  /** The method the newest check on the current firmware passed, so its option reads Confirmed. */
+  limitCheckPassedMethod?: LoadLimitMethod;
   /** The station refused its station limit and waits for the refusal backoff. */
   limitRefusalBackoff?: boolean;
   /** The station groups its EVSEs in units: a sub-row per unit shows its budget. */
   usesUnits?: boolean;
   /** Charging kind of the station, from its in-service connectors. */
   chargingKind?: 'ac' | 'dc';
+  /** When the applied limits were last sent to the station (ISO 8601). */
+  limitAppliedAt?: string | null;
+  /** The station limit, when load management holds the station by one station limit. */
+  stationLimit?: StationLimitView | null;
   evseLimits?: EvseLimitView[];
 }
 
@@ -78,12 +85,14 @@ function CircuitStationRow({
   station,
   filter,
   selected,
+  selectedUnitId,
   onSelect,
 }: {
   siteId: string;
   station: CircuitStationStatus;
   filter: string;
   selected: boolean;
+  selectedUnitId: string | null;
   onSelect: (selection: InfrastructureSelection) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
@@ -157,7 +166,11 @@ function CircuitStationRow({
                   onClick={() => {
                     onSelect({ kind: 'unit', id: unit.unitId, stationId: station.id });
                   }}
-                  className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm text-muted-foreground transition-colors hover:bg-muted`}
+                  className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
+                    selectedUnitId === unit.unitId
+                      ? 'bg-accent text-foreground'
+                      : 'text-muted-foreground hover:bg-muted'
+                  }`}
                 >
                   <span className="min-w-0 truncate">{unit.name}</span>
                   {station.isOnline ? (
@@ -184,12 +197,14 @@ export function CircuitStationTable({
   stations,
   filter = '',
   selectedId,
+  selectedUnitId = null,
   onSelect,
 }: {
   siteId: string;
   stations: CircuitStationStatus[];
   filter?: string;
   selectedId: string | null;
+  selectedUnitId?: string | null;
   onSelect: (selection: InfrastructureSelection) => void;
 }): React.JSX.Element {
   return (
@@ -201,6 +216,7 @@ export function CircuitStationTable({
           station={station}
           filter={filter}
           selected={selectedId === station.id}
+          selectedUnitId={selectedUnitId}
           onSelect={onSelect}
         />
       ))}

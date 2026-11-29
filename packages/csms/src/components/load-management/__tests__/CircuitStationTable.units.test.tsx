@@ -6,9 +6,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { apiMock } = vi.hoisted(() => ({
-  apiMock: { get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
-}));
+const { apiMock } = vi.hoisted(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+  }));
+  return {
+    apiMock: { get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  };
+});
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -172,21 +182,22 @@ describe('CircuitStationTable unit budgets', () => {
     renderUnit('unt_box1', DEFAULTS_STATION);
     await screen.findByText('Box 1');
     expect(screen.getAllByText('12.8 A').length).toBe(2);
-    expect(screen.getByTestId('unit-budget-total').textContent).toBe(
-      'loadManagement.unitDefaultsTotal:{"total":"25.6","limit":"25.6","rating":"32","percent":80,"unit":"A"}',
+    expect(screen.getByTestId('evse-limits-summary').textContent).toBe(
+      'loadManagement.evseLimitsSummary:{"total":"25.6","max":"25.6","unit":"A"}' +
+        'loadManagement.evseLimitsSummaryUsed:{"percent":100}',
     );
     cleanup();
     renderUnit('unt_box2', DEFAULTS_STATION);
     await screen.findByText('Box 2');
     expect(screen.getByText('0 A')).toBeTruthy();
-    expect(screen.queryByTestId('unit-budget-total')).toBeNull();
+    expect(screen.queryByTestId('evse-limits-summary')).toBeNull();
   });
 
   it('shows no unit total on the whole-station limit', async () => {
     apiMock.get.mockResolvedValue(REPLY);
     renderUnit('unt_box1', { ...DEFAULTS_STATION, loadLimitMethod: 'station_max' });
     await screen.findByText('Box 1');
-    expect(screen.queryByTestId('unit-budget-total')).toBeNull();
+    expect(screen.queryByTestId('evse-limits-summary')).toBeNull();
   });
 
   it('opens the unit budget dialog from Edit', async () => {

@@ -10,7 +10,12 @@ import { EditIconButton } from '@/components/edit-icon-button';
 import { api } from '@/lib/api';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
-import { evseLimitText, unitDefaultsTotalText, type EvseLimitView } from './evse-limit-text';
+import {
+  evseLimitText,
+  evseLimitsSummaryText,
+  unitDefaultsSummary,
+  type EvseLimitView,
+} from './evse-limit-text';
 
 export type { EvseLimitView } from './evse-limit-text';
 
@@ -110,9 +115,9 @@ export function StationUnitBudgetRows({
         const unitLimits = evseLimits.filter((l) => l.unitId === unit.unitId);
         const limits = unitLimits.filter((l) => l.idle !== true);
         const idle = unitLimits.filter((l) => l.idle === true);
-        const total =
+        const summary =
           evseDefaults && unit.chargingKind !== 'mixed'
-            ? unitDefaultsTotalText(unitLimits, unit.budget, t)
+            ? unitDefaultsSummary(unitLimits, unit.budget)
             : null;
         return (
           <TableRow key={unit.unitId} data-testid={`unit-budget-row-${unit.unitId}`}>
@@ -155,9 +160,9 @@ export function StationUnitBudgetRows({
                   {limitText(l)}
                 </div>
               ))}
-              {total != null && (
+              {summary != null && (
                 <div className="mt-0.5 text-muted-foreground" data-testid="unit-budget-total">
-                  {total}
+                  {evseLimitsSummaryText(summary.total, summary.max, summary.unit, t)}
                 </div>
               )}
               {editing?.unitId === unit.unitId && (

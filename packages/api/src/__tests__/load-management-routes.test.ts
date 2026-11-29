@@ -152,6 +152,9 @@ vi.mock('@evtivity/services/station-limit-check.service', () => ({
   stationLimitMethodStatuses: vi.fn(async (_sql: unknown, ids: string[]) =>
     Promise.resolve(new Map(ids.map((id) => [id, 'confirmed']))),
   ),
+  stationLimitCheckPassedMethods: vi.fn(async (_sql: unknown, ids: string[]) =>
+    Promise.resolve(new Map(ids.map((id) => [id, 'station_max']))),
+  ),
 }));
 vi.mock('../lib/site-access.js', () => ({
   getUserSiteIds: vi.fn().mockResolvedValue(null),
@@ -407,6 +410,7 @@ describe('Load management routes', () => {
     expect(Array.isArray(body.stations)).toBe(true);
     for (const st of body.stations as Array<Record<string, unknown>>) {
       expect(st['limitCheckStatus']).toBe('confirmed');
+      expect(st['limitCheckPassedMethod']).toBe('station_max');
       expect(st['limitRefusalBackoff']).toBe(false);
     }
     // NODE_ENV test allows simulated battery and solar readings.
@@ -534,6 +538,9 @@ describe('Load management routes', () => {
           phaseToUse: null,
           sessionId: 'ses_1',
           idle: false,
+          limitAt: null,
+          profileId: null,
+          profile: null,
         },
       ]);
     });
@@ -594,7 +601,7 @@ describe('Load management routes', () => {
         [3, true],
         [4, true],
       ]);
-      expect(limits[1]).toEqual({
+      expect(limits[1]).toMatchObject({
         evseNumber: 3,
         unitId: 'unt_box2',
         kind: 'ac',
@@ -607,8 +614,75 @@ describe('Load management routes', () => {
         phaseToUse: null,
         idle: true,
         rateUnit: 'A',
+        limitAt: null,
+        profileId: 1_000_000_004,
+        profile: {
+          evseId: 3,
+          chargingProfile: {
+            id: 1_000_000_004,
+            stackLevel: 1,
+            chargingProfilePurpose: 'TxDefaultProfile',
+            chargingProfileKind: 'Absolute',
+            chargingSchedule: [
+              {
+                startSchedule: expect.any(String) as string,
+                chargingRateUnit: 'A',
+                chargingSchedulePeriod: [{ startPeriod: 0, limit: 6 }],
+              },
+            ],
+          },
+        },
       });
-      expect(limits[2]).toMatchObject({ evseNumber: 4, limitA: 0, idle: true });
+      expect(limits[2]).toMatchObject({
+        evseNumber: 4,
+        limitA: 0,
+        idle: true,
+        profileId: 1_000_000_005,
+      });
+    });
+
+    it('GET derives the TxProfile id of a session EVSE limit from its transaction', async () => {
+      const limits = await getWithApplied([
+        {
+          stationId: 'STATION-001',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 4.14,
+          evses: [
+            {
+              sessionId: 'ses_1',
+              transactionId: 'tx-1',
+              evseNumber: 1,
+              kind: 'ac',
+              limitKw: 4.14,
+              limitA: 6,
+              phases: 3,
+              rateUnit: 'A',
+            },
+          ],
+        },
+      ]);
+      expect(limits[0]).toMatchObject({
+        evseNumber: 1,
+        sessionId: 'ses_1',
+        profileId: 1257997884,
+        profile: {
+          evseId: 1,
+          chargingProfile: {
+            id: 1257997884,
+            stackLevel: 1,
+            chargingProfilePurpose: 'TxProfile',
+            chargingProfileKind: 'Absolute',
+            transactionId: 'tx-1',
+            chargingSchedule: [
+              {
+                startSchedule: expect.any(String) as string,
+                chargingRateUnit: 'A',
+                chargingSchedulePeriod: [{ startPeriod: 0, limit: 6, numberPhases: 3 }],
+              },
+            ],
+          },
+        },
+      });
     });
 
     it('GET adds no idle EVSE to a station on the whole-station limit', async () => {
@@ -922,6 +996,26 @@ describe('Load management routes', () => {
         before: { loadBalancingMode: 'station', evseLimitsRefusedAt: null },
         after: { loadBalancingMode: 'evse', evseLimitsRefusedAt: null },
         notes: 'load balancing mode changed',
+      });
+    });
+
+    it('PATCH load-balancing-mode resets an EVSE default method to the Whole-Station Limit', async () => {
+      setModeMock.mockResolvedValueOnce({
+        ...MODE_WRITE,
+        methodBefore: 'evse_defaults_l1',
+        methodAfter: null,
+      });
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}/stations/${VALID_STATION_ID}/load-balancing-mode`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { mode: 'station' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(stationAuditMock).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID, {
+        before: { loadLimitMethod: 'evse_defaults_l1' },
+        after: { loadLimitMethod: null },
+        notes: 'load limit method reset to the Whole-Station Limit for station balancing',
       });
     });
 
@@ -1307,7 +1401,24 @@ describe('Load management routes', () => {
         },
       ],
       [{ count: 1 }],
-      [{ logId: 1, stationOcppId: 'STATION-001', stationDbId: 'sta_1', limitKw: '45.000' }],
+      [
+        { logId: 1, stationOcppId: 'STATION-001', stationDbId: 'sta_1', limitKw: '45.000' },
+        {
+          logId: 1,
+          stationOcppId: 'STATION-001',
+          stationDbId: 'sta_1',
+          unitName: 'Box 1',
+          evseNumber: 1,
+          scope: 'evse',
+          limitKw: '22.000',
+          limitA: '32.0',
+          rateUnit: 'A',
+          profileId: 1000000002,
+          stackLevel: 1,
+          purpose: 'TxDefaultProfile',
+          reason: 'evse_default',
+        },
+      ],
     );
     const response = await app.inject({
       method: 'GET',
@@ -1323,6 +1434,36 @@ describe('Load management routes', () => {
     expect(body.data[0]).toHaveProperty('strategy', 'equal_share');
     expect(body.data[0].allocations).toEqual([
       { stationId: 'STATION-001', stationDbId: 'sta_1', allocatedKw: 45 },
+    ]);
+    expect(body.data[0].rows).toEqual([
+      {
+        stationId: 'STATION-001',
+        stationDbId: 'sta_1',
+        unitName: null,
+        evseNumber: null,
+        scope: 'station',
+        allocatedKw: 45,
+        limitA: null,
+        rateUnit: null,
+        profileId: null,
+        stackLevel: null,
+        purpose: null,
+        reason: null,
+      },
+      {
+        stationId: 'STATION-001',
+        stationDbId: 'sta_1',
+        unitName: 'Box 1',
+        evseNumber: 1,
+        scope: 'evse',
+        allocatedKw: 22,
+        limitA: 32,
+        rateUnit: 'A',
+        profileId: 1000000002,
+        stackLevel: 1,
+        purpose: 'TxDefaultProfile',
+        reason: 'evse_default',
+      },
     ]);
     expect(body.data[0]).toHaveProperty('createdAt');
   });

@@ -63,6 +63,7 @@ function makeChain() {
 
 vi.mock('@evtivity/services/station-limit-check.service', () => ({
   stationLimitMethodStatuses: vi.fn(async () => Promise.resolve(new Map())),
+  stationLimitCheckPassedMethods: vi.fn(async () => Promise.resolve(new Map())),
 }));
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: (_request: unknown, permission: string) =>
@@ -106,6 +107,7 @@ vi.mock('@evtivity/database', () => ({
   circuits: {},
   panels: {},
   loadAllocationLog: {},
+  loadAllocationEntries: {},
   unmanagedLoads: {},
   markSitePlanStale: vi.fn().mockResolvedValue(true),
   client: {},
@@ -140,6 +142,7 @@ vi.mock('drizzle-orm', () => ({
   gte: vi.fn(),
   lte: vi.fn(),
   between: vi.fn(),
+  isNotNull: vi.fn(),
 }));
 
 vi.mock('../lib/site-access.js', () => ({
@@ -199,6 +202,7 @@ vi.mock('@evtivity/services/load-management-site-status', () => ({
         hasActiveSession: true,
         minPowerKw: 0,
         rateUnit: 'W',
+        profileId: 1_000_000_000,
       },
       {
         id: 'sit_000000000002',
@@ -211,6 +215,7 @@ vi.mock('@evtivity/services/load-management-site-status', () => ({
         hasActiveSession: false,
         minPowerKw: 0,
         rateUnit: 'W',
+        profileId: 1_000_000_000,
       },
     ],
   }),
@@ -261,6 +266,7 @@ function station(id: string, draw: number, max: number) {
     hasActiveSession: draw > 0,
     minPowerKw: 0,
     rateUnit: 'W',
+    profileId: 1_000_000_000,
   };
 }
 
@@ -391,6 +397,7 @@ describe('Load management routes (hierarchy and site scope)', () => {
     ] as never);
     setupDbResults(
       [{ strategy: 'equal_share', isEnabled: false, departureBufferMinutes: 30 }],
+      [],
       [
         { id: 'cir_1', phaseRotation: 'TSR' },
         { id: 'cir_2', phaseRotation: null },

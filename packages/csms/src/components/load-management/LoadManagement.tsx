@@ -2,8 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { AlertCircle, AlertTriangle } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Eye } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { CodeBlock } from '@/components/ai/CodeBlock';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -162,14 +170,77 @@ interface LoadManagementData {
   } | null;
 }
 
+interface AllocationLogRow {
+  stationId: string;
+  stationDbId: string | null;
+  unitName: string | null;
+  evseNumber: number | null;
+  scope: 'station' | 'evse';
+  allocatedKw: number;
+  limitA: number | null;
+  rateUnit: 'A' | 'W' | null;
+  profileId: number | null;
+  stackLevel: number | null;
+  purpose: string | null;
+  reason: string | null;
+}
+
 interface AllocationLogEntry {
-  id: number;
+  id: string;
   siteLimitKw: number;
   totalDrawKw: number;
   availableKw: number;
   strategy: string;
-  allocations: Array<{ stationId: string; allocatedKw: number; currentDrawKw: number }>;
+  rows: AllocationLogRow[];
   createdAt: string;
+}
+
+/** The charging profile a history row describes, as the allocation log stores it. */
+function allocationProfileJson(row: AllocationLogRow): Record<string, unknown> {
+  return {
+    evseId: row.evseNumber ?? 0,
+    chargingProfile: {
+      id: row.profileId,
+      stackLevel: row.stackLevel,
+      chargingProfilePurpose: row.purpose,
+      chargingSchedule: [
+        {
+          chargingRateUnit: row.rateUnit,
+          chargingSchedulePeriod: [
+            {
+              startPeriod: 0,
+              limit: row.limitA != null ? row.limitA : Math.round(row.allocatedKw * 1000),
+            },
+          ],
+        },
+      ],
+    },
+    reason: row.reason,
+  };
+}
+
+interface AllocationStationGroup {
+  stationId: string;
+  station: AllocationLogRow | null;
+  evses: AllocationLogRow[];
+}
+
+/** The rows of one entry grouped per station, in the order they arrive. */
+function groupAllocationRows(rows: readonly AllocationLogRow[]): AllocationStationGroup[] {
+  const out: AllocationStationGroup[] = [];
+  for (const row of rows) {
+    let group = out[out.length - 1];
+    if (group == null || group.stationId !== row.stationId) {
+      group = { stationId: row.stationId, station: null, evses: [] };
+      out.push(group);
+    }
+    if (row.scope === 'station') {
+      group.station = row;
+    } else {
+      group.evses.push(row);
+    }
+  }
+  return out;
 }
 
 interface LoadManagementProps {
@@ -188,6 +259,37 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
     flags: { fleetChargingEnabled },
   } = useFeatureFlags();
   const [showHistory, setShowHistory] = useState(false);
+  const [viewAllocationProfile, setViewAllocationProfile] = useState<AllocationLogRow | null>(null);
+  const [expandedStations, setExpandedStations] = useState<Set<string>>(new Set());
+
+  function toggleStation(entryId: string, stationId: string): void {
+    const key = `${entryId}:${stationId}`;
+    setExpandedStations((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
+  function allocationProfileButton(row: AllocationLogRow): React.JSX.Element | null {
+    if (row.profileId == null) return null;
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onClick={() => {
+          setViewAllocationProfile(row);
+        }}
+        aria-label={t('common.view')}
+      >
+        <Eye className="h-4 w-4" />
+      </Button>
+    );
+  }
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const [addTransformerOpen, setAddTransformerOpen] = useState(false);
   const [selection, setSelection] = useState<InfrastructureSelection | null>(null);
@@ -483,8 +585,8 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
           ) : undefined
         }
       >
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
-          <div className="min-w-0 max-h-[60vh] overflow-y-auto pr-1 lg:max-h-[calc(100vh-16rem)]">
+        <div className="grid items-start gap-4 lg:relative lg:min-h-[60vh] lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
+          <div className="min-w-0 max-h-[60vh] overflow-y-auto pr-1 lg:absolute lg:inset-y-0 lg:left-0 lg:max-h-none lg:w-[19rem]">
             <PanelTree
               siteId={siteId}
               hierarchy={hierarchy}
@@ -495,7 +597,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
               focusStationId={new URLSearchParams(window.location.search).get('station')}
             />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 lg:col-start-2">
             <InfrastructureDetail
               siteId={siteId}
               selection={selection}
@@ -547,8 +649,8 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             {historyEntries.length > 0 ? (
               <div className="space-y-3">
                 {historyEntries.map((entry) => (
-                  <div key={entry.id} className="border rounded-sm p-3 text-sm space-y-1">
-                    <div className="flex justify-between">
+                  <div key={entry.id} className="border rounded-sm p-3 text-sm space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-muted-foreground">
                         {formatDateTime(entry.createdAt, timezone)}
                       </span>
@@ -577,10 +679,83 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                         })}
                       </span>
                     </div>
-                    <div className="text-xs text-muted-foreground">
-                      {(entry.allocations as Array<{ stationId: string; allocatedKw: number }>)
-                        .map((a) => `${a.stationId}: ${formatNumber(a.allocatedKw, 1)} kW`)
-                        .join(' | ')}
+                    <div className="space-y-1.5 pt-1">
+                      {groupAllocationRows(entry.rows).map((group) => {
+                        const key = `${entry.id}:${group.stationId}`;
+                        const collapsed = !expandedStations.has(key);
+                        const total =
+                          group.station != null
+                            ? group.station.allocatedKw
+                            : group.evses.reduce((sum, row) => sum + row.allocatedKw, 0);
+                        const collapsible = group.evses.length > 0;
+                        return (
+                          <div key={key} className="rounded-sm border">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (collapsible) toggleStation(entry.id, group.stationId);
+                              }}
+                              aria-expanded={!collapsed}
+                              className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left"
+                            >
+                              <span className="flex min-w-0 items-center gap-1">
+                                {collapsible &&
+                                  (collapsed ? (
+                                    <ChevronRight className="h-4 w-4 shrink-0" />
+                                  ) : (
+                                    <ChevronDown className="h-4 w-4 shrink-0" />
+                                  ))}
+                                <span className="min-w-0 truncate font-medium">
+                                  {group.stationId}
+                                </span>
+                              </span>
+                              <span className="flex shrink-0 items-center gap-1 tabular-nums">
+                                {formatNumber(total, 1)} kW
+                                {collapsed && group.station != null
+                                  ? allocationProfileButton(group.station)
+                                  : null}
+                              </span>
+                            </button>
+                            {!collapsed && (
+                              <div className="space-y-1 border-t px-2 py-1.5">
+                                {group.station != null && (
+                                  <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1">
+                                    <span className="text-muted-foreground">
+                                      {t('loadManagement.stationLimit')}
+                                    </span>
+                                    <span className="flex shrink-0 items-center gap-1 tabular-nums">
+                                      {formatNumber(group.station.allocatedKw, 1)} kW
+                                      {allocationProfileButton(group.station)}
+                                    </span>
+                                  </div>
+                                )}
+                                {group.evses.map((row, index) => (
+                                  <div key={`${group.stationId}-${String(row.evseNumber ?? '')}`}>
+                                    {(row.unitName ?? null) !==
+                                      (group.evses[index - 1]?.unitName ?? null) && (
+                                      <p className="pt-1 text-xs font-medium text-muted-foreground">
+                                        {row.unitName}
+                                      </p>
+                                    )}
+                                    <div className="ml-4 flex min-w-0 items-center justify-between gap-2 rounded-sm px-2 py-1 hover:bg-muted">
+                                      <span className="min-w-0 truncate">
+                                        {t('loadManagement.evse')}{' '}
+                                        {row.evseNumber ?? t('common.na')}
+                                      </span>
+                                      <span className="flex shrink-0 items-center gap-1 tabular-nums">
+                                        {row.limitA != null
+                                          ? `${formatNumber(row.limitA, 1)} A`
+                                          : `${formatNumber(row.allocatedKw, 1)} kW`}
+                                        {allocationProfileButton(row)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -596,6 +771,37 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
           </CardContent>
         )}
       </Card>
+
+      <Dialog
+        open={viewAllocationProfile != null}
+        onOpenChange={(open) => {
+          if (!open) setViewAllocationProfile(null);
+        }}
+      >
+        <DialogContent className="max-w-[95vw] md:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t('stations.chargingProfileDetails')}</DialogTitle>
+          </DialogHeader>
+          {viewAllocationProfile != null && (
+            <div className="min-w-0">
+              <CodeBlock
+                code={JSON.stringify(allocationProfileJson(viewAllocationProfile), null, 2)}
+                language="JSON"
+                bounded
+              />
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              onClick={() => {
+                setViewAllocationProfile(null);
+              }}
+            >
+              {t('common.close')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {canWrite && (
         <>

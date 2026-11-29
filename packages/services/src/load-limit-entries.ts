@@ -28,6 +28,7 @@ import {
 import type { ChargingRateUnit, PhaseLoad, StationPowerInfo } from './load-management-model.js';
 import {
   LOAD_MANAGEMENT_PROFILE_ID,
+  LOAD_MANAGEMENT_STACK_LEVEL,
   loadManagementCreditProfileId,
 } from './load-management-profiles.js';
 
@@ -794,6 +795,8 @@ export interface EvseDefaultView {
   limitA: number | null;
   limitKw: number;
   rateUnit: ChargingRateUnit;
+  /** The stack level the default goes out at (0: Relative, 1: Absolute). */
+  stackLevel: 0 | 1;
 }
 
 /** The EVSE defaults of a station on EVSE defaults; empty on a station limit. */
@@ -806,6 +809,7 @@ export function evseDefaultViews(entry: AppliedAllocation | undefined): EvseDefa
     limitA: d.limitA,
     limitKw: d.limitKw,
     rateUnit: d.rateUnit,
+    stackLevel: d.stackLevel ?? LOAD_MANAGEMENT_STACK_LEVEL,
   }));
 }
 

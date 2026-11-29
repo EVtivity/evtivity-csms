@@ -1177,8 +1177,8 @@ export interface BalancingModeWrite {
   modeBefore: string;
   evseLimitsRefusedAt: Date | string | null;
   methodBefore: string | null;
-  /** Set when the switch also moved the method to EVSE Default Limits level 1. */
-  methodAfter?: LoadLimitMethod;
+  /** Set when the switch also moved the method to the Whole-Station Limit or EVSE Default Limits level 1. */
+  methodAfter?: LoadLimitMethod | null;
 }
 
 /**
@@ -1216,6 +1216,25 @@ export async function setStationLoadBalancingMode(
         site,
       );
       result.methodAfter = EVSE_MODE_UNIT_BOX_METHOD;
+    }
+    // Station balancing sends one station limit: the Whole-Station Limit
+    // (no pick) replaces an EVSE default method in the same write.
+    if (
+      input.mode === 'station' &&
+      isEvseDefaultsMethod(isLoadLimitMethod(station.method) ? station.method : null)
+    ) {
+      if (await hasActiveSession(tx, input.stationId)) return { ...result, activeSession: true };
+      await writeLoadLimitMethod(
+        tx,
+        {
+          siteId: input.siteId,
+          stationId: input.stationId,
+          stationOcppId: station.stationOcppId,
+          method: null,
+        },
+        site,
+      );
+      result.methodAfter = null;
     }
     await tx`
       UPDATE charging_stations SET load_balancing_mode = ${input.mode}, updated_at = now()

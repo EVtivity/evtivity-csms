@@ -6,9 +6,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { apiMock } = vi.hoisted(() => ({
-  apiMock: { get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
-}));
+const { apiMock } = vi.hoisted(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+  }));
+  return {
+    apiMock: { get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  };
+});
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -169,6 +179,37 @@ describe('InfrastructureDetail station', () => {
     expect(screen.getByText('loadManagement.selectItem')).toBeTruthy();
   });
 
+  it('shows the Station Limit table with its profile for a station held by one station limit', () => {
+    renderDetail(
+      { kind: 'station', id: 'sta_on' },
+      {
+        station: {
+          ...STATION,
+          stationLimit: {
+            allocatedKw: 7.4,
+            limitA: 8.9,
+            rateUnit: 'A',
+            status: 'accepted',
+            profileId: 1000000000,
+            profile: {
+              evseId: 0,
+              chargingProfile: {
+                id: 1000000000,
+                chargingProfilePurpose: 'ChargingStationMaxProfile',
+              },
+            },
+            limitAt: null,
+          },
+        },
+      },
+    );
+    expect(screen.getByText('loadManagement.stationLimit')).toBeTruthy();
+    expect(screen.getByText('1000000000')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'common.view' }));
+    expect(screen.getByRole('heading', { name: 'stations.chargingProfileDetails' })).toBeTruthy();
+    expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
+  });
+
   it('saves a priority change while the strategy is Priority Based', async () => {
     apiMock.patch.mockResolvedValue({});
     renderDetail({ kind: 'station', id: 'sta_on' });
@@ -183,7 +224,7 @@ describe('InfrastructureDetail station', () => {
     });
   });
 
-  it('saves Min Power on blur and sends nothing above 1000 kW', async () => {
+  it('saves Min Power on blur, shows Auto saved, and sends nothing above 1000 kW', async () => {
     apiMock.patch.mockResolvedValue({});
     renderDetail({ kind: 'station', id: 'sta_on' });
     const input = screen.getByLabelText('loadManagement.minPowerFor:{"stationId":"CS-ON"}');
@@ -198,6 +239,13 @@ describe('InfrastructureDetail station', () => {
         loadMinPowerKw: 3.5,
       });
     });
+    await waitFor(() => {
+      expect(screen.getByTestId('min-power-auto-saved').textContent).toBe(
+        'loadManagement.autoSaved',
+      );
+    });
+    fireEvent.change(input, { target: { value: '4' } });
+    expect(screen.queryByTestId('min-power-auto-saved')).toBeNull();
   });
 
   it('takes the station off the circuit when Remove is confirmed', async () => {
