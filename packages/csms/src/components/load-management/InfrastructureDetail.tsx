@@ -362,15 +362,11 @@ function emptyEvseLimitsNote(station: CircuitStationStatus, t: TFunction): strin
  * phases (or its power), then the limits of its EVSEs.
  */
 function UnitBody({
-  siteId,
   station,
   unit,
-  canWrite,
 }: {
-  siteId: string;
   station: CircuitStationStatus;
   unit: UnitBudgetUnit;
-  canWrite: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const unitLimits = (station.evseLimits ?? []).filter((l) => l.unitId === unit.unitId);
@@ -417,12 +413,6 @@ function UnitBody({
           </FactPair>
         )}
       </div>
-      <StationLimitSettingsForm
-        siteId={siteId}
-        station={station}
-        canWrite={canWrite}
-        initialCheckOpen={false}
-      />
       {station.stationLimit != null && <StationLimitTable limit={station.stationLimit} />}
       <EvseLimitsTable
         limits={unitLimits}
@@ -481,7 +471,7 @@ function UnitCard({
         )}
       </CardHeader>
       <CardContent className="space-y-3">
-        <UnitBody siteId={siteId} station={station} unit={unit} canWrite={canWrite} />
+        <UnitBody station={station} unit={unit} />
       </CardContent>
       {editOpen && (
         <UnitBudgetDialog
@@ -579,14 +569,12 @@ function StationBody({
           {getErrorMessage(writeError, t, 'loadManagement.saveFailed')}
         </p>
       )}
-      {station.usesUnits !== true && (
-        <StationLimitSettingsForm
-          siteId={siteId}
-          station={station}
-          canWrite={canWrite}
-          initialCheckOpen={initialCheckOpen}
-        />
-      )}
+      <StationLimitSettingsForm
+        siteId={siteId}
+        station={station}
+        canWrite={canWrite}
+        initialCheckOpen={initialCheckOpen}
+      />
       {station.usesUnits !== true && station.stationLimit != null && (
         <StationLimitTable limit={station.stationLimit} />
       )}

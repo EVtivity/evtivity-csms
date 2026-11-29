@@ -121,11 +121,11 @@ describe('CircuitStationTable balancing mode', () => {
     expect(badge.getAttribute('title')).toBe('loadManagement.evseLimitsRefusedNote');
   });
 
-  it('shows no balancing and limit method form on the station pane of a station with units', () => {
+  it('shows the balancing and limit method form on the station pane of a station with units', () => {
     renderTable({ ...STATION, usesUnits: true }, true);
-    expect(screen.queryByTestId('circuit-station-balancing')).toBeNull();
-    expect(screen.queryByTestId('circuit-station-limit-method')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+    expect(screen.getByTestId('circuit-station-balancing')).toBeDefined();
+    expect(screen.getByTestId('circuit-station-limit-method')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeDefined();
   });
 
   it('shows no refusal badge for a station that takes per-EVSE limits', () => {
