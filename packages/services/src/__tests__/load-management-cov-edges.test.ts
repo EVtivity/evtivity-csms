@@ -54,7 +54,7 @@ const {
   profileLimitKw,
   limitInUnit,
 } = await import('../load-management-profiles.js');
-const { parseAppliedAllocations } = await import('../load-limit-entries.js');
+const { parseAppliedAllocations } = await import('../load-limit-records.js');
 const { clearPlanProfilesOnDisable } = await import('../load-management-plan-bridge.js');
 
 type LogFn = (obj: unknown, msg?: string, ...args: unknown[]) => void;

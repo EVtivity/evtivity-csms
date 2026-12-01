@@ -66,7 +66,7 @@ describe('iso15118SendDecision', () => {
       iso15118SendDecision(
         input({
           station: station({ managed: false }),
-          cap: { capKw: 4.1404, perEvse: true },
+          cap: { capKw: 4.1404 },
           schedule: {
             evMaxW: 22000,
             connectorMaxW: 11000,
@@ -76,7 +76,7 @@ describe('iso15118SendDecision', () => {
           },
         }),
       ),
-    ).toEqual({ send: true, transactionId: 'tx-1', limitW: 4140, resendLimits: true });
+    ).toEqual({ send: true, transactionId: 'tx-1', limitW: 4140 });
   });
 
   it('answers whether to send without a limit before the cap and needs are read', () => {
@@ -84,7 +84,6 @@ describe('iso15118SendDecision', () => {
       send: true,
       transactionId: 'tx-1',
       limitW: null,
-      resendLimits: false,
     });
   });
 
@@ -105,7 +104,7 @@ describe('iso15118SendDecision', () => {
         iso15118SendDecision(
           input({
             station: station({ loadLimitMethod }),
-            cap: { capKw: 22, perEvse: true },
+            cap: { capKw: 22 },
             schedule: {
               evMaxW: 22000,
               connectorMaxW: null,

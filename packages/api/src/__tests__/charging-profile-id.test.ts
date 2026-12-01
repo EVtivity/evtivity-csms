@@ -219,6 +219,41 @@ describe('profiles that would override load management', () => {
     expect(await loadManagementProfileConflict('CS-1', 'UsePriorityCharging', {})).toBeNull();
   });
 
+  it('refuses a TxDefaultProfile at stack level 1 or above on a managed station only (seed 10)', async () => {
+    const txDefault = (stackLevel: number) => ({
+      evseId: 1,
+      chargingProfile: { id: 7, chargingProfilePurpose: 'TxDefaultProfile', stackLevel },
+    });
+    for (const level of [1, 3]) {
+      selectRows.queue = [[{ id: 'sta_1' }], [{ id: 'sta_1' }]];
+      expect(
+        await loadManagementProfileConflict('CS-1', 'SetChargingProfile', txDefault(level)),
+      ).toContain('a TxDefaultProfile may only use stack level 0');
+    }
+    // The 1.6 form, on connector 0.
+    selectRows.queue = [[{ id: 'sta_1' }], [{ id: 'sta_1' }]];
+    expect(
+      await loadManagementProfileConflict('CS-1', 'SetChargingProfile', {
+        connectorId: 0,
+        csChargingProfiles: {
+          chargingProfileId: 7,
+          chargingProfilePurpose: 'TxDefaultProfile',
+          stackLevel: 2,
+        },
+      }),
+    ).toContain('a TxDefaultProfile may only use stack level 0');
+    selectRows.queue = [[]];
+    expect(
+      await loadManagementProfileConflict('CS-1', 'SetChargingProfile', txDefault(2)),
+    ).toBeNull();
+    // Stack level 0 stays below load management's defaults.
+    selectRows.queue = [];
+    expect(
+      await loadManagementProfileConflict('CS-1', 'SetChargingProfile', txDefault(0)),
+    ).toBeNull();
+    selectRows.queue = [];
+  });
+
   it('refuses a remote start with a charging profile on a managed station only (review H2)', async () => {
     const profile = { id: 7, stackLevel: 0, chargingProfilePurpose: 'TxProfile' };
     for (const action of ['RequestStartTransaction', 'RemoteStartTransaction'] as const) {

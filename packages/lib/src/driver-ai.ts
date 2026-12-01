@@ -203,9 +203,9 @@ function hasCardNumber(text: string): boolean {
 
 /**
  * Words for secrets (passwords, PINs, card numbers, security and one-time
- * codes) in the six UI languages. Any mention is refused, not only a request:
- * telling a request from advice is not reliable across six languages, and a
- * refused answer still reaches a person (plan 2.6). German alternatives have no
+ * codes) in the UI languages, plus Korean, which drivers may still write. Any
+ * mention is refused, not only a request: telling a request from advice is not
+ * reliable across languages, and a refused answer still reaches a person (plan 2.6). German alternatives have no
  * leading word boundary, so compounds (`Kreditkartennummer`) match.
  */
 const SECRET_WORD_PATTERN = new RegExp(

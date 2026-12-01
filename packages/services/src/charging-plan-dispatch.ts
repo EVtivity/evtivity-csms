@@ -19,7 +19,7 @@ import { publishOcppCommand } from '@evtivity/lib';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { type StationPowerInfo } from './load-management-model.js';
-import { heldForLimitCheck } from './load-limit-entries.js';
+import { heldForLimitCheck } from './load-limit-reservations.js';
 import {
   type PlanProfileState,
   type StoredPlanEntry,

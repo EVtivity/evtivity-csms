@@ -33,11 +33,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
-import {
-  InfrastructureDetail,
-  type DetailNode,
-  type InfrastructureSelection,
-} from '../InfrastructureDetail';
+import { InfrastructureDetail, type InfrastructureSelection } from '../InfrastructureDetail';
+import type { DetailNode } from '../infrastructure-detail-tree';
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import type { TransformerItem } from '../load-management-types';
 
@@ -49,11 +46,11 @@ const STATION: CircuitStationStatus = {
   maxPowerKw: 7.4,
   loadPriority: 7,
   loadMinPowerKw: 2,
+  minPowerApplies: true,
   rateUnit: 'A' as const,
   isOnline: true,
   hasActiveSession: false,
   balancingMode: 'station',
-  evseLimitsRefusedAt: null,
   limitReserved: false,
 };
 
@@ -203,11 +200,66 @@ describe('InfrastructureDetail station', () => {
         },
       },
     );
-    expect(screen.getByText('loadManagement.stationLimit')).toBeTruthy();
+    expect(
+      screen.getByRole('heading', { name: 'loadManagement.stationLimitProfiles' }),
+    ).toBeTruthy();
     expect(screen.getByText('1000000000')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'common.view' }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'loadManagement.viewProfileFor:{"target":"loadManagement.stationLimit"}',
+      }),
+    );
     expect(screen.getByRole('heading', { name: 'stations.chargingProfileDetails' })).toBeTruthy();
     expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
+  });
+
+  it('shows the session, reserved and refusal backoff badges only when they apply', () => {
+    renderDetail({ kind: 'station', id: 'sta_on' });
+    expect(screen.getByTestId('station-badge-online').textContent).toBe('status.online');
+    expect(screen.queryByTestId('station-badge-session')).toBeNull();
+    expect(screen.queryByTestId('station-badge-reserved')).toBeNull();
+    expect(screen.queryByTestId('station-badge-backoff')).toBeNull();
+    cleanup();
+    renderDetail(
+      { kind: 'station', id: 'sta_on' },
+      {
+        station: {
+          ...STATION,
+          hasActiveSession: true,
+          limitReserved: true,
+          limitRefusalBackoff: true,
+        },
+      },
+    );
+    const session = screen.getByTestId('station-badge-session');
+    expect(session.textContent).toBe('loadManagement.activeSession');
+    expect(session.getAttribute('title')).toBe('loadManagement.activeSessionHint');
+    expect(screen.getByTestId('station-badge-reserved').getAttribute('title')).toBe(
+      'loadManagement.limitReservedNote',
+    );
+    expect(screen.getByTestId('station-badge-backoff').getAttribute('title')).toBe(
+      'loadManagement.refusalBackoffHint',
+    );
+  });
+
+  it('shows n/a for an unknown kind and limit unit, and max power unknown without a rating', () => {
+    const unknown: CircuitStationStatus = { ...STATION, allocatedLimitKw: null, maxPowerKw: 0 };
+    delete unknown.chargingKind;
+    delete unknown.rateUnit;
+    renderDetail({ kind: 'station', id: 'sta_on' }, { station: unknown });
+    expect(screen.getByText('loadManagement.type').parentElement?.textContent).toContain(
+      'common.na',
+    );
+    expect(screen.queryByText('sites.levelL2')).toBeNull();
+    expect(screen.getByTestId('circuit-station-rate-unit').textContent).toBe('common.na');
+    expect(screen.getByText('stations.maxPowerUnknown')).toBeTruthy();
+    expect(screen.queryByText(/0\.0 kW/)).toBeNull();
+    cleanup();
+    renderDetail(
+      { kind: 'station', id: 'sta_on' },
+      { station: { ...STATION, chargingKind: 'ac' } },
+    );
+    expect(screen.getByText('sites.levelL2')).toBeTruthy();
   });
 
   it('saves a priority change while the strategy is Priority Based', async () => {
@@ -246,6 +298,15 @@ describe('InfrastructureDetail station', () => {
     });
     fireEvent.change(input, { target: { value: '4' } });
     expect(screen.queryByTestId('min-power-auto-saved')).toBeNull();
+  });
+
+  it('hides Min Power on a station without a DC EVSE: AC sessions keep their 6 A floor', () => {
+    renderDetail(
+      { kind: 'station', id: 'sta_on' },
+      { station: { ...STATION, minPowerApplies: false, loadMinPowerKw: null } },
+    );
+    expect(screen.queryByTestId('min-power-field')).toBeNull();
+    expect(screen.queryByLabelText('loadManagement.minPowerFor:{"stationId":"CS-ON"}')).toBeNull();
   });
 
   it('takes the station off the circuit when Remove is confirmed', async () => {

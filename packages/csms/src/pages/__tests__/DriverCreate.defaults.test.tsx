@@ -94,7 +94,7 @@ describe('New Driver defaults', () => {
     });
 
     fill();
-    fireEvent.change(screen.getByLabelText('drivers.language'), { target: { value: 'ko' } });
+    fireEvent.change(screen.getByLabelText('drivers.language'), { target: { value: 'zh' } });
     fireEvent.change(screen.getByLabelText('drivers.timezone'), {
       target: { value: 'Asia/Seoul' },
     });
@@ -105,7 +105,7 @@ describe('New Driver defaults', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith(
         '/v1/drivers',
-        expect.objectContaining({ language: 'ko', timezone: 'Asia/Seoul', distanceUnit: 'miles' }),
+        expect.objectContaining({ language: 'zh', timezone: 'Asia/Seoul', distanceUnit: 'miles' }),
       );
     });
   });

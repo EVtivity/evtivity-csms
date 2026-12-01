@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { TreeNodeIcon } from './TreeNodeIcon';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { InfrastructureSelection } from './load-management-types';
@@ -33,22 +34,24 @@ export interface CircuitStationStatus {
   maxPowerKw: number;
   loadPriority?: number;
   loadMinPowerKw?: number | null;
+  /** The station has a DC EVSE: only then can a minimum power be set. */
+  minPowerApplies?: boolean;
   rateUnit?: 'A' | 'W';
   isOnline: boolean;
   hasActiveSession: boolean;
   balancingMode?: BalancingMode;
-  /** When the station refused a per-EVSE limit; it gets one station limit until the mode is set again. */
-  evseLimitsRefusedAt?: string | null;
   /** How load management holds the station to its allocation; null: no pick, the Whole-Station Limit. */
   loadLimitMethod?: LoadLimitMethod | null;
   /** A unit of the station has a load budget: balanced per EVSE, it takes EVSE Default Limits only. */
   unitBoxBudgets?: boolean;
   /** The Charging Limit Check status of the method. */
-  limitCheckStatus?: 'confirmed' | 'not_confirmed' | 'out_of_date' | 'failed';
+  limitCheckStatus?: 'confirmed' | 'not_confirmed' | 'not_checked' | 'out_of_date' | 'failed';
   /** The method the newest check on the current firmware passed, so its option reads Confirmed. */
   limitCheckPassedMethod?: LoadLimitMethod;
   /** The station refused its station limit and waits for the refusal backoff. */
   limitRefusalBackoff?: boolean;
+  /** The OCPP protocol the station speaks; null while not known (labels then use the 2.x names). */
+  ocppProtocol?: string | null;
   /** The station groups its EVSEs in units: a sub-row per unit shows its budget. */
   usesUnits?: boolean;
   /** Charging kind of the station, from its in-service connectors. */
@@ -123,6 +126,7 @@ function CircuitStationRow({
           <button
             type="button"
             aria-label={expanded ? t('loadManagement.collapse') : t('loadManagement.expand')}
+            aria-expanded={expanded || filtering}
             onClick={() => {
               setExpanded(!expanded);
             }}
@@ -144,9 +148,11 @@ function CircuitStationRow({
           onClick={() => {
             onSelect({ kind: 'station', id: station.id });
           }}
+          aria-current={selected ? 'true' : undefined}
           className="min-w-0 flex-1 text-left"
         >
           <span className="flex min-w-0 items-center gap-2">
+            <TreeNodeIcon kind="station" />
             <span className="min-w-0 truncate font-medium">{station.stationId}</span>
             <Badge variant={station.isOnline ? 'success' : 'outline'} className="shrink-0 text-xs">
               {station.isOnline ? t('status.online') : t('status.offline')}
@@ -154,6 +160,14 @@ function CircuitStationRow({
           </span>
         </button>
       </div>
+      {unitsQuery.isError && (
+        <p
+          className="ml-7 text-xs text-destructive"
+          data-testid={`circuit-station-units-error-${station.stationId}`}
+        >
+          {t('loadManagement.unitsLoadFailed')}
+        </p>
+      )}
       {(expanded || filtering) && units.length > 0 && (
         <ul className="ml-4" data-testid={`circuit-station-units-${station.stationId}`}>
           {units
@@ -166,12 +180,14 @@ function CircuitStationRow({
                   onClick={() => {
                     onSelect({ kind: 'unit', id: unit.unitId, stationId: station.id });
                   }}
+                  aria-current={selectedUnitId === unit.unitId ? 'true' : undefined}
                   className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
                     selectedUnitId === unit.unitId
                       ? 'bg-accent text-foreground'
                       : 'text-muted-foreground hover:bg-muted'
                   }`}
                 >
+                  <TreeNodeIcon kind="unit" />
                   <span className="min-w-0 truncate">{unit.name}</span>
                   {station.isOnline ? (
                     <StationStatusBadge status={unit.status ?? 'unknown'} size="sm" />

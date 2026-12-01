@@ -1,1 +1,1 @@
-{{companyName}} - 充电桩 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}自 {{heldSince}} 起在充电，没有已确认的负载管理限值。会话结束后将收到限值。{{#if breachNode}} 它与其他无法限值的充电桩一起，现在使 {{breachNode}} 超过其限值。负载管理已无法处理：请立即采取措施。{{/if}}
+{{companyName}} - {{#if breachForeignProfile}}充电桩 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}持有负载管理之外的充电配置文件，在其移除前按最大功率计算。{{else}}充电桩 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}未响应负载管理限值，在其响应前按最大功率计算。{{/if}} 它与其他无法限值的充电桩一起，现在使 {{breachNode}} 超过其限值。负载管理已无法处理：请立即采取措施。

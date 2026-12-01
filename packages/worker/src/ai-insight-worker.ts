@@ -50,7 +50,7 @@ const requestSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('translate'),
     insightId: z.string().min(1).max(64),
-    language: z.enum(['en', 'de', 'es', 'ko', 'zh', 'zh-TW']),
+    language: z.enum(['en', 'de', 'es', 'zh', 'zh-TW']),
     attempt: z.number().int().nonnegative(),
   }),
 ]);

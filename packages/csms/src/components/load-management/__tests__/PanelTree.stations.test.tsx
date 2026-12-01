@@ -98,6 +98,28 @@ afterEach(() => {
 });
 
 describe('PanelTree stations on a circuit', () => {
+  it('puts the icon of each component kind left of its name', () => {
+    const hierarchy = [
+      {
+        ...HIERARCHY[0],
+        unmanagedLoads: [{ id: 1, name: 'HVAC', estimatedDrawKw: 2 }],
+      },
+    ] as Parameters<typeof PanelTree>[0]['hierarchy'];
+    renderTree({ hierarchy });
+    const iconBefore = (label: string, kind: string): void => {
+      const name = screen.getByText(label);
+      const icon = name.previousElementSibling;
+      expect(icon?.getAttribute('data-testid')).toBe(`tree-node-icon-${kind}`);
+      expect(icon?.getAttribute('aria-hidden')).toBe('true');
+    };
+    iconBefore('Main Panel', 'panel');
+    iconBefore('Circuit 1', 'circuit');
+    iconBefore('CS-ON', 'station');
+    iconBefore('HVAC', 'unmanaged');
+    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.unmanagedStations' }));
+    iconBefore('CS-OFF', 'station');
+  });
+
   it('filters the tree with the search bar', async () => {
     renderTree();
     const search = screen.getByPlaceholderText('loadManagement.searchComponents');

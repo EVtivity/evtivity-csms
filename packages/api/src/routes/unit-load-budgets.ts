@@ -46,7 +46,7 @@ const putBudgetBody = z.object({
   kind: z
     .enum(['ac', 'dc'])
     .describe(
-      'ac: a fuse rating per phase (maxCurrentA, phases); dc: a power rating (maxPowerKw). Load management holds the unit to 80 percent of the rating',
+      'ac: a fuse rating per phase (maxCurrentA, phases); dc: a power rating (maxPowerKw). Load management holds the unit to 80 percent of the rating, or 100 percent when ratedContinuous is true',
     ),
   maxCurrentA: z
     .number()
@@ -70,6 +70,12 @@ const putBudgetBody = z.object({
     .describe(
       'DC only: the power rating of the unit in kW (0.01 to 5000, 0.01 kW steps); the unit draws at most 80 percent of it',
     ),
+  ratedContinuous: z
+    .boolean()
+    .optional()
+    .describe(
+      'The fuse, breaker or device of the unit is rated for continuous load at 100 percent of its rating: load management then holds the unit to 100 percent instead of 80 percent. Left out: false',
+    ),
 });
 
 const budgetItem = z
@@ -87,6 +93,11 @@ const budgetItem = z
       .number()
       .nullable()
       .describe('DC: the power rating of the unit in kW; the unit draws at most 80 percent of it'),
+    ratedContinuous: z
+      .boolean()
+      .describe(
+        'The unit is rated for continuous load: it draws at most 100 percent of its rating, not 80 percent',
+      ),
   })
   .loose();
 
@@ -192,6 +203,7 @@ function budgetFromBody(
         kind: 'ac',
         maxCurrentA: body.maxCurrentA,
         ...(body.phases != null ? { phases: body.phases } : {}),
+        ratedContinuous: body.ratedContinuous === true,
       },
     };
   }
@@ -203,7 +215,13 @@ function budgetFromBody(
   if (body.maxCurrentA != null)
     return { field: 'maxCurrentA', error: 'A DC budget takes no maxCurrentA' };
   if (body.phases != null) return { field: 'phases', error: 'A DC budget takes no phases' };
-  return { budget: { kind: 'dc', maxPowerKw: body.maxPowerKw } };
+  return {
+    budget: {
+      kind: 'dc',
+      maxPowerKw: body.maxPowerKw,
+      ratedContinuous: body.ratedContinuous === true,
+    },
+  };
 }
 
 export function unitLoadBudgetRoutes(app: FastifyInstance): void {
@@ -268,6 +286,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
                     maxCurrentA: budget.maxCurrentA,
                     phases: budget.phases,
                     maxPowerKw: budget.maxPowerKw,
+                    ratedContinuous: budget.ratedContinuous,
                   },
           };
         }),
@@ -334,6 +353,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
         maxCurrentA: budget.maxCurrentA,
         phases: budget.phases,
         maxPowerKw: budget.maxPowerKw,
+        ratedContinuous: budget.ratedContinuous,
         changed: result.value.changed,
       };
     },

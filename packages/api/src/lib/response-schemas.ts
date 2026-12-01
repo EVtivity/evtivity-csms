@@ -26,6 +26,15 @@ const successSchema = z
   .loose();
 
 /**
+ * The `details` of a 400 VALIDATION_ERROR for a request that failed its
+ * schema: each failed field name with its message. A route whose 400 also
+ * carries its own `details` lists both shapes, or that reply cannot be sent.
+ */
+export const validationErrorDetails = z
+  .record(z.string(), z.string())
+  .describe('VALIDATION_ERROR only: each field that failed validation, with its message');
+
+/**
  * Generic error response. Prefer `errorWith()` so docs show a specific
  * status description and the exact set of codes the endpoint can return.
  */
@@ -71,6 +80,35 @@ export function errorWith(
       .loose()
       .describe(description),
   );
+}
+
+/**
+ * The 400 response of a route whose own 400 carries extra fields. Any 400 can
+ * also be the API's VALIDATION_ERROR reply for a refused request (details by
+ * field, or none), so this lists that code and accepts both `details` shapes,
+ * and every extra field is optional: a reply the schema refuses is a 500.
+ */
+export function badRequestWith(
+  description: string,
+  codes: readonly [ErrorCode, ...ErrorCode[]],
+  extraFields: ZodRawShape,
+): Record<string, unknown> {
+  const fields: Record<string, z.ZodType> = {};
+  for (const [name, field] of Object.entries(extraFields)) {
+    const schema = field as z.ZodType;
+    if (name === 'details') {
+      const own = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema;
+      const details = z.union([own, validationErrorDetails]).optional();
+      const description = schema.description ?? own.description;
+      fields[name] = description == null ? details : details.describe(description);
+    } else {
+      fields[name] = schema instanceof z.ZodOptional ? schema : schema.optional();
+    }
+  }
+  const allCodes = codes.includes('VALIDATION_ERROR')
+    ? codes
+    : ([...codes, 'VALIDATION_ERROR'] as const);
+  return errorWith(description, allCodes, fields);
 }
 
 export function paginatedResponse(itemSchema: z.ZodType): Record<string, unknown> {

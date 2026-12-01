@@ -860,6 +860,7 @@
     "PERMISSIONS_EXCEED_OWN": "Los permisos deben ser un subconjunto de sus propios permisos",
     "PKI_ROOT_REFRESH_FAILED": "No se pudieron actualizar los certificados raíz desde el proveedor PKI",
     "PNC_DISABLED": "Plug & Charge está deshabilitado",
+    "PNC_PROVIDER_INCOMPLETE": "La configuración del proveedor de Plug & Charge está incompleta. El proveedor local necesita una CA de contratos y un país y un ID de proveedor eMAID. Hubject necesita una URL base, un ID de cliente, un secreto de cliente y una URL de token.",
     "ATTESTATION_FAILED": "La verificación del dispositivo falló. Actualice la aplicación e inténtelo de nuevo.",
     "PORTAL_REGISTRATION_DISABLED": "El auto-registro de conductores está deshabilitado. Contacte a su operador para ser invitado.",
     "PRE_AUTH_FAILED": "La pre-autorización del pago falló",
@@ -1101,7 +1102,9 @@
     "LIMIT_CHECK_NOT_NEWEST": "Solo se puede aplicar la prueba terminada más reciente, ejecutada con el firmware y la versión de OCPP actuales de la estación.",
     "STATION_NOT_ON_SITE": "La estación no tiene sitio.",
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Esta comprobación de límites de carga no superó ese método.",
-    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Esta estación tiene valores de fusible por unidad y EVtivity limita cada EVSE, así que solo admite límites predeterminados por EVSE. Para usar el límite de toda la estación, deje que la estación reparta entre sus EVSE."
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Esta estación tiene valores de fusible por unidad y EVtivity limita cada EVSE, así que solo admite límites predeterminados por EVSE. Para usar el límite de toda la estación, deje que la estación reparta entre sus EVSE.",
+    "LOAD_MIN_POWER_DC_ONLY": "La potencia mínima solo se aplica a los EVSE de CC y esta estación no tiene ninguno. Las sesiones de CA mantienen su mínimo de 6 A.",
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "La potencia mínima ({{minPowerKw}} kW) supera la capacidad continua de {{nodeName}} ({{capacityKw}} kW)."
   },
   "validation": {
     "required": "Este campo es obligatorio",

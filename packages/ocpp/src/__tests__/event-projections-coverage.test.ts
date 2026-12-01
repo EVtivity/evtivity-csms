@@ -509,9 +509,27 @@ describe('Event projections - coverage expansion', () => {
       expect(triggers()).toHaveLength(0);
     });
 
-    it('still asks for one after a limit the station never decided on', async () => {
+    // The station's site row with the limit `commandId` awaits (the lost limit moves it).
+    const siteRow = (commandId: string) => [
+      {
+        site_id: 'sit_1',
+        station_id: 'CS-001',
+        on_circuit: true,
+        now_ms: 1_000,
+        applied_allocations: [
+          {
+            stationId: 'CS-001',
+            stationDbId: 'sta_000000000001',
+            allocatedKw: 7,
+            limit: { state: 'awaiting', commandId, sentKw: 7, mightKw: 9 },
+          },
+        ],
+      },
+    ];
+
+    it('asks for none after a limit the station never decided on: the next cycle sends again', async () => {
       await setup();
-      setupSqlResults([{ id: 'sta_000000000001' }]);
+      setupSqlResults([{ id: 'sta_000000000001' }], siteRow('cmd-n'), []);
       await eventBus.emit(
         'command.SetChargingProfile',
         makeDomainEvent('command.SetChargingProfile', 'CS-001', {
@@ -520,7 +538,22 @@ describe('Event projections - coverage expansion', () => {
           notSent: true,
         }),
       );
-      expect(triggers()).toContain('limit_not_sent');
+      expect(sqlCalls.length).toBeGreaterThan(0);
+      expect(triggers()).toHaveLength(0);
+    });
+
+    it('asks for none when the lost limit moved no record', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000002' }], [], []);
+      await eventBus.emit(
+        'command.SetChargingProfile',
+        makeDomainEvent('command.SetChargingProfile', 'CS-002', {
+          commandId: 'cmd-x',
+          request,
+          notSent: true,
+        }),
+      );
+      expect(triggers()).toHaveLength(0);
     });
   });
 

@@ -41,10 +41,10 @@ describe('newDriverPreferences', () => {
   it('keeps every value the request sends', () => {
     expect(
       newDriverPreferences(
-        { timezone: 'Asia/Seoul', distanceUnit: 'miles', language: 'ko' },
+        { timezone: 'Asia/Seoul', distanceUnit: 'miles', language: 'zh' },
         defaults,
       ),
-    ).toEqual({ timezone: 'Asia/Seoul', distanceUnit: 'miles', language: 'ko' });
+    ).toEqual({ timezone: 'Asia/Seoul', distanceUnit: 'miles', language: 'zh' });
     expect(newDriverPreferences({ language: 'es' }, defaults)).toEqual({
       ...defaults,
       language: 'es',

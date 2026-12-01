@@ -535,8 +535,8 @@ export function plannedSessionMessage(transactionId: string): string {
 // ---- Load management owns the TxProfile of a session it limits per EVSE ----
 //
 // On a managed station whose effective balancing mode is per EVSE (the
-// operator chose it, or an AC session has a tariff current limit, and the
-// station never refused an EVSE limit), the load management cycle sends each
+// operator chose it, or an AC session has a tariff current limit), the load
+// management cycle sends each
 // charging EVSE a TxProfile with the transaction's TxProfile id. A manual
 // TxProfile for such a session would replace it and lift the tariff limit, so
 // the generic SetChargingProfile commands refuse it with 400
@@ -546,7 +546,6 @@ interface EvseManagedStationRow {
   id: string;
   mode: string;
   method: string | null;
-  refused: boolean;
 }
 
 interface CappedSessionRow {
@@ -564,8 +563,7 @@ async function evseManagedStation(
       ? sql`cs.transaction_id = ${session.transactionId}`
       : sql`e.evse_id = ${session.connectorId}`;
   const stations = (await db.execute(sql`SELECT st.id, st.load_balancing_mode AS mode,
-      st.load_limit_method AS method,
-      (st.evse_limits_refused_at IS NOT NULL) AS refused
+      st.load_limit_method AS method
     FROM charging_stations st
     JOIN circuits c ON c.id = st.circuit_id
     JOIN panels p ON p.id = c.panel_id AND p.site_id = st.site_id
@@ -583,10 +581,8 @@ async function evseManagedStation(
     managed: true,
     loadLimitMethod: station.method ?? null,
     balancingMode: station.mode,
-    evseLimitsRefused: station.refused,
   };
   if (stationLimitedPerEvse(rule)) return true;
-  if (rule.evseLimitsRefused) return false;
   // An AC session with a tariff current limit in force (the open segment's,
   // else the session's) makes the station per EVSE, as the cycle decides it.
   const capped = (await db.execute(sql`SELECT cs.id AS session_id, cs.charging_kind,

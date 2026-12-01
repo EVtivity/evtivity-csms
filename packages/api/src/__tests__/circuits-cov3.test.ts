@@ -72,6 +72,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 import { registerAuth } from '../plugins/auth.js';
+import { frameworkClientError } from '../lib/framework-error.js';
 import { circuitRoutes } from '../routes/circuits.js';
 
 const SITE = 'sit_a';
@@ -96,6 +97,15 @@ let auth: Record<string, string>;
 
 beforeAll(async () => {
   app = Fastify();
+  // The app's reply for a framework 4xx, so a refused request runs through the 400 schema.
+  app.setErrorHandler((error: unknown, _request, reply) => {
+    const client = frameworkClientError(error);
+    if (client != null) {
+      void reply.status(client.status).send(client.body);
+      return;
+    }
+    void reply.status(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR' });
+  });
   await registerAuth(app);
   app.register(async (instance) => {
     circuitRoutes(instance);
@@ -391,6 +401,16 @@ describe('PATCH station circuit', () => {
     results([{ ...station, siteId: 'sit_other' }]);
     const res = await send('PATCH', url, { circuitId: 'cir_a' });
     expect(res.json<{ code: string }>().code).toBe('STATION_NOT_FOUND');
+  });
+
+  it('answers 400 VALIDATION_ERROR with the field details for an invalid body, not 500', async () => {
+    const res = await send('PATCH', url, { circuitId: { id: 'cir_a' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { circuitId: expect.any(String) as unknown },
+    });
+    expect(h.state.sets).toHaveLength(0);
   });
 
   it('answers 400 INVALID_CIRCUIT for a circuit outside the site', async () => {

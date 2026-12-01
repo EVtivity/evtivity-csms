@@ -26,6 +26,7 @@ const dbState = vi.hoisted(() => {
     'energyAssetReadings',
     'sessionTariffSegments',
     'stationUnitLoadBudgets',
+    'stationUnits',
     'stationLimitChecks',
     'sites',
   ];

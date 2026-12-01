@@ -35,45 +35,52 @@ export function StationLimitTable({ limit }: { limit: StationLimitView }): React
   return (
     <>
       <Separator className="mb-4" />
-      <p className="mb-4 text-2xl font-semibold leading-none tracking-tight">
-        {t('loadManagement.stationLimit')}
-      </p>
-      <Table>
-        <TableHeader className="bg-muted">
-          <TableRow>
-            <TableHead>{t('loadManagement.limit')}</TableHead>
-            <TableHead>{t('loadManagement.lastReceived')}</TableHead>
-            <TableHead>{t('loadManagement.profile')}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow>
-            <TableCell>{limitText}</TableCell>
-            <TableCell className="text-muted-foreground">
-              {limit.limitAt != null ? formatDateTime(limit.limitAt, timezone) : t('common.na')}
-            </TableCell>
-            <TableCell>
-              <div className="flex items-center gap-1">
-                <span className="text-muted-foreground">{limit.profileId}</span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => {
-                    setViewProfile({
-                      evseNumber: 0,
-                      profileId: limit.profileId,
-                      profile: limit.profile,
-                    });
-                  }}
-                  aria-label={t('common.view')}
-                >
-                  <Eye className="h-4 w-4" />
-                </Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
+      <h3 className="mb-4 text-2xl font-semibold leading-none tracking-tight">
+        {t('loadManagement.stationLimitProfiles')}
+      </h3>
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader className="bg-muted">
+            <TableRow>
+              <TableHead>{t('loadManagement.limit')}</TableHead>
+              <TableHead>{t('loadManagement.lastSent')}</TableHead>
+              <TableHead>{t('loadManagement.profile')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow>
+              <TableCell>{limitText}</TableCell>
+              <TableCell className="text-muted-foreground">
+                {limit.limitAt != null ? formatDateTime(limit.limitAt, timezone) : t('common.na')}
+              </TableCell>
+              <TableCell>
+                <div className="flex items-center gap-1">
+                  <span className="text-muted-foreground">{limit.profileId}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => {
+                      setViewProfile({
+                        evseNumber: 0,
+                        profileId: limit.profileId,
+                        profile: limit.profile,
+                      });
+                    }}
+                    aria-label={t('loadManagement.viewProfileFor', {
+                      target: t('loadManagement.stationLimit'),
+                    })}
+                    title={t('loadManagement.viewProfileFor', {
+                      target: t('loadManagement.stationLimit'),
+                    })}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                </div>
+              </TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
       <ChargingProfileDialog
         value={viewProfile}
         onClose={() => {

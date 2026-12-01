@@ -17,15 +17,15 @@ import type {
 import type { StationRate } from './load-management-profiles.js';
 
 /** The highest current an AC EVSE limit takes, A per phase (the tariff field's maximum). */
-export const EVSE_LIMIT_MAX_A = 500;
+const EVSE_LIMIT_MAX_A = 500;
 /** The demand of an AC EVSE without a rating, A per phase (a 22 kW Type 2 point). */
 export const UNRATED_AC_EVSE_A = 32;
 /** A session's draw counts toward its demand only once it has charged this long. */
 export const EVSE_DEMAND_SETTLE_MS = 60_000;
 /** A draw below this share of the limit it holds caps the session's demand. */
-export const EVSE_DEMAND_LOW_SHARE = 0.8;
+const EVSE_DEMAND_LOW_SHARE = 0.8;
 /** A capped session keeps its cap while it draws below this share of it. */
-export const EVSE_DEMAND_KEEP_SHARE = 0.95;
+const EVSE_DEMAND_KEEP_SHARE = 0.95;
 /** Without measured current, a measured-draw cap is lifted once in every period to probe. */
 export const EVSE_DEMAND_PROBE_PERIOD_MS = 10 * 60_000;
 /** How long each probe lifts the cap: long enough for two meter readings at a 60 s interval. */
@@ -116,16 +116,16 @@ export interface EvseLimitResult {
   phaseToUseSinceMs?: number | null;
   /** The station refused or did not follow a phase choice for the session. */
   phaseToUseRefused?: boolean;
+  /** The window the TxProfile asks the EV to keep its battery preconditioned in, ms (OCPP 2.1). */
+  preconditioning?: { fromMs: number; toMs: number };
 }
 
 /**
  * How load management limits a station this cycle: per EVSE when the operator
- * chose it or an AC session has a tariff current limit, unless the station
- * refused a per-EVSE limit (then one station limit only) or is on connector
- * defaults.
+ * chose it or an AC session has a tariff current limit, unless the station is
+ * on connector defaults. A refused EVSE limit backs off like every refusal (R6).
  */
 export function effectiveBalancingMode(station: StationPowerInfo): LoadBalancingMode {
-  if (station.evseLimitsRefusedAt != null) return 'station';
   // A station on EVSE defaults is held by its TxDefaultProfiles, never TxProfiles.
   if (isEvseDefaultsMethod(station.limitMethod)) return 'station';
   if (station.balancingMode === 'evse') return 'evse';
@@ -150,15 +150,21 @@ export function unitPhaseFactor(unitPhases: number | null, circuitPhases: number
 /**
  * A unit budget is the rating of the box's fuse or breaker: load management
  * holds a continuous load to 80 percent of it, like a circuit (NEC 625.41,
- * 210.19 and 210.20; owner decision 2026-11-24).
+ * 210.19 and 210.20; owner decision 2026-11-24), or to 100 percent when the
+ * operator marked the budget rated for continuous load (a device listed for
+ * 100 percent continuous operation; owner decision 2026-11-30).
  */
-export function unitContinuousA(budget: UnitBudgetInfo): number | null {
-  return budget.maxCurrentA == null ? null : budget.maxCurrentA * CONTINUOUS_LOAD_FACTOR;
+export function unitContinuousFactor(budget: UnitBudgetInfo): number {
+  return budget.ratedContinuous === true ? 1 : CONTINUOUS_LOAD_FACTOR;
 }
 
-/** The continuous kW of a DC unit budget (80 percent of its rating). */
+export function unitContinuousA(budget: UnitBudgetInfo): number | null {
+  return budget.maxCurrentA == null ? null : budget.maxCurrentA * unitContinuousFactor(budget);
+}
+
+/** The continuous kW of a DC unit budget (80 percent of its rating, or 100 when rated for it). */
 export function unitContinuousKw(budget: UnitBudgetInfo): number | null {
-  return budget.maxPowerKw == null ? null : budget.maxPowerKw * CONTINUOUS_LOAD_FACTOR;
+  return budget.maxPowerKw == null ? null : budget.maxPowerKw * unitContinuousFactor(budget);
 }
 
 /** The most a unit budget lets its EVSEs draw together in kW; null when it cannot be told. */
@@ -244,21 +250,6 @@ export function wattSessionFloorKw(
   const count =
     phaseCountOf(session?.phases ?? null) ?? phaseCountOf(session?.measuredPhases ?? null) ?? 1;
   return (AC_MIN_CURRENT_A * voltageV * count) / 1000;
-}
-
-/**
- * The floor of a limit sent for one session, in the limit's unit (I11): 6 A
- * in A, one phase's 6 A floor in whole W (`wattSessionFloorKw`); 0 for a DC
- * session or one not known.
- */
-export function sessionLimitFloor(
-  session: Pick<EvseSessionInfo, 'kind' | 'phases' | 'measuredPhases'> | undefined,
-  rate: { rateUnit: 'A' | 'W'; voltageV: number } | undefined,
-): number {
-  if (session?.kind !== 'ac') return 0;
-  if (rate?.rateUnit === 'A') return AC_MIN_CURRENT_A;
-  if (rate == null || !(rate.voltageV > 0)) return 0;
-  return Math.ceil(wattSessionFloorKw(session, rate.voltageV) * 1000);
 }
 
 /**
@@ -577,6 +568,7 @@ export function computeEvseLimits(
         phases: null,
         reason: limit == null ? 'station_share' : reason,
         paused: false,
+        ...(s.preconditioning != null ? { preconditioning: { ...s.preconditioning } } : {}),
       };
     }
     const limitA = Math.max(AC_MIN_CURRENT_A, floorTenth(level));
@@ -586,6 +578,7 @@ export function computeEvseLimits(
     return {
       ...(phaseToUse != null ? { phaseToUse, phaseToUseSinceMs: s.phaseToUseSinceMs ?? null } : {}),
       ...(s.phaseToUseRefused === true ? { phaseToUseRefused: true } : {}),
+      ...(s.preconditioning != null ? { preconditioning: { ...s.preconditioning } } : {}),
       sessionId: s.sessionId,
       transactionId: s.transactionId,
       evseNumber: s.evseNumber,

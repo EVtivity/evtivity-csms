@@ -243,7 +243,7 @@ export function formatStationTime(
 
 /**
  * Time since a session started, in the display language through
- * Intl.DurationFormat narrow style: "12m", "1h 5m" (en), "1시간 5분" (ko).
+ * Intl.DurationFormat narrow style: "12m", "1h 5m" (en), "1小时5分钟" (zh).
  * Unit names come from the runtime's CLDR data and can change between Node
  * releases (German: "1 Std., 5 Min." in CLDR 47, "1h, 5 Min." in CLDR 48).
  * Empty for a missing or future start.

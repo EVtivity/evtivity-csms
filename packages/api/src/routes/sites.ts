@@ -634,7 +634,7 @@ const siteItem = z
       .string()
       .nullable()
       .describe(
-        'Display language of the station screens at this site (en, de, es, ko, zh, zh-TW). Null follows the stationMessage.language setting',
+        'Display language of the station screens at this site (en, de, es, zh, zh-TW). Null follows the stationMessage.language setting',
       ),
     aiInsightsEnabled: z
       .boolean()
@@ -837,7 +837,7 @@ const siteBase = z
       .string()
       .nullable()
       .describe(
-        'Display language of the station screens at this site (en, de, es, ko, zh, zh-TW). Null follows the stationMessage.language setting',
+        'Display language of the station screens at this site (en, de, es, zh, zh-TW). Null follows the stationMessage.language setting',
       ),
     aiInsightsEnabled: z
       .boolean()

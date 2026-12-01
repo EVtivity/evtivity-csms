@@ -130,7 +130,7 @@ describe('docs search (TC-AI-M-06)', () => {
     expect(de.fallback).toBe(true);
     expect(de.language).toBe('en');
     expect(de.results.map((r) => r.id)).toEqual(['2']);
-    expect(searchDocs('stations', 'ko', 5, corpus).results.map((r) => r.id)).toEqual(['3']);
+    expect(searchDocs('stations', 'zh', 5, corpus).results.map((r) => r.id)).toEqual(['3']);
   });
 
   it('returns nothing for a query without terms, and caps the limit', () => {
@@ -144,7 +144,8 @@ describe('docs search (TC-AI-M-06)', () => {
     );
     expect(docsPassageUrl({ language: 'en', path: '/docs/../admin', anchor: '' })).toBeNull();
     expect(isDocsCitationUrl('https://evtivity.com/docs/csms/sites#overview')).toBe(true);
-    expect(isDocsCitationUrl('https://evtivity.com/ko/docs/csms/sites')).toBe(true);
+    expect(isDocsCitationUrl('https://evtivity.com/de/docs/csms/sites')).toBe(true);
+    expect(isDocsCitationUrl('https://evtivity.com/ko/docs/csms/sites')).toBe(false);
     expect(isDocsCitationUrl('https://evtivity.com/blog/post')).toBe(false);
     expect(isDocsCitationUrl('http://evtivity.com/docs/csms/sites')).toBe(false);
     expect(isDocsCitationUrl('https://evtivity.com.example.com/docs/csms')).toBe(false);

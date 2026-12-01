@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
 import { passedMethod, shapeStepIds } from '@evtivity/lib/charging-limit-check';
 import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import { Button } from '@/components/ui/button';
@@ -29,7 +29,8 @@ import {
 } from '@/components/ui/table';
 import { StartButton } from '@/components/start-button';
 import { CancelButton } from '@/components/cancel-button';
-import { StationLimitCheckStep } from './StationLimitCheckStep';
+import { StationLimitCheckStep, shapeLabel } from './StationLimitCheckStep';
+import { limitMethodLabel } from '@/components/load-management/limit-method-label';
 import { LimitCheckSwitchOver } from './LimitCheckSwitchOver';
 import {
   LIMIT_CHECK_ANCHOR,
@@ -42,6 +43,8 @@ interface Props {
   stationId: string;
   isOnline: boolean;
   ocppProtocol?: string | null;
+  /** The station is balanced per EVSE, so the whole-station method adds a TxProfile per EVSE. */
+  perEvse?: boolean;
   timezone: string;
 }
 
@@ -55,6 +58,9 @@ const METHOD_TABS = [
 ] as const;
 
 const GENERAL_STEP_IDS = ['settings', 'profiles'] as const;
+
+/** Method results the General tab lists: every finished state but passed, which has its own card. */
+const GENERAL_RESULT_STATES: readonly string[] = ['failed', 'conflict', 'warning', 'skipped'];
 
 /** The state badge of a method tab label: solid fills only, readable on the active trigger. */
 const TAB_STATE_BADGE_VARIANT: Record<
@@ -75,6 +81,7 @@ export function StationLimitCheckSection({
   stationId,
   isOnline,
   ocppProtocol,
+  perEvse = false,
   timezone,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -170,15 +177,16 @@ export function StationLimitCheckSection({
   const running = status.data?.runningCheckId != null;
   const sendSteps = run?.steps.filter((s) => s.id !== 'follows_change') ?? [];
   const protocol = ocppProtocol ?? run?.ocppProtocol ?? null;
+  const ocpp16 = protocol === 'ocpp1.6';
   const passed = passedMethod(run?.result);
   const currentMethod: LoadLimitMethod = status.data?.method ?? 'station_max';
+  const methodLabel = (method: LoadLimitMethod): string =>
+    limitMethodLabel(t, method, { ocpp16, perEvse });
   const passedLabel = (result: LimitCheckView['result']): string => {
     const method = passedMethod(result);
-    return method != null ? t(`limitCheck.methods.${method}` as const) : t('common.na');
+    return method != null ? methodLabel(method) : t('common.na');
   };
   const totalPages = Math.max(1, Math.ceil((history.data?.total ?? 0) / HISTORY_LIMIT));
-  const methodLabel = (method: LoadLimitMethod): string =>
-    t(`limitCheck.methods.${method}` as const);
   const methodStates = METHOD_TABS.map((m) => {
     const steps =
       run?.steps.filter((s) => s.id.startsWith(`${m.shape}_`) || s.id === m.shape) ?? [];
@@ -190,9 +198,6 @@ export function StationLimitCheckSection({
         })();
     return { ...m, state };
   });
-  const currentFailed = methodStates.find(
-    (m) => m.method === currentMethod && m.state === 'failed',
-  );
 
   return (
     <div id={LIMIT_CHECK_ANCHOR} className="space-y-6">
@@ -204,7 +209,7 @@ export function StationLimitCheckSection({
           {methodStates.map((m) => (
             <TabsTrigger key={m.key} value={m.key} data-testid={`limit-check-tab-${m.key}`}>
               <span className="inline-flex items-center gap-1.5">
-                {t(`limitCheck.tabs.${m.key}` as const)}
+                {methodLabel(m.method)}
                 <Badge
                   variant={TAB_STATE_BADGE_VARIANT[m.state ?? 'notRun'] ?? 'secondary'}
                   data-testid={`limit-check-state-${m.key}`}
@@ -240,16 +245,6 @@ export function StationLimitCheckSection({
             }
           >
             <div className="space-y-4">
-              {run != null && run.status === 'completed' && currentFailed != null && (
-                <Alert variant="warning" className="items-start">
-                  <AlertTriangle className="mt-0.5 h-4 w-4" aria-hidden="true" />
-                  <AlertDescription>
-                    {t('limitCheck.currentMethodFailed', {
-                      method: methodLabel(currentMethod),
-                    })}
-                  </AlertDescription>
-                </Alert>
-              )}
               <Alert variant="info" className="items-start">
                 <Info className="mt-0.5 h-4 w-4" aria-hidden="true" />
                 <AlertDescription>
@@ -271,7 +266,20 @@ export function StationLimitCheckSection({
           {run != null && (
             <TabPanel
               title={t('limitCheck.runTitle', { time: formatDateTime(run.startedAt, timezone) })}
-              description={start.isPending || send.isPending ? t('limitCheck.starting') : undefined}
+              description={
+                start.isPending || send.isPending ? (
+                  <span
+                    className="inline-flex items-center gap-2"
+                    data-testid="limit-check-starting"
+                  >
+                    <Loader2
+                      className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                    {t('limitCheck.starting')}
+                  </span>
+                ) : undefined
+              }
               actions={
                 run.status === 'running' && canRun ? (
                   <CancelButton
@@ -296,14 +304,24 @@ export function StationLimitCheckSection({
                   {sendSteps
                     .filter((s) => (GENERAL_STEP_IDS as readonly string[]).includes(s.id))
                     .map((step) => (
-                      <StationLimitCheckStep key={step.id} step={step} summaryOnly />
+                      <StationLimitCheckStep
+                        key={step.id}
+                        step={step}
+                        summaryOnly
+                        ocpp16={ocpp16}
+                      />
                     ))}
                   {methodStates
-                    .filter((m) => m.state === 'failed' || m.state === 'skipped')
+                    .filter((m) => m.state != null && GENERAL_RESULT_STATES.includes(m.state))
                     .map((m) => {
                       const step = run.steps.find((s) => s.id === shapeStepIds(m.shape).shape);
                       return step != null ? (
-                        <StationLimitCheckStep key={step.id} step={step} summaryOnly />
+                        <StationLimitCheckStep
+                          key={step.id}
+                          step={step}
+                          summaryOnly
+                          ocpp16={ocpp16}
+                        />
                       ) : null;
                     })}
                 </ol>
@@ -323,7 +341,7 @@ export function StationLimitCheckSection({
                           <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />
                           <span className="min-w-0 font-medium wrap-anywhere">
                             {run.result?.shape != null
-                              ? t(`limitCheck.shapes.${run.result.shape}` as const)
+                              ? shapeLabel(t, run.result.shape, ocpp16)
                               : methodLabel(passed)}
                           </span>
                           <Badge variant="success">{t('limitCheck.states.passed')}</Badge>
@@ -440,7 +458,12 @@ export function StationLimitCheckSection({
                   ) : (
                     <ol className="min-w-0 space-y-2">
                       {tabSteps.map((step) => (
-                        <StationLimitCheckStep key={step.id} step={step} shapeState={m.state} />
+                        <StationLimitCheckStep
+                          key={step.id}
+                          step={step}
+                          shapeState={m.state}
+                          ocpp16={ocpp16}
+                        />
                       ))}
                     </ol>
                   )}

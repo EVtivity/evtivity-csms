@@ -36,7 +36,7 @@ export function ChargingProfileDialog({
           <>
             <div className="grid grid-cols-1 gap-2 text-sm md:grid-cols-2">
               <div>
-                <span className="text-muted-foreground">EVSE: </span>
+                <span className="text-muted-foreground">{t('loadManagement.evse')}: </span>
                 {value.evseNumber}
               </div>
               <div>

@@ -15,13 +15,14 @@ import {
   isOperatorStation,
   sessionTariffSegments,
   stationUnitLoadBudgets,
+  stationUnits,
   stationLimitChecks,
 } from '@evtivity/database';
 import { evseChargingKind } from '@evtivity/lib';
 import { UNRATED_AC_EVSE_A, unitBudgetKw } from './evse-limits.js';
 import { EV_PHASES } from '@evtivity/lib/ev-phases';
 import { evNeedsLimitW } from '@evtivity/lib/ev-charging-needs-limit';
-import { EVSE_LIMITS_REFUSAL_RETRY_MS, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
+import { isLoadLimitMethod } from '@evtivity/lib/load-allocation';
 import type { EvPhases } from '@evtivity/lib/ev-phases';
 import {
   parseConnectorPhaseRotations,
@@ -45,11 +46,17 @@ import {
   MAX_EXTERNAL_CONSTRAINTS_ID_VARIABLE,
   PROFILE_STACK_LEVEL_VARIABLES,
   chargingRateUnitFor,
+  hasKnownAcEvse,
   supportedRateUnits,
   provenRateUnit,
   parseStationRateUnits,
 } from './load-management-rate-units.js';
 import { loadManagementProfileId } from './load-management-profiles.js';
+import { dcMinimumPowerKw } from './load-management-minimum-fit.js';
+import {
+  foreignProfileStationIds,
+  ownDefaultProfileIds,
+} from './load-management-foreign-profiles.js';
 
 /**
  * Maximum power of each station: the sum over its EVSEs of the highest
@@ -231,6 +238,35 @@ export function evseSessions(
   return result;
 }
 
+/** The stations with an EVSE that can charge DC (a DC or mixed EVSE): only they take a minimum power. */
+export function stationsWithDcEvse(
+  connectorRows: ReadonlyArray<{
+    stationId: string;
+    evseDbId: string;
+    connectorType?: string | null;
+    maxPowerKw: string | null;
+  }>,
+): Set<string> {
+  const byEvse = new Map<
+    string,
+    {
+      stationId: string;
+      connectors: Array<{ connectorType: string | null; maxPowerKw: string | null }>;
+    }
+  >();
+  for (const row of connectorRows) {
+    const evse = byEvse.get(row.evseDbId) ?? { stationId: row.stationId, connectors: [] };
+    evse.connectors.push({ connectorType: row.connectorType ?? null, maxPowerKw: row.maxPowerKw });
+    byEvse.set(row.evseDbId, evse);
+  }
+  const result = new Set<string>();
+  for (const evse of byEvse.values()) {
+    const kind = evseChargingKind(evse.connectors);
+    if (kind === 'dc' || kind === 'mixed') result.add(evse.stationId);
+  }
+  return result;
+}
+
 /**
  * The stations with an EVSE that is not DC (an EVSE with no typed connector
  * counts as AC), where a car may draw a W limit on one phase.
@@ -358,10 +394,12 @@ function evsesOf(
   const result = new Map<string, StationEvseInfo[]>();
   for (const evse of evses.values()) {
     const list = result.get(evse.stationId) ?? [];
+    const typedKind = evseChargingKind(evse.connectors);
     list.push({
       evseNumber: evse.evseNumber,
       unitId: evse.unitId,
-      kind: evseChargingKind(evse.connectors) === 'dc' ? 'dc' : 'ac',
+      kind: typedKind === 'dc' ? 'dc' : 'ac',
+      typedKind,
       ratingA:
         evse.ratingA ??
         (evse.ratingKw != null ? (evse.ratingKw * 1000) / voltageV : UNRATED_AC_EVSE_A),
@@ -374,7 +412,7 @@ function evsesOf(
 }
 
 /** The variables a station reports its phase wiring in (2.x per EVSE or connector, 1.6 per connector). */
-export const PHASE_ROTATION_VARIABLES = ['PhaseRotation', 'ConnectorPhaseRotation'] as const;
+const PHASE_ROTATION_VARIABLES = ['PhaseRotation', 'ConnectorPhaseRotation'] as const;
 
 /**
  * The EVSE rotations one stored configuration row reports: a 2.x EVSE or
@@ -433,7 +471,7 @@ export function alignSessionPhases(
 export const PHASE_CAPABILITY_VARIABLES = ['SupplyPhases', 'ACPhaseSwitchingSupported'] as const;
 
 /** What one station reported about its phases, by EVSE number (0: the whole station). */
-export interface StationPhaseCapabilities {
+interface StationPhaseCapabilities {
   supplyPhases: Map<number, number>;
   /** SupplyPhases of the connectors of each EVSE; null when they differ. */
   connectorSupplyPhases: Map<number, number | null>;
@@ -541,7 +579,6 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       loadMinPowerKw: chargingStations.loadMinPowerKw,
       circuitId: chargingStations.circuitId,
       loadBalancingMode: chargingStations.loadBalancingMode,
-      evseLimitsRefusedAt: chargingStations.evseLimitsRefusedAt,
       usesUnits: chargingStations.usesUnits,
       loadLimitMethod: chargingStations.loadLimitMethod,
       loadLimitRateUnits: chargingStations.loadLimitRateUnits,
@@ -622,6 +659,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         unit: meterValues.unit,
         phase: meterValues.phase,
         measurand: meterValues.measurand,
+        timestamp: meterValues.timestamp,
       })
       .from(meterValues)
       .where(
@@ -671,8 +709,11 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         maxCurrentA: stationUnitLoadBudgets.maxCurrentA,
         phases: stationUnitLoadBudgets.phases,
         maxPowerKw: stationUnitLoadBudgets.maxPowerKw,
+        ratedContinuous: stationUnitLoadBudgets.ratedContinuous,
+        unitName: stationUnits.name,
       })
       .from(stationUnitLoadBudgets)
+      .innerJoin(stationUnits, eq(stationUnits.id, stationUnitLoadBudgets.unitId))
       .where(inArray(stationUnitLoadBudgets.stationId, stationDbIds)),
     db
       .select({
@@ -705,6 +746,8 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       maxCurrentA: positiveOrNull(row.maxCurrentA),
       phases: row.phases,
       maxPowerKw: positiveOrNull(row.maxPowerKw),
+      ...(row.ratedContinuous ? { ratedContinuous: true } : {}),
+      unitName: row.unitName,
     });
     unitBudgetsByStation.set(row.stationId, list);
   }
@@ -752,9 +795,15 @@ export async function getSitePowerStatus(siteId: string): Promise<{
   const powerRows = allPowerValues.filter((r) => r.measurand !== 'Current.Import');
   const powerValues = powerRows.filter((r) => r.phase == null);
   const phasePowerValues = powerRows.filter((r) => r.phase != null);
-  const evseCurrentA = latestEvsePhaseCurrentA(
-    allPowerValues.filter((r) => r.measurand === 'Current.Import'),
-  );
+  const currentRows = allPowerValues.filter((r) => r.measurand === 'Current.Import');
+  const evseCurrentA = latestEvsePhaseCurrentA(currentRows);
+  // When each EVSE's readings were taken: a cut counts as followed only from a later one.
+  const evseCurrentAtMs = latestEvsePhaseCurrentAtMs(currentRows);
+  const evsePowerAtMs = new Map<string, number>();
+  for (const row of powerRows) {
+    if (row.evseDbId == null || row.phase != null || evsePowerAtMs.has(row.evseDbId)) continue;
+    evsePowerAtMs.set(row.evseDbId, new Date(row.timestamp).getTime());
+  }
 
   const stationMaxPower = stationMaxPowerKw(connectorRows);
 
@@ -765,10 +814,22 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     if (!list.includes(row.evseNumber)) list.push(row.evseNumber);
     evseNumbersByStation.set(row.stationId, list);
   }
+  // Load management's own defaults by the exact ids it sends each EVSE (review L3).
+  const foreignProfileIds = await foreignProfileStationIds(
+    stationRows.map((r) => ({
+      id: r.id,
+      limitMethod: isLoadLimitMethod(r.loadLimitMethod) ? r.loadLimitMethod : null,
+      ownProfileIds: ownDefaultProfileIds(
+        loadManagementProfileId(maxExternalIds.get(r.id)),
+        evseNumbersByStation.get(r.id) ?? [],
+      ),
+    })),
+  );
   const sessionsByStation = evseSessions(connectorRows, activeSessions);
   const unitEvsesByStation = unitEvsesOf(connectorRows);
   const stationEvsesByStation = stationEvsesOf(connectorRows);
   const acStations = stationsWithAcEvse(connectorRows);
+  const dcStations = stationsWithDcEvse(connectorRows);
   const latestSessionStartMs = new Map<string, number>();
   for (const row of activeSessions) {
     const ms = row.startedAt?.getTime() ?? Number.POSITIVE_INFINITY;
@@ -847,7 +908,6 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     if (w != null) evNeedsKw.set(`${row.stationId}:${String(row.evseId)}`, w / 1000);
   }
 
-  const refusalCutoffMs = Date.now() - EVSE_LIMITS_REFUSAL_RETRY_MS;
   let totalDrawKw = 0;
   const stationInfos: StationPowerInfo[] = stationRows.map((station) => {
     const currentDrawKw = stationPower.get(station.id) ?? 0;
@@ -865,7 +925,9 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       (sessionsByStation.get(station.id) ?? []).map((s) => ({
         ...s,
         drawKw: draws?.get(s.evseDbId) ?? null,
+        drawAtMs: evsePowerAtMs.get(s.evseDbId) ?? null,
         drawA: evseCurrentA.get(s.evseDbId) ?? null,
+        drawAAtMs: evseCurrentAtMs.get(s.evseDbId) ?? null,
         measuredPhases: s.phases,
         rotation: rotationOf(s),
         phaseSwitching: phaseSwitchingSupported(caps, s.evseNumber),
@@ -880,9 +942,9 @@ export async function getSitePowerStatus(siteId: string): Promise<{
           ? singlePhaseOfRotation(override)
           : stationSinglePhase(caps, evseNumbersByStation.get(station.id) ?? [])
         : null;
-    const refusedAt = station.evseLimitsRefusedAt ?? null;
     const provenRateUnits = parseStationRateUnits(station.loadLimitRateUnits);
     const reportedRateUnits = reportedUnits.get(station.id) ?? [];
+    const stationEvses = stationEvsesByStation.get(station.id) ?? [];
     return {
       id: station.id,
       stationId: station.stationId,
@@ -895,13 +957,21 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       hasActiveSession: activeStationIds.has(station.id),
       evsesAllAvailable: allAvailableStations.has(station.id),
       ...limitCheckOf(station.id),
+      ...(foreignProfileIds.has(station.id) ? { foreignProfile: true as const } : {}),
       departureTime: stationDeparture.get(station.id) ?? null,
-      minPowerKw: station.loadMinPowerKw != null ? Number(station.loadMinPowerKw) : 0,
+      configuredMinPowerKw: station.loadMinPowerKw != null ? Number(station.loadMinPowerKw) : 0,
+      hasDcEvse: dcStations.has(station.id),
+      minPowerKw: dcMinimumPowerKw(
+        station.loadMinPowerKw != null ? Number(station.loadMinPowerKw) : 0,
+        dcStations.has(station.id),
+        sessions,
+      ),
       rateUnit:
         provenRateUnit({
           provenRateUnits,
           supportedRateUnits: supportedRateUnits(reportedRateUnits),
-        }) ?? chargingRateUnitFor(reportedRateUnits),
+          stationEvses,
+        }) ?? chargingRateUnitFor(reportedRateUnits, hasKnownAcEvse({ stationEvses })),
       supportedRateUnits: supportedRateUnits(reportedRateUnits),
       provenRateUnits,
       profileId: loadManagementProfileId(maxExternalIds.get(station.id)),
@@ -910,9 +980,6 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       evseDrawKw: Object.fromEntries(evsePower.get(station.id) ?? []),
       drawMeasured: stationPower.has(station.id),
       balancingMode: station.loadBalancingMode === 'evse' ? 'evse' : 'station',
-      // A refusal is read for an hour, then per-EVSE limits are tried again.
-      evseLimitsRefusedAt:
-        refusedAt != null && refusedAt.getTime() > refusalCutoffMs ? refusedAt : null,
       sessions,
       unitEvses: unitEvsesByStation.get(station.id) ?? [],
       hasAcEvse: acStations.has(station.id) || !evseNumbersByStation.has(station.id),
@@ -920,9 +987,10 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       supplyPanelPhase,
       unitBudgets: unitBudgetsByStation.get(station.id) ?? [],
       usesUnits: station.usesUnits,
-      stationEvses: stationEvsesByStation.get(station.id) ?? [],
+      stationEvses,
       limitMethod: isLoadLimitMethod(station.loadLimitMethod) ? station.loadLimitMethod : null,
       ocpp2x: isOcpp2x(station.ocppProtocol),
+      ocppProtocol: station.ocppProtocol ?? null,
     };
   });
 
@@ -936,6 +1004,40 @@ export async function getSitePowerStatus(siteId: string): Promise<{
  * (N) and any other phase value never count. Rows newest first; a reading
  * without an EVSE belongs to no session and is left out.
  */
+/**
+ * When the readings `latestEvsePhaseCurrentA` takes for each EVSE were taken,
+ * epoch ms: the oldest of its phase readings (every phase must be that new).
+ */
+export function latestEvsePhaseCurrentAtMs(
+  rows: ReadonlyArray<{
+    evseDbId: string | null;
+    value: string | number;
+    phase: string | null;
+    timestamp: Date | string;
+  }>,
+): Map<string, number> {
+  const seen = new Set<string>();
+  const perPhase = new Map<string, number>();
+  const phaseless = new Map<string, number>();
+  for (const row of rows) {
+    if (row.evseDbId == null) continue;
+    const line = row.phase == null ? null : /^(L[123])(-N)?$/.exec(row.phase)?.[1];
+    if (row.phase != null && line == null) continue;
+    const key = `${row.evseDbId}:${line ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const amps = Number(row.value);
+    if (!Number.isFinite(amps) || amps < 0) continue;
+    const atMs = new Date(row.timestamp).getTime();
+    if (!Number.isFinite(atMs)) continue;
+    if (line == null) phaseless.set(row.evseDbId, atMs);
+    else perPhase.set(row.evseDbId, Math.min(perPhase.get(row.evseDbId) ?? atMs, atMs));
+  }
+  const result = new Map(phaseless);
+  for (const [evse, atMs] of perPhase) result.set(evse, atMs);
+  return result;
+}
+
 export function latestEvsePhaseCurrentA(
   rows: ReadonlyArray<{ evseDbId: string | null; value: string | number; phase: string | null }>,
 ): Map<string, number> {

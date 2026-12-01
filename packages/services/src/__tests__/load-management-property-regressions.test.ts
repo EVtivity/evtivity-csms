@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { FakeDb } from './helpers/fake-db.js';
-import type { AppliedAllocation } from '../load-limit-entries.js';
+import type { AppliedAllocation } from '../load-limit-records.js';
 import type { EvseSessionInfo, HierarchyNode, StationPowerInfo } from '../load-management-model.js';
 
 vi.mock('@evtivity/database', async () => {
@@ -153,7 +153,18 @@ describe('load management property test counterexamples', () => {
   });
 
   it('counts a station in the unit it is sent after a refusal or an accepted A limit (4)', () => {
-    const s = station({ id: 's0', supportedRateUnits: [] });
+    // A typed AC connector: a station reporting no unit takes A only with one (review M1).
+    const typedAc = [
+      {
+        evseNumber: 1,
+        unitId: null,
+        kind: 'ac' as const,
+        typedKind: 'ac' as const,
+        ratingA: 32,
+        ratingKw: 22,
+      },
+    ];
+    const s = station({ id: 's0', supportedRateUnits: [], stationEvses: typedAc });
     const previous = [
       { stationId: 'S0', stationDbId: 's0', allocatedKw: 4, rejectedUnits: ['W'] },
     ] as unknown as AppliedAllocation[];

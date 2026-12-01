@@ -7,14 +7,17 @@ import {
   siteLoadManagement,
   client,
   recentCreditProfileIds,
-  recordHeldStations,
   writeLoadManagementRecords,
 } from '@evtivity/database';
 import type { LoadAllocationHeader } from '@evtivity/database';
 import {
   baseMightKw,
-  heldForLimitCheck,
-  mayBeCharging,
+  stationLimitRecord,
+  withEvseReadings,
+  stationCredit,
+} from './load-limit-might.js';
+import { hasUnconfirmedLimit, expireWaits } from './load-limit-reservations.js';
+import {
   CREDIT_CLOCK_MARGIN_MS,
   creditBoundUnknown,
   creditClearDue,
@@ -23,25 +26,29 @@ import {
   creditSentIdKnown,
   CREDIT_PROFILE_MAX_HOLD_MS,
   creditMayHold,
-  stationLimitRecord,
+  type AppliedCredit,
+} from './load-limit-credit.js';
+import {
   parseAppliedAllocations,
-  hasUnconfirmedLimit,
+  carriedSessionStops,
+  type AppliedAllocation,
+} from './load-limit-records.js';
+import {
   creditRetryInBackoff,
   evseDefaultInBackoff,
   evseLimitInBackoff,
-  retiredLimitClearDue,
-  txProfileClearsDue,
-  carriedTxProfiles,
-  carriedSessionStops,
-  withExpiredConfirmationWaits,
-  stationCredit,
-  type AppliedAllocation,
-  type AppliedCredit,
-} from './load-limit-entries.js';
+} from './load-limit-backoff.js';
+import {
+  stationLimitClearDue,
+  retiredEvseClearsDue,
+  retiredEvseProfileId,
+  carriedRetiredEvses,
+} from './load-limit-evse-records.js';
 import type { LoadAllocationStrategy, ServiceLogger } from '@evtivity/lib';
 import {
   appliedEvseLimit,
   evseDefaultCommands,
+  evseDefaultsWithoutProfileId,
   evseDefaultReleases,
   retiredDefaultReleases,
   evseLimitCommands,
@@ -55,14 +62,9 @@ import type {
 } from './evse-limit-profiles.js';
 import { allocationSendEntries } from './load-allocation-entries.js';
 import { swappableRejectedUnits } from './load-management-rate-units.js';
-import { alertHeldStations, recordAndAlertUnboundBreach } from './load-management-held-alert.js';
+import { recordAndAlertUnboundBreach } from './load-management-held-alert.js';
 import type { UnboundBreachNode } from './load-management-unbound-breach.js';
-import {
-  type SiteAllocation,
-  computeSiteAllocation,
-  stationsWithoutCredit,
-  withoutUnholdableCredits,
-} from './load-management-site-allocation.js';
+import { type SiteAllocation, computeSiteAllocation } from './load-management-site-allocation.js';
 import type { StationPowerInfo } from './load-management-model.js';
 import { planOwnedSessions, clearHeldPlanProfiles } from './load-management-plan-bridge.js';
 import {
@@ -74,7 +76,7 @@ import {
   stationRates,
   runLimitSend,
 } from './load-management-send.js';
-import { LOAD_MANAGEMENT_REFRESH_MS, takesCreditProfile } from './load-management-profiles.js';
+import { LOAD_MANAGEMENT_REFRESH_MS } from './load-management-profiles.js';
 import { summarizeSiteCapacity } from './load-management-allocation.js';
 import {
   refreshCreditProfiles,
@@ -85,7 +87,7 @@ import { stopSessionsForFloors } from './load-management-session-stops.js';
 import { countedLimitKw, type SessionStopChoice } from './load-management-unproven-pauses.js';
 
 /** A site row of the cycle: its id, strategy and stored records. */
-export interface LoadManagementSiteRow {
+interface LoadManagementSiteRow {
   siteId: string;
   strategy: LoadAllocationStrategy;
   appliedAllocations: unknown;
@@ -116,8 +118,6 @@ export interface SiteCycleSources {
    * to read, the ids of the record and the reports only.
    */
   creditProfileIds?: (stationDbIds: string[], since: Date) => Promise<Map<string, number[]>>;
-  /** Records the charging stations held until their sessions end (I10), for the alert. */
-  recordHeld?: (knownIds: string[], heldIds: string[], now: Date) => Promise<void>;
   /** Records the unavoidable breach (I1) and alerts the operators of the stations that joined it. */
   recordBreach?: (nodes: UnboundBreachNode[], now: Date) => Promise<void>;
   /** Ends the sessions D6 chose (`SiteAllocation.sessionStops`). */
@@ -155,7 +155,6 @@ export function siteCycleSources(
     },
     now: () => new Date(nowMs()),
     creditProfileIds: (stationDbIds, since) => recentCreditProfileIds(stationDbIds, since),
-    recordHeld: (knownIds, heldIds, now) => recordHeldStations(client, knownIds, heldIds, now),
     recordBreach: (nodes, now) =>
       recordAndAlertUnboundBreach(site.siteId, nodes, log, templatesDirs, now),
     stopSessions: async (choices) => {
@@ -200,11 +199,9 @@ export async function runSiteLoadManagement(
   const read =
     stored == null
       ? null
-      : withExpiredConfirmationWaits(
-          stored,
-          sinceSendMs == null || sinceSendMs >= LOAD_MANAGEMENT_CUT_CONFIRM_MS,
-          nowMs,
-        );
+      : sinceSendMs == null || sinceSendMs >= LOAD_MANAGEMENT_CUT_CONFIRM_MS
+        ? expireWaits(stored, nowMs)
+        : stored;
   const allocation = await sources.allocate(read);
   const {
     status,
@@ -222,6 +219,17 @@ export async function runSiteLoadManagement(
     storedLimits,
     holdRaises,
   } = allocation;
+  // The EVSE readings the allocation counted are stored first, so the claims and the
+  // next cycle count them too; a failed write is read again next cycle.
+  if (allocation.readingsChanged === true) {
+    try {
+      await writeLoadManagementRecords(client, site.siteId, (locked) =>
+        withEvseReadings(parseAppliedAllocations(locked) ?? [], managed, nowMs),
+      );
+    } catch (err: unknown) {
+      log.warn({ err, siteId: site.siteId }, 'EVSE readings not stored, read again next cycle');
+    }
+  }
   const sessionStops = allocation.sessionStops ?? [];
   if (sessionStops.length > 0 && sources.stopSessions != null) {
     try {
@@ -231,7 +239,7 @@ export async function runSiteLoadManagement(
     }
   }
   // The cycle counts and sends from the same view of the records as its allocation.
-  const previous = withoutUnholdableCredits(read, managed);
+  const previous = read == null ? null : withEvseReadings(read, managed, nowMs);
   const connectorField = (stationDbId: string): Partial<AppliedAllocation> =>
     connectorStations.has(stationDbId) ? { method: 'evse_defaults' } : {};
 
@@ -319,6 +327,20 @@ export async function runSiteLoadManagement(
     }
     defaultsByStation.set(stationDbId, list);
   }
+  // A MaxExternalConstraintsId near the int32 maximum leaves no default profile id.
+  for (const [stationDbId, evseNumbers] of evseDefaultsWithoutProfileId(
+    evseDefaults,
+    stationById,
+  )) {
+    log.warn(
+      {
+        siteId: site.siteId,
+        stationId: stationById.get(stationDbId)?.stationId ?? stationDbId,
+        evseNumbers,
+      },
+      'EVSE default has no profile id below the int32 maximum, counted at its EVSE rating',
+    );
+  }
   const evsesByStation = new Map<string, AppliedEvseLimit[]>();
   for (const command of evseCommands) {
     const held = heldEvseOf(command);
@@ -335,18 +357,8 @@ export async function runSiteLoadManagement(
   // through the send transitions of the claims.
   // The credit profile the station may still hold: its entry's, or the stored
   // one a station without an entry starts from.
-  // A station that takes no stack level 2 profile refuses a credit profile
-  // (K01), so it cannot hold one and has no unknown credit to clear (review M2).
-  const takesNoCredit = new Set(managed.filter((s) => !takesCreditProfile(s)).map((s) => s.id));
-  const heldCreditOf = (stationDbId: string): AppliedCredit | undefined => {
-    const credit = stationCredit(
-      previousById.get(stationDbId),
-      storedLimits.get(stationDbId) ?? null,
-    );
-    return credit != null && takesNoCredit.has(stationDbId) && creditBoundUnknown(credit)
-      ? undefined
-      : credit;
-  };
+  const heldCreditOf = (stationDbId: string): AppliedCredit | undefined =>
+    stationCredit(previousById.get(stationDbId), storedLimits.get(stationDbId) ?? null);
   const carriedCredit = (stationDbId: string): AppliedCredit | undefined => {
     const credit = heldCreditOf(stationDbId);
     return credit != null && creditMayHold(credit.until, nowMs) ? credit : undefined;
@@ -365,8 +377,7 @@ export async function runSiteLoadManagement(
       ...(prev?.rejectedUnits != null ? { rejectedUnits: prev.rejectedUnits } : {}),
       ...(prev?.acceptedUnits != null ? { acceptedUnits: prev.acceptedUnits } : {}),
       ...(prev?.retiredDefaults != null ? { retiredDefaults: prev.retiredDefaults } : {}),
-      ...(prev?.retiredLimit != null ? { retiredLimit: prev.retiredLimit } : {}),
-      ...carriedTxProfiles(prev),
+      ...carriedRetiredEvses(prev),
       ...carriedSessionStops(prev, activeSessionIds),
       ...carriedCreditField(stationDbId),
     };
@@ -443,13 +454,7 @@ export async function runSiteLoadManagement(
     .map((a) => a.stationDbId)
     .filter((id) => {
       const credit = heldCreditOf(id);
-      return (
-        credit != null &&
-        creditBoundUnknown(credit) &&
-        !creditSentIdKnown(credit) &&
-        !creditRetryInBackoff(credit, nowMs) &&
-        creditClearDue(credit, nowMs)
-      );
+      return credit != null && !creditSentIdKnown(credit) && creditClearDue(credit, nowMs);
     });
   let loggedCreditIds: Map<string, number[]> | null = new Map();
   if (clearDueIds.length > 0 && sources.creditProfileIds != null) {
@@ -470,24 +475,8 @@ export async function runSiteLoadManagement(
     const prev = previousById.get(a.stationDbId);
     const base = baseKw.get(a.stationDbId);
     const heldCredit = heldCreditOf(a.stationDbId);
-    // A refused credit profile waits for its backoff; the station limit still goes out.
-    // A replacement the station refused once is cleared by its id meanwhile.
-    if (creditRetryInBackoff(heldCredit, nowMs)) {
-      const station = stationById.get(a.stationDbId);
-      if (
-        heldCredit != null &&
-        station != null &&
-        !creditBoundUnknown(heldCredit) &&
-        creditClearDue(heldCredit, nowMs)
-      ) {
-        creditClears.push({
-          stationId: a.stationId,
-          stationDbId: a.stationDbId,
-          profileIds: creditClearProfileIds(heldCredit, station),
-        });
-      }
-      continue;
-    }
+    // A refused or lost credit profile has no bound: it is cleared once its backoff passed.
+    if (creditRetryInBackoff(heldCredit, nowMs)) continue;
     const heldUnknown = heldCredit != null && creditBoundUnknown(heldCredit);
     if (heldUnknown) {
       const station = stationById.get(a.stationDbId);
@@ -539,14 +528,14 @@ export async function runSiteLoadManagement(
   }
 
   // A station on EVSE defaults whose defaults are all in force clears the
-  // station limit of its earlier method (not a held one, I10).
+  // station limit of its earlier method (not one a Charging Limit Check holds).
   const limitClears = managed
     .filter(
       (s) =>
         s.isOnline &&
         connectorStations.has(s.id) &&
         !heldStations.has(s.id) &&
-        retiredLimitClearDue(previousById.get(s.id), nowMs),
+        stationLimitClearDue(previousById.get(s.id), nowMs),
     )
     .map((s) => ({
       stationId: s.stationId,
@@ -555,19 +544,19 @@ export async function runSiteLoadManagement(
       profileIds: [s.profileId],
     }));
 
-  // A TxProfile a station on EVSE defaults may still hold is cleared by its
-  // exact id (safety spec I8d), on the station limit only once its transaction
-  // ended (the ledger stays bounded, review L2), never to a held station (I10).
+  // A retired TxProfile a station on EVSE defaults may still hold is cleared by
+  // its exact id, on the station limit only once its transaction ended (the list
+  // stays bounded), never to a station a Charging Limit Check holds.
   const txProfileClears = managed
     .filter((s) => s.isOnline && !heldStations.has(s.id))
     .map((s) => ({
       stationId: s.stationId,
       stationDbId: s.id,
-      profileIds: txProfileClearsDue(
+      profileIds: retiredEvseClearsDue(
         previousById.get(s.id),
         nowMs,
         new Set((s.sessions ?? []).map((session) => session.transactionId)),
-      ).map((t) => t.profileId),
+      ).map((e) => retiredEvseProfileId(s.stationId, e)),
     }))
     .filter((c) => c.profileIds.length > 0);
 
@@ -575,25 +564,6 @@ export async function runSiteLoadManagement(
   // their circuit, moved to another site): remove the limit.
   const managedIds = new Set(managed.map((s) => s.id));
   const released = (previous ?? []).filter((a) => !managedIds.has(a.stationDbId));
-  if (sources.recordHeld != null) {
-    try {
-      // An offline station is neither held nor released: a flap keeps its held time.
-      await sources.recordHeld(
-        [
-          ...managed.filter((s) => s.isOnline).map((s) => s.id),
-          ...released.map((a) => a.stationDbId),
-        ],
-        // The held-while-charging alert covers I10 holds, not an idle Charging Limit Check.
-        [...heldStations].filter((id) => {
-          const station = stationById.get(id);
-          return station == null || !heldForLimitCheck(station) || mayBeCharging(station);
-        }),
-        now,
-      );
-    } catch (err: unknown) {
-      log.warn({ err, siteId: site.siteId }, 'Held charging stations not recorded');
-    }
-  }
   if (sources.recordBreach != null) {
     await sources.recordBreach(allocation.unboundBreaches ?? [], now);
   }
@@ -674,7 +644,6 @@ export async function runSiteLoadManagement(
     nowMs,
     appliedAt: now,
     waitsExpired: sinceSendMs == null || sinceSendMs >= LOAD_MANAGEMENT_CUT_CONFIRM_MS,
-    withoutCredit: stationsWithoutCredit(managed),
     header: { ...header, kind: changed ? 'change' : 'refresh' },
     logEntries: allocationSendEntries(send, {
       stations: stationById,
@@ -797,14 +766,6 @@ export async function runLoadManagementCycle(
         ),
       );
       logFailures += result.logFailures;
-      if (options.templatesDirs != null) {
-        await alertHeldStations(
-          site.siteId,
-          log,
-          options.templatesDirs,
-          new Date(Date.now() + clockOffsetMs),
-        );
-      }
     } catch (err: unknown) {
       failedSites += 1;
       log.error({ err, siteId: site.siteId }, 'Load management cycle failed');

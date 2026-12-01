@@ -176,7 +176,7 @@ describe('fleet manager credit limit notices', () => {
     phone: undefined,
     firstName: 'Fleet',
     lastName: 'Manager',
-    language: 'ko',
+    language: 'zh',
     timezone: 'Asia/Seoul',
   };
 
@@ -195,7 +195,7 @@ describe('fleet manager credit limit notices', () => {
     const call = h.dispatchSystemNotification.mock.calls.find(
       (c) => (c[2] as { email: string }).email === 'manager@fleet.example',
     );
-    expect(call?.[2]).toMatchObject({ userId: 'usr_fm', language: 'ko', timezone: 'Asia/Seoul' });
+    expect(call?.[2]).toMatchObject({ userId: 'usr_fm', language: 'zh', timezone: 'Asia/Seoul' });
     expect(call?.[3]).toMatchObject({ fleetName: 'Acme', warningPercent: 80 });
 
     h.dispatchSystemNotification.mockClear();

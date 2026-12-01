@@ -11,12 +11,9 @@ import {
   isLoadAllocationReason,
   type LoadAllocationReason,
 } from '@evtivity/lib/load-allocation-reasons';
-import {
-  evseDefaultMightKw,
-  evseMightKw,
-  retiredDefaultClearsDue,
-  type AppliedAllocation,
-} from './load-limit-entries.js';
+import { evseDefaultMightKw, evseMightKw } from './load-limit-might.js';
+import { retiredDefaultClearsDue } from './load-limit-evse-records.js';
+import { type AppliedAllocation } from './load-limit-records.js';
 import type { EvseLimitResult } from './evse-limits.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
 import type { ChargingRateUnit, StationPowerInfo } from './load-management-model.js';
@@ -38,6 +35,8 @@ export interface AppliedEvseLimit {
   phaseToUseSinceMs?: number;
   /** The station refused or did not follow a phase choice: none is sent again for the session. */
   phaseToUseRefused?: boolean;
+  /** The window the TxProfile asks the EV to precondition in, ms (OCPP 2.1 depot plan). */
+  preconditioning?: { fromMs: number; toMs: number };
   /** What the station may hold for this TxProfile (absent: never sent). */
   limit?: LimitRecord;
 }
@@ -97,9 +96,8 @@ export function buildEvseLimitProfile(
           id: 1,
           startSchedule: startSchedule.toISOString(),
           chargingRateUnit: rateUnit,
-          chargingSchedulePeriod: [
+          chargingSchedulePeriod: preconditioningPeriods(
             {
-              startPeriod: 0,
               limit: Math.max(0, value),
               // AC only: a DC EVSE may refuse numberPhases (K01.FR.44).
               ...(limit.kind === 'ac' && limit.phases != null
@@ -110,11 +108,44 @@ export function buildEvseLimitProfile(
                 ? { phaseToUse: limit.phaseToUse }
                 : {}),
             },
-          ],
+            startSchedule.getTime(),
+            limit.preconditioning,
+          ),
         },
       ],
     },
   };
+}
+
+/**
+ * The periods of a TxProfile at one limit: with the depot plan's preconditioning
+ * window (OCPP 2.1 only; the caller sets it for 2.1 stations), the periods of the
+ * window carry `preconditioningRequest` (review M4), the limit unchanged.
+ */
+function preconditioningPeriods(
+  base: Record<string, unknown>,
+  startMs: number,
+  window: { fromMs: number; toMs: number } | undefined,
+): Array<Record<string, unknown>> {
+  if (window == null || !(window.toMs > startMs)) return [{ startPeriod: 0, ...base }];
+  const offset = (ms: number): number => Math.max(0, Math.floor((ms - startMs) / 1000));
+  const from = offset(window.fromMs);
+  const periods: Array<Record<string, unknown>> = [];
+  if (from > 0) periods.push({ startPeriod: 0, ...base });
+  periods.push({ startPeriod: from, ...base, preconditioningRequest: true });
+  periods.push({ startPeriod: offset(window.toMs), ...base });
+  return periods;
+}
+
+/** A stored preconditioning window, or nothing for a value that is not one. */
+function preconditioningOf(value: unknown): { preconditioning?: { fromMs: number; toMs: number } } {
+  if (value == null || typeof value !== 'object') return {};
+  const v = value as Record<string, unknown>;
+  const fromMs = v['fromMs'];
+  const toMs = v['toMs'];
+  return typeof fromMs === 'number' && typeof toMs === 'number' && toMs > fromMs
+    ? { preconditioning: { fromMs, toMs } }
+    : {};
 }
 
 /** The stored form of a limit sent in `rateUnit`. */
@@ -136,6 +167,7 @@ export function appliedEvseLimit(
       ? { phaseToUseSinceMs: limit.phaseToUseSinceMs }
       : {}),
     ...(limit.phaseToUseRefused === true ? { phaseToUseRefused: true } : {}),
+    ...(limit.preconditioning != null ? { preconditioning: { ...limit.preconditioning } } : {}),
   };
 }
 
@@ -172,6 +204,7 @@ export function parseAppliedEvseLimits(value: unknown): AppliedEvseLimit[] {
         ? { phaseToUseSinceMs: e['phaseToUseSinceMs'] }
         : {}),
       ...(e['phaseToUseRefused'] === true ? { phaseToUseRefused: true } : {}),
+      ...preconditioningOf(e['preconditioning']),
       ...(e['limit'] != null ? { limit: parseLimitRecord(e['limit']) } : {}),
     });
   }
@@ -408,6 +441,27 @@ export function evseDefaultCommands(
     }
   }
   return commands;
+}
+
+/**
+ * Per station, the EVSE numbers whose default has no profile id within the int32
+ * range (a MaxExternalConstraintsId near the int32 maximum): never sent, each
+ * counted at its EVSE rating (`evseDefaultCommands`).
+ */
+export function evseDefaultsWithoutProfileId(
+  values: ReadonlyMap<string, readonly EvseDefaultValue[]>,
+  stations: ReadonlyMap<string, StationPowerInfo>,
+): Map<string, number[]> {
+  const missing = new Map<string, number[]>();
+  for (const [stationDbId, list] of values) {
+    const station = stations.get(stationDbId);
+    if (station == null) continue;
+    const numbers = list
+      .filter((v) => loadManagementDefaultProfileId(station.profileId, v.evseNumber) == null)
+      .map((v) => v.evseNumber);
+    if (numbers.length > 0) missing.set(stationDbId, numbers);
+  }
+  return missing;
 }
 
 /** A default the station may still hold that it no longer needs: cleared by its id. */

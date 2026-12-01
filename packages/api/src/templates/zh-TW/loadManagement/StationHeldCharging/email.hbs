@@ -6,10 +6,10 @@
 >充電樁未受負載管理</h2>
 <p
   style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->充電樁 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}自 {{heldSince}} 起在充電，但負載管理無法確認其限值。負載管理為其預留功率，並在其充電工作階段結束後傳送限值。</p>
-{{#if breachNode}}<p
+>{{#if breachForeignProfile}}充電樁 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}持有在負載管理之外設定的充電設定檔，負載管理的限值無法約束它，因此負載管理按其最大功率計算，直到該設定檔被移除。{{else}}充電樁 {{stationId}}{{#if siteName}}（{{siteName}}）{{/if}}未回應負載管理傳送的限值，因此負載管理按其最大功率計算，直到它回應。{{/if}}</p>
+<p
   style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->它與其他無法限值的充電樁一起，現在使 {{breachNode}} 超過其限值。負載管理已無法處理：請立即採取措施。</p>{{/if}}
+>它與其他無法限值的充電樁一起，現在使 {{breachNode}} 超過其限值。負載管理已無法處理：請立即採取措施。</p>
 <p
   style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
 >如果持續如此，請檢查充電樁的連線及其對充電設定檔的回應。</p>

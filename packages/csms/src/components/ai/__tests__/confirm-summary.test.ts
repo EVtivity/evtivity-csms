@@ -6,12 +6,11 @@ import i18next, { type i18n } from 'i18next';
 import en from '../../../i18n/locales/en.json';
 import de from '../../../i18n/locales/de.json';
 import es from '../../../i18n/locales/es.json';
-import ko from '../../../i18n/locales/ko.json';
 import zh from '../../../i18n/locales/zh.json';
 import zhTW from '../../../i18n/locales/zh-TW.json';
 import { confirmSummary, humanToolName, type ConfirmSummaryInput } from '../confirm-summary';
 
-const LOCALES = { en, de, es, ko, zh, 'zh-TW': zhTW } as const;
+const LOCALES = { en, de, es, zh, 'zh-TW': zhTW } as const;
 type Lang = keyof typeof LOCALES;
 
 let instance: i18n;
@@ -51,7 +50,7 @@ function keys(value: unknown, prefix = ''): string[] {
 }
 
 describe('confirmSummary', () => {
-  it('has the same confirmAction keys in all six locales', () => {
+  it('has the same confirmAction keys in all five locales', () => {
     const expected = keys(en.ai.confirmAction).sort();
     for (const [lang, locale] of Object.entries(LOCALES)) {
       expect(keys(locale.ai.confirmAction).sort(), lang).toEqual(expected);
@@ -62,7 +61,6 @@ describe('confirmSummary', () => {
     ['en', 'Reset station IOCHARGER-002 (when idle)'],
     ['de', 'Station IOCHARGER-002 zurücksetzen (im Leerlauf)'],
     ['es', 'Reiniciar la estación IOCHARGER-002 (cuando esté inactiva)'],
-    ['ko', '충전소 IOCHARGER-002 재설정 (유휴 상태일 때)'],
     ['zh', '重置充电桩 IOCHARGER-002（空闲时）'],
     ['zh-TW', '重設充電樁 IOCHARGER-002（閒置時）'],
   ] as const)('describes an OCPP 2.1 reset (%s)', (lang, text) => {

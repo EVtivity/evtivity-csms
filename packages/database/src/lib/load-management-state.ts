@@ -3,18 +3,12 @@
 
 import type postgres from 'postgres';
 import {
-  EVSE_LIMIT_REFUSALS_BEFORE_FALLBACK,
-  EVSE_LIMITS_REFUSAL_RETRY_MS,
   evseDefaultsOnly,
   isEvseDefaultsMethod,
   isLoadLimitMethod,
   type LoadLimitMethod,
 } from '@evtivity/lib/load-allocation';
-import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
 import {
-  creditClearResolves,
-  creditTransition,
-  limitMightKw,
   limitTransition,
   parseLimitRecord,
   UNKNOWN_LIMIT,
@@ -29,9 +23,6 @@ import { currentLoadManagementFence } from './load-management-fence.js';
 // writer (a method change) are the only other writers of that column and of `applied_at`.
 
 export type LoadManagementRateUnit = 'A' | 'W';
-
-/** Per-EVSE limit refusals count toward the fallback only within this window, ms. */
-export const EVSE_LIMIT_REFUSAL_WINDOW_MS = 24 * 60 * 60_000;
 
 /**
  * The station's load management profile may be gone (an accepted
@@ -65,23 +56,18 @@ export type StationLimitEvent =
   /** The reply to the credit profile (stack level 2) of `commandId`. */
   | { type: 'creditReply'; accepted: boolean; commandId: string | null }
   /**
-   * The answer to one ClearChargingProfile `commandId` load management sent for
-   * a credit profile of no known bound: `resolved` for Accepted or Unknown (that
-   * id holds none now), else an error or no answer; `notSent`: it
-   * never reached the station (offline), so it goes out again with no backoff.
+   * The answer to one ClearChargingProfile `commandId` load management sent (a
+   * credit profile, the station limit of an earlier method, a retired default,
+   * a TxProfile): `resolved` for Accepted or Unknown (that id holds none now),
+   * else an error; `notSent`: no answer, so it goes out again with no backoff.
    */
   | { type: 'creditClearReply'; resolved: boolean; commandId: string; notSent?: boolean }
-  /**
-   * The reply to the TxProfile of `transactionId` load management sent;
-   * `phaseRefused`: a refusal of a TxProfile that named a phase (phaseToUse),
-   * which the next one leaves out, so it starts no backoff.
-   */
+  /** The reply to the TxProfile of `transactionId` load management sent. */
   | {
       type: 'evseReply';
       accepted: boolean;
       commandId: string | null;
       transactionId: string;
-      phaseRefused?: boolean;
     }
   /** The reply to the TxDefaultProfile load management sent on EVSE `evseNumber`. */
   | { type: 'defaultReply'; accepted: boolean; commandId: string | null; evseNumber: number }
@@ -93,37 +79,24 @@ export type StationLimitEvent =
       credit?: boolean;
       /** The EVSE of a TxDefaultProfile. */
       evseDefault?: number;
+      /**
+       * The command timed out at the OCPP server (no reply in time, or it gave up
+       * behind an unanswered call): the record backs off as after a refusal (I9).
+       */
+      timedOut?: boolean;
     }
   /** An accepted clear that may have removed the defaults of these EVSEs (`all`: every one). */
   | { type: 'defaultsCleared'; evseNumbers: number[] | 'all' }
   /** The station no longer has the transaction (TxNotFound): its record goes. */
   | { type: 'evseGone'; transactionId: string }
-  /** A TxProfile another sender sent for the transaction (ISO 15118): it may hold `kw`. */
-  | { type: 'evseSend'; transactionId: string; commandId: string; kw: number }
   /**
    * The operator changed the station's limit method (the method route): nothing
    * is cleared at once. Its defaults are retired (cleared by the cycle, counted
-   * until confirmed); moving to EVSE defaults, the station limit the
-   * station may hold is retired too, cleared once every connector default is in
-   * force (a credit profile ends by its validTo).
+   * until confirmed); moving to EVSE defaults, the station limit record stays
+   * and bounds the station until the cycle's clear of it is accepted, once every
+   * connector default is in force (a credit profile ends by its validTo).
    */
   | { type: 'methodChanged'; toEvseDefaults: boolean }
-  /**
-   * A TxProfile another sender (ISO 15118, the depot plan, an operator) is about
-   * to send: recorded before the publish, so the station counts at what it may
-   * hold on that EVSE (`kw`, null for its rating) until the profile is cleared
-   * by `profileId` or its transaction ends (safety spec I8d).
-   */
-  | {
-      type: 'txProfileSent';
-      evseNumber: number;
-      profileId: number;
-      transactionId: string;
-      commandId: string;
-      kw: number | null;
-    }
-  /** The answer to the TxProfile send of `commandId`: `lost` when the station never decided. */
-  | { type: 'txProfileReply'; outcome: 'accepted' | 'rejected' | 'lost'; commandId: string }
   /** The station ended the transaction: its TxProfiles end with it (1.6 errata 3.8, K01.FR.32). */
   | { type: 'txProfileEnded'; transactionId: string }
   /** A boot, or an accepted clear that may have removed the station limit. */
@@ -149,31 +122,23 @@ function recordEvent(event: StationLimitEvent, atMs: number): LimitEvent | null 
     case 'evseReply':
     case 'defaultReply':
       if (event.commandId == null) return null;
-      if (event.accepted) return { type: 'accepted', commandId: event.commandId };
-      return event.type === 'evseReply' && event.phaseRefused === true
-        ? { type: 'rejected', commandId: event.commandId, atMs, backoff: false }
-        : { type: 'rejected', commandId: event.commandId, atMs };
+      // An EVSE counts at its earlier limit until a reading taken after this reply.
+      if (event.accepted) return { type: 'accepted', commandId: event.commandId, atMs };
+      return { type: 'rejected', commandId: event.commandId, atMs };
     case 'creditClearReply':
       if (event.resolved) return { type: 'accepted', commandId: event.commandId };
       return event.notSent === true
-        ? { type: 'unpublished', commandId: event.commandId }
+        ? { type: 'timeout', commandId: event.commandId }
         : { type: 'rejected', commandId: event.commandId, atMs };
-    case 'evseSend':
-      return { type: 'send', commandId: event.commandId, kw: event.kw };
     case 'notSent':
-      return { type: 'timeout', commandId: event.commandId };
+      return event.timedOut === true
+        ? { type: 'timeout', commandId: event.commandId, atMs, backoff: true }
+        : { type: 'timeout', commandId: event.commandId };
     case 'boot':
       return { type: 'boot' };
     case 'cleared':
     case 'defaultsCleared':
       return { type: 'cleared', answered: true };
-    case 'txProfileSent':
-      return { type: 'send', commandId: event.commandId, kw: event.kw ?? 0 };
-    case 'txProfileReply':
-      if (event.outcome === 'accepted') return { type: 'accepted', commandId: event.commandId };
-      return event.outcome === 'lost'
-        ? { type: 'timeout', commandId: event.commandId }
-        : { type: 'rejected', commandId: event.commandId, atMs };
     case 'txProfileEnded':
     case 'methodChanged':
     case 'sessionStopSent':
@@ -184,188 +149,153 @@ function recordEvent(event: StationLimitEvent, atMs: number): LimitEvent | null 
   }
 }
 
+/** True while a stored record waits for the answer to its clear (a send of no limit). */
+function awaitsClear(record: LimitRecord): boolean {
+  return record.state === 'awaiting' && record.sentKw == null;
+}
+
 /**
- * The entry after the answer to a ClearChargingProfile of a retired default
- * (`retiredDefaults`): Accepted or Unknown for the last clear of its record
- * drops it, anything else moves it like a credit clear (an error or a refusal
- * starts a backoff, an unsent clear is sent again). Null when no retired
- * default waits for that command.
+ * True while the answer to a stored record's clear may still land on it: it
+ * waits for it, or lost it (no answer in time). A late Accepted or Rejected of
+ * that command still settles a lost record (R6: a refusal or a timeout backs off).
  */
-function retiredAfterClearReply(
+function clearUnsettled(record: LimitRecord): boolean {
+  return (record.state === 'awaiting' || record.state === 'lost') && record.sentKw == null;
+}
+
+/**
+ * The transition of a clear record when one command of the send it waits on
+ * failed: the station answers in order, so a refusal or no answer of any of them
+ * refuses the record or leaves it lost (R6). Only a command of that send moves it:
+ * a late answer to an earlier send awaits nothing. Null otherwise.
+ */
+function clearSendFailure(
+  record: LimitRecord,
+  event: Extract<StationLimitEvent, { type: 'creditClearReply' }>,
+  atMs: number,
+): LimitEvent | null {
+  if (event.resolved || record.commandId == null || !clearUnsettled(record)) return null;
+  const ofSend =
+    record.commandId === event.commandId ||
+    (record.clearCommandIds ?? []).includes(event.commandId);
+  if (!ofSend) return null;
+  return event.notSent === true
+    ? { type: 'timeout', commandId: record.commandId }
+    : { type: 'rejected', commandId: record.commandId, atMs };
+}
+
+/**
+ * The credit after its clear was accepted, while it carries refusals: no credit
+ * profile holds, so it counts at 0 kW, and its refusal count and backoff stay
+ * (R6, review L2), so a station that keeps refusing its credit profile is sent
+ * it again only after a doubling wait. Its end moves to the backoff's end at
+ * least, so the backoff gates the next send. Null without refusals: the credit
+ * record ends.
+ */
+function creditAfterAcceptedClear(
+  credit: Record<string, unknown>,
+  record: LimitRecord,
+): Record<string, unknown> | null {
+  if (record.refusals == null || record.refusals <= 0 || record.commandId == null) return null;
+  const until = typeof credit['until'] === 'string' ? Date.parse(credit['until']) : Number.NaN;
+  const end = Math.max(Number.isFinite(until) ? until : 0, record.retryAfterMs ?? 0);
+  return {
+    ...credit,
+    until: new Date(end).toISOString(),
+    limit: {
+      state: 'accepted',
+      commandId: record.commandId,
+      sentKw: 0,
+      mightKw: 0,
+      refusals: record.refusals,
+      ...(record.retryAfterMs != null ? { retryAfterMs: record.retryAfterMs } : {}),
+    } satisfies LimitRecord,
+  };
+}
+
+function recordOf(value: unknown): LimitRecord {
+  return value != null && typeof value === 'object'
+    ? parseLimitRecord((value as Record<string, unknown>)['limit'])
+    : UNKNOWN_LIMIT;
+}
+
+/**
+ * The entry after the answer to a ClearChargingProfile load management sent:
+ * the record waiting on `commandId` (the station limit, the credit, a retired
+ * default, a retired EVSE TxProfile) moves by `transition`. Accepted or Unknown drops the
+ * credit, the retired default and the retired EVSE record; the station limit stays
+ * as an accepted clear. A credit clear goes out as one command per id and its
+ * record waits on the last, so a failure of any of them lands on it. Null when
+ * no record waits for that command.
+ */
+function entryAfterClearReply(
   entry: Record<string, unknown>,
   event: Extract<StationLimitEvent, { type: 'creditClearReply' }>,
   transition: LimitEvent | null,
+  atMs: number,
 ): Record<string, unknown> | null {
   if (transition == null) return null;
-  const retiredLimit = entry['retiredLimit'];
-  if (retiredLimit != null && typeof retiredLimit === 'object') {
-    const limit = parseLimitRecord(retiredLimit);
-    if (limit.pendingClears?.includes(event.commandId) === true) {
-      if (event.resolved && creditClearResolves(limit, event.commandId)) {
-        // The station holds no station limit now: its record is unknown.
-        const next: Record<string, unknown> = {
-          ...entry,
-          limit: limitTransition(parseLimitRecord(entry['limit']), { type: 'cleared' }),
-        };
-        delete next['retiredLimit'];
-        return next;
-      }
-      return { ...entry, retiredLimit: creditTransition(limit, transition) };
+  const limit = parseLimitRecord(entry['limit']);
+  const limitFailed = clearSendFailure(limit, event, atMs);
+  if (limitFailed != null) return { ...entry, limit: limitTransition(limit, limitFailed) };
+  if (limit.commandId === event.commandId && clearUnsettled(limit) && event.resolved) {
+    return { ...entry, limit: limitTransition(limit, transition) };
+  }
+  const credit = entry['credit'];
+  if (credit != null && typeof credit === 'object') {
+    const c = credit as Record<string, unknown>;
+    const record = parseLimitRecord(c['limit']);
+    const failed = clearSendFailure(record, event, atMs);
+    if (failed != null)
+      return { ...entry, credit: { ...c, limit: limitTransition(record, failed) } };
+    if (event.resolved && record.commandId === event.commandId && clearUnsettled(record)) {
+      const kept = creditAfterAcceptedClear(c, record);
+      if (kept != null) return { ...entry, credit: kept };
+      const next = { ...entry };
+      delete next['credit'];
+      return next;
     }
   }
-  const tx = txProfileAfterClearReply(entry, event, transition);
-  if (tx != null) return tx;
-  const list = entry['retiredDefaults'];
-  if (!Array.isArray(list)) return null;
-  const at = list.findIndex((d) => {
-    if (d == null || typeof d !== 'object') return false;
-    const pending = parseLimitRecord((d as Record<string, unknown>)['limit']).pendingClears;
-    return pending?.includes(event.commandId) === true;
-  });
-  if (at < 0) return null;
-  const record = list[at] as Record<string, unknown>;
-  const limit = parseLimitRecord(record['limit']);
-  if (event.resolved && creditClearResolves(limit, event.commandId)) {
-    const kept = list.filter((_, i) => i !== at);
-    const next: Record<string, unknown> = { ...entry, retiredDefaults: kept };
-    if (kept.length === 0) delete next['retiredDefaults'];
-    return next;
-  }
-  return {
-    ...entry,
-    retiredDefaults: (list as unknown[]).map((d, i) =>
-      i === at ? { ...record, limit: creditTransition(limit, transition) } : d,
-    ),
-  };
-}
-
-/** The entry after the answer to a clear of a TxProfile of another sender; null when none waits for it. */
-function txProfileAfterClearReply(
-  entry: Record<string, unknown>,
-  event: Extract<StationLimitEvent, { type: 'creditClearReply' }>,
-  transition: LimitEvent,
-): Record<string, unknown> | null {
-  const raw = entry['txProfiles'];
-  if (!Array.isArray(raw)) return null;
-  const list = raw as unknown[];
-  const at = list.findIndex((t) => {
-    if (t == null || typeof t !== 'object') return false;
-    const pending = parseLimitRecord((t as Record<string, unknown>)['limit']).pendingClears;
-    return pending?.includes(event.commandId) === true;
-  });
-  if (at < 0) return null;
-  const record = list[at] as Record<string, unknown>;
-  const limit = parseLimitRecord(record['limit']);
-  if (event.resolved && creditClearResolves(limit, event.commandId)) {
-    return withTxProfiles(
-      entry,
-      list.filter((_, i) => i !== at),
-    );
-  }
-  return withTxProfiles(
-    entry,
-    list.map((t, i) => (i === at ? { ...record, limit: creditTransition(limit, transition) } : t)),
-  );
-}
-
-function withTxProfiles(entry: Record<string, unknown>, list: unknown[]): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...entry, txProfiles: list };
-  if (list.length === 0) delete next['txProfiles'];
-  return next;
-}
-
-/** The entry's per-EVSE TxProfiles (`evses`) as TxProfile ledger records, by their exact id. */
-function txProfileRecordsOfEvseLimits(
-  entry: Record<string, unknown>,
-  atMs: number,
-): Record<string, unknown>[] {
-  const stationOcppId = entry['stationId'];
-  if (typeof stationOcppId !== 'string') return [];
-  const result: Record<string, unknown>[] = [];
-  for (const e of entry['evses'] as unknown[]) {
-    if (e == null || typeof e !== 'object') continue;
-    const evse = e as Record<string, unknown>;
-    const transactionId = evse['transactionId'];
-    const evseNumber = evse['evseNumber'];
-    if (typeof transactionId !== 'string' || typeof evseNumber !== 'number') continue;
-    const limit = evse['limit'] != null ? parseLimitRecord(evse['limit']) : UNKNOWN_LIMIT;
-    result.push({
-      evseNumber,
-      profileId: chargingNeedsProfileId(stationOcppId, transactionId),
-      transactionId,
-      mightKw: limitMightKw(limit),
-      sentKw: limit.sentKw ?? null,
-      sentAtMs: atMs,
-      limit,
+  for (const key of ['retiredDefaults', 'retiredEvses'] as const) {
+    const raw = entry[key];
+    if (!Array.isArray(raw)) continue;
+    const list = raw as unknown[];
+    const at = list.findIndex((d) => {
+      const record = recordOf(d);
+      return clearUnsettled(record) && record.commandId === event.commandId;
     });
+    if (at < 0) continue;
+    const kept = event.resolved
+      ? list.filter((_, i) => i !== at)
+      : list.map((d, i) =>
+          i === at
+            ? { ...(d as Record<string, unknown>), limit: limitTransition(recordOf(d), transition) }
+            : d,
+        );
+    if (kept.length > 0) return { ...entry, [key]: kept };
+    return Object.fromEntries(Object.entries(entry).filter(([k]) => k !== key));
   }
-  return result;
+  return null;
 }
 
-function txProfileRecords(entry: Record<string, unknown>): Record<string, unknown>[] {
-  const list = entry['txProfiles'];
-  return Array.isArray(list)
-    ? (list as unknown[]).filter(
-        (t): t is Record<string, unknown> => t != null && typeof t === 'object',
-      )
-    : [];
-}
-
-/** The entry after a TxProfile send, its reply or its transaction's end. */
-function entryAfterTxProfileEvent(
+/** The entry without the retired EVSE records of `transactionId`: its TxProfile ended with it. */
+function withoutRetiredEvsesOf(
   entry: Record<string, unknown>,
-  event: Extract<
-    StationLimitEvent,
-    { type: 'txProfileSent' } | { type: 'txProfileReply' } | { type: 'txProfileEnded' }
-  >,
-  transition: LimitEvent | null,
-  atMs: number,
+  transactionId: string,
 ): Record<string, unknown> {
-  const list = txProfileRecords(entry);
-  if (event.type === 'txProfileEnded') {
-    const kept = list.filter((t) => t['transactionId'] !== event.transactionId);
-    return kept.length === list.length ? entry : withTxProfiles(entry, kept);
-  }
-  if (transition == null) return entry;
-  if (event.type === 'txProfileReply') {
-    const moved = list.map((t) => {
-      const limit = parseLimitRecord(t['limit']);
-      if (limit.commandId !== event.commandId) return t;
-      const next = limitTransition(limit, transition);
-      if (next === limit) return t;
-      // Accepted: the station now holds only the profile of that send.
-      return event.outcome === 'accepted'
-        ? { ...t, mightKw: typeof t['sentKw'] === 'number' ? t['sentKw'] : null, limit: next }
-        : { ...t, limit: next };
-    });
-    return moved.some((t, i) => t !== list[i]) ? withTxProfiles(entry, moved) : entry;
-  }
-  const at = list.findIndex(
-    (t) => t['profileId'] === event.profileId && t['evseNumber'] === event.evseNumber,
+  const raw = entry['retiredEvses'];
+  if (!Array.isArray(raw)) return entry;
+  const list = raw as unknown[];
+  const kept = list.filter(
+    (e) =>
+      e == null ||
+      typeof e !== 'object' ||
+      (e as Record<string, unknown>)['transactionId'] !== transactionId,
   );
-  const prior = at >= 0 ? list[at] : undefined;
-  const priorMight = prior?.['mightKw'];
-  // The station may hold the earlier profile of that id until the new one is accepted.
-  const mightKw =
-    event.kw == null || (prior != null && typeof priorMight !== 'number')
-      ? null
-      : Math.max(event.kw, typeof priorMight === 'number' ? priorMight : 0);
-  const record = {
-    evseNumber: event.evseNumber,
-    profileId: event.profileId,
-    transactionId: event.transactionId,
-    mightKw,
-    sentKw: event.kw,
-    sentAtMs: atMs,
-    limit: limitTransition(
-      prior != null ? parseLimitRecord(prior['limit']) : UNKNOWN_LIMIT,
-      transition,
-    ),
-  };
-  return withTxProfiles(
-    entry,
-    at >= 0 ? list.map((t, i) => (i === at ? record : t)) : [...list, record],
-  );
+  if (kept.length === list.length) return entry;
+  const next: Record<string, unknown> = { ...entry, retiredEvses: kept };
+  if (kept.length === 0) delete next['retiredEvses'];
+  return next;
 }
 
 /**
@@ -401,35 +331,15 @@ export function stationEntryAfterEvent(
     next['limit'] = limitTransition(record, transition);
     return next;
   }
-  if (
-    event.type === 'txProfileSent' ||
-    event.type === 'txProfileReply' ||
-    event.type === 'txProfileEnded'
-  ) {
-    return entryAfterTxProfileEvent(entry, event, transition, atMs);
-  }
+  if (event.type === 'txProfileEnded') return withoutRetiredEvsesOf(entry, event.transactionId);
   if (event.type === 'creditClearReply') {
-    const retired = retiredAfterClearReply(entry, event, transition);
-    if (retired != null) return retired;
-    const credit = entry['credit'];
-    if (transition == null || credit == null || typeof credit !== 'object') return entry;
-    const c = credit as Record<string, unknown>;
-    const record = parseLimitRecord(c['limit']);
-    // The last clear answered: the station holds none of the credit profiles they named.
-    // A cleared refused replacement keeps its record for the backoff of that refusal.
-    const refusedReplacement = record.mightKw != null && record.retryAfterMs != null;
-    if (event.resolved && creditClearResolves(record, event.commandId) && !refusedReplacement) {
-      const next = { ...entry };
-      delete next['credit'];
-      return next;
-    }
-    return { ...entry, credit: { ...c, limit: creditTransition(record, transition) } };
+    return entryAfterClearReply(entry, event, transition, atMs) ?? entry;
   }
   if (event.type === 'creditReply' || (event.type === 'notSent' && event.credit === true)) {
     const credit = entry['credit'];
     if (transition == null || credit == null || typeof credit !== 'object') return entry;
     const c = credit as Record<string, unknown>;
-    const limit = creditTransition(parseLimitRecord(c['limit']), transition);
+    const limit = limitTransition(parseLimitRecord(c['limit']), transition);
     return { ...entry, credit: { ...c, limit } };
   }
   if (
@@ -471,7 +381,7 @@ export function stationEntryAfterEvent(
         const record = d as Record<string, unknown>;
         if (!matches(record['evseNumber']) || record['limit'] == null) return d;
         const current = parseLimitRecord(record['limit']);
-        if (current.state === 'clearing') return d;
+        if (awaitsClear(current)) return d;
         return { ...record, limit: limitTransition(current, transition) };
       });
     }
@@ -494,8 +404,8 @@ export function stationEntryAfterEvent(
       : entry;
   }
   if (event.type === 'methodChanged') {
-    // The entry follows the new method at once; a retired station limit stays
-    // until a clear of it is answered, whatever the method.
+    // The entry follows the new method at once; the station limit record stays
+    // and keeps counting until a clear of it is accepted, whatever the method.
     const next: Record<string, unknown> = { ...entry };
     // The defaults of the old method count in its own terms: retired, cleared and
     // counted at their EVSE rating until confirmed, before a default of the new one goes out.
@@ -510,31 +420,22 @@ export function stationEntryAfterEvent(
     const retiredEvses = new Set(retired.map(evseOf));
     const all = [...retired, ...current.filter((d) => !retiredEvses.has(evseOf(d)))];
     delete next['evseDefaults'];
+    delete next['retiredLimit'];
     if (all.length > 0) next['retiredDefaults'] = all;
-    // Load management's own TxProfiles stay counted as ledger records until a clear is answered.
-    const ownTx = Array.isArray(entry['evses']) ? txProfileRecordsOfEvseLimits(entry, atMs) : [];
+    // Load management's own TxProfiles stay counted as retired EVSE records until a clear is answered.
+    if (Array.isArray(entry['evses'])) {
+      const evses = entry['evses'] as unknown[];
+      const txOf = (e: unknown): unknown =>
+        e != null && typeof e === 'object' ? (e as Record<string, unknown>)['transactionId'] : null;
+      const moving = new Set(evses.map(txOf));
+      const earlier = Array.isArray(entry['retiredEvses'])
+        ? (entry['retiredEvses'] as unknown[]).filter((e) => !moving.has(txOf(e)))
+        : [];
+      next['retiredEvses'] = [...earlier, ...evses];
+    }
     delete next['evses'];
-    if (ownTx.length > 0) {
-      const same = (a: Record<string, unknown>, b: Record<string, unknown>) =>
-        a['profileId'] === b['profileId'] && a['evseNumber'] === b['evseNumber'];
-      const kept = txProfileRecords(entry).filter((t) => !ownTx.some((r) => same(r, t)));
-      next['txProfiles'] = [...kept, ...ownTx];
-    }
-    if (event.toEvseDefaults) {
-      next['method'] = 'evse_defaults';
-      if (next['retiredLimit'] == null) next['retiredLimit'] = UNKNOWN_LIMIT;
-    } else {
-      delete next['method'];
-      // The retired station limit has the station limit's id: its clear may remove
-      // the limit, so the limit is unknown until a new one is accepted.
-      if (next['retiredLimit'] != null) {
-        delete next['retiredLimit'];
-        next['limit'] = limitTransition(
-          entry['limit'] != null ? parseLimitRecord(entry['limit']) : UNKNOWN_LIMIT,
-          { type: 'cleared' },
-        );
-      }
-    }
+    if (event.toEvseDefaults) next['method'] = 'evse_defaults';
+    else delete next['method'];
     return next;
   }
   if (event.type === 'boot' || event.type === 'cleared') {
@@ -547,7 +448,7 @@ export function stationEntryAfterEvent(
     // The EVSE TxProfiles end with a boot, and a boot may drop the defaults;
     // a clear of the station limit leaves both.
     if (event.type === 'boot') {
-      for (const key of ['evses', 'evseDefaults', 'retiredDefaults', 'txProfiles'] as const) {
+      for (const key of ['evses', 'evseDefaults', 'retiredDefaults', 'retiredEvses'] as const) {
         if (!Array.isArray(entry[key])) continue;
         next[key] = (entry[key] as unknown[]).map((e) =>
           e != null && typeof e === 'object'
@@ -558,16 +459,19 @@ export function stationEntryAfterEvent(
     }
     return next;
   }
-  if (!Array.isArray(entry['evses'])) return entry;
-  const evses = entry['evses'] as unknown[];
+  // The station no longer has the transaction: no TxProfile of it holds, retired or not.
+  const current =
+    event.type === 'evseGone' ? withoutRetiredEvsesOf(entry, event.transactionId) : entry;
+  if (!Array.isArray(current['evses'])) return current;
+  const evses = current['evses'] as unknown[];
   const matches = (e: unknown): boolean =>
     e != null &&
     typeof e === 'object' &&
     (e as Record<string, unknown>)['transactionId'] === event.transactionId;
   if (event.type === 'evseGone') {
     const kept = evses.filter((e) => !matches(e));
-    if (kept.length === evses.length) return entry;
-    const next: Record<string, unknown> = { ...entry, evses: kept };
+    if (kept.length === evses.length) return current;
+    const next: Record<string, unknown> = { ...current, evses: kept };
     if (kept.length === 0) delete next['evses'];
     return next;
   }
@@ -711,11 +615,12 @@ export function allocationsAfterStationEvent(
   const changed = next.length !== entries.length || next.some((e, i) => e !== entries[i]);
   // A refusal asks for nothing: its record waits for its backoff, and the
   // station stays reserved until it accepts a limit.
+  // A timed-out send waits for its backoff like a refusal (I9): it asks for no resend.
   const resend =
     event.type === 'boot' ||
     event.type === 'cleared' ||
     event.type === 'defaultsCleared' ||
-    event.type === 'notSent';
+    (event.type === 'notSent' && event.timedOut !== true);
   return { next, changed, resend };
 }
 
@@ -834,132 +739,6 @@ export async function writeLoadManagementRecords(
 }
 
 /**
- * The station refused (or answered with an error) the per-EVSE limit load
- * management sent for `transactionId`. Counts only while that transaction is
- * active and in the EVSE limits stored for the station (a refused depot plan
- * or ISO 15118 TxProfile, or one whose transaction ended, counts nothing),
- * and never for reason code TxNotFound (K01.FR.09: the transaction is gone).
- * After `EVSE_LIMIT_REFUSALS_BEFORE_FALLBACK` such refusals with no accepted
- * one between, the last within `EVSE_LIMIT_REFUSAL_WINDOW_MS` of the one
- * before (an older count starts again at this refusal,
- * `evse_limit_refusal_at`), it gets one station limit only (`evse_limits_refused_at`, read
- * for `EVSE_LIMITS_REFUSAL_RETRY_MS`) and its site sends again on the next
- * cycle. Returns true when it was marked.
- */
-export async function markEvseLimitsRefused(
-  sql: postgres.Sql,
-  stationUuid: string,
-  transactionId: string,
-  reasonCode: string | null = null,
-): Promise<boolean> {
-  if (reasonCode === 'TxNotFound') return false;
-  const retrySeconds = EVSE_LIMITS_REFUSAL_RETRY_MS / 1000;
-  const windowSeconds = EVSE_LIMIT_REFUSAL_WINDOW_MS / 1000;
-  const rows = await sql<{ marked: number }[]>`
-    WITH counted AS (
-      UPDATE charging_stations cs
-      SET evse_limit_refusals = CASE
-            WHEN (CASE
-              WHEN cs.evse_limit_refusal_at IS NULL
-                OR cs.evse_limit_refusal_at < now() - make_interval(secs => ${windowSeconds})
-                THEN 0
-              ELSE cs.evse_limit_refusals
-            END) + 1 >= ${EVSE_LIMIT_REFUSALS_BEFORE_FALLBACK} THEN 0
-            ELSE (CASE
-              WHEN cs.evse_limit_refusal_at IS NULL
-                OR cs.evse_limit_refusal_at < now() - make_interval(secs => ${windowSeconds})
-                THEN 0
-              ELSE cs.evse_limit_refusals
-            END) + 1
-          END,
-          evse_limits_refused_at = CASE
-            WHEN (CASE
-              WHEN cs.evse_limit_refusal_at IS NULL
-                OR cs.evse_limit_refusal_at < now() - make_interval(secs => ${windowSeconds})
-                THEN 0
-              ELSE cs.evse_limit_refusals
-            END) + 1 >= ${EVSE_LIMIT_REFUSALS_BEFORE_FALLBACK} THEN now()
-            ELSE cs.evse_limits_refused_at
-          END,
-          evse_limit_refusal_at = now()
-      WHERE cs.id = ${stationUuid}
-        AND (
-          cs.evse_limits_refused_at IS NULL
-          OR cs.evse_limits_refused_at < now() - make_interval(secs => ${retrySeconds})
-        )
-        AND EXISTS (
-          SELECT 1 FROM charging_sessions s
-          WHERE s.station_id = cs.id
-            AND s.transaction_id = ${transactionId}
-            AND s.status = 'active'
-        )
-        AND EXISTS (
-          SELECT 1
-          FROM site_load_management slm,
-            jsonb_array_elements(
-              CASE WHEN jsonb_typeof(slm.applied_allocations) = 'array'
-                THEN slm.applied_allocations ELSE '[]'::jsonb END
-            ) AS a(e),
-            jsonb_array_elements(
-              CASE WHEN jsonb_typeof(a.e -> 'evses') = 'array'
-                THEN a.e -> 'evses' ELSE '[]'::jsonb END
-            ) AS v(x)
-          WHERE slm.site_id = cs.site_id
-            AND slm.is_enabled = true
-            AND a.e ->> 'stationDbId' = cs.id
-            AND v.x ->> 'transactionId' = ${transactionId}
-        )
-      RETURNING cs.site_id, cs.evse_limits_refused_at = now() AS marked
-    ),
-    marked AS (
-      SELECT site_id FROM counted WHERE marked
-    ),
-    -- Only the fallback sends again at once (the station then gets one station
-    -- limit); a counted refusal waits for the backoff of its record.
-    stale AS (
-      UPDATE site_load_management slm
-      SET applied_at = NULL
-      FROM marked
-      WHERE slm.site_id = marked.site_id AND slm.is_enabled = true
-      RETURNING slm.site_id
-    )
-    SELECT count(*)::int AS marked FROM marked
-  `;
-  return (rows[0]?.marked ?? 0) > 0;
-}
-
-/** The station accepted a per-EVSE limit: its refusals start again from zero. */
-export async function recordEvseLimitAccepted(
-  sql: postgres.Sql,
-  stationUuid: string,
-): Promise<boolean> {
-  const result = await sql`
-    UPDATE charging_stations
-    SET evse_limit_refusals = 0
-    WHERE id = ${stationUuid} AND evse_limit_refusals > 0
-  `;
-  return result.count > 0;
-}
-
-/**
- * Lets the station take per-EVSE limits again (the operator chose its
- * balancing mode, or the station booted). Returns true when a refusal was
- * cleared.
- */
-export async function clearEvseLimitsRefused(
-  sql: postgres.Sql,
-  stationUuid: string,
-): Promise<boolean> {
-  const result = await sql`
-    UPDATE charging_stations
-    SET evse_limits_refused_at = NULL, evse_limit_refusals = 0
-    WHERE id = ${stationUuid}
-      AND (evse_limits_refused_at IS NOT NULL OR evse_limit_refusals > 0)
-  `;
-  return result.count > 0;
-}
-
-/**
  * The station refused a per-EVSE limit that named a phase for the car
  * (phaseToUse): its entry in the station's stored EVSE limits keeps
  * `phaseToUseRefused`, so the session is sent no phase again and keeps the
@@ -1058,7 +837,6 @@ type StationRow = {
   stationOcppId: string;
   method: string | null;
   mode: string;
-  evseLimitsRefusedAt: Date | string | null;
   unitBoxBudgets: boolean;
 };
 
@@ -1075,7 +853,7 @@ async function lockSiteAndStation(
     FOR UPDATE`;
   const [locked] = await tx<Omit<StationRow, 'unitBoxBudgets'>[]>`
     SELECT station_id AS "stationOcppId", load_limit_method AS method,
-      load_balancing_mode AS mode, evse_limits_refused_at AS "evseLimitsRefusedAt"
+      load_balancing_mode AS mode
     FROM charging_stations
     WHERE id = ${stationId} AND site_id = ${siteId}
     FOR UPDATE`;
@@ -1085,6 +863,70 @@ async function lockSiteAndStation(
   const [budget] = await tx<{ found: number }[]>`
     SELECT 1 AS found FROM station_unit_load_budgets WHERE station_id = ${stationId} LIMIT 1`;
   return { site, station: { ...locked, unitBoxBudgets: budget != null } };
+}
+
+/**
+ * The station's EVSE and connector set, the in-service ones only: "1:1,2;2:1"
+ * (EVSE numbers, each with its connector numbers, sorted). A Charging Limit
+ * Check stores it at its start; Apply refuses a check whose station has another.
+ */
+export async function stationEvseSet(
+  sql: postgres.Sql | postgres.TransactionSql,
+  stationId: string,
+): Promise<string> {
+  const rows = await sql<{ evse: number; connector: number | null }[]>`
+    SELECT e.evse_id AS evse, c.connector_id AS connector
+    FROM evses e
+    LEFT JOIN connectors c ON c.evse_id = e.id AND c.retired_at IS NULL
+    WHERE e.station_id = ${stationId} AND e.retired_at IS NULL`;
+  const byEvse = new Map<number, number[]>();
+  for (const row of rows) {
+    const list = byEvse.get(row.evse) ?? [];
+    if (row.connector != null) list.push(row.connector);
+    byEvse.set(row.evse, list);
+  }
+  return [...byEvse]
+    .sort(([a], [b]) => a - b)
+    .map(([evse, list]) => `${String(evse)}:${list.sort((a, b) => a - b).join(',')}`)
+    .join(';');
+}
+
+/** The Charging Limit Check an Apply rests on, checked again under the method writer's locks. */
+export interface LimitCheckBasis {
+  checkId: string;
+  firmwareVersion: string | null;
+  ocppProtocol: string | null;
+  evseSet: string | null;
+}
+
+// Under the site and station row locks (review L2): no run is open, the check is the
+// newest finished one, and the station still has its firmware, protocol and EVSE set.
+async function limitCheckRefusal(
+  tx: postgres.TransactionSql,
+  stationId: string,
+  basis: LimitCheckBasis,
+): Promise<'check_running' | 'check_outdated' | null> {
+  const [open] = await tx<{ id: string }[]>`
+    SELECT id FROM station_limit_checks WHERE station_id = ${stationId} AND status = 'running'
+    LIMIT 1`;
+  if (open != null) return 'check_running';
+  const [newest] = await tx<{ id: string }[]>`
+    SELECT id FROM station_limit_checks WHERE station_id = ${stationId} AND status <> 'running'
+    ORDER BY started_at DESC, id DESC LIMIT 1`;
+  const [station] = await tx<{ firmware: string | null; protocol: string | null }[]>`
+    SELECT firmware_version AS firmware, ocpp_protocol AS protocol
+    FROM charging_stations WHERE id = ${stationId}`;
+  if (
+    newest?.id !== basis.checkId ||
+    station == null ||
+    station.firmware !== basis.firmwareVersion ||
+    station.protocol !== basis.ocppProtocol ||
+    basis.evseSet == null ||
+    (await stationEvseSet(tx, stationId)) !== basis.evseSet
+  ) {
+    return 'check_outdated';
+  }
+  return null;
 }
 
 async function hasActiveSession(tx: postgres.TransactionSql, stationId: string): Promise<boolean> {
@@ -1141,41 +983,69 @@ export function isWholeStationMethod(method: string | null): boolean {
  */
 export async function setStationLoadLimitMethod(
   sql: postgres.Sql,
-  input: { siteId: string; stationId: string; method: string | null },
+  input: {
+    siteId: string;
+    stationId: string;
+    method: string | null;
+    /** Apply of a Charging Limit Check: refused unless the check still holds under the locks. */
+    limitCheck?: LimitCheckBasis;
+  },
 ): Promise<
   | {
       before: string | null;
       stationOcppId: string;
       activeSession?: true;
       needsStationMode?: true;
+      limitCheckRefused?: 'check_running' | 'check_outdated';
     }
   | undefined
 > {
   return sql.begin(async (tx) => {
     const { site, station } = await lockSiteAndStation(tx, input.siteId, input.stationId);
     if (station == null) return undefined;
-    const row = { before: station.method, stationOcppId: station.stationOcppId };
-    if (
-      isWholeStationMethod(input.method) &&
-      evseDefaultsOnly({ unitBoxBudgets: station.unitBoxBudgets, balancingMode: station.mode })
-    ) {
-      return { ...row, needsStationMode: true as const };
-    }
-    if (row.before !== input.method) {
-      // A change sends clears to the station: never to one that is charging (I10).
-      if (await hasActiveSession(tx, input.stationId)) return { ...row, activeSession: true };
-      await writeLoadLimitMethod(tx, { ...input, stationOcppId: station.stationOcppId }, site);
-    }
-    await tx`
-      UPDATE site_load_management SET applied_at = NULL WHERE site_id = ${input.siteId}`;
-    return row;
+    return writeLimitMethodLocked(tx, input, site, station);
   });
+}
+
+type LimitMethodWrite = {
+  before: string | null;
+  stationOcppId: string;
+  activeSession?: true;
+  needsStationMode?: true;
+  limitCheckRefused?: 'check_running' | 'check_outdated';
+};
+
+// The method writer's rules, under the site and station row locks the caller holds.
+async function writeLimitMethodLocked(
+  tx: postgres.TransactionSql,
+  input: { siteId: string; stationId: string; method: string | null; limitCheck?: LimitCheckBasis },
+  site: SiteRow | undefined,
+  station: StationRow,
+): Promise<LimitMethodWrite> {
+  const row = { before: station.method, stationOcppId: station.stationOcppId };
+  if (input.limitCheck != null) {
+    const refused = await limitCheckRefusal(tx, input.stationId, input.limitCheck);
+    if (refused != null) return { ...row, limitCheckRefused: refused };
+  }
+  if (
+    isWholeStationMethod(input.method) &&
+    evseDefaultsOnly({ unitBoxBudgets: station.unitBoxBudgets, balancingMode: station.mode })
+  ) {
+    return { ...row, needsStationMode: true as const };
+  }
+  if (row.before !== input.method) {
+    // A change sends clears to the station: never to one that is charging (I10).
+    if (await hasActiveSession(tx, input.stationId)) return { ...row, activeSession: true };
+    await writeLoadLimitMethod(tx, { ...input, stationOcppId: station.stationOcppId }, site);
+  }
+  await tx`
+    UPDATE site_load_management SET applied_at = NULL WHERE site_id = ${input.siteId}`;
+  return row;
 }
 
 export interface BalancingModeWrite {
   stationOcppId: string;
   modeBefore: string;
-  evseLimitsRefusedAt: Date | string | null;
   methodBefore: string | null;
   /** Set when the switch also moved the method to the Whole-Station Limit or EVSE Default Limits level 1. */
   methodAfter?: LoadLimitMethod | null;
@@ -1197,50 +1067,110 @@ export async function setStationLoadBalancingMode(
   return sql.begin(async (tx) => {
     const { site, station } = await lockSiteAndStation(tx, input.siteId, input.stationId);
     if (station == null) return undefined;
-    const result: BalancingModeWrite & { activeSession?: true } = {
-      stationOcppId: station.stationOcppId,
-      modeBefore: station.mode,
-      evseLimitsRefusedAt: station.evseLimitsRefusedAt,
-      methodBefore: station.method,
-    };
-    if (input.mode === 'evse' && station.unitBoxBudgets && isWholeStationMethod(station.method)) {
-      if (await hasActiveSession(tx, input.stationId)) return { ...result, activeSession: true };
-      await writeLoadLimitMethod(
-        tx,
-        {
-          siteId: input.siteId,
-          stationId: input.stationId,
-          stationOcppId: station.stationOcppId,
-          method: EVSE_MODE_UNIT_BOX_METHOD,
-        },
-        site,
-      );
-      result.methodAfter = EVSE_MODE_UNIT_BOX_METHOD;
-    }
-    // Station balancing sends one station limit: the Whole-Station Limit
-    // (no pick) replaces an EVSE default method in the same write.
-    if (
-      input.mode === 'station' &&
-      isEvseDefaultsMethod(isLoadLimitMethod(station.method) ? station.method : null)
-    ) {
-      if (await hasActiveSession(tx, input.stationId)) return { ...result, activeSession: true };
-      await writeLoadLimitMethod(
-        tx,
-        {
-          siteId: input.siteId,
-          stationId: input.stationId,
-          stationOcppId: station.stationOcppId,
-          method: null,
-        },
-        site,
-      );
-      result.methodAfter = null;
-    }
-    await tx`
-      UPDATE charging_stations SET load_balancing_mode = ${input.mode}, updated_at = now()
-      WHERE id = ${input.stationId}`;
-    await tx`
-      UPDATE site_load_management SET applied_at = NULL WHERE site_id = ${input.siteId}`;
-    return result;
+    return writeBalancingModeLocked(tx, input, site, station);
   });
+}
+
+// The balancing mode writer's rules, under the site and station row locks the caller holds.
+async function writeBalancingModeLocked(
+  tx: postgres.TransactionSql,
+  input: { siteId: string; stationId: string; mode: 'station' | 'evse' },
+  site: SiteRow | undefined,
+  station: StationRow,
+): Promise<BalancingModeWrite & { activeSession?: true }> {
+  const result: BalancingModeWrite & { activeSession?: true } = {
+    stationOcppId: station.stationOcppId,
+    modeBefore: station.mode,
+    methodBefore: station.method,
+  };
+  if (input.mode === 'evse' && station.unitBoxBudgets && isWholeStationMethod(station.method)) {
+    if (await hasActiveSession(tx, input.stationId)) return { ...result, activeSession: true };
+    await writeLoadLimitMethod(
+      tx,
+      {
+        siteId: input.siteId,
+        stationId: input.stationId,
+        stationOcppId: station.stationOcppId,
+        method: EVSE_MODE_UNIT_BOX_METHOD,
+      },
+      site,
+    );
+    result.methodAfter = EVSE_MODE_UNIT_BOX_METHOD;
+  }
+  // Station balancing sends one station limit: the Whole-Station Limit
+  // (no pick) replaces an EVSE default method in the same write.
+  if (
+    input.mode === 'station' &&
+    isEvseDefaultsMethod(isLoadLimitMethod(station.method) ? station.method : null)
+  ) {
+    if (await hasActiveSession(tx, input.stationId)) return { ...result, activeSession: true };
+    await writeLoadLimitMethod(
+      tx,
+      {
+        siteId: input.siteId,
+        stationId: input.stationId,
+        stationOcppId: station.stationOcppId,
+        method: null,
+      },
+      site,
+    );
+    result.methodAfter = null;
+  }
+  await tx`
+    UPDATE charging_stations SET load_balancing_mode = ${input.mode}, updated_at = now()
+    WHERE id = ${input.stationId}`;
+  await tx`
+    UPDATE site_load_management SET applied_at = NULL WHERE site_id = ${input.siteId}`;
+  return result;
+}
+
+/** What `setStationLoadSettings` did: nothing (a refusal) or both picks written. */
+export type StationLoadSettingsWrite =
+  | { kind: 'active_session' }
+  | { kind: 'needs_station_mode' }
+  | {
+      kind: 'ok';
+      mode: BalancingModeWrite;
+      /** The method after the mode step, before the method step. */
+      methodBefore: string | null;
+    };
+
+class LoadSettingsRefused extends Error {
+  constructor(readonly kind: 'active_session' | 'needs_station_mode') {
+    super(`Load settings refused: ${kind}`);
+  }
+}
+
+/**
+ * Sets the balancing mode, then the limit method, of a station of `siteId` in
+ * one transaction under the site and station row locks, through the same rules
+ * as the two writers. A refusal of either step writes nothing. Undefined when
+ * the station is not of that site.
+ */
+export async function setStationLoadSettings(
+  sql: postgres.Sql,
+  input: { siteId: string; stationId: string; mode: 'station' | 'evse'; method: string | null },
+): Promise<StationLoadSettingsWrite | undefined> {
+  try {
+    return await sql.begin(async (tx) => {
+      const { site, station } = await lockSiteAndStation(tx, input.siteId, input.stationId);
+      if (station == null) return undefined;
+      const mode = await writeBalancingModeLocked(tx, input, site, station);
+      if (mode.activeSession === true) return { kind: 'active_session' as const };
+      const methodBefore = mode.methodAfter !== undefined ? mode.methodAfter : station.method;
+      // The site row as locked: the station's entry moves once, from its stored method to the final one.
+      const method = await writeLimitMethodLocked(tx, input, site, {
+        ...station,
+        mode: input.mode,
+        method: methodBefore,
+      });
+      if (method.needsStationMode === true) throw new LoadSettingsRefused('needs_station_mode');
+      if (method.activeSession === true) throw new LoadSettingsRefused('active_session');
+      return { kind: 'ok' as const, mode, methodBefore };
+    });
+  } catch (err: unknown) {
+    // Thrown inside the transaction so the mode write rolls back with it.
+    if (err instanceof LoadSettingsRefused) return { kind: err.kind };
+    throw err;
+  }
 }

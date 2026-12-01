@@ -19,7 +19,7 @@ const defaultsQuery = z.object({
   language: z
     .enum(PROMPT_LANGUAGES)
     .optional()
-    .describe('CSMS language of the built-in prompts (en, de, es, ko, zh, zh-TW); default en'),
+    .describe('CSMS language of the built-in prompts (en, de, es, zh, zh-TW); default en'),
 });
 
 const surfaceDefaults = z

@@ -207,7 +207,7 @@ const checkItem = z
 const statusItem = z
   .object({
     status: z
-      .enum(['confirmed', 'not_confirmed', 'out_of_date', 'failed'])
+      .enum(['confirmed', 'not_confirmed', 'not_checked', 'out_of_date', 'failed'])
       .describe('Method status'),
     method: z.string().nullable().describe('The station load limit method'),
     checkId: z.string().nullable().describe('The run that applied the method'),

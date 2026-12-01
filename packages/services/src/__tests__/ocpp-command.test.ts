@@ -8,13 +8,10 @@ interface MockSubscription {
 }
 type SubscribeFn = (channel: string, cb: (raw: string) => void) => Promise<MockSubscription>;
 
-const { publishMock, subscribeMock, recordMock } = vi.hoisted(() => ({
+const { publishMock, subscribeMock } = vi.hoisted(() => ({
   publishMock: vi.fn(async (_channel: string, _payload: string): Promise<void> => undefined),
   subscribeMock: vi.fn<SubscribeFn>(),
-  recordMock: vi.fn(async (..._args: unknown[]): Promise<boolean> => true),
 }));
-
-vi.mock('../tx-profile-record.js', () => ({ recordTxProfileSendByIdentity: recordMock }));
 
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: publishMock, subscribe: subscribeMock }),
@@ -131,31 +128,6 @@ describe('sendOcppCommandAndWait', () => {
     await plain;
   });
 
-  it('never queues a TxProfile it recorded, and queues other profiles as asked (review M2)', async () => {
-    const ref: { handler: ((raw: string) => void) | null } = { handler: null };
-    subscribeMock.mockImplementation(async (_channel: string, cb: (raw: string) => void) => {
-      ref.handler = cb;
-      return { unsubscribe: unsubscribeMock };
-    });
-    const sendOnce = async (recorded: boolean): Promise<Record<string, unknown>> => {
-      publishMock.mockClear();
-      recordMock.mockResolvedValueOnce(recorded);
-      const promise = sendOcppCommandAndWait('CS-8', 'SetChargingProfile', { evseId: 1 });
-      await vi.waitFor(() => {
-        expect(publishMock).toHaveBeenCalledTimes(1);
-      });
-      const sent = JSON.parse((publishMock.mock.calls[0] as [string, string])[1]) as Record<
-        string,
-        unknown
-      >;
-      ref.handler?.(JSON.stringify({ commandId: sent['commandId'], response: {} }));
-      await promise;
-      return sent;
-    };
-    expect((await sendOnce(true))['noQueue']).toBe(true);
-    expect('noQueue' in (await sendOnce(false))).toBe(false);
-  });
-
   it('ignores results with a non-matching commandId and unparseable JSON', async () => {
     const ref: { handler: ((raw: string) => void) | null } = { handler: null };
     subscribeMock.mockImplementation(async (_channel: string, cb: (raw: string) => void) => {
@@ -219,31 +191,5 @@ describe('sendOcppCommandAndWait', () => {
 
     expect(result.error).toBe('Internal error sending command');
     expect(unsubscribeMock).toHaveBeenCalled();
-  });
-
-  it('records a SetChargingProfile under its command id before the publish', async () => {
-    subscribeMock.mockImplementation(async () => ({ unsubscribe: unsubscribeMock }));
-    vi.useFakeTimers();
-    const payload = { evseId: 1, chargingProfile: { id: 7, chargingProfilePurpose: 'TxProfile' } };
-    const promise = sendOcppCommandAndWait('CS-1', 'SetChargingProfile', payload, undefined, {
-      timeoutMs: 10,
-    });
-    await vi.waitFor(() => {
-      expect(publishMock).toHaveBeenCalledTimes(1);
-    });
-    const sent = JSON.parse((publishMock.mock.calls[0] as [string, string])[1]) as {
-      commandId: string;
-    };
-    expect(recordMock).toHaveBeenCalledWith(expect.anything(), 'CS-1', payload, sent.commandId);
-    await vi.advanceTimersByTimeAsync(20);
-    await promise;
-  });
-
-  it('sends nothing when the TxProfile record cannot be written', async () => {
-    recordMock.mockRejectedValueOnce(new Error('db down'));
-    const result = await sendOcppCommandAndWait('CS-1', 'SetChargingProfile', {});
-    expect(result.error).toBe('TxProfile not recorded, not sent');
-    expect(publishMock).not.toHaveBeenCalled();
-    expect(subscribeMock).not.toHaveBeenCalled();
   });
 });

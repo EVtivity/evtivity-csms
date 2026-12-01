@@ -318,7 +318,7 @@ describe('Notification routes: validation, test sends, templates', () => {
       mockReadFile.mockRejectedValueOnce(new Error('ENOENT')).mockResolvedValueOnce('<p>Hi</p>');
       const res = await req(
         'GET',
-        '/ocpp-event-template?eventType=station.Connected&channel=email&language=ko',
+        '/ocpp-event-template?eventType=station.Connected&channel=email&language=de',
       );
       expect(res.json()).toEqual({ template: '<p>Hi</p>' });
       expect(String(mockReadFile.mock.calls[1]?.[0])).toMatch(/[\\/]en[\\/]station[\\/]/);

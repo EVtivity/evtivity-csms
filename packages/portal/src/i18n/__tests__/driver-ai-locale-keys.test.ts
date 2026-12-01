@@ -10,11 +10,10 @@ import {
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 
-const LOCALES: Record<string, unknown> = { en, de, es, ko, zh, 'zh-TW': zhTW };
+const LOCALES: Record<string, unknown> = { en, de, es, zh, 'zh-TW': zhTW };
 
 function value(locale: unknown, key: string): unknown {
   return key
@@ -58,7 +57,7 @@ describe('portal driver AI and reservation locale keys (v0.1.45, lane K1)', () =
     }
   });
 
-  it('has every driver AI, cancel reason and error key in all six locales, none empty', () => {
+  it('has every driver AI, cancel reason and error key in all five locales, none empty', () => {
     const keys = [
       `supportCases.statuses.${SUPPORT_CASE_AI_ASSIST_STATUS}`,
       ...DRIVER_ACTION_CODES.map((c) => `supportCases.ai.driverAction.${c}`),

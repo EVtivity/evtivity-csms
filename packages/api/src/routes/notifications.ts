@@ -390,7 +390,7 @@ const ALL_EVENT_TYPES = [
   ...SYSTEM_EVENT_TYPES,
 ];
 
-const TEMPLATE_LANGUAGES = new Set(['en', 'de', 'es', 'ko', 'zh', 'zh-TW']);
+const TEMPLATE_LANGUAGES = new Set(['en', 'de', 'es', 'zh', 'zh-TW']);
 const TEMPLATE_CHANNELS = new Set(['email', 'sms', 'webhook', 'log']);
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
 
@@ -775,8 +775,8 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'email',
     'stationId',
     'siteName',
-    'heldSince',
-    'minutes',
+    'breachNode',
+    'breachForeignProfile',
   ],
   'paymentTerminal.Offline': [
     'firstName',

@@ -103,7 +103,6 @@ const DEFAULT_REGION: Record<string, string> = {
   en: 'US',
   de: 'DE',
   es: 'ES',
-  ko: 'KR',
   zh: 'CN',
 };
 

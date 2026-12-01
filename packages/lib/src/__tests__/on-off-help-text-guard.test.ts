@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest';
 
 const PACKAGES_DIR = path.resolve(import.meta.dirname, '../../..');
 const APPS = ['csms', 'portal'];
-const LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'];
+const LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'];
 
 const LABELS = [
   'On',
@@ -31,10 +31,6 @@ const LABELS = [
   'Desactivado',
   'Activada',
   'Desactivada',
-  '켜짐',
-  '꺼짐',
-  '켜기',
-  '끄기',
   '开启',
   '关闭',
   '启用',

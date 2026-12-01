@@ -28,7 +28,7 @@ export interface EvseLimitView {
 }
 
 /** What the station limit record holds. */
-export type StationLimitStatus = 'accepted' | 'awaiting' | 'refused' | 'lost' | 'unknown';
+type StationLimitStatus = 'accepted' | 'awaiting' | 'refused' | 'lost' | 'unknown';
 
 /** The station limit of a station held by one station limit, as the reply carries it. */
 export interface StationLimitView {
@@ -41,25 +41,18 @@ export interface StationLimitView {
   limitAt: string | null;
 }
 
-/** The badge variant of a station limit record status. */
-export const STATION_LIMIT_STATUS_VARIANT = {
-  accepted: 'success',
-  awaiting: 'info',
-  refused: 'destructive',
-  lost: 'warning',
-  unknown: 'outline',
-} as const;
-
 /** The fuse or power rating of a unit, as the unit budgets reply holds it. */
-export interface UnitBudgetRating {
+interface UnitBudgetRating {
   kind: 'ac' | 'dc';
   maxCurrentA: number | null;
   maxPowerKw: number | null;
+  /** Rated for continuous load: the continuous limit is the whole rating. */
+  ratedContinuous?: boolean;
 }
 
-/** The limit of one EVSE without its number: "16 A", "16 A, on phase 3" or "paused". */
+/** The limit of one EVSE without its number: "16 A" or "16 A, on phase 3". */
 export function evseLimitValueText(limit: EvseLimitView, t: TFunction): string {
-  const value = limit.paused ? t('loadManagement.unitBudgetPaused') : limitValue(limit);
+  const value = limitValue(limit);
   if (limit.phaseToUse != null) {
     return t('loadManagement.evseLimitPhaseToUse', { text: value, phase: limit.phaseToUse });
   }
@@ -81,11 +74,7 @@ export function evseLimitText(limit: EvseLimitView, t: TFunction): string {
       text,
     });
   }
-  const value = limit.paused
-    ? t('loadManagement.unitBudgetPaused')
-    : limit.limitA != null
-      ? `${formatNumberUpTo(limit.limitA, 1)} A`
-      : `${formatNumberUpTo(limit.limitKw, 2)} kW`;
+  const value = limitValue(limit);
   const text = t('loadManagement.unitBudgetEvseLimit', { evse: limit.evseNumber, limit: value });
   if (limit.phaseToUse != null) {
     return t('loadManagement.evseLimitPhaseToUse', { text, phase: limit.phaseToUse });
@@ -102,7 +91,7 @@ function limitValue(limit: EvseLimitView): string {
     : `${formatNumberUpTo(limit.limitKw, 2)} kW`;
 }
 
-export type EvseLimitsSummaryUnit = 'A' | 'kW';
+type EvseLimitsSummaryUnit = 'A' | 'kW';
 
 /** The Total / Max line of an EVSE table: the limits' sum over the bound they may reach. */
 export interface EvseLimitsSummaryValue {
@@ -110,7 +99,10 @@ export interface EvseLimitsSummaryValue {
   max: number;
   unit: EvseLimitsSummaryUnit;
   /** The i18n key of the tooltip that explains how the Max is calculated. */
-  maxHint: 'loadManagement.evseLimitsMaxUnitHint' | 'loadManagement.evseLimitsMaxStationHint';
+  maxHint:
+    | 'loadManagement.evseLimitsMaxUnitHint'
+    | 'loadManagement.evseLimitsMaxUnitRatedHint'
+    | 'loadManagement.evseLimitsMaxStationHint';
 }
 
 /** "Total 13.6 / Max 25.6 A", the one-line form of the summary. */
@@ -137,10 +129,13 @@ export function unitDefaultsSummary(
   if (rating == null) return null;
   const ac = budget.kind === 'ac';
   const total = limits.reduce((sum, l) => sum + (ac ? (l.limitA ?? 0) : l.limitKw), 0);
+  const rated = budget.ratedContinuous === true;
   return {
     total,
-    max: rating * CONTINUOUS_LOAD_FACTOR,
+    max: rated ? rating : rating * CONTINUOUS_LOAD_FACTOR,
     unit: ac ? 'A' : 'kW',
-    maxHint: 'loadManagement.evseLimitsMaxUnitHint',
+    maxHint: rated
+      ? 'loadManagement.evseLimitsMaxUnitRatedHint'
+      : 'loadManagement.evseLimitsMaxUnitHint',
   };
 }

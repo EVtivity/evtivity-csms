@@ -83,11 +83,7 @@ function lindenhof(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo 
 
 describe('unit box cap', () => {
   it('caps a station on a station limit at one box while its EVSE ratings pass the budget', () => {
-    for (const st of [
-      lindenhof(),
-      lindenhof({ balancingMode: 'station' }),
-      lindenhof({ evseLimitsRefusedAt: new Date() }),
-    ]) {
+    for (const st of [lindenhof(), lindenhof({ balancingMode: 'station' })]) {
       expect(unitBoxPlan(st, RATE).capKw).toBeCloseTo(BOX_KW, 6);
     }
   });

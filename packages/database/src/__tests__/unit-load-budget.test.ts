@@ -74,6 +74,7 @@ const acRow = (over: Record<string, unknown> = {}) => ({
   maxCurrentA: '32.0',
   phases: 3,
   maxPowerKw: null,
+  ratedContinuous: false,
   createdAt: new Date(),
   updatedAt: new Date(),
   ...over,
@@ -111,12 +112,19 @@ describe('setUnitLoadBudget', () => {
         maxCurrentA: 32,
         phases: 3,
         maxPowerKw: null,
+        ratedContinuous: false,
       },
     });
     const insert = state.ops.find((o) => o.op === 'insert');
     expect(insert?.table).toBe(stationUnitLoadBudgets);
     const values = insert?.calls.find(([m]) => m === 'values')?.[1][0];
-    expect(values).toMatchObject({ kind: 'ac', maxCurrentA: '32.0', phases: 3, maxPowerKw: null });
+    expect(values).toMatchObject({
+      kind: 'ac',
+      maxCurrentA: '32.0',
+      phases: 3,
+      maxPowerKw: null,
+      ratedContinuous: false,
+    });
     expect(writeAuditMock).toHaveBeenCalledTimes(1);
     const audit = writeAuditMock.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(audit).toMatchObject({
@@ -124,6 +132,30 @@ describe('setUnitLoadBudget', () => {
       action: 'load_management_changed',
       before: { unitBudget: null },
       notes: 'unit load budget set: Box 1',
+    });
+  });
+
+  it('stores and audits a box rated for continuous load as a change', async () => {
+    state.results = [
+      [],
+      [{ circuitId: 'cir_1' }],
+      [{ name: 'Box 1' }],
+      [type2('evs_1'), type2('evs_2')],
+      [acRow()],
+      [acRow({ ratedContinuous: true })],
+    ];
+    const result = await setUnitLoadBudget(
+      { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3, ratedContinuous: true } },
+      CTX,
+    );
+    expect(result).toMatchObject({ ok: true, changed: true, budget: { ratedContinuous: true } });
+    const insert = state.ops.find((o) => o.op === 'insert');
+    const values = insert?.calls.find(([m]) => m === 'values')?.[1][0];
+    expect(values).toMatchObject({ ratedContinuous: true });
+    const audit = writeAuditMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(audit).toMatchObject({
+      before: { unitBudget: { ratedContinuous: false } },
+      after: { unitBudget: { ratedContinuous: true } },
     });
   });
 

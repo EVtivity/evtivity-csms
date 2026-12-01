@@ -127,7 +127,7 @@ describe('formatTariffSummary', () => {
         { energy: null, time: null, session: 1, idle: null },
         { ...LABELS, session: '세션 {price}' },
         'USD',
-        'ko',
+        'zh',
       ),
     ).toBe('세션 US$1.00');
   });

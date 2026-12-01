@@ -6,10 +6,10 @@
 >Cargador sin gestión de carga</h2>
 <p
   style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->El cargador {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} está cargando desde {{heldSince}} sin un límite que la gestión de carga pueda confirmar. La gestión de carga le reserva potencia y le envía su límite cuando terminen sus sesiones.</p>
-{{#if breachNode}}<p
+>{{#if breachForeignProfile}}El cargador {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} tiene un perfil de carga definido fuera de la gestión de carga que sus límites no acotan, así que la gestión de carga lo cuenta a su potencia máxima hasta que ese perfil desaparezca.{{else}}El cargador {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} no respondió al límite que le envió la gestión de carga, así que la gestión de carga lo cuenta a su potencia máxima hasta que responda.{{/if}}</p>
+<p
   style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->Junto con otros cargadores sin límite confirmado, ahora supera el límite de {{breachNode}}. La gestión de carga no puede hacer nada más: actúe de inmediato.</p>{{/if}}
+>Junto con otros cargadores sin límite confirmado, ahora supera el límite de {{breachNode}}. La gestión de carga no puede hacer nada más: actúe de inmediato.</p>
 <p
   style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
 >Si esto continúa, revise la conexión del cargador y sus respuestas a los perfiles de carga.</p>

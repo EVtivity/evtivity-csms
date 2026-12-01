@@ -92,6 +92,7 @@ const acBudget = {
   maxCurrentA: 32,
   phases: 3,
   maxPowerKw: null,
+  ratedContinuous: false,
 };
 
 describe('Station Unit budget routes', () => {
@@ -145,7 +146,14 @@ describe('Station Unit budget routes', () => {
           status: 'unknown',
           evseNumbers: [1, 2],
           chargingKind: 'ac',
-          budget: { unitId: UNIT, kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null },
+          budget: {
+            unitId: UNIT,
+            kind: 'ac',
+            maxCurrentA: 32,
+            phases: 3,
+            maxPowerKw: null,
+            ratedContinuous: false,
+          },
         },
         {
           unitId: 'unt_000000000002',
@@ -190,7 +198,12 @@ describe('Station Unit budget routes', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ kind: 'ac', maxCurrentA: 32, phases: 3, changed: true });
     expect(tree.setUnitLoadBudget).toHaveBeenCalledWith(
-      { siteId: SITE, stationId: STATION, unitId: UNIT, budget: { kind: 'ac', maxCurrentA: 32 } },
+      {
+        siteId: SITE,
+        stationId: STATION,
+        unitId: UNIT,
+        budget: { kind: 'ac', maxCurrentA: 32, ratedContinuous: false },
+      },
       expect.objectContaining({ actor: 'operator', actorUserId: USER }),
     );
     await vi.waitFor(() =>
@@ -200,6 +213,26 @@ describe('Station Unit budget routes', () => {
         expect.anything(),
         { departureAwareOnly: true },
       ),
+    );
+  });
+
+  it('PUT passes a budget rated for continuous load to the writer', async () => {
+    tree.setUnitLoadBudget.mockResolvedValue({
+      ok: true,
+      changed: true,
+      budget: { ...acBudget, ratedContinuous: true },
+    });
+    const res = await app.inject({
+      method: 'PUT',
+      url: BUDGET_URL,
+      headers: auth,
+      payload: { kind: 'dc', maxPowerKw: 50, ratedContinuous: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ratedContinuous: true });
+    expect(tree.setUnitLoadBudget).toHaveBeenCalledWith(
+      expect.objectContaining({ budget: { kind: 'dc', maxPowerKw: 50, ratedContinuous: true } }),
+      expect.anything(),
     );
   });
 

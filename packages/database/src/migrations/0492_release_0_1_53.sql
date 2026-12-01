@@ -7,6 +7,38 @@ ON CONFLICT ("key") DO NOTHING;
 --> statement-breakpoint
 -- end of report period block A
 
+-- v0.1.53 language removal, block A: Korean (ko) is no longer a supported
+-- language. Stored Korean choices move to English, and the Korean templates,
+-- legal texts and insight translations are deleted. Each statement touches
+-- only rows still holding ko, so a rerun changes nothing.
+UPDATE "drivers" SET "language" = 'en' WHERE "language" = 'ko';
+--> statement-breakpoint
+UPDATE "users" SET "language" = 'en' WHERE "language" = 'ko';
+--> statement-breakpoint
+UPDATE "fleets" SET "invoice_language" = 'en' WHERE "invoice_language" = 'ko';
+--> statement-breakpoint
+UPDATE "guest_sessions" SET "language" = 'en' WHERE "language" = 'ko';
+--> statement-breakpoint
+UPDATE "invoices" SET "language" = 'en' WHERE "language" = 'ko';
+--> statement-breakpoint
+UPDATE "ocpp_event_settings" SET "language" = 'en' WHERE "language" = 'ko';
+--> statement-breakpoint
+UPDATE "sites" SET "station_message_language" = 'en' WHERE "station_message_language" = 'ko';
+--> statement-breakpoint
+UPDATE "settings" SET "value" = '"en"'::jsonb
+WHERE "key" IN ('system.driverLanguage', 'stationMessage.language', 'aiInsights.primaryLanguage')
+  AND "value" = '"ko"'::jsonb;
+--> statement-breakpoint
+DELETE FROM "settings" WHERE "key" IN ('content.privacyPolicy.ko', 'content.termsOfService.ko');
+--> statement-breakpoint
+DELETE FROM "notification_templates" WHERE "language" = 'ko';
+--> statement-breakpoint
+DELETE FROM "station_message_templates" WHERE "language" = 'ko';
+--> statement-breakpoint
+DELETE FROM "ai_insight_texts" WHERE "language" = 'ko' AND "source" = 'translated';
+--> statement-breakpoint
+-- end of language removal block A
+
 -- v0.1.53 report period, block B: the period of a report schedule. Existing
 -- schedules keep their fixed dates as custom.
 -- Fixed dates stored as timestamps (an API or assistant client) become the
@@ -124,18 +156,6 @@ ALTER TABLE "charging_stations" DROP CONSTRAINT IF EXISTS "charging_stations_loa
 --> statement-breakpoint
 ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_load_balancing_mode_check"
   CHECK ("load_balancing_mode" IN ('station', 'evse'));
---> statement-breakpoint
--- Set when the station refused a per-EVSE limit: load management falls back to
--- one station limit until it is cleared.
-ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "evse_limits_refused_at" timestamptz;
---> statement-breakpoint
--- Per-EVSE limits refused in a row for live transactions; three put the station
--- on one station limit (evse_limits_refused_at).
-ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "evse_limit_refusals" smallint NOT NULL DEFAULT 0;
---> statement-breakpoint
--- When the last per-EVSE limit refusal was counted: a count older than 24 hours
--- starts again at the next refusal.
-ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "evse_limit_refusal_at" timestamptz;
 --> statement-breakpoint
 -- How the stations of a circuit are wired to the panel phases, set by the
 -- operator over what the stations report (PhaseRotation, ConnectorPhaseRotation).
@@ -406,13 +426,21 @@ ALTER TABLE "charging_stations" ADD CONSTRAINT "charging_stations_load_limit_rat
   CHECK ("load_limit_rate_units" IS NULL OR "load_limit_rate_units" IN ('A', 'W', 'A,W'));
 -- end of limit method block
 --> statement-breakpoint
--- v0.1.53 held charging stations: since when load management holds a charging
--- station it cannot bound until its sessions end, and when operators were told.
--- Null on every existing row.
-ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "load_held_since" timestamp with time zone;
+-- v0.1.53 held charging stations removed (the takeover hold is gone): drop the
+-- columns earlier builds of this release added.
+ALTER TABLE "charging_stations" DROP COLUMN IF EXISTS "load_held_since";
 --> statement-breakpoint
-ALTER TABLE "charging_stations" ADD COLUMN IF NOT EXISTS "load_held_alerted_at" timestamp with time zone;
+ALTER TABLE "charging_stations" DROP COLUMN IF EXISTS "load_held_alerted_at";
 -- end of held charging station block
+--> statement-breakpoint
+-- v0.1.53 per-EVSE refusal fallback removed (a refused EVSE limit backs off like
+-- every refusal): drop the columns earlier builds of this release added.
+ALTER TABLE "charging_stations" DROP COLUMN IF EXISTS "evse_limits_refused_at";
+--> statement-breakpoint
+ALTER TABLE "charging_stations" DROP COLUMN IF EXISTS "evse_limit_refusals";
+--> statement-breakpoint
+ALTER TABLE "charging_stations" DROP COLUMN IF EXISTS "evse_limit_refusal_at";
+-- end of EVSE refusal fallback block
 --> statement-breakpoint
 -- v0.1.53 unavoidable breach: the nodes charging stations load management cannot bound
 -- put over their limit, the stations, and since when. Null on every existing row.
@@ -497,3 +525,60 @@ INSERT INTO cronjobs (name, schedule, status, next_run_at)
 SELECT 'limit-check-cleanup', '*/5 * * * *', 'pending', NOW()
 WHERE NOT EXISTS (SELECT 1 FROM cronjobs WHERE name = 'limit-check-cleanup');
 -- end of load management block E
+--> statement-breakpoint
+-- v0.1.53 language removal, block B: the site station display language no
+-- longer allows ko (block A moved every stored ko to en).
+ALTER TABLE "sites" DROP CONSTRAINT IF EXISTS "sites_station_message_language_check";
+--> statement-breakpoint
+ALTER TABLE "sites" ADD CONSTRAINT "sites_station_message_language_check"
+  CHECK ("station_message_language" IN ('en', 'de', 'es', 'zh', 'zh-TW'));
+-- end of language removal block B
+--> statement-breakpoint
+-- v0.1.53 load management, block F (review of f38743de2). A Station Unit budget
+-- whose device is rated for continuous load counts at 100 percent of its
+-- rating; every other one at 80 percent. False on every existing row.
+ALTER TABLE "station_unit_load_budgets" ADD COLUMN IF NOT EXISTS "rated_continuous" boolean DEFAULT false NOT NULL;
+--> statement-breakpoint
+-- The EVSE and connector set of the station when its Charging Limit Check
+-- started: Apply refuses a check whose station has another set. Null on every
+-- existing check, which Apply then treats as out of date.
+ALTER TABLE "station_limit_checks" ADD COLUMN IF NOT EXISTS "evse_set" text;
+-- end of load management block F
+--> statement-breakpoint
+-- v0.1.53 load management, block G (owner decision 2026-12-01): a minimum
+-- power applies to DC EVSEs only, AC sessions keep their 6 A floor. Clears
+-- the stored minimum of every station with no DC connector (the DC rule of
+-- isDcConnector: CCS1, CCS2, CHAdeMO, the reported DC couplers, MCS,
+-- OppCharge, Pan, and GB/T, Tesla or NACS above 22 kW). Only rows still
+-- holding a value, so a rerun changes nothing.
+DO $$
+DECLARE
+  cleared integer;
+BEGIN
+  UPDATE "charging_stations" cs
+  SET "load_min_power_kw" = NULL, "updated_at" = now()
+  WHERE cs."load_min_power_kw" IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1
+      FROM "evses" e
+      JOIN "connectors" c ON c."evse_id" = e."id"
+      WHERE e."station_id" = cs."id"
+        AND (
+          lower(regexp_replace(coalesce(c."connector_type", ''), '[^a-zA-Z0-9]', '', 'g')) IN (
+            'ccs1', 'ccs2', 'chademo', 'cccs1', 'cccs2', 'cg105', 'cg1052019', 'cchaoji',
+            'cultrachaoji', 'cgbtdc', 'cleccs', 'mcs', 'cmcs', 'oppcharge', 'pan'
+          )
+          OR (
+            lower(regexp_replace(coalesce(c."connector_type", ''), '[^a-zA-Z0-9]', '', 'g')) IN (
+              'gbt', 'tesla', 'nacs', 'ctesla', 'cnacs'
+            )
+            AND c."max_power_kw" > 22
+          )
+        )
+    );
+  GET DIAGNOSTICS cleared = ROW_COUNT;
+  IF cleared > 0 THEN
+    RAISE NOTICE 'minimum power: cleared on % stations without a DC connector', cleared;
+  END IF;
+END $$;
+-- end of load management block G

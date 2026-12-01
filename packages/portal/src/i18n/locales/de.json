@@ -860,6 +860,7 @@
     "PERMISSIONS_EXCEED_OWN": "Berechtigungen müssen eine Teilmenge deiner eigenen Berechtigungen sein",
     "PKI_ROOT_REFRESH_FAILED": "Die Stammzertifikate konnten nicht vom PKI-Anbieter aktualisiert werden",
     "PNC_DISABLED": "Plug & Charge ist deaktiviert",
+    "PNC_PROVIDER_INCOMPLETE": "Die Einstellungen des Plug & Charge-Anbieters sind unvollständig. Der lokale Anbieter braucht eine Vertrags-CA sowie ein eMAID-Land und eine Anbieter-ID. Hubject braucht eine Basis-URL, eine Client-ID, ein Client-Secret und eine Token-URL.",
     "ATTESTATION_FAILED": "Die Geräteattestierung ist fehlgeschlagen. Aktualisiere die App und versuche es erneut.",
     "PORTAL_REGISTRATION_DISABLED": "Die Selbstregistrierung von Fahrern ist deaktiviert. Bitte wende dich an deinen Betreiber, um eine Einladung zu erhalten.",
     "PRE_AUTH_FAILED": "Zahlungsvorautorisierung fehlgeschlagen",
@@ -1101,7 +1102,9 @@
     "LIMIT_CHECK_NOT_NEWEST": "Nur der neueste abgeschlossene Test mit der aktuellen Firmware und OCPP-Version der Station kann angewendet werden.",
     "STATION_NOT_ON_SITE": "Die Station hat keinen Standort.",
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Diese Ladelimit-Prüfung hat diese Methode nicht bestanden.",
-    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen."
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen.",
+    "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Die Mindestleistung ({{minPowerKw}} kW) überschreitet die Dauerleistung von {{nodeName}} ({{capacityKw}} kW)."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",

@@ -109,7 +109,9 @@ function mockApi(
   });
 }
 
-function renderTab(props: Partial<{ isOnline: boolean; ocppProtocol: string }> = {}): void {
+function renderTab(
+  props: Partial<{ isOnline: boolean; ocppProtocol: string; perEvse: boolean }> = {},
+): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <MemoryRouter>
@@ -118,6 +120,7 @@ function renderTab(props: Partial<{ isOnline: boolean; ocppProtocol: string }> =
           stationId="sta_1"
           isOnline={props.isOnline ?? true}
           ocppProtocol={props.ocppProtocol ?? 'ocpp1.6'}
+          perEvse={props.perEvse ?? false}
           timezone="UTC"
         />
       </QueryClientProvider>
@@ -158,6 +161,24 @@ describe('StationLimitCheckSection', () => {
       expect(postMock).toHaveBeenCalledWith(BASE, {});
       expect(postMock).toHaveBeenCalledWith(`${BASE}/slc_1/run`, { confirmUnchecked: false });
     });
+  });
+
+  it('shows a spinner before the starting line while the check starts', async () => {
+    mockApi(run({ status: 'completed' }), null);
+    postMock.mockResolvedValueOnce(run({}));
+    postMock.mockReturnValueOnce(new Promise(() => undefined));
+    renderTab();
+    await screen.findByTestId('limit-check-run');
+    expect(screen.queryByTestId('limit-check-starting')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'limitCheck.start' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(`${BASE}/slc_1/run`, { confirmUnchecked: false });
+    });
+    const line = await screen.findByTestId('limit-check-starting');
+    expect(line.textContent).toBe('limitCheck.starting');
+    const spinner = line.querySelector('svg');
+    expect(spinner?.getAttribute('class')).toContain('animate-spin');
+    expect(line.firstElementChild).toBe(spinner);
   });
 
   it('disables the start while the station is offline and hides it without the permission', async () => {
@@ -345,6 +366,32 @@ describe('StationLimitCheckSection', () => {
     }
   });
 
+  it('lists a method in conflict on the General tab with its summary', async () => {
+    mockApi(
+      run({
+        awaitingConfirmation: false,
+        steps: [
+          step('settings', 'passed'),
+          step('profiles', 'passed'),
+          {
+            ...step('station_limit', 'conflict'),
+            summary: { code: 'replaced_with_conflicts', params: { count: 2 } },
+          },
+          step('connector_default_l1', 'passed'),
+        ],
+      }),
+      'slc_1',
+    );
+    renderTab();
+    const runBox = await screen.findByTestId('limit-check-run');
+    const record = runBox.querySelector('li[data-testid="limit-check-step-station_limit"]');
+    expect(record).not.toBeNull();
+    expect(within(record as HTMLElement).getByText('limitCheck.states.conflict')).toBeTruthy();
+    expect(
+      within(record as HTMLElement).getByTestId('limit-check-step-summary').textContent,
+    ).toContain('limitCheck.summary.replaced_with_conflicts');
+  });
+
   it('shows the skipped sub-steps of a method with the method state', async () => {
     mockApi(
       run({
@@ -400,19 +447,39 @@ describe('StationLimitCheckSection', () => {
     expect(within(stationUpdate).getByText('limitCheck.states.skipped')).toBeTruthy();
   });
 
+  it('names the method tabs by the OCPP profiles of the station protocol and balancing', async () => {
+    mockApi(run(DONE), null);
+    renderTab({ ocppProtocol: 'ocpp2.1' });
+    expect((await screen.findByTestId('limit-check-tab-station')).textContent).toContain(
+      'ChargingStationMaxProfile',
+    );
+    cleanup();
+    renderTab();
+    expect((await screen.findByTestId('limit-check-tab-station')).textContent).toContain(
+      'ChargePointMaxProfile',
+    );
+    expect(screen.getByTestId('limit-check-tab-l1').textContent).toContain(
+      'loadManagement.limitMethodTxDefault',
+    );
+    cleanup();
+    renderTab({ perEvse: true });
+    expect((await screen.findByTestId('limit-check-tab-station')).textContent).toContain(
+      'loadManagement.limitMethodPerEvse',
+    );
+  });
+
   it('shows the one passed method and no Apply', async () => {
     mockApi(run(DONE), null);
     renderTab();
     const passed = await screen.findByTestId('limit-check-result');
-    expect(within(passed).getByText('limitCheck.shapes.connector_default_l0')).toBeTruthy();
+    expect(within(passed).getByText('loadManagement.limitMethodTxDefault')).toBeTruthy();
     expect(within(passed).getByText('limitCheck.states.passed')).toBeTruthy();
     expect(within(passed).getByText('limitCheck.pauseYes')).toBeTruthy();
     expect(within(passed).getByText('limitCheck.currentMethodNote')).toBeTruthy();
     expect(screen.queryByTestId('limit-check-apply')).toBeNull();
-    expect(screen.queryByText('limitCheck.currentMethodFailed')).toBeNull();
   });
 
-  it('alerts under the start button when the station uses a method the check failed', async () => {
+  it('shows no extra warning when the station uses a method the check failed', async () => {
     mockApi(
       run({
         ...DONE,
@@ -429,10 +496,11 @@ describe('StationLimitCheckSection', () => {
       'evse_defaults_l1',
     );
     renderTab();
-    const panel = (await screen.findAllByTestId('tab-panel'))[0] as HTMLElement;
-    expect(await within(panel).findByText('limitCheck.currentMethodFailed')).toBeTruthy();
-    const results = await screen.findByTestId('limit-check-results');
-    expect(within(results).queryByText('limitCheck.currentMethodFailed')).toBeNull();
+    await screen.findByTestId('limit-check-results');
+    expect(screen.queryByText(/limitCheck\.currentMethodFailed/)).toBeNull();
+    expect(screen.getByTestId('limit-check-tab-l1').textContent).toContain(
+      'limitCheck.states.failed',
+    );
   });
 
   it('ties the results to the current method of the station', async () => {

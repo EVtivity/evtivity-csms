@@ -3,7 +3,8 @@
 
 // Guard: the stored allocation records (`AppliedAllocation`, its credit, EVSE
 // and default records, and `LimitRecord`) are read for what a station may hold
-// only through `mightEnforceKw` and its twins in load-limit-entries.ts. This
+// only through `mightEnforceKw` and its twins in load-limit-might.ts (with the
+// other load-limit record modules). This
 // test type-checks the services source and fails on any read of a value field
 // of those types outside the state model, unless the read is listed below with
 // the reason it does not count what a station holds.
@@ -33,14 +34,22 @@ const RECORD_TYPES = new Set([
   'AppliedCredit',
   'AppliedEvseLimit',
   'AppliedEvseDefault',
-  'AppliedTxProfile',
   'LimitRecord',
 ]);
 
 /** The state model, its service rule and its database writer. */
 const RECORD_OWNERS = new Set([
   'packages/lib/src/load-limit-state.ts',
-  'packages/services/src/load-limit-entries.ts',
+  'packages/services/src/load-limit-backoff.ts',
+  'packages/services/src/load-limit-clears.ts',
+  'packages/services/src/load-limit-credit.ts',
+  'packages/services/src/load-limit-evse-records.ts',
+  'packages/services/src/load-limit-failures.ts',
+  'packages/services/src/load-limit-might.ts',
+  'packages/services/src/load-limit-records.ts',
+  'packages/services/src/load-limit-reservations.ts',
+  'packages/services/src/load-limit-sends.ts',
+  'packages/services/src/load-limit-views.ts',
   'packages/database/src/lib/load-management-state.ts',
 ]);
 
@@ -91,6 +100,7 @@ const ALLOWED_READS: Record<string, { fields: string[]; reason: string }> = {
 
 /** Files outside services that read the records; each reads identity fields only. */
 const OTHER_READERS = [
+  'packages/api/src/lib/load-management-site-view.ts',
   'packages/api/src/routes/load-management.ts',
   'packages/api/src/services/depot-system-information.ts',
 ];
@@ -137,7 +147,7 @@ describe('load management record value reads', () => {
 
   it('names the record types outside services only in the listed readers', () => {
     const pattern =
-      /\b(?:AppliedAllocation|AppliedCredit|AppliedEvseLimit|AppliedEvseDefault|AppliedTxProfile|parseAppliedAllocations)\b/;
+      /\b(?:AppliedAllocation|AppliedCredit|AppliedEvseLimit|AppliedEvseDefault|parseAppliedAllocations)\b/;
     const found = readdirSync(join(ROOT, 'packages'))
       .filter((pkg) => pkg !== 'services')
       .flatMap((pkg) => {

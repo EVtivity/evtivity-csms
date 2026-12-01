@@ -156,7 +156,7 @@ describe('adyen module', () => {
       expect(adyenLocale('en')).toBe('en-US');
       expect(adyenLocale('zh')).toBe('zh-CN');
       expect(adyenLocale('zh-TW')).toBe('zh-TW');
-      expect(adyenLocale('ko')).toBe('ko-KR');
+      expect(adyenLocale('ko')).toBe('en-US');
       expect(adyenLocale('fr')).toBe('en-US');
     });
 

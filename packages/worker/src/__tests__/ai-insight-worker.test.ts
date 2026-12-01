@@ -169,12 +169,12 @@ describe('running jobs', () => {
     ).toBe('generated');
     expect(
       await runAiInsightJob(
-        { kind: 'translate', insightId: 'ins_1', language: 'ko', attempt: 1 },
+        { kind: 'translate', insightId: 'ins_1', language: 'zh', attempt: 1 },
         deps,
         h.log as never,
       ),
     ).toBe('translated');
-    expect(h.translateInsight).toHaveBeenCalledWith('ins_1', 'ko', deps, h.log);
+    expect(h.translateInsight).toHaveBeenCalledWith('ins_1', 'zh', deps, h.log);
   });
 
   it('builds the default deps with the settings key', () => {

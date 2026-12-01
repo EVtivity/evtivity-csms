@@ -22,7 +22,6 @@ import { parseUnitPlateHoverKey, unitPlateHoverKey } from '../site-layout-scene-
 import en from '@/i18n/locales/en.json';
 import de from '@/i18n/locales/de.json';
 import es from '@/i18n/locales/es.json';
-import ko from '@/i18n/locales/ko.json';
 import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
@@ -90,7 +89,7 @@ describe('box number plate model', () => {
   });
 
   it('has the plate label in every locale', () => {
-    for (const locale of [en, de, es, ko, zh, zhTW]) {
+    for (const locale of [en, de, es, zh, zhTW]) {
       expect(locale.layout.units.plateLabel).toContain('{{unit}}');
       expect(locale.layout.units.plateLabel).toContain('{{evses}}');
       expect(locale.layout.units.and.length).toBeGreaterThan(0);

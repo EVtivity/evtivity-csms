@@ -23,7 +23,12 @@ import {
 } from '../lib/settings-crypto.js';
 import { PRIVATE_HUBJECT_URL_ERROR, validateHubjectUrl } from '../lib/hubject-url.js';
 import { zodSchema } from '../lib/zod-schema.js';
-import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
+import {
+  successResponse,
+  itemResponse,
+  errorWith,
+  badRequestWith,
+} from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -344,7 +349,11 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         security: [{ bearerAuth: [] }],
         response: {
           200: itemResponse(testProviderResponse),
-          400: itemResponse(testProviderResponse),
+          400: badRequestWith(
+            'Provider settings incomplete, or a private Hubject URL',
+            [ERROR_CODES.PNC_PROVIDER_INCOMPLETE, ERROR_CODES.PRIVATE_URL],
+            { success: z.literal(false).describe('Always false: the test did not run') },
+          ),
           502: itemResponse(testProviderResponse),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
         },
@@ -389,6 +398,7 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
           ) {
             await reply.status(400).send({
               success: false,
+              code: 'PNC_PROVIDER_INCOMPLETE',
               error:
                 'The local provider requires a contract CA and an eMAID country and provider ID',
             });
@@ -415,6 +425,7 @@ export function pncSettingsRoutes(app: FastifyInstance): void {
         ) {
           await reply.status(400).send({
             success: false,
+            code: 'PNC_PROVIDER_INCOMPLETE',
             error: 'Hubject provider requires baseUrl, clientId, clientSecret, and tokenUrl',
           });
           return;

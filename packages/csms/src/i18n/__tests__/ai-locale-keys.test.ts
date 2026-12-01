@@ -33,14 +33,13 @@ import { AI_USAGE_SURFACES } from '@evtivity/lib/ai-usage';
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 import { SUGGESTION_PAGES, SUGGESTION_SLOTS } from '../../components/ai/SuggestedPrompts';
 import { WORKER_RATIONALE_CODES } from '../../components/ai/insights/insight-action';
 import { AI_SETTINGS_TABS } from '../../components/settings/ai-settings-tabs';
 
-const LOCALES: Record<string, unknown> = { en, de, es, ko, zh, 'zh-TW': zhTW };
+const LOCALES: Record<string, unknown> = { en, de, es, zh, 'zh-TW': zhTW };
 
 function flatten(node: unknown, prefix = ''): string[] {
   if (node == null || typeof node !== 'object') return [prefix];
@@ -199,7 +198,7 @@ describe('v0.1.45 base locale keys (lane K1)', () => {
     ),
   ];
 
-  it('has every key in all six locales, none empty, with the English variables', () => {
+  it('has every key in all five locales, none empty, with the English variables', () => {
     for (const key of keys) {
       const vars = (String(value(en, key)).match(/\{\{\w+\}\}/g) ?? []).sort();
       for (const [lang, locale] of Object.entries(LOCALES)) {
@@ -239,14 +238,14 @@ describe('AI data notice (plan section 8a)', () => {
 });
 
 describe('Layout keys (plan v0.1.45, section 6)', () => {
-  it('TC-UI-LY-06 sites.tabs.ai is in all six locales', () => {
+  it('TC-UI-LY-06 sites.tabs.ai is in all five locales', () => {
     for (const [lang, locale] of Object.entries(LOCALES)) {
       const text = value(locale, 'sites.tabs.ai');
       expect(typeof text === 'string' && text.trim() !== '', lang).toBe(true);
     }
   });
 
-  it('TC-UI-LY-11 every Settings > AI tab has a label and a description in all six locales', () => {
+  it('TC-UI-LY-11 every Settings > AI tab has a label and a description in all five locales', () => {
     const keys = [
       ...AI_SETTINGS_TABS.flatMap((tab) => [
         `settings.aiTabs.${tab}`,
@@ -284,7 +283,7 @@ describe('Layout keys (plan v0.1.45, section 6)', () => {
   });
 
   it('the CJK insight action reject toast uses the button word', () => {
-    for (const lang of ['ko', 'zh', 'zh-TW']) {
+    for (const lang of ['zh', 'zh-TW']) {
       const locale = LOCALES[lang];
       const button = value(locale, 'aiInsights.action.reject') as string;
       expect(value(locale, 'aiInsights.action.rejectedToast'), lang).toContain(button);

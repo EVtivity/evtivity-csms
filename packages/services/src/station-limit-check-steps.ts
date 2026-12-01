@@ -39,7 +39,7 @@ import {
 import type { CommandResult } from './ocpp-command.js';
 import { loadManagementProfileId } from './load-management-profiles.js';
 
-export type SendCommand = (
+type SendCommand = (
   stationOcppId: string,
   action: string,
   payload: Record<string, unknown>,
@@ -55,7 +55,7 @@ export interface LimitCheckDeps {
   log: ServiceLogger;
 }
 
-export interface CheckEvse {
+interface CheckEvse {
   evseId: number;
   ac: boolean;
   rating: { unit: LimitCheckUnit; limit: number } | null;
@@ -83,7 +83,7 @@ export class LimitCheckAborted extends Error {
 }
 
 /** A known profile holds the id or the slot of a test profile: the step sends nothing more. */
-export class LimitCheckSlotTaken extends Error {
+class LimitCheckSlotTaken extends Error {
   constructor(readonly conflicts: LimitCheckConflict[]) {
     super('Charging Limit Check slot taken');
   }
@@ -227,7 +227,7 @@ export async function readCheckStation(
   };
 }
 
-export type StationIdleState = 'idle' | 'session' | 'busy' | 'offline' | 'missing';
+type StationIdleState = 'idle' | 'session' | 'busy' | 'offline' | 'missing';
 
 /**
  * Idle (owner decision D5): no active session and every connector of an
@@ -253,7 +253,7 @@ export async function stationIdleState(
 }
 
 /** The station is online and idle, else the run stops (C1, C4). */
-export async function assertIdle(run: Pick<StepRun, 'deps' | 'station'>): Promise<void> {
+async function assertIdle(run: Pick<StepRun, 'deps' | 'station'>): Promise<void> {
   const state = await stationIdleState(run.deps.sql, run.station.id);
   if (state === 'session' || state === 'missing') throw new LimitCheckAborted('session_started');
   if (state === 'busy') throw new LimitCheckAborted('station_not_idle');
@@ -261,11 +261,7 @@ export async function assertIdle(run: Pick<StepRun, 'deps' | 'station'>): Promis
 }
 
 /** The test profile id of a shape on one EVSE (0: the station); a station without one never starts a check. */
-export function testProfileId(
-  station: CheckStation,
-  shape: LimitCheckShape,
-  evseId: number,
-): number {
+function testProfileId(station: CheckStation, shape: LimitCheckShape, evseId: number): number {
   const id = limitCheckProfileId(station.profileIdBase, shape, evseId);
   if (id == null) throw new Error(`No safe test profile id for EVSE ${String(evseId)}`);
   return id;
@@ -283,10 +279,7 @@ export function hasTestProfileIds(station: CheckStation): boolean {
 }
 
 /** The shape a test profile id of this station belongs to, or null for any other id. */
-export function shapeOfTestProfileId(
-  station: CheckStation,
-  profileId: number,
-): LimitCheckShape | null {
+function shapeOfTestProfileId(station: CheckStation, profileId: number): LimitCheckShape | null {
   const offset = profileId - station.profileIdBase - LIMIT_CHECK_PROFILE_ID_OFFSET;
   if (!Number.isSafeInteger(offset) || offset < 0) return null;
   return LIMIT_CHECK_SHAPES[Math.floor(offset / LIMIT_CHECK_SHAPE_ID_STRIDE)] ?? null;
@@ -521,7 +514,7 @@ interface Target {
 }
 
 /** Where a shape sends its test profiles: one on EVSE 0 for the station limit, else one per EVSE. */
-export function shapeTargets(run: StepRun, shape: LimitCheckShape): Target[] | null {
+function shapeTargets(run: StepRun, shape: LimitCheckShape): Target[] | null {
   const rated: Array<{ evseId: number; unit: LimitCheckUnit; limit: number }> = [];
   for (const e of run.station.evses) {
     if (e.rating == null) return null;

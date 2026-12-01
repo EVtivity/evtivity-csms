@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LoadAllocationHeader } from '@evtivity/database';
-import {
-  mightEnforceKw,
-  type AppliedAllocation,
-  type StoredLimit,
-  type CountedLimit,
-} from './load-limit-entries.js';
+import { mightEnforceKw, type StoredLimit } from './load-limit-might.js';
+import { type AppliedAllocation } from './load-limit-records.js';
+import { type CountedLimit } from './load-limit-sends.js';
 import type { ServiceLogger } from '@evtivity/lib';
 import { allocationSendEntries } from './load-allocation-entries.js';
 import type {

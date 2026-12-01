@@ -42,7 +42,6 @@ import { EventSettingsLayout, type EventSwitch } from '../EventSettingsLayout';
 import en from '@/i18n/locales/en.json';
 import de from '@/i18n/locales/de.json';
 import es from '@/i18n/locales/es.json';
-import ko from '@/i18n/locales/ko.json';
 import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
@@ -212,8 +211,8 @@ describe('EventSettingsLayout template toggle', () => {
     ).toBeTruthy();
   });
 
-  it('has the switch names in all six locales with their variables', () => {
-    for (const [lang, locale] of Object.entries({ en, de, es, ko, zh, 'zh-TW': zhTW })) {
+  it('has the switch names in all five locales with their variables', () => {
+    for (const [lang, locale] of Object.entries({ en, de, es, zh, 'zh-TW': zhTW })) {
       const text = locale.notifications.channelToggleLabel;
       expect(text, lang).toContain('{{event}}');
       expect(text, lang).toContain('{{channel}}');

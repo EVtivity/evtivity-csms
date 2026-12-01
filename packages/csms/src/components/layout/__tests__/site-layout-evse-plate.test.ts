@@ -21,7 +21,6 @@ import { evseLampState, evsePlateLabel } from '../site-layout-evse-lamp';
 import en from '@/i18n/locales/en.json';
 import de from '@/i18n/locales/de.json';
 import es from '@/i18n/locales/es.json';
-import ko from '@/i18n/locales/ko.json';
 import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
@@ -176,8 +175,8 @@ describe('EVSE plate label', () => {
     expect(evsePlateLabel(t, 'de', e)).toBe('EVSE 1, CCS1 und CHAdeMO');
   });
 
-  it('has the label in all six locales', () => {
-    for (const locale of [en, de, es, ko, zh, zhTW]) {
+  it('has the label in all five locales', () => {
+    for (const locale of [en, de, es, zh, zhTW]) {
       const text = locale.sites.layoutView.evsePlateHover;
       expect(text).toContain('{{n}}');
       expect(text).toContain('{{types}}');

@@ -8,8 +8,8 @@ import { formatNumberUpTo } from '@/lib/formatting';
 import type { EvseLimitsSummaryValue } from './evse-limit-text';
 
 /**
- * The Total / Max card above an EVSE table, shared by unit boxes and
- * stations: a quarter of the width on desktop, full width on phones, with
+ * The Total / Max card above the EVSE Limit Profiles table of a station:
+ * a quarter of the width on desktop, full width on phones, with
  * the percent of the bound in use muted under the figures and a tooltip on
  * Max that explains the calculation.
  */

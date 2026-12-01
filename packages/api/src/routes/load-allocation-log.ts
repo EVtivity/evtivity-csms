@@ -30,14 +30,14 @@ import { ID_PARAMS } from '../lib/id-validation.js';
 
 // The load allocation log: every limit load management sent, read per site.
 
-export const LOAD_ALLOCATION_MAX_RANGE_DAYS = 31;
+const LOAD_ALLOCATION_MAX_RANGE_DAYS = 31;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_RANGE_MS = DAY_MS;
 /** A reply still missing this long after the send is shown as no reply. */
 export const ALLOCATION_NO_REPLY_AFTER_MS = 2 * 60 * 1000;
 const EXPORT_PAGE_ROWS = 5000;
 /** The most chart points one series request returns. */
-export const ALLOCATION_SERIES_MAX_POINTS = 50_000;
+const ALLOCATION_SERIES_MAX_POINTS = 50_000;
 
 const siteParams = z.object({ id: ID_PARAMS.siteId.describe('Site ID') });
 
@@ -416,14 +416,14 @@ function fileDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-export interface SeriesPointView {
+interface SeriesPointView {
   t: string;
   limitKw: number;
   reason: string;
   reply: ReplyState;
 }
 
-export interface SeriesView {
+interface SeriesView {
   key: string;
   scope: 'station' | 'evse';
   stationId: string | null;

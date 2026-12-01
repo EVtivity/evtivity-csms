@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard: what a station might enforce has one rule, `mightEnforceKw` (and its
-// EVSE and draw bound twins) in load-limit-entries.ts. This test parses the
+// EVSE and draw bound twins) in load-limit-might.ts, beside the other load-limit
+// record modules. This test parses the
 // source of every package and fails when code elsewhere reads a limit record
 // (`mightKw`, `sentKw`, a record's `limit.state` or `limit.commandId`, the
 // transition functions), reads a stored entry's raw `allocatedKw` as a limit,
@@ -31,7 +32,16 @@ function runScan(request: Record<string, unknown>): unknown {
 /** The state model, its service rule and its database writer. */
 const RECORD_OWNERS = new Set([
   'packages/lib/src/load-limit-state.ts',
-  'packages/services/src/load-limit-entries.ts',
+  'packages/services/src/load-limit-backoff.ts',
+  'packages/services/src/load-limit-clears.ts',
+  'packages/services/src/load-limit-credit.ts',
+  'packages/services/src/load-limit-evse-records.ts',
+  'packages/services/src/load-limit-failures.ts',
+  'packages/services/src/load-limit-might.ts',
+  'packages/services/src/load-limit-records.ts',
+  'packages/services/src/load-limit-reservations.ts',
+  'packages/services/src/load-limit-sends.ts',
+  'packages/services/src/load-limit-views.ts',
   'packages/database/src/lib/load-management-state.ts',
 ]);
 
@@ -41,10 +51,12 @@ const RECORD_NAMES = new Set([
   'sentKw',
   'limit.state',
   'limit.commandId',
+  'limit.reading',
+  'limit.acceptedAtMs',
+  'priorLimitKw',
   'limitMightKw',
   'limitTransition',
-  'creditTransition',
-  'txProfiles',
+  'retiredEvses',
 ]);
 
 /**
@@ -66,6 +78,16 @@ const REMOVED_NAMES = new Set([
   'sentUnit',
   'enforcedLimitKw',
   'sendLostEntry',
+  // Removed with the narrowing to five states (2026-11-30).
+  'creditTransition',
+  'creditClearResolves',
+  'profiledLimit',
+  'clearRefusals',
+  'clearRetryAfterMs',
+  'heldUntilSessionsEnd',
+  'lostDefaultWindow',
+  'keptEvseDefaultsKw',
+  'withoutUnknownCredits',
 ]);
 
 interface NameUse {
@@ -87,7 +109,7 @@ function parsedFiles(): Array<{ rel: string; uses: NameUse[]; raw: NameUse[] }> 
 describe('load management limit records', () => {
   it('scans the source of the packages', { timeout: 30_000 }, () => {
     const files = parsedFiles().map((f) => f.rel);
-    expect(files.some((f) => f.endsWith('load-limit-entries.ts'))).toBe(true);
+    expect(files.some((f) => f.endsWith('load-limit-might.ts'))).toBe(true);
     expect(files.length).toBeGreaterThan(500);
   });
 

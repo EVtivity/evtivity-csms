@@ -57,8 +57,8 @@ export type UnitLoadBudgetRow = typeof stationUnitLoadBudgets.$inferSelect;
 
 /** A unit budget as the caller sends it: AC in A per phase, DC in kW. */
 export type UnitLoadBudgetInput =
-  | { kind: 'ac'; maxCurrentA: number; phases?: 1 | 3 | null }
-  | { kind: 'dc'; maxPowerKw: number };
+  | { kind: 'ac'; maxCurrentA: number; phases?: 1 | 3 | null; ratedContinuous?: boolean }
+  | { kind: 'dc'; maxPowerKw: number; ratedContinuous?: boolean };
 
 /** A unit budget as the audit row and the routes show it. */
 export interface UnitLoadBudgetView {
@@ -68,6 +68,8 @@ export interface UnitLoadBudgetView {
   maxCurrentA: number | null;
   phases: number | null;
   maxPowerKw: number | null;
+  /** Rated for continuous load: counted at 100 percent of the rating, else 80 percent. */
+  ratedContinuous: boolean;
 }
 
 export type UnitBudgetRefusal =
@@ -101,6 +103,7 @@ export function unitLoadBudgetView(row: UnitLoadBudgetRow): UnitLoadBudgetView {
     maxCurrentA: row.maxCurrentA == null ? null : Number(row.maxCurrentA),
     phases: row.phases,
     maxPowerKw: row.maxPowerKw == null ? null : Number(row.maxPowerKw),
+    ratedContinuous: row.ratedContinuous,
   };
 }
 
@@ -228,7 +231,8 @@ function sameBudget(a: UnitLoadBudgetView | null, b: UnitLoadBudgetView): boolea
     a.kind === b.kind &&
     a.maxCurrentA === b.maxCurrentA &&
     a.phases === b.phases &&
-    a.maxPowerKw === b.maxPowerKw
+    a.maxPowerKw === b.maxPowerKw &&
+    a.ratedContinuous === b.ratedContinuous
   );
 }
 
@@ -285,6 +289,7 @@ export async function setUnitLoadBudget(
       maxCurrentA: budget.kind === 'ac' ? budget.maxCurrentA.toFixed(1) : null,
       phases,
       maxPowerKw: budget.kind === 'dc' ? budget.maxPowerKw.toFixed(2) : null,
+      ratedContinuous: budget.ratedContinuous === true,
     };
     const [previousRow] = await tx
       .select()

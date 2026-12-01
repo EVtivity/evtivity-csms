@@ -1612,7 +1612,13 @@ describe('Event projections - coverage round 2', () => {
         {
           stationDbId: 'sta_0001',
           allocatedKw: 7,
-          limit: { state: 'accepted', commandId: 'cmd-1', sentKw: 7, mightKw: 7 },
+          limit: {
+            state: 'accepted',
+            commandId: 'cmd-1',
+            sentKw: 7,
+            mightKw: 7,
+            acceptedAtMs: expect.any(Number),
+          },
           acceptedUnits: ['A'],
         },
       ]);
@@ -1669,68 +1675,17 @@ describe('Event projections - coverage round 2', () => {
           evseDefaults: [
             {
               evseNumber: 3,
-              limit: { state: 'accepted', commandId: 'cmd-d', sentKw: 2.9, mightKw: 2.9 },
+              limit: {
+                state: 'accepted',
+                commandId: 'cmd-d',
+                sentKw: 2.9,
+                mightKw: 2.9,
+                acceptedAtMs: expect.any(Number),
+              },
             },
           ],
         },
       ]);
-    });
-
-    const evseLimitRequest = {
-      evseId: 2,
-      chargingProfile: {
-        id: 1_234_567_890,
-        stackLevel: 1,
-        chargingProfilePurpose: 'TxProfile',
-        chargingProfileKind: 'Absolute',
-        transactionId: 'tx-9',
-        chargingSchedule: [
-          { id: 1, chargingRateUnit: 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: 6 }] },
-        ],
-      },
-    };
-
-    it('falls back to the station limit when a station refuses its per-EVSE limit', async () => {
-      await setup();
-      // The EVSE record lock (no row), then the refusal count.
-      setupSqlResults(STA, [], [{ marked: 1 }]);
-      await emit('command.SetChargingProfile', 'CS-1', {
-        response: { status: 'Rejected' },
-        request: evseLimitRequest,
-      });
-      const mark = findSql(/SET evse_limit_refusals = CASE/);
-      expect(mark?.values).toEqual(expect.arrayContaining(['sta_0001', 'tx-9']));
-      expect(mockLoggerWarn).toHaveBeenCalledWith(
-        expect.objectContaining({ stationId: 'CS-1', transactionId: 'tx-9' }),
-        'Station refused per-EVSE limits, falling back to the station limit',
-      );
-    });
-
-    it('does not log a fallback when the refused TxProfile was no per-EVSE limit', async () => {
-      await setup();
-      setupSqlResults(STA, [], [{ marked: 0 }]);
-      await emit('command.SetChargingProfile', 'CS-1', {
-        error: 'NotSupported',
-        request: evseLimitRequest,
-      });
-      expect(findSql(/SET evse_limit_refusals = CASE/)).toBeDefined();
-      expect(mockLoggerWarn).not.toHaveBeenCalledWith(
-        expect.anything(),
-        'Station refused per-EVSE limits, falling back to the station limit',
-      );
-    });
-
-    it('never marks a refused TxProfile of another stack level', async () => {
-      await setup();
-      setupSqlResults(STA, []);
-      await emit('command.SetChargingProfile', 'CS-1', {
-        response: { status: 'Rejected' },
-        request: {
-          ...evseLimitRequest,
-          chargingProfile: { ...evseLimitRequest.chargingProfile, stackLevel: 0 },
-        },
-      });
-      expect(findSql(/evse_limits_refused_at/)).toBeUndefined();
     });
 
     it('stores the reply on the allocation log entry of the command', async () => {
@@ -1873,12 +1828,7 @@ describe('Event projections - coverage round 2', () => {
             allocatedKw: 7,
             limit: { state: 'accepted', commandId: 'cmd-1', sentKw: 7, mightKw: 7 },
             credit: {
-              limit: {
-                state: 'clearing',
-                pendingClears: ['clr-1'],
-                pendingClearIds: [1000000001],
-                mightKw: null,
-              },
+              limit: { state: 'awaiting', commandId: 'clr-1', mightKw: null },
               until: '9999-12-31T23:59:59.000Z',
             },
           },
@@ -1920,7 +1870,7 @@ describe('Event projections - coverage round 2', () => {
       },
     );
 
-    it('keeps an unknown credit and backs off when its clear fails (B3)', async () => {
+    it('refuses an unknown credit with a backoff when its clear fails (B3, R6)', async () => {
       await setup();
       setupSqlResults(STA, clearingCredit, []);
       await emit('command.ClearChargingProfile', 'CS-1', {
@@ -1930,9 +1880,12 @@ describe('Event projections - coverage round 2', () => {
       });
       const upd = findSql(/UPDATE site_load_management/);
       const [written] = upd?.values[0] as Array<Record<string, unknown>>;
+      // A failed clear is a refusal: no bound, backed off (R6).
       expect((written?.['credit'] as Record<string, unknown>)['limit']).toMatchObject({
-        state: 'unknown',
+        state: 'refused',
+        mightKw: null,
         refusals: 1,
+        retryAfterMs: expect.any(Number),
       });
       expect(findSql(/DELETE FROM charging_profiles/)).toBeUndefined();
     });
@@ -2005,10 +1958,10 @@ describe('Event projections - coverage round 2', () => {
         response: { status: 'Accepted' },
       });
       const upd = findSql(/UPDATE site_load_management/);
+      // An unknown record keeps no sent value: it counts with no bound.
       expect((upd?.values[0] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
         state: 'unknown',
         mightKw: null,
-        sentKw: 7,
       });
     });
 

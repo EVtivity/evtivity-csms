@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * Labels of the invoice PDF in the six supported languages. Like UI labels,
+ * Labels of the invoice PDF in the five supported languages. Like UI labels,
  * they are not operator-editable. The on-screen invoice uses the CSMS locale
  * files (`invoices.*`); keep the wording of both in step.
  */
 
-export const INVOICE_LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'] as const;
+export const INVOICE_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
 export type InvoiceLanguage = (typeof INVOICE_LANGUAGES)[number];
 
 export interface InvoiceLabels {
@@ -307,74 +307,6 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     paymentPaidByCard: 'Pagada con tarjeta el {date}. No hay ningún pago pendiente.',
     paymentCreditNote:
       'No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.',
-  },
-  ko: {
-    locale: 'ko-KR',
-    title: '청구서',
-    creditNoteTitle: '크레딧 노트',
-    billedTo: '청구 대상',
-    from: '발행처',
-    status: '상태',
-    issued: '발행일',
-    due: '납부 기한',
-    statuses: {
-      draft: '초안',
-      issued: '발행됨',
-      paid: '결제됨',
-      void: '무효',
-      credited: '크레딧 처리됨',
-    },
-    creditsInvoice: '대상 청구서',
-    creditedBy: '크레딧 노트',
-    reason: '사유',
-    creditNotePaidNote: '크레딧 처리된 청구서는 결제되었습니다. 금액은 별도로 환불됩니다.',
-    period: '기간',
-    taxId: '사업자등록번호: {id}',
-    sellerTaxId: '사업자등록번호: {id}',
-    registrationNumber: '법인등록번호: {id}',
-    driverSubtotal: '{driver} 소계',
-    unknownDriver: '알 수 없는 운전자',
-    fleetCards: '차량대 RFID 카드',
-    viaFleet: '{fleet} 계정으로 청구됨',
-    description: '설명',
-    quantity: '수량',
-    unitPrice: '단가',
-    taxRate: '세율',
-    taxRateValue: '{rate}%',
-    amount: '금액',
-    taxSummary: '세금 내역',
-    netAmount: '공급가액',
-    tax: '세액',
-    grossAmount: '합계 금액',
-    subtotal: '소계 (공급가액)',
-    totalTax: '세액 합계',
-    total: '총액',
-    amountsNote: '단가와 금액은 세금 별도입니다.',
-    kinds: {
-      energy: '에너지',
-      time: '충전 시간',
-      sessionFee: '세션 요금',
-      idleFee: '유휴 요금',
-      reservationFee: '예약 요금',
-      cancellationFee: '예약 취소 수수료',
-      noShowFee: '예약 노쇼 수수료',
-    },
-    session: '충전 세션 {date} ({kwh} kWh)',
-    segment: '구간 {n}: {label}',
-    idleFeeMinutes: '{label}, {minutes}분',
-    paymentInformation: '결제 정보',
-    paymentAccountHolder: '예금주',
-    paymentIban: 'IBAN',
-    paymentBic: 'BIC',
-    paymentBank: '은행',
-    paymentReference: '입금 참조',
-    paymentTransfer:
-      '{date}까지 입금 참조 {reference}을(를) 기재하여 {amount}을(를) 송금해 주십시오.',
-    paymentTransferNoDue: '입금 참조 {reference}을(를) 기재하여 {amount}을(를) 송금해 주십시오.',
-    paymentQrHint: '은행 앱으로 스캔하여 SEPA 송금으로 결제하십시오.',
-    paymentPaid: '{date}에 결제되었습니다. 지불할 금액이 없습니다.',
-    paymentPaidByCard: '{date}에 카드로 결제되었습니다. 지불할 금액이 없습니다.',
-    paymentCreditNote: '지불할 금액이 없습니다. 금액은 환불되거나 미결제 청구서와 상계됩니다.',
   },
   zh: {
     locale: 'zh-CN',

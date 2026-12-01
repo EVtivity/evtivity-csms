@@ -8,7 +8,6 @@ import { RESERVATION_INSIGHT_TRIGGERS } from '@evtivity/lib/ai-insights';
 import en from '../../i18n/locales/en.json';
 import de from '../../i18n/locales/de.json';
 import es from '../../i18n/locales/es.json';
-import ko from '../../i18n/locales/ko.json';
 import zh from '../../i18n/locales/zh.json';
 import zhTW from '../../i18n/locales/zh-TW.json';
 import {
@@ -80,7 +79,7 @@ describe('audit labels', () => {
     expect(tables.filter((e) => typeof enAudit.entities[e] !== 'string')).toEqual([]);
   });
 
-  it('TC-CFG-10 labels the v0.1.45 support case and reservation audit actions in 6 locales', () => {
+  it('TC-CFG-10 labels the v0.1.45 support case and reservation audit actions in 5 locales', () => {
     // Support case AI actions (lane D1, migration 0445) and reservation
     // actions (lane R1, migration 0452). AUDIT_ACTIONS gains them with their
     // enum values, which the filter test above enforces.
@@ -92,7 +91,7 @@ describe('audit labels', () => {
       'activated',
     ];
     expect(actions).toHaveLength(13);
-    const locales = { en, de, es, ko, zh, 'zh-TW': zhTW } as Record<string, unknown>;
+    const locales = { en, de, es, zh, 'zh-TW': zhTW } as Record<string, unknown>;
     for (const [lang, locale] of Object.entries(locales)) {
       const labels = (locale as { audit: { actions: Record<string, unknown> } }).audit.actions;
       const missing = actions.filter((a) => {
@@ -103,7 +102,7 @@ describe('audit labels', () => {
     }
   });
 
-  it('labels the bus depot system entity and its actions in 6 locales', () => {
+  it('labels the bus depot system entity and its actions in 5 locales', () => {
     expect(AUDIT_ENTITY_TYPES).toContain('depot_system');
     const actions = [
       'created',
@@ -114,7 +113,7 @@ describe('audit labels', () => {
       'auth_locked',
     ];
     expect(enums.get('depot_system_audit_action')).toEqual(actions);
-    const locales = { en, de, es, ko, zh, 'zh-TW': zhTW } as Record<string, unknown>;
+    const locales = { en, de, es, zh, 'zh-TW': zhTW } as Record<string, unknown>;
     for (const [lang, locale] of Object.entries(locales)) {
       const audit = (
         locale as {

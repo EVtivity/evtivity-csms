@@ -19,11 +19,13 @@ import {
 
 export type { EvseLimitView } from './evse-limit-text';
 
-export interface UnitBudgetValue {
+interface UnitBudgetValue {
   kind: 'ac' | 'dc';
   maxCurrentA: number | null;
   phases: number | null;
   maxPowerKw: number | null;
+  /** Rated for continuous load: the unit draws up to its whole rating, not 80 percent. */
+  ratedContinuous?: boolean;
 }
 
 /** A unit of `GET /v1/sites/:id/stations/:stationId/unit-budgets`. */

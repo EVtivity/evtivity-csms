@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FakeDb } from './helpers/fake-db.js';
 import type { LimitRecord } from '@evtivity/lib/load-limit-state';
-import type { AppliedAllocation } from '../load-limit-entries.js';
+import type { AppliedAllocation } from '../load-limit-records.js';
 import type { StationEvseInfo, StationPowerInfo } from '../load-management-model.js';
 
 vi.mock('@evtivity/database', async () => {
@@ -16,12 +16,25 @@ vi.mock('@evtivity/database', async () => {
   return fakeDatabaseModule(fake, { isOperatorStation: () => 'OPERATOR_STATION' });
 });
 
-const { evseDefaultLimits, connectorFloorsFitBoxes, effectiveLimitMethod } =
+const { evseDefaultLimits, connectorFloorsFitBoxes, effectiveLimitMethod, evseDefaultsRateUnit } =
   await import('../load-management-evse-defaults.js');
 const { buildEvseDefaultProfile } = await import('../evse-limit-profiles.js');
-const entries = await import('../load-limit-entries.js');
-const { provenRateUnit, sendRateUnit, parseStationRateUnits, swappableRejectedUnits } =
-  await import('../load-management-rate-units.js');
+const entries = {
+  ...(await import('../load-limit-backoff.js')),
+  ...(await import('../load-limit-evse-records.js')),
+  ...(await import('../load-limit-failures.js')),
+  ...(await import('../load-limit-might.js')),
+  ...(await import('../load-limit-reservations.js')),
+  ...(await import('../load-limit-sends.js')),
+};
+const {
+  chargingRateUnitFor,
+  hasKnownAcEvse,
+  provenRateUnit,
+  sendRateUnit,
+  parseStationRateUnits,
+  swappableRejectedUnits,
+} = await import('../load-management-rate-units.js');
 const { effectiveBalancingMode } = await import('../evse-limits.js');
 
 const V = 230;
@@ -34,6 +47,7 @@ function master(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo {
     evseNumber: n,
     unitId: `u${String(Math.ceil(n / 2))}`,
     kind: 'ac',
+    typedKind: 'ac' as const,
     ratingA: 32,
     ratingKw: 22,
   }));
@@ -278,14 +292,6 @@ describe('evseDefaultLimits (I8)', () => {
     expect(evseDefaultLimits(unrated, 20, RATE).every((v) => v.ratingKw === 40)).toBe(true);
   });
 
-  it('takes what a kept default may hold off the allocation and its box first', () => {
-    const values = evseDefaultLimits(master(), 30, RATE, new Map([[1, 32 * PER_A]]));
-    expect(values.find((v) => v.evseNumber === 1)?.limitKw).toBe(0);
-    // Box u1 has no room left beside a kept 32 A default: EVSE 2 keeps only its 6 A floor.
-    expect(values.find((v) => v.evseNumber === 2)?.limitA).toBe(6);
-    expect(sum(values)).toBeLessThanOrEqual(3 * 6 * PER_A + 1e-6);
-  });
-
   it('sends nothing for a station not on the method', () => {
     expect(evseDefaultLimits(master({ limitMethod: 'station_max' }), 55.2, RATE)).toEqual([]);
     expect(evseDefaultLimits(master({ limitMethod: null }), 55.2, RATE)).toEqual([]);
@@ -321,7 +327,7 @@ describe('evseDefaultLimits (I8)', () => {
     }
   });
 
-  it('gives a charging EVSE of a single-phase box its 6 A on one phase in W', () => {
+  it('gives a single-phase car of a single-phase box its 6 A on one phase in W', () => {
     const oneBox = master({
       supportedRateUnits: ['W'],
       unitBudgets: [{ unitId: 'u1', kind: 'ac', maxCurrentA: 16, phases: 1, maxPowerKw: null }],
@@ -329,16 +335,42 @@ describe('evseDefaultLimits (I8)', () => {
         evseNumber: n,
         unitId: 'u1',
         kind: 'ac' as const,
+        typedKind: 'ac' as const,
         ratingA: 16,
         ratingKw: 11,
       })),
-      sessions: (master().sessions ?? []).slice(0, 1).map((s) => ({ ...s, unitId: 'u1' })),
+      sessions: (master().sessions ?? [])
+        .slice(0, 1)
+        .map((s) => ({ ...s, unitId: 'u1', phases: 'L1', measuredPhases: 'L1' })),
     });
     // The box holds 12.8 A on its one phase: 2.944 kW in W, room for one car's 1.38 kW.
     const [first, second] = evseDefaultLimits(oneBox, 2.944, RATE);
     expect(first?.rateUnit).toBe('W');
     expect(first?.limitKw).toBeGreaterThanOrEqual(1.38 - 1e-9);
     expect((first?.limitKw ?? 0) + (second?.limitKw ?? 0)).toBeLessThanOrEqual(2.944 + 1e-9);
+  });
+
+  it('gives a three-phase car of a single-phase box 6 A on each of its phases in W', () => {
+    const oneBox = master({
+      supportedRateUnits: ['W'],
+      unitBudgets: [{ unitId: 'u1', kind: 'ac', maxCurrentA: 16, phases: 1, maxPowerKw: null }],
+      stationEvses: [1, 2].map((n) => ({
+        evseNumber: n,
+        unitId: 'u1',
+        kind: 'ac' as const,
+        typedKind: 'ac' as const,
+        ratingA: 16,
+        ratingKw: 11,
+      })),
+      sessions: (master().sessions ?? [])
+        .slice(0, 1)
+        .map((s) => ({ ...s, unitId: 'u1', phases: 'L1L2L3', measuredPhases: 'L1L2L3' })),
+    });
+    // A W default spreads over the car's three phases: 6 A each needs 4.14 kW, which the
+    // box's 2.944 kW on its one phase cannot carry, so the floors do not fit (D6 stops one).
+    const [first] = evseDefaultLimits(oneBox, 2.944, RATE);
+    expect(first?.limitKw ?? 0).not.toSatisfy((kw: number) => kw > 1e-9 && kw < 4.14 - 1e-9);
+    expect(connectorFloorsFitBoxes(oneBox, RATE)).toBe(false);
   });
 
   it('limits the station by TxDefaultProfiles only, never per-EVSE TxProfiles', () => {
@@ -378,8 +410,8 @@ describe('what a station on EVSE defaults might enforce (I8)', () => {
       stationId: 'MASTER',
       stationDbId: 'sta',
       allocatedKw: 20,
-      // An accepted station limit from before the method counts for nothing.
-      limit: accepted(5),
+      // The station limit of the earlier method is cleared: the defaults alone bound it.
+      limit: { state: 'unknown', mightKw: null },
       method: 'evse_defaults',
       evseDefaults: defaults,
     };
@@ -393,6 +425,9 @@ describe('what a station on EVSE defaults might enforce (I8)', () => {
     ]);
     expect(entries.mightEnforceKw(e, { nowMs: 0 })).toBeCloseTo(4.14 + 22, 6);
     expect(entries.isLimitReserved({ isOnline: true }, e, 0)).toBe(true);
+    // A station limit of the earlier method still in force bounds the station until its
+    // clear is recorded: the lower of it and the defaults.
+    expect(entries.mightEnforceKw({ ...e, limit: accepted(5) }, { nowMs: 0 })).toBe(5);
   });
 
   it('is in force once every default is accepted', () => {
@@ -424,8 +459,6 @@ describe('what a station on EVSE defaults might enforce (I8)', () => {
     const plain: AppliedAllocation = { ...waiting };
     delete plain.method;
     expect(entries.stationRetryInBackoff(plain, 0)).toBe(true);
-    expect(entries.keptEvseDefaultsKw(e, 0).get(1)).toBe(22);
-    expect(entries.keptEvseDefaultsKw(e, 60_000).size).toBe(0);
   });
 
   it('counts a refused default at its rating and keeps the method through a config save', () => {
@@ -435,170 +468,6 @@ describe('what a station on EVSE defaults might enforce (I8)', () => {
     const [saved] = entries.entriesAfterConfigSave([e], { turnsOff: false }) ?? [];
     expect(saved?.method).toBe('evse_defaults');
     expect(entries.mightEnforceKw(saved, { nowMs: 0 })).toBe(22);
-  });
-});
-
-describe('the lost default window (I8)', () => {
-  const lost = (kw: number): LimitRecord => ({
-    state: 'lost',
-    commandId: `l-${String(kw)}`,
-    sentKw: kw,
-    mightKw: kw,
-  });
-  const base = { unitId: 'u1', kind: 'ac' as const, rateUnit: 'A' as const, ratingKw: 22 };
-  function station(defaults: NonNullable<AppliedAllocation['evseDefaults']>): AppliedAllocation {
-    return {
-      stationId: 'MASTER',
-      stationDbId: 'sta',
-      allocatedKw: 40,
-      limit: { state: 'unknown', mightKw: null },
-      method: 'evse_defaults',
-      evseDefaults: defaults,
-    };
-  }
-
-  it('counts a lost or unknown default at its EVSE rating', () => {
-    const e = station([
-      { ...base, evseNumber: 1, limitA: 6, limitKw: 4.14, limit: lost(4.14) },
-      { ...base, evseNumber: 2, limitA: 6, limitKw: 4.14, limit: accepted(4.14) },
-      {
-        ...base,
-        evseNumber: 3,
-        unitId: 'u2',
-        limitA: 6,
-        limitKw: 4.14,
-        limit: { state: 'unknown', mightKw: null },
-      },
-    ]);
-    expect(entries.mightEnforceKw(e, { nowMs: 0 })).toBeCloseTo(22 + 4.14 + 22, 6);
-  });
-
-  it('sends a lost default again at its last value only and raises no default of its box', () => {
-    const e = station([
-      { ...base, evseNumber: 1, limitA: 6, limitKw: 6 * PER_A, limit: lost(6 * PER_A) },
-      { ...base, evseNumber: 2, limitA: 6, limitKw: 6 * PER_A, limit: accepted(6 * PER_A) },
-      {
-        ...base,
-        evseNumber: 3,
-        unitId: 'u2',
-        limitA: 6,
-        limitKw: 6 * PER_A,
-        limit: accepted(6 * PER_A),
-      },
-      {
-        ...base,
-        evseNumber: 4,
-        unitId: 'u2',
-        limitA: 6,
-        limitKw: 6 * PER_A,
-        limit: accepted(6 * PER_A),
-      },
-    ]);
-    const window = entries.lostDefaultWindow(e, 0);
-    const values = evseDefaultLimits(master(), 200, RATE, new Map(), window);
-    const a = (n: number): number | null | undefined =>
-      values.find((v) => v.evseNumber === n)?.limitA;
-    // Resent at 6 A, never raised, though the allocation leaves room for 32 A.
-    expect(a(1)).toBe(6);
-    // Its box sibling stays at what it holds; the other box is raised.
-    expect(a(2)).toBe(6);
-    expect(a(3)).toBeGreaterThan(6);
-    // The resend is counted at its rating against the allocation.
-    const small = evseDefaultLimits(master(), 22, RATE, new Map(), window);
-    // The others keep only their 6 A floors (D6).
-    expect(sum(small.filter((v) => v.evseNumber !== 1))).toBeLessThanOrEqual(3 * 6 * PER_A + 1e-6);
-  });
-
-  it('resends the value last sent, never an intended value that did not go out', () => {
-    // The entry holds 9 A from a held raise; the station was last sent 6 A.
-    const e = station([
-      { ...base, evseNumber: 1, limitA: 9, limitKw: 9 * PER_A, limit: lost(6 * PER_A) },
-      { ...base, evseNumber: 2, limitA: 6, limitKw: 6 * PER_A, limit: accepted(6 * PER_A) },
-    ]);
-    const values = evseDefaultLimits(
-      master(),
-      200,
-      RATE,
-      new Map(),
-      entries.lostDefaultWindow(e, 0),
-    );
-    expect(values.find((v) => v.evseNumber === 1)?.limitA).toBe(6);
-    // Nothing was ever sent: no value to resend, so none is assumed.
-    const never = station([
-      { ...base, evseNumber: 1, limitA: 9, limitKw: 9, limit: { state: 'unknown', mightKw: null } },
-    ]);
-    expect(entries.lostDefaultWindow(never, 0).resend.size).toBe(0);
-  });
-
-  it('holds a box while a send from no known value is in flight', () => {
-    const inFlight: LimitRecord = { state: 'awaiting', commandId: 'f', sentKw: 0, mightKw: null };
-    const e = station([
-      { ...base, evseNumber: 1, limitA: 0, limitKw: 0, limit: inFlight },
-      { ...base, evseNumber: 2, limitA: 6, limitKw: 6 * PER_A, limit: accepted(6 * PER_A) },
-    ]);
-    const window = entries.lostDefaultWindow(e, 0);
-    expect(window.capKw.get(1)).toBe(0);
-    expect(window.capKw.get(2)).toBeCloseTo(6 * PER_A, 9);
-    expect(window.resend.size).toBe(0);
-  });
-
-  it('opens no window for a station off the method or a default in its backoff', () => {
-    const refusedBackoff: LimitRecord = {
-      state: 'lost',
-      commandId: 'x',
-      sentKw: 4,
-      mightKw: 4,
-      refusals: 1,
-      retryAfterMs: 60_000,
-    };
-    const e = station([{ ...base, evseNumber: 1, limitA: 6, limitKw: 4, limit: refusedBackoff }]);
-    expect(entries.lostDefaultWindow(e, 0).resend.size).toBe(0);
-    expect(entries.lostDefaultWindow(e, 60_000).resend.size).toBe(1);
-    const off: AppliedAllocation = { ...e };
-    delete off.method;
-    expect(entries.lostDefaultWindow(off, 60_000).resend.size).toBe(0);
-  });
-
-  it('raises no box sibling of a refused default, or of a retired one not in force (decision 3)', () => {
-    const refused: LimitRecord = {
-      state: 'refused',
-      commandId: 'r',
-      sentKw: 4,
-      mightKw: null,
-      refusals: 1,
-      retryAfterMs: 60_000,
-    };
-    const e = station([
-      { ...base, evseNumber: 1, limitA: 6, limitKw: 4, limit: refused },
-      { ...base, evseNumber: 2, limitA: 6, limitKw: 6 * PER_A, limit: accepted(6 * PER_A) },
-    ]);
-    const window = entries.lostDefaultWindow(e, 0);
-    expect(window.resend.size).toBe(0);
-    expect(window.capKw.get(2)).toBeCloseTo(6 * PER_A, 9);
-    expect(window.capKw.has(1)).toBe(false);
-    // After its backoff a refused default of a box retries its last value, never a new one.
-    expect(entries.lostDefaultWindow(e, 60_000).resend.get(1)?.value.limitA).toBe(6);
-    // After a method change: EVSE 1's retired default in force at 0 A, EVSE 2's refused and
-    // EVSE 3's unknown, both last sent at 4 kW.
-    const changed: AppliedAllocation = {
-      ...station([]),
-      retiredDefaults: [
-        { ...base, evseNumber: 1, limitA: 0, limitKw: 0, limit: accepted(0) },
-        { ...base, evseNumber: 2, limitA: 6, limitKw: 4, limit: refused },
-        {
-          ...base,
-          evseNumber: 3,
-          limitA: 6,
-          limitKw: 4,
-          limit: { state: 'unknown', mightKw: null, sentKw: 4 },
-        },
-      ],
-    };
-    const after = entries.lostDefaultWindow(changed, 0);
-    expect(after.capKw.get(1)).toBe(0);
-    // A new default replacing a retired one not in force goes out at most at its last value.
-    expect(after.capKw.get(2)).toBe(4);
-    expect(after.capKw.get(3)).toBe(4);
   });
 });
 
@@ -626,24 +495,25 @@ describe('retired defaults (method change, M1)', () => {
     return next;
   };
 
-  it('keeps a released default, clearing, until its clear is confirmed', () => {
+  it('keeps a released default, its clear awaiting, until the clear is confirmed', () => {
     const next = retired();
     expect(next.evseDefaults).toBeUndefined();
-    expect(next.retiredDefaults?.[0]?.limit?.state).toBe('clearing');
-    expect(next.retiredDefaults?.[0]?.limit?.pendingClears).toEqual(['clr-1']);
+    expect(next.retiredDefaults?.[0]?.limit).toMatchObject({
+      state: 'awaiting',
+      commandId: 'clr-1',
+    });
+    expect(next.retiredDefaults?.[0]?.limit?.sentKw).toBeUndefined();
     expect(entries.retiredDefaultPending(next, 1)).toBe(true);
     // Waiting for its answer: no clear is due.
     expect(entries.retiredDefaultClearsDue(next, 0)).toEqual([]);
   });
 
-  it('starts a refusal backoff when the clear is not answered within the wait, then clears again', () => {
-    const [expired] = entries.withExpiredConfirmationWaits([retired()], true, 1_000);
+  it('loses a clear not answered within the wait, then clears again', () => {
+    const [expired] = entries.expireWaits([retired()], 1_000);
     const record = expired?.retiredDefaults?.[0]?.limit;
-    expect(record?.state).toBe('unknown');
-    expect(record?.retryAfterMs).toBe(1_000 + 30_000);
-    expect(entries.retiredDefaultClearsDue(expired, 1_000)).toEqual([]);
-    expect(entries.retiredDefaultClearsDue(expired, 31_000)).toHaveLength(1);
-    expect(entries.hasUnconfirmedLimit(expired, 31_000)).toBe(true);
+    expect(record?.state).toBe('lost');
+    expect(entries.retiredDefaultClearsDue(expired, 1_000)).toHaveLength(1);
+    expect(entries.hasUnconfirmedLimit(expired, 1_000)).toBe(true);
   });
 
   it('keeps a retired default through a config save and an unpublished clear', () => {
@@ -655,11 +525,10 @@ describe('retired defaults (method change, M1)', () => {
           commandId: 'clr-1',
           target: 'retiredDefault',
           evseNumber: 1,
-          kind: 'unpublished',
         },
       ],
     );
-    expect(failed?.retiredDefaults?.[0]?.limit?.state).toBe('unknown');
+    expect(failed?.retiredDefaults?.[0]?.limit?.state).toBe('lost');
     expect(entries.retiredDefaultClearsDue(failed, 0)).toHaveLength(1);
     const [saved] = entries.entriesAfterConfigSave([retired()], { turnsOff: true }) ?? [];
     expect(saved?.retiredDefaults).toHaveLength(1);
@@ -673,7 +542,6 @@ describe('retired defaults (method change, M1)', () => {
     };
     expect(entries.mightEnforceKw(back, { nowMs: 0 })).toBe(22);
     expect(entries.isLimitReserved({ isOnline: true }, back, 0)).toBe(true);
-    expect(entries.limitUnbounded(back)).toBe(true);
   });
 });
 
@@ -713,8 +581,105 @@ describe('the rate unit a station proved (B4a)', () => {
     expect(provenRateUnit({ provenRateUnits: ['W'], supportedRateUnits: ['A', 'W'] })).toBeNull();
   });
 
-  it('swaps units on a refusal before anything is proven', () => {
-    expect(sendRateUnit({ rateUnit: 'W', supportedRateUnits: [] }, ['W'])).toBe('A');
+  it('keeps W once proven by a station with no known AC EVSE that reports nothing', () => {
+    const unknown = {
+      rateUnit: 'W' as const,
+      supportedRateUnits: [],
+      provenRateUnits: ['W' as const],
+    };
+    expect(provenRateUnit(unknown)).toBe('W');
+    expect(chargingRateUnitFor([], false)).toBe('W');
+    const dc = {
+      ...unknown,
+      stationEvses: [
+        {
+          evseNumber: 1,
+          unitId: null,
+          kind: 'dc' as const,
+          typedKind: 'dc' as const,
+          ratingA: 125,
+          ratingKw: 50,
+        },
+      ],
+    };
+    expect(provenRateUnit(dc)).toBe('W');
+    expect(chargingRateUnitFor([], hasKnownAcEvse(dc))).toBe('W');
+  });
+
+  it('sends an AC station that reports no unit A until it refused A (the ABL eM4)', () => {
+    const ac = {
+      rateUnit: chargingRateUnitFor([], true),
+      supportedRateUnits: [],
+      provenRateUnits: ['W' as const],
+      stationEvses: [
+        {
+          evseNumber: 1,
+          unitId: null,
+          kind: 'ac' as const,
+          typedKind: 'ac' as const,
+          ratingA: 32,
+          ratingKw: 22,
+        },
+      ],
+    };
+    expect(hasKnownAcEvse(ac)).toBe(true);
+    expect(ac.rateUnit).toBe('A');
+    // A W it accepted proves nothing while it may take A.
+    expect(provenRateUnit(ac)).toBeNull();
+    expect(sendRateUnit(ac, [])).toBe('A');
+    // W only after it refused an A limit.
+    expect(sendRateUnit(ac, ['A'])).toBe('W');
+    const swapped = swappableRejectedUnits(
+      [{ stationDbId: 'ac', rejectedUnits: ['A'], acceptedUnits: ['W'] }],
+      new Map([['ac', ac]]),
+    );
+    expect([...swapped]).toEqual([['ac', ['A']]]);
+  });
+
+  it('sends W to a station whose connectors are untyped and that reports no unit (review M1)', () => {
+    // A 1.6 DC charger whose connector types the operator left empty: it counts as AC,
+    // but may apply an A limit to its DC output current, so it is bounded in W.
+    const evse = { evseNumber: 1, unitId: null, ratingA: 125, ratingKw: 50 };
+    const untyped = {
+      supportedRateUnits: [],
+      provenRateUnits: [],
+      stationEvses: [{ ...evse, kind: 'ac' as const, typedKind: null }],
+    };
+    expect(hasKnownAcEvse(untyped)).toBe(false);
+    expect(chargingRateUnitFor([], hasKnownAcEvse(untyped))).toBe('W');
+    expect(sendRateUnit({ ...untyped, rateUnit: 'W' }, [])).toBe('W');
+    // Not even after it refused W: A might be read as its DC output current.
+    expect(sendRateUnit({ ...untyped, rateUnit: 'W' }, ['W'])).toBe('W');
+    expect(evseDefaultsRateUnit(untyped)).toBe('W');
+    expect(provenRateUnit({ ...untyped, provenRateUnits: ['W'] })).toBe('W');
+    // A typed AC or mixed EVSE keeps A; one that proved A keeps it.
+    for (const typedKind of ['ac', 'mixed'] as const) {
+      const typed = { ...untyped, stationEvses: [{ ...evse, kind: 'ac' as const, typedKind }] };
+      expect(hasKnownAcEvse(typed)).toBe(true);
+      expect(evseDefaultsRateUnit(typed)).toBe('A');
+    }
+    expect(evseDefaultsRateUnit({ ...untyped, provenRateUnits: ['A'] })).toBe('A');
+  });
+
+  it('sends W to an AC station that reports units without A, as if it refused A', () => {
+    expect(chargingRateUnitFor(['Power'], true)).toBe('W');
+    expect(chargingRateUnitFor(['W'], true)).toBe('W');
+    expect(chargingRateUnitFor(['A,W'], true)).toBe('A');
+    const acW = {
+      supportedRateUnits: ['W' as const],
+      provenRateUnits: ['W' as const],
+      stationEvses: [
+        {
+          evseNumber: 1,
+          unitId: null,
+          kind: 'ac' as const,
+          typedKind: 'ac' as const,
+          ratingA: 32,
+          ratingKw: 22,
+        },
+      ],
+    };
+    expect(provenRateUnit(acW)).toBe('W');
   });
 
   it('reads the stored units', () => {

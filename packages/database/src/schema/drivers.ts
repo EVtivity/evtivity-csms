@@ -175,7 +175,7 @@ export const guestSessions = pgTable(
     provider: varchar('provider', { length: 32 }),
     providerPaymentId: varchar('provider_payment_id', { length: 255 }),
     guestEmail: varchar('guest_email', { length: 255 }).notNull(),
-    // UI language of the guest at checkout (en, de, es, ko, zh, zh-TW); guest
+    // UI language of the guest at checkout (en, de, es, zh, zh-TW); guest
     // notices use it. Null: the company language.
     language: varchar('language', { length: 10 }),
     preAuthAmountCents: integer('pre_auth_amount_cents'),

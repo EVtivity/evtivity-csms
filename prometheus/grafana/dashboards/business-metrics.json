@@ -1479,63 +1479,6 @@
       "description": "AC sessions held at 0 A in the last send: their EVSE share was below 6 A per phase. Each resumes when 6 A frees up."
     },
     {
-      "type": "stat",
-      "title": "Stations Refusing Per-EVSE Limits",
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 6,
-        "y": 73
-      },
-      "id": 76,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "expr": "max(load_management_stations_evse_refused)",
-          "legendFormat": "Stations Refusing Per-EVSE Limits",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              }
-            ]
-          },
-          "color": {
-            "mode": "thresholds"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "auto",
-        "textMode": "auto",
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto"
-      },
-      "description": "Stations that refused a per-EVSE limit and now get one station limit; choosing the balancing mode again retries."
-    },
-    {
       "type": "timeseries",
       "title": "Station Replies to Limits (last hour)",
       "gridPos": {

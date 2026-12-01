@@ -361,24 +361,24 @@ describe('Settings routes - full coverage', () => {
   // GET /v1/portal/content/:type (public legal content)
   // ----------------------------------------------------------------
   describe('GET /v1/portal/content/:type', () => {
-    it('returns stored content for a Korean request', async () => {
-      setupDbResults([{ key: 'content.privacyPolicy.ko', value: '<h1>Custom KO</h1>' }]);
+    it('returns stored content for a Simplified Chinese request', async () => {
+      setupDbResults([{ key: 'content.privacyPolicy.zh', value: '<h1>Custom ZH</h1>' }]);
       const res = await app.inject({
         method: 'GET',
-        url: '/portal/content/privacy-policy?lang=ko',
+        url: '/portal/content/privacy-policy?lang=zh',
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json().html).toBe('<h1>Custom KO</h1>');
+      expect(res.json().html).toBe('<h1>Custom ZH</h1>');
     });
 
-    it('falls back to the Korean default when nothing is stored', async () => {
+    it('falls back to the Simplified Chinese default when nothing is stored', async () => {
       setupDbResults([]);
       const res = await app.inject({
         method: 'GET',
-        url: '/portal/content/terms-of-service?lang=ko',
+        url: '/portal/content/terms-of-service?lang=zh',
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json().html).toContain('<h1>서비스 이용약관</h1>');
+      expect(res.json().html).toContain('<h1>服务条款</h1>');
     });
 
     it('falls back to the Traditional Chinese default for zh-TW', async () => {

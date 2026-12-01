@@ -67,7 +67,6 @@ describe('report labels', () => {
       'en-US',
       'de-DE',
       'es-ES',
-      'ko-KR',
       'zh-CN',
       'zh-TW',
     ]);

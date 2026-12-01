@@ -111,7 +111,6 @@ vi.mock('@evtivity/database', () => ({
   unmanagedLoads: {},
   markSitePlanStale: vi.fn().mockResolvedValue(true),
   client: {},
-  clearEvseLimitsRefused: vi.fn().mockResolvedValue(false),
   toIsoOrNull: (value: Date | string | null) =>
     value == null ? null : new Date(value).toISOString(),
   parseUnboundBreach: () => null,
@@ -181,8 +180,8 @@ vi.mock('@evtivity/services/load-management-send', () => ({
   clearLoadManagementProfiles: vi.fn().mockResolvedValue(true),
 }));
 
-vi.mock('@evtivity/services/load-limit-entries', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@evtivity/services/load-limit-entries')>()),
+vi.mock('@evtivity/services/load-limit-records', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/load-limit-records')>()),
   parseAppliedAllocations: vi.fn(() => null),
 }));
 

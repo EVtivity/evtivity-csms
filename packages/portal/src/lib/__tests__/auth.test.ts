@@ -330,11 +330,11 @@ describe('portal useAuth', () => {
     });
 
     it('setLanguage persists to the profile', async () => {
-      await useAuth.getState().setLanguage('ko');
-      expect(localStorage.getItem('portal_language')).toBe('ko');
-      expect(mockLoadLanguage).toHaveBeenCalledWith('ko');
-      expect(useAuth.getState().driver?.language).toBe('ko');
-      expect(mockPatch).toHaveBeenCalledWith('/v1/portal/driver/profile', { language: 'ko' });
+      await useAuth.getState().setLanguage('zh');
+      expect(localStorage.getItem('portal_language')).toBe('zh');
+      expect(mockLoadLanguage).toHaveBeenCalledWith('zh');
+      expect(useAuth.getState().driver?.language).toBe('zh');
+      expect(mockPatch).toHaveBeenCalledWith('/v1/portal/driver/profile', { language: 'zh' });
     });
 
     it('setTimezone persists to the profile', async () => {

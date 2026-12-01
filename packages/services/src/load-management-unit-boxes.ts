@@ -10,7 +10,7 @@ import {
   unitContinuousKw,
   unitPhaseFactor,
 } from './evse-limits.js';
-import type { StationPowerInfo, UnitBudgetInfo } from './load-management-model.js';
+import type { StationPowerInfo, UnitBudgetInfo, UnitEvseInfo } from './load-management-model.js';
 import type { StationRate } from './load-management-profiles.js';
 
 /** The station-wide cap of one station's unit boxes for a cycle (`unitBoxPlan`). */
@@ -31,6 +31,21 @@ export interface UnitBoxPlan {
 }
 
 /**
+ * True when unit box `budget` may carry more than its continuous limit: the
+ * ratings of its EVSEs (`evses`, the box's own) together pass it (an unrated
+ * DC EVSE counts as unlimited). A box without a budget or an EVSE never does.
+ */
+export function boxMayPassBudget(budget: UnitBudgetInfo, evses: readonly UnitEvseInfo[]): boolean {
+  const budgetUnits = budget.kind === 'dc' ? unitContinuousKw(budget) : unitContinuousA(budget);
+  if (budgetUnits == null || evses.length === 0) return false;
+  const ratings = evses.reduce(
+    (sum, e) => sum + (budget.kind === 'dc' ? (e.ratingKw ?? Number.POSITIVE_INFINITY) : e.ratingA),
+    0,
+  );
+  return ratings > budgetUnits + 1e-9;
+}
+
+/**
  * The unit box cap of one station on a station limit (I2): it is sent at most
  * a box budget as its station limit while that box may carry more than its
  * budget: its EVSE ratings together pass it. A station with unit box budgets balanced per EVSE is
@@ -44,16 +59,8 @@ export function unitBoxPlan(station: StationPowerInfo, rate: StationRate | undef
   let boxedKw = 0;
   const boxedEvses = new Set<number>();
   for (const budget of station.unitBudgets ?? []) {
-    const budgetUnits = budget.kind === 'dc' ? unitContinuousKw(budget) : unitContinuousA(budget);
-    if (budgetUnits == null) continue;
     const evses = (station.unitEvses ?? []).filter((e) => e.unitId === budget.unitId);
-    if (evses.length === 0) continue;
-    const ratings = evses.reduce(
-      (sum, e) =>
-        sum + (budget.kind === 'dc' ? (e.ratingKw ?? Number.POSITIVE_INFINITY) : e.ratingA),
-      0,
-    );
-    if (ratings <= budgetUnits + 1e-9) continue;
+    if (!boxMayPassBudget(budget, evses)) continue;
     const boxKw = boxDeliveredKw(
       budget,
       station,

@@ -1,64 +1,21 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import {
-  client,
-  claimHeldStationAlerts,
-  LOAD_HELD_ALERT_MINUTES,
-  recordUnboundBreach,
-  type UnboundBreachRecord,
-} from '@evtivity/database';
+import { client, recordUnboundBreach } from '@evtivity/database';
 import { dispatchSystemNotification, type ServiceLogger } from '@evtivity/lib';
+import type { UnboundBreachNode, UnboundBreachReason } from './load-management-unbound-breach.js';
 
-/** System event sent when load management holds a charging station it cannot bound too long. */
+/** System event sent when stations load management cannot bound put a node over its limit. */
 export const LOAD_MANAGEMENT_HELD_EVENT = 'loadManagement.StationHeldCharging';
 
-/**
- * Tells the operators with `loadManagement:write` and access to the site about
- * every charging station of the site load management has held for
- * LOAD_HELD_ALERT_MINUTES (safety spec I10), once per held period (claimed on
- * the station row). Fail-open: a failure is logged and the cycle goes on.
- */
-export async function alertHeldStations(
-  siteId: string,
-  log: ServiceLogger,
-  templatesDirs: string[],
-  now: Date,
-): Promise<number> {
-  let claimed: Awaited<ReturnType<typeof claimHeldStationAlerts>> = [];
-  try {
-    claimed = await claimHeldStationAlerts(
-      client,
-      siteId,
-      new Date(now.getTime() - LOAD_HELD_ALERT_MINUTES * 60_000),
-      now,
-    );
-  } catch (err: unknown) {
-    log.warn({ err, siteId }, 'Held charging station alerts not claimed');
-    return 0;
-  }
-  for (const station of claimed) {
-    await notifyHeldStation(
-      siteId,
-      station.id,
-      station.stationId,
-      station.heldSince,
-      null,
-      log,
-      templatesDirs,
-    );
-  }
-  return claimed.length;
-}
-
-async function notifyHeldStation(
+async function notifyUnboundStation(
   siteId: string,
   stationDbId: string,
   stationId: string,
-  heldSince: Date | string,
-  breachNode: string | null,
+  breachNode: string,
   log: ServiceLogger,
   templatesDirs: string[],
+  breachReason: UnboundBreachReason | null,
 ): Promise<void> {
   try {
     const [site] = await client`SELECT name FROM sites WHERE id = ${siteId}`;
@@ -76,10 +33,9 @@ async function notifyHeldStation(
     const variables = {
       stationId,
       siteName: (site?.['name'] as string | null) ?? '',
-      heldSince:
-        heldSince instanceof Date ? heldSince.toISOString() : new Date(heldSince).toISOString(),
-      minutes: LOAD_HELD_ALERT_MINUTES,
-      ...(breachNode != null ? { breachNode } : {}),
+      breachNode,
+      // The alert names why load management cannot bound the station.
+      ...(breachReason === 'foreign_profile' ? { breachForeignProfile: true } : {}),
     };
     for (const user of recipients) {
       await dispatchSystemNotification(
@@ -99,18 +55,18 @@ async function notifyHeldStation(
       );
     }
   } catch (err: unknown) {
-    log.warn({ err, siteId, stationDbId }, 'Held charging station alert not sent');
+    log.warn({ err, siteId, stationDbId }, 'Unbound station alert not sent');
   }
 }
 
 /**
  * Records the site's unavoidable breach (I1) and tells the operators at once
- * about every station that joined it, naming the node, with the held station
- * event. Fail-open: a failure is logged and the cycle goes on.
+ * about every station that joined it, naming the node and why the station is
+ * unbound. Fail-open: a failure is logged and the cycle goes on.
  */
 export async function recordAndAlertUnboundBreach(
   siteId: string,
-  nodes: readonly UnboundBreachRecord[],
+  nodes: readonly UnboundBreachNode[],
   log: ServiceLogger,
   templatesDirs: readonly string[] | undefined,
   now: Date,
@@ -125,10 +81,10 @@ export async function recordAndAlertUnboundBreach(
   if (joined.length === 0) return;
   log.error({ siteId, nodes }, 'Stations load management cannot bound put a node over its limit');
   if (templatesDirs == null) return;
-  let rows: Array<{ id: string; station_id: string; load_held_since: Date | string | null }> = [];
+  let rows: Array<{ id: string; station_id: string }> = [];
   try {
     rows = await client<typeof rows>`
-      SELECT id, station_id, load_held_since FROM charging_stations WHERE id = ANY(${joined})
+      SELECT id, station_id FROM charging_stations WHERE id = ANY(${joined})
     `;
   } catch (err: unknown) {
     log.warn({ err, siteId }, 'Unavoidable load breach stations not read, no alert sent');
@@ -136,14 +92,14 @@ export async function recordAndAlertUnboundBreach(
   }
   for (const row of rows) {
     const node = nodes.find((n) => n.stationDbIds.includes(row.id));
-    await notifyHeldStation(
+    await notifyUnboundStation(
       siteId,
       row.id,
       row.station_id,
-      row.load_held_since ?? now,
       node?.nodeName ?? '',
       log,
       [...templatesDirs],
+      node?.reasons?.[row.id] ?? null,
     );
   }
 }

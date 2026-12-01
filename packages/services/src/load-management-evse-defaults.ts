@@ -18,8 +18,11 @@ import {
 import type { EvseDefaultValue } from './evse-limit-profiles.js';
 import type { StationPowerInfo, StationEvseInfo } from './load-management-model.js';
 import type { StationRate } from './load-management-profiles.js';
-import { provenRateUnit } from './load-management-rate-units.js';
-import type { LostDefaultWindow } from './load-limit-entries.js';
+import {
+  chargingRateUnitFor,
+  hasKnownAcEvse,
+  provenRateUnit,
+} from './load-management-rate-units.js';
 
 const EPSILON = 1e-9;
 
@@ -30,14 +33,17 @@ export function effectiveLimitMethod(
   return station.limitMethod ?? 'station_max';
 }
 
-/** The unit of an AC connector default: A, unless the station reports W only and never accepted A. */
+/**
+ * The unit of an AC connector default: A once the station accepted A, else the
+ * station limit rule (`chargingRateUnitFor`): A when it reports A, or reports no
+ * unit and has a typed AC connector; W otherwise, so an EVSE with no typed
+ * connector (possibly DC, which may apply A to its output current) is bounded in W.
+ */
 export function evseDefaultsRateUnit(
-  station: Pick<StationPowerInfo, 'supportedRateUnits' | 'provenRateUnits'>,
+  station: Pick<StationPowerInfo, 'supportedRateUnits' | 'provenRateUnits' | 'stationEvses'>,
 ): 'A' | 'W' {
-  const reported = station.supportedRateUnits ?? [];
-  return provenRateUnit(station) !== 'A' && reported.length > 0 && !reported.includes('A')
-    ? 'W'
-    : 'A';
+  if (provenRateUnit(station) === 'A') return 'A';
+  return chargingRateUnitFor(station.supportedRateUnits ?? [], hasKnownAcEvse(station));
 }
 
 /** True for a station held to its allocation by EVSE defaults (safety spec I8). */
@@ -96,7 +102,11 @@ function defaultSlots(
     const slotFloorKw = !acInW
       ? floorKw
       : boxFactor !== conductorFactor(phases)
-        ? (AC_MIN_CURRENT_A * voltageV * boxFactor) / 1000
+        ? // A car on more phases than its box spreads a W limit over them: 6 A on each.
+          Math.max(
+            (AC_MIN_CURRENT_A * voltageV * boxFactor) / 1000,
+            session != null ? wattSessionFloorKw(session, voltageV) : 0,
+          )
         : phases >= 3
           ? wattSessionFloorKw(session, voltageV)
           : floorKw;
@@ -189,10 +199,6 @@ export function evseDefaultLimits(
   station: StationPowerInfo,
   kw: number,
   rate: StationRate | undefined,
-  /** Per EVSE number, what a default the station keeps (its refusal backoff runs) may hold, kW. */
-  pinnedKw: ReadonlyMap<number, number> = new Map(),
-  /** The lost default window (`lostDefaultWindow`): resent at its last value, siblings never raised. */
-  window: LostDefaultWindow = { resend: new Map(), capKw: new Map() },
 ): EvseDefaultValue[] {
   const method = effectiveLimitMethod(station);
   if (!isEvseDefaultsMethod(method)) return [];
@@ -200,30 +206,6 @@ export function evseDefaultLimits(
   if (shape == null) return [];
   const { slots, boxLeft, floorKw, acInW } = shape;
   let left = Math.max(0, kw);
-  // A kept default is not sent again this cycle: what it may hold comes off the allocation first.
-  for (const slot of slots) {
-    const held = pinnedKw.get(slot.evse.evseNumber);
-    if (held == null) continue;
-    left -= held;
-    if (slot.boxKey != null) boxLeft.set(slot.boxKey, (boxLeft.get(slot.boxKey) ?? 0) - held);
-    slot.capKw = 0;
-  }
-  // A lost or unknown default goes out again at its last value: it counts at its
-  // rating against the allocation and at that value in its box.
-  for (const slot of slots) {
-    const resend = window.resend.get(slot.evse.evseNumber);
-    if (resend != null) {
-      left -= resend.countKw;
-      if (slot.boxKey != null) {
-        boxLeft.set(slot.boxKey, (boxLeft.get(slot.boxKey) ?? 0) - resend.resendKw);
-      }
-      slot.capKw = 0;
-      continue;
-    }
-    const cap = window.capKw.get(slot.evse.evseNumber);
-    if (cap != null) slot.capKw = Math.min(slot.capKw, cap);
-  }
-  left = Math.max(0, left);
   const give = (slot: Slot, want: number): void => {
     const box = slot.boxKey != null ? (boxLeft.get(slot.boxKey) ?? 0) : Number.POSITIVE_INFINITY;
     const amount = Math.max(0, Math.min(want, slot.capKw - slot.kw, box, left));
@@ -237,8 +219,6 @@ export function evseDefaultLimits(
   // A charging AC EVSE always holds its whole 6 A floor, never 0 A (D6 ends a session
   // whose floor does not fit).
   for (const slot of charging) {
-    const n = slot.evse.evseNumber;
-    if (pinnedKw.has(n) || window.resend.has(n)) continue;
     if (slot.perA == null) {
       give(slot, slot.floorKw);
       continue;
@@ -278,19 +258,7 @@ export function evseDefaultLimits(
     if (before - left <= EPSILON) break;
   }
   const stackLevel = evseDefaultsStackLevel(method);
-  // A resend is never a raise: at most what this cycle gives the EVSE (lead decision, seed 105).
-  const computed =
-    window.resend.size === 0
-      ? []
-      : evseDefaultLimits(station, kw, rate, pinnedKw, { resend: new Map(), capKw: window.capKw });
   return slots.map((slot): EvseDefaultValue => {
-    const resend = window.resend.get(slot.evse.evseNumber);
-    if (resend != null) {
-      const nowKw = computed.find((v) => v.evseNumber === slot.evse.evseNumber)?.limitKw;
-      const sendKw = Math.min(resend.resendKw, nowKw ?? resend.resendKw);
-      const limitA = slot.perA == null ? null : Math.floor((sendKw / slot.perA) * 10 + 1e-6) / 10;
-      return { ...resend.value, limitA, limitKw: sendKw, stackLevel };
-    }
     const boxBound =
       slot.boxKey != null && (boxLeft.get(slot.boxKey) ?? 0) <= EPSILON && slot.kw < slot.capKw;
     const reason = boxBound ? 'unit_budget' : (slot.cappedBy ?? 'station_share');

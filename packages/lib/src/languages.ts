@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-export const UI_LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'] as const;
+export const UI_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
 
 export type UiLanguage = (typeof UI_LANGUAGES)[number];
 

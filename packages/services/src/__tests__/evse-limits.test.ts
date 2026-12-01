@@ -13,6 +13,8 @@ import {
   measuredDemandProbing,
   stationPhaseWeights,
   stationProfileWatts,
+  unitContinuousA,
+  unitContinuousKw,
 } from '../evse-limits.js';
 import type { EvseSessionInfo, StationPowerInfo } from '../load-management-model.js';
 import type { StationRate } from '../load-management-profiles.js';
@@ -51,7 +53,6 @@ function station(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo {
     rateUnit: 'A',
     profileId: 1_000_000_000,
     balancingMode: 'station',
-    evseLimitsRefusedAt: null,
     circuitVoltageV: 230,
     circuitPhases: 3,
     sessions: [],
@@ -73,18 +74,6 @@ describe('effectiveBalancingMode', () => {
     expect(
       effectiveBalancingMode(
         station({ sessions: [session({ kind: 'dc', tariffMaxCurrentA: 6 })] }),
-      ),
-    ).toBe('station');
-  });
-
-  it('falls back to one station limit after the station refused EVSE limits', () => {
-    expect(
-      effectiveBalancingMode(
-        station({
-          balancingMode: 'evse',
-          evseLimitsRefusedAt: new Date(),
-          sessions: [session({ tariffMaxCurrentA: 6 })],
-        }),
       ),
     ).toBe('station');
   });
@@ -538,5 +527,26 @@ describe('W-only stations and unit boxes (A3, I2)', () => {
     expect(limit?.phases).toBe(1);
     expect(limit?.limitKw).toBeCloseTo(((limit?.limitA ?? 0) * 230) / 1000, 9);
     expect(((limit?.limitKw ?? 0) * 1000) / 230).toBeLessThanOrEqual(boxA + 1e-9);
+  });
+});
+
+describe('unit box continuous limit (M1, owner decision 2026-11-30)', () => {
+  const ac = { unitId: 'u1', kind: 'ac' as const, maxCurrentA: 32, phases: 3, maxPowerKw: null };
+  const dc = {
+    unitId: 'u2',
+    kind: 'dc' as const,
+    maxCurrentA: null,
+    phases: null,
+    maxPowerKw: 100,
+  };
+
+  it('holds a box to 80 percent of its rating by default', () => {
+    expect(unitContinuousA(ac)).toBeCloseTo(25.6);
+    expect(unitContinuousKw(dc)).toBeCloseTo(80);
+  });
+
+  it('holds a box rated for continuous load to its whole rating', () => {
+    expect(unitContinuousA({ ...ac, ratedContinuous: true })).toBe(32);
+    expect(unitContinuousKw({ ...dc, ratedContinuous: true })).toBe(100);
   });
 });

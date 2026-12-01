@@ -93,10 +93,6 @@ describe('sessionProfileCapFrom', () => {
     expect(
       sessionProfileCapFrom(input({ ...base, evseNumber: 2, evPhases: 'L1' })).capKw,
     ).toBeCloseTo((12.8 * 230) / 1000, 9);
-    // A refusal of per-EVSE TxProfiles does not lift the connector method.
-    expect(
-      sessionProfileCapFrom(input({ ...base, evseNumber: 2, evseLimitsRefused: true })).perEvse,
-    ).toBe(true);
   });
 
   it('names the station as load management knows it, for the TxProfile send decision', () => {

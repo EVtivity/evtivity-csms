@@ -29,7 +29,6 @@
   <a href="README.md">English</a> ·
   <strong>Deutsch</strong> ·
   <a href="README.es.md">Español</a> ·
-  <a href="README.ko.md">한국어</a> ·
   <a href="README.zh.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a>
 </p>
@@ -91,7 +90,7 @@ graph TB
 | Support-Unterstützung            | Entwirft Antworten auf Supportfälle in der Sprache des Fahrers und interne Notizen in der des Betreibers, mit den gelesenen Quellen                                                                     |
 | Anbieterwahl                     | Anthropic, OpenAI, Google Gemini oder DeepSeek, pro Bereich oder pro Benutzer, mit einer Aufwandsstufe                                                                                                  |
 | Maskierung und Schutzmechanismen | Geheimnisse und personenbezogene Daten werden in Tool-Ergebnissen maskiert, bevor sie das Modell erreichen. Einstellungen, Geheimnisse, Benutzer, Zahlungen und Stationssicherheit bleiben unerreichbar |
-| Sechs Sprachen                   | Antwortet in der Sprache des Betreibers: Englisch, Deutsch, Spanisch, Koreanisch, vereinfachtes und traditionelles Chinesisch                                                                           |
+| Fünf Sprachen                    | Antwortet in der Sprache des Betreibers: Englisch, Deutsch, Spanisch, vereinfachtes und traditionelles Chinesisch                                                                                       |
 | Limits und Audit                 | Ratenlimits pro Benutzer und pro Standort, ein tägliches Token-Budget pro Benutzer und Audit-Einträge für Änderungen über den Assistenten                                                               |
 
 ### OCPP-Konformität
@@ -243,7 +242,7 @@ graph TB
 | Datenaufbewahrung      | Aufbewahrung von Logs, Messwerten, Audit-Verlauf und KI-Daten, im Dashboard eingestellt                                                         |
 | Systeminformationen    | Version und Einstellungen jedes Prozesses, mit Suche und einem Abschnittsfilter                                                                 |
 | Konformitäts-Tests     | Integrierter OCTT-Testrunner für CSMS-SUT (OCPP 2.1, 2.0.1 und 1.6) und Ladestations-SUT (OCPP 2.1 und 1.6) mit Dashboard und Modul-Ergebnissen |
-| Mehrsprachige UI       | 6 Sprachen: Englisch, Deutsch, Spanisch, Koreanisch, vereinfachtes und traditionelles Chinesisch                                                |
+| Mehrsprachige UI       | 5 Sprachen: Englisch, Deutsch, Spanisch, vereinfachtes und traditionelles Chinesisch                                                            |
 | Responsive Filter      | Filtersteuerung klappt auf Tablet und Mobil in ein Dropdown für alle Listenseiten ein                                                           |
 | Server-Down-Seite      | Freundliche Fehlerseite mit Retry bei unerreichbarer API in CSMS und Portal                                                                     |
 | Release-Management     | Kanäle Stable, Alpha und Beta. Jedes Stable-Release hebt Helm-Chart und AWS-CDK-App auf seine Version                                           |

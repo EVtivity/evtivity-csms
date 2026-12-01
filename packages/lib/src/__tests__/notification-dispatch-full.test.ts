@@ -412,20 +412,20 @@ describe('notification-dispatch (full coverage)', () => {
       const { renderTemplate } = await freshImport();
       setupSqlResults([{ subject: null, body_html: '<p>Body only</p>' }]);
       mockReadFile.mockImplementation((path: string) =>
-        path === '/subj-db/ko/session/Started/subject.hbs'
-          ? Promise.resolve('{{{companyName}}} - 충전 세션이 시작되었습니다\n')
+        path === '/subj-db/zh/session/Started/subject.hbs'
+          ? Promise.resolve('{{{companyName}}} - 充电会话已开始\n')
           : Promise.reject(new Error('ENOENT')),
       );
       const result = await renderTemplate(
         'email',
         'session.Started',
-        'ko',
+        'zh',
         { companyName: 'TestCo' },
         sql as never,
         undefined,
         '/subj-db',
       );
-      expect(result.subject).toBe('TestCo - 충전 세션이 시작되었습니다');
+      expect(result.subject).toBe('TestCo - 充电会话已开始');
       expect(result.html).toBe('<p>Body only</p>');
     });
 
@@ -582,7 +582,7 @@ describe('notification-dispatch (full coverage)', () => {
       const result = await renderTemplate(
         'sms',
         'session.Receipt',
-        'ko',
+        'zh',
         { companyName: 'Acme' },
         undefined,
         undefined,

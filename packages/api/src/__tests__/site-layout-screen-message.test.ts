@@ -171,7 +171,7 @@ describe('resolveLayoutScreenMessages', () => {
   it('renders the template of the state in the viewer language while station messages are on', async () => {
     const result = await resolveLayoutScreenMessages(
       [station({ status: 'faulted', connectorStatuses: ['faulted'] })],
-      { ...opts, language: 'ko' },
+      { ...opts, language: 'zh' },
     );
     expect(result.get('sta_1')).toEqual({
       text: 'faulted CS-1',
@@ -180,7 +180,7 @@ describe('resolveLayoutScreenMessages', () => {
     expect(mocks.render).toHaveBeenCalledWith(
       'faulted',
       expect.objectContaining({ companyName: 'Acme Charging', supportPhone: '+1 555 0100' }),
-      'ko',
+      'zh',
     );
   });
 

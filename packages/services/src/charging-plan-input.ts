@@ -14,7 +14,7 @@ import {
 } from '@evtivity/database';
 import { resolveElectricityRate } from '@evtivity/lib';
 import type { ElectricityRatePeriod } from '@evtivity/lib';
-import { mightEnforceKw } from './load-limit-entries.js';
+import { mightEnforceKw } from './load-limit-might.js';
 import {
   buildPlanSlots,
   neededEnergyKwh,
@@ -29,7 +29,7 @@ import {
 } from '@evtivity/lib/charging-plan';
 import { acSessionKwAt, stationDemandLimitKw } from './load-management-allocation.js';
 import { type HierarchyNode, type StationPowerInfo } from './load-management-model.js';
-import { type AppliedAllocation } from './load-limit-entries.js';
+import { type AppliedAllocation } from './load-limit-records.js';
 import { type PlanMeasureState } from './charging-plan-measurement.js';
 import type { DepartureBinding } from './charging-plan-binding.js';
 import {

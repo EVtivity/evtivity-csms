@@ -270,7 +270,7 @@ export interface SignTexts {
   rfidTap: string;
 }
 
-/** The i18n keys of the sign texts (every one exists in all six CSMS locales). */
+/** The i18n keys of the sign texts (every one exists in all five CSMS locales). */
 export const SIGN_TEXT_KEYS = {
   chargingOnly: 'sites.layoutSigns.chargingOnly',
   towAway: 'sites.layoutSigns.towAway',
@@ -310,10 +310,10 @@ export function signLines(text: string, locale?: string): string[] {
 
 /**
  * The font of the sign faces: the CSMS UI font stack, then fonts that hold
- * Korean and Chinese (the canvas falls back through the list per glyph).
+ * Chinese (the canvas falls back through the list per glyph).
  */
 export const SIGN_FONT_FAMILY =
-  'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", "Malgun Gothic", "Microsoft YaHei", "Microsoft JhengHei", "Noto Sans CJK SC", "Noto Sans CJK KR", sans-serif';
+  'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "PingFang TC", "Hiragino Sans", "Microsoft YaHei", "Microsoft JhengHei", "Noto Sans CJK SC", sans-serif';
 
 /**
  * Canvas px per sign inch. At 20 px per inch the legend blurred to an

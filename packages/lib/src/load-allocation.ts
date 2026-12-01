@@ -18,11 +18,6 @@ export type LoadAllocationStrategy = (typeof LOAD_ALLOCATION_STRATEGIES)[number]
 // capacity is voltage x amps per conductor phase. 208 and 480 are line to line
 // voltages, so a three-phase panel refuses them: the capacity would be
 // overstated by a factor of 1.73.
-/** A per-EVSE limit refused this many times in a row puts the station on one station limit. */
-export const EVSE_LIMIT_REFUSALS_BEFORE_FALLBACK = 3;
-/** How long a station stays on one station limit after it refused per-EVSE limits. */
-export const EVSE_LIMITS_REFUSAL_RETRY_MS = 60 * 60_000;
-
 export const PANEL_VOLTAGES = [120, 208, 220, 230, 240, 277, 480] as const;
 const LINE_TO_LINE_ONLY_VOLTAGES: readonly number[] = [208, 480];
 

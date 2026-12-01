@@ -73,15 +73,12 @@ import {
   type HierarchyNode,
   type StationPowerInfo,
 } from '../load-management-model.js';
-import {
-  entriesAfterFailures,
-  entriesForCuts,
-  entriesForRaises,
-  limitReservations,
-  mightEnforceKw,
-  retryStationIds,
-  type AppliedAllocation,
-} from '../load-limit-entries.js';
+import { entriesAfterFailures } from '../load-limit-failures.js';
+import { entriesForCuts, entriesForRaises } from '../load-limit-sends.js';
+import { limitReservations } from '../load-limit-reservations.js';
+import { mightEnforceKw } from '../load-limit-might.js';
+import { retryStationIds } from '../load-limit-backoff.js';
+import { type AppliedAllocation } from '../load-limit-records.js';
 
 const CIRCUIT_KW = 60;
 const NOW = Date.parse('2026-11-24T12:00:00Z');

@@ -62,7 +62,7 @@ ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
     npm_config_fetch_retry_maxtimeout=120000
 
-# Noto Sans CJK (Regular and Bold collections) for Korean and Chinese invoice
+# Noto Sans CJK (Regular and Bold collections) for Chinese invoice
 # and report PDFs (packages/services/src/pdf-fonts.ts). The dpkg exclude
 # skips the package's serif collections, which the PDFs do not use.
 RUN echo 'path-exclude=/usr/share/fonts/opentype/noto/NotoSerifCJK-*' > /etc/dpkg/dpkg.cfg.d/exclude-noto-serif-cjk \

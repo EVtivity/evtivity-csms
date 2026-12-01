@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 import tabSource from '@/components/fleet/FleetReservationsTab?raw';
@@ -17,7 +16,6 @@ const LOCALES: Record<string, { reservations: Record<string, unknown> }> = {
   en,
   de,
   es,
-  ko,
   zh,
   'zh-TW': zhTW,
 };

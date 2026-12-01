@@ -1,31 +1,32 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { PreconditioningWindow } from './charging-plan-stored.js';
 import { eq, and, inArray } from 'drizzle-orm';
 import { db, chargingProfiles } from '@evtivity/database';
 import {
-  creditCutAndClearRefused,
-  creditMayHold,
+  countedUnbounded,
+  unboundEvseDefaults,
+  partlyUnboundEvses,
   heldForLimitCheck,
-  heldUntilSessionsEnd,
-  limitReplyPending,
   mayBeCharging,
-  keptEvseDefaultsKw,
-  lostDefaultWindow,
   limitReservations,
+  heldByForeignProfile,
+} from './load-limit-reservations.js';
+import { creditMayHold, type AppliedCredit } from './load-limit-credit.js';
+import {
   mightEnforceInWatts,
   baseMightKw,
   mightEnforceKw,
-  retryStationIds,
-  stationRetryInBackoff,
-  withoutUnknownCredits,
-  type AppliedAllocation,
-  type AppliedCredit,
+  evseReadingsChanged,
+  withEvseReadings,
   type StoredLimit,
-} from './load-limit-entries.js';
+} from './load-limit-might.js';
+import { retryStationIds, stationRetryInBackoff } from './load-limit-backoff.js';
+import { type AppliedAllocation } from './load-limit-records.js';
 import type { LoadAllocationStrategy, ServiceLogger } from '@evtivity/lib';
-import { createLogger } from '@evtivity/lib';
-import { profiledLimit, UNKNOWN_LIMIT, type LimitRecord } from '@evtivity/lib/load-limit-state';
+import { createLogger, isOcpp21 } from '@evtivity/lib';
+import { acceptedLimit, UNKNOWN_LIMIT, type LimitRecord } from '@evtivity/lib/load-limit-state';
 import type { EvseLimitResult } from './evse-limits.js';
 import { stationProfileWatts } from './evse-limits.js';
 import type { AppliedEvseLimit, EvseDefaultValue } from './evse-limit-profiles.js';
@@ -52,7 +53,6 @@ import {
   isLoadManagementProfile,
   isLoadManagementCreditProfile,
   loadManagementCreditProfileId,
-  takesCreditProfile,
 } from './load-management-profiles.js';
 import type { EnergyAssetsKnowledge } from './load-management-energy-assets.js';
 import { selectSessionPhases, siteEvseLimits } from './load-management-phase-selection.js';
@@ -66,6 +66,7 @@ import {
   sessionStopInFlight,
   unprovenPauses,
   countedLimitKw,
+  floorsWhileStoppingKw,
   sentAtFloorsKw,
   type SessionStopChoice,
 } from './load-management-unproven-pauses.js';
@@ -76,7 +77,13 @@ import {
 } from './load-management-evse-defaults.js';
 import { getSitePowerStatus } from './load-management-site-status.js';
 import { buildSiteHierarchyWithAssets } from './load-management-hierarchy.js';
-import { unboundBreaches, type UnboundBreachNode } from './load-management-unbound-breach.js';
+import {
+  unboundBreaches,
+  unitBoxBreaches,
+  type PartlyUnboundEvses,
+  type UnboundBreachNode,
+  type UnboundBreachReason,
+} from './load-management-unbound-breach.js';
 
 const logger = createLogger('load-management');
 
@@ -131,7 +138,9 @@ function reservedRoomKw(
           ...station,
           isOnline: true,
           hasActiveSession: true,
-          minPowerKw: station.hasActiveSession ? station.minPowerKw : 0,
+          // Fitted at its session floors: its DC minimum is compared with the room after
+          // (an allocation holding it would give no room at all when it does not fit, M2).
+          minPowerKw: 0,
         };
         found.original = station;
         found.retried = retried;
@@ -177,16 +186,16 @@ function reservedRoomKw(
  * Computed on the tree without battery and solar readings, since the limit
  * goes out without readings.
  *
- * A station with a charging session is retried only while a known limit
- * bounds it (`mightKw`); one no limit bounds is held until its sessions end
- * (I10). Its retry is never 0 W and never less than its floor: a station
- * limited as a whole its start allowance (its minimum and 6 A on its circuit
- * phases per session, in the terms of the limit it is sent: an A limit holds
- * every phase), a station limited per EVSE its stop floor (one session's 6 A;
- * its TxProfiles pause the other sessions, as a normal allocation does), and
- * never more than its reservation or what it might enforce now, so every
- * retry only lowers what the station may enforce. A retry that cannot meet
- * that is held.
+ * A station with an AC charging session is never sent 0 W and never less than
+ * its floor (a DC-only station with no room is sent 0 W, a safe pause for DC,
+ * and a DC minimum the room cannot carry pauses the DC part): a station limited as a whole its start allowance (its minimum and
+ * 6 A on its circuit phases per session, in the terms of the limit it is sent:
+ * an A limit holds every phase), a station limited per EVSE its stop floor (one
+ * session's 6 A; its TxProfiles pause the other sessions, as a normal
+ * allocation does). One no limit bounds (`mightKw` unknown) is sent that floor
+ * at once, at least its start allowance, even above the room it is fitted to
+ * (R3); a bounded one gets at most what it might enforce now, so its retry only
+ * lowers what it may enforce. Never more than its reservation.
  */
 export function reservedStationLimitsKw(
   roots: readonly HierarchyNode[],
@@ -197,6 +206,7 @@ export function reservedStationLimitsKw(
   committedKw: ReadonlyMap<string, number> = new Map(),
   rates: ReadonlyMap<string, StationRate> = new Map(),
   mightKw: ReadonlyMap<string, number> = new Map(),
+  stopping: ReadonlySet<string> = new Set(),
 ): Map<string, number> {
   const limits = new Map<string, number>();
   const ids = stationDbIds.filter((id) => (reservedKw.get(id) ?? 0) > 0);
@@ -210,19 +220,31 @@ export function reservedStationLimitsKw(
     const reservation = reservedKw.get(id) ?? 0;
     if (mayBeCharging(charging)) {
       const sessions = Math.max(1, (charging.sessions ?? []).length);
-      const floor = Math.max(
-        chargingRetryFloorKw(charging, rates.get(id), sessions),
-        stationMinKw(retried),
-      );
+      const rate = rates.get(id);
       const might = mightKw.get(id);
-      if (might == null) {
-        limits.delete(id);
-        continue;
-      }
-      // The room, or its floor up to what it might enforce (a send that only lowers).
-      const retry = Math.min(reservation, Math.max(limit, Math.min(floor, might)));
-      // Never 0 W to a charging station: with no floor and no room it is held.
+      // Only the 6 A session floors go out above the room (R3), a session D6 ends
+      // keeping only its own (I11). The minimum power and the start allowance go
+      // out only within the room, which counts a W limit as the hierarchy does
+      // (`wattLimitPhaseLoad`: in full on one phase for a station with an AC EVSE).
+      const floor = Math.max(
+        chargingRetryFloorKw({ ...charging, minPowerKw: 0 }, rate, sessions),
+        floorsWhileStoppingKw(retried, stopping),
+      );
+      // A DC minimum the room cannot carry pauses the DC part at 0 W (safe for DC, M2):
+      // only the AC session floors go out, never a limit between 0 and the minimum.
+      const dcPaused =
+        limit < stationMinKw({ ...retried, minPowerKw: charging.minPowerKw }) - EPSILON_KW;
+      const roomKw = dcPaused ? 0 : limit;
+      // No bound: its floor even above the room (R3).
+      // Bounded: the room, or its floor up to what it might enforce (a send that only lowers).
+      const retry = Math.min(
+        reservation,
+        might == null ? Math.max(roomKw, floor) : Math.max(roomKw, Math.min(floor, might)),
+      );
       if (retry > EPSILON_KW) limits.set(id, retry);
+      // A DC-only charging station with no room is sent 0 W, a bounded pause (D4, M2).
+      else if (!(charging.sessions ?? []).some((x) => x.kind !== 'dc')) limits.set(id, 0);
+      // Never 0 W beside an AC car: with no floor and no room it is held.
       else limits.delete(id);
       continue;
     }
@@ -267,7 +289,7 @@ export async function storedLimitsOf(
     if (kw == null) continue;
     const watts = profileRateUnit(data) !== 'A';
     if (isLoadManagementProfile(data) && id === station.profileId) {
-      bases.set(row.stationId, profiledLimit(kw, watts));
+      bases.set(row.stationId, acceptedLimit(kw, watts));
       continue;
     }
     const validTo = data['validTo'];
@@ -279,7 +301,7 @@ export async function storedLimitsOf(
     ) {
       // The stored profile names its id: a clear of it needs no other.
       credits.set(row.stationId, {
-        limit: { ...profiledLimit(kw, watts), sentProfileIds: [id], sentUntil: validTo },
+        limit: { ...acceptedLimit(kw, watts), sentProfileIds: [id], sentUntil: validTo },
         until: validTo,
       });
     }
@@ -293,19 +315,6 @@ export async function storedLimitsOf(
     });
   }
   return result;
-}
-
-/** The stations that take no stack level 2 profile, so hold no credit profile (K01). */
-export function stationsWithoutCredit(stations: readonly StationPowerInfo[]): Set<string> {
-  return new Set(stations.filter((s) => !takesCreditProfile(s)).map((s) => s.id));
-}
-
-/** The entries as the cycle counts them: no unknown credit of a station that holds none. */
-export function withoutUnholdableCredits(
-  entries: readonly AppliedAllocation[] | null,
-  stations: readonly StationPowerInfo[],
-): AppliedAllocation[] | null {
-  return entries == null ? null : withoutUnknownCredits(entries, stationsWithoutCredit(stations));
 }
 
 /** What `allocateSite` returns: the allocation of one cycle. */
@@ -336,9 +345,8 @@ export interface SiteAllocation {
   /** The retry limit of each reserved online station, fitted with the other reserved ones. */
   retries: AllocationResult[];
   /**
-   * Charging stations no limit bounds (I10): reserved at their maximum and
-   * sent nothing, no limit, default, credit profile or clear, until their
-   * sessions end.
+   * Stations a Charging Limit Check holds: reserved and sent nothing, no limit,
+   * default, credit profile or clear, until the check ends.
    */
   heldStations: Set<string>;
   /** The stored accepted profile of each managed station without an entry. */
@@ -352,6 +360,8 @@ export interface SiteAllocation {
   sessionStops?: SessionStopChoice[];
   /** Nodes the charging stations no limit bounds put over their limit (I1 unavoidable breach). */
   unboundBreaches?: UnboundBreachNode[];
+  /** The EVSE readings changed a record the cycle read: the cycle stores them (`withEvseReadings`). */
+  readingsChanged?: true;
 }
 
 /**
@@ -400,7 +410,8 @@ export async function allocateSite(input: {
   const { siteId, strategy, hierarchy, storedLimits, nowMs } = input;
   const managed: StationPowerInfo[] = [];
   managedStations(hierarchy, managed);
-  const previous = withoutUnholdableCredits(input.previous, managed);
+  // Every EVSE counts at least at its latest reading, read once here for the whole cycle.
+  const previous = input.previous == null ? null : withEvseReadings(input.previous, managed, nowMs);
   withSendRateUnits(managed, previous);
   const previousEntries = new Map((previous ?? []).map((a) => [a.stationDbId, a]));
   for (const station of managed) {
@@ -441,6 +452,7 @@ export async function allocateSite(input: {
   for (const a of allowances) fixedKw.set(a.stationDbId, a.allocatedKw);
   let allocations: AllocationResult[] = [];
   const sessionPlanKw = new Map<string, number>();
+  const sessionPreconditioning = new Map<string, PreconditioningWindow>();
   // A station allocated below its session floors is sent and counted at them, and the
   // others are allocated again around it (D6 ends a session where they do not fit).
   const pinned = new Map<string, { allocation: AllocationResult; floorKw: number }>();
@@ -467,6 +479,7 @@ export async function allocateSite(input: {
               log: input.log ?? logger,
               nowMs,
               sessionPlanKw,
+              sessionPreconditioning,
             },
           )
         : computeHierarchicalAllocation(hierarchy, strategy, countedFixedKw);
@@ -497,15 +510,7 @@ export async function allocateSite(input: {
   const retryIds = retryStationIds(managed, previous, nowMs, storedLimits, {
     includeCreditHeld: true,
   });
-  const heldStations = new Set(
-    managed
-      .filter(
-        (s) =>
-          heldForLimitCheck(s) ||
-          heldUntilSessionsEnd(s, previousEntries.get(s.id), storedLimits.get(s.id) ?? null),
-      )
-      .map((s) => s.id),
-  );
+  const heldStations = new Set(managed.filter((s) => heldForLimitCheck(s)).map((s) => s.id));
   const previousById = new Map((previous ?? []).map((a) => [a.stationDbId, a]));
   const committedKw = new Map<string, number>();
   const reservedMightKw = new Map<string, number>();
@@ -523,35 +528,16 @@ export async function allocateSite(input: {
     if (kw != null)
       committedKw.set(station.id, Math.max(countedLimitKw(station, kw), floorKw ?? 0));
   }
-  const retryLimits = reservedStationLimitsKw(
-    hierarchy,
-    strategy,
-    reservedKw,
-    allocated,
-    retryIds,
-    committedKw,
-    // The unit each retry goes out in: after a refused unit, the other one.
-    stationRates(hierarchy, swappableRejectedUnits(previous ?? [], byStation)),
-    reservedMightKw,
-  );
   const recordedStops = (previous ?? []).flatMap((e) => e.sessionStops ?? []);
   const stoppedSessions = new Set(recordedStops.map((stop) => stop.sessionId));
   const inFlightStops = new Set(
     recordedStops.filter((stop) => sessionStopInFlight(stop, nowMs)).map((s) => s.sessionId),
   );
-  // D6 never stops a session of a station no limit bounds (I10); a Charging Limit
-  // Check holds profiles only, and a stop is safe whatever limit reply is pending.
-  const unstoppable = new Set(
-    managed
-      .filter((s) => {
-        const entry = previousEntries.get(s.id);
-        const stored = storedLimits.get(s.id) ?? null;
-        return heldUntilSessionsEnd(s, entry, stored) && !limitReplyPending(entry, stored);
-      })
-      .map((s) => s.id),
-  );
+  // A stop is safe whatever limit the station holds: D6 may end any online station's
+  // sessions (a Charging Limit Check holds profiles only).
+  const unstoppable = new Set<string>();
   const reservedCharging = managed.filter(
-    (s) => s.isOnline && reservedKw.has(s.id) && mayBeCharging(s) && !unstoppable.has(s.id),
+    (s) => s.isOnline && reservedKw.has(s.id) && mayBeCharging(s),
   );
   const fitStrategy = strategy === 'departure_aware' ? 'equal_share' : strategy;
   // Reserved charging stations whose session floors get no room beside the others, at
@@ -568,10 +554,11 @@ export async function allocateSite(input: {
     return reservedCharging
       .filter((s) => {
         const station = byId.get(s.id);
-        const floors = station != null ? sessionFloorsKw(station) : 0;
-        if (station == null || !(floors > EPSILON_KW)) return false;
+        if (station == null) return false;
         const room = reservedRoomKw(base, fitStrategy, reservedKw, others, s.id, new Map());
-        return room != null && room.limit < floors - EPSILON_KW;
+        // Short only by its AC session floors: a DC minimum the room cannot carry pauses
+        // the DC part at 0 W instead (M2), so D6 never ends an AC session for it.
+        return room != null && room.limit < sessionFloorsKw(station) - EPSILON_KW;
       })
       .map((s) => s.id);
   };
@@ -620,8 +607,53 @@ export async function allocateSite(input: {
     shortWith,
     new Set(reservedCharging.map((s) => s.id)),
   );
+  // A session being ended keeps only its own floor (I11 bounded D6 window): the
+  // retries and every send go out at the floors left while it ends.
+  const stopping = new Set([...inFlightStops, ...sessionStops.map((s) => s.sessionId)]);
+  const retryLimits = reservedStationLimitsKw(
+    hierarchy,
+    strategy,
+    reservedKw,
+    allocated,
+    retryIds,
+    committedKw,
+    // The unit each retry goes out in: after a refused unit, the other one.
+    stationRates(hierarchy, swappableRejectedUnits(previous ?? [], byStation)),
+    reservedMightKw,
+    stopping,
+  );
+  // The stations no lever bounds (I1 unavoidable breach), each with its reason.
+  const breachReasons = new Map<string, UnboundBreachReason>();
+  // What no lever bounds of each such station: its reservation, or only the
+  // EVSEs counted at their rating when its other EVSEs have a bound.
+  const unboundKw = new Map<string, number>();
+  const unboundStations = new Set<string>();
+  const partlyUnbound = new Map<string, PartlyUnboundEvses>();
+  for (const s of managed) {
+    const entry = previousEntries.get(s.id);
+    const storedLimit = storedLimits.get(s.id) ?? null;
+    const kw = reservedKw.get(s.id);
+    if (heldByForeignProfile(s)) breachReasons.set(s.id, 'foreign_profile');
+    else if (countedUnbounded(entry, nowMs, storedLimit)) breachReasons.set(s.id, 'no_answer');
+    else {
+      const evses = unboundEvseDefaults(entry, nowMs, storedLimit);
+      if (evses.length === 0 || kw == null) continue;
+      breachReasons.set(s.id, 'no_answer');
+      partlyUnbound.set(s.id, partlyUnboundEvses(entry, evses));
+      unboundKw.set(
+        s.id,
+        Math.min(
+          kw,
+          evses.reduce((sum, d) => sum + (d.ratingKw ?? kw), 0),
+        ),
+      );
+      continue;
+    }
+    unboundStations.add(s.id);
+    if (kw != null) unboundKw.set(s.id, kw);
+  }
   const byId = new Map(managed.map((s) => [s.id, s]));
-  // A charging station with neither room nor a floor is held: no retry, never 0 W.
+  // A station with an AC car and neither room nor a floor is held: no retry, never 0 W.
   const retries: AllocationResult[] = retryIds
     .filter((id) => retryLimits.has(id))
     .filter(
@@ -648,10 +680,18 @@ export async function allocateSite(input: {
       ? station
       : {
           ...station,
-          sessions: (station.sessions ?? []).map((s) => ({
-            ...s,
-            planKw: sessionPlanKw.get(s.sessionId) ?? null,
-          })),
+          sessions: (station.sessions ?? []).map((s) => {
+            // The plan's preconditioning request rides on load management's own TxProfile;
+            // OCPP 2.1 only (1.6 and 2.0.1 have no such field, review M4).
+            const window = isOcpp21(station.ocppProtocol)
+              ? sessionPreconditioning.get(s.sessionId)
+              : undefined;
+            return {
+              ...s,
+              planKw: sessionPlanKw.get(s.sessionId) ?? null,
+              ...(window != null ? { preconditioning: window } : {}),
+            };
+          }),
         };
   const evseLimits = siteEvseLimits(
     managed.map(withPlan),
@@ -677,16 +717,7 @@ export async function allocateSite(input: {
       connectorStations.add(station.id);
       const kw = connectorKw.get(station.id);
       if (!station.isOnline || kw == null) continue;
-      const entry = previousById.get(station.id);
-      const pinned = keptEvseDefaultsKw(entry, nowMs);
-      const window = lostDefaultWindow(entry, nowMs);
-      const values = evseDefaultLimits(
-        withPlan(station),
-        kw,
-        rates.get(station.id),
-        pinned,
-        window,
-      );
+      const values = evseDefaultLimits(withPlan(station), kw, rates.get(station.id));
       if (values.length > 0) evseDefaults.set(station.id, values);
       continue;
     }
@@ -694,12 +725,25 @@ export async function allocateSite(input: {
     if (plan.capKw != null) boxCaps.set(station.id, plan.capKw);
     if (!plan.carriesMinimum) boxShort.add(station.id);
   }
-  // No send goes below the station's session floors, a box cap included (D6); a
-  // session being ended keeps only its own floor (I11 bounded D6 window).
-  const stopping = new Set([...inFlightStops, ...sessionStops.map((s) => s.sessionId)]);
+  // The floors in the terms the limit goes out in: split per phase only when its
+  // allocation carries the phase weights (a credit split base goes out unsplit).
+  const heldToBoxes = (a: AllocationResult): AllocationResult =>
+    holdToBoxes(
+      a,
+      byId.get(a.stationDbId),
+      boxCaps.get(a.stationDbId),
+      !boxShort.has(a.stationDbId),
+    );
+  const weightedIds = new Set(
+    allocated
+      .filter((a) => !connectorStations.has(a.stationDbId) && heldToBoxes(a).phaseWeights != null)
+      .map((a) => a.stationDbId),
+  );
+  const sentAs = (station: StationPowerInfo): StationPowerInfo =>
+    weightedIds.has(station.id) ? station : { ...station, phaseSplit: false };
   const atFloors = (id: string, kw: number): number => {
     const station = byId.get(id);
-    return station?.isOnline === true ? sentAtFloorsKw(station, kw, stopping) : kw;
+    return station?.isOnline === true ? sentAtFloorsKw(sentAs(station), kw, stopping) : kw;
   };
   // A station raised to its floors whose sessions D6 is ending is sent only the
   // floors left while they end (its allocation below them, raised to those).
@@ -708,17 +752,12 @@ export async function allocateSite(input: {
     const station = byId.get(id);
     if (p == null || station?.isOnline !== true) return null;
     if (!(station.sessions ?? []).some((s) => stopping.has(s.sessionId))) return null;
-    return sentAtFloorsKw(station, p.allocation.allocatedKw, stopping);
+    return sentAtFloorsKw(sentAs(station), p.allocation.allocatedKw, stopping);
   };
   const capped = (list: AllocationResult[]): AllocationResult[] =>
     list.map((a) => {
       if (connectorStations.has(a.stationDbId)) return a;
-      const held = holdToBoxes(
-        a,
-        byId.get(a.stationDbId),
-        boxCaps.get(a.stationDbId),
-        !boxShort.has(a.stationDbId),
-      );
+      const held = heldToBoxes(a);
       const cap = stoppingCapKw(a.stationDbId);
       const kw = cap == null ? held.allocatedKw : Math.min(held.allocatedKw, cap);
       return { ...held, allocatedKw: atFloors(a.stationDbId, kw) };
@@ -749,15 +788,15 @@ export async function allocateSite(input: {
     storedLimits,
     holdRaises: input.energyAssets === 'unknown',
     sessionStops,
-    unboundBreaches: unboundBreaches(
-      hierarchy,
-      reservedKw,
-      new Set([
-        ...unstoppable,
-        ...managed
-          .filter((s) => creditCutAndClearRefused(previousEntries.get(s.id), nowMs))
-          .map((s) => s.id),
-      ]),
+    ...(input.previous != null && previous != null && evseReadingsChanged(input.previous, previous)
+      ? { readingsChanged: true as const }
+      : {}),
+    unboundBreaches: withBreachReasons(
+      [
+        ...unboundBreaches(hierarchy, unboundKw, new Set(breachReasons.keys())),
+        ...unitBoxBreaches(managed, unboundStations, partlyUnbound),
+      ],
+      breachReasons,
     ),
   };
 }
@@ -877,4 +916,14 @@ function withHeldEvseLimits(
       };
     });
   }
+}
+
+function withBreachReasons(
+  nodes: UnboundBreachNode[],
+  reasons: ReadonlyMap<string, UnboundBreachReason>,
+): UnboundBreachNode[] {
+  return nodes.map((n) => ({
+    ...n,
+    reasons: Object.fromEntries(n.stationDbIds.map((id) => [id, reasons.get(id) ?? 'no_answer'])),
+  }));
 }

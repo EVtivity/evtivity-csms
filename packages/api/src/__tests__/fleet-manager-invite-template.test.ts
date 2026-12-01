@@ -12,7 +12,7 @@ import {
 } from '@evtivity/lib';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'];
+const LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'];
 const setPasswordUrl = `https://csms.example.com/reset-password?token=${'a'.repeat(64)}`;
 
 function shipped(lang: string, file: string): string {

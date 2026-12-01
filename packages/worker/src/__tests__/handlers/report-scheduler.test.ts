@@ -289,7 +289,7 @@ describe('reportSchedulerHandler', () => {
   it('attaches the report in each recipient language, reusing the stored file', async () => {
     const schedule = makeSchedule({
       format: 'pdf',
-      recipientEmails: ['de1@example.com', 'ko@example.com', 'x@ext.com', 'de2@example.com'],
+      recipientEmails: ['de1@example.com', 'zh@example.com', 'x@ext.com', 'de2@example.com'],
     });
     setupDbResults(
       [schedule],
@@ -297,7 +297,7 @@ describe('reportSchedulerHandler', () => {
       [{ status: 'completed', fileData: Buffer.from('stored-de'), fileName: 'stored.pdf' }],
       [
         { email: 'de1@example.com', language: 'de' },
-        { email: 'ko@example.com', language: 'ko' },
+        { email: 'zh@example.com', language: 'zh' },
         { email: 'de2@example.com', language: 'de' },
       ],
     );
@@ -320,7 +320,7 @@ describe('reportSchedulerHandler', () => {
     // Each in-memory file covers the same sites as the stored report.
     expect(mockRenderReport.mock.calls).toEqual([
       // Other-language files show the columns the owner may see.
-      ['sessions', { siteId: 'site_1' }, 'pdf', 'ko', ['site_1'], OWNER_ACCESS],
+      ['sessions', { siteId: 'site_1' }, 'pdf', 'zh', ['site_1'], OWNER_ACCESS],
       ['sessions', { siteId: 'site_1' }, 'pdf', 'en', ['site_1'], OWNER_ACCESS],
     ]);
     const attached = mockSendEmail.mock.calls.map((c) => {
@@ -329,19 +329,19 @@ describe('reportSchedulerHandler', () => {
     });
     expect(attached).toEqual([
       ['de1@example.com', ['stored.pdf'], 'application/pdf'],
-      ['ko@example.com', ['ko.pdf'], 'application/pdf'],
+      ['zh@example.com', ['zh.pdf'], 'application/pdf'],
       ['x@ext.com', ['en.pdf'], 'application/pdf'],
       ['de2@example.com', ['stored.pdf'], 'application/pdf'],
     ]);
   });
 
   it('sends without an attachment when a language fails to render', async () => {
-    const schedule = makeSchedule({ recipientEmails: ['ko@example.com', 'ops@evtivity.com'] });
+    const schedule = makeSchedule({ recipientEmails: ['zh@example.com', 'ops@evtivity.com'] });
     setupDbResults(
       [schedule],
       [],
       [{ status: 'completed', fileData: Buffer.from('stored'), fileName: 'stored.csv' }],
-      [{ email: 'ko@example.com', language: 'ko' }],
+      [{ email: 'zh@example.com', language: 'zh' }],
     );
     setupClientResults([{ value: 'Acme' }], [], []);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -354,11 +354,11 @@ describe('reportSchedulerHandler', () => {
     await reportSchedulerHandler(log);
 
     expect(mockSendEmail.mock.calls.map((c) => [c[1], c[5]])).toEqual([
-      ['ko@example.com', undefined],
+      ['zh@example.com', undefined],
       ['ops@evtivity.com', [expect.objectContaining({ filename: 'stored.csv' })]],
     ]);
     expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ scheduleId: 'sch_1', language: 'ko' }),
+      expect.objectContaining({ scheduleId: 'sch_1', language: 'zh' }),
       'Scheduled report attachment failed in this language, sending without it',
     );
     expect(log.error).not.toHaveBeenCalled();
@@ -366,16 +366,16 @@ describe('reportSchedulerHandler', () => {
 
   it('renders the email once per recipient language and falls back to en', async () => {
     const schedule = makeSchedule({
-      recipientEmails: ['Ko.Op@Example.com', 'de.op@example.com', 'ko2@example.com', 'x@ext.com'],
+      recipientEmails: ['Zh.Op@Example.com', 'de.op@example.com', 'zh2@example.com', 'x@ext.com'],
     });
     setupDbResults(
       [schedule],
       [],
       [{ status: 'completed', fileData: Buffer.from('a'), fileName: 'r.csv' }],
       [
-        { email: 'ko.op@example.com', language: 'ko' },
+        { email: 'zh.op@example.com', language: 'zh' },
         { email: 'DE.OP@example.com', language: 'de' },
-        { email: 'ko2@example.com', language: 'ko' },
+        { email: 'zh2@example.com', language: 'zh' },
       ],
     );
     setupClientResults([{ value: 'Acme' }], [], [], [], []);
@@ -391,24 +391,24 @@ describe('reportSchedulerHandler', () => {
 
     // The lookup is case-insensitive: lowercased, deduplicated addresses.
     expect(vi.mocked(inArray).mock.calls.at(-1)?.[1]).toEqual([
-      'ko.op@example.com',
+      'zh.op@example.com',
       'de.op@example.com',
-      'ko2@example.com',
+      'zh2@example.com',
       'x@ext.com',
     ]);
     // One render per language, in the language of each recipient.
-    expect(mockRenderTemplate.mock.calls.map((c) => c[2])).toEqual(['ko', 'de', 'en']);
+    expect(mockRenderTemplate.mock.calls.map((c) => c[2])).toEqual(['zh', 'de', 'en']);
     expect(mockSendEmail.mock.calls.map((c) => [c[1], c[2]])).toEqual([
-      ['Ko.Op@Example.com', 'subject-ko'],
+      ['Zh.Op@Example.com', 'subject-zh'],
       ['de.op@example.com', 'subject-de'],
-      ['ko2@example.com', 'subject-ko'],
+      ['zh2@example.com', 'subject-zh'],
       ['x@ext.com', 'subject-en'],
     ]);
     const inserts = clientCalls.filter((c) => String(c[0]).includes('INSERT INTO notifications'));
     expect(inserts.map((c) => c[2])).toEqual([
-      'subject-ko',
+      'subject-zh',
       'subject-de',
-      'subject-ko',
+      'subject-zh',
       'subject-en',
     ]);
   });

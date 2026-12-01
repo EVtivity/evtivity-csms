@@ -40,7 +40,7 @@ const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?
 
 /**
  * The locale of a report file. Any value that is not a UI language gets
- * English. A Korean or Chinese PDF without the CJK fonts falls back to English
+ * English. A Chinese PDF without the CJK fonts falls back to English
  * so it never draws missing glyphs.
  */
 export function reportLocale(language: string | null | undefined, format: string): ReportLocale {

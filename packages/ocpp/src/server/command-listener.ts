@@ -16,7 +16,7 @@ import {
   tryParseJson,
 } from '@evtivity/lib';
 import type { CommandDispatcher } from './command-dispatcher.js';
-import { CommandTimeoutError } from './message-correlator.js';
+import { CommandQueueTimeoutError, CommandTimeoutError } from './message-correlator.js';
 import { Ocpp201CommandError } from './ocpp201/to-ocpp201.js';
 import { publishMessageLog } from './message-log.js';
 import {
@@ -386,6 +386,7 @@ export class CommandListener {
               request: payload,
               error: 'Station offline, command not queued',
               notSent: true,
+              offline: true,
               ...(commandId != null ? { commandId } : {}),
             },
           });
@@ -494,6 +495,9 @@ export class CommandListener {
       // plan reads (it sends the profile again at the next slot).
       if (action === 'SetChargingProfile') {
         const callError = err instanceof Error && err.message.startsWith('CALLERROR ');
+        // No reply in time, or the call gave up behind an unanswered one: load
+        // management backs the record off as after a refusal (review L1).
+        const commandTimedOut = timedOut || err instanceof CommandQueueTimeoutError;
         void this.eventBus.publish({
           eventType: 'command.SetChargingProfile',
           aggregateType: 'ChargingStation',
@@ -502,6 +506,7 @@ export class CommandListener {
             request: payload,
             error: errorMessage,
             ...(callError ? {} : { notSent: true }),
+            ...(!callError && commandTimedOut ? { timedOut: true } : {}),
             ...(commandId != null ? { commandId } : {}),
           },
         });

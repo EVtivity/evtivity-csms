@@ -4,7 +4,12 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { isLoadLimitMethod, type LoadLimitMethod } from '@evtivity/lib/load-allocation';
+import {
+  evseDefaultsOnly,
+  isEvseDefaultsMethod,
+  isLoadLimitMethod,
+  type LoadLimitMethod,
+} from '@evtivity/lib/load-allocation';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
@@ -14,6 +19,7 @@ import { HintedLabel } from './FieldHint';
 import { Separator } from '@/components/ui/separator';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { limitMethodLabel, limitMethodScheduleHint } from './limit-method-label';
 import { METHOD_STATUS_VARIANT } from '@/components/station/limit-check/limit-check-types';
 import type { BalancingMode, CircuitStationStatus } from './CircuitStationTable';
 
@@ -73,9 +79,8 @@ function MinPowerInput({
 }
 
 /**
- * The Balancing and Limit Method picks of one station, shared by the station
- * detail and the unit box detail. The selects change the pending values only;
- * Save sends the balancing mode first, then the method.
+ * The Balancing and Limit Method picks of one station on its detail pane.
+ * The selects change the pending values only; Save stores both in one request.
  */
 export function StationLimitSettingsForm({
   siteId,
@@ -98,14 +103,12 @@ export function StationLimitSettingsForm({
   const [pendingBalancing, setPendingBalancing] = useState<BalancingMode | null>(null);
   const [pendingMethod, setPendingMethod] = useState<LoadLimitMethod | null>(null);
   const balancingMethodMutation = useMutation({
-    mutationFn: async () => {
-      // Save always sends both picks, so it answers even when nothing changed.
-      const mode = pendingBalancing ?? station.balancingMode ?? 'station';
-      await api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-balancing-mode`, { mode });
-      await api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-limit-method`, {
-        method: pendingMethod != null ? pendingMethod : mode === 'station' ? null : limitMethod,
-      });
-    },
+    // Save always sends both picks, so it answers even when nothing changed.
+    mutationFn: () =>
+      api.put(`/v1/sites/${siteId}/stations/${station.id}/load-limit-settings`, {
+        mode: balancingMode,
+        method: methodToSave,
+      }),
     onSuccess: () => {
       invalidate();
     },
@@ -135,15 +138,29 @@ export function StationLimitSettingsForm({
 
   const limitMethod = station.loadLimitMethod ?? null;
   const balancingMode = pendingBalancing ?? station.balancingMode ?? 'station';
+  // A station with unit box budgets balanced per EVSE takes EVSE Default Limits only.
+  const defaultsOnly = evseDefaultsOnly({
+    unitBoxBudgets: station.unitBoxBudgets === true,
+    balancingMode,
+  });
   const methodOptions: LoadLimitMethod[] =
     balancingMode === 'station'
       ? ['station_max']
-      : ['station_max', 'evse_defaults_l1', 'evse_defaults_l0'];
-  const methodValue =
-    balancingMode === 'station' ? 'station_max' : (pendingMethod ?? limitMethod ?? 'station_max');
+      : defaultsOnly
+        ? ['evse_defaults_l1', 'evse_defaults_l0']
+        : ['station_max', 'evse_defaults_l1', 'evse_defaults_l0'];
+  const storedForMode: LoadLimitMethod | null =
+    defaultsOnly && !isEvseDefaultsMethod(limitMethod) ? 'evse_defaults_l1' : limitMethod;
+  const methodValue: LoadLimitMethod =
+    balancingMode === 'station' ? 'station_max' : (pendingMethod ?? storedForMode ?? 'station_max');
+  const methodToSave: LoadLimitMethod | null =
+    pendingMethod ?? (balancingMode === 'station' ? null : storedForMode);
   const confirmedMethod = station.limitCheckPassedMethod ?? null;
+  const ocpp16 = station.ocppProtocol === 'ocpp1.6';
+  const labelContext = { ocpp16, perEvse: balancingMode === 'evse' };
+  const methodHintId = `limit-method-hint-${station.id}`;
   const methodLabel = (m: LoadLimitMethod): string => {
-    const label = t(`loadManagement.limitMethods.${m}`);
+    const label = limitMethodLabel(t, m, labelContext);
     return confirmedMethod === m
       ? t('loadManagement.limitMethodConfirmed', { method: label })
       : label;
@@ -161,39 +178,41 @@ export function StationLimitSettingsForm({
         }}
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="grid gap-2">
-            <div className="flex items-center gap-2">
-              <HintedLabel
-                label={t('loadManagement.minPower')}
-                hint={t('loadManagement.minPowerHint')}
-              />
-              {minPowerAutoSaved && (
-                <span className="text-xs text-success" data-testid="min-power-auto-saved">
-                  {t('loadManagement.autoSaved')}
-                </span>
+          {station.minPowerApplies === true && (
+            <div className="grid gap-2" data-testid="min-power-field">
+              <div className="flex items-center gap-2">
+                <HintedLabel
+                  label={t('loadManagement.minPower')}
+                  hint={t('loadManagement.minPowerHint')}
+                />
+                {minPowerAutoSaved && (
+                  <span className="text-xs text-success" data-testid="min-power-auto-saved">
+                    {t('loadManagement.autoSaved')}
+                  </span>
+                )}
+              </div>
+              {canWrite ? (
+                <MinPowerInput
+                  station={station}
+                  onSave={(kw) => {
+                    minPowerMutation.mutate(kw);
+                  }}
+                  onEdited={() => {
+                    setMinPowerAutoSaved(false);
+                  }}
+                />
+              ) : (
+                <span className="text-sm">{station.loadMinPowerKw ?? t('common.na')}</span>
               )}
             </div>
-            {canWrite ? (
-              <MinPowerInput
-                station={station}
-                onSave={(kw) => {
-                  minPowerMutation.mutate(kw);
-                }}
-                onEdited={() => {
-                  setMinPowerAutoSaved(false);
-                }}
-              />
-            ) : (
-              <span className="text-sm">{station.loadMinPowerKw ?? t('common.na')}</span>
-            )}
-          </div>
+          )}
           <div className="grid gap-2">
             <HintedLabel
               label={t('loadManagement.limitUnit')}
               hint={t('loadManagement.limitUnitHint')}
             />
             <span className="text-sm" data-testid="circuit-station-rate-unit">
-              {station.rateUnit ?? 'W'}
+              {station.rateUnit ?? t('common.na')}
             </span>
           </div>
           <div className="grid gap-2" data-testid="circuit-station-balancing">
@@ -225,15 +244,6 @@ export function StationLimitSettingsForm({
                   : t('loadManagement.balancingModeStation')}
               </span>
             )}
-            {station.evseLimitsRefusedAt != null && (
-              <Badge
-                variant="warning"
-                title={t('loadManagement.evseLimitsRefusedNote')}
-                data-testid="circuit-station-evse-refused"
-              >
-                {t('loadManagement.evseLimitsRefused')}
-              </Badge>
-            )}
           </div>
           <div className="grid gap-2" data-testid="circuit-station-limit-method">
             <div className="flex items-center gap-2">
@@ -241,7 +251,7 @@ export function StationLimitSettingsForm({
                 label={t('loadManagement.limitMethod')}
                 hint={t('loadManagement.limitMethodHint')}
               />
-              {station.limitCheckStatus === 'out_of_date' && (
+              {station.limitCheckStatus != null && (
                 <Badge
                   variant={METHOD_STATUS_VARIANT[station.limitCheckStatus]}
                   data-testid="circuit-station-limit-check"
@@ -253,6 +263,7 @@ export function StationLimitSettingsForm({
             {canWrite ? (
               <Select
                 aria-label={t('loadManagement.limitMethodFor', { stationId: station.stationId })}
+                aria-describedby={methodHintId}
                 value={methodValue}
                 disabled={balancingMethodMutation.isPending}
                 onChange={(e) => {
@@ -268,17 +279,23 @@ export function StationLimitSettingsForm({
                 ))}
               </Select>
             ) : (
-              <span className="text-sm">{methodLabel(methodValue)}</span>
+              <span className="text-sm" aria-describedby={methodHintId}>
+                {methodLabel(methodValue)}
+              </span>
             )}
+            <p id={methodHintId} className="text-xs text-muted-foreground">
+              {limitMethodScheduleHint(t, methodValue)}
+            </p>
           </div>
         </div>
-        {(balancingMethodMutation.error ?? minPowerMutation.error) != null && (
+        {balancingMethodMutation.error != null && (
+          <p className="text-sm text-destructive" data-testid="limit-settings-save-error">
+            {getErrorMessage(balancingMethodMutation.error, t, 'loadManagement.saveFailed')}
+          </p>
+        )}
+        {minPowerMutation.error != null && (
           <p className="text-sm text-destructive">
-            {getErrorMessage(
-              balancingMethodMutation.error ?? minPowerMutation.error,
-              t,
-              'loadManagement.saveFailed',
-            )}
+            {getErrorMessage(minPowerMutation.error, t, 'loadManagement.saveFailed')}
           </p>
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -301,6 +318,8 @@ export function StationLimitSettingsForm({
             stationId={station.id}
             stationOcppId={station.stationId}
             isOnline={station.isOnline}
+            ocppProtocol={station.ocppProtocol ?? null}
+            perEvse={(station.balancingMode ?? 'station') === 'evse'}
           />
         </Suspense>
       )}

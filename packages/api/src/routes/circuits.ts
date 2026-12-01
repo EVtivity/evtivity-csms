@@ -20,7 +20,7 @@ import {
 } from '@evtivity/database';
 import type { CircuitChanges } from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
-import { itemResponse, arrayResponse, errorWith } from '../lib/response-schemas.js';
+import { itemResponse, arrayResponse, errorWith, badRequestWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { authorize } from '../middleware/rbac.js';
@@ -543,7 +543,7 @@ export function circuitRoutes(app: FastifyInstance): void {
         body: zodSchema(assignCircuitBody),
         response: {
           200: itemResponse(stationCircuitItem),
-          400: errorWith(
+          400: badRequestWith(
             'Bad request',
             [ERROR_CODES.INVALID_CIRCUIT, ERROR_CODES.OVERSUBSCRIPTION_EXCEEDED],
             oversubscriptionErrorFields,

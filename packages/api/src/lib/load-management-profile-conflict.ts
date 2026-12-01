@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { LOAD_MANAGEMENT_STACK_LEVEL } from '@evtivity/services/load-management-profiles';
 import {
   evseManagedClearConflict,
   evseManagedClearMessage,
@@ -36,7 +37,7 @@ import {
 } from './charging-profile-id.js';
 
 /** The commands the load management rule of the other profile writers covers (safety spec I7). */
-export type LoadManagedProfileAction =
+type LoadManagedProfileAction =
   | 'SetChargingProfile'
   | 'ClearChargingProfile'
   | 'UsePriorityCharging'
@@ -48,8 +49,13 @@ export function txProfileLoadManagedMessage(): string {
   return "Load management limits this station: it takes one TxProfile per session, load management's own, so a TxProfile may not be sent to it";
 }
 
+/** The refusal of a TxDefaultProfile at stack level 1 or above to a load managed station. */
+export function txDefaultLoadManagedMessage(): string {
+  return 'Load management limits this station: a TxDefaultProfile may only use stack level 0, since one at stack level 1 or above could hold an EVSE above the default limits load management sets';
+}
+
 /** The refusal of a remote start that carries a charging profile to a load managed station. */
-export function remoteStartProfileMessage(): string {
+function remoteStartProfileMessage(): string {
   return 'Load management limits this station: a remote start may not carry a charging profile';
 }
 
@@ -125,6 +131,16 @@ export async function loadManagementProfileConflict(
     if (evseIdTransaction != null) {
       return evseManagedProfileIdMessage(profile.profileId, evseIdTransaction);
     }
+  }
+  // On EVSE Default Limits a higher default of another sender wins over load
+  // management's, so every TxDefaultProfile at stack level 1 or above is refused.
+  if (
+    profile.purpose === 'TxDefaultProfile' &&
+    profile.stackLevel != null &&
+    profile.stackLevel >= LOAD_MANAGEMENT_STACK_LEVEL &&
+    (await isLoadManagedStationIdentity(stationIdentity))
+  ) {
+    return txDefaultLoadManagedMessage();
   }
   const boxEvse = await unitBoxDefaultConflict(stationIdentity, payload);
   if (boxEvse != null) return unitBoxDefaultMessage(boxEvse);

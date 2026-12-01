@@ -3,7 +3,7 @@
 
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { apiMock } = vi.hoisted(() => {
@@ -48,7 +48,6 @@ const STATION: CircuitStationStatus = {
   isOnline: true,
   hasActiveSession: true,
   balancingMode: 'evse',
-  evseLimitsRefusedAt: null,
   usesUnits: true,
   evseLimits: [
     { evseNumber: 1, unitId: 'unt_box1', kind: 'ac', limitA: 16, limitKw: 11.04, paused: false },
@@ -98,6 +97,26 @@ function renderUnit(unitId: string, station: CircuitStationStatus, canWrite = tr
   );
 }
 
+function renderStation(station: CircuitStationStatus): void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <InfrastructureDetail
+          siteId="sit_units"
+          selection={{ kind: 'station', id: station.id }}
+          hierarchy={[]}
+          stations={[station]}
+          transformers={[]}
+          canWrite
+          strategy="equal_share"
+          onRefresh={() => undefined}
+        />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -125,17 +144,105 @@ describe('CircuitStationTable unit budgets', () => {
     expect(units.textContent).toContain('Box 1');
     expect(units.textContent).toContain('Box 2');
     expect(units.textContent).toContain('Box 3');
+    expect(
+      within(units).getByText('Box 1').previousElementSibling?.getAttribute('data-testid'),
+    ).toBe('tree-node-icon-unit');
   });
 
-  it('shows the unit detail with its budget and the limits of its EVSEs', async () => {
+  it('shows only the budget on the unit pane, no limit profile tables', async () => {
     apiMock.get.mockResolvedValue(REPLY);
     renderUnit('unt_box1', STATION);
     await screen.findByText('Box 1');
     expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/sit_units/stations/sta_units/unit-budgets');
     expect(screen.getByTestId('unit-budget-value').textContent).toBe('32 A');
     expect(screen.getByTestId('unit-budget-phases').textContent).toBe('3');
-    expect(screen.getByText('16 A')).toBeTruthy();
-    expect(screen.getByText('loadManagement.unitBudgetPaused')).toBeTruthy();
+    expect(screen.getByText('loadManagement.unitLimitsOnStation')).toBeTruthy();
+    expect(screen.queryByText('16 A')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'loadManagement.evseLimitProfiles' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.edit' })).toBeTruthy();
+  });
+
+  it('lists every EVSE limit on the station pane, grouped by unit', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    renderStation({
+      ...STATION,
+      evseLimits: [
+        ...(STATION.evseLimits ?? []),
+        { evseNumber: 3, unitId: 'unt_box2', kind: 'ac', limitA: 10, limitKw: 6.9, paused: false },
+        { evseNumber: 7, unitId: null, kind: 'ac', limitA: 6, limitKw: 4.1, paused: false },
+      ],
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'loadManagement.evseLimitProfiles' }),
+    ).toBeTruthy();
+    const box1 = await screen.findByTestId('evse-limit-unit-unt_box1');
+    expect(box1.textContent).toContain('Box 1');
+    expect(screen.getByTestId('evse-limit-unit-unt_box2').textContent).toContain('Box 2');
+    expect(screen.getByTestId('evse-limit-unit-none').textContent).toContain(
+      'loadManagement.evsesWithoutUnit',
+    );
+    // A unit with no EVSE limit gets no group row.
+    expect(screen.queryByTestId('evse-limit-unit-unt_box3')).toBeNull();
+    const rows = Array.from(document.querySelectorAll('tbody tr')).map(
+      (r) => r.getAttribute('data-testid') ?? '',
+    );
+    expect(rows).toEqual([
+      'evse-limit-unit-unt_box1',
+      'evse-limit-row-1',
+      'evse-limit-row-2',
+      'evse-limit-unit-unt_box2',
+      'evse-limit-row-3',
+      'evse-limit-unit-none',
+      'evse-limit-row-7',
+    ]);
+    expect(screen.getByTestId('evse-limit-row-1').textContent).toContain('16 A');
+    // A paused EVSE shows its limit, never a paused label.
+    expect(screen.getByTestId('evse-limit-row-2').textContent).toContain('0 A');
+  });
+
+  it('shows the station limit profile on the station pane of a station with units', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    renderStation({
+      ...STATION,
+      balancingMode: 'station',
+      evseLimits: [],
+      stationLimit: {
+        allocatedKw: 22,
+        limitA: 32,
+        rateUnit: 'A',
+        status: 'accepted',
+        profileId: 1000000000,
+        profile: { evseId: 0 },
+        limitAt: null,
+      },
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'loadManagement.stationLimitProfiles' }),
+    ).toBeTruthy();
+    cleanup();
+    renderUnit('unt_box1', { ...STATION, stationLimit: null });
+    await screen.findByText('Box 1');
+    expect(
+      screen.queryByRole('heading', { name: 'loadManagement.stationLimitProfiles' }),
+    ).toBeNull();
+  });
+
+  it('shows loading, then an error with Retry on the unit pane, never the empty selection text', async () => {
+    let reject: (err: Error) => void = () => undefined;
+    apiMock.get.mockReturnValueOnce(
+      new Promise((_resolve, rej) => {
+        reject = rej;
+      }),
+    );
+    renderUnit('unt_box1', STATION);
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.queryByText('loadManagement.selectItem')).toBeNull();
+    reject(new Error('down'));
+    expect(await screen.findByTestId('error-state')).toBeTruthy();
+    expect(screen.queryByText('loadManagement.selectItem')).toBeNull();
+    apiMock.get.mockResolvedValue(REPLY);
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
+    expect(await screen.findByText('Box 1')).toBeTruthy();
   });
 
   it('shows no budget for a unit without one and none for a mixed unit', async () => {
@@ -179,18 +286,16 @@ describe('CircuitStationTable unit budgets', () => {
 
   it('shows a muted line per idle EVSE and the unit total against the budget on EVSE Default Limits', async () => {
     apiMock.get.mockResolvedValue(REPLY);
-    renderUnit('unt_box1', DEFAULTS_STATION);
-    await screen.findByText('Box 1');
+    renderStation(DEFAULTS_STATION);
+    const box1 = await screen.findByTestId('evse-limit-unit-unt_box1');
     expect(screen.getAllByText('12.8 A').length).toBe(2);
-    expect(screen.getByTestId('evse-limits-summary').textContent).toBe(
-      'loadManagement.evseLimitsSummary:{"total":"25.6","max":"25.6","unit":"A"}' +
-        'loadManagement.evseLimitsSummaryUsed:{"percent":100}',
+    expect(box1.textContent).toContain(
+      'loadManagement.evseLimitsSummary:{"total":"25.6","max":"25.6","unit":"A"}',
     );
-    cleanup();
-    renderUnit('unt_box2', DEFAULTS_STATION);
-    await screen.findByText('Box 2');
+    // Box 2 has no budget, so its group shows no Total / Max.
+    const box2 = screen.getByTestId('evse-limit-unit-unt_box2');
+    expect(box2.textContent).not.toContain('loadManagement.evseLimitsSummary');
     expect(screen.getByText('0 A')).toBeTruthy();
-    expect(screen.queryByTestId('evse-limits-summary')).toBeNull();
   });
 
   it('shows no unit total on the whole-station limit', async () => {

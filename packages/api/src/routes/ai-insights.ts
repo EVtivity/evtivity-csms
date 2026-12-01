@@ -350,7 +350,7 @@ const insightSchema = z
 const languageField = z
   .enum(UI_LANGUAGES)
   .optional()
-  .describe("Language of the summary (en, de, es, ko, zh, zh-TW); default the user's language");
+  .describe("Language of the summary (en, de, es, zh, zh-TW); default the user's language");
 
 /** One shown status, or several comma-separated (`open,pending`). */
 const STATUS_FILTER_PATTERN = new RegExp(

@@ -25,7 +25,7 @@ import { useHasPermission } from '@/lib/auth';
 import type { LayoutStation } from '@/components/layout/StationCard';
 import { layoutStationCountsOf } from '@/components/layout/site-layout-free';
 
-export interface SolarCarportRow {
+interface SolarCarportRow {
   /** A parking lot whose layout the user may change (sites:write), loaded. */
   available: boolean;
   /** The lot's rows (row numbers 0 to rows - 1). */
@@ -40,7 +40,7 @@ export interface SolarCarportRow {
  * The settings with one canopy over `row`: its stored position keeps its
  * other fields, a canopy without one gets `{ id, row }`.
  */
-export function withSolarRow(
+function withSolarRow(
   settings: SiteLayoutSettings,
   assetId: string,
   row: number,

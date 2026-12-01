@@ -239,7 +239,7 @@ export function wallBoxHolsterMount(
  * card swiped "along the blue indicator" (research 2026-11-10). Generic, no
  * brand: inside the ring a dark disc with the card-and-waves tap pictogram
  * (`drawRfidPictogram`), the ring's status colors and pulse unchanged, and
- * just below the ring the short tap line (`drawRfidCaption`, six locales),
+ * just below the ring the short tap line (`drawRfidCaption`, five locales),
  * everything on the port's center line: the display at the top, then the
  * ring, the line and the angled dock. Derived: the disc fills the ring's
  * opening less 2 mm (radius 0.031 m), the line 0.068 by 0.012 m, its center

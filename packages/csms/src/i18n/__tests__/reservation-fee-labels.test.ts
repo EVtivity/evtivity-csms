@@ -11,11 +11,10 @@ import i18next from 'i18next';
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 
-const LOCALES: Record<string, unknown> = { en, de, es, ko, zh, 'zh-TW': zhTW };
+const LOCALES: Record<string, unknown> = { en, de, es, zh, 'zh-TW': zhTW };
 
 const BASIS_KEYS = [
   'settings.reservationCancellationFee',

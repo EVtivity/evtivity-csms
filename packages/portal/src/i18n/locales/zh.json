@@ -860,6 +860,7 @@
     "PERMISSIONS_EXCEED_OWN": "权限必须是您自身权限的子集",
     "PKI_ROOT_REFRESH_FAILED": "无法从 PKI 提供商刷新根证书",
     "PNC_DISABLED": "Plug & Charge 已禁用",
+    "PNC_PROVIDER_INCOMPLETE": "Plug & Charge 提供商设置不完整。本地提供商需要合同 CA 以及 eMAID 国家和提供商 ID。Hubject 需要基础 URL、客户端 ID、客户端密钥和令牌 URL。",
     "ATTESTATION_FAILED": "设备证明失败。请更新应用后重试。",
     "PORTAL_REGISTRATION_DISABLED": "驾驶员自助注册已禁用。请联系运营商以获取邀请。",
     "PRE_AUTH_FAILED": "支付预授权失败",
@@ -1101,7 +1102,9 @@
     "LIMIT_CHECK_NOT_NEWEST": "只能应用最新完成的检查，且须在充电桩当前的固件和 OCPP 版本上运行。",
     "STATION_NOT_ON_SITE": "充电桩未关联充电站。",
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充电限值检查未通过该方法。",
-    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充电站有单元熔断器额定值，且由 EVtivity 限制每个 EVSE，因此只能使用 EVSE 默认限值。要使用整站限值，请让充电桩自行分配到各 EVSE。"
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充电站有单元熔断器额定值，且由 EVtivity 限制每个 EVSE，因此只能使用 EVSE 默认限值。要使用整站限值，请让充电桩自行分配到各 EVSE。",
+    "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "最低功率（{{minPowerKw}} kW）超过 {{nodeName}} 的持续容量（{{capacityKw}} kW）。"
   },
   "validation": {
     "required": "此字段为必填项",

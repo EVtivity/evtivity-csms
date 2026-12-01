@@ -3,7 +3,7 @@
 
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { initialUiLanguage } from '@evtivity/lib/languages';
+import { initialUiLanguage, isUiLanguage } from '@evtivity/lib/languages';
 import en from './locales/en.json';
 
 // The stored user language, else the browser language, else English. Read
@@ -48,7 +48,10 @@ void i18n.use(initReactI18next).init({
 export const i18nReady: Promise<void> =
   savedLanguage === 'en' ? Promise.resolve() : loadLanguage(savedLanguage);
 
-export async function loadLanguage(lang: string): Promise<void> {
+// A language the UI has no bundle for (a removed language such as ko still
+// stored on an account) shows English instead of failing the bundle import.
+export async function loadLanguage(requested: string): Promise<void> {
+  const lang = isUiLanguage(requested) ? requested : 'en';
   if (lang === 'en' || i18n.hasResourceBundle(lang, 'translation')) {
     await i18n.changeLanguage(lang);
     return;

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { compileAllowedTemplate } from '@evtivity/lib';
 
 const TEMPLATES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'templates');
-const LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'];
+const LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'];
 
 function renderEmail(language: string, event: string, variables: Record<string, string>): string {
   const source = readFileSync(

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { UnboundBreachNode } from '../load-management-unbound-breach.js';
 
 const state = vi.hoisted(() => ({
-  claim: vi.fn(),
   recordBreach: vi.fn(),
   dispatch: vi.fn((..._args: unknown[]) => Promise.resolve()),
   queries: [] as string[],
@@ -12,84 +12,27 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
-  LOAD_HELD_ALERT_MINUTES: 30,
-  claimHeldStationAlerts: state.claim,
   recordUnboundBreach: state.recordBreach,
   client: (strings: TemplateStringsArray) => {
     const text = strings.join('?');
     state.queries.push(text);
     if (text.includes('FROM sites')) return Promise.resolve([{ name: 'Depot North' }]);
     if (text.includes('FROM charging_stations'))
-      return Promise.resolve([{ id: 'sta_2', station_id: 'CS-2', load_held_since: null }]);
+      return Promise.resolve([{ id: 'sta_2', station_id: 'CS-2' }]);
     return Promise.resolve(state.recipients);
   },
 }));
 
 vi.mock('@evtivity/lib', () => ({ dispatchSystemNotification: state.dispatch }));
 
-const { alertHeldStations, recordAndAlertUnboundBreach, LOAD_MANAGEMENT_HELD_EVENT } =
+const { recordAndAlertUnboundBreach, LOAD_MANAGEMENT_HELD_EVENT } =
   await import('../load-management-held-alert.js');
 
 const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const NOW = new Date('2026-11-26T12:00:00.000Z');
 
-describe('alertHeldStations (I10)', () => {
-  beforeEach(() => {
-    state.queries = [];
-    state.recipients = [
-      {
-        id: 'usr_1',
-        email: 'ops@example.com',
-        phone: null,
-        first_name: 'Ana',
-        last_name: 'Ops',
-        language: 'de',
-        timezone: 'Europe/Berlin',
-      },
-    ];
-  });
-
-  it('tells every load management operator of the site once per claimed station', async () => {
-    state.claim.mockResolvedValue([
-      { id: 'sta_1', stationId: 'CS-1', siteId: 'sit_1', heldSince: '2026-11-26 11:20:00+00' },
-    ]);
-
-    const sent = await alertHeldStations('sit_1', log, ['/t'], NOW);
-
-    expect(sent).toBe(1);
-    const [, siteId, before] = state.claim.mock.calls[0] as [unknown, string, Date];
-    expect(siteId).toBe('sit_1');
-    expect(NOW.getTime() - before.getTime()).toBe(30 * 60_000);
-    expect(state.queries.some((q) => q.includes("'loadManagement:write'"))).toBe(true);
-    expect(state.dispatch).toHaveBeenCalledTimes(1);
-    expect(state.dispatch).toHaveBeenCalledWith(
-      expect.anything(),
-      LOAD_MANAGEMENT_HELD_EVENT,
-      expect.objectContaining({ email: 'ops@example.com', language: 'de', userId: 'usr_1' }),
-      {
-        stationId: 'CS-1',
-        siteName: 'Depot North',
-        heldSince: '2026-11-26T11:20:00.000Z',
-        minutes: 30,
-      },
-      ['/t'],
-    );
-  });
-
-  it('sends nothing and logs when the claim fails', async () => {
-    state.claim.mockRejectedValue(new Error('db down'));
-
-    expect(await alertHeldStations('sit_1', log, ['/t'], NOW)).toBe(0);
-    expect(state.dispatch).not.toHaveBeenCalled();
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ siteId: 'sit_1' }),
-      'Held charging station alerts not claimed',
-    );
-  });
-});
-
 describe('recordAndAlertUnboundBreach (I1 unavoidable breach)', () => {
-  const nodes = [
+  const nodes: UnboundBreachNode[] = [
     { nodeId: 'cir_1', nodeName: 'Circuit 1', nodeType: 'circuit', stationDbIds: ['sta_2'] },
   ];
 
@@ -118,13 +61,28 @@ describe('recordAndAlertUnboundBreach (I1 unavoidable breach)', () => {
       expect.anything(),
       LOAD_MANAGEMENT_HELD_EVENT,
       expect.objectContaining({ userId: 'usr_1' }),
-      expect.objectContaining({
-        stationId: 'CS-2',
-        breachNode: 'Circuit 1',
-        heldSince: NOW.toISOString(),
-      }),
+      { stationId: 'CS-2', siteName: 'Depot North', breachNode: 'Circuit 1' },
       ['/t'],
     );
+  });
+
+  it('names a station that holds a profile set outside load management', async () => {
+    state.recordBreach.mockResolvedValue(['sta_2']);
+    const withReason = nodes.map((n) => ({ ...n, reasons: { sta_2: 'foreign_profile' as const } }));
+    await recordAndAlertUnboundBreach('sit_1', withReason, log, ['/t'], NOW);
+    expect(state.dispatch).toHaveBeenCalledWith(
+      expect.anything(),
+      LOAD_MANAGEMENT_HELD_EVENT,
+      expect.anything(),
+      expect.objectContaining({ breachNode: 'Circuit 1', breachForeignProfile: true }),
+      ['/t'],
+    );
+    // A station counted with no bound gets the no answer text (no flag).
+    state.dispatch.mockClear();
+    const unbound = nodes.map((n) => ({ ...n, reasons: { sta_2: 'no_answer' as const } }));
+    await recordAndAlertUnboundBreach('sit_1', unbound, log, ['/t'], NOW);
+    const variables = state.dispatch.mock.calls[0]?.[3] as Record<string, unknown>;
+    expect(variables['breachForeignProfile']).toBeUndefined();
   });
 
   it('alerts nobody when no station joined the recorded breach', async () => {

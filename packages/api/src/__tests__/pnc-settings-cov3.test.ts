@@ -311,7 +311,8 @@ describe('PnC settings routes', () => {
       queue(localRows, []);
       const noCa = await send('POST', '/v1/pnc/settings/test-provider');
       expect(noCa.statusCode).toBe(400);
-      expect(noCa.json()).toMatchObject({ success: false });
+      // A code of its own, so the CSMS shows what is missing instead of a generic validation text.
+      expect(noCa.json()).toMatchObject({ success: false, code: 'PNC_PROVIDER_INCOMPLETE' });
 
       queue([{ key: 'pnc.provider', value: 'local' }], [{ value: 'enc:ca' }]);
       const noPrefix = await send('POST', '/v1/pnc/settings/test-provider');
@@ -322,7 +323,7 @@ describe('PnC settings routes', () => {
       queue(HUBJECT_ROWS.filter((r) => r.key !== 'pnc.hubject.clientSecretEnc'));
       const res = await send('POST', '/v1/pnc/settings/test-provider');
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ success: false });
+      expect(res.json()).toMatchObject({ success: false, code: 'PNC_PROVIDER_INCOMPLETE' });
       expect(state.fetchImpl).not.toHaveBeenCalled();
     });
 

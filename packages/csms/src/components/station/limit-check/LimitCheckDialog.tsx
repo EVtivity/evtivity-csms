@@ -18,6 +18,10 @@ interface Props {
   stationId: string;
   stationOcppId: string;
   isOnline: boolean;
+  /** The station's OCPP protocol, for the profile names of the methods; null while not known. */
+  ocppProtocol?: string | null;
+  /** The station is balanced per EVSE, so the whole-station method adds a TxProfile per EVSE. */
+  perEvse?: boolean;
 }
 
 /** The Charging Limit Check of one station, opened from its row on the Load Management tab. */
@@ -27,6 +31,8 @@ export function LimitCheckDialog({
   stationId,
   stationOcppId,
   isOnline,
+  ocppProtocol = null,
+  perEvse = false,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -45,6 +51,8 @@ export function LimitCheckDialog({
             <StationLimitCheckSection
               stationId={stationId}
               isOnline={isOnline}
+              ocppProtocol={ocppProtocol}
+              perEvse={perEvse}
               timezone={timezone}
             />
           )}

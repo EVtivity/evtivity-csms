@@ -15,3 +15,12 @@ describe('i18n document language', () => {
     expect(i18n.language).toBe('en');
   });
 });
+
+describe('loadLanguage with a language the UI does not have', () => {
+  it.each(['ko', 'xx-garbage', ''])('shows English for %j instead of failing', async (lang) => {
+    await loadLanguage('de');
+    await expect(loadLanguage(lang)).resolves.toBeUndefined();
+    expect(i18n.language).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+  });
+});

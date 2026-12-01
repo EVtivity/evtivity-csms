@@ -13,10 +13,10 @@ import type { ServiceLogger } from '@evtivity/lib';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
 import type { SessionStopChoice } from './load-management-unproven-pauses.js';
 
-export const SESSION_STOP_REASON = 'floors_do_not_fit';
+const SESSION_STOP_REASON = 'floors_do_not_fit';
 
 /** How a stop reaches the station and the ledger; replaced in tests. */
-export interface SessionStopPorts {
+interface SessionStopPorts {
   record: (
     stationDbId: string,
     event:
@@ -32,7 +32,7 @@ export interface SessionStopPorts {
   send: (choice: SessionStopChoice) => Promise<'accepted' | 'rejected' | 'not_sent'>;
 }
 
-export function defaultSessionStopPorts(log: ServiceLogger): SessionStopPorts {
+function defaultSessionStopPorts(log: ServiceLogger): SessionStopPorts {
   return {
     record: (stationDbId, event) => applyStationLimitEvent(client, stationDbId, event),
     audit: (choice) =>

@@ -153,12 +153,12 @@ describe('StationMessageSettings', () => {
   it('saves the display language setting', async () => {
     renderSettings({ 'stationMessage.language': 'en' });
     fireEvent.change(byId('station-message-display-language'), {
-      target: { value: 'ko' },
+      target: { value: 'zh' },
     });
     fireEvent.click(saveButton(0));
     await waitFor(() => {
       expect(putMock).toHaveBeenCalledWith('/v1/settings/stationMessage.language', {
-        value: 'ko',
+        value: 'zh',
       });
     });
   });

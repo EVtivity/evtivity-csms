@@ -9,7 +9,7 @@ import type { TariffSummaryLabels } from './currency.js';
  * language lives in `station_message_templates`; the `stationMessage.language`
  * setting picks the language every station shows.
  */
-export const STATION_MESSAGE_LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'] as const;
+export const STATION_MESSAGE_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
 
 export type StationMessageLanguage = (typeof STATION_MESSAGE_LANGUAGES)[number];
 
@@ -122,36 +122,6 @@ export const STATION_MESSAGE_DEFAULTS: Record<
     terminal_result:
       '{{#if paymentApproved}}Pago aprobado.\n{{#if plugInAnyConnector}}Conecte en cualquier conector.{{else}}La carga comienza ahora.{{/if}}{{else}}Pago no aprobado.\nNo se realizó ningún cargo.{{/if}}',
     terminal_receipt: 'Pagado: {{terminalAmount}}\nRecibo: {{receiptUrl}}',
-  },
-  ko: {
-    available:
-      '{{brandLine}}\n{{stationOcppId}}\n{{pricingDisplay}}\n{{#if taxRatePercent}}{{#if pricesIncludeTax}}세금 {{taxRatePercent}}% 포함{{else}}세금 {{taxRatePercent}}% 별도{{/if}}\n{{/if}}플러그를 연결하여 시작',
-    occupied: '{{brandLine}}\n{{stationOcppId}}\n카드를 태그하거나\n앱에서 충전을 시작하세요',
-    reserved:
-      '{{brandLine}}\n예약됨\n{{#if driverFirstName}}{{driverFirstName}}님{{/if}}\n{{reservationExpiresAt}}까지',
-    charging:
-      '{{brandLine}}\n충전 중\n{{energyKwh}} kWh{{#if powerKw}} / {{powerKw}} kW{{/if}}\n{{costFormatted}}\n{{elapsedFormatted}}',
-    suspended:
-      '{{brandLine}}\n충전 일시 중지\n{{#if idleFeeRate}}유예 시간 후 유휴 요금 {{idleFeeRate}}{{/if}}',
-    discharging: '{{brandLine}}\n전력망으로 방전 중\n{{energyKwh}} kWh 송전\n{{costFormatted}}',
-    faulted: '{{brandLine}}\n충전기 고장\n고객센터에 문의하세요\n{{supportPhone}}',
-    unavailable: '{{brandLine}}\n일시적으로 사용 불가',
-    payment_failed:
-      '결제가 거절되었습니다.\n앱에서 카드를 업데이트한 후 다시 시도하세요.\n{{#if supportPhone}}고객센터: {{supportPhone}}{{/if}}',
-    payment_required: '충전하려면 앱에서\n결제 수단을 추가하세요.\n{{companyName}}',
-    guest_unauthorized:
-      '게스트 결제가 승인되지 않았습니다.\nQR 코드를 스캔하여\n결제를 다시 시작하세요.',
-    unauthorized: 'RFID 카드를 태그하거나\nQR 코드를 스캔하여\n충전을 승인하세요.',
-    prepaid_exhausted:
-      '선불 잔액이 소진되었습니다.\n충전이 중지되었습니다.\n{{#if supportPhone}}고객센터: {{supportPhone}}{{/if}}',
-    account_credit_limit:
-      '차량대 신용 한도에 도달했습니다.\n충전이 중지되었습니다.\n{{#if supportPhone}}고객센터: {{supportPhone}}{{/if}}',
-    card_monthly_limit:
-      '이 카드의 월 한도에 도달했습니다.\n충전이 중지되었습니다.\n{{#if supportPhone}}고객센터: {{supportPhone}}{{/if}}',
-    terminal_card: '카드 결제\n결제 단말기에 카드를 대세요\n보류 금액: {{terminalAmount}}',
-    terminal_result:
-      '{{#if paymentApproved}}결제가 승인되었습니다.\n{{#if plugInAnyConnector}}아무 커넥터에나 연결하세요.{{else}}지금 충전을 시작합니다.{{/if}}{{else}}결제가 승인되지 않았습니다.\n청구된 금액이 없습니다.{{/if}}',
-    terminal_receipt: '결제 금액: {{terminalAmount}}\n영수증: {{receiptUrl}}',
   },
   zh: {
     available:
@@ -277,24 +247,6 @@ export const STATION_PRICE_SUMMARY_LABELS: Record<
       free: 'Gratis',
     },
   },
-  ko: {
-    compact: {
-      energy: '{price}/kWh',
-      time: '{price}/분',
-      session: '세션 {price}',
-      idle: '유휴 {price}/분',
-      separator: ' + ',
-      free: '무료',
-    },
-    standard: {
-      energy: '에너지: {price}/kWh',
-      time: '시간: {price}/분',
-      session: '세션: {price}',
-      idle: '유휴: {price}/분',
-      separator: ' | ',
-      free: '무료',
-    },
-  },
   zh: {
     compact: {
       energy: '{price}/kWh',
@@ -338,7 +290,6 @@ export const STATION_PER_MINUTE_LABELS: Record<StationMessageLanguage, string> =
   en: '{price}/min',
   de: '{price}/Min.',
   es: '{price}/min',
-  ko: '{price}/분',
   zh: '{price}/分钟',
   'zh-TW': '{price}/分鐘',
 };
@@ -351,7 +302,6 @@ export const STATION_SCREEN_WELCOME: Record<StationMessageLanguage, string> = {
   en: 'Welcome to {{company}}',
   de: 'Willkommen bei {{company}}',
   es: 'Bienvenido a {{company}}',
-  ko: '{{company}}에 오신 것을 환영합니다',
   zh: '欢迎使用{{company}}',
   'zh-TW': '歡迎使用{{company}}',
 };

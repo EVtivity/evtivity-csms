@@ -24,7 +24,6 @@ import { SURFACE_M } from '../site-layout-cable-surface';
 import en from '@/i18n/locales/en.json';
 import de from '@/i18n/locales/de.json';
 import es from '@/i18n/locales/es.json';
-import ko from '@/i18n/locales/ko.json';
 import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
@@ -223,9 +222,9 @@ describe('RFID reader pads', () => {
     expect(RFID_LABEL_PX).toBeGreaterThanOrEqual(128);
   });
 
-  it('has the tap line in all six locales', () => {
+  it('has the tap line in all five locales', () => {
     expect(SIGN_TEXT_KEYS.rfidTap).toBe('sites.layoutSigns.rfidTap');
-    for (const locale of [en, de, es, ko, zh, zhTW]) {
+    for (const locale of [en, de, es, zh, zhTW]) {
       const text = locale.sites.layoutSigns.rfidTap;
       expect(typeof text).toBe('string');
       expect(text.trim().length).toBeGreaterThan(0);

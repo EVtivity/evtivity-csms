@@ -539,7 +539,7 @@ describe('generateReport', () => {
           includesMoney: true,
         },
       ],
-      [{ language: 'ko' }],
+      [{ language: 'zh' }],
       [],
     );
 
@@ -548,7 +548,7 @@ describe('generateReport', () => {
     expect(generatorMocks.sessions).toHaveBeenCalledWith(
       {},
       'pdf',
-      'ko',
+      'zh',
       null,
       FULL_REPORT_COLUMN_ACCESS,
     );

@@ -179,7 +179,7 @@ describe('built-in prompts', () => {
   });
 
   it('recognize a default prompt in any language, ignoring line endings and spaces', () => {
-    expect(opsPrompt.isDefaultOpsPrompt(`  ${opsPrompt.OPS_DEFAULT_PROMPTS.ko}\r\n`)).toBe(true);
+    expect(opsPrompt.isDefaultOpsPrompt(`  ${opsPrompt.OPS_DEFAULT_PROMPTS.zh}\r\n`)).toBe(true);
     expect(opsPrompt.isDefaultOpsPrompt('My own prompt')).toBe(false);
     expect(driverPrompt.isDefaultDriverAiPrompt(driverPrompt.DRIVER_AI_DEFAULT_PROMPTS.es)).toBe(
       true,

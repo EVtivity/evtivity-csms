@@ -45,7 +45,7 @@ const COLOR_LINE = '#cbd5e1';
 
 /**
  * The PDF language: the given language (the driver's, or the language stored
- * on a fleet invoice) when the PDF can render it, else English. Korean and Chinese need the Noto Sans CJK fonts of the API image
+ * on a fleet invoice) when the PDF can render it, else English. Chinese needs the Noto Sans CJK fonts of the API image
  * (`@evtivity/services/cjk-fonts`) and fall back to English without them.
  */
 export function resolveInvoicePdfLanguage(

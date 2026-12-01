@@ -3,7 +3,8 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { TreeNodeIcon } from './TreeNodeIcon';
 import { Badge } from '@/components/ui/badge';
 import { SearchInput } from '@/components/search-input';
 import { Button } from '@/components/ui/button';
@@ -60,6 +61,8 @@ interface StationStatus {
   maxPowerKw: number;
   loadPriority: number;
   loadMinPowerKw: number | null;
+  /** The station has a DC EVSE: only then can a minimum power be set. */
+  minPowerApplies?: boolean;
   rateUnit: 'A' | 'W';
   limitReserved?: boolean;
   isOnline: boolean;
@@ -187,13 +190,18 @@ export function PanelTree({
                   onClick={() => {
                     onSelect({ kind: 'station', id: station.id });
                   }}
+                  aria-current={
+                    selection?.kind === 'station' && selection.id === station.id
+                      ? 'true'
+                      : undefined
+                  }
                   className={`flex w-full items-center gap-2 rounded-sm border px-2 py-1.5 text-left text-sm transition-colors ${
                     selection?.kind === 'station' && selection.id === station.id
                       ? 'border-primary bg-accent'
                       : 'border-transparent hover:bg-muted'
                   }`}
                 >
-                  <Zap className="h-3 w-3 text-muted-foreground" />
+                  <TreeNodeIcon kind="station" />
                   <span className="min-w-0 truncate">{station.stationId}</span>
                   <Badge
                     variant={station.isOnline ? 'success' : 'outline'}
@@ -237,12 +245,16 @@ export function PanelTree({
                 onClick={() => {
                   onSelect({ kind: 'transformer', id: tx.id });
                 }}
+                aria-current={
+                  selection?.kind === 'transformer' && selection.id === tx.id ? 'true' : undefined
+                }
                 className={`flex w-full items-center gap-2 rounded-sm border px-2 py-1.5 text-left text-sm transition-colors ${
                   selection?.kind === 'transformer' && selection.id === tx.id
                     ? 'border-primary bg-accent'
                     : 'border-transparent hover:bg-muted'
                 }`}
               >
+                <TreeNodeIcon kind="transformer" />
                 <span className="min-w-0 truncate font-medium">{tx.name}</span>
               </button>
             ))}
@@ -330,6 +342,7 @@ function ThreadRow({
         <button
           type="button"
           aria-label={expanded ? t('loadManagement.collapse') : t('loadManagement.expand')}
+          aria-expanded={expanded}
           onClick={onToggle}
           className="rounded-sm p-1 transition-colors hover:bg-muted"
         >
@@ -343,6 +356,7 @@ function ThreadRow({
         onClick={() => {
           ctx.onSelect({ kind: isTransformerNode(node) ? 'transformer' : 'panel', id: node.id });
         }}
+        aria-current={selected ? 'true' : undefined}
         className="min-w-0 flex-1 text-left"
       >
         {render()}
@@ -376,6 +390,7 @@ function TransformerNode({
         }}
         render={() => (
           <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            <TreeNodeIcon kind="transformer" />
             <span className="min-w-0 truncate font-medium">{node.name}</span>
           </span>
         )}
@@ -412,6 +427,7 @@ function PanelNode({ ctx, panel }: { ctx: TreeContext; panel: PanelStatus }): Re
         }}
         render={() => (
           <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            <TreeNodeIcon kind="panel" />
             <span className="min-w-0 truncate">{panel.name}</span>
           </span>
         )}
@@ -464,6 +480,7 @@ function CircuitNode({
           <button
             type="button"
             aria-label={expanded ? t('loadManagement.collapse') : t('loadManagement.expand')}
+            aria-expanded={expanded || filtering}
             onClick={() => {
               setExpanded(!expanded);
             }}
@@ -483,8 +500,10 @@ function CircuitNode({
           onClick={() => {
             ctx.onSelect({ kind: 'circuit', id: circuit.id });
           }}
-          className="min-w-0 flex-1 text-left"
+          aria-current={selected ? 'true' : undefined}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
+          <TreeNodeIcon kind="circuit" />
           <span className="min-w-0 truncate">{circuit.name}</span>
         </button>
       </div>
@@ -525,10 +544,12 @@ function UnmanagedLoadItem({
         onClick={() => {
           ctx.onSelect({ kind: 'unmanaged', id: String(load.id) });
         }}
+        aria-current={selected ? 'true' : undefined}
         className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors ${
           selected ? 'bg-accent' : 'hover:bg-muted'
         }`}
       >
+        <TreeNodeIcon kind="unmanaged" />
         <span className="min-w-0 truncate">{load.name}</span>
       </button>
     </div>

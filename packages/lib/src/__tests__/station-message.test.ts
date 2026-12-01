@@ -134,14 +134,14 @@ describe('renderStationMessage', () => {
 
     it('uses the stationMessage.language setting without a language', async () => {
       const mocks = await dbMocks();
-      mocks.getStationMessageLanguage.mockResolvedValue('ko');
+      mocks.getStationMessageLanguage.mockResolvedValue('zh');
       await setBody('KO');
       await renderStationMessage('unauthorized', baseContext);
       expect(mocks.whereFn).toHaveBeenCalledWith({
         type: 'and',
         conditions: [
           { type: 'eq', a: 'state_col', b: 'unauthorized' },
-          { type: 'eq', a: 'language_col', b: 'ko' },
+          { type: 'eq', a: 'language_col', b: 'zh' },
         ],
       });
     });
@@ -595,7 +595,7 @@ describe('station formatters', () => {
       new Intl.DurationFormat(locale, { style: 'narrow', minutesDisplay: 'always' }).format(
         duration,
       );
-    for (const language of ['de', 'es', 'ko', 'zh', 'zh-TW'] as const) {
+    for (const language of ['de', 'es', 'zh', 'zh-TW'] as const) {
       const elapsed = formatStationElapsed(start, language, minutes(65));
       expect(elapsed).toBe(narrow(language, { hours: 1, minutes: 5 }));
       expect(elapsed).not.toBe('1h 5m');

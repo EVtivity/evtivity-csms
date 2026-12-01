@@ -3,7 +3,7 @@
 
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
 
-export type AllocationReplyState = 'accepted' | 'rejected' | 'not_sent' | 'no_reply' | 'pending';
+type AllocationReplyState = 'accepted' | 'rejected' | 'not_sent' | 'no_reply' | 'pending';
 
 /** One point of an allocation step series, as the series route returns it. */
 export interface AllocationPoint {
@@ -33,7 +33,7 @@ export interface AllocationSeriesResponse {
   truncated: boolean;
 }
 
-export interface ChartSeries {
+interface ChartSeries {
   name: string;
   other: boolean;
   data: { x: number; y: number }[];

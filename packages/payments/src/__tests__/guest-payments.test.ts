@@ -567,7 +567,7 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
   it("sends the receipt in the guest's checkout language", async () => {
     m.findSessionRecord.mockResolvedValue(record());
     m.selectQueue.push(
-      [finalizeGuest({ language: 'ko' })],
+      [finalizeGuest({ language: 'zh' })],
       [chargedSession(800)],
       [receiptSession()],
     );
@@ -577,7 +577,7 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
     expect(m.dispatchSystemNotification).toHaveBeenCalledWith(
       { __client: true },
       'session.Receipt',
-      { email: 'guest@example.com', language: 'ko' },
+      { email: 'guest@example.com', language: 'zh' },
       expect.anything(),
       expect.anything(),
     );

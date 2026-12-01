@@ -241,6 +241,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'PATCH /sites/:id': { audited: 'site' },
   'PATCH /sites/:id/electricity-rates/:periodId': { audited: 'site' },
   'PATCH /sites/:id/stations/:stationId/load-balancing-mode': { audited: 'station' },
+  'PUT /sites/:id/stations/:stationId/load-limit-settings': { audited: 'station' },
   'PATCH /sites/:id/stations/:stationId/load-limit-method': { audited: 'station' },
   'PATCH /sites/:id/stations/:stationId/load-min-power': { audited: 'station' },
   'PATCH /sites/:id/stations/:stationId/load-priority': { audited: 'station' },

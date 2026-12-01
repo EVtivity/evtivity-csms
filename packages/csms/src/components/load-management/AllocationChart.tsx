@@ -11,7 +11,7 @@ import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { TabPanel } from '@/components/ui/tab-panel';
 import { Select } from '@/components/ui/select';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Info } from 'lucide-react';
@@ -187,10 +187,12 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
   );
 
   return (
-    <Card data-testid="allocation-chart">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>{t('loadManagement.chart.title')}</CardTitle>
-        <div className="flex flex-wrap items-center gap-2">
+    <TabPanel
+      data-testid="allocation-chart"
+      title={t('loadManagement.chart.title')}
+      bodyClassName="space-y-4"
+      actions={
+        <>
           <Select
             aria-label={t('loadManagement.chart.range')}
             className="w-auto"
@@ -216,42 +218,41 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
               });
             }}
           />
+        </>
+      }
+    >
+      {seriesQuery.data?.truncated === true && (
+        <Alert variant="info">
+          <Info className="h-4 w-4" />
+          <AlertDescription>{t('loadManagement.chart.truncated')}</AlertDescription>
+        </Alert>
+      )}
+      <ChartBody
+        state={{
+          isLoading: seriesQuery.isLoading,
+          isError: seriesQuery.isError,
+          onRetry: () => {
+            void seriesQuery.refetch();
+          },
+        }}
+        isEmpty={chartSeries.length === 0}
+        emptyText={t('loadManagement.chart.empty')}
+      >
+        <div data-testid="allocation-chart-plot">
+          <ReactApexChart options={options} series={series} type="line" height={300} />
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {seriesQuery.data?.truncated === true && (
-          <Alert variant="info">
-            <Info className="h-4 w-4" />
-            <AlertDescription>{t('loadManagement.chart.truncated')}</AlertDescription>
-          </Alert>
-        )}
-        <ChartBody
-          state={{
-            isLoading: seriesQuery.isLoading,
-            isError: seriesQuery.isError,
-            onRetry: () => {
-              void seriesQuery.refetch();
-            },
+      </ChartBody>
+      {canReadSessions && (
+        <AllocationTimeline
+          parts={Array.isArray(timelineQuery.data?.parts) ? timelineQuery.data.parts : []}
+          timezone={timezone}
+          isLoading={timelineQuery.isLoading}
+          isError={timelineQuery.isError}
+          onRetry={() => {
+            void timelineQuery.refetch();
           }}
-          isEmpty={chartSeries.length === 0}
-          emptyText={t('loadManagement.chart.empty')}
-        >
-          <div data-testid="allocation-chart-plot">
-            <ReactApexChart options={options} series={series} type="line" height={300} />
-          </div>
-        </ChartBody>
-        {canReadSessions && (
-          <AllocationTimeline
-            parts={Array.isArray(timelineQuery.data?.parts) ? timelineQuery.data.parts : []}
-            timezone={timezone}
-            isLoading={timelineQuery.isLoading}
-            isError={timelineQuery.isError}
-            onRetry={() => {
-              void timelineQuery.refetch();
-            }}
-          />
-        )}
-      </CardContent>
-    </Card>
+        />
+      )}
+    </TabPanel>
   );
 }

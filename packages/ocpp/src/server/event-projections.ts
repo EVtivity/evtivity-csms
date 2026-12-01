@@ -50,11 +50,8 @@ import {
   applyStationLimitEvent,
   markLoadManagementStale,
   recordStationRateUnit,
-  markEvseLimitsRefused,
-  recordEvseLimitAccepted,
   type StationLimitEvent,
   recordPhaseToUseRefused,
-  clearEvseLimitsRefused,
   requestLoadManagementRecompute,
   getSimGeneralSettings,
   markSitePlanStale,
@@ -974,8 +971,6 @@ export function registerProjections(
       if (stationUuid != null) {
         // It may have lost its limits: unknown, reserved at what it may draw until it accepts one.
         await applyStationLimitEvent(sql, stationUuid, { type: 'boot' });
-        // A reboot ends a refusal of per-EVSE limits: the station tries them again.
-        await clearEvseLimitsRefused(sql, stationUuid);
       }
     } catch (err) {
       // fail-open: the cycle sends the limit again at the refresh interval.
@@ -2998,18 +2993,6 @@ export function registerProjections(
   // The station's answer to its load management profile (the profile the
   // load management cycle sends: the API refuses it from every other path).
   // Fail-open: the cycle keeps sending, and the stored copy is written.
-  // A per-EVSE limit the station accepted: its refusals start again from zero.
-  async function recordEvseLimitAcceptance(event: DomainEvent, stationUuid: string): Promise<void> {
-    if (evseLimitTransactionId(event) == null) return;
-    try {
-      await recordEvseLimitAccepted(sql, stationUuid);
-    } catch (err) {
-      logger.warn(
-        { err, stationId: event.aggregateId },
-        'Recording the acceptance of the per-EVSE limit failed',
-      );
-    }
-  }
 
   // Moves the limit record of the station or of the TxProfile's transaction
   // (`applyStationLimitEvent`). Fail-open: the next cycle sends again.
@@ -3027,28 +3010,6 @@ export function registerProjections(
     }
   }
 
-  // The answer to a TxProfile another sender recorded before its send (safety
-  // spec I8d), matched by command id. Fail-open: an unmatched record stays
-  // counted and is cleared by the cycle.
-  async function recordTxProfileReply(
-    event: DomainEvent,
-    stationUuid: string,
-    outcome: 'accepted' | 'rejected' | 'lost',
-  ): Promise<void> {
-    const commandId = eventCommandId(event);
-    const request = (event.payload.request ?? {}) as Record<string, unknown>;
-    const profile = (request.chargingProfile ?? request.csChargingProfiles) as
-      | Record<string, unknown>
-      | undefined;
-    if (commandId == null || profile?.['chargingProfilePurpose'] !== 'TxProfile') return;
-    await applyLimitEvent(
-      event,
-      stationUuid,
-      { type: 'txProfileReply', outcome, commandId },
-      'Recording the TxProfile reply failed',
-    );
-  }
-
   function eventCommandId(event: DomainEvent): string | null {
     const commandId = event.payload.commandId;
     return typeof commandId === 'string' && commandId !== '' ? commandId : null;
@@ -3059,11 +3020,11 @@ export function registerProjections(
   async function recordLoadManagementSendLost(
     event: DomainEvent,
     stationUuid: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const request = (event.payload.request ?? {}) as Record<string, unknown>;
     const profile = request.chargingProfile ?? request.csChargingProfiles;
     const commandId = eventCommandId(event);
-    if (commandId == null) return;
+    if (commandId == null) return false;
     const transactionId = evseLimitTransactionId(event);
     const credit = isLoadManagementCreditProfile(profile);
     const evseDefault = evseDefaultNumber(event);
@@ -3073,7 +3034,7 @@ export function registerProjections(
       !credit &&
       !isLoadManagementProfile(profile)
     ) {
-      return;
+      return false;
     }
     const changed = await applyLimitEvent(
       event,
@@ -3084,6 +3045,8 @@ export function registerProjections(
         transactionId,
         credit,
         ...(evseDefault != null ? { evseDefault } : {}),
+        // A timed-out send backs off like a refusal (I9, review L1).
+        ...(event.payload.timedOut === true ? { timedOut: true } : {}),
       },
       'Recording the lost load management limit failed',
     );
@@ -3093,6 +3056,7 @@ export function registerProjections(
         'Load management limit not confirmed by the station, counted at what it may hold',
       );
     }
+    return changed;
   }
 
   // The reply moves its record first; an accepted one also records the rate unit
@@ -3148,8 +3112,6 @@ export function registerProjections(
               accepted,
               commandId: eventCommandId(event),
               transactionId,
-              // A refused phase choice: the next TxProfile names none and goes out at once.
-              ...(!accepted && evseLimitNamesPhase(event) ? { phaseRefused: true } : {}),
             },
         'Recording the reply to the per-EVSE limit failed',
       );
@@ -3195,10 +3157,8 @@ export function registerProjections(
     }
   }
 
-  // A refused or failed per-EVSE limit (a TxProfile at the load management
-  // stack level): the station falls back to one station limit, which the
-  // tariff caps still lower. Only a transaction load management sent a limit
-  // for marks it (`markEvseLimitsRefused`). Fail-open: the station limit holds.
+  // The transaction of a per-EVSE limit (a TxProfile at the load management
+  // stack level), or null.
   function evseLimitTransactionId(event: DomainEvent): string | null {
     const request = (event.payload.request ?? {}) as Record<string, unknown>;
     const raw = request.chargingProfile ?? request.csChargingProfiles;
@@ -3269,14 +3229,10 @@ export function registerProjections(
   async function recordEvseLimitRefusal(event: DomainEvent, stationUuid: string): Promise<void> {
     const transactionId = evseLimitTransactionId(event);
     if (transactionId == null) return;
-    const response = event.payload.response as
-      | { statusInfo?: { reasonCode?: unknown } }
-      | undefined;
-    const reasonCode =
-      typeof response?.statusInfo?.reasonCode === 'string' ? response.statusInfo.reasonCode : null;
     try {
       // A refused phase choice: the session keeps the phase it charges on and
-      // gets its limit again without one; only a refusal of that counts.
+      // gets its limit again without one. The refused EVSE record itself backs
+      // off like every refusal (R6, `recordLoadManagementReply`).
       if (
         evseLimitNamesPhase(event) &&
         (await recordPhaseToUseRefused(sql, stationUuid, transactionId))
@@ -3284,18 +3240,6 @@ export function registerProjections(
         logger.warn(
           { stationId: event.aggregateId, transactionId },
           'Station refused the phase chosen for a single-phase car, keeping its own phase',
-        );
-        return;
-      }
-      if (await markEvseLimitsRefused(sql, stationUuid, transactionId, reasonCode)) {
-        logger.warn(
-          {
-            stationId: event.aggregateId,
-            transactionId,
-            response: event.payload.response,
-            error: event.payload.error,
-          },
-          'Station refused per-EVSE limits, falling back to the station limit',
         );
       }
     } catch (err) {
@@ -3319,8 +3263,6 @@ export function registerProjections(
     if (event.payload.notSent === true) {
       await recordAllocationReply(event, stationUuid, 'not_sent');
       await recordLoadManagementSendLost(event, stationUuid);
-      await recordTxProfileReply(event, stationUuid, 'lost');
-      await recomputeLoadManagement(event.aggregateId, 'limit_not_sent');
       return;
     }
     if (!accepted) {
@@ -3330,7 +3272,6 @@ export function registerProjections(
       await recordAllocationReply(event, stationUuid, 'rejected');
       await recordLoadManagementReply(event, stationUuid, false);
       await recordEvseLimitRefusal(event, stationUuid);
-      await recordTxProfileReply(event, stationUuid, 'rejected');
       return;
     }
 
@@ -3369,8 +3310,6 @@ export function registerProjections(
     await notify.notifyChange('station.chargingProfiles', stationUuid, siteId);
     await recordAllocationReply(event, stationUuid, 'accepted');
     await recordLoadManagementReply(event, stationUuid, true);
-    await recordEvseLimitAcceptance(event, stationUuid);
-    await recordTxProfileReply(event, stationUuid, 'accepted');
   });
 
   // The only writer that removes stored profiles after a clear: an Accepted
@@ -4074,8 +4013,9 @@ export function registerProjections(
     const eventType = event.payload.eventType;
     const stationId = event.payload.stationId;
     if ((eventType !== 'Started' && eventType !== 'Ended') || typeof stationId !== 'string') return;
-    // The station ended the transaction, so its TxProfiles end with it; a session
-    // the CSMS ended is not this event, so a TxProfile it may hold stays counted.
+    // The station ended the transaction, so its TxProfiles end with it (its
+    // retired EVSE records go); a session the CSMS ended is not this event, so a
+    // TxProfile it may hold stays counted.
     const transactionId = event.payload.transactionId;
     if (eventType === 'Ended' && typeof transactionId === 'string' && transactionId !== '') {
       const stationUuid = await lookups.resolveStationUuid(stationId);

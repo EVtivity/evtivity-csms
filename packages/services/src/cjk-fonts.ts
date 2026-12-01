@@ -43,7 +43,7 @@ function loadCjkFonts(): CjkFontData | null {
   } catch (err) {
     logger.warn(
       { err, files: CJK_FONT_FILES },
-      'CJK fonts not found, Korean and Chinese PDFs render in English',
+      'CJK fonts not found, Chinese PDFs render in English',
     );
     cjkFontData = null;
   }

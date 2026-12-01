@@ -50,6 +50,8 @@ export const stationLimitChecks = pgTable(
     followState: varchar('follow_state', { length: 16 }).notNull().default('pending'),
     followEvidence: jsonb('follow_evidence'),
     outOfDateAt: timestamp('out_of_date_at', { withTimezone: true }),
+    /** The station's EVSE and connector set when the run started (`stationEvseSet`); Apply refuses another. */
+    evseSet: text('evse_set'),
   },
   (table) => [
     index('idx_station_limit_checks_station').on(

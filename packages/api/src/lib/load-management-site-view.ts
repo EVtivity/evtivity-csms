@@ -1,0 +1,636 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { z } from 'zod';
+import { eq, and, inArray, isNotNull } from 'drizzle-orm';
+import {
+  db,
+  connectors,
+  evses,
+  loadAllocationLog,
+  loadAllocationEntries,
+  circuits as circuitsTable,
+  panels as panelsTable,
+  unmanagedLoads as unmanagedLoadsTable,
+  parseUnboundBreach,
+} from '@evtivity/database';
+import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
+import { loadManagementDefaultProfileId } from '@evtivity/lib/charging-profile-ids';
+import { nodeCapacityKw } from '@evtivity/services/load-management-phases';
+import { evseDefaultViews } from '@evtivity/services/load-limit-views';
+import { type AppliedAllocation } from '@evtivity/services/load-limit-records';
+import { buildEvseDefaultProfile } from '@evtivity/services/evse-limit-profiles';
+import { stationChargingKind } from '@evtivity/lib/connector-power';
+import { stationConnectedKw } from '@evtivity/services/load-management-site-status';
+import { type HierarchyNode } from '@evtivity/services/load-management-model';
+
+// The site load management view of GET /v1/sites/:id/load-management: the reply
+// schemas, the hierarchy annotations and the station items.
+
+const hierarchyStationSchema = z
+  .object({
+    id: z.string().describe('Station database ID'),
+    stationId: z.string().describe('Human-readable OCPP station ID'),
+    currentDrawKw: z.number().describe('Current power draw in kW'),
+    allocatedLimitKw: z.number().nullable().describe('Allocated power limit in kW'),
+    maxPowerKw: z.number().describe('Maximum power capability in kW'),
+    isOnline: z.boolean().describe('Whether the station is online'),
+    hasActiveSession: z.boolean().describe('Whether the station has an active charging session'),
+  })
+  .loose();
+
+const hierarchyCircuitSchema = z
+  .object({
+    id: z.string().describe('Circuit ID'),
+    name: z.string().describe('Circuit name'),
+    maxContinuousKw: z.number().describe('Maximum continuous power capacity in kW'),
+    currentDrawKw: z.number().describe('Current power draw in kW'),
+    availableKw: z.number().describe('Available power capacity in kW'),
+    voltageV: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Circuit voltage in volts; null uses the panel voltage'),
+    phaseRotation: z
+      .string()
+      .nullable()
+      .describe(
+        'Wiring of the stations to the panel phases set by the operator (RST, RTS, SRT, STR, TRS, TSR); null uses the rotation the stations report',
+      ),
+    stations: z.array(hierarchyStationSchema).describe('Stations attached to this circuit'),
+    unmanagedLoads: z
+      .array(z.record(z.string(), z.unknown()))
+      .describe('Unmanaged loads on this circuit'),
+  })
+  .loose();
+
+// Mirrors the shape annotateHierarchy() emits: panels carry `circuits` and
+// `childPanels`, never `stations`/`children`. A mismatch here makes
+// fast-json-stringify reject the response (500) for any site with panels.
+// Route schemas are inlined JSON Schema without $ref, which cannot express
+// recursion, so a sub-panel is an open object with the same fields.
+const hierarchyNodeSchema = z
+  .object({
+    type: z
+      .enum(['panel', 'circuit', 'transformer'])
+      .describe(
+        'Hierarchy node type: a transformer is a service transformer above the top-level panels that name it, or a step-down transformer between a panel and its sub-panels',
+      ),
+    id: z.string().describe('Node ID'),
+    name: z.string().describe('Node name'),
+    maxContinuousKw: z.number().describe('Maximum continuous power capacity in kW'),
+    safetyMarginKw: z.number().describe('Safety margin reserved from capacity in kW'),
+    unmanagedLoadKw: z.number().describe('Unmanaged load drawing from this node in kW'),
+    currentDrawKw: z.number().describe('Current power draw in kW'),
+    availableKw: z.number().describe('Available power capacity in kW'),
+    utilization: z.number().describe('Utilization ratio (0 to 1)'),
+    totalConnectedKw: z.number().describe('Sum of connected station capacity in kW'),
+    phaseConnections: z
+      .string()
+      .nullable()
+      .describe(
+        'Phases of the three-phase parent panel that feed this single-phase sub-panel; null when unknown',
+      ),
+    circuits: z.array(hierarchyCircuitSchema).describe('Circuits on this panel'),
+    childPanels: z
+      .array(z.record(z.string(), z.unknown()))
+      .describe(
+        'Nested sub-panels, each with the fields of this node, its own childPanels included',
+      ),
+    unmanagedLoads: z
+      .array(z.record(z.string(), z.unknown()))
+      .describe('Unmanaged loads on this panel'),
+  })
+  .loose();
+
+const evseLimitItem = z
+  .object({
+    evseNumber: z.number().int().describe('OCPP EVSE number'),
+    unitId: z.string().nullable().describe('Station unit of the EVSE, or null'),
+    kind: z.enum(['ac', 'dc']).describe('Charging kind of the session'),
+    limitA: z.number().nullable().describe('AC limit in A per phase (0.1 A steps); null for DC'),
+    limitKw: z.number().describe('Limit in kW'),
+    phases: z.number().int().nullable().describe('Phases the AC limit counts; null for DC'),
+    reason: z
+      .string()
+      .describe('What set the limit: tariff_limit, connector_max, station_share or ac_min_pause'),
+    paused: z.boolean().describe('True when the AC EVSE is paused at 0 A (below 6 A)'),
+    phaseSwitchingSupported: z
+      .boolean()
+      .describe(
+        'True when the EVSE reports SmartChargingCtrlr.ACPhaseSwitchingSupported true (OCPP 2.0.1 and 2.1 only): it can move a single-phase car to the phase load management names',
+      ),
+    phaseToUse: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'The EVSE phase (1 to 3) the single-phase car is sent to charge on (phaseToUse of the TxProfile); null when none is sent',
+      ),
+    sessionId: z
+      .string()
+      .optional()
+      .describe('Charging session of the EVSE; only with sessions:read'),
+    idle: z
+      .boolean()
+      .describe(
+        'True for an EVSE without a session on a station on EVSE Default Limits: the limit is its current default (TxDefaultProfile)',
+      ),
+    limitAt: z
+      .string()
+      .nullable()
+      .describe('When this EVSE limit was last sent (ISO 8601); null when none is recorded'),
+    profileId: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'The profile id load management uses for this limit (TxProfile or TxDefaultProfile); null when the station has no stored limit',
+      ),
+    profile: z
+      .record(z.string(), z.unknown())
+      .nullable()
+      .describe(
+        'The SetChargingProfile load management sends for this limit; null when the station has no stored limit',
+      ),
+    rateUnit: z
+      .enum(['A', 'W'])
+      .optional()
+      .describe('Rate unit the EVSE default is sent in; only on an idle EVSE'),
+  })
+  .loose();
+
+const loadStationItem = z
+  .object({
+    id: z.string().describe('Station identifier'),
+    stationId: z.string().describe('OCPP station ID'),
+    chargingKind: z
+      .enum(['ac', 'dc'])
+      .describe('Charging kind of the station, from its in-service connectors'),
+    limitAppliedAt: z
+      .string()
+      .nullable()
+      .describe(
+        'When the applied limits were last sent to the station (ISO 8601); null before the first cycle',
+      ),
+    stationLimit: z
+      .object({
+        allocatedKw: z.number().describe('The station limit, in kW'),
+        limitA: z
+          .number()
+          .nullable()
+          .describe('The station limit in A when it goes out as current; null otherwise'),
+        rateUnit: z.enum(['A', 'W']).describe('Rate unit the station limit goes out in'),
+        status: z
+          .enum(['accepted', 'awaiting', 'refused', 'lost', 'unknown'])
+          .describe(
+            'What the station limit record holds: in force, pending, refused, unanswered or unknown',
+          ),
+        profileId: z.number().int().describe('Charging profile id of the station limit'),
+        profile: z.record(z.string(), z.unknown()).describe('The SetChargingProfile sent'),
+        limitAt: z.string().nullable().describe('When the limit was last sent (ISO 8601)'),
+      })
+      .nullable()
+      .describe(
+        'The station limit load management holds the station to; null on EVSE Default Limits or while unmanaged',
+      ),
+    currentDrawKw: z.number().describe('Current power draw in kW'),
+    allocatedLimitKw: z
+      .number()
+      .nullable()
+      .describe('Allocated power limit in kW (null when unmanaged)'),
+    limitReserved: z
+      .boolean()
+      .describe(
+        'True when allocatedLimitKw is power load management keeps for the station (offline with an active session, or its last limit not confirmed) as a fixed load, not a limit sent to it',
+      ),
+    loadPriority: z.number().describe('Load priority from 1 (lowest) to 10 (highest)'),
+    loadMinPowerKw: z
+      .number()
+      .nullable()
+      .describe(
+        'Minimum power in kW of a DC charging session at this station, or null for none. It applies to DC EVSEs only.',
+      ),
+    minPowerApplies: z
+      .boolean()
+      .describe(
+        'True when the station has a DC EVSE, so a minimum power can be set; AC sessions keep their 6 A floor instead',
+      ),
+    rateUnit: z
+      .enum(['A', 'W'])
+      .describe(
+        'Unit of the limit sent to the station: A when it supports only A, or supports A on a circuit of two or three phases, else W',
+      ),
+    isOnline: z.boolean().describe('Whether the station is online'),
+    hasActiveSession: z.boolean().describe('Whether a charging session is active'),
+    balancingMode: z
+      .enum(['station', 'evse'])
+      .describe('The balancing mode the operator chose for the station'),
+    effectiveBalancingMode: z
+      .enum(['station', 'evse'])
+      .describe(
+        'How load management limits the station now: evse when the operator chose it or an AC session has a tariff current limit, station on EVSE Default Limits',
+      ),
+    loadLimitMethod: z
+      .enum(LOAD_LIMIT_METHODS)
+      .nullable()
+      .describe(
+        'How load management holds the station to its allocation, as the operator picked it: station_max (Whole-Station Limit), evse_defaults_l1 or evse_defaults_l0 (one TxDefaultProfile per connector at stack level 1 or 0); null: no pick, the Whole-Station Limit',
+      ),
+    provenRateUnits: z
+      .array(z.enum(['A', 'W']))
+      .describe('Rate units the station accepted a load management limit in'),
+    limitCheckStatus: z
+      .enum(['confirmed', 'not_confirmed', 'not_checked', 'out_of_date', 'failed'])
+      .describe(
+        'Charging Limit Check status of the method: confirmed by a check, not confirmed, out of date after a firmware change, or failed (the last check found no method)',
+      ),
+    limitCheckPassedMethod: z
+      .enum(LOAD_LIMIT_METHODS)
+      .nullable()
+      .describe(
+        'The method the newest Charging Limit Check on the current firmware passed, so the UI marks that option Confirmed',
+      ),
+    limitRefusalBackoff: z
+      .boolean()
+      .describe('The station refused its station limit and waits for the refusal backoff'),
+    ocppProtocol: z
+      .string()
+      .nullable()
+      .describe(
+        'The OCPP protocol the station speaks (ocpp1.6, ocpp2.0.1, ocpp2.1); null while not known. A 1.6 station limit purpose is ChargePointMaxProfile',
+      ),
+    evseLimits: z
+      .array(evseLimitItem)
+      .describe(
+        'The limit of each charging EVSE this cycle (empty in station mode), then on a station on EVSE Default Limits each idle EVSE with its current default (idle true)',
+      ),
+    unitBoxBudgets: z
+      .boolean()
+      .describe(
+        'True when a unit of the station has a load budget; balanced per EVSE, such a station takes EVSE Default Limits only',
+      ),
+    usesUnits: z
+      .boolean()
+      .describe(
+        'True when the station groups its EVSEs in units, whose budgets GET /v1/sites/:id/stations/:stationId/unit-budgets lists',
+      ),
+    tariffLimitsNotEnforced: z
+      .boolean()
+      .optional()
+      .describe(
+        'True when an AC session at the station has a tariff current limit that load management does not enforce (load management off, or the station on no circuit). Only with pricing:read',
+      ),
+  })
+  .loose();
+
+/** The EVSE defaults of a station on EVSE Default Limits whose EVSE has no session this cycle. */
+export function idleEvseDefaults(
+  stationProfileId: number,
+  entry: AppliedAllocation | undefined,
+  charging: ReadonlyArray<{ evseNumber: number }>,
+  times: ReadonlyMap<number, string>,
+  now: Date,
+): Array<Record<string, unknown>> {
+  const busy = new Set(charging.map((l) => l.evseNumber));
+  return evseDefaultViews(entry)
+    .filter((d) => !busy.has(d.evseNumber))
+    .sort((a, b) => a.evseNumber - b.evseNumber)
+    .map((d) => {
+      const profileId = loadManagementDefaultProfileId(stationProfileId, d.evseNumber);
+      return {
+        evseNumber: d.evseNumber,
+        unitId: d.unitId,
+        kind: d.kind,
+        limitA: d.limitA,
+        limitKw: d.limitKw,
+        phases: null,
+        reason: 'evse_default',
+        paused: false,
+        phaseSwitchingSupported: false,
+        phaseToUse: null,
+        idle: true,
+        rateUnit: d.rateUnit,
+        limitAt: times.get(d.evseNumber) ?? null,
+        profileId,
+        profile:
+          profileId == null
+            ? null
+            : buildEvseDefaultProfile(
+                profileId,
+                {
+                  evseNumber: d.evseNumber,
+                  unitId: d.unitId,
+                  kind: d.kind,
+                  limitA: d.limitA,
+                  limitKw: d.limitKw,
+                  rateUnit: d.rateUnit,
+                  stackLevel: d.stackLevel,
+                },
+                now,
+              ),
+      };
+    });
+}
+
+/** The last time each EVSE of the site's stations received its limit, from the allocation log. */
+export async function evseLimitTimes(
+  siteId: string,
+  stationOcppIds: readonly string[],
+): Promise<Map<string, Map<number, string>>> {
+  const result = new Map<string, Map<number, string>>();
+  if (stationOcppIds.length === 0) return result;
+  const rows = await db
+    .select({
+      stationOcppId: loadAllocationEntries.stationOcppId,
+      evseNumber: loadAllocationEntries.evseNumber,
+      at: loadAllocationLog.createdAt,
+    })
+    .from(loadAllocationEntries)
+    .innerJoin(loadAllocationLog, eq(loadAllocationEntries.logId, loadAllocationLog.id))
+    .where(
+      and(
+        eq(loadAllocationEntries.siteId, siteId),
+        inArray(loadAllocationEntries.stationOcppId, [...stationOcppIds]),
+        isNotNull(loadAllocationEntries.evseNumber),
+      ),
+    );
+  for (const row of rows) {
+    if (row.evseNumber == null) continue;
+    const perEvse = result.get(row.stationOcppId) ?? new Map<number, string>();
+    const iso = row.at.toISOString();
+    const current = perEvse.get(row.evseNumber);
+    if (current == null || iso > current) perEvse.set(row.evseNumber, iso);
+    result.set(row.stationOcppId, perEvse);
+  }
+  return result;
+}
+
+export function unboundBreachView(
+  breach: ReturnType<typeof parseUnboundBreach>,
+  ocppIds: ReadonlyMap<string, string>,
+): {
+  since: string;
+  nodes: { nodeId: string; nodeName: string; nodeType: string; stationIds: string[] }[];
+} | null {
+  if (breach == null || breach.nodes.length === 0) return null;
+  return {
+    since: breach.since,
+    nodes: breach.nodes.map((n) => ({
+      nodeId: n.nodeId,
+      nodeName: n.nodeName,
+      nodeType: n.nodeType,
+      stationIds: n.stationDbIds.map((id) => ocppIds.get(id) ?? id),
+    })),
+  };
+}
+
+export const loadManagementItem = z
+  .object({
+    config: z
+      .object({
+        strategy: z.enum(LOAD_ALLOCATION_STRATEGIES).describe('Load distribution strategy'),
+        isEnabled: z.boolean().describe('Whether load management is active'),
+        departureBufferMinutes: z
+          .number()
+          .int()
+          .describe('Minutes before a departure the depot plan aims to finish'),
+      })
+      .nullable()
+      .describe('Site load management configuration, or null when not configured'),
+    hierarchy: z
+      .array(hierarchyNodeSchema)
+      .describe('Electrical hierarchy of panels and circuits at the site'),
+    stations: z.array(loadStationItem).describe('Stations and their current allocation state'),
+    unboundBreach: z
+      .object({
+        since: z.string().describe('When the breach was first recorded (ISO time)'),
+        nodes: z
+          .array(
+            z.object({
+              nodeId: z.string(),
+              nodeName: z.string(),
+              nodeType: z
+                .string()
+                .describe('panel, circuit, transformer, or unit (a Station Unit box)'),
+              stationIds: z
+                .array(z.string())
+                .describe('OCPP ids of the stations no limit bounds below the node'),
+            }),
+          )
+          .describe('The nodes over their limit'),
+      })
+      .nullable()
+      .describe(
+        'Charging stations load management cannot bound put these nodes over their limit, with no lever left (I1 unavoidable breach); null when none',
+      ),
+    simulatedEnergyAssetsAllowed: z
+      .boolean()
+      .describe(
+        'Whether this installation accepts simulated battery and solar readings (telemetry simulated, development and demos only)',
+      ),
+  })
+  .loose();
+
+type HierarchyStation = HierarchyNode['stations'][number];
+
+function hierarchyStations(nodes: readonly HierarchyNode[]): HierarchyStation[] {
+  return nodes.flatMap((node) => [...node.stations, ...hierarchyStations(node.children)]);
+}
+
+/** Connected kW of each station of the tree, its Station Units held to their budgets. */
+export async function connectedKwByStation(
+  nodes: readonly HierarchyNode[],
+): Promise<{ connected: Map<string, number>; kinds: Map<string, 'ac' | 'dc'> }> {
+  const stations = new Map(hierarchyStations(nodes).map((s) => [s.id, s]));
+  const connected = new Map<string, number>();
+  const kinds = new Map<string, 'ac' | 'dc'>();
+  if (stations.size === 0) return { connected, kinds };
+  const rows = await db
+    .select({
+      stationId: evses.stationId,
+      evseDbId: evses.id,
+      unitId: evses.unitId,
+      connectorType: connectors.connectorType,
+      maxPowerKw: connectors.maxPowerKw,
+    })
+    .from(connectors)
+    .innerJoin(evses, eq(connectors.evseId, evses.id))
+    .where(inArray(evses.stationId, [...stations.keys()]));
+  for (const [id, station] of stations) {
+    const stationRows = rows.filter((r) => r.stationId === id);
+    if (stationRows.length === 0) continue;
+    connected.set(
+      id,
+      stationConnectedKw(
+        stationRows,
+        station.unitBudgets ?? [],
+        station.circuitVoltageV,
+        station.circuitPhases ?? 1,
+      ),
+    );
+    kinds.set(id, stationChargingKind(stationRows));
+  }
+  return { connected, kinds };
+}
+
+/**
+ * Annotate hierarchy nodes with computed availableKw and utilization.
+ */
+/** The unmanaged loads of the site, by their panel or circuit. */
+export async function siteUnmanagedLoads(siteId: string): Promise<
+  Array<{
+    id: number;
+    name: string;
+    estimatedDrawKw: number;
+    panelId: string | null;
+    circuitId: string | null;
+  }>
+> {
+  const rows = await db
+    .select({
+      id: unmanagedLoadsTable.id,
+      name: unmanagedLoadsTable.name,
+      estimatedDrawKw: unmanagedLoadsTable.estimatedDrawKw,
+      panelId: unmanagedLoadsTable.panelId,
+      circuitId: unmanagedLoadsTable.circuitId,
+    })
+    .from(unmanagedLoadsTable)
+    .leftJoin(panelsTable, eq(unmanagedLoadsTable.panelId, panelsTable.id))
+    .where(eq(panelsTable.siteId, siteId));
+  const circuitRows = await db
+    .select({
+      id: unmanagedLoadsTable.id,
+      name: unmanagedLoadsTable.name,
+      estimatedDrawKw: unmanagedLoadsTable.estimatedDrawKw,
+      panelId: unmanagedLoadsTable.panelId,
+      circuitId: unmanagedLoadsTable.circuitId,
+    })
+    .from(unmanagedLoadsTable)
+    .leftJoin(circuitsTable, eq(unmanagedLoadsTable.circuitId, circuitsTable.id))
+    .leftJoin(panelsTable, eq(circuitsTable.panelId, panelsTable.id))
+    .where(eq(panelsTable.siteId, siteId));
+  const byId = new Map<number, (typeof rows)[number]>();
+  for (const row of [...rows, ...circuitRows]) byId.set(row.id, row);
+  return [...byId.values()].map((row) => ({
+    id: row.id,
+    name: row.name,
+    estimatedDrawKw: Number(row.estimatedDrawKw),
+    panelId: row.panelId,
+    circuitId: row.circuitId,
+  }));
+}
+
+/** The operator phase rotation of each circuit of the site, by circuit id. */
+export async function circuitRotations(siteId: string): Promise<Map<string, string | null>> {
+  const rows = await db
+    .select({ id: circuitsTable.id, phaseRotation: circuitsTable.phaseRotation })
+    .from(circuitsTable)
+    .innerJoin(panelsTable, eq(panelsTable.id, circuitsTable.panelId))
+    .where(eq(panelsTable.siteId, siteId));
+  return new Map(rows.map((r) => [r.id, r.phaseRotation]));
+}
+
+export function annotateHierarchy(
+  nodes: HierarchyNode[],
+  connectedKw: ReadonlyMap<string, number>,
+  rotations: ReadonlyMap<string, string | null> = new Map(),
+  loads: ReadonlyArray<{
+    id: number;
+    name: string;
+    estimatedDrawKw: number;
+    panelId: string | null;
+    circuitId: string | null;
+  }> = [],
+): unknown[] {
+  return nodes.map((node) => {
+    // currentDrawKw already holds the unmanaged loads of the node and of every
+    // node below it, so they are not subtracted from the capacity again.
+    // A battery or solar credit raises what the node can carry
+    // (nodeCapacityKw, the allocation's rule).
+    const effectiveCapacity = nodeCapacityKw(node);
+    const availableKw = Math.max(0, effectiveCapacity - node.currentDrawKw);
+    const utilization =
+      effectiveCapacity > 0 ? Math.min(1, node.currentDrawKw / effectiveCapacity) : 0;
+
+    // Separate children into circuits and child panels (or the step-down
+    // transformers between a panel and its sub-panels) for the frontend
+    const circuitChildren = node.children.filter((c) => c.type === 'circuit');
+    const panelChildren = node.children.filter((c) => c.type !== 'circuit');
+
+    let totalConnectedKw = 0;
+    for (const child of node.children) {
+      if (child.type === 'circuit') {
+        for (const s of child.stations) {
+          totalConnectedKw += connectedKw.get(s.id) ?? s.maxPowerKw;
+        }
+      }
+    }
+
+    return {
+      type: node.type,
+      id: node.id,
+      name: node.name,
+      maxContinuousKw: node.maxContinuousKw,
+      safetyMarginKw: node.safetyMarginKw,
+      unmanagedLoadKw: node.unmanagedLoadKw,
+      currentDrawKw: node.currentDrawKw,
+      availableKw,
+      utilization,
+      totalConnectedKw,
+      phases: node.phases,
+      breakerRatingAmps: node.breakerRatingAmps,
+      voltageV: node.voltageV,
+      oversubscriptionRatio: node.oversubscriptionRatio,
+      phaseConnections: node.phaseConnections,
+      phaseLoad: node.phaseLoad,
+      perPhaseCapacityKw: node.perPhaseCapacityKw,
+      ...(node.transformerKind != null ? { transformerKind: node.transformerKind } : {}),
+      supplyCreditKw: node.supplyCreditKw ?? 0,
+      supplyLoadKw: node.supplyLoadKw ?? 0,
+      energyAssets: (node.energyAssets ?? []).map((asset) => ({
+        id: asset.id,
+        name: asset.name,
+        type: asset.type,
+        connection: asset.connection,
+        supply: {
+          state: asset.state,
+          creditKw: asset.creditKw,
+          loadKw: asset.loadKw,
+          creditApplied: asset.creditApplied,
+          readingReceivedAt: asset.readingReceivedAt?.toISOString() ?? null,
+          socPercent: asset.socPercent,
+        },
+      })),
+      circuits: circuitChildren.map((circuit) => {
+        return {
+          id: circuit.id,
+          name: circuit.name,
+          breakerRatingAmps: circuit.breakerRatingAmps,
+          maxContinuousKw: circuit.maxContinuousKw,
+          currentDrawKw: circuit.currentDrawKw,
+          availableKw: Math.max(0, circuit.maxContinuousKw - circuit.currentDrawKw),
+          phaseConnections: circuit.phaseConnections,
+          voltageV: circuit.ownVoltageV ?? null,
+          phaseRotation: rotations.get(circuit.id) ?? null,
+          stations: circuit.stations.map((s) => ({
+            id: s.id,
+            stationId: s.stationId,
+            currentDrawKw: s.currentDrawKw,
+            allocatedLimitKw: null,
+            maxPowerKw: s.maxPowerKw,
+            isOnline: s.isOnline,
+            hasActiveSession: s.hasActiveSession,
+          })),
+          unmanagedLoads: loads
+            .filter((load) => load.circuitId === circuit.id)
+            .map(({ id, name, estimatedDrawKw }) => ({ id, name, estimatedDrawKw })),
+        };
+      }),
+      childPanels: annotateHierarchy(panelChildren, connectedKw, rotations, loads),
+      unmanagedLoads: loads
+        .filter((load) => load.panelId === node.id)
+        .map(({ id, name, estimatedDrawKw }) => ({ id, name, estimatedDrawKw })),
+    };
+  });
+}

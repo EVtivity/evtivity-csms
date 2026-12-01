@@ -320,7 +320,7 @@ describe('resolveInvoicePdfLanguage', () => {
   it("uses the driver's language when the PDF fonts cover it", () => {
     expect(resolveInvoicePdfLanguage('de')).toBe('de');
     expect(resolveInvoicePdfLanguage('es')).toBe('es');
-    expect(resolveInvoicePdfLanguage('ko')).toBe('ko');
+    expect(resolveInvoicePdfLanguage('zh')).toBe('zh');
     expect(resolveInvoicePdfLanguage('zh')).toBe('zh');
     expect(resolveInvoicePdfLanguage('zh-TW')).toBe('zh-TW');
   });
@@ -333,7 +333,7 @@ describe('resolveInvoicePdfLanguage', () => {
 });
 
 describe('INVOICE_LABELS', () => {
-  it('has every label in all six languages', () => {
+  it('has every label in all five languages', () => {
     const keys = Object.keys(INVOICE_LABELS.en).sort();
     for (const lang of INVOICE_LANGUAGES) {
       expect(Object.keys(INVOICE_LABELS[lang]).sort()).toEqual(keys);
@@ -481,7 +481,6 @@ describe('generateInvoicePdf', () => {
   });
 
   it.each([
-    ['ko', 'kr'],
     ['zh', 'sc'],
     ['zh-TW', 'tc'],
   ] as const)(
@@ -576,7 +575,7 @@ describe('generateInvoicePdf payment information', () => {
 });
 
 describe('generateInvoicePdf without the CJK fonts', () => {
-  it('renders Korean and Chinese invoices in English and warns once', async () => {
+  it('renders Chinese invoices in English and warns once', async () => {
     vi.resetModules();
     vi.doMock('@evtivity/services/pdf-fonts', async (importOriginal) => ({
       ...(await importOriginal<typeof import('@evtivity/services/pdf-fonts')>()),
@@ -592,8 +591,8 @@ describe('generateInvoicePdf without the CJK fonts', () => {
     expect(german.text).toContain('RECHNUNG');
     expect(warn).not.toHaveBeenCalled();
 
-    expect(service.resolveInvoicePdfLanguage('ko')).toBe('en');
-    for (const language of ['ko', 'zh', 'zh-TW']) {
+    expect(service.resolveInvoicePdfLanguage('zh')).toBe('en');
+    for (const language of ['zh', 'zh-TW']) {
       const { text, fonts } = pdfContent(await service.generateInvoicePdf(detail(language)));
       expect(fonts).toEqual(['Helvetica', 'Helvetica-Bold']);
       expect(text).toContain('INVOICE');
@@ -605,7 +604,7 @@ describe('generateInvoicePdf without the CJK fonts', () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ files: expect.anything() as unknown }),
-      'CJK fonts not found, Korean and Chinese PDFs render in English',
+      'CJK fonts not found, Chinese PDFs render in English',
     );
     vi.doUnmock('@evtivity/services/pdf-fonts');
   });

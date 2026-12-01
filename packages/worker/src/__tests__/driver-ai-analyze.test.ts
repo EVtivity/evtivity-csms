@@ -446,7 +446,7 @@ describe('answer language (TC-AI-DR-26)', () => {
   it('TC-AI-DR-26 follows drivers.language, else the language of the create request', () => {
     expect(driverAiLanguage('de', 'en')).toBe('de');
     expect(driverAiLanguage('xx', 'zh-TW')).toBe('zh-TW');
-    expect(driverAiLanguage(null, 'ko')).toBe('ko');
+    expect(driverAiLanguage(null, 'zh')).toBe('zh');
     expect(driverAiLanguage(null, null)).toBe('en');
   });
 

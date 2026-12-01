@@ -31,14 +31,14 @@ describe('useAuth.hydrate', () => {
   });
 
   it('keeps the chosen language and clears the role when the session is gone', async () => {
-    localStorage.setItem('language', 'ko');
+    localStorage.setItem('language', 'zh');
     localStorage.setItem('role', 'admin');
     mockGet.mockRejectedValueOnce(new ApiError(401, { code: 'UNAUTHORIZED' }));
 
     useAuth.getState().hydrate();
     await flush();
 
-    expect(localStorage.getItem('language')).toBe('ko');
+    expect(localStorage.getItem('language')).toBe('zh');
     expect(localStorage.getItem('role')).toBeNull();
     expect(useAuth.getState().isAuthenticated).toBe(false);
   });

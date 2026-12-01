@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 
 // Accessible names are translated (frontend/i18n.md): a screen reader must not
-// announce English on a German, Spanish, Korean or Chinese page. This test fails
+// announce English on a German, Spanish or Chinese page. This test fails
 // on an aria-label, alt or sr-only text written as a string literal.
 
 // Every non-test .tsx source file, keyed by path relative to this directory.

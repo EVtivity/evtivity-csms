@@ -35,7 +35,8 @@ import {
   type HierarchyNode,
   type StationPowerInfo,
 } from './load-management-model.js';
-import { limitSettlesOnReplies, type AppliedAllocation } from './load-limit-entries.js';
+import { limitSettlesOnReplies } from './load-limit-reservations.js';
+import { type AppliedAllocation } from './load-limit-records.js';
 import {
   PROFILE_SETTLE_MS,
   evaluatePlanMeasurement,
@@ -52,6 +53,8 @@ import {
   plannedStations,
   parseStoredEntries,
   storedSlotIndex,
+  slotStartsMs,
+  type PreconditioningWindow,
   planNeedsRun,
   plannedStationCut,
 } from './charging-plan-stored.js';
@@ -185,6 +188,8 @@ export interface DepartureAwareContext {
   nowMs?: number;
   /** Filled with the planned kW of the current slot per session id. */
   sessionPlanKw?: Map<string, number>;
+  /** Filled with the next preconditioning window of each planned session. */
+  sessionPreconditioning?: Map<string, PreconditioningWindow>;
 }
 
 function planTrigger(
@@ -219,6 +224,7 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
       parseStoredEntries(stored?.plan),
       storedSlotIndex(stored?.slotStarts, nowMs),
       sessions,
+      slotStartsMs(stored?.slotStarts),
     );
   }
   if (binding.writes.length > 0) await bindDepartureSessions(ctx.siteId, binding.writes);
@@ -241,7 +247,7 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
         measured.changed.map((c) => ({ sessionId: c.sessionId, patch: { measure: c.state } })),
       );
     }
-    return plannedStations(storedEntries, storedIndex, sessions);
+    return plannedStations(storedEntries, storedIndex, sessions, slotStartsMs(stored?.slotStarts));
   }
 
   const ratePeriods = await getElectricityRatePeriodsForSite(ctx.siteId);
@@ -310,7 +316,12 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
   if (entries.some((e) => settling(e.stationDbId))) {
     await markSitePlanStale(ctx.siteId, 'limits_unconfirmed', ctx.log);
   }
-  return plannedStations(entries, 0, sessions);
+  return plannedStations(
+    entries,
+    0,
+    sessions,
+    build.input.slots.map((slot) => slot.startMs),
+  );
 }
 
 function logMeasureEvents(ctx: DepartureAwareContext, measured: PlanMeasurementResult): void {
@@ -371,6 +382,7 @@ export async function departureAwareAllocation(
   if (!(await isFleetChargingEnabled())) return null;
   const planned = await departureAwarePlan(ctx);
   for (const [id, kw] of planned.sessionKw) ctx.sessionPlanKw?.set(id, kw);
+  for (const [id, w] of planned.preconditioning) ctx.sessionPreconditioning?.set(id, w);
   // A plan never asks a station for more than it can take (the cycle caps it too).
   const maxById = new Map(ctx.stations.map((s) => [s.id, stationDemandLimitKw(s)]));
   const kw = new Map(

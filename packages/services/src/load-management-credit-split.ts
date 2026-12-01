@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { CREDIT_CLOCK_MARGIN_MS } from './load-limit-entries.js';
+import { CREDIT_CLOCK_MARGIN_MS } from './load-limit-credit.js';
 import type { LoadAllocationStrategy } from '@evtivity/lib';
 import {
   type HierarchyNode,

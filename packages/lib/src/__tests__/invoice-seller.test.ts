@@ -35,8 +35,8 @@ describe('invoice seller settings', () => {
     expect(normalizeInvoiceSellerSetting(COMPANY_REGISTRATION_NUMBER_KEY, 'HRB 12345')).toBe(
       'HRB 12345',
     );
-    expect(normalizeInvoiceSellerSetting(COMPANY_TAX_ID_LABEL_KEY, '사업자등록번호')).toBe(
-      '사업자등록번호',
+    expect(normalizeInvoiceSellerSetting(COMPANY_TAX_ID_LABEL_KEY, '统一社会信用代码')).toBe(
+      '统一社会信用代码',
     );
   });
 

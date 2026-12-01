@@ -20,7 +20,6 @@ import { CURB_PAIR_SIGN, WALL_SIGN } from '../site-layout-signs';
 import en from '@/i18n/locales/en.json';
 import de from '@/i18n/locales/de.json';
 import es from '@/i18n/locales/es.json';
-import ko from '@/i18n/locales/ko.json';
 import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 import { CAR_PROFILES } from '../site-layout-car';
@@ -190,7 +189,7 @@ describe('EV charging sign placement', () => {
 });
 
 describe('sign texts in the viewer language', () => {
-  const locales = { en, de, es, ko, zh, 'zh-TW': zhTW } as const;
+  const locales = { en, de, es, zh, 'zh-TW': zhTW } as const;
   const lookup = (bundle: unknown, key: string): unknown =>
     key.split('.').reduce<unknown>((node, part) => {
       if (node == null || typeof node !== 'object') return undefined;
@@ -198,7 +197,7 @@ describe('sign texts in the viewer language', () => {
     }, bundle);
   const tOf = (bundle: unknown) => ((key: string) => String(lookup(bundle, key))) as never;
 
-  it('has every sign text and virtual sign tooltip in all six locales', () => {
+  it('has every sign text and virtual sign tooltip in all five locales', () => {
     const keys = [
       ...Object.values(SIGN_TEXT_KEYS),
       ...['Now', 'Until', 'Window'].flatMap((s) => [
@@ -227,11 +226,6 @@ describe('sign texts in the viewer language', () => {
       'EXCEPT',
       'WHILE',
       'CHARGING',
-    ]);
-    expect(signLines(signTexts(tOf(ko)).chargingOnly)).toEqual([
-      '충전 중인',
-      '차량 외',
-      '주차 금지',
     ]);
     expect(signLines(signTexts(tOf(zh)).reserved)).toEqual(['已预约']);
     expect(signLines(signTexts(tOf(de)).chargingOnly, 'de')[0]).toBe('PARKEN');

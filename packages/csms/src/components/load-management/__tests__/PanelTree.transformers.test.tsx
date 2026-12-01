@@ -150,6 +150,9 @@ describe('PanelTree transformers', () => {
     const node = screen.getByTestId('transformer-node-tfm_service');
     const view = within(node);
     expect(view.getByText('Utility Transformer')).toBeTruthy();
+    expect(
+      view.getByText('Utility Transformer').previousElementSibling?.getAttribute('data-testid'),
+    ).toBe('tree-node-icon-transformer');
     // The switchboard renders under the transformer row.
     expect(view.getByText('Main Switchboard')).toBeTruthy();
   });
@@ -158,6 +161,11 @@ describe('PanelTree transformers', () => {
     renderTree();
     const unlinked = screen.getByTestId('unlinked-transformers');
     expect(within(unlinked).getByText('Old Transformer')).toBeTruthy();
+    expect(
+      within(unlinked)
+        .getByText('Old Transformer')
+        .previousElementSibling?.getAttribute('data-testid'),
+    ).toBe('tree-node-icon-transformer');
     expect(within(unlinked).getByText('Step Down T2')).toBeTruthy();
     expect(within(unlinked).queryByText('Utility Transformer')).toBeNull();
   });

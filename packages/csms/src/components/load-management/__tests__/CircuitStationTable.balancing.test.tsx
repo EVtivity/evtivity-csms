@@ -48,7 +48,6 @@ const STATION: CircuitStationStatus = {
   isOnline: true,
   hasActiveSession: false,
   balancingMode: 'station',
-  evseLimitsRefusedAt: null,
 };
 
 function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
@@ -77,8 +76,8 @@ afterEach(() => {
 });
 
 describe('CircuitStationTable balancing mode', () => {
-  it('saves the per-EVSE mode through the balancing mode route', async () => {
-    apiMock.patch.mockResolvedValue({});
+  it('saves the per-EVSE mode through the combined settings route', async () => {
+    apiMock.put.mockResolvedValue({});
     renderTable(STATION, true);
     const select = screen.getByLabelText<HTMLSelectElement>(
       'loadManagement.balancingModeFor:{"stationId":"CS-ONE"}',
@@ -87,11 +86,12 @@ describe('CircuitStationTable balancing mode', () => {
     fireEvent.change(select, { target: { value: 'evse' } });
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
-      expect(apiMock.patch).toHaveBeenCalledWith(
-        '/v1/sites/sit_one/stations/sta_one/load-balancing-mode',
-        { mode: 'evse' },
+      expect(apiMock.put).toHaveBeenCalledWith(
+        '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
+        { mode: 'evse', method: null },
       );
     });
+    expect(apiMock.patch).not.toHaveBeenCalled();
   });
 
   it('shows the mode as text without loadManagement:write', () => {
@@ -111,16 +111,6 @@ describe('CircuitStationTable balancing mode', () => {
     expect(select.value).toBe('station');
   });
 
-  it('warns when the station refused per-EVSE limits', () => {
-    renderTable(
-      { ...STATION, balancingMode: 'evse', evseLimitsRefusedAt: '2026-11-24T10:00:00Z' },
-      true,
-    );
-    const badge = screen.getByTestId('circuit-station-evse-refused');
-    expect(badge.textContent).toBe('loadManagement.evseLimitsRefused');
-    expect(badge.getAttribute('title')).toBe('loadManagement.evseLimitsRefusedNote');
-  });
-
   it('shows the balancing and limit method form on the station pane of a station with units', () => {
     renderTable({ ...STATION, usesUnits: true }, true);
     expect(screen.getByTestId('circuit-station-balancing')).toBeDefined();
@@ -128,13 +118,7 @@ describe('CircuitStationTable balancing mode', () => {
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDefined();
   });
 
-  it('shows no refusal badge for a station that takes per-EVSE limits', () => {
-    renderTable({ ...STATION, balancingMode: 'evse' }, true);
-    expect(screen.queryByTestId('circuit-station-evse-refused')).toBeNull();
-  });
-
   it('always shows Save for a writer and never for a viewer', () => {
-    apiMock.patch.mockResolvedValue({});
     renderTable(STATION, true);
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDefined();
     cleanup();
@@ -142,8 +126,8 @@ describe('CircuitStationTable balancing mode', () => {
     expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
   });
 
-  it('switching to station balancing clears a pending method and saves the mode only', async () => {
-    apiMock.patch.mockResolvedValue({});
+  it('switching to station balancing clears a pending method and saves no method', async () => {
+    apiMock.put.mockResolvedValue({});
     renderTable({ ...STATION, balancingMode: 'evse', loadLimitMethod: 'evse_defaults_l1' }, true);
     const method = within(screen.getByTestId('circuit-station-limit-method')).getByRole('combobox');
     fireEvent.change(method, { target: { value: 'evse_defaults_l0' } });
@@ -155,28 +139,56 @@ describe('CircuitStationTable balancing mode', () => {
     expect((method as HTMLSelectElement).value).toBe('station_max');
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
-      expect(apiMock.patch).toHaveBeenCalledTimes(2);
-      expect(apiMock.patch).toHaveBeenNthCalledWith(
-        1,
-        '/v1/sites/sit_one/stations/sta_one/load-balancing-mode',
-        { mode: 'station' },
-      );
-      expect(apiMock.patch).toHaveBeenNthCalledWith(
-        2,
-        '/v1/sites/sit_one/stations/sta_one/load-limit-method',
-        { method: null },
-      );
+      expect(apiMock.put).toHaveBeenCalledTimes(1);
     });
+    expect(apiMock.put).toHaveBeenCalledWith(
+      '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
+      { mode: 'station', method: null },
+    );
   });
 
-  it('shows the save error of a refused mode change', async () => {
-    apiMock.patch.mockRejectedValue(new Error('Station not found'));
-    renderTable(STATION, true);
+  it('shows the error of a refused save and sends no second request', async () => {
+    apiMock.put.mockRejectedValue(new Error('Station has an active session'));
+    renderTable({ ...STATION, loadLimitMethod: null }, true);
     fireEvent.change(
       screen.getByLabelText('loadManagement.balancingModeFor:{"stationId":"CS-ONE"}'),
       { target: { value: 'evse' } },
     );
+    fireEvent.change(
+      screen.getByLabelText('loadManagement.limitMethodFor:{"stationId":"CS-ONE"}'),
+      { target: { value: 'evse_defaults_l1' } },
+    );
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
-    expect(await screen.findByText('Station not found')).toBeTruthy();
+    expect(await screen.findByText('Station has an active session')).toBeTruthy();
+    expect(apiMock.put).toHaveBeenCalledTimes(1);
+    expect(apiMock.put).toHaveBeenCalledWith(
+      '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
+      { mode: 'evse', method: 'evse_defaults_l1' },
+    );
+    expect(apiMock.patch).not.toHaveBeenCalled();
+  });
+
+  it('offers a box station balanced per EVSE the EVSE Default Limits only', async () => {
+    apiMock.put.mockResolvedValue({});
+    renderTable({ ...STATION, unitBoxBudgets: true, loadLimitMethod: null }, true);
+    fireEvent.change(
+      screen.getByLabelText('loadManagement.balancingModeFor:{"stationId":"CS-ONE"}'),
+      { target: { value: 'evse' } },
+    );
+    const method = screen.getByLabelText<HTMLSelectElement>(
+      'loadManagement.limitMethodFor:{"stationId":"CS-ONE"}',
+    );
+    expect(Array.from(method.options).map((o) => o.value)).toEqual([
+      'evse_defaults_l1',
+      'evse_defaults_l0',
+    ]);
+    expect(method.value).toBe('evse_defaults_l1');
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(
+        '/v1/sites/sit_one/stations/sta_one/load-limit-settings',
+        { mode: 'evse', method: 'evse_defaults_l1' },
+      );
+    });
   });
 });

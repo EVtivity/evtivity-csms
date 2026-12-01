@@ -835,7 +835,7 @@ describe('settings routes (cov2)', () => {
       ['opsAi.enabled', true],
       ['opsAi.effort', 'medium'],
       ['aiInsights.cooldownMinutes', 30],
-      ['aiInsights.primaryLanguage', 'ko'],
+      ['aiInsights.primaryLanguage', 'zh'],
       ['aiWorkers.stuckSessions.enabled', true],
       ['ai.mcp.enabled', true],
       ['ai.mcp.allowedOrigins', ['https://app.example.com']],

@@ -18,7 +18,7 @@ import { join, relative } from 'node:path';
 export const DOCS_PASSAGES_VERSION = 2;
 
 /** Languages the website serves, in file order. */
-export const DOCS_LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'] as const;
+export const DOCS_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'] as const;
 export type DocsLanguage = (typeof DOCS_LANGUAGES)[number];
 
 /** Longest section text; a longer section is split at paragraphs into parts with the same anchor. */
@@ -40,7 +40,7 @@ export interface DocsPage {
 
 export interface DocsPassagesFile {
   version: typeof DOCS_PASSAGES_VERSION;
-  /** Pages per website language (`en`, `de`, `es`, `ko`, `zh`, `zh-TW`). */
+  /** Pages per website language (`en`, `de`, `es`, `zh`, `zh-TW`). */
   languages: Record<string, DocsPage[]>;
 }
 

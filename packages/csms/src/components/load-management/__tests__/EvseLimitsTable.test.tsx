@@ -41,7 +41,6 @@ const STATION: CircuitStationStatus = {
   isOnline: true,
   hasActiveSession: true,
   balancingMode: 'evse',
-  evseLimitsRefusedAt: null,
   usesUnits: false,
   evseLimits: [
     {
@@ -113,7 +112,7 @@ describe('the EVSE limits table of a station without units', () => {
     ).toBeTruthy();
     expect(screen.getByText('50 kW')).toBeTruthy();
     expect(screen.getByText('loadManagement.limit')).toBeTruthy();
-    expect(screen.getByText('loadManagement.lastReceived')).toBeTruthy();
+    expect(screen.getByText('loadManagement.lastSent')).toBeTruthy();
     expect(screen.queryByText(/evseLimitsFootnote/)).toBeNull();
   });
 
@@ -160,7 +159,14 @@ describe('the EVSE limits table of a station without units', () => {
   it('shows the profile id with a view button only where a profile is stored', () => {
     renderTable(STATION);
     expect(screen.getByText('1000000002')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'common.view' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /loadManagement\.viewProfileFor/ })).toHaveLength(
+      2,
+    );
+    expect(
+      screen.getByRole('button', {
+        name: 'loadManagement.viewProfileFor:{"target":"loadManagement.evse 1"}',
+      }),
+    ).toBeTruthy();
     cleanup();
     renderTable({
       ...STATION,
@@ -176,13 +182,15 @@ describe('the EVSE limits table of a station without units', () => {
           profile: null,
         })) ?? [],
     });
-    expect(screen.queryByRole('button', { name: 'common.view' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /loadManagement\.viewProfileFor/ })).toBeNull();
     expect(screen.getAllByText('common.na').length).toBeGreaterThan(0);
   });
 
   it('opens the charging profile dialog with the profile JSON', () => {
     renderTable(STATION);
-    fireEvent.click(screen.getAllByRole('button', { name: 'common.view' })[1] as HTMLElement);
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /loadManagement\.viewProfileFor/ })[1] as HTMLElement,
+    );
     expect(screen.getByRole('heading', { name: 'stations.chargingProfileDetails' })).toBeTruthy();
     expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
   });

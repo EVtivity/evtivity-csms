@@ -43,7 +43,7 @@ function profileFields(payload: Record<string, unknown>): ProfileFields {
   };
 }
 
-export interface AllocationEntryContext {
+interface AllocationEntryContext {
   stations: ReadonlyMap<string, StationPowerInfo>;
   /** Stations sent their reservation as the limit (an unconfirmed limit retried). */
   reservedRetries: ReadonlySet<string>;

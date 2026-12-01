@@ -8,13 +8,12 @@ import { describe, expect, it } from 'vitest';
 import { compileAllowedTemplate } from '@evtivity/lib';
 
 const TEMPLATES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'templates');
-const LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'];
+const LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'];
 // The "nothing was charged" sentence of each language.
 const NOT_CHARGED: Record<string, string> = {
   en: 'Nothing was charged for this session',
   de: 'Für diesen Ladevorgang wurde nichts berechnet',
   es: 'No se le cobró nada por esta sesión',
-  ko: '이 세션에는 요금이 청구되지 않았습니다',
   zh: '本次充电会话未收取任何费用',
   'zh-TW': '本次充電工作階段未收取任何費用',
 };

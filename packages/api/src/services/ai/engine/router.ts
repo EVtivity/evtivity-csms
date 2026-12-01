@@ -14,7 +14,7 @@
  * (`router-keywords.ts`) add the categories the message clearly names (a
  * station command, sessions, tariffs, drivers) to the model's answer and to
  * the fallback: a reasoning router model can spend its output budget before
- * it answers, which happened for most Chinese and Korean requests. The two
+ * it answers, which happened for most Chinese requests. The two
  * OCPP command categories always come together, since the router does not
  * know the station's protocol version.
  */
@@ -34,7 +34,7 @@ export const FALLBACK_CATEGORIES = ['Dashboard', 'Sites', 'Stations', 'Sessions'
 /**
  * Output budget of the router call. Reasoning models (DeepSeek cannot turn
  * thinking off) spend part of it on reasoning before the JSON: DeepSeek used
- * all of an earlier 1024 on most Chinese and Korean requests.
+ * all of an earlier 1024 on most Chinese requests.
  */
 export const ROUTER_MAX_OUTPUT_TOKENS = 4096;
 
@@ -61,7 +61,7 @@ export interface RouteResult {
 
 const ROUTER_SYSTEM = [
   'You route an operator request to tool categories of an EV charging management API. Pick the categories needed to answer it or carry it out, at most four, or none for a greeting or a question that needs no data.',
-  'The request can be in English, German, Spanish, Korean, Simplified Chinese or Traditional Chinese. Classify it by its meaning: the category names and descriptions are in English whatever the language of the request.',
+  'The request can be in English, German, Spanish, Simplified Chinese or Traditional Chinese. Classify it by its meaning: the category names and descriptions are in English whatever the language of the request.',
   'A command to a station (reset, restart, unlock, start or stop charging, change availability, charging profile) needs both OCPP command categories.',
   'A change to a site or station named by its name or OCPP id (load management, profiles, monitors) also needs Sites or Stations, to look up its id.',
   'Decide quickly, without long deliberation. Answer only with a JSON object {"categories": [...]}.',

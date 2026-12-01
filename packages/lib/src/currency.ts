@@ -137,7 +137,7 @@ export function formatFlatPrice(amount: number, currency: string, locale = 'en-U
 /**
  * Words around the prices of a tariff summary, in one language. Each pattern
  * holds a `{price}` placeholder for the formatted unit price, so the language
- * decides word order and units ("{price}/kWh", "세션 {price}").
+ * decides word order and units ("{price}/kWh", "每次 {price}").
  */
 export interface TariffSummaryLabels {
   energy: string;

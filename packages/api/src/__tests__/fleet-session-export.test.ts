@@ -71,7 +71,6 @@ describe('fleetSessionsCsv', () => {
   it.each([
     ['de', 'Gelöschter Fahrer'],
     ['es', 'Conductor borrado'],
-    ['ko', '삭제된 운전자'],
     ['zh', '已清除的驾驶员'],
     ['zh-TW', '已清除的駕駛員'],
     ['en', 'Erased driver'],

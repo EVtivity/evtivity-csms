@@ -37,8 +37,8 @@ const EXPECTED_STATES: StationMessageState[] = [
 ];
 
 describe('STATION_MESSAGE_LANGUAGES', () => {
-  it('lists the six UI languages with English as the default', () => {
-    expect([...STATION_MESSAGE_LANGUAGES]).toEqual(['en', 'de', 'es', 'ko', 'zh', 'zh-TW']);
+  it('lists the five UI languages with English as the default', () => {
+    expect([...STATION_MESSAGE_LANGUAGES]).toEqual(['en', 'de', 'es', 'zh', 'zh-TW']);
     expect(DEFAULT_STATION_MESSAGE_LANGUAGE).toBe('en');
   });
 

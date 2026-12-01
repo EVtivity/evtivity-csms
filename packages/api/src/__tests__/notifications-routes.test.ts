@@ -767,21 +767,21 @@ describe('Notification routes', () => {
 
   it('GET /v1/notification-templates returns the subject file in the requested language', async () => {
     setupDbResults([]);
-    mockLoadSubjectTemplate.mockResolvedValueOnce('{{{companyName}}} - 결제 확인');
+    mockLoadSubjectTemplate.mockResolvedValueOnce('{{{companyName}}} - 付款确认');
     const response = await app.inject({
       method: 'GET',
-      url: '/notification-templates?eventType=payment.Complete&channel=email&language=ko',
+      url: '/notification-templates?eventType=payment.Complete&channel=email&language=zh',
       headers: { authorization: `Bearer ${token}` },
     });
     expect(response.statusCode).toBe(200);
-    expect(JSON.parse(response.body).subject).toBe('{{{companyName}}} - 결제 확인');
+    expect(JSON.parse(response.body).subject).toBe('{{{companyName}}} - 付款确认');
     const [eventType, language, dirs] = mockLoadSubjectTemplate.mock.calls.at(-1) as [
       string,
       string,
       string[],
     ];
     expect(eventType).toBe('payment.Complete');
-    expect(language).toBe('ko');
+    expect(language).toBe('zh');
     expect(dirs).toHaveLength(2);
   });
 
@@ -802,7 +802,7 @@ describe('Notification routes', () => {
     setupDbResults([]);
     const response = await app.inject({
       method: 'GET',
-      url: '/notification-templates?eventType=payment.Complete&channel=sms&language=ko',
+      url: '/notification-templates?eventType=payment.Complete&channel=sms&language=de',
       headers: { authorization: `Bearer ${token}` },
     });
     expect(response.statusCode).toBe(200);
@@ -1170,7 +1170,7 @@ describe('notification event type lists', () => {
   }
 
   it('lists every event with shipped templates in exactly one list', () => {
-    for (const language of ['en', 'de', 'es', 'ko', 'zh', 'zh-TW']) {
+    for (const language of ['en', 'de', 'es', 'zh', 'zh-TW']) {
       for (const event of templateEventTypes(language)) {
         if (NOT_NOTIFICATION_EVENTS.has(event)) continue;
         const count =
@@ -1192,7 +1192,7 @@ describe('notification event type lists', () => {
 
   it('lists every OCPP and station event with shipped templates in the OCPP list, and only those', () => {
     const listed: readonly string[] = OCPP_NOTIFICATION_EVENT_TYPES;
-    for (const language of ['en', 'de', 'es', 'ko', 'zh', 'zh-TW']) {
+    for (const language of ['en', 'de', 'es', 'zh', 'zh-TW']) {
       expect([...ocppTemplateEventTypes(language)].sort(), language).toEqual([...listed].sort());
     }
   });

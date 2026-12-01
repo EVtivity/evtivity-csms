@@ -5,15 +5,11 @@ import type {
   LimitCheckIncompleteReason,
   LimitCheckResult,
   LimitCheckStep,
-  LimitCheckStepId,
   LimitCheckStepState,
   LimitMethodStatus,
 } from '@evtivity/lib/charging-limit-check';
 import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
-import {
-  LIMIT_CHECK_SENDING_STEPS,
-  LIMIT_CHECK_STEP_STATES,
-} from '@evtivity/lib/charging-limit-check';
+import { LIMIT_CHECK_STEP_STATES } from '@evtivity/lib/charging-limit-check';
 
 export interface LimitCheckView {
   id: string;
@@ -69,23 +65,15 @@ export interface LimitMethodStatusView {
 
 export const METHOD_STATUS_VARIANT: Record<
   LimitMethodStatus,
-  'success' | 'warning' | 'destructive' | 'outline'
+  'success' | 'warning' | 'destructive'
 > = {
   confirmed: 'success',
   out_of_date: 'warning',
   failed: 'destructive',
   not_confirmed: 'warning',
+  // D1: a station never checked warns that no method is confirmed.
+  not_checked: 'warning',
 };
-
-/** A step's place in the progress bar: done once it left pending and running. */
-export function stepsDone(steps: readonly LimitCheckStep[]): number {
-  return steps.filter(
-    (s) =>
-      s.id !== 'follows_change' &&
-      isStepState(s.state) &&
-      !['pending', 'running'].includes(s.state),
-  ).length;
-}
 
 /** False for a state no current release writes (a step of a run started before the one confirmation). */
 export function isStepState(state: string): state is LimitCheckStepState {
@@ -124,7 +112,7 @@ const SUMMARY_CODES = [
   'existing_default_applied',
   'skipped_lm_holds_slot',
 ] as const;
-export type LimitCheckSummaryCode = (typeof SUMMARY_CODES)[number];
+type LimitCheckSummaryCode = (typeof SUMMARY_CODES)[number];
 
 const PROBLEMS = [
   'rejected',
@@ -135,10 +123,7 @@ const PROBLEMS = [
   'not_replaced',
   'unrated',
 ] as const;
-export type LimitCheckProblem = (typeof PROBLEMS)[number];
-
-const SEND_STEP_IDS = LIMIT_CHECK_SENDING_STEPS;
-export type LimitCheckSendStepId = LimitCheckStepId;
+type LimitCheckProblem = (typeof PROBLEMS)[number];
 
 export function isSummaryCode(code: string): code is LimitCheckSummaryCode {
   return (SUMMARY_CODES as readonly string[]).includes(code);
@@ -146,10 +131,6 @@ export function isSummaryCode(code: string): code is LimitCheckSummaryCode {
 
 export function isProblem(problem: string): problem is LimitCheckProblem {
   return (PROBLEMS as readonly string[]).includes(problem);
-}
-
-export function isSendStepId(id: LimitCheckStepId): id is LimitCheckSendStepId {
-  return (SEND_STEP_IDS as readonly string[]).includes(id);
 }
 
 /** The section's anchor. */

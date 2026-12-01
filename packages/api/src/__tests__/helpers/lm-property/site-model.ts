@@ -9,6 +9,7 @@
 
 import {
   chargingRateUnitFor,
+  hasKnownAcEvse,
   supportedRateUnits,
 } from '@evtivity/services/load-management-rate-units';
 import { circuitPhaseShare } from '@evtivity/services/load-management-phases';
@@ -20,6 +21,10 @@ import {
   unitEvsesOf,
 } from '@evtivity/services/load-management-site-status';
 import { loadManagementProfileId } from '@evtivity/services/load-management-profiles';
+import {
+  foreignProfileUnbinds,
+  ownDefaultProfileIds,
+} from '@evtivity/services/load-management-foreign-profiles';
 import {
   type HierarchyNode,
   type StationPowerInfo,
@@ -77,7 +82,8 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     evseDbId: `${model.id}_e${String(evse.number)}`,
     evseNumber: evse.number,
     unitId: evse.unitId,
-    connectorType: evse.kind === 'dc' ? 'CCS2' : 'Type2',
+    // 1.6 reports no connector types: the harness leaves a 1.6 DC charger's untyped (review M1).
+    connectorType: evse.kind === 'dc' ? (ocpp2x ? 'CCS2' : null) : 'Type2',
     maxPowerKw: evse.reportedKw != null ? String(evse.reportedKw) : null,
     maxCurrentAmps: evse.kind === 'ac' ? evse.ratingA : null,
   }));
@@ -107,7 +113,9 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     (evseSessions(connectorRows, sessionRows).get(model.id) ?? []).map((s) => ({
       ...s,
       drawKw: draws.get(s.evseNumber)?.kw ?? null,
+      drawAtMs: draws.has(s.evseNumber) ? nowMs : null,
       drawA: draws.get(s.evseNumber)?.a ?? null,
+      drawAAtMs: draws.has(s.evseNumber) ? nowMs : null,
       measuredPhases: s.phases,
       rotation: rotationFor(s),
       phaseSwitching: model.protocol === 'ocpp2.1' && model.phaseSwitching,
@@ -115,6 +123,7 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     rotationFor,
   );
   const reported = model.reportedUnits.map((u) => (u === 'A' ? 'A' : 'W'));
+  const stationEvses = stationEvsesOf(connectorRows, PHASE_VOLTAGE_V).get(model.id) ?? [];
   const supply = ocpp2x ? (model.singlePhaseCharger ? 1 : 3) : null;
   // The phase a single-phase charger reports: null when its EVSEs report different ones.
   const firstWires = new Set(model.evses.map((e) => e.wiring[0] ?? null));
@@ -132,8 +141,10 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     isOnline: model.online,
     hasActiveSession: model.cars.size > 0,
     departureTime: null,
-    minPowerKw: model.minPowerKw,
-    rateUnit: chargingRateUnitFor(reported),
+    // The CSMS rule: on a mixed station the minimum holds only while a DC session charges.
+    minPowerKw:
+      sessions.length > 0 && !sessions.some((x) => x.kind === 'dc') ? 0 : model.minPowerKw,
+    rateUnit: chargingRateUnitFor(reported, hasKnownAcEvse({ stationEvses })),
     supportedRateUnits: supportedRateUnits(reported),
     profileId: loadManagementProfileId(null),
     profileIdReported: ocpp2x && model.reportsProfileId === true,
@@ -142,7 +153,6 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     evseDrawKw,
     drawMeasured: draws.size > 0,
     balancingMode: model.balancing,
-    evseLimitsRefusedAt: null,
     sessions,
     unitEvses: unitEvsesOf(connectorRows).get(model.id) ?? [],
     supplyPhases: supply,
@@ -153,12 +163,23 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
       maxCurrentA: u.budgetA,
       phases: u.phases,
       maxPowerKw: null,
+      ...(u.ratedContinuous === true ? { ratedContinuous: true } : {}),
     })),
     usesUnits: model.units.length > 0,
-    stationEvses: stationEvsesOf(connectorRows, PHASE_VOLTAGE_V).get(model.id) ?? [],
+    stationEvses,
     limitMethod: model.limitMethod ?? null,
     provenRateUnits: [],
-    ...(model.limitCheck != null ? { limitCheck: { ...model.limitCheck } } : {}),
+    // A profile of another sender the station reports, read by the real rule (review L2).
+    ...(foreignProfileUnbinds(
+      model.profiles.map((p) => ({ id: p.id, purpose: p.purpose, stackLevel: p.stackLevel })),
+      model.limitMethod ?? null,
+      ownDefaultProfileIds(
+        loadManagementProfileId(null),
+        model.evses.map((e) => e.number),
+      ),
+    )
+      ? { foreignProfile: true as const }
+      : {}),
   };
 }
 

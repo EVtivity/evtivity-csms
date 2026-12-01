@@ -20,6 +20,8 @@ vi.mock('../lib/charging-profile-id.js', async () => {
     maxExternalConstraintsIdByIdentity: vi.fn(async () => null),
     unitBoxDefaultConflict: vi.fn(async () => null),
     unitBoxDefaultClearConflict: vi.fn(async () => false),
+    // The push mechanics run on stations load management does not manage.
+    isLoadManagedStationIdentity: vi.fn(async () => false),
   };
 });
 

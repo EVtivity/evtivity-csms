@@ -8,6 +8,7 @@ import {
   recordStationRateUnit,
   requestLoadManagementRecompute,
   stationAuditLog,
+  stationEvseSet,
   toIsoOrNull,
   writeAudit,
   type AuditActor,
@@ -37,14 +38,11 @@ import {
   type PendingClear,
 } from '@evtivity/lib/charging-limit-check';
 import type { LoadLimitMethod } from '@evtivity/lib';
-import {
-  parseAppliedAllocations,
-  stationLimitRecordView,
-  type LimitRecordStatus,
-} from './load-limit-entries.js';
+import { parseAppliedAllocations } from './load-limit-records.js';
+import { stationLimitRecordView, type LimitRecordStatus } from './load-limit-views.js';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
-import { changeStationLoadLimitMethod } from './station-limit-method.js';
+import { changeStationLoadLimitMethodForCheck } from './station-limit-method.js';
 import {
   LimitCheckAborted,
   clearTestProfile,
@@ -136,6 +134,8 @@ interface CheckRow {
   applied_at: Date | string | null;
   follow_state: string;
   out_of_date_at: Date | string | null;
+  /** The station's EVSE and connector set at the start (`stationEvseSet`); null: an earlier build. */
+  evse_set: string | null;
 }
 
 export function defaultLimitCheckDeps(log: ServiceLogger): LimitCheckDeps {
@@ -514,15 +514,17 @@ export async function startLimitCheck(
   if (idle === 'offline') return { ok: false, error: 'station_offline' };
   if (!hasTestProfileIds(station)) return { ok: false, error: 'no_profile_id' };
   const steps = limitCheckStepOrder().map(emptyStep);
+  const evseSet = await stationEvseSet(deps.sql, station.id);
   let row: CheckRow | undefined;
   try {
     [row] = await deps.sql<CheckRow[]>`
       INSERT INTO station_limit_checks
-        (id, station_id, status, ocpp_protocol, firmware_version, started_by, busy_until, steps)
+        (id, station_id, status, ocpp_protocol, firmware_version, started_by, busy_until, steps,
+          evse_set)
       VALUES (${generateId('stationLimitCheck')}, ${station.id}, 'running', ${station.protocol},
         ${station.firmware}, ${input.actor.userId},
         now() + ${`${String(LEASE_MS / 1000)} seconds`}::interval,
-        ${deps.sql.json(steps)})
+        ${deps.sql.json(steps)}, ${evseSet})
       ON CONFLICT (station_id) WHERE status = 'running' DO NOTHING
       RETURNING *`;
   } catch (err) {
@@ -746,30 +748,24 @@ export async function applyLimitCheckMethod(
   if (passed == null || passed !== input.method) return { ok: false, error: 'method_not_passed' };
   const station = await readCheckStation(deps.sql, input.stationId);
   if (station == null) return { ok: false, error: 'station_not_found' };
-  const [[open], [newest]] = await Promise.all([
-    deps.sql<{ id: string }[]>`
-      SELECT id FROM station_limit_checks WHERE station_id = ${station.id} AND status = 'running'
-      LIMIT 1`,
-    deps.sql<{ id: string }[]>`
-      SELECT id FROM station_limit_checks WHERE station_id = ${station.id} AND status <> 'running'
-      ORDER BY started_at DESC, id DESC LIMIT 1`,
-  ]);
-  if (open != null) return { ok: false, error: 'check_running' };
-  if (
-    newest?.id !== current.id ||
-    current.firmware_version !== station.firmware ||
-    current.ocpp_protocol !== station.protocol
-  ) {
-    return { ok: false, error: 'check_outdated' };
-  }
   if (station.siteId == null) return { ok: false, error: 'station_not_on_site' };
   const method = input.method;
-  const change = await changeStationLoadLimitMethod(deps.sql, {
+  // The running check, the newest check, the firmware, the protocol and the EVSE set
+  // are read under the method writer's site and station locks (review L2).
+  const change = await changeStationLoadLimitMethodForCheck(deps.sql, {
     siteId: station.siteId,
     stationId: station.id,
     method,
+    limitCheck: {
+      checkId: current.id,
+      firmwareVersion: current.firmware_version,
+      ocppProtocol: current.ocpp_protocol,
+      evseSet: current.evse_set,
+    },
   });
   if (change.kind === 'not_found') return { ok: false, error: 'station_not_found' };
+  if (change.kind === 'check_running') return { ok: false, error: 'check_running' };
+  if (change.kind === 'check_outdated') return { ok: false, error: 'check_outdated' };
   if (change.kind === 'active_session') return { ok: false, error: 'station_charging' };
   if (change.kind === 'evse_defaults_only') return { ok: false, error: 'evse_defaults_only' };
   for (const unit of current.result?.provenUnits ?? []) {
@@ -923,7 +919,7 @@ export async function stationLimitCheckPassedMethods(
   return out;
 }
 
-export interface LimitSwitchOver {
+interface LimitSwitchOver {
   managed: boolean;
   method: string | null;
   newLimits: {
@@ -993,7 +989,7 @@ export async function stationLimitSwitchOver(
   };
 }
 
-export interface StationLoadManagementContext {
+interface StationLoadManagementContext {
   siteId: string | null;
   siteName: string | null;
   circuitId: string | null;

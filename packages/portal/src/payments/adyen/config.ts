@@ -67,7 +67,6 @@ const LOCALES: Record<string, string> = {
   en: 'en-US',
   de: 'de-DE',
   es: 'es-ES',
-  ko: 'ko-KR',
   zh: 'zh-CN',
   'zh-TW': 'zh-TW',
 };

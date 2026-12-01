@@ -1107,16 +1107,18 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
   'loadManagement.StationHeldCharging': [
     {
       name: 'breachNode',
+      description: 'The node stations load management cannot bound put over its limit',
+    },
+    {
+      name: 'breachForeignProfile',
       description:
-        'Set only when stations load management cannot bound put this node over its limit (sent at once)',
+        'Set when the station holds a charging profile set outside load management (found in a station report or a Charging Limit Check run)',
     },
     { name: 'firstName', description: 'Operator first name' },
     { name: 'lastName', description: 'Operator last name' },
     { name: 'email', description: 'Operator email address' },
     { name: 'stationId', description: 'OCPP ID of the charging station' },
     { name: 'siteName', description: 'Site name (empty when unknown)' },
-    { name: 'heldSince', description: 'Since when load management holds the station' },
-    { name: 'minutes', description: 'Minutes held before the alert is sent (30)' },
   ],
   'paymentTerminal.Offline': [
     { name: 'firstName', description: 'Operator first name' },

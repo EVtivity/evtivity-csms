@@ -403,10 +403,10 @@ describe('SiteLayout3D', () => {
   it('redraws the sign faces when the language changes', () => {
     const view = renderView([station()]);
     setThemeMock.mockClear();
-    mockLanguage.current = 'ko';
+    mockLanguage.current = 'zh';
     view.rerender(view.element());
     const themes = setThemeMock.mock.calls.map((c) => c[0] as { signs: { chargingOnly: string } });
-    expect(themes.at(-1)?.signs.chargingOnly).toBe('ko:sites.layoutSigns.chargingOnly');
+    expect(themes.at(-1)?.signs.chargingOnly).toBe('zh:sites.layoutSigns.chargingOnly');
   });
 
   it('shows the time window of a virtual status sign only while it is hovered', () => {

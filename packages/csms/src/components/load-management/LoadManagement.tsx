@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Eye } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Eye } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   Dialog,
@@ -12,12 +12,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { CodeBlock } from '@/components/ai/CodeBlock';
-import { lazy, Suspense, useState, useEffect } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
+import type { TFunction } from 'i18next';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { LoadAllocationStrategy, LoadLimitMethod } from '@evtivity/lib/load-allocation';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Label } from '@/components/ui/label';
@@ -44,7 +44,9 @@ import {
 } from './load-management-types';
 import { useHasPermission } from '@/lib/auth';
 import { TabPanel } from '@/components/ui/tab-panel';
-import { EmptyState, LoadingState } from '@/components/ui/content-state';
+import { UnboundBreachAlert } from './UnboundBreachAlert';
+import { LoadingState } from '@/components/ui/content-state';
+import { stationMaxProfileName } from './limit-method-label';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
@@ -118,18 +120,19 @@ interface StationStatus {
   maxPowerKw: number;
   loadPriority: number;
   loadMinPowerKw: number | null;
+  /** The station has a DC EVSE: only then can a minimum power be set. */
+  minPowerApplies?: boolean;
   rateUnit: 'A' | 'W';
   /** The allocated value is power kept for the station as a fixed load, not a limit sent to it. */
   limitReserved?: boolean;
-  /** Charging with no limit load management can confirm: managed when its sessions end. */
-  heldUntilSessionsEnd?: boolean;
   isOnline: boolean;
   hasActiveSession: boolean;
   balancingMode?: 'station' | 'evse';
-  evseLimitsRefusedAt?: string | null;
   loadLimitMethod?: LoadLimitMethod | null;
   /** An AC session with a tariff current limit that load management does not apply (pricing:read only). */
   tariffLimitsNotEnforced?: boolean;
+  /** The OCPP protocol the station speaks; null while not known. */
+  ocppProtocol?: string | null;
 }
 
 interface TariffLimitItem {
@@ -219,6 +222,25 @@ function allocationProfileJson(row: AllocationLogRow): Record<string, unknown> {
   };
 }
 
+/** The OCPP profile a history row sent, in the station's protocol: "TxDefaultProfile, Stack Level 1". */
+export function historyProfileLabel(
+  t: TFunction,
+  row: AllocationLogRow,
+  ocpp16: boolean,
+): string | null {
+  if (row.purpose == null) return null;
+  if (row.purpose === 'ChargingStationMaxProfile' || row.purpose === 'ChargePointMaxProfile') {
+    return stationMaxProfileName(ocpp16);
+  }
+  if (row.purpose === 'TxDefaultProfile') {
+    // An unknown stack level is not shown as level 0.
+    return row.stackLevel == null
+      ? 'TxDefaultProfile'
+      : t('loadManagement.limitMethodTxDefault', { level: row.stackLevel });
+  }
+  return row.purpose;
+}
+
 interface AllocationStationGroup {
   stationId: string;
   station: AllocationLogRow | null;
@@ -275,7 +297,10 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
     });
   }
 
-  function allocationProfileButton(row: AllocationLogRow): React.JSX.Element | null {
+  function allocationProfileButton(
+    row: AllocationLogRow,
+    target: string,
+  ): React.JSX.Element | null {
     if (row.profileId == null) return null;
     return (
       <Button
@@ -284,7 +309,8 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
         onClick={() => {
           setViewAllocationProfile(row);
         }}
-        aria-label={t('common.view')}
+        aria-label={t('loadManagement.viewProfileFor', { target })}
+        title={t('loadManagement.viewProfileFor', { target })}
       >
         <Eye className="h-4 w-4" />
       </Button>
@@ -293,6 +319,14 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const [addTransformerOpen, setAddTransformerOpen] = useState(false);
   const [selection, setSelection] = useState<InfrastructureSelection | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  // On phones the detail sits under the tree: bring it into view when a row is picked.
+  useEffect(() => {
+    if (selection == null) return;
+    if (typeof window.matchMedia !== 'function') return;
+    if (!window.matchMedia('(max-width: 1023px)').matches) return;
+    detailRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [selection]);
   const deepLinkStationId = new URLSearchParams(window.location.search).get('station');
   useEffect(() => {
     if (deepLinkStationId != null) {
@@ -327,7 +361,12 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
   });
 
   const [historyPage, setHistoryPage] = useState(1);
-  const { data: history } = useQuery({
+  const {
+    data: history,
+    isLoading: historyLoading,
+    isError: historyError,
+    refetch: refetchHistory,
+  } = useQuery({
     queryKey: ['sites', siteId, 'load-management', 'history', historyPage],
     queryFn: () =>
       api.get<{ data: AllocationLogEntry[]; total: number }>(
@@ -402,7 +441,6 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
     (tariff) => tariff.currentLimitNotEnforcedSiteIds?.includes(siteId) === true,
   );
   const unenforcedStations = stations.filter((s) => s.tariffLimitsNotEnforced === true);
-  const heldStations = stations.filter((s) => s.heldUntilSessionsEnd === true);
 
   return (
     <div className="space-y-6">
@@ -441,38 +479,6 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                     })}
                   </AlertDescription>
                 )}
-              </div>
-            </Alert>
-          )}
-          {isEnabled && data?.unboundBreach != null && (
-            <Alert variant="destructive" className="items-start" data-testid="unbound-breach">
-              <AlertCircle className="mt-0.5" />
-              <div>
-                <AlertTitle>{t('loadManagement.unboundBreachTitle')}</AlertTitle>
-                {data.unboundBreach.nodes.map((n) => (
-                  <AlertDescription key={n.nodeId}>
-                    {t('loadManagement.unboundBreachNode', {
-                      node: n.nodeName,
-                      stations: n.stationIds.join(', '),
-                    })}
-                  </AlertDescription>
-                ))}
-                <AlertDescription>{t('loadManagement.unboundBreachBody')}</AlertDescription>
-              </div>
-            </Alert>
-          )}
-          {isEnabled && heldStations.length > 0 && (
-            <Alert variant="warning" className="items-start" data-testid="held-charging-stations">
-              <AlertTriangle className="mt-0.5" />
-              <div>
-                <AlertTitle>
-                  {t('loadManagement.heldStationsTitle', { count: heldStations.length })}
-                </AlertTitle>
-                <AlertDescription>
-                  {t('loadManagement.heldStations', {
-                    stations: heldStations.map((s) => s.stationId).join(', '),
-                  })}
-                </AlertDescription>
               </div>
             </Alert>
           )}
@@ -565,6 +571,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
       {/* Electrical Infrastructure Card */}
       <TabPanel
         title={t('loadManagement.electricalInfrastructure')}
+        bodyClassName="space-y-4"
         actions={
           canWrite ? (
             <div className="flex flex-wrap gap-2">
@@ -585,6 +592,9 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
           ) : undefined
         }
       >
+        {isEnabled && data?.unboundBreach != null && (
+          <UnboundBreachAlert nodes={data.unboundBreach.nodes} />
+        )}
         <div className="grid items-start gap-4 lg:relative lg:min-h-[60vh] lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
           <div className="min-w-0 max-h-[60vh] overflow-y-auto pr-1 lg:absolute lg:inset-y-0 lg:left-0 lg:max-h-none lg:w-[19rem]">
             <PanelTree
@@ -597,7 +607,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
               focusStationId={new URLSearchParams(window.location.search).get('station')}
             />
           </div>
-          <div className="min-w-0 lg:col-start-2">
+          <div ref={detailRef} className="min-w-0 scroll-mt-4 lg:col-start-2">
             <InfrastructureDetail
               siteId={siteId}
               selection={selection}
@@ -630,106 +640,133 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
         <AllocationChart siteId={siteId} timezone={timezone} />
       </Suspense>
 
-      {/* Allocations Card */}
-      <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle>{t('loadManagement.allocations')}</CardTitle>
+      <TabPanel
+        title={t('loadManagement.allocations')}
+        data-testid="allocations-history"
+        actionsPosition="inline"
+        actions={
           <Button
             variant="outline"
-            size="sm"
+            aria-expanded={showHistory}
             onClick={() => {
               setShowHistory(!showHistory);
             }}
           >
             {showHistory ? t('loadManagement.hide') : t('loadManagement.show')}
           </Button>
-        </CardHeader>
+        }
+        isLoading={showHistory && historyLoading}
+        isError={showHistory && historyError}
+        onRetry={() => {
+          void refetchHistory();
+        }}
+        isEmpty={showHistory && historyEntries.length === 0}
+        emptyMessage={t('loadManagement.noAllocations')}
+        bodyClassName={showHistory ? undefined : 'hidden'}
+      >
         {showHistory && (
-          <CardContent>
-            {historyEntries.length > 0 ? (
-              <div className="space-y-3">
-                {historyEntries.map((entry) => (
-                  <div key={entry.id} className="border rounded-sm p-3 text-sm space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-muted-foreground">
-                        {formatDateTime(entry.createdAt, timezone)}
-                      </span>
-                      <Badge variant="outline">
-                        {entry.strategy === 'priority_based'
-                          ? t('loadManagement.priorityBased')
-                          : entry.strategy === 'departure_aware'
-                            ? t('loadManagement.departureAware')
-                            : t('loadManagement.equalShare')}
-                      </Badge>
-                    </div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      <span>
-                        {t('loadManagement.historyDraw', {
-                          kw: formatNumber(entry.totalDrawKw, 1),
-                        })}
-                      </span>
-                      <span>
-                        {t('loadManagement.historyAvailable', {
-                          kw: formatNumber(entry.availableKw, 1),
-                        })}
-                      </span>
-                      <span>
-                        {t('loadManagement.historyLimit', {
-                          kw: formatNumber(entry.siteLimitKw, 1),
-                        })}
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 pt-1">
-                      {groupAllocationRows(entry.rows).map((group) => {
-                        const key = `${entry.id}:${group.stationId}`;
-                        const collapsed = !expandedStations.has(key);
-                        const total =
-                          group.station != null
-                            ? group.station.allocatedKw
-                            : group.evses.reduce((sum, row) => sum + row.allocatedKw, 0);
-                        const collapsible = group.evses.length > 0;
-                        return (
-                          <div key={key} className="rounded-sm border">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (collapsible) toggleStation(entry.id, group.stationId);
-                              }}
-                              aria-expanded={!collapsed}
-                              className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left"
-                            >
-                              <span className="flex min-w-0 items-center gap-1">
-                                {collapsible &&
-                                  (collapsed ? (
+          <>
+            <div className="space-y-3">
+              {historyEntries.map((entry) => (
+                <div key={entry.id} className="border rounded-sm p-3 text-sm space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      {formatDateTime(entry.createdAt, timezone)}
+                    </span>
+                    <Badge variant="outline">
+                      {entry.strategy === 'priority_based'
+                        ? t('loadManagement.priorityBased')
+                        : entry.strategy === 'departure_aware'
+                          ? t('loadManagement.departureAware')
+                          : t('loadManagement.equalShare')}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
+                    <span>
+                      {t('loadManagement.historyDraw', {
+                        kw: formatNumber(entry.totalDrawKw, 1),
+                      })}
+                    </span>
+                    <span>
+                      {t('loadManagement.historyAvailable', {
+                        kw: formatNumber(entry.availableKw, 1),
+                      })}
+                    </span>
+                    <span>
+                      {t('loadManagement.historyLimit', {
+                        kw: formatNumber(entry.siteLimitKw, 1),
+                      })}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 pt-1">
+                    {groupAllocationRows(entry.rows).map((group) => {
+                      const key = `${entry.id}:${group.stationId}`;
+                      const collapsed = !expandedStations.has(key);
+                      const total =
+                        group.station != null
+                          ? group.station.allocatedKw
+                          : group.evses.reduce((sum, row) => sum + row.allocatedKw, 0);
+                      const collapsible = group.evses.length > 0;
+                      const ocpp16 =
+                        stations.find((st) => st.stationId === group.stationId)?.ocppProtocol ===
+                        'ocpp1.6';
+                      const name = (
+                        <span className="min-w-0 truncate font-medium">{group.stationId}</span>
+                      );
+                      return (
+                        <div key={key} className="rounded-sm border">
+                          <div className="flex min-w-0 items-center justify-between gap-2 pr-2">
+                            {collapsible ? (
+                              <Button
+                                variant="ghost"
+                                size="row-sm"
+                                className="min-w-0 flex-1"
+                                onClick={() => {
+                                  toggleStation(entry.id, group.stationId);
+                                }}
+                                aria-expanded={!collapsed}
+                              >
+                                <span className="flex min-w-0 items-center gap-1">
+                                  {collapsed ? (
                                     <ChevronRight className="h-4 w-4 shrink-0" />
                                   ) : (
                                     <ChevronDown className="h-4 w-4 shrink-0" />
-                                  ))}
-                                <span className="min-w-0 truncate font-medium">
-                                  {group.stationId}
+                                  )}
+                                  {name}
                                 </span>
+                              </Button>
+                            ) : (
+                              <span className="flex min-w-0 flex-1 items-center px-2 py-1">
+                                {name}
                               </span>
-                              <span className="flex shrink-0 items-center gap-1 tabular-nums">
-                                {formatNumber(total, 1)} kW
-                                {collapsed && group.station != null
-                                  ? allocationProfileButton(group.station)
-                                  : null}
-                              </span>
-                            </button>
-                            {!collapsed && (
-                              <div className="space-y-1 border-t px-2 py-1.5">
-                                {group.station != null && (
-                                  <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1">
-                                    <span className="text-muted-foreground">
-                                      {t('loadManagement.stationLimit')}
-                                    </span>
-                                    <span className="flex shrink-0 items-center gap-1 tabular-nums">
-                                      {formatNumber(group.station.allocatedKw, 1)} kW
-                                      {allocationProfileButton(group.station)}
-                                    </span>
-                                  </div>
-                                )}
-                                {group.evses.map((row, index) => (
+                            )}
+                            <span className="flex shrink-0 items-center gap-1 tabular-nums">
+                              {formatNumber(total, 1)} kW
+                              {collapsed && group.station != null
+                                ? allocationProfileButton(group.station, group.stationId)
+                                : null}
+                            </span>
+                          </div>
+                          {!collapsed && (
+                            <div className="space-y-1 border-t px-2 py-1.5">
+                              {group.station != null && (
+                                <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1">
+                                  <span className="min-w-0 wrap-anywhere text-muted-foreground">
+                                    {historyProfileLabel(t, group.station, ocpp16) ??
+                                      t('loadManagement.stationLimit')}
+                                  </span>
+                                  <span className="flex shrink-0 items-center gap-1 tabular-nums">
+                                    {formatNumber(group.station.allocatedKw, 1)} kW
+                                    {allocationProfileButton(group.station, group.stationId)}
+                                  </span>
+                                </div>
+                              )}
+                              {group.evses.map((row, index) => {
+                                const evseName = `${t('loadManagement.evse')} ${
+                                  row.evseNumber != null ? String(row.evseNumber) : t('common.na')
+                                }`;
+                                const profile = historyProfileLabel(t, row, ocpp16);
+                                return (
                                   <div key={`${group.stationId}-${String(row.evseNumber ?? '')}`}>
                                     {(row.unitName ?? null) !==
                                       (group.evses[index - 1]?.unitName ?? null) && (
@@ -738,39 +775,45 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                                       </p>
                                     )}
                                     <div className="ml-4 flex min-w-0 items-center justify-between gap-2 rounded-sm px-2 py-1 hover:bg-muted">
-                                      <span className="min-w-0 truncate">
-                                        {t('loadManagement.evse')}{' '}
-                                        {row.evseNumber ?? t('common.na')}
+                                      <span className="min-w-0 wrap-anywhere">
+                                        <span>{evseName}</span>
+                                        {profile != null && (
+                                          <span className="text-muted-foreground">
+                                            {' '}
+                                            · {profile}
+                                          </span>
+                                        )}
                                       </span>
                                       <span className="flex shrink-0 items-center gap-1 tabular-nums">
                                         {row.limitA != null
                                           ? `${formatNumber(row.limitA, 1)} A`
                                           : `${formatNumber(row.allocatedKw, 1)} kW`}
-                                        {allocationProfileButton(row)}
+                                        {allocationProfileButton(
+                                          row,
+                                          `${group.stationId} ${evseName}`,
+                                        )}
                                       </span>
                                     </div>
                                   </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
-            ) : (
-              <EmptyState>{t('loadManagement.noAllocations')}</EmptyState>
-            )}
+                </div>
+              ))}
+            </div>
             <Pagination
               page={historyPage}
               totalPages={historyPages}
               onPageChange={setHistoryPage}
             />
-          </CardContent>
+          </>
         )}
-      </Card>
+      </TabPanel>
 
       <Dialog
         open={viewAllocationProfile != null}

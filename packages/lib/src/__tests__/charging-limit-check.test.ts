@@ -484,16 +484,19 @@ describe('limitMethodStatus', () => {
         newestFinished: finished('evse_defaults_l0'),
       }),
     ).toBe('not_confirmed');
+  });
+
+  it('is not checked without a finished run', () => {
     expect(
       limitMethodStatus({
         stationMethod: 'station_max',
         stationFirmware: null,
         newestFinished: null,
       }),
-    ).toBe('not_confirmed');
+    ).toBe('not_checked');
   });
 
-  it('is failed after a completed run that passed no shape', () => {
+  it('is failed after a completed run that passed no shape, not checked after a cancelled one', () => {
     expect(
       limitMethodStatus({
         stationMethod: null,
@@ -507,6 +510,6 @@ describe('limitMethodStatus', () => {
         stationFirmware: null,
         newestFinished: finished(null, { status: 'cancelled' }),
       }),
-    ).toBe('not_confirmed');
+    ).toBe('not_checked');
   });
 });

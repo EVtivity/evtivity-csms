@@ -84,11 +84,6 @@ vi.mock('../lib/charging-profile-id.js', async (importOriginal) => ({
 
 vi.mock('../lib/site-access.js', () => ({ getUserSiteIds }));
 
-const recordTx = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => true));
-vi.mock('@evtivity/services/tx-profile-record', () => ({
-  recordTxProfileSendByIdentity: recordTx,
-}));
-
 vi.mock('@evtivity/database', () => {
   function makeChain(): Record<string, unknown> {
     const chain: Record<string, unknown> = {};
@@ -332,27 +327,6 @@ describe('OCPP command dispatch - charging profile guards', () => {
     );
     expect(res.statusCode).toBe(200);
     expect(isEvseManagedTransaction).toHaveBeenCalledWith('CS-1', 'tx-7');
-    // Recorded on the station entry under the command id it goes out with (I8d).
-    const sent = vi.mocked(publishOcppCommand).mock.calls[0]?.[1] as { commandId: string };
-    expect(recordTx).toHaveBeenCalledWith(
-      expect.anything(),
-      'CS-1',
-      expect.objectContaining({ chargingProfile: expect.anything() }),
-      sent.commandId,
-    );
-  });
-
-  it('never queues a recorded TxProfile and answers 409 for an offline station (review M2)', async () => {
-    results.push([station21]);
-    replies.push({ error: 'Station offline, command not queued', offline: true });
-    const res = await post(
-      '/ocpp/commands/v21/SetChargingProfile',
-      profile21({ chargingProfilePurpose: 'TxProfile', transactionId: 'tx-9' }),
-    );
-    expect(res.statusCode).toBe(409);
-    expect(res.json().code).toBe('STATION_OFFLINE');
-    const sent = vi.mocked(publishOcppCommand).mock.calls[0]?.[1] as { noQueue?: boolean };
-    expect(sent.noQueue).toBe(true);
   });
 
   it('refuses a remote start with a charging profile on a managed station (review H2)', async () => {
@@ -374,17 +348,6 @@ describe('OCPP command dispatch - charging profile guards', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ code: 'CHARGING_PROFILE_LOAD_MANAGED' });
-    expect(publishOcppCommand).not.toHaveBeenCalled();
-  });
-
-  it('sends no SetChargingProfile whose record cannot be written', async () => {
-    recordTx.mockRejectedValueOnce(new Error('db down'));
-    results.push([station21]);
-    const res = await post(
-      '/ocpp/commands/v21/SetChargingProfile',
-      profile21({ chargingProfilePurpose: 'TxProfile', transactionId: 'tx-8' }),
-    );
-    expect(res.statusCode).toBe(500);
     expect(publishOcppCommand).not.toHaveBeenCalled();
   });
 

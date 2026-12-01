@@ -181,6 +181,8 @@ export const ERROR_CODES = {
   LIMIT_CHECK_STEP_NOT_READY: 'LIMIT_CHECK_STEP_NOT_READY',
   LOAD_ALLOCATION_RANGE_TOO_LONG: 'LOAD_ALLOCATION_RANGE_TOO_LONG',
   LOAD_LIMIT_METHOD_NEEDS_STATION_MODE: 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE',
+  LOAD_MIN_POWER_DC_ONLY: 'LOAD_MIN_POWER_DC_ONLY',
+  LOAD_MIN_POWER_EXCEEDS_CAPACITY: 'LOAD_MIN_POWER_EXCEEDS_CAPACITY',
   LOAD_NOT_FOUND: 'LOAD_NOT_FOUND',
   LOCAL_CA_EXISTS: 'LOCAL_CA_EXISTS',
   LOCAL_CA_NOT_CONFIGURED: 'LOCAL_CA_NOT_CONFIGURED',
@@ -287,6 +289,7 @@ export const ERROR_CODES = {
   PNC_CONTRACT_NOT_FOUND: 'PNC_CONTRACT_NOT_FOUND',
   PNC_CONTRACT_TOKEN_LOCKED: 'PNC_CONTRACT_TOKEN_LOCKED',
   PNC_DISABLED: 'PNC_DISABLED',
+  PNC_PROVIDER_INCOMPLETE: 'PNC_PROVIDER_INCOMPLETE',
   PORTAL_ALREADY_ACTIVE: 'PORTAL_ALREADY_ACTIVE',
   PORTAL_REGISTRATION_DISABLED: 'PORTAL_REGISTRATION_DISABLED',
   PRE_AUTH_FAILED: 'PRE_AUTH_FAILED',
@@ -622,6 +625,8 @@ export type ErrorCode =
   | 'LIMIT_CHECK_STEP_NOT_READY'
   | 'LOAD_ALLOCATION_RANGE_TOO_LONG'
   | 'LOAD_LIMIT_METHOD_NEEDS_STATION_MODE'
+  | 'LOAD_MIN_POWER_DC_ONLY'
+  | 'LOAD_MIN_POWER_EXCEEDS_CAPACITY'
   | 'LOAD_NOT_FOUND'
   | 'LOCAL_CA_EXISTS'
   | 'LOCAL_CA_NOT_CONFIGURED'
@@ -728,6 +733,7 @@ export type ErrorCode =
   | 'PNC_CONTRACT_NOT_FOUND'
   | 'PNC_CONTRACT_TOKEN_LOCKED'
   | 'PNC_DISABLED'
+  | 'PNC_PROVIDER_INCOMPLETE'
   | 'PORTAL_ALREADY_ACTIVE'
   | 'PORTAL_REGISTRATION_DISABLED'
   | 'PRE_AUTH_FAILED'
@@ -1098,6 +1104,10 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   LOAD_ALLOCATION_RANGE_TOO_LONG: 'The time range is longer than 31 days',
   LOAD_LIMIT_METHOD_NEEDS_STATION_MODE:
     'This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.',
+  LOAD_MIN_POWER_DC_ONLY:
+    'A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.',
+  LOAD_MIN_POWER_EXCEEDS_CAPACITY:
+    'The minimum power (... kW) exceeds the continuous capacity of ... (... kW).',
   LOAD_NOT_FOUND: 'Load not found',
   LOCAL_CA_EXISTS: 'A local contract CA already exists',
   LOCAL_CA_NOT_CONFIGURED: 'Create the local contract CA first',
@@ -1219,6 +1229,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PNC_CONTRACT_TOKEN_LOCKED:
     "This token belongs to a Plug & Charge contract. Manage it through the driver's contracts.",
   PNC_DISABLED: 'Plug & Charge is disabled',
+  PNC_PROVIDER_INCOMPLETE:
+    'The Plug & Charge provider settings are incomplete. The local provider needs a contract CA and an eMAID country and provider ID. Hubject needs a base URL, client ID, client secret and token URL.',
   PORTAL_ALREADY_ACTIVE: 'Driver already has portal access',
   PORTAL_REGISTRATION_DISABLED:
     'Driver self-registration is disabled. Contact your operator to be invited.',

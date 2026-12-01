@@ -61,6 +61,8 @@ const BY_ID_ONLY = new Set([
   // A station of the URL site, by its id.
   'api/src/routes/unit-load-budgets.ts',
   'api/src/routes/fleets.ts',
+  // A station of the URL site, by its id (priority and minimum power).
+  'api/src/routes/load-management-station-settings.ts',
   // The station of each invoice line's session, by the session id.
   'api/src/routes/invoices.ts',
   'api/src/routes/local-auth-list.ts',
@@ -87,8 +89,6 @@ const BY_ID_ONLY = new Set([
   'database/src/lib/fleet-credit-limit.ts',
   'database/src/lib/free-vend-setting.ts',
   // A recompute request names the station by its id; a station on no circuit matches nothing.
-  // Held stations of the site the cycle names, by id.
-  'database/src/lib/load-management-held-stations.ts',
   'database/src/lib/load-management-recompute.ts',
   'database/src/lib/load-management-state.ts',
   'database/src/lib/load-management-tree.ts',
@@ -124,7 +124,7 @@ const BY_ID_ONLY = new Set([
   'services/src/ai-evidence/station.ts',
   // The protocol of the planned stations, by their ids.
   'services/src/fleet-invoice.service.ts',
-  // The held stations an alert names, by their ids.
+  // The unbound stations a breach alert names, by their ids.
   'services/src/load-management-held-alert.ts',
   // The configuration and unit EVSEs of the stations a cycle sends limits to, by their ids.
   'services/src/load-management-send.ts',
@@ -144,8 +144,6 @@ const BY_ID_ONLY = new Set([
   'services/src/station-limit-check.service.ts',
   'services/src/station-sim.service.ts',
   'services/src/support-case-notify.ts',
-  // The station row of a TxProfile send, by its OCPP identity.
-  'services/src/tx-profile-record.ts',
   'worker/src/driver-ai/analyze.ts',
   'worker/src/handlers/certificate-expiration-check.ts',
   'worker/src/handlers/offline-command-cleanup.ts',

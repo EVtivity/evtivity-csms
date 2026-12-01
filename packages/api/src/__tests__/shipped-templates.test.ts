@@ -14,7 +14,7 @@ const TEMPLATE_DIRS = [API_TEMPLATES_DIR, OCPP_TEMPLATES_DIR];
 const PACKAGES_DIR = fileURLToPath(new URL('../../..', import.meta.url));
 
 // Every shipped template is localized into each language the dashboards ship.
-const TRANSLATED_LANGUAGES = ['de', 'es', 'ko', 'zh', 'zh-TW'];
+const TRANSLATED_LANGUAGES = ['de', 'es', 'zh', 'zh-TW'];
 
 function listTemplates(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -193,14 +193,11 @@ describe('notification subjects', () => {
 
 // Chinese terms: driver is 驾驶员 / 駕駛員, firmware is 固件, a charging station
 // is 充电桩 / 充電樁 and a site is 充电站 / 充電站, never 站点 / 站點, in both scripts.
-// Korean: driver is 운전자.
 // Bare 驾驶 / 駕駛 passes only in its verb and compound senses (燃油驾驶避免,
 // 驾驶里程, 副驾驶, 自动驾驶). The docs label check uses the same patterns.
 const FORBIDDEN_TERMS: Record<string, RegExp> = {
   zh: /司机|驾驶人|韧体|站点|(?<![副动])驾驶(?![员避里距不着车])/gu,
   'zh-TW': /司機|駕駛人|韌體|站點|(?<![副動])駕駛(?![員避里距不著車])/gu,
-  // Korean: a driver is 운전자, never 드라이버 (owner decision 2026-10-11).
-  ko: /드라이버/gu,
 };
 
 describe('notification template terms', () => {
@@ -211,7 +208,7 @@ describe('notification template terms', () => {
     }),
   );
 
-  it('finds the Chinese and Korean templates', () => {
+  it('finds the Chinese templates', () => {
     expect(termFiles.length).toBeGreaterThan(100);
   });
 

@@ -22,11 +22,10 @@ import {
 import en from '../../i18n/locales/en.json';
 import de from '../../i18n/locales/de.json';
 import es from '../../i18n/locales/es.json';
-import ko from '../../i18n/locales/ko.json';
 import zh from '../../i18n/locales/zh.json';
 import zhTW from '../../i18n/locales/zh-TW.json';
 
-const LOCALES = { en, de, es, ko, zh, 'zh-TW': zhTW };
+const LOCALES = { en, de, es, zh, 'zh-TW': zhTW };
 
 describe('fleet departure alert events', () => {
   it('lists the at-risk and missed departure events as operator events with their variables', () => {
@@ -236,7 +235,7 @@ describe('OCPP event groups', () => {
     expect(OCPP_EVENT_TYPES).toEqual(OCPP_NOTIFICATION_EVENT_TYPES);
   });
 
-  it('list every OCPP and station event with templates, in all six languages', () => {
+  it('list every OCPP and station event with templates, in all five languages', () => {
     const listed = new Set<string>(OCPP_NOTIFICATION_EVENT_TYPES);
     const byLanguage = new Map<string, Set<string>>();
     for (const path of Object.keys(OCPP_TEMPLATES)) {

@@ -52,6 +52,27 @@ export interface ModelCar {
   refusesSwitch: boolean;
   /** It was charging when its station, which ignores a 0 A pause, got a new limit: it keeps 6 A. */
   keepsFloor?: boolean;
+  /**
+   * The cycle (`Harness.cyclesStarted`) that first read the car after it began
+   * to keep its 6 A: the CSMS counts the reading from then on (R2). Absent: no
+   * cycle read it yet.
+   */
+  floorReadCycle?: number;
+  /**
+   * Its station replaced its TxDefaultProfile while it charged and keeps the one
+   * before for the transaction until `untilMs` (null: the EVSE rating), I13.
+   */
+  keptDefault?: {
+    profile: ModelProfile | null;
+    sinceMs: number;
+    untilMs: number;
+    /** When the station accepted the default the car did not take. */
+    acceptedMs: number;
+  };
+  /** What the latest cycle read of the car: its current per phase, A, and when. */
+  read?: { atMs: number; a: number };
+  /** The car follows a lowered default this long, then climbs back to the default before (I13). */
+  climbsAtMs?: number;
 }
 
 export interface ModelUnit {
@@ -59,6 +80,8 @@ export interface ModelUnit {
   /** The box fuse, A per phase. */
   budgetA: number;
   phases: 1 | 3;
+  /** The box is rated for continuous load: it carries its whole fuse rating (M1). */
+  ratedContinuous?: boolean;
 }
 
 export interface ModelStation {
@@ -86,14 +109,39 @@ export interface ModelStation {
   minPowerKw: number;
   /** Refuses every ChargingStationMaxProfile, as a master with extenders does (discussion 64). */
   refusesStationMax?: boolean;
+  /** Refuses every credit profile (a station max profile at stack level 2), accepts the rest (review L2). */
+  refusesCredit?: boolean;
   /** An OCPP 2.x station that reports MaxExternalConstraintsId: the CSMS knows its profile ids. */
   reportsProfileId?: boolean;
   /** The operator's limit method; a connector method holds the station by its TxDefaultProfiles. */
   limitMethod?: 'station_max' | 'evse_defaults_l0' | 'evse_defaults_l1' | null;
   /** Accepts a 0 A limit but each AC car keeps drawing 6 A on its phases. */
   pauseIgnored?: boolean;
-  /** A Charging Limit Check holds the station: a run is open, or test profiles await their clear. */
-  limitCheck?: { open: boolean; pendingTestProfiles: number } | null;
+  /**
+   * A station with an unrated EVSE, installed to code (NEC 625.41, 210.19,
+   * 210.20): its cars together draw at most its circuit's continuous capacity,
+   * A per phase (80 percent of the breaker). Absent: no such bound.
+   */
+  installedMaxA?: number;
+  /**
+   * Firmware before OCPP 1.6 errata 3.8: accepts a new TxDefaultProfile but a
+   * running transaction keeps the one it had for this long, ms (I13).
+   */
+  keepsTxDefaultMs?: number | null;
+  /**
+   * Firmware that follows a lowered default first, then lets a running
+   * transaction climb back to the one before after this long, ms (I13).
+   */
+  climbsAfterMs?: number | null;
+  /**
+   * Firmware that drops the limit it holds when a cut never answered fails to
+   * install (review L1): the station runs above its old limit, up to its rating.
+   */
+  dropsOnLostCut?: boolean;
+  /** How many held limits the station dropped on an unanswered cut (review L1). */
+  lostCutDrops?: number;
+  /** How many times a car of the station kept its earlier default (I13). */
+  keptDefaults?: number;
 }
 
 /** The OCPP composite: the highest stack level of a purpose that is valid now. */
@@ -181,10 +229,46 @@ export function evseCapA(
     evse.kind === 'dc'
       ? (evse.ratingKw * 1000) / (PHASE_VOLTAGE_V * 3)
       : Math.min(evse.ratingA, car.maxA);
+  const capOf = (tx: ModelProfile | null): number => {
+    if (tx == null) return ratingA;
+    const txA = tx.unit === 'A' ? tx.limit : tx.limit / (PHASE_VOLTAGE_V * phases.length);
+    return Math.max(0, Math.min(ratingA, txA));
+  };
   const tx = txLimit(station, evse, car, nowMs);
-  if (tx == null) return ratingA;
-  const txA = tx.unit === 'A' ? tx.limit : tx.limit / (PHASE_VOLTAGE_V * phases.length);
-  return Math.max(0, Math.min(ratingA, txA));
+  const cap = capOf(tx);
+  // A transaction that keeps its earlier default draws up to the higher of both (I13).
+  const kept = car.keptDefault;
+  // How long a car keeps a default runs on real time, not on the (lagging) station clock.
+  if (kept != null && keptNow(kept) && (tx == null || tx.purpose === 'TxDefaultProfile')) {
+    return Math.max(cap, capOf(kept.profile));
+  }
+  return cap;
+}
+
+/** True while a car still keeps its earlier default (real time). */
+function keptNow(kept: { sinceMs: number; untilMs: number }): boolean {
+  const nowMs = Date.now();
+  return kept.sinceMs <= nowMs && nowMs < kept.untilMs;
+}
+
+/** True when `next` holds less than `before` (the same unit; a unit change counts as lower). */
+function lowers(next: ModelProfile, before: ModelProfile): boolean {
+  return next.unit !== before.unit || next.limit < before.limit;
+}
+
+/** The TxDefaultProfile a transaction on `evse` runs under now (its own EVSE's, else the station's). */
+function defaultOf(station: ModelStation, evseNumber: number, nowMs: number): ModelProfile | null {
+  const own = top(
+    station.profiles.filter((p) => p.purpose === 'TxDefaultProfile' && p.evseId === evseNumber),
+    nowMs,
+  );
+  return (
+    own ??
+    top(
+      station.profiles.filter((p) => p.purpose === 'TxDefaultProfile' && p.evseId === 0),
+      nowMs,
+    )
+  );
 }
 
 interface Draw {
@@ -232,7 +316,10 @@ function limitedPhaseKw(station: ModelStation, phase: Phase, nowMs: number): num
   const list = draws(station, nowMs).filter((d) => d.phases.includes(phase));
   const limit = stationLimit(station, nowMs);
   const extra = localGenerationKw(station, nowMs);
-  const open = list.reduce((sum, d) => sum + d.capA, 0);
+  const open = Math.min(
+    list.reduce((sum, d) => sum + d.capA, 0),
+    station.installedMaxA ?? Number.POSITIVE_INFINITY,
+  );
   if (limit == null) return (open * PHASE_VOLTAGE_V) / 1000 + extra;
   if (limit.unit === 'A') return (Math.min(open, limit.limit) * PHASE_VOLTAGE_V) / 1000 + extra;
   // A W limit bounds the total: a car on fewer phases puts more of it on this one.
@@ -243,7 +330,7 @@ function limitedPhaseKw(station: ModelStation, phase: Phase, nowMs: number): num
     budgetA -= x * d.phases.length;
     taken += x;
   }
-  return (taken * PHASE_VOLTAGE_V) / 1000 + extra;
+  return (Math.min(taken, open) * PHASE_VOLTAGE_V) / 1000 + extra;
 }
 
 /** The most the station's cars can draw in all, kW. */
@@ -259,14 +346,24 @@ function limitedTotalKw(station: ModelStation, nowMs: number): number {
   const list = draws(station, nowMs);
   const limit = stationLimit(station, nowMs);
   const extra = localGenerationKw(station, nowMs);
-  const open = list.reduce((sum, d) => sum + d.capA * d.phases.length, 0);
+  const installed = station.installedMaxA ?? Number.POSITIVE_INFINITY;
+  // The installed bound caps each phase; the open draw is the sum of the phases.
+  const open = PHASES.reduce(
+    (sum, phase) =>
+      sum +
+      Math.min(
+        list.filter((d) => d.phases.includes(phase)).reduce((s, d) => s + d.capA, 0),
+        installed,
+      ),
+    0,
+  );
   if (limit == null) return (open * PHASE_VOLTAGE_V) / 1000 + extra;
   if (limit.unit === 'W')
     return Math.min((open * PHASE_VOLTAGE_V) / 1000, limit.limit / 1000) + extra;
   let totalA = 0;
   for (const phase of PHASES) {
     const onPhase = list.filter((d) => d.phases.includes(phase)).reduce((s, d) => s + d.capA, 0);
-    totalA += Math.min(onPhase, limit.limit);
+    totalA += Math.min(onPhase, installed, limit.limit);
   }
   return (totalA * PHASE_VOLTAGE_V) / 1000 + extra;
 }
@@ -320,9 +417,12 @@ export function enforcedStationKw(station: ModelStation, nowMs: number): number 
 /**
  * What a station on the connector method enforces, kW in the CSMS terms: each
  * EVSE at its own TxDefaultProfile (A on every circuit phase), else its rating;
- * the station max profile on top when it holds one.
+ * the station max profile on top when it holds one. `asRead`: a car that keeps
+ * an earlier default counts at it in full only while no cycle read the car since
+ * the acceptance, and then at most at what that read showed (the counting rule
+ * lags by one meter interval: a climb counts from the next reading).
  */
-export function evseDefaultsKw(station: ModelStation, nowMs: number): number {
+export function evseDefaultsKw(station: ModelStation, nowMs: number, asRead = false): number {
   const phases = station.circuit === 'single' || station.singlePhaseCharger ? 1 : 3;
   let sum = 0;
   for (const evse of station.evses) {
@@ -347,21 +447,74 @@ export function evseDefaultsKw(station: ModelStation, nowMs: number): number {
       );
     const ratingKw =
       evse.kind === 'dc' ? evse.ratingKw : (evse.ratingA * PHASE_VOLTAGE_V * phases) / 1000;
-    const kw =
-      own == null
+    const kwOf = (p: ModelProfile | null): number =>
+      p == null
         ? ratingKw
-        : own.unit === 'W'
-          ? own.limit / 1000
-          : (own.limit * PHASE_VOLTAGE_V * phases) / 1000;
-    sum += Math.min(ratingKw, kw);
+        : p.unit === 'W'
+          ? p.limit / 1000
+          : (p.limit * PHASE_VOLTAGE_V * phases) / 1000;
+    // A transaction that keeps its earlier default holds the higher of both (I13).
+    const kept = car?.keptDefault;
+    // What a car keeping its earlier default can draw is its own most (a reading of
+    // it at the new limit is all the CSMS can see), never above that default.
+    const ownKw =
+      car == null
+        ? 0
+        : evse.kind === 'dc'
+          ? evse.ratingKw
+          : (Math.min(evse.ratingA, car.maxA) * PHASE_VOLTAGE_V * phases) / 1000;
+    const read = car?.read;
+    const readSince = asRead && kept != null && read != null && read.atMs >= kept.acceptedMs;
+    // A reading counts in the terms of the EVSE's own default: a W default bounds the total.
+    const readKw =
+      read == null || car == null
+        ? 0
+        : own?.unit === 'W'
+          ? (read.a * PHASE_VOLTAGE_V * carPanelPhases(station, evse, car).length) / 1000
+          : (read.a * PHASE_VOLTAGE_V * phases) / 1000;
+    const keptKw =
+      tx == null && kept != null && keptNow(kept)
+        ? Math.min(kwOf(kept.profile), ownKw, readSince ? readKw : Number.POSITIVE_INFINITY)
+        : 0;
+    sum += Math.min(ratingKw, Math.max(kwOf(own), keptKw));
   }
   const withGeneration = sum + localGenerationKw(station, nowMs);
   const limit = enforcedStationKw(station, nowMs);
   return limit == null ? withGeneration : Math.min(withGeneration, limit);
 }
 
+/** Records what a cycle reads of every car of an online station (offline readings age out). */
+export function recordCycleReads(station: ModelStation, nowMs: number): void {
+  if (!station.online) return;
+  const draws = actualDraws(station, nowMs);
+  for (const [evseNumber, car] of station.cars) {
+    car.read = { atMs: nowMs, a: draws.get(evseNumber)?.a ?? 0 };
+  }
+}
+
 /** Applies an accepted SetChargingProfile: the same id, or the same slot, is replaced. */
 export function applyProfile(station: ModelStation, profile: ModelProfile): void {
+  // Firmware before errata 3.8 keeps a running transaction at the default it had (I13).
+  // A climbing one follows first and climbs back for the rest of the transaction.
+  const climbMs = station.climbsAfterMs ?? 0;
+  const keepMs = station.keepsTxDefaultMs ?? (station.climbsAfterMs != null ? 1_000_000_000 : null);
+  if (keepMs != null && profile.purpose === 'TxDefaultProfile') {
+    const nowMs = Date.now();
+    for (const [evseNumber, car] of station.cars) {
+      if (profile.evseId !== 0 && profile.evseId !== evseNumber) continue;
+      if (car.keptDefault != null && nowMs < car.keptDefault.untilMs) continue;
+      const before = defaultOf(station, evseNumber, nowMs);
+      // Only a default the new one lowers is kept.
+      if (before != null && !lowers(profile, before)) continue;
+      car.keptDefault = {
+        profile: before == null ? null : { ...before },
+        sinceMs: nowMs + climbMs,
+        untilMs: nowMs + climbMs + keepMs,
+        acceptedMs: nowMs,
+      };
+      station.keptDefaults = (station.keptDefaults ?? 0) + 1;
+    }
+  }
   station.profiles = station.profiles.filter(
     (p) =>
       p.id !== profile.id &&
@@ -374,7 +527,17 @@ export function applyProfile(station: ModelStation, profile: ModelProfile): void
   );
   station.profiles.push(profile);
   // A station that ignores a 0 A pause keeps every car already charging at its 6 A.
-  if (station.pauseIgnored === true) for (const car of station.cars.values()) car.keepsFloor = true;
+  keepFloors(station);
+}
+
+/** A station that ignores a 0 A pause: every car it has keeps drawing its 6 A from now on. */
+export function keepFloors(station: ModelStation): void {
+  if (station.pauseIgnored !== true) return;
+  for (const car of station.cars.values()) {
+    if (car.keepsFloor === true) continue;
+    car.keepsFloor = true;
+    delete car.floorReadCycle;
+  }
 }
 
 /** Applies an accepted ClearChargingProfile; true when it removed a profile. */
@@ -456,7 +619,7 @@ export function actualDraws(
   station: ModelStation,
   nowMs: number,
 ): Map<number, { a: number; kw: number; phases: Phase[] }> {
-  const items: Array<{ evse: number; phases: Phase[]; capA: number }> = [];
+  const items: Array<{ evse: number; phases: Phase[]; capA: number; floor: boolean }> = [];
   for (const evse of station.evses) {
     const car = station.cars.get(evse.number);
     if (car == null) continue;
@@ -464,22 +627,24 @@ export function actualDraws(
       evse: evse.number,
       phases: carPanelPhases(station, evse, car),
       capA: evseCapA(station, evse, car, nowMs),
+      // A car that ignores a 0 A pause draws its 6 A, and the station measures it.
+      floor: station.pauseIgnored === true && evse.kind !== 'dc' && car.keepsFloor === true,
     });
   }
   const limit = stationLimit(station, nowMs);
   const at = (level: number): number[] => items.map((i) => Math.min(i.capA, level));
+  const installed = station.installedMaxA;
   const fits = (level: number): boolean => {
-    if (limit == null) return true;
     const x = at(level);
+    const onPhase = (p: Phase): number =>
+      items.reduce((s, i, k) => s + (i.phases.includes(p) ? (x[k] ?? 0) : 0), 0);
+    if (installed != null && PHASES.some((p) => onPhase(p) > installed + 1e-9)) return false;
+    if (limit == null) return true;
     if (limit.unit === 'W') {
       const used = items.reduce((s, i, k) => s + (x[k] ?? 0) * i.phases.length, 0);
       return used * PHASE_VOLTAGE_V <= limit.limit + 1e-9;
     }
-    return PHASES.every(
-      (p) =>
-        items.reduce((s, i, k) => s + (i.phases.includes(p) ? (x[k] ?? 0) : 0), 0) <=
-        limit.limit + 1e-9,
-    );
+    return PHASES.every((p) => onPhase(p) <= limit.limit + 1e-9);
   };
   let lo = 0;
   let hi = Math.max(0, ...items.map((i) => i.capA));
@@ -494,7 +659,7 @@ export function actualDraws(
   const levels = at(hi);
   const result = new Map<number, { a: number; kw: number; phases: Phase[] }>();
   items.forEach((i, k) => {
-    const a = levels[k] ?? 0;
+    const a = Math.max(levels[k] ?? 0, i.floor ? 6 : 0);
     result.set(i.evse, { a, kw: (a * PHASE_VOLTAGE_V * i.phases.length) / 1000, phases: i.phases });
   });
   return result;

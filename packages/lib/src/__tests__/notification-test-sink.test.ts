@@ -248,7 +248,7 @@ describe('senders with the test sink', () => {
     const fetchSpy = stubFetch();
     const results = await sendExpoPush(
       [{ to: TOKEN, title: 'Charging', body: 'Started', data: { eventType: 'session.Started' } }],
-      { eventType: 'session.Started', language: 'ko' },
+      { eventType: 'session.Started', language: 'zh' },
     );
     expect(results).toEqual([{ token: TOKEN, ok: true, unregistered: false }]);
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
@@ -257,7 +257,7 @@ describe('senders with the test sink', () => {
       channel: 'push',
       to: TOKEN,
       eventType: 'session.Started',
-      language: 'ko',
+      language: 'zh',
       title: 'Charging',
       body: 'Started',
       data: { eventType: 'session.Started' },

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { TFunction } from 'i18next';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -33,7 +34,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
-import { LoadManagement } from '../LoadManagement';
+import { LoadManagement, historyProfileLabel } from '../LoadManagement';
 
 interface AllocationLogRow {
   stationId: string;
@@ -156,11 +157,21 @@ describe('LoadManagement allocations history', () => {
     expect(screen.getByText('CS-0912').closest('div')?.textContent).toContain('4.9 kW');
     // The EVSE rows stay collapsed until the station opens.
     expect(screen.queryByText('Box 1')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /CS-0912/ }));
+    // The toggle holds no other button, and a station without EVSE rows has no toggle.
+    expect(document.querySelectorAll('button button')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'CS-1278' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'CS-0912' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     // The EVSE rows sit under their boxes with their limit in the sent unit.
     expect(screen.getByText('Box 1')).toBeTruthy();
     expect(screen.getByText('loadManagement.evse 1').closest('div')?.textContent).toContain(
       '4.9 kW',
+    );
+    // Each EVSE row names the profile it sent.
+    expect(screen.getByText('loadManagement.evse 1').closest('div')?.textContent).toContain(
+      'loadManagement.limitMethodTxDefault {"level":1}',
     );
     expect(screen.getByText('Box 2')).toBeTruthy();
     expect(screen.getByText('loadManagement.evse 3').closest('div')?.textContent).toContain(
@@ -186,7 +197,9 @@ describe('LoadManagement allocations history', () => {
     });
     await openHistory();
     await screen.findByText('CS-1278');
-    fireEvent.click(screen.getByRole('button', { name: 'common.view' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'loadManagement.viewProfileFor {"target":"CS-1278"}' }),
+    );
     expect(screen.getByRole('heading', { name: 'stations.chargingProfileDetails' })).toBeTruthy();
     expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
   });
@@ -212,6 +225,43 @@ describe('LoadManagement allocations history', () => {
     expect(screen.getByText(/loadManagement\.historyDraw/).textContent).toContain('12.5');
     expect(screen.getByText(/loadManagement\.historyAvailable/).textContent).toContain('7.5');
     expect(screen.getByText(/loadManagement\.historyLimit/).textContent).toContain('20');
+  });
+
+  it('shows loading, then an error with Retry, never the empty text', async () => {
+    let fail: (err: Error) => void = () => undefined;
+    apiMock.get.mockImplementation((url: string) => {
+      if (url.includes('/load-management/history')) {
+        return new Promise((_resolve, reject) => {
+          fail = reject;
+        });
+      }
+      return { config: { strategy: 'equal_share', isEnabled: true }, hierarchy: [], stations: [] };
+    });
+    renderTab();
+    await screen.findByText('loadManagement.noPanels');
+    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.show' }));
+    const panel = await screen.findByTestId('allocations-history');
+    expect(await within(panel).findByRole('status')).toBeTruthy();
+    expect(within(panel).queryByText('loadManagement.noAllocations')).toBeNull();
+    fail(new Error('down'));
+    expect(await within(panel).findByTestId('error-state')).toBeTruthy();
+    expect(within(panel).queryByText('loadManagement.noAllocations')).toBeNull();
+  });
+
+  it('names the whole-station profile in the station protocol', () => {
+    const t = ((key: string, o?: Record<string, unknown>) =>
+      o == null ? key : `${key}:${JSON.stringify(o)}`) as unknown as TFunction;
+    const row = STATION_ROW('CS-1', 1);
+    expect(historyProfileLabel(t, row, false)).toBe('ChargingStationMaxProfile');
+    expect(historyProfileLabel(t, row, true)).toBe('ChargePointMaxProfile');
+    expect(historyProfileLabel(t, { ...row, purpose: 'TxProfile' }, false)).toBe('TxProfile');
+    expect(historyProfileLabel(t, { ...row, purpose: null }, false)).toBeNull();
+    const tx = { ...row, purpose: 'TxDefaultProfile' };
+    expect(historyProfileLabel(t, { ...tx, stackLevel: 0 }, false)).toBe(
+      'loadManagement.limitMethodTxDefault:{"level":0}',
+    );
+    // An unknown stack level is not labelled level 0.
+    expect(historyProfileLabel(t, { ...tx, stackLevel: null }, false)).toBe('TxDefaultProfile');
   });
 
   it('shows the empty state when there is no history', async () => {

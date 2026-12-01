@@ -9,7 +9,6 @@ import { DRIVER_AI_NOTICE_VERSION } from '@evtivity/lib/driver-ai';
 import en from '../../i18n/locales/en.json';
 import de from '../../i18n/locales/de.json';
 import es from '../../i18n/locales/es.json';
-import ko from '../../i18n/locales/ko.json';
 import zh from '../../i18n/locales/zh.json';
 import zhTW from '../../i18n/locales/zh-TW.json';
 
@@ -114,8 +113,8 @@ describe('NewSupportCase driver AI consent', () => {
     expect(screen.queryByText('ai.dataNotice.body')).toBeNull();
   });
 
-  it('TC-AI-AD-13: the data note keys are present in all six locales', () => {
-    for (const [lang, locale] of Object.entries({ en, de, es, ko, zh, 'zh-TW': zhTW })) {
+  it('TC-AI-AD-13: the data note keys are present in all five locales', () => {
+    for (const [lang, locale] of Object.entries({ en, de, es, zh, 'zh-TW': zhTW })) {
       const notice = (
         locale as {
           supportCases?: { ai?: { dataNotice?: { title?: string; body?: string } } };
@@ -257,8 +256,8 @@ describe('NewSupportCase subject and submit', () => {
     expect(screen.queryByText('common.creating')).toBeNull();
   });
 
-  it('has the default subject in all six locales with the station variable', () => {
-    for (const locale of [en, de, es, ko, zh, zhTW]) {
+  it('has the default subject in all five locales with the station variable', () => {
+    for (const locale of [en, de, es, zh, zhTW]) {
       const value = (locale as { supportCases: { defaultSubject?: string } }).supportCases
         .defaultSubject;
       expect(value).toContain('{{station}}');

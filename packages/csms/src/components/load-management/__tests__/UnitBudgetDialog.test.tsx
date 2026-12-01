@@ -98,7 +98,11 @@ describe('UnitBudgetDialog', () => {
     });
     save();
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalledWith(URL, { kind: 'ac', maxCurrentA: 32 });
+      expect(apiMock.put).toHaveBeenCalledWith(URL, {
+        kind: 'ac',
+        maxCurrentA: 32,
+        ratedContinuous: false,
+      });
     });
     await waitFor(() => {
       expect(onClose).toHaveBeenCalled();
@@ -116,7 +120,12 @@ describe('UnitBudgetDialog', () => {
     });
     save();
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalledWith(URL, { kind: 'ac', maxCurrentA: 16, phases: 1 });
+      expect(apiMock.put).toHaveBeenCalledWith(URL, {
+        kind: 'ac',
+        maxCurrentA: 16,
+        phases: 1,
+        ratedContinuous: false,
+      });
     });
   });
 
@@ -149,7 +158,33 @@ describe('UnitBudgetDialog', () => {
     });
     save();
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalledWith(URL, { kind: 'dc', maxPowerKw: 150 });
+      expect(apiMock.put).toHaveBeenCalledWith(URL, {
+        kind: 'dc',
+        maxPowerKw: 150,
+        ratedContinuous: false,
+      });
+    });
+  });
+
+  it('sends a budget rated for continuous load and shows a stored one checked', async () => {
+    apiMock.put.mockResolvedValue({});
+    renderDialog({
+      ...AC_UNIT,
+      budget: { kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null, ratedContinuous: true },
+    });
+    const box = screen.getByLabelText<HTMLInputElement>('loadManagement.unitBudgetRatedContinuous');
+    expect(box.checked).toBe(true);
+    expect(screen.getByText('loadManagement.unitBudgetRatedContinuousHint')).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(box);
+    save();
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(URL, {
+        kind: 'ac',
+        maxCurrentA: 32,
+        phases: 3,
+        ratedContinuous: true,
+      });
     });
   });
 

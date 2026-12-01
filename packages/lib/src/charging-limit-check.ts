@@ -57,10 +57,6 @@ export const LIMIT_CHECK_SHAPES = [
 ] as const;
 export type LimitCheckShape = (typeof LIMIT_CHECK_SHAPES)[number];
 
-export function isLimitCheckShape(value: unknown): value is LimitCheckShape {
-  return typeof value === 'string' && (LIMIT_CHECK_SHAPES as readonly string[]).includes(value);
-}
-
 /**
  * The order the check tries the shapes in: the whole-station limit, then the
  * EVSE Default Limits levels 1 and 0.
@@ -83,7 +79,7 @@ export function limitCheckStepOrder(): LimitCheckStepId[] {
 }
 
 /** What a sending step does for its shape: the acceptance, the update in place, the pause. */
-export type LimitCheckStepRole = 'shape' | 'update' | 'pause';
+type LimitCheckStepRole = 'shape' | 'update' | 'pause';
 
 /** The three sending steps of one shape. */
 export function shapeStepIds(
@@ -263,11 +259,11 @@ export function isLimitCheckProfileId(profileId: number): boolean {
 }
 
 /** Tolerance when a composite limit is compared with the limit sent. */
-export function limitTolerance(unit: LimitCheckUnit): number {
+function limitTolerance(unit: LimitCheckUnit): number {
   return unit === 'A' ? 0.1 : 1;
 }
 
-export interface EvseRating {
+interface EvseRating {
   ac: boolean;
   maxCurrentA: number | null;
   maxPowerKw: number | null;
@@ -397,7 +393,7 @@ export function slotConflicts(
   return conflicts;
 }
 
-export type CompositeReading =
+type CompositeReading =
   | { kind: 'limit'; limit: number }
   | { kind: 'none' }
   | { kind: 'unavailable'; reason: string };
@@ -419,7 +415,7 @@ export function compositeReading(
 }
 
 /** Every period limit of a composite answer, for the 1.6 composite gate. */
-export function compositePeriods(
+function compositePeriods(
   reply: Record<string, unknown> | null | undefined,
 ): Array<{ startPeriod: number; limit: number }> {
   const schedule = reply?.['schedule'] as Record<string, unknown> | undefined;
@@ -534,13 +530,20 @@ export function emptyStep(id: LimitCheckStepId): LimitCheckStep {
   };
 }
 
-export type LimitMethodStatus = 'confirmed' | 'not_confirmed' | 'out_of_date' | 'failed';
+export type LimitMethodStatus =
+  | 'confirmed'
+  | 'not_confirmed'
+  | 'not_checked'
+  | 'out_of_date'
+  | 'failed';
 
 /**
  * The method status of a station: Confirmed when its method (no pick: the
  * Whole-Station Limit, which then runs) is the method the newest finished run passed on the
  * station's current firmware, Out of date when a run on other firmware passed
- * it, Failed when the newest completed run passed no shape.
+ * it, Not Confirmed when a method passed but the station uses another, Failed
+ * when the newest completed run passed no shape, Not Checked without a finished
+ * run that passed or failed (none, or one cancelled or left incomplete).
  */
 export function limitMethodStatus(input: {
   stationMethod: string | null;
@@ -553,12 +556,12 @@ export function limitMethodStatus(input: {
   } | null;
 }): LimitMethodStatus {
   const run = input.newestFinished;
-  if (run == null) return 'not_confirmed';
+  if (run == null) return 'not_checked';
   const passed = passedMethod(run.result);
   if (passed != null && passed === (input.stationMethod ?? 'station_max')) {
     const sameFirmware = (run.firmwareVersion ?? null) === (input.stationFirmware ?? null);
     return sameFirmware && run.outOfDateAt == null ? 'confirmed' : 'out_of_date';
   }
-  if (run.status === 'completed' && passed == null) return 'failed';
+  if (passed == null) return run.status === 'completed' ? 'failed' : 'not_checked';
   return 'not_confirmed';
 }

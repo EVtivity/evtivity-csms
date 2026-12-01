@@ -306,7 +306,7 @@ const userParams = z.object({
 // (frontend/i18n.md). An arbitrary string would persist and then break the
 // i18n loader on the next session. Matches the portal driver enum.
 const userLanguageEnum = z
-  .enum(['en', 'de', 'es', 'ko', 'zh', 'zh-TW'])
+  .enum(['en', 'de', 'es', 'zh', 'zh-TW'])
   .describe('Preferred language code (one of the 6 CSMS-supported locales)');
 
 const updateUserBody = z.object({

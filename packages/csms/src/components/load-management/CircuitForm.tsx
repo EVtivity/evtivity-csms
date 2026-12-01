@@ -48,6 +48,31 @@ interface CircuitStatus {
 const ROTATION_LETTER_PHASE: Record<string, string> = { R: 'L1', S: 'L2', T: 'L3' };
 
 /** The panel phase that station phase `index` (0 for L1) is wired to. */
+// Nominal line to line voltage of each three-phase phase to neutral panel
+// voltage (208Y/120, 380Y/220, 400Y/230, 415Y/240, 480Y/277).
+const LINE_TO_LINE_V: Readonly<Record<number, number>> = {
+  120: 208,
+  220: 380,
+  230: 400,
+  240: 415,
+  277: 480,
+};
+
+/**
+ * Voltage and phase count of a circuit as its label shows them: one conductor
+ * phase is single phase at the phase to neutral voltage, two are single phase
+ * at the line to line voltage, three are three phase at both.
+ */
+export function circuitSupplyLabel(
+  usedVoltageV: number,
+  conductorPhases: number,
+): { voltage: string; threePhase: boolean } {
+  if (conductorPhases <= 1) return { voltage: String(usedVoltageV), threePhase: false };
+  const lineV = LINE_TO_LINE_V[usedVoltageV] ?? Math.round(usedVoltageV * Math.sqrt(3));
+  if (conductorPhases === 2) return { voltage: String(lineV), threePhase: false };
+  return { voltage: `${String(usedVoltageV)}/${String(lineV)}`, threePhase: true };
+}
+
 function panelPhaseOf(rotation: string, index: number): string {
   return ROTATION_LETTER_PHASE[rotation.charAt(index)] ?? '';
 }
@@ -109,6 +134,7 @@ export function CircuitForm({
 
   const conductorPhases = circuitConductorPhases(phaseConnections, panelPhases);
   const maxContinuousKw = computeMaxContinuousKw(breakerRatingAmps, usedVoltageV, conductorPhases);
+  const supply = circuitSupplyLabel(usedVoltageV, conductorPhases);
   // A rotation names three phases, so a circuit on fewer has none.
   const sentPhaseRotation = conductorPhases === 3 ? phaseRotation : null;
 
@@ -262,7 +288,12 @@ export function CircuitForm({
               </p>
               <p className="text-lg font-semibold">{formatNumber(maxContinuousKw, 1)} kW</p>
               <p className="text-xs text-muted-foreground">
-                {t('loadManagement.necRule')} ({usedVoltageV}V, {panelPhases}ph)
+                {t(
+                  supply.threePhase
+                    ? 'loadManagement.necRuleThreePhases'
+                    : 'loadManagement.necRuleOnePhase',
+                  { voltage: supply.voltage },
+                )}
               </p>
             </div>
           </DialogBody>

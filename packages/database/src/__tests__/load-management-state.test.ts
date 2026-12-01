@@ -5,9 +5,6 @@ import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
 import {
   applyStationLimitEvent,
-  clearEvseLimitsRefused,
-  EVSE_LIMIT_REFUSAL_WINDOW_MS,
-  markEvseLimitsRefused,
   stationEntryAfterEvent,
   writeLoadManagementRecords,
   allocationsAfterStationEvent,
@@ -18,58 +15,6 @@ interface Call {
   text: string;
   values: unknown[];
 }
-
-function makeSql(result: unknown): { sql: postgres.Sql; calls: Call[] } {
-  const calls: Call[] = [];
-  const fn = (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown> => {
-    calls.push({ text: strings.join('?'), values });
-    return Promise.resolve(result);
-  };
-  return { sql: fn as unknown as postgres.Sql, calls };
-}
-
-describe('markEvseLimitsRefused', () => {
-  it('counts a refusal of a live transaction in its stored EVSE limits and falls back after three', async () => {
-    const { sql, calls } = makeSql([{ marked: 1 }]);
-    expect(await markEvseLimitsRefused(sql, 'sta_1', 'tx-1')).toBe(true);
-    const text = calls[0]?.text ?? '';
-    expect(text).toContain('SET evse_limit_refusals = CASE');
-    expect(text).toContain('THEN now()');
-    expect(text).toContain('cs.evse_limits_refused_at IS NULL');
-    expect(text).toContain("s.status = 'active'");
-    expect(text).toContain("v.x ->> 'transactionId' = ?");
-    expect(text).toContain('SET applied_at = NULL');
-    // Only the fallback sends again at once; a counted refusal waits for its backoff.
-    expect(text).toMatch(/SET applied_at = NULL\s+FROM marked/);
-    // Refusals count only within the window since the last one (24 h).
-    expect(text).toContain('cs.evse_limit_refusal_at < now() - make_interval');
-    expect(text).toContain('evse_limit_refusal_at = now()');
-    expect(EVSE_LIMIT_REFUSAL_WINDOW_MS).toBe(86_400_000);
-    expect(calls[0]?.values).toEqual([86400, 3, 86400, 86400, 3, 'sta_1', 3600, 'tx-1', 'tx-1']);
-  });
-
-  it('never counts a refusal for a transaction the station no longer has (TxNotFound)', async () => {
-    const { sql, calls } = makeSql([{ marked: 1 }]);
-    expect(await markEvseLimitsRefused(sql, 'sta_1', 'tx-1', 'TxNotFound')).toBe(false);
-    expect(calls).toHaveLength(0);
-  });
-
-  it('reports nothing marked when no row matched', async () => {
-    const { sql } = makeSql([{ marked: 0 }]);
-    expect(await markEvseLimitsRefused(sql, 'sta_1', 'tx-9')).toBe(false);
-  });
-});
-
-describe('clearEvseLimitsRefused', () => {
-  it('clears a stored refusal only', async () => {
-    const { sql, calls } = makeSql({ count: 1 });
-    expect(await clearEvseLimitsRefused(sql, 'sta_1')).toBe(true);
-    expect(calls[0]?.text).toContain('SET evse_limits_refused_at = NULL');
-    expect(calls[0]?.text).toContain('evse_limits_refused_at IS NOT NULL');
-    const none = makeSql({ count: 0 });
-    expect(await clearEvseLimitsRefused(none.sql, 'sta_1')).toBe(false);
-  });
-});
 
 describe('writeLoadManagementRecords', () => {
   function lockedSql(row: Record<string, unknown> | undefined): {
@@ -159,7 +104,14 @@ describe('stationEntryAfterEvent', () => {
       { ...base, rejectedUnits: ['W'] },
       { type: 'reply', accepted: true, commandId: 'c2', unit: 'W' },
     );
-    expect(ok['limit']).toEqual({ state: 'accepted', commandId: 'c2', sentKw: 8, mightKw: 8 });
+    expect(ok['limit']).toEqual({
+      state: 'accepted',
+      commandId: 'c2',
+      sentKw: 8,
+      mightKw: 8,
+      // The acceptance time: an EVSE counts at its earlier limit until a later reading.
+      acceptedAtMs: expect.any(Number),
+    });
     expect(ok['rejectedUnits']).toBeUndefined();
     // Every accepted reply records its unit: a station that accepted A stays on A limits.
     expect(ok['acceptedUnits']).toEqual(['W']);
@@ -196,13 +148,14 @@ describe('stationEntryAfterEvent', () => {
     expect(out['rejectedUnits']).toEqual(['A']);
   });
 
-  it('loses an unanswered send at the higher of sent and held, and leaves other commands', () => {
+  it('loses an unanswered cut with no bound, a raise at the raise, and leaves other commands', () => {
+    // A cut the station never answered leaves it unbound until it answers (seeds 1 and 13).
     const lost = stationEntryAfterEvent(base, {
       type: 'notSent',
       commandId: 'c2',
       transactionId: null,
     });
-    expect(lost['limit']).toMatchObject({ state: 'lost', mightKw: 20 });
+    expect(lost['limit']).toMatchObject({ state: 'lost', mightKw: null });
     // A lost raise counts at the raise: the station may have taken it.
     const raised = stationEntryAfterEvent(
       { ...base, limit: { state: 'awaiting', commandId: 'r', sentKw: 25, mightKw: 20 } },
@@ -224,66 +177,67 @@ describe('stationEntryAfterEvent', () => {
       limit: { state: 'accepted', commandId: 'e', sentKw: 4, mightKw: null },
     };
     const booted = stationEntryAfterEvent({ ...base, evses: [evse] }, { type: 'boot' });
-    // Unknown keeps the value last sent.
-    expect(booted['limit']).toEqual({ state: 'unknown', mightKw: null, sentKw: 8 });
+    expect(booted['limit']).toEqual({ state: 'unknown', mightKw: null });
     expect((booted['evses'] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
       state: 'unknown',
       mightKw: null,
-      sentKw: 4,
     });
     const held = { state: 'accepted', commandId: 'c2', sentKw: 8, mightKw: 8 };
     const cleared = stationEntryAfterEvent(
       { ...base, limit: held, evses: [evse] },
       { type: 'cleared' },
     );
-    expect(cleared['limit']).toEqual({ state: 'unknown', mightKw: null, sentKw: 8 });
+    expect(cleared['limit']).toEqual({ state: 'unknown', mightKw: null });
     // Answered in order: a send still waiting went out after the clear and decides.
     const waiting = stationEntryAfterEvent({ ...base, evses: [evse] }, { type: 'cleared' });
     expect(waiting['limit']).toEqual({ ...awaiting, mightKw: null });
     expect((cleared['evses'] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual(evse.limit);
   });
 
-  it('moves the EVSE record of a transaction, records an ISO 15118 send and drops a gone one', () => {
+  it('moves the EVSE record of a transaction by its reply and drops a gone one, retired too', () => {
     const evse = {
       transactionId: 't1',
-      limitKw: 4,
-      limit: { state: 'accepted', commandId: 'e1', sentKw: 4, mightKw: null },
+      limitKw: 7,
+      limit: { state: 'awaiting', commandId: 'e1', sentKw: 7, mightKw: 4 },
     };
     const entry = { ...base, evses: [evse] };
-    const iso = stationEntryAfterEvent(entry, {
-      type: 'evseSend',
-      transactionId: 't1',
-      commandId: 'iso',
-      kw: 7,
-    });
-    const isoLimit = (iso['evses'] as Array<Record<string, unknown>>)[0]?.['limit'];
-    expect(isoLimit).toEqual({ state: 'awaiting', commandId: 'iso', sentKw: 7, mightKw: 4 });
-    const answered = stationEntryAfterEvent(iso, {
+    const answered = stationEntryAfterEvent(entry, {
       type: 'evseReply',
       accepted: true,
-      commandId: 'iso',
+      commandId: 'e1',
       transactionId: 't1',
     });
     expect((answered['evses'] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
       state: 'accepted',
-      commandId: 'iso',
+      commandId: 'e1',
       sentKw: 7,
       mightKw: 7,
+      acceptedAtMs: expect.any(Number),
     });
-    const gone = stationEntryAfterEvent(iso, { type: 'evseGone', transactionId: 't1' });
+    const gone = stationEntryAfterEvent(entry, { type: 'evseGone', transactionId: 't1' });
     expect(gone['evses']).toBeUndefined();
-    // A send for a transaction without a record changes nothing.
+    // A retired TxProfile of the transaction goes with it, at TxNotFound or the transaction end.
+    const retired = { ...base, retiredEvses: [evse] };
+    expect(
+      stationEntryAfterEvent(retired, { type: 'evseGone', transactionId: 't1' })['retiredEvses'],
+    ).toBeUndefined();
+    expect(
+      stationEntryAfterEvent(retired, { type: 'txProfileEnded', transactionId: 't1' })[
+        'retiredEvses'
+      ],
+    ).toBeUndefined();
+    // A reply for a transaction without a record changes nothing.
     expect(
       stationEntryAfterEvent(entry, {
-        type: 'evseSend',
-        transactionId: 'tx',
+        type: 'evseReply',
+        accepted: true,
         commandId: 'x',
-        kw: 1,
+        transactionId: 'tx',
       }),
     ).toEqual(entry);
   });
 
-  it('backs off a refused TxProfile, but not one refused for the phase it named', () => {
+  it('backs off a refused TxProfile', () => {
     const evse = {
       ...base,
       evses: [
@@ -306,21 +260,9 @@ describe('stationEntryAfterEvent', () => {
       5_000,
     );
     expect(limitOf(refused)).toMatchObject({ state: 'refused', refusals: 1, retryAfterMs: 35_000 });
-    const phase = stationEntryAfterEvent(
-      evse,
-      {
-        type: 'evseReply',
-        accepted: false,
-        commandId: 'e1',
-        transactionId: 't',
-        phaseRefused: true,
-      },
-      5_000,
-    );
-    expect(limitOf(phase)).toEqual({ state: 'refused', commandId: 'e1', sentKw: 4, mightKw: null });
   });
 
-  it('keeps what a refused credit profile left the station holding', () => {
+  it('counts a refused credit profile with no bound, with a backoff', () => {
     const credit = {
       limit: { state: 'awaiting', commandId: 'cr', sentKw: 30, mightKw: 25 },
       until: '2026-11-24T12:00:00.000Z',
@@ -330,8 +272,8 @@ describe('stationEntryAfterEvent', () => {
       { type: 'creditReply', accepted: false, commandId: 'cr' },
     );
     expect((out['credit'] as Record<string, unknown>)['limit']).toMatchObject({
-      state: 'lost',
-      mightKw: 30,
+      state: 'refused',
+      mightKw: null,
       refusals: 1,
     });
   });
@@ -347,14 +289,14 @@ describe('stationEntryAfterEvent', () => {
       limit: { state: 'accepted', commandId: 'd1', sentKw: 4.14, mightKw: 4.14 },
     };
 
-    it('retires the defaults and, to EVSE defaults, the station limit; clears nothing', () => {
+    it('retires the defaults and keeps the station limit record; clears nothing', () => {
       const out = stationEntryAfterEvent(
         { ...base, evseDefaults: [dflt] },
         { type: 'methodChanged', toEvseDefaults: true },
       );
       expect(out).not.toHaveProperty('evseDefaults');
       expect(out['retiredDefaults']).toEqual([dflt]);
-      expect(out['retiredLimit']).toEqual({ state: 'unknown', mightKw: null });
+      expect(out).not.toHaveProperty('retiredLimit');
       expect(out['method']).toBe('evse_defaults');
       // The station limit record stays as it was: nothing is cleared at once.
       expect(out['limit']).toEqual(base['limit']);
@@ -363,37 +305,56 @@ describe('stationEntryAfterEvent', () => {
         toEvseDefaults: false,
       });
       expect(back).not.toHaveProperty('method');
-      // The retired limit has the station limit's id: a clear of it would remove the
-      // station limit again, so it goes and the limit is unknown until accepted (I4).
-      expect(back).not.toHaveProperty('retiredLimit');
-      expect(back['limit']).toMatchObject({ state: 'unknown', sentKw: base['limit'].sentKw });
+      expect(back['limit']).toEqual(base['limit']);
       expect(back['retiredDefaults']).toEqual([dflt]);
     });
 
-    it('drops the retired station limit only when its own clear resolves, the limit then unknown', () => {
+    it('back to the station limit keeps a send in flight answerable (I9, seed 6)', () => {
+      const awaiting = { state: 'awaiting', commandId: 's2', sentKw: 5.888, mightKw: null };
+      const there = stationEntryAfterEvent(
+        { ...base, limit: awaiting },
+        { type: 'methodChanged', toEvseDefaults: true },
+      );
+      const back = stationEntryAfterEvent(there, { type: 'methodChanged', toEvseDefaults: false });
+      expect(back['limit']).toEqual(awaiting);
+      const refused = stationEntryAfterEvent(back, {
+        type: 'reply',
+        accepted: false,
+        commandId: 's2',
+        unit: 'W',
+      });
+      expect(refused['limit']).toMatchObject({ state: 'refused', refusals: 1 });
+      expect((refused['limit'] as Record<string, unknown>)['retryAfterMs']).toEqual(
+        expect.any(Number),
+      );
+    });
+
+    it('counts the station limit with no bound once its clear went out, whatever the method', () => {
       const clearing = {
         ...base,
-        retiredLimit: {
-          state: 'clearing',
-          pendingClears: ['s1'],
-          pendingClearIds: [1_000_000_000],
-          mightKw: null,
-        },
+        method: 'evse_defaults',
+        limit: { state: 'awaiting', commandId: 's1', mightKw: 8 },
       };
+      const back = stationEntryAfterEvent(clearing, {
+        type: 'methodChanged',
+        toEvseDefaults: false,
+      });
+      expect(back['limit']).toEqual(clearing.limit);
       const out = stationEntryAfterEvent(clearing, {
         type: 'creditClearReply',
         resolved: true,
         commandId: 's1',
       });
-      expect(out).not.toHaveProperty('retiredLimit');
-      expect((out['limit'] as Record<string, unknown>)['state']).toBe('unknown');
+      // An accepted clear: the station holds no station limit, counted with no bound.
+      expect(out['limit']).toEqual({ state: 'accepted', commandId: 's1', mightKw: null });
       const refused = stationEntryAfterEvent(
         clearing,
         { type: 'creditClearReply', resolved: false, commandId: 's1' },
         5_000,
       );
-      expect(refused['retiredLimit']).toEqual({
-        state: 'unknown',
+      expect(refused['limit']).toEqual({
+        state: 'refused',
+        commandId: 's1',
         mightKw: null,
         refusals: 1,
         retryAfterMs: 35_000,
@@ -431,12 +392,7 @@ describe('stationEntryAfterEvent', () => {
       limitA: 6,
       limitKw: 4.14,
       rateUnit: 'A',
-      limit: {
-        state: 'clearing',
-        pendingClears: ['d2'],
-        pendingClearIds: [1_000_000_003],
-        mightKw: 4.14,
-      },
+      limit: { state: 'awaiting', commandId: 'd2', mightKw: 4.14 },
     };
     const entry = { ...base, retiredDefaults: [retired] };
 
@@ -452,14 +408,41 @@ describe('stationEntryAfterEvent', () => {
       ).toEqual(entry);
     });
 
-    it('keeps it with a refusal backoff on an error or a refusal, with none when unsent', () => {
+    it('backs off a lost clear on its late error and drops it on a late Accepted (R6)', () => {
+      const lost = {
+        ...base,
+        retiredDefaults: [{ ...retired, limit: { state: 'lost', commandId: 'd2', mightKw: null } }],
+        credit: { limit: { state: 'lost', commandId: 'c1', mightKw: null }, until: '9999-12-31' },
+      };
+      const late = stationEntryAfterEvent(
+        lost,
+        { type: 'creditClearReply', resolved: false, commandId: 'c1' },
+        5_000,
+      );
+      expect((late['credit'] as { limit: unknown }).limit).toEqual({
+        state: 'refused',
+        commandId: 'c1',
+        mightKw: null,
+        refusals: 1,
+        retryAfterMs: 35_000,
+      });
+      const accepted = stationEntryAfterEvent(lost, {
+        type: 'creditClearReply',
+        resolved: true,
+        commandId: 'd2',
+      });
+      expect(accepted).not.toHaveProperty('retiredDefaults');
+    });
+
+    it('keeps it with a refusal backoff on an error, lost with none when unanswered', () => {
       const refused = stationEntryAfterEvent(
         entry,
         { type: 'creditClearReply', resolved: false, commandId: 'd2' },
         5_000,
       );
       expect((refused['retiredDefaults'] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
-        state: 'unknown',
+        state: 'refused',
+        commandId: 'd2',
         mightKw: null,
         refusals: 1,
         retryAfterMs: 35_000,
@@ -470,14 +453,15 @@ describe('stationEntryAfterEvent', () => {
         5_000,
       );
       expect((unsent['retiredDefaults'] as Array<Record<string, unknown>>)[0]?.['limit']).toEqual({
-        state: 'unknown',
+        state: 'lost',
+        commandId: 'd2',
         mightKw: null,
       });
     });
 
     it('leaves the answer to a credit clear to the credit record', () => {
       const credit = {
-        limit: { state: 'clearing', pendingClears: ['k1'], pendingClearIds: [7], mightKw: null },
+        limit: { state: 'awaiting', commandId: 'k1', mightKw: null },
         until: '9999-12-31T23:59:59.000Z',
       };
       const out = stationEntryAfterEvent(
@@ -497,73 +481,157 @@ describe('stationEntryAfterEvent', () => {
     });
   });
 
-  describe('the clear of an unknown credit profile (B3, review M2)', () => {
+  describe('the clear of the station limit of an earlier method (review L3)', () => {
+    // A clear sent as two commands: the record waits on the last.
     const clearing = {
-      limit: { state: 'clearing', pendingClears: ['k1'], pendingClearIds: [7], mightKw: null },
-      until: '9999-12-31T23:59:59.000Z',
+      state: 'awaiting',
+      commandId: 'l2',
+      clearCommandIds: ['l1'],
+      mightKw: null,
     };
-    const two = {
-      ...clearing,
-      limit: { ...clearing.limit, pendingClears: ['k1', 'k2'], pendingClearIds: [7, 8] },
+
+    it('refuses the record with a backoff when the first command is refused', () => {
+      const out = stationEntryAfterEvent(
+        { ...base, limit: clearing },
+        { type: 'creditClearReply', resolved: false, commandId: 'l1' },
+        5_000,
+      );
+      expect(out['limit']).toEqual({
+        state: 'refused',
+        commandId: 'l2',
+        mightKw: null,
+        refusals: 1,
+        retryAfterMs: 35_000,
+      });
+      // The last command accepted after that settles nothing: the record stays refused.
+      expect(
+        stationEntryAfterEvent(out, { type: 'creditClearReply', resolved: true, commandId: 'l2' })[
+          'limit'
+        ],
+      ).toEqual(out['limit']);
+    });
+
+    it('settles on the last command and ignores an earlier one accepted or another send', () => {
+      const entry = { ...base, limit: clearing };
+      expect(
+        stationEntryAfterEvent(entry, {
+          type: 'creditClearReply',
+          resolved: true,
+          commandId: 'l1',
+        }),
+      ).toEqual(entry);
+      expect(
+        stationEntryAfterEvent(
+          entry,
+          { type: 'creditClearReply', resolved: false, commandId: 'l0' },
+          5_000,
+        ),
+      ).toEqual(entry);
+      const done = stationEntryAfterEvent(entry, {
+        type: 'creditClearReply',
+        resolved: true,
+        commandId: 'l2',
+      });
+      expect((done['limit'] as Record<string, unknown>)['state']).toBe('accepted');
+    });
+  });
+
+  describe('the clear of an unknown credit profile (B3, review M2)', () => {
+    // Two candidate ids, one command each: the record waits on the last.
+    const clearing = {
+      limit: {
+        state: 'awaiting',
+        commandId: 'k2',
+        clearCommandIds: ['k1'],
+        mightKw: null,
+        sentProfileIds: [7, 8],
+      },
+      until: '9999-12-31T23:59:59.000Z',
     };
 
     it('drops the credit once its last clear is answered Accepted or Unknown', () => {
       const out = stationEntryAfterEvent(
         { ...base, credit: clearing },
-        { type: 'creditClearReply', resolved: true, commandId: 'k1' },
+        { type: 'creditClearReply', resolved: true, commandId: 'k2' },
       );
       expect(out).not.toHaveProperty('credit');
       expect(out['limit']).toEqual(base['limit']);
-      // With two candidate ids, one answer resolves nothing yet.
-      const half = stationEntryAfterEvent(
-        { ...base, credit: two },
-        { type: 'creditClearReply', resolved: true, commandId: 'k2' },
-      );
-      expect((half['credit'] as Record<string, unknown>)['limit']).toEqual({
-        state: 'clearing',
-        pendingClears: ['k1'],
-        pendingClearIds: [7],
-        mightKw: null,
-      });
-      expect(
-        stationEntryAfterEvent(half, { type: 'creditClearReply', resolved: true, commandId: 'k1' }),
-      ).not.toHaveProperty('credit');
-    });
-
-    it('ignores an answer to another clear', () => {
+      // An answer to an earlier clear resolves nothing yet.
       const entry = { ...base, credit: clearing };
       expect(
         stationEntryAfterEvent(entry, {
           type: 'creditClearReply',
           resolved: true,
-          commandId: 'k0',
+          commandId: 'k1',
         }),
       ).toEqual(entry);
     });
 
-    it('keeps the credit unknown and starts a backoff when any clear fails', () => {
+    it('keeps the refusal count and backoff of a refused credit when its clear is accepted (review L2)', () => {
+      const refusedClearing = {
+        ...clearing,
+        limit: { ...clearing.limit, refusals: 2, retryAfterMs: Date.parse('2026-01-01T00:01:00Z') },
+        until: '2026-01-01T00:00:00.000Z',
+      };
       const out = stationEntryAfterEvent(
-        { ...base, credit: two },
-        { type: 'creditClearReply', resolved: false, commandId: 'k2' },
-        5_000,
+        { ...base, credit: refusedClearing },
+        { type: 'creditClearReply', resolved: true, commandId: 'k2' },
       );
-      expect((out['credit'] as Record<string, unknown>)['limit']).toEqual({
-        state: 'unknown',
-        mightKw: null,
-        refusals: 1,
-        retryAfterMs: 35_000,
+      // No credit profile holds (0 kW), and the next one waits for the doubling backoff.
+      expect(out['credit']).toEqual({
+        // Its end moves to the backoff's end, so the backoff gates the next credit profile.
+        until: '2026-01-01T00:01:00.000Z',
+        limit: {
+          state: 'accepted',
+          commandId: 'k2',
+          sentKw: 0,
+          mightKw: 0,
+          refusals: 2,
+          retryAfterMs: Date.parse('2026-01-01T00:01:00Z'),
+        },
       });
     });
 
-    it('puts a clear that never reached the station back to unknown with no backoff', () => {
+    it('keeps the credit with no bound and starts a backoff when any clear fails', () => {
       const out = stationEntryAfterEvent(
         { ...base, credit: clearing },
-        { type: 'creditClearReply', resolved: false, commandId: 'k1', notSent: true },
+        { type: 'creditClearReply', resolved: false, commandId: 'k1' },
         5_000,
       );
       expect((out['credit'] as Record<string, unknown>)['limit']).toEqual({
-        state: 'unknown',
+        state: 'refused',
+        commandId: 'k2',
         mightKw: null,
+        refusals: 1,
+        retryAfterMs: 35_000,
+        sentProfileIds: [7, 8],
+      });
+    });
+
+    it('ignores a late failure of an earlier clear send (R6)', () => {
+      const entry = { ...base, credit: clearing };
+      expect(
+        stationEntryAfterEvent(
+          entry,
+          { type: 'creditClearReply', resolved: false, commandId: 'k0' },
+          5_000,
+        ),
+      ).toEqual(entry);
+    });
+
+    it('moves a clear that got no answer to lost with no backoff', () => {
+      const out = stationEntryAfterEvent(
+        { ...base, credit: clearing },
+        { type: 'creditClearReply', resolved: false, commandId: 'k2', notSent: true },
+        5_000,
+      );
+      // Lost keeps the commands of its send: a late failure of any of them still lands.
+      expect((out['credit'] as Record<string, unknown>)['limit']).toEqual({
+        state: 'lost',
+        commandId: 'k2',
+        clearCommandIds: ['k1'],
+        mightKw: null,
+        sentProfileIds: [7, 8],
       });
     });
 
@@ -571,7 +639,7 @@ describe('stationEntryAfterEvent', () => {
       const result = allocationsAfterStationEvent(
         [{ ...base, credit: clearing }],
         { stationUuid: base['stationDbId'], stationId: 'CS-1' },
-        { type: 'creditClearReply', resolved: true, commandId: 'k1' },
+        { type: 'creditClearReply', resolved: true, commandId: 'k2' },
         { hasStoredLimit: false },
       );
       expect(result.changed).toBe(true);
@@ -742,6 +810,36 @@ describe('allocationsAfterStationEvent', () => {
     expect(limit).toMatchObject({ state: 'refused', refusals: 1, retryAfterMs: 31_000 });
   });
 
+  it('backs a timed-out send off and asks for no resend (review L1)', () => {
+    const out = allocationsAfterStationEvent(
+      awaiting('c4'),
+      station,
+      { type: 'notSent', commandId: 'c4', transactionId: null, timedOut: true },
+      { hasStoredLimit: false, atMs: 1_000 },
+    );
+    expect(out.changed).toBe(true);
+    expect(out.resend).toBe(false);
+    const limit = (out.next[0] as Record<string, unknown>)['limit'];
+    // A cut never answered: no bound until the station answers.
+    expect(limit).toMatchObject({
+      state: 'lost',
+      mightKw: null,
+      refusals: 1,
+      retryAfterMs: 31_000,
+    });
+    // A send that never went out (offline) is sent again at once.
+    const offline = allocationsAfterStationEvent(
+      awaiting('c5'),
+      station,
+      { type: 'notSent', commandId: 'c5', transactionId: null },
+      { hasStoredLimit: false, atMs: 1_000 },
+    );
+    expect(offline.resend).toBe(true);
+    expect((offline.next[0] as Record<string, unknown>)['limit']).not.toHaveProperty(
+      'retryAfterMs',
+    );
+  });
+
   it('does not ask for a resend after an accepted reply', () => {
     const out = allocationsAfterStationEvent(
       awaiting('c3'),
@@ -784,8 +882,7 @@ describe('unit box default records (TxDefaultProfile)', () => {
   };
   const defaultOf = (e: Record<string, unknown>, n: number): Record<string, unknown> | undefined =>
     (e['evseDefaults'] as Array<Record<string, unknown>>).find((d) => d['evseNumber'] === n);
-  // Unknown keeps the value last sent (I8: a lost default goes out again at it).
-  const unknown = { state: 'unknown', mightKw: null, sentKw: 2.9 };
+  const unknown = { state: 'unknown', mightKw: null };
 
   it('applies a reply only to the default of its EVSE and command', () => {
     const next = stationEntryAfterEvent(entry, {
@@ -907,53 +1004,5 @@ describe('session stop ledger (D6)', () => {
       limit: { state: 'accepted', commandId: 'x', sentKw: 3, mightKw: null },
     };
     expect(stationEntryAfterEvent(limited, sent('a', 'c1'), 1)['limit']).toBe(limited.limit);
-  });
-});
-
-describe('clear of a credit replacement the station refused (cx-1b)', () => {
-  const clearing = {
-    stationId: 'CS-1',
-    stationDbId: 'sta_1',
-    allocatedKw: 1,
-    limit: { state: 'accepted', commandId: 'b', sentKw: 1, mightKw: 1 },
-    credit: {
-      until: '2026-11-24T12:01:30.000Z',
-      limit: {
-        state: 'clearing',
-        mightKw: 18,
-        pendingClears: ['k1'],
-        pendingClearIds: [1_000_000_001],
-        refusals: 1,
-        retryAfterMs: 30_000,
-        sentProfileIds: [1_000_000_001],
-      },
-    },
-  };
-
-  it('keeps the cleared credit at 0 kW through the backoff of the refusal', () => {
-    const out = stationEntryAfterEvent(clearing, {
-      type: 'creditClearReply',
-      resolved: true,
-      commandId: 'k1',
-    });
-    const credit = out['credit'] as { limit: Record<string, unknown> };
-    expect(credit.limit).toMatchObject({ state: 'profiled', mightKw: 0, retryAfterMs: 30_000 });
-  });
-
-  it('keeps the credit at its bound when the clear is refused', () => {
-    const out = stationEntryAfterEvent(
-      clearing,
-      { type: 'creditClearReply', resolved: false, commandId: 'k1' },
-      5_000,
-    );
-    const credit = out['credit'] as { limit: Record<string, unknown> };
-    expect(credit.limit).toMatchObject({
-      state: 'lost',
-      mightKw: 18,
-      refusals: 1,
-      retryAfterMs: 30_000,
-      clearRefusals: 1,
-      clearRetryAfterMs: 35_000,
-    });
   });
 });

@@ -55,7 +55,7 @@ export class PdfReportBuilder {
   private y: number;
 
   /**
-   * `language` picks the fonts: Korean and Chinese use the Noto Sans CJK fonts
+   * `language` picks the fonts: Chinese uses the Noto Sans CJK fonts
    * (resolve it with reportLocale, which falls back to English without them).
    * `branding` (loadPdfBranding) gives the logo drawn at the top of the first
    * page and the footer drawn at the bottom of every page.

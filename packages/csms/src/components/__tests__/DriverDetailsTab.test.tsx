@@ -68,13 +68,13 @@ describe('DriverDetailsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: /common\.edit/ }));
     const select = screen.getByLabelText<HTMLSelectElement>('drivers.language');
     expect(select.value).toBe('de');
-    fireEvent.change(select, { target: { value: 'ko' } });
+    fireEvent.change(select, { target: { value: 'zh' } });
     fireEvent.submit(select.closest('form') as HTMLFormElement);
 
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith(
         '/v1/drivers/drv_1',
-        expect.objectContaining({ language: 'ko' }),
+        expect.objectContaining({ language: 'zh' }),
       );
     });
   });

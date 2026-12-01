@@ -476,7 +476,7 @@ describe('Portal auth routes - handler logic', () => {
           lastName: 'Doe',
           email: 'john@example.com',
           password: 'TestPassword1',
-          language: 'ko',
+          language: 'zh',
         },
       });
       expect(response.statusCode).toBe(202);
@@ -484,7 +484,7 @@ describe('Portal auth routes - handler logic', () => {
         values: { mock: { calls: unknown[][] } };
       };
       expect(chain.values.mock.calls[0]?.[0]).toMatchObject({
-        language: 'ko',
+        language: 'zh',
         timezone: 'Europe/Berlin',
         distanceUnit: 'km',
       });

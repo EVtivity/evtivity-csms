@@ -7,11 +7,10 @@ import { BUILT_IN_ROLE_NAMES } from '../../lib/role-label';
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 
-const LOCALES: Record<string, unknown> = { en, de, es, ko, zh, 'zh-TW': zhTW };
+const LOCALES: Record<string, unknown> = { en, de, es, zh, 'zh-TW': zhTW };
 
 function lookup(messages: unknown, key: string): unknown {
   return key

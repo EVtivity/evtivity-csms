@@ -4,7 +4,7 @@
 import type { AllocationResult, StationPowerInfo } from './load-management-model.js';
 import { EPSILON_KW } from './load-management-model.js';
 import { sessionFloorsKw } from './load-management-allocation.js';
-import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS, type AppliedSessionStop } from './load-limit-entries.js';
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS, type AppliedSessionStop } from './load-limit-records.js';
 import { LOAD_MANAGEMENT_CYCLE_MS } from './load-management-send.js';
 
 /**
@@ -77,8 +77,10 @@ export function sessionStopInFlight(stop: AppliedSessionStop, nowMs: number): bo
  * The sessions D6 ends this cycle: while `short` names stations whose floors do
  * not fit with the in-flight and chosen stops ended, the next is the lowest
  * station priority, then the latest session, on a circuit of a short station.
- * Never a session of a held station (`held`) nor one already stopped (`stopped`,
- * by session id). A station in `selfOnly` (counted at a reservation its sessions
+ * Only AC sessions, and `short` counts only session floors (a DC minimum that
+ * does not fit pauses the DC part at 0 W instead, review M2), so each end
+ * removes a floor from the shortfall. Never a session of a held station
+ * (`held`) nor one already stopped (`stopped`, by session id). A station in `selfOnly` (counted at a reservation its sessions
  * do not lower) has its sessions chosen only while it is short itself.
  */
 export function chooseSessionStops(

@@ -6,7 +6,7 @@ import { UI_LANGUAGES, initialUiLanguage, isUiLanguage, toUiLanguage } from '../
 
 describe('initialUiLanguage', () => {
   it('keeps a stored UI language over the browser languages', () => {
-    expect(initialUiLanguage('ko', ['de-DE'])).toBe('ko');
+    expect(initialUiLanguage('de', ['es-ES'])).toBe('de');
     expect(initialUiLanguage('zh-TW', ['en-US'])).toBe('zh-TW');
   });
 
@@ -18,6 +18,7 @@ describe('initialUiLanguage', () => {
 
   it('ignores a stored value that is no UI language', () => {
     expect(initialUiLanguage('fr', ['es-MX'])).toBe('es');
+    expect(initialUiLanguage('ko', ['ko-KR'])).toBe('en');
     expect(initialUiLanguage('de-DE', [])).toBe('en');
   });
 
@@ -28,12 +29,13 @@ describe('initialUiLanguage', () => {
 });
 
 describe('UI languages', () => {
-  it('lists the six UI languages', () => {
-    expect(UI_LANGUAGES).toEqual(['en', 'de', 'es', 'ko', 'zh', 'zh-TW']);
+  it('lists the five UI languages', () => {
+    expect(UI_LANGUAGES).toEqual(['en', 'de', 'es', 'zh', 'zh-TW']);
   });
 
   it('recognizes only supported codes', () => {
-    expect(isUiLanguage('ko')).toBe(true);
+    expect(isUiLanguage('zh')).toBe(true);
+    expect(isUiLanguage('ko')).toBe(false);
     expect(isUiLanguage('zh-TW')).toBe(true);
     expect(isUiLanguage('fr')).toBe(false);
     expect(isUiLanguage('zh-tw')).toBe(false);
@@ -46,8 +48,6 @@ describe('toUiLanguage', () => {
     ['en-US', 'en'],
     ['de-DE', 'de'],
     ['es-419', 'es'],
-    ['ko', 'ko'],
-    ['ko-KR', 'ko'],
     ['zh', 'zh'],
     ['zh-CN', 'zh'],
     ['zh-Hans-CN', 'zh'],
@@ -63,6 +63,7 @@ describe('toUiLanguage', () => {
 
   it('falls back to English for unsupported or missing locales', () => {
     expect(toUiLanguage('fr-FR')).toBe('en');
+    expect(toUiLanguage('ko-KR')).toBe('en');
     expect(toUiLanguage('')).toBe('en');
     expect(toUiLanguage(null)).toBe('en');
     expect(toUiLanguage(undefined)).toBe('en');

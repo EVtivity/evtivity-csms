@@ -18,12 +18,7 @@ import {
   type Iso15118SendDecision,
 } from '@evtivity/services/iso15118-send-decision';
 import { sessionProfileCap } from '@evtivity/services/session-profile-cap';
-import { recordTxProfileSend } from '@evtivity/services/tx-profile-record';
-import {
-  applyStationLimitEvent,
-  markLoadManagementStale,
-  requestLoadManagementRecompute,
-} from '@evtivity/database';
+import { requestLoadManagementRecompute } from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
 
 const logger = createLogger('charging-profile-computer');
@@ -190,30 +185,8 @@ export async function computeAndSendChargingProfile(
       WHERE station_id = ${stationUuid} AND evse_id = ${evseId}
     `;
 
-    // The TxProfile replaces the EVSE limit of the transaction: its record may
-    // hold this limit until the station answers (an EVSE send transition).
+    // The send decision sends no TxProfile to a station load management manages (R7).
     const commandId = crypto.randomUUID();
-    try {
-      await applyStationLimitEvent(sql, stationUuid, {
-        type: 'evseSend',
-        transactionId,
-        commandId,
-        kw: limit / 1000,
-      });
-      await recordTxProfileSend(
-        sql,
-        stationUuid,
-        payload as unknown as Record<string, unknown>,
-        commandId,
-      );
-    } catch (err: unknown) {
-      // Unrecorded, the profile could hold more than its EVSE record says: it is not sent.
-      logger.warn(
-        { err, stationId: stationOcppId, transactionId },
-        'Recording the ISO 15118 profile on the EVSE limit failed, profile not sent',
-      );
-      return;
-    }
     await publishOcppCommand(pubsub, {
       stationId: stationOcppId,
       action: 'SetChargingProfile',
@@ -223,36 +196,7 @@ export async function computeAndSendChargingProfile(
     });
   };
 
-  const limit = decision.limitW ?? 0;
-  await send(limit);
-  // A load management cut that landed after the cap was read: the profile sent
-  // above replaced it, so send the lower limit at once.
-  let after: Iso15118SendDecision | null = null;
-  try {
-    after = decide(await sessionProfileCap(stationUuid, transactionId), schedule);
-  } catch (err: unknown) {
-    logger.warn(
-      { err, stationId: stationOcppId, transactionId },
-      'Reading the session cap again after the ISO 15118 profile failed, load management resends its limit',
-    );
-  }
-  if (after?.send === true && after.limitW != null && after.limitW < limit) {
-    await send(after.limitW);
-  }
-
-  // The profile replaced the EVSE limit of the transaction (one profile id):
-  // the next cycle sends that limit again. A failed re-read cannot rule that out.
-  if (decision.resendLimits || after == null || (after.send && after.resendLimits)) {
-    try {
-      await markLoadManagementStale(sql, stationOcppId);
-      await requestLoadManagementRecompute(sql, { stationOcppId }, 'iso15118_profile');
-    } catch (err: unknown) {
-      logger.warn(
-        { err, stationId: stationOcppId },
-        'Marking load management for a resend after the ISO 15118 profile failed',
-      );
-    }
-  }
+  await send(decision.limitW ?? 0);
 }
 
 /** Renegotiations the CSMS starts for one profile before it gives up. */

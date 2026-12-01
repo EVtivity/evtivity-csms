@@ -132,9 +132,8 @@ describe('PdfReportBuilder', () => {
     expect(streams.toLowerCase()).toContain(hex('kg CO2'));
   });
 
-  it('embeds the regional Noto Sans CJK faces for Korean and Chinese', async () => {
+  it('embeds the regional Noto Sans CJK faces for Chinese', async () => {
     const faces: Record<string, string[]> = {
-      ko: ['NotoSansCJKkr-Bold', 'NotoSansCJKkr-Regular'],
       zh: ['NotoSansCJKsc-Bold', 'NotoSansCJKsc-Regular'],
       'zh-TW': ['NotoSansCJKtc-Bold', 'NotoSansCJKtc-Regular'],
     };

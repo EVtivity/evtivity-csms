@@ -38,7 +38,7 @@ const searchQuery = z.object({
     .enum(DOCS_LANGUAGES)
     .optional()
     .describe(
-      "Language of the passages (en, de, es, ko, zh, zh-TW); default the user's CSMS language. English is searched when the language has no match",
+      "Language of the passages (en, de, es, zh, zh-TW); default the user's CSMS language. English is searched when the language has no match",
     ),
   limit: z.coerce
     .number()

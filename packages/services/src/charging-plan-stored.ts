@@ -192,6 +192,46 @@ export interface PlannedStations {
   minKw: Map<string, number>;
   /** Planned kW of the current slot per session id. */
   sessionKw: Map<string, number>;
+  /** The next preconditioning window of each session, from the current slot on (ms). */
+  preconditioning: Map<string, PreconditioningWindow>;
+}
+
+/** A preconditioning window of the plan: the EV keeps its battery preconditioned in it. */
+export interface PreconditioningWindow {
+  fromMs: number;
+  toMs: number;
+}
+
+/**
+ * The first run of preconditioning slots from `slotIndex` on, as a window; null
+ * without one. `slotStarts` are the slot start times of the plan, ms.
+ */
+export function preconditioningWindow(
+  flags: readonly boolean[] | undefined,
+  slotIndex: number,
+  slotStarts: readonly number[],
+): PreconditioningWindow | null {
+  if (flags == null || slotIndex < 0) return null;
+  let first = -1;
+  for (let i = slotIndex; i < flags.length; i += 1) {
+    if (flags[i] === true) {
+      first = i;
+      break;
+    }
+  }
+  if (first < 0) return null;
+  let last = first;
+  while (flags[last + 1] === true) last += 1;
+  const fromMs = slotStarts[first];
+  const lastStart = slotStarts[last];
+  if (fromMs == null || lastStart == null || !Number.isFinite(fromMs)) return null;
+  return { fromMs, toMs: currentSlotStartMs(lastStart) + SLOT_MS };
+}
+
+/** The slot start times of a stored plan, ms. */
+export function slotStartsMs(slotStarts: unknown): number[] {
+  if (!Array.isArray(slotStarts)) return [];
+  return (slotStarts as unknown[]).map((v) => (typeof v === 'string' ? Date.parse(v) : Number.NaN));
 }
 
 /** A slot power between 0 and the session minimum is not one a charger holds: 0 or the minimum. */
@@ -206,12 +246,14 @@ export function plannedStations(
   entries: readonly StoredPlanEntry[],
   slotIndex: number,
   sessions: readonly PlanSessionRow[],
+  slotStarts: readonly number[] = [],
 ): PlannedStations {
   const active = new Map(sessions.map((s) => [s.id, s]));
   const plannedKw = new Map<string, number>();
   const minKw = new Map<string, number>();
   const plannedSessions = new Set<string>();
   const sessionKw = new Map<string, number>();
+  const preconditioning = new Map<string, PreconditioningWindow>();
   for (const entry of plannedEntries(entries)) {
     const session = active.get(entry.sessionId);
     if (session == null || session.stationDbId !== entry.stationDbId) continue;
@@ -220,6 +262,8 @@ export function plannedStations(
     if (kw > 0) minKw.set(entry.stationDbId, (minKw.get(entry.stationDbId) ?? 0) + entry.minKw);
     plannedSessions.add(session.id);
     sessionKw.set(session.id, kw);
+    const window = preconditioningWindow(entry.preconditioning, slotIndex, slotStarts);
+    if (window != null) preconditioning.set(session.id, window);
   }
   const sharing = new Set<string>();
   for (const session of sessions) {
@@ -227,7 +271,7 @@ export function plannedStations(
       sharing.add(session.stationDbId);
     }
   }
-  return { plannedKw, sharing, minKw, sessionKw };
+  return { plannedKw, sharing, minKw, sessionKw, preconditioning };
 }
 
 /** A planned station that the panel or phase limits cut below its planned power. */

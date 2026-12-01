@@ -6,10 +6,10 @@
 >Charging Station Not Load Managed</h2>
 <p
   style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->Station {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} has been charging since {{heldSince}} without a limit load management can confirm. Load management keeps power reserved for it and sends it its limit when its sessions end.</p>
-{{#if breachNode}}<p
+>{{#if breachForeignProfile}}Station {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} holds a charging profile set outside load management that its limits do not bound, so load management counts it at its full power until that profile is gone.{{else}}Station {{stationId}}{{#if siteName}} ({{siteName}}){{/if}} did not answer the limit load management sent it, so load management counts it at its full power until it answers.{{/if}}</p>
+<p
   style="color:#b91c1c;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->Together with other stations load management cannot bound, it puts {{breachNode}} over its limit now. Load management has no lever left: act at once.</p>{{/if}}
+>Together with other stations load management cannot bound, it puts {{breachNode}} over its limit now. Load management has no lever left: act at once.</p>
 <p
   style="font-size:14px;color:#6b7280;line-height:1.6;margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
 >If this lasts, check the station's connection and its answers to charging profiles.</p>

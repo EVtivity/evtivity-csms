@@ -9,7 +9,7 @@ import {
   clearIssuedCentralTokens,
   isIssuedCentralToken,
 } from '../authorization/issued-central-tokens.js';
-import { CommandTimeoutError } from '../server/message-correlator.js';
+import { CommandQueueTimeoutError, CommandTimeoutError } from '../server/message-correlator.js';
 import { Ocpp201CommandError } from '../server/ocpp201/to-ocpp201.js';
 
 vi.mock('../protocol/message-types.js', () => ({
@@ -1336,7 +1336,34 @@ describe('CommandListener', () => {
     expect(eventBus.publish).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: 'command.SetChargingProfile',
-        payload: expect.objectContaining({ notSent: true, commandId: 'cmd-cp-timeout' }),
+        payload: expect.objectContaining({
+          notSent: true,
+          timedOut: true,
+          commandId: 'cmd-cp-timeout',
+        }),
+      }),
+    );
+  });
+
+  it('reports a charging profile that gave up behind an unanswered call as timed out', async () => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
+      new CommandQueueTimeoutError('SetChargingProfile'),
+    );
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-cp-queued',
+        stationId: 'CS-001',
+        action: 'SetChargingProfile',
+        payload: { evseId: 1, chargingProfile: { id: 1000000002 } },
+        noQueue: true,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'command.SetChargingProfile',
+        payload: expect.objectContaining({ notSent: true, timedOut: true }),
       }),
     );
   });
@@ -1363,6 +1390,8 @@ describe('CommandListener', () => {
       .filter((e) => e.eventType === 'command.SetChargingProfile');
     expect(events).toHaveLength(1);
     expect(events[0]?.payload).toMatchObject({ notSent: true, commandId: 'cmd-cp-offline' });
+    // Not connected: the station never saw it, no backoff.
+    expect(events[0]?.payload).not.toHaveProperty('timedOut');
   });
 
   it('publishes a SetChargingProfile without a command id without the field', async () => {

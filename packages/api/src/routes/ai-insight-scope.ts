@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_MODES } from '@evtivity/lib/ai-insights';
 import { authorize } from '../middleware/rbac.js';
 import { rejectUnknownBodyKeys, zodSchema } from '../lib/zod-schema.js';
-import { errorWith, itemResponse } from '../lib/response-schemas.js';
+import { errorWith, badRequestWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
@@ -181,7 +181,7 @@ export function aiInsightScopeRoutes(app: FastifyInstance): void {
         body: zodSchema(updateScopeBody),
         response: {
           200: itemResponse(updateScopeResponse),
-          400: errorWith(
+          400: badRequestWith(
             'Lists sent with mode all, an id listed twice, or an unknown id',
             [ERROR_CODES.VALIDATION_ERROR],
             {

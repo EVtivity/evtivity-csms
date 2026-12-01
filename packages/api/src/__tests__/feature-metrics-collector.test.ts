@@ -118,7 +118,7 @@ describe('collectFeatureMetrics', () => {
       ['FROM depot_systems\n', [{ enabled: 2, locked: 1 }]],
       ['FROM depot_system_refused_requests r', [{ reason: 'unknown_vehicle', count: 3 }]],
       ["e.severity = 'critical'", [{ critical: 2 }]],
-      ['AS paused', [{ paused: 2, refused: 1 }]],
+      ['AS paused', [{ paused: 2 }]],
       [
         'FROM load_allocation_entries',
         [
@@ -164,7 +164,6 @@ describe('collectFeatureMetrics', () => {
     expect(await series(m.depotSystemRefusedRequests, 'reason')).toEqual({ unknown_vehicle: 3 });
     expect(await single(m.securityEventsCriticalLastHour)).toBe(2);
     expect(await single(m.loadManagementEvseSessionsPaused)).toBe(2);
-    expect(await single(m.loadManagementStationsEvseRefused)).toBe(1);
     expect(await series(m.loadAllocationEntriesLastHour, 'reply')).toEqual({
       accepted: 40,
       rejected: 3,

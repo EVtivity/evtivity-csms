@@ -11,7 +11,7 @@ import { formatNumber } from '@/lib/formatting';
 // assets"). Every query key starts with ['sites', siteId, 'load-management'],
 // so the tab's invalidation after a write refreshes all of them.
 
-export type SupplyState = 'fresh' | 'stale' | 'none';
+type SupplyState = 'fresh' | 'stale' | 'none';
 
 /** A battery or solar asset connected at a hierarchy node (`GET .../load-management`). */
 export interface NodeEnergyAsset {

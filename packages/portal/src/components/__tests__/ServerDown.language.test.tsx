@@ -49,9 +49,9 @@ describe('ServerDown language', () => {
   });
 
   it('falls back to the browser language when none is stored', async () => {
-    setBrowserLanguages(['fr-FR', 'ko-KR']);
+    setBrowserLanguages(['fr-FR', 'ko-KR', 'zh-CN']);
     await renderServerDown();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('연결할 수 없음');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('无法连接');
   });
 
   it('falls back to English for a browser language the portal does not have', async () => {

@@ -409,6 +409,8 @@ export const stationUnitLoadBudgets = pgTable(
     maxCurrentA: numeric('max_current_a', { precision: 5, scale: 1 }),
     phases: smallint('phases'),
     maxPowerKw: numeric('max_power_kw', { precision: 8, scale: 2 }),
+    /** The box's device is rated for continuous load: it counts at 100 percent, else 80. */
+    ratedContinuous: boolean('rated_continuous').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

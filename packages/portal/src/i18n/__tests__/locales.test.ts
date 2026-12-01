@@ -5,11 +5,10 @@ import { describe, expect, it } from 'vitest';
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 
-const LOCALES: Record<string, unknown> = { en, de, es, ko, zh, 'zh-TW': zhTW };
+const LOCALES: Record<string, unknown> = { en, de, es, zh, 'zh-TW': zhTW };
 
 function value(locale: unknown, key: string): unknown {
   return key
@@ -66,7 +65,7 @@ describe('portal driver AI data note (TC-AI-AD-13)', () => {
 });
 
 describe('portal driver AI UI locales (TC-AI-DR-UI-05)', () => {
-  it('TC-AI-DR-UI-05: every driver AI UI key is present and not empty in all six locales', () => {
+  it('TC-AI-DR-UI-05: every driver AI UI key is present and not empty in all five locales', () => {
     const englishTree = entries(value(en, 'supportCases.ai'), 'supportCases.ai').map(([k]) => k);
     for (const [lang, locale] of Object.entries(LOCALES)) {
       for (const key of [...UI_KEYS, ...englishTree]) {
@@ -76,14 +75,13 @@ describe('portal driver AI UI locales (TC-AI-DR-UI-05)', () => {
     }
   });
 
-  it('TC-AI-DR-UI-05: zh and zh-TW use the platform driver term, ko uses 운전자', () => {
+  it('TC-AI-DR-UI-05: zh and zh-TW use the platform driver term', () => {
     const forbidden: Record<string, RegExp> = {
       zh: /司机|司機|驾驶人|駕駛人/,
       'zh-TW': /司机|司機|驾驶人|駕駛人/,
-      ko: /드라이버/,
     };
-    const required: Record<string, string> = { zh: '驾驶员', 'zh-TW': '駕駛員', ko: '운전자' };
-    for (const lang of ['zh', 'zh-TW', 'ko']) {
+    const required: Record<string, string> = { zh: '驾驶员', 'zh-TW': '駕駛員' };
+    for (const lang of ['zh', 'zh-TW', 'zh']) {
       const texts = [...entries(value(LOCALES[lang], 'supportCases.ai'), 'supportCases.ai')];
       for (const [key, text] of texts) {
         expect(forbidden[lang]?.test(text), `${lang} ${key}: ${text}`).toBe(false);

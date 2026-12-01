@@ -93,9 +93,9 @@ describe('reportLocale', () => {
 
   it('renders a CJK PDF in English when the fonts are missing, other formats unchanged', () => {
     mockPdfCanRender.mockReturnValue(false);
-    expect(reportLocale('ko', 'pdf').language).toBe('en');
-    expect(reportLocale('ko', 'csv').language).toBe('ko');
-    expect(reportLocale('ko', 'xlsx').labels.revenue.title).toBe('매출 보고서');
+    expect(reportLocale('zh', 'pdf').language).toBe('en');
+    expect(reportLocale('zh', 'csv').language).toBe('zh');
+    expect(reportLocale('zh', 'xlsx').labels.revenue.title).toBe('收入报告');
   });
 });
 

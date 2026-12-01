@@ -1,0 +1,267 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import {
+  limitInBackoff,
+  limitMightKw,
+  limitTransition,
+  UNKNOWN_LIMIT,
+  type LimitRecord,
+} from '@evtivity/lib/load-limit-state';
+import type { StationPowerInfo } from './load-management-model.js';
+import { creditMayHold } from './load-limit-credit.js';
+import {
+  evseDefaultsMightKw,
+  onEvseDefaults,
+  retiredDefaultClearsDue,
+  retiredEvseClearsDue,
+  stationLimitClearDue,
+} from './load-limit-evse-records.js';
+import {
+  drawBoundKw,
+  mightEnforceKw,
+  stationCredit,
+  stationLimitRecord,
+  stationMaximumKw,
+  type StoredLimit,
+} from './load-limit-might.js';
+import { type AppliedAllocation } from './load-limit-records.js';
+import type { AppliedEvseDefault } from './evse-limit-profiles.js';
+
+// Which stations count as fixed load the allocation cannot move, and the
+// confirmation waits that end in a lost record.
+
+/** True when the record is not in force as sent: lost, refused, unknown, or in flight with no known bound. */
+export function recordNotInForce(record: LimitRecord): boolean {
+  if (record.state === 'awaiting') return limitMightKw(record) == null;
+  return record.state === 'lost' || record.state === 'refused' || record.state === 'unknown';
+}
+
+/**
+ * True while the station's Charging Limit Check holds it: a run is open, or a
+ * test profile of a run still awaits its confirmed clear. Load management
+ * sends it nothing (`SiteAllocation.heldStations`) and keeps it reserved.
+ */
+export function heldForLimitCheck(station: Pick<StationPowerInfo, 'limitCheck'>): boolean {
+  const check = station.limitCheck;
+  return check != null && (check.open || check.pendingTestProfiles > 0);
+}
+
+/**
+ * True while EVtivity knows the station holds a charging profile load
+ * management does not bound (`StationPowerInfo.foreignProfile`): it counts at
+ * its rating, unbound, until that profile is gone.
+ */
+export function heldByForeignProfile(
+  station: Partial<Pick<StationPowerInfo, 'foreignProfile'>>,
+): boolean {
+  return station.foreignProfile === true;
+}
+
+/**
+ * True when the station is a fixed load at its draw bound: offline (it keeps
+ * what it holds and may start a session), held by a Charging Limit Check or a
+ * foreign profile, or a record of it is not in force as sent.
+ */
+export function isLimitReserved(
+  station: Pick<StationPowerInfo, 'isOnline'> &
+    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile'>>,
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  if (!station.isOnline) return true;
+  if (heldForLimitCheck(station) || heldByForeignProfile(station)) return true;
+  if (entry != null && onEvseDefaults(entry)) {
+    // Every default must be in force as sent, and no retired default or
+    // retired TxProfile may still hold.
+    const defaults = entry.evseDefaults ?? [];
+    return (
+      defaults.length === 0 ||
+      (entry.retiredDefaults ?? []).length > 0 ||
+      (entry.retiredEvses ?? []).length > 0 ||
+      defaults.some((d) => recordNotInForce(d.limit ?? UNKNOWN_LIMIT))
+    );
+  }
+  if (entry == null && (storedLimit == null || limitMightKw(storedLimit.limit) == null)) {
+    return true;
+  }
+  if (recordNotInForce(stationLimitRecord(entry, storedLimit))) return true;
+  const credit = stationCredit(entry, storedLimit);
+  return credit != null && creditMayHold(credit.until, nowMs) && recordNotInForce(credit.limit);
+}
+
+/**
+ * True when the station counts with no bound (its rating): the unavoidable
+ * breach (I1) names such a station.
+ */
+export function countedUnbounded(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  const kw = mightEnforceKw(entry, { nowMs, storedLimit });
+  if (kw == null) return true;
+  // On EVSE defaults with no default bound and no lower station limit, every EVSE counts at its rating.
+  return (
+    entry != null &&
+    onEvseDefaults(entry) &&
+    kw >= (evseDefaultsMightKw(entry) ?? Number.POSITIVE_INFINITY) &&
+    (entry.evseDefaults ?? []).every((d) => limitMightKw(d.limit ?? UNKNOWN_LIMIT) == null) &&
+    (entry.retiredEvses ?? []).every((e) => limitMightKw(e.limit ?? UNKNOWN_LIMIT) == null)
+  );
+}
+
+/**
+ * The EVSE defaults of a station on EVSE defaults that count with no bound (at
+ * their rating) while no lower station limit bounds the station: the same rule
+ * as `countedUnbounded`, per EVSE. The unavoidable breach (I1) counts them when
+ * the station's other EVSEs have a bound.
+ */
+export function unboundEvseDefaults(
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+): AppliedEvseDefault[] {
+  if (entry == null || !onEvseDefaults(entry)) return [];
+  const kw = mightEnforceKw(entry, { nowMs, storedLimit });
+  if (kw != null && kw < (evseDefaultsMightKw(entry) ?? Number.POSITIVE_INFINITY)) return [];
+  return (entry.evseDefaults ?? []).filter((d) => limitMightKw(d.limit ?? UNKNOWN_LIMIT) == null);
+}
+
+/**
+ * The EVSEs of a station on EVSE defaults with only some defaults unbound
+ * (review L1): the unbound EVSE numbers, and each bounded default at what it
+ * might enforce, in A per phase (its A scaled to that kW) and kW.
+ */
+export function partlyUnboundEvses(
+  entry: AppliedAllocation | undefined,
+  unbound: readonly AppliedEvseDefault[],
+): { unbound: Set<number>; bounded: Map<number, { a: number; kw: number }> } {
+  const numbers = new Set(unbound.map((d) => d.evseNumber));
+  const bounded = new Map<number, { a: number; kw: number }>();
+  for (const d of entry?.evseDefaults ?? []) {
+    if (numbers.has(d.evseNumber)) continue;
+    const kw = limitMightKw(d.limit ?? UNKNOWN_LIMIT);
+    if (kw == null) continue;
+    const a = d.limitA != null && d.limitKw > 0 ? (d.limitA * kw) / d.limitKw : 0;
+    bounded.set(d.evseNumber, { a, kw });
+  }
+  return { unbound: numbers, bounded };
+}
+
+/** A session is open and some EVSE does not report Available, so a car may be charging. */
+export function mayBeCharging(
+  station: Pick<StationPowerInfo, 'hasActiveSession' | 'evsesAllAvailable'>,
+): boolean {
+  return station.hasActiveSession && station.evsesAllAvailable !== true;
+}
+
+/** The fixed load of every reserved station (`isLimitReserved`), at its draw bound. */
+export function limitReservations(
+  stations: readonly StationPowerInfo[],
+  previous: readonly AppliedAllocation[] | null,
+  options: { nowMs: number; storedLimits?: ReadonlyMap<string, StoredLimit> },
+): Map<string, number> {
+  const byId = new Map((previous ?? []).map((a) => [a.stationDbId, a]));
+  const reserved = new Map<string, number>();
+  for (const station of stations) {
+    const entry = byId.get(station.id);
+    const storedLimit = options.storedLimits?.get(station.id) ?? null;
+    if (!isLimitReserved(station, entry, options.nowMs, storedLimit)) continue;
+    const kw =
+      (entry?.limit.state === 'refused' && !onEvseDefaults(entry)) || heldByForeignProfile(station)
+        ? Math.max(stationMaximumKw(station), station.currentDrawKw, 0)
+        : drawBoundKw(station, entry, { nowMs: options.nowMs, storedLimit });
+    // A test profile is sent at each connector's own rating, so the station counts at its maximum.
+    const testKw =
+      (station.limitCheck?.pendingTestProfiles ?? 0) > 0 ? stationMaximumKw(station) : 0;
+    reserved.set(station.id, Math.max(kw, testKw));
+  }
+  return reserved;
+}
+
+/**
+ * The entries with every record that still awaits a reply moved to lost
+ * (no answer within the confirmation wait), clears included, so the station
+ * is reserved and sent again.
+ */
+export function expireWaits(
+  entries: readonly AppliedAllocation[],
+  nowMs: number,
+): AppliedAllocation[] {
+  const expire = (record: LimitRecord): LimitRecord =>
+    record.state === 'awaiting' && record.commandId != null
+      ? limitTransition(record, { type: 'timeout', commandId: record.commandId, atMs: nowMs })
+      : record;
+  return entries.map((entry) => ({
+    ...entry,
+    limit: expire(entry.limit),
+    ...(entry.credit != null
+      ? { credit: { ...entry.credit, limit: expire(entry.credit.limit) } }
+      : {}),
+    ...(entry.evses != null
+      ? { evses: entry.evses.map((e) => (e.limit != null ? { ...e, limit: expire(e.limit) } : e)) }
+      : {}),
+    ...(entry.evseDefaults != null
+      ? {
+          evseDefaults: entry.evseDefaults.map((d) =>
+            d.limit != null ? { ...d, limit: expire(d.limit) } : d,
+          ),
+        }
+      : {}),
+    ...(entry.retiredDefaults != null
+      ? {
+          retiredDefaults: entry.retiredDefaults.map((d) =>
+            d.limit != null ? { ...d, limit: expire(d.limit) } : d,
+          ),
+        }
+      : {}),
+    ...(entry.retiredEvses != null
+      ? {
+          retiredEvses: entry.retiredEvses.map((e) =>
+            e.limit != null ? { ...e, limit: expire(e.limit) } : e,
+          ),
+        }
+      : {}),
+  }));
+}
+
+/**
+ * True while any limit of the entry is sent and not confirmed (awaiting a
+ * reply, or lost) and not waiting for a refusal backoff: the station limit,
+ * the credit, an EVSE limit or a box default.
+ */
+export function hasUnconfirmedLimit(entry: AppliedAllocation | undefined, nowMs: number): boolean {
+  if (entry == null) return false;
+  const records = [
+    entry.limit,
+    entry.credit?.limit,
+    ...(entry.evses ?? []).map((e) => e.limit),
+    ...(entry.evseDefaults ?? []).map((d) => d.limit),
+  ];
+  // A retired profile due its clear is sent at once, not at the refresh.
+  if (
+    retiredDefaultClearsDue(entry, nowMs).length > 0 ||
+    stationLimitClearDue(entry, nowMs) ||
+    retiredEvseClearsDue(entry, nowMs).length > 0
+  ) {
+    return true;
+  }
+  // A refused record whose backoff passed is due its retry now, not at the refresh.
+  return records.some(
+    (r) =>
+      (r?.state === 'awaiting' || r?.state === 'lost' || r?.state === 'refused') &&
+      !limitInBackoff(r, nowMs),
+  );
+}
+
+/**
+ * True while the station's limit is settled only by its next replies: no
+ * entry yet (unknown), or the limit sent and awaiting its answer. A refused or
+ * lost limit lasts until the next cycle resends it.
+ */
+export function limitSettlesOnReplies(entry: AppliedAllocation | undefined): boolean {
+  if (entry == null) return true;
+  return entry.limit.state === 'unknown' || entry.limit.state === 'awaiting';
+}

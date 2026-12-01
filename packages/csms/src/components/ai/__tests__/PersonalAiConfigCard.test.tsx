@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const { putMock, getMock } = vi.hoisted(() => ({ putMock: vi.fn(), getMock: vi.fn() }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'ko' } }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'zh' } }),
   initReactI18next: { type: '3rdParty', init: () => undefined },
 }));
 vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
@@ -20,9 +20,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import { PersonalAiConfigCard } from '../AiConfigFields';
 
 const DEFAULTS = {
-  language: 'ko',
-  chatbot: { prompt: '당신은 EVtivity 어시스턴트입니다.', fixedRules: 'Security rules: chatbot' },
-  support: { prompt: '답변 초안을 작성합니다.', fixedRules: 'Security rules: support' },
+  language: 'zh',
+  chatbot: { prompt: '你是 EVtivity 助手。', fixedRules: 'Security rules: chatbot' },
+  support: { prompt: '你负责起草回复。', fixedRules: 'Security rules: support' },
   providers: [
     {
       id: 'anthropic',
@@ -96,7 +96,7 @@ describe('PersonalAiConfigCard', () => {
     await waitFor(() => {
       expect(prompt().value).toBe(DEFAULTS.chatbot.prompt);
     });
-    expect(getMock).toHaveBeenCalledWith('/v1/users/me/ai-defaults?language=ko');
+    expect(getMock).toHaveBeenCalledWith('/v1/users/me/ai-defaults?language=zh');
     expect(prompt().readOnly).toBe(true);
     expect(screen.getByText('settings.aiPromptDefaultBadge')).toBeTruthy();
     expect(screen.getByText('Security rules: chatbot')).toBeTruthy();

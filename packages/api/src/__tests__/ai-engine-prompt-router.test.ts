@@ -81,11 +81,10 @@ describe('AI system prompt', () => {
     expect(b.dynamic).toContain('固件');
   });
 
-  it('tells the model the Korean driver term (운전자, never 드라이버)', () => {
+  it('answers Korean in English, since Korean is no supported language', () => {
     const b = blocks({ language: 'ko' });
-    expect(b.dynamic).toContain('Korean (한국어)');
-    expect(b.dynamic).toContain('운전자');
-    expect(b.dynamic).toContain('never 드라이버');
+    expect(b.dynamic).toContain('Always answer in English');
+    expect(b.dynamic).not.toContain('Korean');
   });
 
   it('falls back to English for an unknown language', () => {
@@ -120,7 +119,7 @@ describe('AI system prompt', () => {
     for (const isInternalNote of [false, true]) {
       const own = blocks({
         surface: 'support',
-        language: 'ko',
+        language: 'zh',
         replyLanguage: 'es',
         isInternalNote,
       });
@@ -246,7 +245,6 @@ describe('category router in every CSMS language', () => {
     en: 'Please perform a soft reset of station IOCHARGER-002.',
     de: 'Bitte führen Sie einen Soft-Reset der Station IOCHARGER-002 durch.',
     es: 'Reinicia la estación IOCHARGER-002, por favor.',
-    ko: '충전소 IOCHARGER-002를 소프트 리셋해 주세요.',
     zh: '请对充电桩 IOCHARGER-002 执行软重置。',
     'zh-TW': '請將充電樁 IOCHARGER-002 重新啟動。',
   };
@@ -254,7 +252,6 @@ describe('category router in every CSMS language', () => {
     en: 'Show the charging sessions of yesterday.',
     de: 'Zeige die Ladevorgänge von gestern.',
     es: 'Muestra las sesiones de carga de ayer.',
-    ko: '어제의 충전 세션을 보여 주세요.',
     zh: '显示昨天的充电会话。',
     'zh-TW': '顯示昨天的充電工作階段。',
   };
@@ -262,7 +259,6 @@ describe('category router in every CSMS language', () => {
     en: 'Which tariff applies on weekends?',
     de: 'Welcher Tarif gilt am Wochenende?',
     es: '¿Qué tarifa se aplica los fines de semana?',
-    ko: '주말에는 어떤 요금제가 적용되나요?',
     zh: '周末适用哪个费率？',
     'zh-TW': '週末適用哪個費率？',
   };
@@ -270,7 +266,6 @@ describe('category router in every CSMS language', () => {
     en: 'Find the driver Ada Lovelace.',
     de: 'Finde den Fahrer Ada Lovelace.',
     es: 'Busca el conductor Ada Lovelace.',
-    ko: '운전자 Ada Lovelace를 찾아 주세요.',
     zh: '查找驾驶员 Ada Lovelace。',
     'zh-TW': '查找駕駛員 Ada Lovelace。',
   };
@@ -333,13 +328,7 @@ describe('category router in every CSMS language', () => {
   it('tells the router model the request can be in any CSMS language', async () => {
     const { request } = await route(RESET.de!, '{"categories":[]}', 'end');
     const system = request?.system.map((b) => b.text).join('\n') ?? '';
-    for (const name of [
-      'German',
-      'Spanish',
-      'Korean',
-      'Simplified Chinese',
-      'Traditional Chinese',
-    ]) {
+    for (const name of ['German', 'Spanish', 'Simplified Chinese', 'Traditional Chinese']) {
       expect(system).toContain(name);
     }
     expect(request?.maxOutputTokens).toBe(4096);

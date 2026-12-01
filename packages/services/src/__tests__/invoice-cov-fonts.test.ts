@@ -40,7 +40,7 @@ afterEach(() => {
 describe('PDF fonts with the CJK files present', () => {
   it('registers the CJK faces for a CJK language, the footer and operator text', async () => {
     const fonts = await loadFonts({ regular: READABLE, bold: READABLE });
-    expect(fonts.pdfCanRender('ko')).toBe(true);
+    expect(fonts.pdfCanRender('zh')).toBe(true);
     const { doc, registered } = fakeDoc();
 
     expect(fonts.registerPdfFonts(doc, 'zh-TW')).toEqual({ regular: 'Cjk', bold: 'Cjk-Bold' });
@@ -71,7 +71,7 @@ describe('PDF fonts without the CJK files', () => {
     const { doc, registered } = fakeDoc();
     expect(fonts.pdfCanRender('en')).toBe(true);
     expect(fonts.pdfCanRender('zh')).toBe(false);
-    expect(fonts.registerPdfFonts(doc, 'ko')).toBe(fonts.LATIN_FONTS);
+    expect(fonts.registerPdfFonts(doc, 'zh')).toBe(fonts.LATIN_FONTS);
     expect(fonts.registerPdfFonts(doc, 'en')).toBe(fonts.LATIN_FONTS);
     expect(fonts.registerPdfFooterFont(doc, '株式会社')).toBe('Helvetica');
     expect(fonts.registerPdfTextFonts(doc, fonts.LATIN_FONTS, '서울')).toBe(fonts.LATIN_FONTS);

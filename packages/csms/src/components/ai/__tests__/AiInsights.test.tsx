@@ -17,7 +17,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, o?: { count?: number }) =>
       o?.count != null ? `${key}:${String(o.count)}` : key,
-    i18n: { language: 'ko' },
+    i18n: { language: 'zh' },
   }),
 }));
 vi.mock('@/lib/auth', () => ({ useHasPermission: (p: string) => perms.has(p) }));
@@ -60,8 +60,8 @@ function insight(overrides: Partial<AiInsightView> = {}): AiInsightView {
     fixes: [{ code: 'check_network_connection', note: 'Cellular modem lost signal' }],
     scope: { site: { stationsOffline: 3, stations: 0 } },
     generatedBy: 'model',
-    language: 'ko',
-    summary: '네트워크 연결이 끊겼습니다.',
+    language: 'zh',
+    summary: '网络连接已断开。',
     textStatus: 'ready',
     originalSummary: 'The network connection dropped.',
     stale: false,
@@ -433,7 +433,7 @@ describe('record pages', () => {
     expect(screen.queryByTestId('ai-insight-card')).toBeNull();
     fireEvent.click(screen.getByTestId('record-insight-trigger'));
     expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(apiMock.get).toHaveBeenCalledWith('/v1/ai/insights?stationId=st1&limit=10&language=ko');
+    expect(apiMock.get).toHaveBeenCalledWith('/v1/ai/insights?stationId=st1&limit=10&language=zh');
   });
 
   it('keeps the pulse and the count outside the button, so its content never overflows it', async () => {
@@ -458,7 +458,7 @@ describe('record pages', () => {
     wrap(<RecordInsight filter={{ sessionId: 'se1' }} onOpen={vi.fn()} />);
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenCalledWith(
-        '/v1/ai/insights?sessionId=se1&limit=10&language=ko',
+        '/v1/ai/insights?sessionId=se1&limit=10&language=zh',
       );
     });
     expect(screen.queryByTestId('ai-insight-card')).toBeNull();
@@ -479,7 +479,7 @@ describe('record pages', () => {
     wrap(<SupportCaseInsights caseId="case1" />);
     expect(await screen.findAllByTestId('ai-insight-card')).toHaveLength(3);
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?supportCaseId=case1&limit=10&language=ko',
+      '/v1/ai/insights?supportCaseId=case1&limit=10&language=zh',
     );
   });
 
@@ -532,7 +532,7 @@ describe('record pages', () => {
       expect(screen.getByTestId('map').textContent).toBe('7,9');
     });
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?authorizeAttemptIds=7%2C9&status=open&limit=100&language=ko',
+      '/v1/ai/insights?authorizeAttemptIds=7%2C9&status=open&limit=100&language=zh',
     );
   });
 
@@ -617,7 +617,7 @@ describe('reservation insights', () => {
     // The AI Insights tab lists the reservation's insights; a row opens the insight page.
     expect(await screen.findByTestId(`record-insight-row-${reservationInsight().id}`)).toBeTruthy();
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?reservationId=res1&limit=10&language=ko',
+      '/v1/ai/insights?reservationId=res1&limit=10&language=zh',
     );
   });
 
@@ -655,7 +655,7 @@ describe('reservation insights', () => {
     wrap(<ExplainButton context={{ kind: 'reservation', id: 'res1' }} />);
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenCalledWith(
-        '/v1/ai/insights?reservationId=res1&limit=10&language=ko',
+        '/v1/ai/insights?reservationId=res1&limit=10&language=zh',
       );
     });
     fireEvent.click(await screen.findByTestId('ai-explain'));

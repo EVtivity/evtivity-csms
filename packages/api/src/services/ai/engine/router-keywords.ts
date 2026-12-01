@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * Deterministic category hints for the router, in the six CSMS languages
- * (en, de, es, ko, zh, zh-TW). The router model decides, but a reasoning
+ * Deterministic category hints for the router, in the five CSMS languages
+ * (en, de, es, zh, zh-TW). The router model decides, but a reasoning
  * router model can run out of output budget before it answers (more often for
  * a non-English message), and it can miss a category. These hints keep the
  * categories a message clearly names: a station command (a station plus a
@@ -37,11 +37,6 @@ const STATION_TERMS = [
   'cargador',
   'punto de carga',
   'conector',
-  // ko
-  '충전소',
-  '충전기',
-  '스테이션',
-  '커넥터',
   // zh
   '充电站',
   '充电桩',
@@ -124,21 +119,6 @@ const COMMAND_TERMS = [
   'poner disponible',
   'poner en servicio',
   'perfil de carga',
-  // ko
-  '리셋',
-  '재설정',
-  '재시작',
-  '재부팅',
-  '초기화',
-  '잠금 해제',
-  '잠금해제',
-  '시작',
-  '중지',
-  '정지',
-  '종료',
-  '충전 프로필',
-  '사용 불가로',
-  '사용 가능으로',
   // zh
   '重置',
   '重启',
@@ -176,8 +156,6 @@ const CATEGORY_TERMS: readonly { tag: string; terms: readonly string[] }[] = [
       'sesión',
       'sesion',
       'transacción',
-      '세션',
-      '충전 내역',
       '会话',
       '充电记录',
       '交易',
@@ -195,8 +173,6 @@ const CATEGORY_TERMS: readonly { tag: string; terms: readonly string[] }[] = [
       'preis',
       'tarifa',
       'precio',
-      '요금',
-      '가격',
       '资费',
       '费率',
       '价格',
@@ -211,17 +187,7 @@ const CATEGORY_TERMS: readonly { tag: string; terms: readonly string[] }[] = [
   },
   {
     tag: 'Drivers',
-    terms: [
-      'driver',
-      'fahrer',
-      'conductor',
-      '운전자',
-      '드라이버',
-      '驾驶员',
-      '司机',
-      '駕駛員',
-      '司機',
-    ],
+    terms: ['driver', 'fahrer', 'conductor', '驾驶员', '司机', '駕駛員', '司機'],
   },
 ];
 

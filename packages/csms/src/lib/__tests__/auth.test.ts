@@ -450,11 +450,11 @@ describe('useAuth', () => {
   describe('preferences', () => {
     it('setLanguage stores, loads and persists for a signed-in user', async () => {
       useAuth.setState({ user });
-      await useAuth.getState().setLanguage('ko');
-      expect(localStorage.getItem('language')).toBe('ko');
-      expect(mockLoadLanguage).toHaveBeenCalledWith('ko');
-      expect(useAuth.getState().user?.language).toBe('ko');
-      expect(mockPatch).toHaveBeenCalledWith('/v1/users/me', { language: 'ko' });
+      await useAuth.getState().setLanguage('zh');
+      expect(localStorage.getItem('language')).toBe('zh');
+      expect(mockLoadLanguage).toHaveBeenCalledWith('zh');
+      expect(useAuth.getState().user?.language).toBe('zh');
+      expect(mockPatch).toHaveBeenCalledWith('/v1/users/me', { language: 'zh' });
     });
 
     it('setLanguage does not call the API when signed out', async () => {

@@ -860,6 +860,7 @@
     "PERMISSIONS_EXCEED_OWN": "權限必須是您本身權限的子集",
     "PKI_ROOT_REFRESH_FAILED": "無法從 PKI 供應商重新整理根憑證",
     "PNC_DISABLED": "Plug & Charge 已停用",
+    "PNC_PROVIDER_INCOMPLETE": "Plug & Charge 供應商設定不完整。本機供應商需要合約 CA 以及 eMAID 國家和供應商 ID。Hubject 需要基礎 URL、用戶端 ID、用戶端密鑰和權杖 URL。",
     "ATTESTATION_FAILED": "裝置證明失敗。請更新應用程式後再試一次。",
     "PORTAL_REGISTRATION_DISABLED": "駕駛員自助註冊已停用。請聯絡您的營運商以取得邀請。",
     "PRE_AUTH_FAILED": "付款預先授權失敗",
@@ -1101,7 +1102,9 @@
     "LIMIT_CHECK_NOT_NEWEST": "只能套用最新完成的檢查，且須在充電樁目前的韌體和 OCPP 版本上執行。",
     "STATION_NOT_ON_SITE": "充電樁未關聯充電站。",
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充電限值檢查未通過該方法。",
-    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。"
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。",
+    "LOAD_MIN_POWER_DC_ONLY": "最低功率僅適用於直流 EVSE，此充電樁沒有直流 EVSE。交流工作階段保持 6 A 的下限。",
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "最低功率（{{minPowerKw}} kW）超過 {{nodeName}} 的持續容量（{{capacityKw}} kW）。"
   },
   "validation": {
     "required": "此欄位為必填項",

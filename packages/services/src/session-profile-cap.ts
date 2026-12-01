@@ -3,13 +3,9 @@
 
 import { client } from '@evtivity/database';
 import { circuitConductorPhases, effectiveCircuitVoltageV, evseChargingKind } from '@evtivity/lib';
-import {
-  EVSE_LIMITS_REFUSAL_RETRY_MS,
-  isEvseDefaultsMethod,
-  isLoadLimitMethod,
-} from '@evtivity/lib/load-allocation';
+import { isEvseDefaultsMethod, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
 import { acSessionKwAt } from './load-management-allocation.js';
-import { parseAppliedAllocations } from './load-limit-entries.js';
+import { parseAppliedAllocations } from './load-limit-records.js';
 import type { TxProfileStation } from './iso15118-send-decision.js';
 
 /** What the cap of one session's TxProfile is read from. */
@@ -32,8 +28,6 @@ export interface SessionProfileCapInput {
   managed?: boolean;
   /** The operator balancing mode of the station. */
   balancingMode?: string | null;
-  /** The station refused per-EVSE limits within the retry period. */
-  evseLimitsRefused?: boolean;
   /** The station's load limit method (`charging_stations.load_limit_method`). */
   loadLimitMethod?: string | null;
   /** The OCPP EVSE number of the session. */
@@ -44,21 +38,18 @@ export interface SessionProfileCapInput {
  * True when load management limits a managed station per EVSE: on a connector
  * method (its EVSE defaults are its only bound), else in the operator mode
  * `evse`, with EVSE limits held, or for an AC session with a tariff current
- * limit, unless the station refused per-EVSE limits. The one rule the TxProfile
- * caps and the API profile conflict checks share.
+ * limit. The one rule the TxProfile caps and the API profile conflict checks share.
  */
 export function stationLimitedPerEvse(input: {
   managed: boolean;
   loadLimitMethod?: string | null;
   balancingMode?: string | null;
-  evseLimitsRefused?: boolean;
   evseLimitsHeld?: boolean;
   acTariffSession?: boolean;
 }): boolean {
   if (!input.managed) return false;
   const method = isLoadLimitMethod(input.loadLimitMethod) ? input.loadLimitMethod : null;
   if (isEvseDefaultsMethod(method)) return true;
-  if (input.evseLimitsRefused === true) return false;
   return (
     input.balancingMode === 'evse' ||
     input.evseLimitsHeld === true ||
@@ -81,7 +72,7 @@ export interface SessionProfileCap {
  * EVSE limit load management holds for the transaction; null when neither
  * applies. Also whether load management limits the station
  * per EVSE (operator mode, an AC tariff current limit, or EVSE limits already
- * held, and no recent refusal). Then the TxProfile replaces the EVSE limit of
+ * held). Then the TxProfile replaces the EVSE limit of
  * the transaction (one profile id): it is held to that limit, and to 0 while
  * load management has sent the session none yet, so it never allows more than
  * the station's share (finding H4).
@@ -116,7 +107,6 @@ export function sessionProfileCapFrom(input: SessionProfileCapInput): SessionPro
       managed: input.managed === true,
       loadLimitMethod: input.loadLimitMethod ?? null,
       balancingMode: input.balancingMode ?? null,
-      evseLimitsRefused: input.evseLimitsRefused === true,
       evseLimitsHeld: (station?.evses?.length ?? 0) > 0,
       acTariffSession: input.kind !== 'dc' && input.tariffMaxCurrentA != null,
     });
@@ -180,10 +170,7 @@ export async function sessionProfileCap(
       p.voltage_v AS panel_voltage_v, p.phases AS panel_phases,
       slm.is_enabled, slm.applied_allocations,
       st.circuit_id AS station_circuit_id, st.load_balancing_mode, st.load_limit_method,
-      e.evse_id AS evse_number,
-      (st.evse_limits_refused_at IS NOT NULL
-        AND st.evse_limits_refused_at > now() - make_interval(secs => ${EVSE_LIMITS_REFUSAL_RETRY_MS / 1000}))
-        AS evse_limits_refused
+      e.evse_id AS evse_number
     FROM charging_sessions s
     JOIN charging_stations st ON st.id = s.station_id
     LEFT JOIN evses e ON e.id = s.evse_id
@@ -232,7 +219,6 @@ export async function sessionProfileCap(
     appliedAllocations: row.applied_allocations,
     managed: row.station_circuit_id != null,
     balancingMode: (row.load_balancing_mode as string | null) ?? null,
-    evseLimitsRefused: row.evse_limits_refused === true,
     loadLimitMethod: (row.load_limit_method as string | null) ?? null,
     evseNumber: row.evse_number == null ? null : Number(row.evse_number),
   });

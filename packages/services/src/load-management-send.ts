@@ -15,25 +15,25 @@ import {
   writeLoadManagementRecords,
 } from '@evtivity/database';
 import type { LoadAllocationEntryInput, LoadAllocationHeader } from '@evtivity/database';
+import { entriesAfterFailures } from './load-limit-failures.js';
 import {
-  entriesAfterFailures,
   entriesForCuts,
-  entriesWithCreditClears,
-  entriesWithLimitClears,
-  entriesWithTxProfileClears,
   entriesForRaises,
   cutsBeforeRaises,
   defaultReleaseKey,
-  lockedWithExpiredLimitWaits,
-  parseAppliedAllocations,
-  withoutUnknownCredits,
   RaiseBasisChanged,
   SendClassificationChanged,
-  type AppliedAllocation,
   type CountedLimit,
   type LimitSendCommand,
   type LimitSendFailure,
-} from './load-limit-entries.js';
+} from './load-limit-sends.js';
+import {
+  entriesWithCreditClears,
+  entriesWithLimitClears,
+  entriesWithTxProfileClears,
+} from './load-limit-clears.js';
+import { expireWaits } from './load-limit-reservations.js';
+import { parseAppliedAllocations, type AppliedAllocation } from './load-limit-records.js';
 import type { ServiceLogger } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
 import {
@@ -119,7 +119,7 @@ export interface AllocationSend {
    * still hold from its earlier method, cleared by id with the cuts.
    */
   limitClears: PreparedCreditClear[];
-  /** Clears by exact id of TxProfiles other senders sent a station on EVSE defaults. */
+  /** Clears by exact id of the retired TxProfiles a station may still hold. */
   txProfileClears?: PreparedCreditClear[];
   /**
    * Stations the allocation counts at a reservation (an unconfirmed or refused
@@ -129,7 +129,7 @@ export interface AllocationSend {
 }
 
 /** What a send did: what it held back and which awaited cuts went unconfirmed. */
-export interface AllocationSendOutcome {
+interface AllocationSendOutcome {
   /** Every command was published, and every awaited cut accepted. */
   sent: boolean;
   /** The commands the stations never decided on: an awaited cut not accepted, or a command not published. */
@@ -138,15 +138,17 @@ export interface AllocationSendOutcome {
   heldCommandIds: { stationDbId: string; commandId: string }[];
 }
 
-export interface AllocationSendHooks {
+interface AllocationSendHooks {
   /**
    * Records the raises as sends before they are published (the second claim,
-   * fenced). False: the site lock was lost or load management turned off, and
-   * no raise goes out.
+   * fenced). False: the raises were not recorded, and none goes out.
    */
   beforeRaises?: () => Promise<boolean>;
-  /** Energy assets were not read and are not known: every raise is held. */
-  holdRaises?: boolean;
+  /**
+   * A clear of the station limit of an earlier method is a raise: only the clears the raise
+   * claim recorded go out (`entriesWithLimitClears`); none without the hook.
+   */
+  limitClearRecorded?: (commandId: string) => boolean;
 }
 
 /** The state model's view of one prepared command (none for a release). */
@@ -192,10 +194,7 @@ function profileIdField(payload: Record<string, unknown>): { profileId?: number 
   return typeof id === 'number' ? { profileId: id } : {};
 }
 
-function sendFailure(
-  command: PreparedLimitCommand,
-  kind: LimitSendFailure['kind'],
-): LimitSendFailure {
+function sendFailure(command: PreparedLimitCommand): LimitSendFailure {
   const c = limitSendCommand(command);
   return {
     stationDbId: c.stationDbId,
@@ -203,7 +202,6 @@ function sendFailure(
     target: c.target,
     ...(c.transactionId != null ? { transactionId: c.transactionId } : {}),
     ...(c.evseNumber != null ? { evseNumber: c.evseNumber } : {}),
-    kind,
   };
 }
 
@@ -369,7 +367,7 @@ export interface CreditLimit {
 }
 
 /** One SetChargingProfile of a send: a station limit, or its credit profile (`validTo`). */
-export interface LimitCommand {
+interface LimitCommand {
   allocation: AllocationResult;
   kw: number;
   /**
@@ -576,7 +574,7 @@ export interface AllocationSendOptions {
   creditClears?: readonly { stationId: string; stationDbId: string; profileIds: number[] }[];
   /** Each EVSE defaults station's retired station limit and credit ids to clear. */
   limitClears?: readonly { stationId: string; stationDbId: string; profileIds: number[] }[];
-  /** Each EVSE defaults station's TxProfile ids of other senders to clear. */
+  /** Each station's retired TxProfile ids to clear. */
   txProfileClears?: readonly { stationId: string; stationDbId: string; profileIds: number[] }[];
   creditOnly?: boolean;
   evse?: readonly EvseLimitCommand[];
@@ -737,8 +735,8 @@ export async function dispatchAllocationSend(
   const pubsub = getPubSub();
   const reserved = new Set(send.reservedStations);
   const failures: LimitSendFailure[] = [];
-  const addFailure = (command: PreparedLimitCommand, kind: LimitSendFailure['kind']): void => {
-    failures.push(sendFailure(command, kind));
+  const addFailure = (command: PreparedLimitCommand): void => {
+    failures.push(sendFailure(command));
   };
 
   // Within each group the publishes run in parallel: each is an independent
@@ -754,7 +752,8 @@ export async function dispatchAllocationSend(
     send.stationRaises.length +
     send.evseRaises.length +
     send.releases.length +
-    send.defaultReleases.length;
+    send.defaultReleases.length +
+    send.limitClears.length;
   // With raises to follow, a cut that lowers a limit is confirmed by its
   // station first: a cut can wait behind another CALL of its station, so a
   // raise published after it could reach its own station first. A station
@@ -785,9 +784,6 @@ export async function dispatchAllocationSend(
   const clearsPublished = Promise.all(
     send.creditClears.map((c) => dispatchCreditClear(pubsub, c, log)),
   );
-  const limitClearsPublished = Promise.all(
-    send.limitClears.map((c) => dispatchCreditClear(pubsub, c, log)),
-  );
   const txClearsPublished = Promise.all(
     (send.txProfileClears ?? []).map((c) => dispatchCreditClear(pubsub, c, log)),
   );
@@ -803,17 +799,6 @@ export async function dispatchAllocationSend(
       stationDbId: clear.stationDbId,
       commandId: clear.commandId,
       target: 'credit',
-      kind: 'unpublished',
-    });
-  }
-  for (const [i, ok] of (await limitClearsPublished).entries()) {
-    const clear = send.limitClears[i];
-    if (ok || clear == null) continue;
-    failures.push({
-      stationDbId: clear.stationDbId,
-      commandId: clear.commandId,
-      target: 'retiredLimit',
-      kind: 'unpublished',
     });
   }
   for (const [i, ok] of (await txClearsPublished).entries()) {
@@ -822,33 +807,22 @@ export async function dispatchAllocationSend(
     failures.push({
       stationDbId: clear.stationDbId,
       commandId: clear.commandId,
-      target: 'txProfile',
+      target: 'retiredEvse',
       profileId: clear.chargingProfileId,
-      kind: 'unpublished',
     });
   }
   const unpublishedIds = new Set(unpublishedCuts.map((c) => c.commandId));
-  for (const c of unpublishedCuts) addFailure(c, 'unpublished');
-  for (const c of unconfirmed) if (!unpublishedIds.has(c.commandId)) addFailure(c, 'timeout');
+  for (const c of unpublishedCuts) addFailure(c);
+  for (const c of unconfirmed) if (!unpublishedIds.has(c.commandId)) addFailure(c);
 
+  // One hold rule: a raise goes out only on top of confirmed cuts and once the
+  // raise claim recorded it (the claim is fenced and checks every station again).
   let raisesGo = unpublishedCuts.length === 0 && unconfirmed.length === 0;
-  if (raiseCount > 0) {
-    if (!raisesGo) {
-      // A cut not published, refused or not answered in time leaves its station
-      // above its new limit: no raise goes out on top of it.
-      log.warn({ siteId, raiseCount }, 'Load management limit raises held back after a failed cut');
-    } else if (hooks.holdRaises === true) {
-      log.warn({ siteId, raiseCount }, 'Load management raises held back, energy assets unknown');
-      raisesGo = false;
-    } else if (hooks.beforeRaises == null && !(await loadManagementFenceHolds(client, siteId))) {
-      // The waits can outlast this cycle's lease: a newer holder owns the site
-      // then. The raise claim checks the fence inside its own transaction.
-      log.warn({ siteId, raiseCount }, 'Load management raises held back, the site lock was lost');
-      raisesGo = false;
-    } else if (hooks.beforeRaises != null && !(await hooks.beforeRaises())) {
-      log.warn({ siteId, raiseCount }, 'Load management raises held back, not recorded');
-      raisesGo = false;
-    }
+  if (raiseCount > 0 && raisesGo && hooks.beforeRaises != null) {
+    raisesGo = await hooks.beforeRaises();
+  }
+  if (raiseCount > 0 && !raisesGo) {
+    log.warn({ siteId, raiseCount }, 'Load management raises held back, not recorded');
   }
 
   const held: PreparedLimitCommand[] = [];
@@ -861,14 +835,13 @@ export async function dispatchAllocationSend(
     for (const [i, r] of send.releases.entries()) {
       if (released[i] === true) continue;
       heldReleases.push(r);
-      // The raise claim recorded its clear on the TxProfile record: sent again next cycle.
+      // The raise claim recorded its clear on the retired EVSE record: sent again next cycle.
       if (r.stationDbId != null && r.commandId != null) {
         failures.push({
           stationDbId: r.stationDbId,
           commandId: r.commandId,
-          target: 'txProfile',
+          target: 'retiredEvse',
           profileId: chargingNeedsProfileId(r.stationId, r.transactionId),
-          kind: 'unpublished',
         });
       }
     }
@@ -884,7 +857,22 @@ export async function dispatchAllocationSend(
         commandId: r.commandId,
         target: 'retiredDefault',
         evseNumber: r.evseNumber,
-        kind: 'unpublished',
+      });
+    }
+    // The station limit of an earlier method clears with the raises: its station then draws at its defaults.
+    const limitClears = send.limitClears.filter(
+      (c) => hooks.limitClearRecorded?.(c.commandId) === true,
+    );
+    const limitClearsPublished = await Promise.all(
+      limitClears.map((c) => dispatchCreditClear(pubsub, c, log)),
+    );
+    for (const [i, ok] of limitClearsPublished.entries()) {
+      const clear = limitClears[i];
+      if (ok || clear == null) continue;
+      failures.push({
+        stationDbId: clear.stationDbId,
+        commandId: clear.commandId,
+        target: 'station',
       });
     }
     const stationUnpublished = await publishAll(send.stationRaises);
@@ -892,7 +880,7 @@ export async function dispatchAllocationSend(
     // a raise is counted at the higher of what it sent and what it held.
     for (const c of [...evseUnpublished, ...stationUnpublished]) {
       held.push(c);
-      addFailure(c, 'timeout');
+      addFailure(c);
     }
   } else {
     held.push(...send.evseRaises, ...send.stationRaises);
@@ -939,6 +927,9 @@ export function allocationKey(entries: readonly AppliedAllocation[]): string {
             e.rateUnit,
             e.phaseToUse ?? null,
             e.phaseToUseRefused === true,
+            e.preconditioning != null
+              ? [e.preconditioning.fromMs, e.preconditioning.toMs].join('-')
+              : null,
           ])
           .sort((x, y) => (String(x[0]) < String(y[0]) ? -1 : 1)),
         d: [...(a.evseDefaults ?? [])]
@@ -1006,8 +997,6 @@ export async function runLimitSend(input: {
    * a station sent nothing this cycle keeps it lost, not in flight.
    */
   waitsExpired?: boolean;
-  /** Stations that hold no credit profile: an unknown credit of theirs in the locked row is dropped. */
-  withoutCredit?: ReadonlySet<string>;
 }): Promise<{ claimed: boolean; outcome: AllocationSendOutcome | null }> {
   const { siteId, send, log, nowMs } = input;
   const retried = new Set(send.reservedStations);
@@ -1037,13 +1026,8 @@ export async function runLimitSend(input: {
       { commandId: r.commandId, chargingProfileId: r.chargingProfileId },
     ]),
   );
-  const view = (locked: unknown): unknown => {
-    const entries = parseAppliedAllocations(locked);
-    return entries == null || input.withoutCredit == null
-      ? locked
-      : withoutUnknownCredits(entries, input.withoutCredit);
-  };
   let recordedClears = new Set<string>();
+  let recordedLimitClears = new Set<string>();
   let claimed: boolean;
   try {
     claimed = await claimAndLogAllocations({
@@ -1054,8 +1038,8 @@ export async function runLimitSend(input: {
           entriesForCuts(
             input.applied,
             input.waitsExpired === true
-              ? lockedWithExpiredLimitWaits(view(locked), nowMs)
-              : view(locked),
+              ? expireWaits(parseAppliedAllocations(locked) ?? [], nowMs)
+              : locked,
             cuts,
             releaseKeys,
             nowMs,
@@ -1063,21 +1047,12 @@ export async function runLimitSend(input: {
           creditClearsByStation(send.creditClears),
           nowMs,
         );
-        const withLimits = entriesWithLimitClears(
-          withCredit.entries,
-          creditClearsByStation(send.limitClears),
-          nowMs,
-        );
         const withTx = entriesWithTxProfileClears(
-          withLimits.entries,
+          withCredit.entries,
           send.txProfileClears ?? [],
           nowMs,
         );
-        recordedClears = new Set([
-          ...withCredit.recorded,
-          ...withLimits.recorded,
-          ...withTx.recorded,
-        ]);
+        recordedClears = new Set([...withCredit.recorded, ...withTx.recorded]);
         return withTx.entries;
       },
       // A send with raises is complete only once the raise claim records them:
@@ -1103,27 +1078,36 @@ export async function runLimitSend(input: {
     {
       ...send,
       creditClears: send.creditClears.filter((c) => recordedClears.has(c.commandId)),
-      limitClears: send.limitClears.filter((c) => recordedClears.has(c.commandId)),
       txProfileClears: (send.txProfileClears ?? []).filter((c) => recordedClears.has(c.commandId)),
     },
     log,
     {
-      holdRaises: input.holdRaises,
+      limitClearRecorded: (commandId) => recordedLimitClears.has(commandId),
       beforeRaises: async () => {
+        // Energy assets were not read and are not known: no raise is recorded.
+        if (input.holdRaises) return false;
         try {
           return await writeLoadManagementRecords(
             client,
             siteId,
-            (locked) =>
-              entriesForRaises(
-                view(locked),
-                raises,
-                releaseKeys,
+            (locked) => {
+              // A clear of the station limit of an earlier method is recorded in the raise claim, as a raise.
+              const withLimits = entriesWithLimitClears(
+                entriesForRaises(
+                  locked,
+                  raises,
+                  releaseKeys,
+                  nowMs,
+                  input.counted,
+                  defaultClears,
+                  evseReleaseClears,
+                ),
+                creditClearsByStation(send.limitClears),
                 nowMs,
-                input.counted,
-                defaultClears,
-                evseReleaseClears,
-              ),
+              );
+              recordedLimitClears = withLimits.recorded;
+              return withLimits.entries;
+            },
             input.appliedAt != null ? { appliedAt: input.appliedAt } : {},
           );
         } catch (err: unknown) {

@@ -34,41 +34,65 @@ export function supportedRateUnits(reported: readonly string[]): ChargingRateUni
 }
 
 /**
- * The unit load management sends a station its limit in (K01.FR.26: a station
- * rejects a unit it does not support): A whenever it supports A, on any
- * circuit, since an A limit bounds the current of every phase and a W limit
- * only the total; else W, also when it reports nothing.
+ * True when the station has at least one EVSE with a typed AC connector (AC or
+ * mixed). An EVSE with no typed connector counts as AC for counting only: a DC
+ * charger of unknown connectors may apply an A limit to its DC output current.
  */
-export function chargingRateUnitFor(reported: readonly string[]): ChargingRateUnit {
-  return supportedRateUnits(reported).includes('A') ? 'A' : 'W';
+export function hasKnownAcEvse(station: Pick<StationPowerInfo, 'stationEvses'>): boolean {
+  return (station.stationEvses ?? []).some((e) => e.typedKind === 'ac' || e.typedKind === 'mixed');
+}
+
+/**
+ * The unit load management sends a station its limit in: A whenever it
+ * supports A, on any circuit, since an A limit bounds the current of every
+ * phase and a W limit only the total. A station with a known AC EVSE that
+ * reports no unit gets A too, and W only after it refused an A limit
+ * (`sendRateUnit` with its refused units). A station that reports units
+ * without A counts as refusing A (K01.FR.26) and gets W, like a station with
+ * no known AC EVSE that reports nothing.
+ */
+export function chargingRateUnitFor(
+  reported: readonly string[],
+  knownAcEvse = false,
+): ChargingRateUnit {
+  const units = supportedRateUnits(reported);
+  return units.includes('A') || (units.length === 0 && knownAcEvse) ? 'A' : 'W';
 }
 
 /**
  * The unit a station proved it takes: A once it accepted a load management
- * limit in A; W once it accepted one in W, unless it reports A (A is preferred
- * whenever the station takes it); null before either. `provenRateUnits` holds
- * what the station accepted (stored per station), `acceptedUnits` the units
- * its entry recorded.
+ * limit in A; W once it accepted one in W, unless it reports A, or reports
+ * nothing and has a known AC EVSE (A is preferred whenever the station may
+ * take it: such a station stays on W only through its refused A,
+ * `sendRateUnit`); null before either. `provenRateUnits` holds what the
+ * station accepted (stored per station), `acceptedUnits` the units its entry
+ * recorded.
  */
 export function provenRateUnit(
-  station: Pick<StationPowerInfo, 'provenRateUnits' | 'supportedRateUnits'>,
+  station: Pick<StationPowerInfo, 'provenRateUnits' | 'supportedRateUnits' | 'stationEvses'>,
   acceptedUnits: readonly ChargingRateUnit[] = [],
 ): ChargingRateUnit | null {
   const units = new Set([...(station.provenRateUnits ?? []), ...acceptedUnits]);
   if (units.has('A')) return 'A';
-  return units.has('W') && !(station.supportedRateUnits ?? []).includes('A') ? 'W' : null;
+  const reported = station.supportedRateUnits ?? [];
+  const mayTakeA = reported.includes('A') || (reported.length === 0 && hasKnownAcEvse(station));
+  return units.has('W') && !mayTakeA ? 'W' : null;
 }
 
 /**
  * The unit a station is sent its limit in: the unit it proved (`provenRateUnit`:
  * A whenever it accepted A, never swapped on a refusal); before that its
  * preferred unit (`rateUnit`) unless it rejected it, else the other unit when
- * the station may take it (it reports it, or reports no unit). A station that
+ * the station may take it (it reports it, or reports no unit: W always, A only
+ * with a typed AC connector). A station that
  * rejected every unit it may take is sent the preferred one again; it stays a
  * fixed load meanwhile.
  */
 export function sendRateUnit(
-  station: Pick<StationPowerInfo, 'rateUnit' | 'supportedRateUnits' | 'provenRateUnits'>,
+  station: Pick<
+    StationPowerInfo,
+    'rateUnit' | 'supportedRateUnits' | 'provenRateUnits' | 'stationEvses'
+  >,
   rejected: readonly ChargingRateUnit[],
 ): ChargingRateUnit {
   const proven = provenRateUnit(station);
@@ -76,7 +100,11 @@ export function sendRateUnit(
   const other: ChargingRateUnit = station.rateUnit === 'W' ? 'A' : 'W';
   const supported = station.supportedRateUnits ?? [];
   const candidates: ChargingRateUnit[] = [station.rateUnit];
-  if (supported.length === 0 || supported.includes(other)) candidates.push(other);
+  // A station that reports no unit takes A only with a typed AC connector (review M1).
+  const mayTake =
+    supported.includes(other) ||
+    (supported.length === 0 && (other === 'W' || hasKnownAcEvse(station)));
+  if (mayTake) candidates.push(other);
   return candidates.find((u) => !rejected.includes(u)) ?? station.rateUnit;
 }
 
@@ -91,7 +119,10 @@ export function swappableRejectedUnits(
     rejectedUnits?: ChargingRateUnit[];
     acceptedUnits?: ChargingRateUnit[];
   }[],
-  stations: ReadonlyMap<string, Pick<StationPowerInfo, 'provenRateUnits' | 'supportedRateUnits'>>,
+  stations: ReadonlyMap<
+    string,
+    Pick<StationPowerInfo, 'provenRateUnits' | 'supportedRateUnits' | 'stationEvses'>
+  >,
 ): Map<string, readonly ChargingRateUnit[]> {
   const rejected = new Map<string, readonly ChargingRateUnit[]>();
   for (const entry of entries) {

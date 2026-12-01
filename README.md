@@ -29,7 +29,6 @@
   <strong>English</strong> ·
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
-  <a href="README.ko.md">한국어</a> ·
   <a href="README.zh.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a>
 </p>
@@ -91,7 +90,7 @@ graph TB
 | Support Assist           | Drafts support case replies in the driver's language and internal notes in the operator's, with the sources it read                                          |
 | Provider Choice          | Anthropic, OpenAI, Google Gemini, or DeepSeek, set per surface or per user, with an effort level                                                             |
 | Redaction and Guardrails | Secrets and personal data are masked in tool results before they reach the model. Settings, secrets, users, payments, and station security stay out of reach |
-| Six Languages            | Answers in the operator's language: English, German, Spanish, Korean, Simplified Chinese, and Traditional Chinese                                            |
+| Five Languages           | Answers in the operator's language: English, German, Spanish, Simplified Chinese, and Traditional Chinese                                                    |
 | Limits and Audit         | Rate limits per user and per site, a daily token budget per user, and audit entries for changes made through the assistant                                   |
 
 ### OCPP Compliance
@@ -243,7 +242,7 @@ graph TB
 | Data Retention      | Retention of logs, meter values, audit history, and AI data set in the dashboard                                                                                         |
 | System Information  | Version and settings of every process, with search and a section filter                                                                                                  |
 | Conformance Testing | Built-in OCTT conformance test runner for CSMS SUT (OCPP 2.1, 2.0.1 and 1.6) and Charging Station SUT (OCPP 2.1 and 1.6) with dashboard reporting and per-module results |
-| Multi-language UI   | 6 languages: English, German, Spanish, Korean, Simplified and Traditional Chinese                                                                                        |
+| Multi-language UI   | 5 languages: English, German, Spanish, Simplified and Traditional Chinese                                                                                                |
 | Responsive Filters  | Filter controls collapse into dropdown on tablet and mobile for all list pages                                                                                           |
 | Server-down Page    | Friendly error page with retry when API is unreachable, on both CSMS and Portal                                                                                          |
 | Release Management  | Stable, alpha and beta channels. Each stable release bumps the Helm chart and AWS CDK app to its version                                                                 |

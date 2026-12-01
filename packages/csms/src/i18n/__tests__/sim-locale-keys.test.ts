@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // The SIM provider settings, the station Connectivity tab and the SIM list have every text in
-// all six languages, with the same interpolation variables as English.
+// all five languages, with the same interpolation variables as English.
 
 import { describe, expect, it } from 'vitest';
 import en from '../locales/en.json';
 import de from '../locales/de.json';
 import es from '../locales/es.json';
-import ko from '../locales/ko.json';
 import zh from '../locales/zh.json';
 import zhTW from '../locales/zh-TW.json';
 
-const OTHER_LOCALES: Record<string, unknown> = { de, es, ko, zh, 'zh-TW': zhTW };
+const OTHER_LOCALES: Record<string, unknown> = { de, es, zh, 'zh-TW': zhTW };
 
 const ROOTS = ['settings.sim', 'stations.sim', 'stations.simCoverage', 'sims', 'nav.sims'];
 

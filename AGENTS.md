@@ -41,7 +41,7 @@ Run `npm run typecheck && npm run lint && npm test` before opening a pull reques
 - OCPP field names, types and behavior come from `schemas/ocpp-2.1/`, `schemas/ocpp-2.0.1/` and `schemas/ocpp-1.6/`. Do not guess them.
 - A database schema change ships with a new hand-written, idempotent migration in `packages/database/src/migrations/` plus its `meta/_journal.json` entry. Never edit a migration that has shipped. Check with `npm run check:migrations`.
 - API routes guard operator endpoints with `authorize('resource:action')`, define Zod schemas with `.describe()` on response fields, and return errors as `{ error, code }`.
-- UI text changes update all six locale files (en, de, es, ko, zh, zh-TW) of the package.
+- UI text changes update all five locale files (en, de, es, zh, zh-TW) of the package.
 - Write or update tests for every change. A failing test is a possible bug: fix the code, not the assertion.
 - Commit messages follow Conventional Commits.
 - Pull requests need the CLA checkbox (see `CONTRIBUTING.md`). Open an issue first for new features, schema changes, new dependencies or architectural changes.

@@ -59,16 +59,21 @@ export function startAllowances(
 }
 
 /**
- * A station's start allowance: its minimum, else 6 A on every phase of its
- * circuit per session, at most its maximum and its smallest unit box.
+ * A station's start allowance, at most its maximum and its smallest unit box:
+ * the higher of its DC minimum (`minPowerKw`, set only on a station with a DC
+ * EVSE) and, when it has an AC EVSE (or no minimum), 6 A on every phase of its
+ * circuit per session, so an AC car starting on a mixed station gets its
+ * 6 A floor (review L4).
  */
 export function startAllowanceKw(
   station: StationPowerInfo,
   rate: StationRate | undefined,
   sessions = 1,
 ): number {
-  const sixAmps = sixAmpsKw(station, rate, sessions);
-  return withinStationCaps(station, rate, station.minPowerKw > 0 ? station.minPowerKw : sixAmps);
+  const minimumKw = Math.max(0, station.minPowerKw);
+  const acAllowanceKw =
+    station.hasAcEvse !== false || minimumKw === 0 ? sixAmpsKw(station, rate, sessions) : 0;
+  return withinStationCaps(station, rate, Math.max(minimumKw, acAllowanceKw));
 }
 
 /**

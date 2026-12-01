@@ -9,7 +9,6 @@ import {
   serial,
   varchar,
   integer,
-  smallint,
   numeric,
   boolean,
   timestamp,
@@ -132,7 +131,7 @@ export const sites = pgTable(
     ),
     check(
       'sites_station_message_language_check',
-      sql`${table.stationMessageLanguage} IN ('en', 'de', 'es', 'ko', 'zh', 'zh-TW')`,
+      sql`${table.stationMessageLanguage} IN ('en', 'de', 'es', 'zh', 'zh-TW')`,
     ),
     check('sites_ai_monthly_token_budget_check', sql`${table.aiMonthlyTokenBudget} >= 0`),
   ],
@@ -204,12 +203,6 @@ export const chargingStations = pgTable(
     // 'station': one load management limit for the station; 'evse': a limit per
     // charging EVSE. Sessions on a tariff with a current limit use 'evse' too.
     loadBalancingMode: varchar('load_balancing_mode', { length: 8 }).notNull().default('station'),
-    // Set when the station refused a per-EVSE limit: back to one station limit
-    // until cleared. Written only by lib/load-management-state.ts.
-    evseLimitsRefusedAt: timestamp('evse_limits_refused_at', { withTimezone: true }),
-    evseLimitRefusals: smallint('evse_limit_refusals').notNull().default(0),
-    // When the last per-EVSE limit refusal was counted; an older count starts again.
-    evseLimitRefusalAt: timestamp('evse_limit_refusal_at', { withTimezone: true }),
     // How load management holds the station to its allocation; null: not confirmed
     // (one station limit). Written by setStationLoadLimitMethod, and set to EVSE Default Limits
     // level 1 by the balancing mode and unit budget writers under the same locks.
@@ -217,10 +210,6 @@ export const chargingStations = pgTable(
     // The rate units the station accepted a load management limit in ('A', 'W', 'A,W').
     // Written only by lib/load-management-state.ts.
     loadLimitRateUnits: varchar('load_limit_rate_units', { length: 3 }),
-    // Since when load management holds the charging station it cannot bound, and when
-    // operators were told. Written only by lib/load-management-held-stations.ts.
-    loadHeldSince: timestamp('load_held_since', { withTimezone: true }),
-    loadHeldAlertedAt: timestamp('load_held_alerted_at', { withTimezone: true }),
     circuitId: text('circuit_id'),
     securityProfile: integer('security_profile').notNull().default(1),
     pendingSecurityProfile: integer('pending_security_profile'),

@@ -92,7 +92,7 @@ describe('formatting in the UI language', () => {
   });
 
   it('produces dashboard percentages the count-up parser reads back', async () => {
-    for (const lang of ['en', 'de', 'es', 'ko', 'zh', 'zh-TW']) {
+    for (const lang of ['en', 'de', 'es', 'zh', 'zh-TW']) {
       await i18next.changeLanguage(lang);
       expect(parseValue(`${formatNumberUpTo(95.5, 1)}%`, lang)).toMatchObject({
         num: 95.5,
@@ -142,7 +142,7 @@ describe('getDecimalSeparator', () => {
     expect(getDecimalSeparator('en')).toBe('.');
     expect(getDecimalSeparator('de')).toBe(',');
     expect(getDecimalSeparator('es')).toBe(',');
-    expect(getDecimalSeparator('ko')).toBe('.');
+    expect(getDecimalSeparator('zh')).toBe('.');
     expect(getDecimalSeparator('zh')).toBe('.');
     expect(getDecimalSeparator('zh-TW')).toBe('.');
   });

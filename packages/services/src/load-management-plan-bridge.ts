@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { type AppliedAllocation } from './load-limit-entries.js';
+import type { PreconditioningWindow } from './charging-plan-stored.js';
+import { type AppliedAllocation } from './load-limit-records.js';
 import type { ServiceLogger } from '@evtivity/lib';
 import type { StationPowerInfo, HierarchyNode, AllocationResult } from './load-management-model.js';
 import { computeHierarchicalAllocation } from './load-management-allocation.js';
@@ -39,6 +40,7 @@ export async function departureAwareOrEqualShare(
     log: ServiceLogger;
     nowMs?: number;
     sessionPlanKw?: Map<string, number>;
+    sessionPreconditioning?: Map<string, PreconditioningWindow>;
   },
 ): Promise<AllocationResult[]> {
   try {
@@ -54,6 +56,9 @@ export async function departureAwareOrEqualShare(
       log: options.log,
       ...(options.nowMs != null ? { nowMs: options.nowMs } : {}),
       ...(options.sessionPlanKw != null ? { sessionPlanKw: options.sessionPlanKw } : {}),
+      ...(options.sessionPreconditioning != null
+        ? { sessionPreconditioning: options.sessionPreconditioning }
+        : {}),
     });
     if (planned != null) return planned;
   } catch (err: unknown) {

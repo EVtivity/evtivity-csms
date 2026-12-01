@@ -32,7 +32,7 @@ export interface Iso15118SendInput {
   /** The depot plan sends this session's TxProfile; left out before it was read. */
   depotPlanned?: boolean;
   /** The session cap (`sessionProfileCap`); left out before it was read. */
-  cap?: { capKw: number | null; perEvse: boolean };
+  cap?: { capKw: number | null };
   /** Left out when only whether to send is asked. */
   schedule?: Iso15118ScheduleInput;
 }
@@ -46,8 +46,6 @@ export type Iso15118SendDecision =
       transactionId: string;
       /** The TxProfile limit in W; null without a schedule input. */
       limitW: number | null;
-      /** The profile replaces the session's EVSE limit: load management sends it again. */
-      resendLimits: boolean;
     };
 
 /**
@@ -105,6 +103,5 @@ export function iso15118SendDecision(input: Iso15118SendInput): Iso15118SendDeci
             ...input.schedule,
             sessionCapW: capKw == null ? null : Math.floor(capKw * 1000),
           }),
-    resendLimits: input.cap?.perEvse === true,
   };
 }

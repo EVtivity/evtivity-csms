@@ -1865,6 +1865,23 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     },
   ),
   s(
+    'PUT',
+    '/sites/:id/stations/:stationId/load-limit-settings',
+    'loadManagement:write',
+    (f) => `${sit(f)}/stations/${f.station}/load-limit-settings`,
+    'STATION_NOT_FOUND',
+    {
+      body: () => ({ mode: 'evse', method: 'evse_defaults_l0' }),
+      mixed: [
+        {
+          url: (a, f) => `/sites/${a.site}/stations/${f.station}/load-limit-settings`,
+          body: () => ({ mode: 'evse', method: 'evse_defaults_l0' }),
+          code: 'STATION_NOT_FOUND',
+        },
+      ],
+    },
+  ),
+  s(
     'GET',
     '/sites/:id/load-management/history',
     'loadManagement:read',

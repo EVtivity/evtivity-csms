@@ -831,7 +831,7 @@ describe('Driver routes (operator)', () => {
         payload: {
           firstName: 'John',
           lastName: 'Doe',
-          language: 'ko',
+          language: 'zh',
           timezone: 'Asia/Seoul',
           distanceUnit: 'miles',
         },
@@ -841,7 +841,7 @@ describe('Driver routes (operator)', () => {
       expect(lastWrite('insert')).toMatchObject({
         timezone: 'Asia/Seoul',
         distanceUnit: 'miles',
-        language: 'ko',
+        language: 'zh',
       });
     });
 
@@ -1053,19 +1053,19 @@ describe('Driver routes (operator)', () => {
     });
 
     it('returns 200 with only language', async () => {
-      const updated = makeDriver({ language: 'ko' });
+      const updated = makeDriver({ language: 'zh' });
       setupDbResults([updated], [updated]);
 
       const res = await app.inject({
         method: 'PATCH',
         url: `/drivers/${VALID_DRIVER_ID}`,
         headers: { authorization: `Bearer ${token}` },
-        payload: { language: 'ko' },
+        payload: { language: 'zh' },
       });
 
       expect(res.statusCode).toBe(200);
-      expect(res.json().language).toBe('ko');
-      expect(lastWrite('update')).toMatchObject({ language: 'ko' });
+      expect(res.json().language).toBe('zh');
+      expect(lastWrite('update')).toMatchObject({ language: 'zh' });
     });
 
     it('returns 400 for an unsupported language', async () => {

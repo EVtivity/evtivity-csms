@@ -381,12 +381,6 @@ export const loadManagementEvseSessionsPaused = new Gauge({
   registers: [register],
 });
 
-export const loadManagementStationsEvseRefused = new Gauge({
-  name: 'load_management_stations_evse_refused',
-  help: 'Stations of sites with load management on that refused per-EVSE limits and get one station limit',
-  registers: [register],
-});
-
 export const loadAllocationEntriesLastHour = new Gauge({
   name: 'load_allocation_entries_last_hour',
   help: 'Limits load management sent in the last hour by station reply (no_reply: none 2 minutes after the send)',

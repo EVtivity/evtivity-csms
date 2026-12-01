@@ -556,7 +556,7 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
       const result = await renderTemplate(
         'email',
         'lang.order.event3',
-        'ko',
+        'zh',
         { companyName: 'ArrCo' },
         sql as never,
         undefined,

@@ -194,7 +194,7 @@ const updateProfileBody = z.object({
   // Restrict to the locales the portal/CSMS bundle ships translations for
   // (frontend/i18n.md). An arbitrary string would persist and then break
   // the i18n loader on the next session.
-  language: z.enum(['en', 'de', 'es', 'ko', 'zh', 'zh-TW']).optional(),
+  language: z.enum(['en', 'de', 'es', 'zh', 'zh-TW']).optional(),
   timezone: z.string().max(50).optional().describe('IANA timezone (e.g. Europe/Berlin)'),
   themePreference: z.enum(['light', 'dark']).optional().describe('Mode: light or dark'),
   uiTheme: z.enum(UI_THEMES).optional().describe('Theme: default, soft or high-contrast'),

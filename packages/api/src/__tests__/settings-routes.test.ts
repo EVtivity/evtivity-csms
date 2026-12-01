@@ -1258,11 +1258,7 @@ describe('Settings routes', () => {
 
   it.each([
     ['system.distanceUnit', 'furlongs', 'system.distanceUnit must be miles or km'],
-    [
-      'system.driverLanguage',
-      'fr',
-      'system.driverLanguage must be one of: en, de, es, ko, zh, zh-TW',
-    ],
+    ['system.driverLanguage', 'fr', 'system.driverLanguage must be one of: en, de, es, zh, zh-TW'],
     ['system.timezone', 'Mars/Olympus', 'system.timezone must be an IANA time zone'],
   ])('PUT /v1/settings/%s refuses %s', async (key, value, error) => {
     vi.mocked(db.insert).mockClear();

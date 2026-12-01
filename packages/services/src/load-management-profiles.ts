@@ -40,7 +40,7 @@ export const LOAD_MANAGEMENT_STACK_LEVEL = 1;
 // The stack level of the EVSE defaults of a station whose TxDefaultProfiles
 // at stack level 1 are refused (OCPP 1.6 section 3.13.2: a profile of the same
 // purpose and stack level replaces the one on the station).
-export const EVSE_DEFAULTS_L0_STACK_LEVEL = 0;
+const EVSE_DEFAULTS_L0_STACK_LEVEL = 0;
 
 // The credit profile (security case 334): a limit that rests on a battery or
 // solar reading (its credit, or a battery load the reading lowered) goes to
@@ -185,7 +185,7 @@ export function profileRateUnit(profile: unknown): ChargingRateUnit | null {
 }
 
 /** The first period's limit of a profile's schedule, as sent; null when it cannot be read. */
-export function profileFirstLimit(profile: unknown): number | null {
+function profileFirstLimit(profile: unknown): number | null {
   if (profile == null || typeof profile !== 'object') return null;
   const raw = (profile as Record<string, unknown>)['chargingSchedule'];
   const schedule = (Array.isArray(raw) ? (raw[0] as unknown) : raw) as

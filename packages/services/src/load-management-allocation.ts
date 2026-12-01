@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { type AppliedAllocation } from './load-limit-entries.js';
+import { type AppliedAllocation } from './load-limit-records.js';
 import type { LoadAllocationStrategy } from '@evtivity/lib';
 import { conductorFactor } from '@evtivity/lib';
 import {

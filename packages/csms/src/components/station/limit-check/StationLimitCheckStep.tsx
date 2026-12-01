@@ -14,6 +14,7 @@ import {
   type LimitCheckStepId,
 } from '@evtivity/lib/charging-limit-check';
 import type { TFunction } from 'i18next';
+import { limitMethodLabel } from '@/components/load-management/limit-method-label';
 import {
   Table,
   TableBody,
@@ -29,12 +30,11 @@ interface Props {
   shapeState?: Step['state'] | null;
   /** The one-line summary only, no Details: the records of the General tab. */
   summaryOnly?: boolean;
+  /** The station speaks OCPP 1.6, for the profile names of the shapes. */
+  ocpp16?: boolean;
 }
 
-export const STATE_VARIANT: Record<
-  string,
-  'success' | 'destructive' | 'warning' | 'outline' | 'info'
-> = {
+const STATE_VARIANT: Record<string, 'success' | 'destructive' | 'warning' | 'outline' | 'info'> = {
   passed: 'success',
   failed: 'destructive',
   conflict: 'destructive',
@@ -57,12 +57,23 @@ function StateIcon({ state }: { state: string }): React.JSX.Element {
   return <CircleDashed className={`${cls} text-muted-foreground`} aria-hidden="true" />;
 }
 
+const SHAPE_METHOD = {
+  station_limit: 'station_max',
+  connector_default_l1: 'evse_defaults_l1',
+  connector_default_l0: 'evse_defaults_l0',
+} as const;
+
+/** The OCPP profile a shape tests: "ChargingStationMaxProfile", "TxDefaultProfile, Stack Level 1". */
+export function shapeLabel(t: TFunction, shape: LimitCheckShape, ocpp16: boolean): string {
+  return limitMethodLabel(t, SHAPE_METHOD[shape], { ocpp16, perEvse: false });
+}
+
 /** The label of a step: a shape step by its shape, its update and pause steps by both. */
-export function stepLabel(t: TFunction, id: LimitCheckStepId): string {
+function stepLabel(t: TFunction, id: LimitCheckStepId, ocpp16 = false): string {
   const role = stepShapeRole(id);
   if (role == null)
     return t(`limitCheck.steps.${id as 'settings' | 'profiles' | 'follows_change'}`);
-  const shape = t(`limitCheck.shapes.${role.shape}` as const);
+  const shape = shapeLabel(t, role.shape, ocpp16);
   if (role.role === 'shape') return shape;
   return t('limitCheck.stepWithRole', {
     shape,
@@ -72,22 +83,16 @@ export function stepLabel(t: TFunction, id: LimitCheckStepId): string {
   });
 }
 
-export function willSendKey(
-  id: LimitCheckStepId,
-): `limitCheck.willSend.${LimitCheckShape | 'update_in_place' | 'pause_limit'}` | null {
-  const role = stepShapeRole(id);
-  if (role == null) return null;
-  if (role.role === 'shape') return `limitCheck.willSend.${role.shape}`;
-  return role.role === 'update'
-    ? 'limitCheck.willSend.update_in_place'
-    : 'limitCheck.willSend.pause_limit';
-}
-
 /**
  * One step of a Charging Limit Check: its one-line result, the conflicts it
  * found and, collapsed by default, the OCPP command results per EVSE.
  */
-export function StationLimitCheckStep({ step, shapeState, summaryOnly }: Props): React.JSX.Element {
+export function StationLimitCheckStep({
+  step,
+  shapeState,
+  summaryOnly,
+  ocpp16 = false,
+}: Props): React.JSX.Element {
   const { t } = useTranslation();
   const known = isStepState(step.state);
   const state = known ? step.state : 'pending';
@@ -108,7 +113,7 @@ export function StationLimitCheckStep({ step, shapeState, summaryOnly }: Props):
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <StateIcon state={shown} />
-        <span className="min-w-0 font-medium wrap-anywhere">{stepLabel(t, step.id)}</span>
+        <span className="min-w-0 font-medium wrap-anywhere">{stepLabel(t, step.id, ocpp16)}</span>
         <Badge variant={STATE_VARIANT[shown] ?? 'outline'}>
           {t(`limitCheck.states.${shown}` as const)}
         </Badge>

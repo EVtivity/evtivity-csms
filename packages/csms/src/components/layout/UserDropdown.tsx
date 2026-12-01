@@ -30,7 +30,6 @@ const languages = [
   { code: 'en', label: 'English', flag: '\u{1F1FA}\u{1F1F8}' },
   { code: 'de', label: 'Deutsch', flag: '\u{1F1E9}\u{1F1EA}' },
   { code: 'es', label: 'Espanol', flag: '\u{1F1EA}\u{1F1F8}' },
-  { code: 'ko', label: '\uD55C\uAD6D\uC5B4', flag: '\u{1F1F0}\u{1F1F7}' },
   { code: 'zh', label: '\u7B80\u4F53\u4E2D\u6587', flag: '\u{1F1E8}\u{1F1F3}' },
   { code: 'zh-TW', label: '\u7E41\u9AD4\u4E2D\u6587', flag: '\u{1F1F9}\u{1F1FC}' },
 ];

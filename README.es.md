@@ -29,7 +29,6 @@
   <a href="README.md">English</a> ·
   <a href="README.de.md">Deutsch</a> ·
   <strong>Español</strong> ·
-  <a href="README.ko.md">한국어</a> ·
   <a href="README.zh.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a>
 </p>
@@ -91,7 +90,7 @@ graph TB
 | Asistencia de soporte           | Redacta respuestas a casos de soporte en el idioma del conductor y notas internas en el del operador, con las fuentes consultadas                                                                                                  |
 | Elección de proveedor           | Anthropic, OpenAI, Google Gemini o DeepSeek, por superficie o por usuario, con un nivel de esfuerzo                                                                                                                                |
 | Enmascaramiento y protecciones  | Los secretos y datos personales se enmascaran en los resultados de las herramientas antes de llegar al modelo. La configuración, los secretos, los usuarios, los pagos y la seguridad de las estaciones quedan fuera de su alcance |
-| Seis idiomas                    | Responde en el idioma del operador: inglés, alemán, español, coreano, chino simplificado y chino tradicional                                                                                                                       |
+| Cinco idiomas                   | Responde en el idioma del operador: inglés, alemán, español, chino simplificado y chino tradicional                                                                                                                                |
 | Límites y auditoría             | Límites de frecuencia por usuario y por sitio, un presupuesto diario de tokens por usuario y entradas de auditoría para los cambios hechos con el asistente                                                                        |
 
 ### Cumplimiento OCPP
@@ -243,7 +242,7 @@ graph TB
 | Retención de datos         | Retención de logs, valores de medición, historial de auditoría y datos de IA, configurada en el dashboard                                      |
 | Información del sistema    | Versión y ajustes de cada proceso, con búsqueda y un filtro por sección                                                                        |
 | Pruebas de conformidad     | Runner OCTT integrado para SUT de CSMS (OCPP 2.1, 2.0.1 y 1.6) y de estación (OCPP 2.1 y 1.6) con informe en dashboard y resultados por módulo |
-| UI multi-idioma            | 6 idiomas: inglés, alemán, español, coreano, chino simplificado y tradicional                                                                  |
+| UI multi-idioma            | 5 idiomas: inglés, alemán, español, chino simplificado y tradicional                                                                           |
 | Filtros responsivos        | Los controles de filtro colapsan en un dropdown en tablet y móvil en todas las listas                                                          |
 | Página de servidor caído   | Página de error amigable con reintento cuando la API no responde, en CSMS y Portal                                                             |
 | Gestión de releases        | Canales stable, alpha y beta. Cada release stable sube el Helm chart y la app de AWS CDK a su versión                                          |

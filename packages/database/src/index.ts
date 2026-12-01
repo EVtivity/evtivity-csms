@@ -358,21 +358,22 @@ export {
   newFirmwareRequestId,
 } from './lib/firmware-campaign-dispatch.js';
 export {
-  clearEvseLimitsRefused,
-  markEvseLimitsRefused,
   markLoadManagementStale,
   applyStationLimitEvent,
   stationEntryAfterEvent,
   allocationsAfterStationEvent,
   bootAddsEntry,
   type StationLimitEvent,
-  recordEvseLimitAccepted,
   recordPhaseToUseRefused,
   writeLoadManagementRecords,
   recordStationRateUnit,
   setStationLoadLimitMethod,
   setStationLoadBalancingMode,
+  setStationLoadSettings,
+  type StationLoadSettingsWrite,
+  stationEvseSet,
   type BalancingModeWrite,
+  type LimitCheckBasis,
 } from './lib/load-management-state.js';
 export {
   loadManagementCycleStart,
@@ -438,18 +439,8 @@ export type {
   UnitLoadBudgetRow,
   UnitLoadBudgetView,
 } from './lib/load-management-unit-budgets.js';
-export {
-  claimHeldStationAlerts,
-  LOAD_HELD_ALERT_MINUTES,
-  parseUnboundBreach,
-  recordHeldStations,
-  recordUnboundBreach,
-} from './lib/load-management-held-stations.js';
-export type {
-  HeldStationAlert,
-  UnboundBreach,
-  UnboundBreachRecord,
-} from './lib/load-management-held-stations.js';
+export { parseUnboundBreach, recordUnboundBreach } from './lib/load-management-held-stations.js';
+export type { UnboundBreach, UnboundBreachRecord } from './lib/load-management-held-stations.js';
 export {
   createEnergyAsset,
   deleteEnergyAsset,

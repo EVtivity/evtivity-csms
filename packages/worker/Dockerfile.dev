@@ -4,7 +4,7 @@ ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
     npm_config_fetch_retry_maxtimeout=120000
 
-# Noto Sans CJK for Korean and Chinese scheduled report PDFs, as in the
+# Noto Sans CJK for Chinese scheduled report PDFs, as in the
 # production image (packages/worker/Dockerfile).
 RUN echo 'path-exclude=/usr/share/fonts/opentype/noto/NotoSerifCJK-*' > /etc/dpkg/dpkg.cfg.d/exclude-noto-serif-cjk \
     && apt-get update \

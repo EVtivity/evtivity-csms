@@ -23,7 +23,6 @@ import { StationPortalListingCard } from '../StationPortalListingCard';
 import en from '../../../i18n/locales/en.json';
 import de from '../../../i18n/locales/de.json';
 import es from '../../../i18n/locales/es.json';
-import ko from '../../../i18n/locales/ko.json';
 import zh from '../../../i18n/locales/zh.json';
 import zhTW from '../../../i18n/locales/zh-TW.json';
 
@@ -83,7 +82,7 @@ describe('StationPortalListingCard', () => {
   it('says in every language that RFID and app starts and roaming partners keep the station', () => {
     expect(en.stations.portalListing.help).toMatch(/RFID card or the app/);
     expect(en.stations.portalListing.help).toMatch(/Roaming partners still see it/);
-    const helps = [de, es, ko, zh, zhTW].map((l) => l.stations.portalListing.help);
+    const helps = [de, es, zh, zhTW].map((l) => l.stations.portalListing.help);
     for (const help of helps) {
       expect(help).toMatch(/RFID/);
       expect(help).not.toBe(en.stations.portalListing.help);

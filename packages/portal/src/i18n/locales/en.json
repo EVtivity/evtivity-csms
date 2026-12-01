@@ -860,6 +860,7 @@
     "PERMISSIONS_EXCEED_OWN": "Permissions must be a subset of your own permissions",
     "PKI_ROOT_REFRESH_FAILED": "Root certificate refresh from the PKI provider failed",
     "PNC_DISABLED": "Plug & Charge is disabled",
+    "PNC_PROVIDER_INCOMPLETE": "The Plug & Charge provider settings are incomplete. The local provider needs a contract CA and an eMAID country and provider ID. Hubject needs a base URL, client ID, client secret and token URL.",
     "ATTESTATION_FAILED": "Device attestation failed. Update the app and try again.",
     "PORTAL_REGISTRATION_DISABLED": "Driver self-registration is disabled. Contact your operator to be invited.",
     "PRE_AUTH_FAILED": "Payment pre-authorization failed",
@@ -1101,7 +1102,9 @@
     "LIMIT_CHECK_NOT_NEWEST": "Only the newest finished check, run on the station's current firmware and OCPP version, can be applied.",
     "STATION_NOT_ON_SITE": "The station has no site.",
     "LIMIT_CHECK_METHOD_NOT_PASSED": "This Charging Limit Check did not pass that method.",
-    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs."
+    "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.",
+    "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "The minimum power ({{minPowerKw}} kW) exceeds the continuous capacity of {{nodeName}} ({{capacityKw}} kW)."
   },
   "validation": {
     "required": "This field is required",

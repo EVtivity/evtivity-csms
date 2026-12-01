@@ -36,7 +36,6 @@ export const ERASED_DRIVER_LABELS: Record<UiLanguage, string> = {
   en: 'Erased driver',
   de: 'Gelöschter Fahrer',
   es: 'Conductor borrado',
-  ko: '삭제된 운전자',
   zh: '已清除的驾驶员',
   'zh-TW': '已清除的駕駛員',
 };

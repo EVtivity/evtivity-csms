@@ -385,7 +385,7 @@ const guestStartBody = z.object({
     .max(35)
     .optional()
     .describe(
-      'UI language of the guest (en, de, es, ko, zh, zh-TW). Guest notices use it; any other value is ignored and the company language applies',
+      'UI language of the guest (en, de, es, zh, zh-TW). Guest notices use it; any other value is ignored and the company language applies',
     ),
 });
 

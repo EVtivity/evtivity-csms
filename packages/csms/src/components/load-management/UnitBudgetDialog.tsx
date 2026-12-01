@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -66,11 +67,13 @@ export function UnitBudgetDialog({
   const [power, setPower] = useState(
     unit.budget?.maxPowerKw != null ? String(unit.budget.maxPowerKw) : '',
   );
+  const [ratedContinuous, setRatedContinuous] = useState(unit.budget?.ratedContinuous === true);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setKind(initialKind);
+    setRatedContinuous(unit.budget?.ratedContinuous === true);
     setCurrent(unit.budget?.maxCurrentA != null ? String(unit.budget.maxCurrentA) : '');
     setPhases(unit.budget?.phases != null ? String(unit.budget.phases) : '');
     setPower(unit.budget?.maxPowerKw != null ? String(unit.budget.maxPowerKw) : '');
@@ -116,6 +119,7 @@ export function UnitBudgetDialog({
         kind: 'ac',
         maxCurrentA: amps,
         ...(phases !== '' ? { phases: Number(phases) } : {}),
+        ratedContinuous,
       });
       return;
     }
@@ -130,7 +134,7 @@ export function UnitBudgetDialog({
       setFieldError(t('loadManagement.unitBudgetPowerRange'));
       return;
     }
-    save.mutate({ kind: 'dc', maxPowerKw: kw });
+    save.mutate({ kind: 'dc', maxPowerKw: kw, ratedContinuous });
   }
 
   const serverError = save.error ?? remove.error;
@@ -232,6 +236,22 @@ export function UnitBudgetDialog({
                 </p>
               </div>
             )}
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-2" htmlFor="unit-budget-rated-continuous">
+                <Checkbox
+                  id="unit-budget-rated-continuous"
+                  checked={ratedContinuous}
+                  aria-describedby="unit-budget-rated-continuous-hint"
+                  onChange={(e) => {
+                    setRatedContinuous(e.target.checked);
+                  }}
+                />
+                <span className="text-sm">{t('loadManagement.unitBudgetRatedContinuous')}</span>
+              </label>
+              <p id="unit-budget-rated-continuous-hint" className="text-xs text-muted-foreground">
+                {t('loadManagement.unitBudgetRatedContinuousHint')}
+              </p>
+            </div>
             {(fieldError != null || serverError != null) && (
               <p role="alert" className="text-sm text-destructive">
                 {fieldError ?? getErrorMessage(serverError, t, 'loadManagement.saveFailed')}

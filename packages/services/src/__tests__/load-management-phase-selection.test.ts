@@ -34,6 +34,7 @@ const {
   stationSupplyPhases,
   stationSinglePhase,
   stationsWithAcEvse,
+  stationsWithDcEvse,
   stationsWithAllEvsesAvailable,
 } = await import('../load-management-site-status.js');
 const {
@@ -778,6 +779,8 @@ describe('phase cuts in phase terms (review C3 integration finding)', () => {
       { stationId: 'untyped', evseDbId: 'e3', connectorType: null, maxPowerKw: null },
     ];
     expect([...stationsWithAcEvse(rows)].sort()).toEqual(['mixed', 'untyped']);
+    // Only a DC or mixed EVSE takes a minimum power (owner decision 2026-12-01).
+    expect([...stationsWithDcEvse(rows)].sort()).toEqual(['dc', 'mixed']);
   });
 
   it('names a station whose in-service connectors all report Available (I10, M-c)', () => {

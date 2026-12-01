@@ -43,10 +43,14 @@ export interface EvseSessionInfo {
   startedAt: Date;
   /** The EVSE's latest measured draw in kW; null without a reading. */
   drawKw?: number | null;
+  /** When that reading was taken (station clock, epoch ms); null without one. */
+  drawAtMs?: number | null;
   /** The EVSE limit last sent for this session in kW; null when none was sent. */
   heldLimitKw?: number | null;
   /** The highest latest `Current.Import` phase reading of the EVSE, A; null without one. */
   drawA?: number | null;
+  /** When the oldest of those phase readings was taken (station clock, epoch ms); null without one. */
+  drawAAtMs?: number | null;
   /** The EVSE limit last sent for this session in A per phase; null when none or in W. */
   heldLimitA?: number | null;
   /** The phases the station measured, in the EVSE's own frame (before `alignSessionPhases`). */
@@ -59,6 +63,8 @@ export interface EvseSessionInfo {
   evNeedsKw?: number | null;
   /** The depot plan's power for the session in the current slot, kW; null: not planned. */
   planKw?: number | null;
+  /** The plan's next preconditioning window, ms (OCPP 2.1 stations only). */
+  preconditioning?: { fromMs: number; toMs: number };
   /** The EVSE phase (1 to 3) the session is sent to charge on (phaseToUse); null: none chosen. */
   phaseToUse?: number | null;
   /** When the station was first sent `phaseToUse` for the session, ms. */
@@ -77,7 +83,10 @@ export interface EvseSessionInfo {
 export interface StationEvseInfo {
   evseNumber: number;
   unitId: string | null;
+  /** The kind counting uses: an EVSE with no typed connector counts as AC (conservative). */
   kind: 'ac' | 'dc';
+  /** The kind its typed connectors say (`evseChargingKind`); null when none is typed. */
+  typedKind: 'ac' | 'dc' | 'mixed' | null;
   /** Per-phase current rating, A. */
   ratingA: number;
   /** Highest connector rating, kW; null when unrated. */
@@ -98,10 +107,14 @@ export interface UnitEvseInfo {
 /** The budget of one Station Unit: AC in A per phase on 1 or 3 phases, DC in kW. */
 export interface UnitBudgetInfo {
   unitId: string;
+  /** The unit's name (the unavoidable breach alert names the box by it). */
+  unitName?: string;
   kind: 'ac' | 'dc';
   maxCurrentA: number | null;
   phases: number | null;
   maxPowerKw: number | null;
+  /** The box's device is rated for continuous load: it counts at 100 percent of its rating. */
+  ratedContinuous?: boolean;
 }
 
 export interface StationPowerInfo {
@@ -121,9 +134,22 @@ export interface StationPowerInfo {
    * and how many test profiles of its runs still await a confirmed clear.
    */
   limitCheck?: { open: boolean; pendingTestProfiles: number };
+  /**
+   * EVtivity knows the station holds a charging profile load management does
+   * not bound (`foreignProfileStationIds`): it counts at its rating, unbound,
+   * until that profile is gone.
+   */
+  foreignProfile?: true;
   departureTime: Date | null;
-  /** Lowest power in kW a charging session gets before it is stopped (0: none). */
+  /**
+   * Lowest power in kW a charging session gets before it is stopped (0: none):
+   * the stored minimum while it applies, to DC EVSEs only (`dcMinimumPowerKw`).
+   */
   minPowerKw: number;
+  /** The minimum power the operator stored (`load_min_power_kw`, 0: none). */
+  configuredMinPowerKw?: number;
+  /** The station has an EVSE that can charge DC, the only kind a minimum power applies to. */
+  hasDcEvse?: boolean;
   /**
    * Charging rate unit of the station's limit: A whenever it reports A or
    * accepted an A limit before (`withSendRateUnits`), else W.
@@ -139,6 +165,8 @@ export interface StationPowerInfo {
   profileIdReported?: boolean;
   /** The station speaks OCPP 2.0.1 or 2.1 (it may report MaxExternalConstraintsId). */
   ocpp2x?: boolean;
+  /** The station's OCPP protocol (`ocpp1.6`, `ocpp2.0.1`, `ocpp2.1`); null while not known. */
+  ocppProtocol?: string | null;
   /**
    * Highest charging profile stack level the station reports it takes (2.1
    * `SmartChargingCtrlr.ProfileStackLevel`, 1.6 `ChargeProfileMaxStackLevel`);
@@ -154,8 +182,6 @@ export interface StationPowerInfo {
   localGenerationKw?: number;
   /** The operator's balancing mode; 'evse' splits the station limit per charging EVSE. */
   balancingMode?: LoadBalancingMode;
-  /** When the station refused a per-EVSE limit; set: one station limit only. */
-  evseLimitsRefusedAt?: Date | null;
   /** Voltage of the station's circuit (V, phase to neutral on a 3-phase panel); set by `buildSiteHierarchy`. */
   circuitVoltageV?: number;
   /** Conductor phases of the station's circuit (1 to 3); set by `buildSiteHierarchy`. */

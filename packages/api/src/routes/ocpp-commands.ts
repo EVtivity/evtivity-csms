@@ -18,7 +18,6 @@ import {
 } from '@evtivity/lib';
 import { eq, and, isNull } from 'drizzle-orm';
 import {
-  client,
   db,
   stationConfigurations,
   stationAuditLog,
@@ -29,7 +28,6 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorResponse } from '../lib/response-schemas.js';
 import { ocppCommandQueued, ocppCommandQueuedBody } from '../lib/ocpp-command-queued.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { recordTxProfileSendByIdentity } from '@evtivity/services/tx-profile-record';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { assertFirmwareSignature } from '../lib/firmware-signature.js';
 import {
@@ -380,11 +378,6 @@ async function dispatchCommandRaw(
 
   const commandId = crypto.randomUUID();
   app.log.info({ commandId, stationId, action }, 'OCPP command requested');
-  // Recorded before the publish (safety spec I8d); unrecorded, it is not sent. A
-  // recorded TxProfile is never queued: a late delivery could land after a boot dropped its record.
-  const noQueue =
-    action === 'SetChargingProfile' &&
-    (await recordTxProfileSendByIdentity(client, stationId, payload, commandId));
 
   try {
     const reply = await awaitPubSubReply<CommandResult>(pubsub, {
@@ -398,7 +391,6 @@ async function dispatchCommandRaw(
           action,
           payload,
           version: ocppVersion,
-          ...(noQueue ? { noQueue: true } : {}),
         }),
     });
     const result: CommandResult = reply ?? {

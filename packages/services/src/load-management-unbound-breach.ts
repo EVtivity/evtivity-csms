@@ -1,18 +1,32 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { HierarchyNode, PhaseLoad } from './load-management-model.js';
+import type { HierarchyNode, PhaseLoad, StationPowerInfo } from './load-management-model.js';
+import { boxMayPassBudget } from './load-management-unit-boxes.js';
 import { ALL_PHASES, getCircuitPhases, nodeCapacityKw } from './load-management-phases.js';
 import { fixedLoadKw, fixedPhaseLoad, weightedFixedKw } from './load-management-allocation.js';
 
-/** A node the charging stations no limit bounds put over its limit (I1 unavoidable breach). */
+/**
+ * A node the charging stations no limit bounds put over its limit (I1
+ * unavoidable breach): a circuit, panel or transformer, or a Station Unit box
+ * (`unit`, its id the unit's).
+ */
 export interface UnboundBreachNode {
   nodeId: string;
   nodeName: string;
-  nodeType: HierarchyNode['type'];
-  /** The stations no limit bounds below the node, sorted. */
+  nodeType: HierarchyNode['type'] | 'unit';
+  /** The stations no limit bounds below the node (one for a unit box), sorted. */
   stationDbIds: string[];
+  /** Why each of them is unbound, by station id (the operator alert names it). */
+  reasons?: Record<string, UnboundBreachReason>;
 }
+
+/**
+ * Why load management cannot bound a station: it counts with no bound (a
+ * refusal, a cut it never answered, no limit known), or it holds a charging
+ * profile set outside load management.
+ */
+export type UnboundBreachReason = 'no_answer' | 'foreign_profile';
 
 const BREACH_TOLERANCE_KW = 1e-3;
 
@@ -91,5 +105,55 @@ export function unboundBreaches(
     }
   };
   for (const root of roots) visit(root);
+  return found.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
+}
+
+/**
+ * The EVSEs of a station on EVSE defaults with only some defaults unbound: the
+ * unbound EVSE numbers, and what each bounded default might enforce in box terms.
+ */
+export interface PartlyUnboundEvses {
+  unbound: ReadonlySet<number>;
+  bounded: ReadonlyMap<number, { a: number; kw: number }>;
+}
+
+/**
+ * The unit boxes of the stations no limit bounds (`unboundIds`) whose EVSE
+ * ratings together pass the box's continuous limit (`boxMayPassBudget`): no
+ * limit of load management bounds what such a box carries, so it is recorded
+ * and alerted like a node (I1 unavoidable breach, owner decision 2026-11-30).
+ */
+export function unitBoxBreaches(
+  stations: readonly StationPowerInfo[],
+  unboundIds: ReadonlySet<string>,
+  partlyUnbound: ReadonlyMap<string, PartlyUnboundEvses> = new Map(),
+): UnboundBreachNode[] {
+  const found: UnboundBreachNode[] = [];
+  for (const station of stations) {
+    const partly = unboundIds.has(station.id) ? null : partlyUnbound.get(station.id);
+    if (!unboundIds.has(station.id) && partly == null) continue;
+    for (const budget of station.unitBudgets ?? []) {
+      const inBox = (station.unitEvses ?? []).filter((e) => e.unitId === budget.unitId);
+      // Partly unbound (review L1): the unbound EVSEs at their ratings, the others at
+      // what their defaults might enforce; a box with no unbound EVSE is bounded.
+      const evses =
+        partly == null
+          ? inBox
+          : inBox.some((e) => partly.unbound.has(e.evseNumber))
+            ? inBox.map((e) => {
+                if (partly.unbound.has(e.evseNumber)) return e;
+                const bounded = partly.bounded.get(e.evseNumber);
+                return bounded == null ? e : { ...e, ratingA: bounded.a, ratingKw: bounded.kw };
+              })
+            : [];
+      if (!boxMayPassBudget(budget, evses)) continue;
+      found.push({
+        nodeId: budget.unitId,
+        nodeName: budget.unitName ?? budget.unitId,
+        nodeType: 'unit',
+        stationDbIds: [station.id],
+      });
+    }
+  }
   return found.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
 }

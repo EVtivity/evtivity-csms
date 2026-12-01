@@ -35,7 +35,7 @@ export interface AiDefaults {
   providers: AiProviderModels[];
 }
 
-const PROMPT_LANGUAGES = ['en', 'de', 'es', 'ko', 'zh', 'zh-TW'];
+const PROMPT_LANGUAGES = ['en', 'de', 'es', 'zh', 'zh-TW'];
 
 /** The prompt language for a UI language; anything else gets English. */
 export function aiPromptLanguage(language: string | undefined): string {

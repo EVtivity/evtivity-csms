@@ -9,6 +9,7 @@ import {
   arrayResponse,
   itemResponse,
   errorWith,
+  badRequestWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
@@ -267,7 +268,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         body: zodSchema(createApiKeyBody),
         response: {
           201: itemResponse(apiKeyCreatedItem),
-          400: errorWith(
+          400: badRequestWith(
             'Invalid request, a permission a fleet user cannot hold, or a missing or wrong proof',
             [
               ERROR_CODES.INVALID_PERMISSIONS,
@@ -474,7 +475,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         body: zodSchema(updateApiKeyBody),
         response: {
           200: successResponse,
-          400: errorWith(
+          400: badRequestWith(
             'Invalid permissions, a permission a fleet user cannot hold, or a missing or wrong proof',
             [
               ERROR_CODES.INVALID_PERMISSIONS,

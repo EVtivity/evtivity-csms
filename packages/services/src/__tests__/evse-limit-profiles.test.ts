@@ -11,8 +11,9 @@ import {
   evseLimitRateUnit,
   evseLimitReleases,
   parseAppliedEvseLimits,
+  evseDefaultsWithoutProfileId,
 } from '../evse-limit-profiles.js';
-import { cutsBeforeRaises } from '../load-limit-entries.js';
+import { cutsBeforeRaises } from '../load-limit-sends.js';
 import type { EvseLimitResult } from '../evse-limits.js';
 import type { StationPowerInfo } from '../load-management-model.js';
 
@@ -256,5 +257,24 @@ describe('parseAppliedEvseLimits', () => {
       appliedEvseLimit(acLimit(), 'A'),
     ]);
     expect(parseAppliedEvseLimits('nope')).toEqual([]);
+  });
+});
+
+describe('evseDefaultsWithoutProfileId (review Info)', () => {
+  const value = (evseNumber: number) => ({
+    evseNumber,
+    unitId: null,
+    kind: 'ac' as const,
+    limitA: 6,
+    limitKw: 4.14,
+    rateUnit: 'A' as const,
+  });
+
+  it('lists the EVSEs whose default id would leave the int32 range', () => {
+    const values = new Map([['sta_1', [value(1), value(2)]]]);
+    const near = new Map([['sta_1', station({ id: 'sta_1', profileId: 0x7fffffff - 2 })]]);
+    expect(evseDefaultsWithoutProfileId(values, near)).toEqual(new Map([['sta_1', [2]]]));
+    const usual = new Map([['sta_1', station({ id: 'sta_1', profileId: 1_000_000_000 })]]);
+    expect(evseDefaultsWithoutProfileId(values, usual).size).toBe(0);
   });
 });

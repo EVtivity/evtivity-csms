@@ -2,592 +2,44 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
 import { type LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Select } from '@/components/ui/select';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
-import { HintedLabel } from './FieldHint';
+import { EditButton } from '@/components/edit-button';
+import { RemoveButton } from '@/components/remove-button';
 import { EmptyState } from '@/components/ui/content-state';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { formatNumber, formatNumberUpTo } from '@/lib/formatting';
-import { PowerBar } from './PowerBar';
+import { formatNumber } from '@/lib/formatting';
 import { PanelForm } from './PanelForm';
 import { CircuitForm } from './CircuitForm';
 import { UnmanagedLoadForm } from './UnmanagedLoadForm';
 import { AssignStationDialog } from './AssignStationDialog';
 import { TransformerForm } from './TransformerForm';
-import { stationOnEvseDefaults, type CircuitStationStatus } from './CircuitStationTable';
-import { unitBudgetsQueryKey, type UnitBudgetUnit } from './StationUnitBudgetRows';
-import { UnitBudgetDialog } from './UnitBudgetDialog';
-import { unitDefaultsSummary, type EvseLimitsSummaryValue } from './evse-limit-text';
-import { EvseLimitsTable } from './EvseLimitsTable';
-import { StationLimitTable } from './StationLimitTable';
-import { StationLimitSettingsForm } from './StationLimitSettingsForm';
+import { type CircuitStationStatus } from './CircuitStationTable';
+import { type InfrastructureSelection, type TransformerItem } from './load-management-types';
+import { CircuitFacts } from './CircuitFacts';
+import { FactPair } from './FactPair';
+import { PanelFacts } from './PanelFacts';
+import { StationBody } from './StationBody';
+import { TransformerFacts } from './TransformerFacts';
+import { UnitCard } from './UnitCard';
 import {
-  formatKva,
-  supplyStateKey,
-  supplyStateVariant,
-  type InfrastructureSelection,
-  type NodeEnergyAsset,
-  type TransformerItem,
-} from './load-management-types';
+  type DetailNode,
+  type DetailUnmanaged,
+  findCircuit,
+  findCircuitPanel,
+  findNode,
+  findUnmanaged,
+} from './infrastructure-detail-tree';
+import { type PaneBadge, stationBadges } from './station-badges';
 
 export type { InfrastructureSelection } from './load-management-types';
-
-const PRIORITIES = Array.from({ length: 10 }, (_, i) => i + 1);
-const DEFAULT_PRIORITY = 5;
-
-interface DetailUnmanaged {
-  id: number;
-  name: string;
-  estimatedDrawKw: number;
-}
-
-interface DetailCircuit {
-  id: string;
-  name: string;
-  breakerRatingAmps: number;
-  maxContinuousKw: number;
-  currentDrawKw: number;
-  availableKw: number;
-  phaseConnections?: string | null;
-  voltageV?: number | null;
-  phaseRotation?: string | null;
-  unmanagedLoads: DetailUnmanaged[];
-  stations: CircuitStationStatus[];
-}
-
-/** A node of the load management hierarchy (transformer, panel or circuit tree). */
-export interface DetailNode {
-  type?: 'panel' | 'circuit' | 'transformer';
-  id: string;
-  name: string;
-  breakerRatingAmps: number;
-  voltageV: number;
-  phases: number;
-  maxContinuousKw: number;
-  safetyMarginKw: number;
-  oversubscriptionRatio: number;
-  currentDrawKw: number;
-  availableKw: number;
-  utilization: number;
-  totalConnectedKw: number;
-  phaseConnections?: string | null;
-  supplyCreditKw?: number;
-  phaseLoad: { L1: number; L2: number; L3: number } | null;
-  perPhaseCapacityKw: number | null;
-  energyAssets?: NodeEnergyAsset[];
-  circuits: DetailCircuit[];
-  childPanels: DetailNode[];
-  unmanagedLoads: DetailUnmanaged[];
-}
-
-function findNode(nodes: DetailNode[], id: string): DetailNode | null {
-  for (const node of nodes) {
-    if (node.id === id) return node;
-    const found = findNode(node.childPanels, id);
-    if (found != null) return found;
-  }
-  return null;
-}
-
-function findCircuit(nodes: DetailNode[], id: string): DetailCircuit | null {
-  for (const node of nodes) {
-    const circuit = node.circuits.find((c) => c.id === id);
-    if (circuit != null) return circuit;
-    const found = findCircuit(node.childPanels, id);
-    if (found != null) return found;
-  }
-  return null;
-}
-
-function findCircuitPanel(node: DetailNode, circuitId: string): DetailNode | null {
-  if (node.circuits.some((c) => c.id === circuitId)) return node;
-  for (const child of node.childPanels) {
-    const found = findCircuitPanel(child, circuitId);
-    if (found != null) return found;
-  }
-  return null;
-}
-
-function findUnmanaged(nodes: DetailNode[], id: string): DetailUnmanaged | null {
-  for (const node of nodes) {
-    const direct = node.unmanagedLoads.find((l) => String(l.id) === id);
-    if (direct != null) return direct;
-    for (const circuit of node.circuits) {
-      const onCircuit = circuit.unmanagedLoads.find((l) => String(l.id) === id);
-      if (onCircuit != null) return onCircuit;
-    }
-    const nested = findUnmanaged(node.childPanels, id);
-    if (nested != null) return nested;
-  }
-  return null;
-}
-
-/** The allocation of a node or station, full width, bar only. */
-function AllocationBar({
-  currentKw,
-  limitKw,
-}: {
-  currentKw: number;
-  limitKw: number;
-}): React.JSX.Element {
-  return <PowerBar currentKw={currentKw} limitKw={limitKw} maxKw={limitKw} />;
-}
-
-/** The draw merged into a capacity value: "213.8 kW · draw 0.0 kW (0%)". */
-function capacityValue(
-  t: TFunction,
-  node: {
-    currentDrawKw: number;
-    maxContinuousKw: number;
-  },
-): string {
-  const percent =
-    node.maxContinuousKw > 0 ? Math.round((node.currentDrawKw / node.maxContinuousKw) * 100) : 0;
-  return `${formatNumber(node.maxContinuousKw, 1)} kW · ${t('loadManagement.capacityDraw', {
-    kw: formatNumber(node.currentDrawKw, 1),
-    percent: String(percent),
-  })}`;
-}
-
-/** The load bars of a panel or transformer: per phase for three-phase, plus the credit. */
-function NodeLoadBars({ node }: { node: DetailNode }): React.JSX.Element {
-  const { t } = useTranslation();
-  const creditKw = node.supplyCreditKw ?? 0;
-  const total = (
-    <PowerBar
-      currentKw={node.currentDrawKw}
-      limitKw={node.maxContinuousKw - node.safetyMarginKw}
-      maxKw={node.maxContinuousKw}
-      creditKw={creditKw}
-    />
-  );
-  const phaseLoad = node.phaseLoad;
-  const perPhase = node.perPhaseCapacityKw;
-  if (node.phases === 3 && phaseLoad != null && perPhase != null) {
-    return (
-      <div className="space-y-1">
-        {creditKw > 0 && total}
-        <p className="text-xs text-muted-foreground">{t('loadManagement.perPhaseUtilization')}</p>
-        {(['L1', 'L2', 'L3'] as const).map((phase) => (
-          <PowerBar
-            key={phase}
-            currentKw={phaseLoad[phase]}
-            limitKw={perPhase}
-            maxKw={perPhase}
-            label={phase}
-          />
-        ))}
-      </div>
-    );
-  }
-  return total;
-}
-
-/** The batteries and solar arrays connected at a node, with their supply state. */
-function NodeAssets({ assets }: { assets: NodeEnergyAsset[] }): React.JSX.Element | null {
-  const { t } = useTranslation();
-  if (assets.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {assets.map((asset) => (
-        <Badge
-          key={asset.id}
-          variant={supplyStateVariant(asset.supply.state)}
-          title={t(supplyStateKey(asset.supply.state))}
-        >
-          {asset.name}
-        </Badge>
-      ))}
-    </div>
-  );
-}
-
-function FactRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      <span className="w-32 shrink-0 text-sm text-muted-foreground">{label}</span>
-      <span className="text-sm">{children}</span>
-    </div>
-  );
-}
-
-/** One label over value pair of the two-column fact grid. */
-function FactPair({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className="space-y-1">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <div className="text-sm">{children}</div>
-    </div>
-  );
-}
-
-/** The facts of a transformer in two columns, plus its load bars and assets. */
-function TransformerFacts({
-  transformer,
-  node,
-}: {
-  transformer: TransformerItem;
-  node: DetailNode | null;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <FactPair label={t('loadManagement.kind')}>{t('loadManagement.kindTransformer')}</FactPair>
-        <FactPair label={t('loadManagement.transformerKind')}>
-          {transformer.kind === 'step_down'
-            ? t('loadManagement.kindStepDown')
-            : t('loadManagement.kindService')}
-        </FactPair>
-        <FactPair label={t('loadManagement.ratedKva')}>
-          {transformer.ratedKva != null ? (
-            formatKva(transformer.ratedKva)
-          ) : (
-            <Badge variant="warning">{t('loadManagement.ratedKvaUnknown')}</Badge>
-          )}
-        </FactPair>
-        <FactPair label={t('loadManagement.powerFactor')}>
-          {formatNumber(transformer.powerFactor, 2)}
-        </FactPair>
-        <FactPair label={t('loadManagement.loadingLimit')}>
-          {transformer.loadingLimitPercent}%
-        </FactPair>
-        <FactPair label={t('loadManagement.phases')}>{transformer.phases}</FactPair>
-        {transformer.secondaryVoltageV != null && (
-          <FactPair label={t('loadManagement.voltage')}>{transformer.secondaryVoltageV}V</FactPair>
-        )}
-      </div>
-      {node != null && (
-        <>
-          <FactRow label={t('loadManagement.capacity')}>{capacityValue(t, node)}</FactRow>
-          <AllocationBar currentKw={node.currentDrawKw} limitKw={node.maxContinuousKw} />
-          <NodeLoadBars node={node} />
-          <NodeAssets assets={node.energyAssets ?? []} />
-        </>
-      )}
-    </>
-  );
-}
-
-/** The facts of a panel, plus its load bars, assets and its circuits. */
-function PanelFacts({ node }: { node: DetailNode }): React.JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <FactPair label={t('loadManagement.kind')}>{t('loadManagement.kindPanel')}</FactPair>
-        <FactPair label={t('loadManagement.breakerRating')}>{node.breakerRatingAmps}A</FactPair>
-        <FactPair label={t('loadManagement.voltage')}>{node.voltageV}V</FactPair>
-        <FactPair label={t('loadManagement.phases')}>{node.phases}</FactPair>
-      </div>
-      <FactRow label={t('loadManagement.capacity')}>
-        {capacityValue(t, node)}
-        {node.totalConnectedKw > node.maxContinuousKw && (
-          <Badge variant="warning" className="ml-2">
-            {t('loadManagement.oversubscribed')}{' '}
-            {formatNumber(node.totalConnectedKw / node.maxContinuousKw, 2)}x
-          </Badge>
-        )}
-      </FactRow>
-      <AllocationBar currentKw={node.currentDrawKw} limitKw={node.maxContinuousKw} />
-      <NodeLoadBars node={node} />
-      <NodeAssets assets={node.energyAssets ?? []} />
-    </>
-  );
-}
-
-/** The facts of a circuit. */
-function CircuitFacts({ circuit }: { circuit: DetailCircuit }): React.JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <FactPair label={t('loadManagement.kind')}>{t('loadManagement.kindCircuit')}</FactPair>
-        <FactPair label={t('loadManagement.breakerRating')}>{circuit.breakerRatingAmps}A</FactPair>
-        {circuit.voltageV != null && (
-          <FactPair label={t('loadManagement.voltage')}>{circuit.voltageV}V</FactPair>
-        )}
-      </div>
-      <FactRow label={t('loadManagement.capacity')}>{capacityValue(t, circuit)}</FactRow>
-      <AllocationBar currentKw={circuit.currentDrawKw} limitKw={circuit.maxContinuousKw} />
-    </>
-  );
-}
-
-/** The Total / Max card of a station's EVSE table: the limits' sum over the bound load management holds it to. */
-function stationEvseSummary(station: CircuitStationStatus): EvseLimitsSummaryValue | null {
-  const limits = station.evseLimits ?? [];
-  const max = station.allocatedLimitKw ?? station.maxPowerKw;
-  if (limits.length === 0 || max <= 0) return null;
-  return {
-    total: limits.reduce((sum, l) => sum + l.limitKw, 0),
-    max,
-    unit: 'kW',
-    maxHint: 'loadManagement.evseLimitsMaxStationHint',
-  };
-}
-
-/** The note under an EVSE table without limits, by the station's state. */
-function emptyEvseLimitsNote(station: CircuitStationStatus, t: TFunction): string {
-  if (station.allocatedLimitKw != null || station.limitReserved === true) {
-    return t('loadManagement.evseLimitsNoneYet');
-  }
-  return t('loadManagement.evseLimitsEmpty');
-}
-
-/**
- * The facts of one unit box in two columns: its kind, its fuse rating and
- * phases (or its power), then the limits of its EVSEs.
- */
-function UnitBody({
-  station,
-  unit,
-}: {
-  station: CircuitStationStatus;
-  unit: UnitBudgetUnit;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const unitLimits = (station.evseLimits ?? []).filter((l) => l.unitId === unit.unitId);
-  const evseDefaults = stationOnEvseDefaults(station);
-  const summary =
-    evseDefaults && unit.chargingKind !== 'mixed'
-      ? unitDefaultsSummary(unitLimits, unit.budget)
-      : null;
-  const kindText =
-    unit.chargingKind === 'mixed'
-      ? t('loadManagement.unitBudgetMixed')
-      : unit.chargingKind === 'dc'
-        ? t('loadManagement.unitBudgetKindDc')
-        : t('loadManagement.unitBudgetKindAc');
-
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <FactPair label={t('loadManagement.kind')}>{t('loadManagement.kindUnit')}</FactPair>
-        <FactPair label={t('loadManagement.unitBudgetKind')}>{kindText}</FactPair>
-        {unit.chargingKind === 'ac' && (
-          <FactPair label={t('loadManagement.unitBudget')}>
-            {unit.budget == null ? (
-              <Badge variant="outline" data-testid="unit-budget-value">
-                {t('loadManagement.unitBudgetNone')}
-              </Badge>
-            ) : (
-              <span data-testid="unit-budget-value">
-                {formatNumberUpTo(unit.budget.maxCurrentA ?? 0, 1)} A
-              </span>
-            )}
-          </FactPair>
-        )}
-        {unit.chargingKind === 'ac' && unit.budget != null && (
-          <FactPair label={t('loadManagement.unitBudgetPhases')}>
-            <span data-testid="unit-budget-phases">{unit.budget.phases}</span>
-          </FactPair>
-        )}
-        {unit.chargingKind === 'dc' && (
-          <FactPair label={t('loadManagement.unitBudgetMaxPower')}>
-            {unit.budget == null
-              ? t('common.na')
-              : `${formatNumberUpTo(unit.budget.maxPowerKw ?? 0, 2)} kW`}
-          </FactPair>
-        )}
-      </div>
-      {station.stationLimit != null && <StationLimitTable limit={station.stationLimit} />}
-      <EvseLimitsTable
-        limits={unitLimits}
-        summary={summary}
-        emptyNote={station.stationLimit != null ? null : emptyEvseLimitsNote(station, t)}
-      />
-    </div>
-  );
-}
-
-/** The card of one unit box: its name, its Edit action and its facts. */
-function UnitCard({
-  siteId,
-  station,
-  unitId,
-  canWrite,
-}: {
-  siteId: string;
-  station: CircuitStationStatus;
-  unitId: string;
-  canWrite: boolean;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const [editOpen, setEditOpen] = useState(false);
-  const unitsQuery = useQuery({
-    queryKey: unitBudgetsQueryKey(siteId, station.id),
-    queryFn: () =>
-      api.get<{ stationId: string; defaultPhases: number | null; units: UnitBudgetUnit[] }>(
-        `/v1/sites/${siteId}/stations/${station.id}/unit-budgets`,
-      ),
-    staleTime: 30_000,
-  });
-  const unit = unitsQuery.data?.units.find((u) => u.unitId === unitId);
-  if (unit == null) {
-    return (
-      <Card>
-        <CardContent className="pt-6">
-          <EmptyState>{t('loadManagement.selectItem')}</EmptyState>
-        </CardContent>
-      </Card>
-    );
-  }
-  return (
-    <Card data-testid="infrastructure-detail">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle className="min-w-0 truncate">{unit.name}</CardTitle>
-        {canWrite && unit.chargingKind !== 'mixed' && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setEditOpen(true);
-            }}
-          >
-            {t('common.edit')}
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <UnitBody station={station} unit={unit} />
-      </CardContent>
-      {editOpen && (
-        <UnitBudgetDialog
-          siteId={siteId}
-          stationId={station.id}
-          unit={unit}
-          defaultPhases={unitsQuery.data?.defaultPhases ?? null}
-          open
-          onClose={() => {
-            setEditOpen(false);
-          }}
-        />
-      )}
-    </Card>
-  );
-}
-
-/**
- * The station detail: the allocation bar, the control rows and the unit or
- * EVSE limit rows. Remove sits in the card header; the check opens from the
- * third column of the Balancing and Limit Method row.
- */
-function StationBody({
-  siteId,
-  station,
-  strategy,
-  canWrite,
-  initialCheckOpen,
-}: {
-  siteId: string;
-  station: CircuitStationStatus;
-  strategy: LoadAllocationStrategy | undefined;
-  canWrite: boolean;
-  initialCheckOpen: boolean;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const queryClient = useQueryClient();
-
-  function invalidate(): void {
-    void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'load-management'] });
-  }
-
-  const priorityMutation = useMutation({
-    mutationFn: (loadPriority: number) =>
-      api.patch(`/v1/sites/${siteId}/stations/${station.id}/load-priority`, { loadPriority }),
-    onSuccess: invalidate,
-  });
-  const priority = station.loadPriority ?? DEFAULT_PRIORITY;
-  const priorityEditable = canWrite && strategy === 'priority_based';
-  const writeError = priorityMutation.error;
-
-  return (
-    <div className="space-y-4">
-      <FactRow label={t('loadManagement.type')}>
-        {station.chargingKind === 'dc' ? t('sites.levelDcFast') : t('sites.levelL2')}
-      </FactRow>
-      <FactRow label={t('loadManagement.capacity')}>
-        {capacityValue(t, {
-          currentDrawKw: station.currentDrawKw,
-          maxContinuousKw: station.allocatedLimitKw ?? station.maxPowerKw,
-        })}
-      </FactRow>
-      <AllocationBar
-        currentKw={station.currentDrawKw}
-        limitKw={station.allocatedLimitKw ?? station.maxPowerKw}
-      />
-      {strategy === 'priority_based' && (
-        <div className="grid gap-2">
-          <HintedLabel
-            label={t('loadManagement.priority')}
-            hint={t('loadManagement.priorityHint')}
-          />
-          {priorityEditable ? (
-            <Select
-              aria-label={t('loadManagement.priorityFor', { stationId: station.stationId })}
-              value={priority}
-              onChange={(e) => {
-                priorityMutation.mutate(Number(e.target.value));
-              }}
-              className="w-full"
-            >
-              {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </Select>
-          ) : (
-            <span className="text-sm">{priority}</span>
-          )}
-        </div>
-      )}
-      {writeError != null && (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(writeError, t, 'loadManagement.saveFailed')}
-        </p>
-      )}
-      <StationLimitSettingsForm
-        siteId={siteId}
-        station={station}
-        canWrite={canWrite}
-        initialCheckOpen={initialCheckOpen}
-      />
-      {station.usesUnits !== true && station.stationLimit != null && (
-        <StationLimitTable limit={station.stationLimit} />
-      )}
-      {station.usesUnits !== true && (
-        <EvseLimitsTable
-          limits={station.evseLimits ?? []}
-          summary={stationEvseSummary(station)}
-          emptyNote={station.stationLimit != null ? null : emptyEvseLimitsNote(station, t)}
-        />
-      )}
-    </div>
-  );
-}
 
 /**
  * The right pane of the Electrical Infrastructure area: the detail of the
@@ -707,7 +159,7 @@ export function InfrastructureDetail({
   }
 
   let title: string;
-  let badge: string | null = null;
+  let badges: PaneBadge[] = [];
   let body: React.JSX.Element;
   let actions: React.JSX.Element | null = null;
 
@@ -715,7 +167,7 @@ export function InfrastructureDetail({
     const station = stations.find((s) => s.id === selection.id);
     if (station == null) return notFound;
     title = station.stationId;
-    badge = station.isOnline ? t('status.online') : t('status.offline');
+    badges = stationBadges(t, station);
     stationId = station.id;
     body = (
       <StationBody
@@ -731,15 +183,13 @@ export function InfrastructureDetail({
     );
     if (canWrite) {
       actions = (
-        <Button
-          variant="destructive"
+        <RemoveButton
+          label={t('loadManagement.removeStation')}
           onClick={() => {
             removeStation.reset();
             setRemoveOpen(true);
           }}
-        >
-          {t('loadManagement.removeStation')}
-        </Button>
+        />
       );
     }
   } else if (selection.kind === 'transformer') {
@@ -752,23 +202,19 @@ export function InfrastructureDetail({
     if (canWrite) {
       actions = (
         <>
-          <Button
-            variant="outline"
+          <EditButton
+            label={t('common.edit')}
             onClick={() => {
               setTransformerEditOpen(true);
             }}
-          >
-            {t('common.edit')}
-          </Button>
-          <Button
-            variant="destructive"
+          />
+          <RemoveButton
+            label={t('common.delete')}
             onClick={() => {
               transformerDelete.reset();
               setTransformerDeleteOpen(true);
             }}
-          >
-            {t('common.delete')}
-          </Button>
+          />
         </>
       );
     }
@@ -781,14 +227,12 @@ export function InfrastructureDetail({
     if (canWrite) {
       actions = (
         <>
-          <Button
-            variant="outline"
+          <EditButton
+            label={t('common.edit')}
             onClick={() => {
               setPanelEditOpen(true);
             }}
-          >
-            {t('common.edit')}
-          </Button>
+          />
           <CreateButton
             label={t('loadManagement.addCircuit')}
             variant="outline"
@@ -810,14 +254,12 @@ export function InfrastructureDetail({
               setAddPanelLoadOpen(true);
             }}
           />
-          <Button
-            variant="destructive"
+          <RemoveButton
+            label={t('common.delete')}
             onClick={() => {
               setPanelDeleteOpen(true);
             }}
-          >
-            {t('common.delete')}
-          </Button>
+          />
         </>
       );
     }
@@ -833,14 +275,12 @@ export function InfrastructureDetail({
     if (canWrite) {
       actions = (
         <>
-          <Button
-            variant="outline"
+          <EditButton
+            label={t('common.edit')}
             onClick={() => {
               setCircuitEditOpen(true);
             }}
-          >
-            {t('common.edit')}
-          </Button>
+          />
           <CreateButton
             label={t('loadManagement.addStation')}
             variant="outline"
@@ -855,14 +295,12 @@ export function InfrastructureDetail({
               setAddCircuitLoadOpen(true);
             }}
           />
-          <Button
-            variant="destructive"
+          <RemoveButton
+            label={t('common.delete')}
             onClick={() => {
               setCircuitDeleteOpen(true);
             }}
-          >
-            {t('common.delete')}
-          </Button>
+          />
         </>
       );
     }
@@ -887,22 +325,18 @@ export function InfrastructureDetail({
     if (canWrite) {
       actions = (
         <>
-          <Button
-            variant="outline"
+          <EditButton
+            label={t('common.edit')}
             onClick={() => {
               setUnmanagedEditLoad(load);
             }}
-          >
-            {t('common.edit')}
-          </Button>
-          <Button
-            variant="destructive"
+          />
+          <RemoveButton
+            label={t('common.delete')}
             onClick={() => {
               setUnmanagedDeleteLoad(load);
             }}
-          >
-            {t('common.delete')}
-          </Button>
+          />
         </>
       );
     }
@@ -917,11 +351,19 @@ export function InfrastructureDetail({
   return (
     <Card data-testid="infrastructure-detail">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CardTitle className="min-w-0 truncate">{title}</CardTitle>
-          {badge != null && (
-            <Badge variant={badge === t('status.online') ? 'success' : 'outline'}>{badge}</Badge>
-          )}
+          {badges.map((b) => (
+            <Badge
+              key={b.testId}
+              variant={b.variant}
+              className="shrink-0"
+              data-testid={b.testId}
+              {...(b.title != null ? { title: b.title } : {})}
+            >
+              {b.label}
+            </Badge>
+          ))}
         </div>
         {actions != null && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </CardHeader>

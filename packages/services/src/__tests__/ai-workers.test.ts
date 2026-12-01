@@ -263,7 +263,7 @@ describe('AI insight action digest templates (TC-AI-WK-14)', () => {
     companyName: 'EVtivity',
   };
 
-  for (const language of ['en', 'de', 'es', 'ko', 'zh', 'zh-TW']) {
+  for (const language of ['en', 'de', 'es', 'zh', 'zh-TW']) {
     it(`TC-AI-WK-14 renders the digest in ${language} with structured content only`, () => {
       const dir = resolve(
         import.meta.dirname,

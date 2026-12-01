@@ -17,7 +17,6 @@ import { departureLabel } from '../../layout/layout-departure';
 import en from '../../../i18n/locales/en.json';
 import de from '../../../i18n/locales/de.json';
 import es from '../../../i18n/locales/es.json';
-import ko from '../../../i18n/locales/ko.json';
 import zh from '../../../i18n/locales/zh.json';
 import zhTW from '../../../i18n/locales/zh-TW.json';
 
@@ -85,7 +84,7 @@ describe('departure helpers for bus depot requests', () => {
     expect(departureSourceLabel(t, { source: 'depot_system', depotSystemName: 'North' })).toBe(
       'fleets.departures.depotSystemBadgeNamed:name=North',
     );
-    const locales = { en, de, es, ko, zh, 'zh-TW': zhTW } as Record<string, unknown>;
+    const locales = { en, de, es, zh, 'zh-TW': zhTW } as Record<string, unknown>;
     for (const [lang, locale] of Object.entries(locales)) {
       const deps = (locale as { fleets: { departures: Record<string, unknown> } }).fleets
         .departures;
@@ -105,7 +104,7 @@ describe('departure helpers for bus depot requests', () => {
     expect(cancelReasonLabel(t, 'terminated_by_depot_system')).toBe(
       'fleets.departures.cancelReasons.terminated_by_depot_system',
     );
-    const locales = { en, de, es, ko, zh, 'zh-TW': zhTW } as Record<string, unknown>;
+    const locales = { en, de, es, zh, 'zh-TW': zhTW } as Record<string, unknown>;
     for (const [lang, locale] of Object.entries(locales)) {
       const deps = (locale as { fleets: { departures: Record<string, unknown> } }).fleets
         .departures;

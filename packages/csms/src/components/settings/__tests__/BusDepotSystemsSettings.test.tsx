@@ -94,7 +94,6 @@ import {
 import en from '../../../i18n/locales/en.json';
 import de from '../../../i18n/locales/de.json';
 import es from '../../../i18n/locales/es.json';
-import ko from '../../../i18n/locales/ko.json';
 import zh from '../../../i18n/locales/zh.json';
 import zhTW from '../../../i18n/locales/zh-TW.json';
 
@@ -394,7 +393,7 @@ describe('BusDepotSystemsSettings', () => {
 
 describe('depot system helpers', () => {
   it('names every refusal reason in plain words in every locale', () => {
-    const locales = { en, de, es, ko, zh, 'zh-TW': zhTW } as Record<string, unknown>;
+    const locales = { en, de, es, zh, 'zh-TW': zhTW } as Record<string, unknown>;
     for (const [lang, locale] of Object.entries(locales)) {
       const refusals = (locale as { depotSystems: { refusals: Record<string, unknown> } })
         .depotSystems.refusals;

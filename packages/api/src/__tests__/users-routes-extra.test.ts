@@ -1105,7 +1105,7 @@ describe('User routes (extended coverage)', () => {
           email: 'op@example.com',
           firstName: 'Op',
           lastName: null,
-          language: 'ko',
+          language: 'zh',
           isActive: true,
           authSource: 'password',
         },
@@ -1150,7 +1150,7 @@ describe('User routes (extended coverage)', () => {
       const renderArgs = vi.mocked(renderTemplate).mock.calls[0];
       expect(renderArgs?.[0]).toBe('email');
       expect(renderArgs?.[1]).toBe('operator.ForgotPassword');
-      expect(renderArgs?.[2]).toBe('ko');
+      expect(renderArgs?.[2]).toBe('zh');
       const vars = renderArgs?.[3] as Record<string, string>;
       expect(vars['companyName']).toBe('Acme Charging');
       expect(vars['companyCity']).toBe('Berlin');
@@ -1694,16 +1694,19 @@ describe('User routes (extended coverage)', () => {
       expect(state.ops).toHaveLength(0);
     });
 
-    it('rejects a language outside the six supported locales', async () => {
-      const res = await app.inject({
-        method: 'PATCH',
-        url: '/users/me',
-        headers: auth,
-        payload: { language: 'fr' },
-      });
-      expect(res.statusCode).toBe(400);
-      expect(state.ops).toHaveLength(0);
-    });
+    it.each(['fr', 'ko'])(
+      'rejects a language outside the five supported locales (%s)',
+      async (language) => {
+        const res = await app.inject({
+          method: 'PATCH',
+          url: '/users/me',
+          headers: auth,
+          payload: { language },
+        });
+        expect(res.statusCode).toBe(400);
+        expect(state.ops).toHaveLength(0);
+      },
+    );
 
     it('returns 404 USER_NOT_FOUND when the update matches no row', async () => {
       setupDbResults([], []);
@@ -5226,7 +5229,7 @@ describe('User routes (extended coverage)', () => {
         payload: {
           provider: 'openai',
           apiKey: 'k',
-          systemPrompt: `  ${defaultSystemPrompt('chatbot', 'ko')}\n`,
+          systemPrompt: `  ${defaultSystemPrompt('chatbot', 'zh')}\n`,
         },
       });
       expect(argOf(opsFor('insert', 'chatbotAiConfigs')[0], 'values')).toMatchObject({
