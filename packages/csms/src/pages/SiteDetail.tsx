@@ -114,6 +114,8 @@ interface Station {
   createdAt: string;
 }
 
+const SITE_TAB_CLEARS = ['sub'];
+
 export function SiteDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -122,7 +124,8 @@ export function SiteDetail(): React.JSX.Element {
   const [sessionsPage, setSessionsPage] = useState(1);
   const [sessionsStatus, setSessionsStatus] = useState('');
   const [sessionsStationId, setSessionsStationId] = useState('');
-  const [activeTab, setActiveTab] = useTab('details');
+  // The Load Management tab keeps its own tab in `sub`; another site tab drops it.
+  const [activeTab, setActiveTab] = useTab('details', 'tab', SITE_TAB_CLEARS);
   const { t } = useTranslation();
   const canReadAudit = useHasPermission('audit:read');
   const canReadMaintenance = useHasPermission('maintenance:read');

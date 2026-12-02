@@ -39,6 +39,12 @@ export interface AppliedEvseLimit {
   preconditioning?: { fromMs: number; toMs: number };
   /** What the station may hold for this TxProfile (absent: never sent). */
   limit?: LimitRecord;
+  /**
+   * A retired TxProfile whose clear the station accepted: it holds none, and the
+   * record stays only for its refusal backoff (R7), so no TxProfile of the
+   * transaction goes out before it.
+   */
+  cleared?: true;
 }
 
 /** One TxProfile of a send: the limit of one charging EVSE. */
@@ -206,6 +212,7 @@ export function parseAppliedEvseLimits(value: unknown): AppliedEvseLimit[] {
       ...(e['phaseToUseRefused'] === true ? { phaseToUseRefused: true } : {}),
       ...preconditioningOf(e['preconditioning']),
       ...(e['limit'] != null ? { limit: parseLimitRecord(e['limit']) } : {}),
+      ...(e['cleared'] === true ? { cleared: true as const } : {}),
     });
   }
   return result;

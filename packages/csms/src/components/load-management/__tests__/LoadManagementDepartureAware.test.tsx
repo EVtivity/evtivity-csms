@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { getMock, putMock, flags } = vi.hoisted(() => {
@@ -51,9 +52,11 @@ function wrap(strategy: string, departureBufferMinutes = 30): void {
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={queryClient}>
-      <LoadManagement siteId="sit_1" />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <LoadManagement siteId="sit_1" />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 

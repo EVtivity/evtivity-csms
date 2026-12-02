@@ -130,7 +130,8 @@
     "unnamedTransformer": "Transformador sin nombre",
     "unnamedUser": "Usuario sin nombre",
     "unnamedTemplate": "Plantilla sin nombre",
-    "unnamedReservation": "Reserva sin nombre"
+    "unnamedReservation": "Reserva sin nombre",
+    "unnamedDriver": "Conductor sin nombre"
   },
   "status": {
     "online": "En línea",
@@ -5337,7 +5338,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Esta comprobación de límites de carga no superó ese método.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Esta estación tiene valores de fusible por unidad y EVtivity limita cada EVSE, así que solo admite límites predeterminados por EVSE. Para usar el límite de toda la estación, deje que la estación reparta entre sus EVSE.",
     "LOAD_MIN_POWER_DC_ONLY": "La potencia mínima solo se aplica a los EVSE de CC y esta estación no tiene ninguno. Las sesiones de CA mantienen su mínimo de 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW).",
+    "SITE_SIMULATION_RUNNING": "Ya hay una simulación en curso en esta ubicación.",
+    "SITE_SIMULATION_UNAVAILABLE": "Esta ubicación no puede ejecutar una simulación ahora."
   },
   "logs": {
     "title": "Registros",
@@ -6099,8 +6102,6 @@
     "priority": "Prioridad",
     "allocations": "Asignaciones",
     "noAllocations": "Aún no hay asignaciones.",
-    "show": "Mostrar",
-    "hide": "Ocultar",
     "noPanels": "No hay paneles configurados. Agregue un panel para definir la infraestructura eléctrica.",
     "phaseConnections": "Conexiones de fase",
     "phaseAuto": "Automático (todas las fases del panel)",
@@ -6431,7 +6432,46 @@
     "continuousLoadSourceCountry": "predeterminado del país del sitio",
     "continuousLoadApplied": "{{percent}} % de carga continua aplicada ({{source}})",
     "continuousLoadAppliedOnePhase": "{{percent}} % de carga continua aplicada ({{source}}), {{voltage}} V, 1 fase",
-    "continuousLoadAppliedThreePhases": "{{percent}} % de carga continua aplicada ({{source}}), {{voltage}} V, 3 fases"
+    "continuousLoadAppliedThreePhases": "{{percent}} % de carga continua aplicada ({{source}}), {{voltage}} V, 3 fases",
+    "tabs": {
+      "live": "Vista en Vivo de Estaciones"
+    },
+    "live": {
+      "description": "Cada estación de carga con una sesión de carga, en vivo: el límite al que la gestión de carga la mantiene, qué lo fija y cada sesión con su tarifa y conductor.",
+      "noActive": "Ninguna estación de carga tiene una sesión de carga.",
+      "stationPriority": "Prioridad {{priority}}",
+      "heldBy": "Limitada por: {{reason}}",
+      "evse": "EVSE",
+      "draw": "Consumo",
+      "limit": "Límite",
+      "reason": "Motivo",
+      "tariff": "Tarifa",
+      "driver": "Conductor",
+      "started": "Iniciada",
+      "paused": "En Pausa",
+      "tariffPriority": "Prioridad de Gestión de Carga {{priority}}",
+      "tariffMaxCurrent": "Corriente Máxima {{current}} A"
+    },
+    "simulation": {
+      "title": "Simulación Automática",
+      "description": "Los vehículos simulados cargan en las estaciones del simulador de esta ubicación: cada uno carga de 5 a 30 minutos, se va y otro ocupa su lugar, hasta que termina la ejecución. Nunca se usan estaciones reales de la ubicación. Las sesiones se cobran con las tarifas de la ubicación y son gratuitas si no tiene ninguna.",
+      "cars": "Vehículos a la Vez",
+      "carsHint": "Cuántos vehículos simulados cargan al mismo tiempo, como máximo {{evses}}, uno por EVSE de las estaciones del simulador.",
+      "carsRange": "Introduzca un número entero de 1 a {{evses}}.",
+      "runLength": "Duración",
+      "minutes_one": "{{count}} minuto",
+      "minutes_other": "{{count}} minutos",
+      "hours_one": "{{count}} hora",
+      "hours_other": "{{count}} horas",
+      "start": "Iniciar Simulación",
+      "stop": "Detener Simulación",
+      "running": "{{cars}} vehículos simulados cargan hasta {{endsAt}}.",
+      "stopTitle": "¿Detener la Simulación?",
+      "stopDescription": "No empieza ningún vehículo simulado nuevo, y los que cargan ahora se detienen y se desconectan.",
+      "reasonNoStations": "Esta ubicación no tiene estaciones del simulador.",
+      "reasonOffline": "Ninguna estación del simulador de esta ubicación está en línea. Inicie el simulador e inténtelo de nuevo.",
+      "reasonLivePayments": "El proveedor de pagos acepta pagos reales, por lo que no puede ejecutarse ninguna simulación. Use el proveedor simulado o una cuenta de prueba."
+    }
   },
   "ai": {
     "title": "Asistente de IA",

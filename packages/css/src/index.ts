@@ -6,6 +6,7 @@ import postgres from 'postgres';
 import { RedisPubSubClient, connectionName, createInFlightTracker } from '@evtivity/lib';
 import { SimulatorManager } from './simulator-manager.js';
 import { ChaosOrchestrator } from './chaos-orchestrator.js';
+import { SiteSimulationDriver } from './site-simulation-driver.js';
 import { config } from './lib/config.js';
 import { logger } from './lib/logger.js';
 import { createCssShutdown } from './lib/shutdown.js';
@@ -67,6 +68,10 @@ async function main(): Promise<void> {
   await manager.start();
   console.log(`[css] SimulatorManager started. Mode: ${mode}`);
 
+  // Site simulation runs (every mode): the operator's per-site automatic charging.
+  const siteSimulation = new SiteSimulationDriver(sql, pubsub);
+  await siteSimulation.start();
+
   // Chaos mode: orchestrator dispatches random actions against simulators
   // whose css_stations rows were already seeded by the database migrations.
   let chaos: ChaosOrchestrator | null = null;
@@ -75,6 +80,7 @@ async function main(): Promise<void> {
       actionIntervalMs,
       stationLimit,
       commandResults: manager,
+      skipStations: () => siteSimulation.drivenStations(),
     });
     await chaos.start();
     console.log('[css] ChaosOrchestrator started');
@@ -92,6 +98,7 @@ async function main(): Promise<void> {
   const shutdown = createCssShutdown({
     stopIntake: () => {
       healthServer.close();
+      siteSimulation.stop();
       if (chaos != null) chaos.stop();
     },
     unsubscribeCommands: () => commandSubscription.unsubscribe(),

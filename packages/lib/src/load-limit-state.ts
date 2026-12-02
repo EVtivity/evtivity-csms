@@ -217,7 +217,7 @@ export function limitPartKw(record: LimitRecord): number | null {
   if (
     record.state !== 'accepted' ||
     record.priorLimitKw === undefined ||
-    readSinceAccepted(record)
+    followedSinceAccepted(record, kw)
   ) {
     return kw;
   }
@@ -238,6 +238,24 @@ function recordLimitKw(record: LimitRecord): number | null {
         ? null
         : Math.max(record.sentKw, record.mightKw);
   }
+}
+
+/**
+ * How far a reading may lie above its limit and still show the car follows it,
+ * kW: 1 A (the R4 tolerance) on three phases at 230 V.
+ */
+export const EVSE_FOLLOW_TOLERANCE_KW = 0.69;
+
+/**
+ * A reading after the acceptance at or below the limit (within the tolerance)
+ * proves the car follows it. One above it does not: the car keeps what it held
+ * before (a 1.6 firmware kept at its start default, or a car that started before
+ * any default, which then counts with no bound and is recorded in the breach).
+ */
+function followedSinceAccepted(record: LimitRecord, limitKw: number): boolean {
+  return (
+    readSinceAccepted(record) && (record.reading?.kw ?? 0) <= limitKw + EVSE_FOLLOW_TOLERANCE_KW
+  );
 }
 
 function readSinceAccepted(record: LimitRecord): boolean {
@@ -268,12 +286,14 @@ function readTransition(
   event: { session: boolean; reading: EvseReading | null; atMs: number },
 ): LimitRecord {
   const next: LimitRecord = { ...record };
-  delete next.reading;
   if (!event.session) {
+    delete next.reading;
     if (acceptedBy(record, event.atMs)) delete next.priorLimitKw;
   } else if (event.reading != null) {
     next.reading = { kw: event.reading.kw, atMs: event.reading.atMs };
   }
+  // A read that finds the session but no new reading (the station offline, a
+  // meter value not yet sent) keeps the last one: the car may still draw it (R6).
   const same =
     next.priorLimitKw === record.priorLimitKw &&
     next.reading?.kw === record.reading?.kw &&

@@ -6,6 +6,7 @@ import { inArray } from 'drizzle-orm';
 import { db, settings, settingAuditLog, writeAudit } from '@evtivity/database';
 import { getAuditActor } from './audit-actor.js';
 import { clearPaymentCaches } from './payments.js';
+import { stopSiteSimulationsOnLivePayments } from './site-simulation-payments.js';
 import { assertPaymentProviderWritable } from './provider-switch.js';
 
 /**
@@ -39,6 +40,7 @@ export async function writePaymentSettings(
   });
 
   clearPaymentCaches();
+  await stopSiteSimulationsOnLivePayments(request.log);
 
   const actor = getAuditActor(request);
   await Promise.allSettled(

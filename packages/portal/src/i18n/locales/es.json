@@ -1111,7 +1111,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Esta comprobación de límites de carga no superó ese método.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Esta estación tiene valores de fusible por unidad y EVtivity limita cada EVSE, así que solo admite límites predeterminados por EVSE. Para usar el límite de toda la estación, deje que la estación reparta entre sus EVSE.",
     "LOAD_MIN_POWER_DC_ONLY": "La potencia mínima solo se aplica a los EVSE de CC y esta estación no tiene ninguno. Las sesiones de CA mantienen su mínimo de 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW).",
+    "SITE_SIMULATION_RUNNING": "Ya hay una simulación en curso en esta ubicación.",
+    "SITE_SIMULATION_UNAVAILABLE": "Esta ubicación no puede ejecutar una simulación ahora."
   },
   "validation": {
     "required": "Este campo es obligatorio",

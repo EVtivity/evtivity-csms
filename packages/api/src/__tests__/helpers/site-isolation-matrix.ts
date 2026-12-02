@@ -1781,6 +1781,39 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     { body: () => ({}) },
   ),
 
+  // site simulation
+  s(
+    'GET',
+    '/sites/:id/simulation',
+    'stations:read',
+    (f) => `${sit(f)}/simulation`,
+    'SITE_NOT_FOUND',
+  ),
+  s(
+    'POST',
+    '/sites/:id/simulation',
+    'stations:write, loadManagement:write',
+    (f) => `${sit(f)}/simulation`,
+    'SITE_NOT_FOUND',
+    {
+      body: () => ({ cars: 1, runMinutes: 15 }),
+      // The fixture site has no online simulator station: past the site check the start is refused.
+      control: {
+        status: 409,
+        code: 'SITE_SIMULATION_UNAVAILABLE',
+        reason:
+          'the fixture site has no online simulator station, so a start is refused past the site check',
+      },
+    },
+  ),
+  s(
+    'POST',
+    '/sites/:id/simulation/stop',
+    'stations:write, loadManagement:write',
+    (f) => `${sit(f)}/simulation/stop`,
+    'SITE_NOT_FOUND',
+  ),
+
   // load management
   s(
     'GET',

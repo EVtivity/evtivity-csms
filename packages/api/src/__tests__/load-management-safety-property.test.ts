@@ -73,7 +73,10 @@ import {
 import { createStations } from './helpers/lm-property/harness-stations.js';
 import { type ModelStation } from './helpers/lm-property/station-physics.js';
 import { SITE_ID, type SiteSpec, type SolarState } from './helpers/lm-property/site-model.js';
-import { REGRESSIONS } from './load-management-safety-property.fixtures.js';
+import {
+  REGRESSIONS,
+  TX_PROFILE_BACKOFF_RELEASE,
+} from './load-management-safety-property.fixtures.js';
 import {
   modelOf,
   startLimit,
@@ -917,6 +920,22 @@ describe('load management safety property (R1 to R11)', () => {
         specBackoffMs(i) / 1000,
       );
     }
+  });
+
+  it('keeps the TxProfile refusal backoff across a release and an accepted clear', async () => {
+    const [site, [specs, events], solar, overlap] = TX_PROFILE_BACKOFF_RELEASE as [
+      SiteSpec,
+      [StationSpec[], EventSpec[]],
+      { creditKw: number; readings: number[]; ttlMs: number },
+      OverlapSpec | null,
+    ];
+    const result = await runCase(site, specs, events, solar, overlap);
+    expect(result.h.violations).toEqual([]);
+    // The trace stamps each send in seconds: no TxProfile of CS-0 within 30 s of its refusal.
+    const sends = result.h.trace.filter((t) => /^\s*\d+ CS-0 SetChargingProfile TxProfile/.test(t));
+    const at = sends.map((t) => Number(t.trim().split(' ')[0]));
+    const refusedAt = at[1] ?? 0;
+    for (const later of at.slice(2)) expect(later - refusedAt).toBeGreaterThanOrEqual(30);
   });
 
   // A case that fails the start check is skipped by `fc.pre` and tests nothing: every

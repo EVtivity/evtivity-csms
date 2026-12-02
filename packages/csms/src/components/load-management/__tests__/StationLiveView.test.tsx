@@ -1,0 +1,141 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+
+vi.hoisted(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+  }));
+});
+
+vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
+  useTranslation: () => ({
+    t: (key: string, options?: Record<string, unknown>) => {
+      if (options == null) return key;
+      const rest = { ...options };
+      delete rest['defaultValue'];
+      return Object.keys(rest).length === 0 ? key : `${key} ${JSON.stringify(rest)}`;
+    },
+    i18n: { language: 'en' },
+  }),
+}));
+
+import { StationLiveView, type LiveStation } from '../StationLiveView';
+
+const charging: LiveStation = {
+  id: 'sta_1',
+  stationId: 'EM4-MASTER-02',
+  isOnline: true,
+  hasActiveSession: true,
+  currentDrawKw: 18.2,
+  allocatedLimitKw: 30.3,
+  maxPowerKw: 77,
+  loadPriority: 5,
+  allocationLimitedBy: 'circuit_limit',
+  evseLimits: [
+    { evseNumber: 1, limitA: 16, limitKw: 11, reason: 'tariff_limit' },
+    { evseNumber: 3, limitA: 0, limitKw: 0, reason: 'ac_min_pause' },
+  ],
+  sessions: [
+    {
+      sessionId: 'ses_a',
+      evseNumber: 1,
+      startedAt: '2026-12-02T10:00:00.000Z',
+      drawKw: 11,
+      paused: false,
+      tariff: { id: 'trf_p', name: 'Premium', loadPriority: 8, maxCurrentA: 16 },
+      driver: { id: 'drv_1', name: 'Lena Berg' },
+    },
+    {
+      sessionId: 'ses_b',
+      evseNumber: 3,
+      startedAt: '2026-12-02T10:05:00.000Z',
+      drawKw: null,
+      paused: true,
+      tariff: null,
+      driver: { id: 'drv_2', name: null },
+    },
+  ],
+};
+
+const idle: LiveStation = {
+  ...charging,
+  id: 'sta_2',
+  stationId: 'CS-IDLE',
+  hasActiveSession: false,
+  sessions: [],
+};
+
+function renderView(stations: LiveStation[], strategy: 'equal_share' | 'priority_based') {
+  return render(
+    <MemoryRouter>
+      <StationLiveView stations={stations} strategy={strategy} />
+    </MemoryRouter>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('StationLiveView', () => {
+  it('shows only the stations with a charging session', () => {
+    renderView([idle, charging], 'equal_share');
+    expect(screen.getByTestId('live-station-EM4-MASTER-02')).toBeTruthy();
+    expect(screen.queryByTestId('live-station-CS-IDLE')).toBeNull();
+  });
+
+  it('shows the empty state when no station charges', () => {
+    renderView([idle], 'equal_share');
+    expect(screen.getByText('loadManagement.live.noActive')).toBeTruthy();
+  });
+
+  it('lists each session with its limit, reason, tariff, driver and pause mark', () => {
+    renderView([charging], 'equal_share');
+    const first = screen.getByTestId('live-session-ses_a');
+    expect(within(first).getByText('16.0 A')).toBeTruthy();
+    expect(within(first).getByText('loadManagement.reasons.tariff_limit')).toBeTruthy();
+    expect(within(first).getByText('Premium')).toBeTruthy();
+    expect(within(first).getByRole('link', { name: 'Lena Berg' }).getAttribute('href')).toBe(
+      '/drivers/drv_1',
+    );
+    expect(within(first).queryByText('loadManagement.live.paused')).toBeNull();
+    const second = screen.getByTestId('live-session-ses_b');
+    expect(within(second).getByText('loadManagement.live.paused')).toBeTruthy();
+    expect(within(second).getByRole('link', { name: 'common.unnamedDriver' })).toBeTruthy();
+    expect(screen.getByText(/loadManagement\.live\.heldBy/)).toBeTruthy();
+  });
+
+  it('leaves out the tariff and driver columns the reply leaves out', () => {
+    const masked: LiveStation = {
+      ...charging,
+      sessions: (charging.sessions ?? []).map((s) => {
+        const copy = { ...s };
+        delete copy.tariff;
+        delete copy.driver;
+        return copy;
+      }),
+    };
+    renderView([masked], 'equal_share');
+    expect(screen.queryByText('loadManagement.live.tariff')).toBeNull();
+    expect(screen.queryByText('loadManagement.live.driver')).toBeNull();
+    expect(screen.queryByText('Premium')).toBeNull();
+  });
+
+  it('shows the station priority under Priority Based only', () => {
+    renderView([charging], 'equal_share');
+    expect(screen.queryByText(/loadManagement\.live\.stationPriority/)).toBeNull();
+    cleanup();
+    renderView([charging], 'priority_based');
+    expect(screen.getByText(/loadManagement\.live\.stationPriority/)).toBeTruthy();
+  });
+});

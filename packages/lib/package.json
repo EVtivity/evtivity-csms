@@ -80,6 +80,9 @@
     "./load-limit-state": {
       "import": "./src/load-limit-state.ts"
     },
+    "./payment-test-mode": {
+      "import": "./src/payment-test-mode.ts"
+    },
     "./energy-supply": {
       "import": "./src/energy-supply.ts"
     },

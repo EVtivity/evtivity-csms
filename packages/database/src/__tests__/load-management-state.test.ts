@@ -408,6 +408,51 @@ describe('stationEntryAfterEvent', () => {
       ).toEqual(entry);
     });
 
+    it('keeps the refusal backoff of a retired TxProfile whose clear is accepted (R7)', () => {
+      const tx = {
+        sessionId: 'ses-1',
+        transactionId: 'tx-1',
+        evseNumber: 1,
+        kind: 'ac',
+        limitKw: 1.5,
+        limitA: 6.6,
+        phases: 1,
+        rateUnit: 'A',
+        limit: {
+          state: 'awaiting',
+          commandId: 'clr-1',
+          mightKw: null,
+          refusals: 1,
+          retryAfterMs: 50_000,
+        },
+      };
+      const withTx = { ...base, retiredEvses: [tx] };
+      const reply = { type: 'creditClearReply', resolved: true, commandId: 'clr-1' } as const;
+      // Within the backoff: kept as cleared, at 0 kW, with its refusal count and backoff end.
+      const kept = stationEntryAfterEvent(withTx, reply, 40_000);
+      expect(kept['retiredEvses']).toEqual([
+        {
+          ...tx,
+          cleared: true,
+          limit: {
+            state: 'accepted',
+            commandId: 'clr-1',
+            sentKw: 0,
+            mightKw: 0,
+            refusals: 1,
+            retryAfterMs: 50_000,
+          },
+        },
+      ]);
+      // After the backoff, or without a refusal, the record ends with its clear.
+      expect(stationEntryAfterEvent(withTx, reply, 50_000)).not.toHaveProperty('retiredEvses');
+      const unrefused = {
+        ...base,
+        retiredEvses: [{ ...tx, limit: { state: 'awaiting', commandId: 'clr-1', mightKw: null } }],
+      };
+      expect(stationEntryAfterEvent(unrefused, reply, 40_000)).not.toHaveProperty('retiredEvses');
+    });
+
     it('backs off a lost clear on its late error and drops it on a late Accepted (R6)', () => {
       const lost = {
         ...base,

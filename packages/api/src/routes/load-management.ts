@@ -40,6 +40,7 @@ import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { buildEvseLimitProfile } from '@evtivity/services/evse-limit-profiles';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
 import { getUserSiteIds } from '../lib/site-access.js';
+import { liveSessions, loadLiveSessionNames } from '../lib/load-management-live-sessions.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { replanSiteAfterWrite } from '../lib/site-plan-stale.js';
 import { siteInScope } from '../lib/site-scope.js';
@@ -180,6 +181,15 @@ export function loadManagementRoutes(app: FastifyInstance): void {
       const managedById = new Map(managed.map((s) => [s.id, s]));
       const showSessions = await requestHasPermission(request, 'sessions:read');
       const showPricing = await requestHasPermission(request, 'pricing:read');
+      const showDrivers = showSessions && (await requestHasPermission(request, 'drivers:read'));
+      const liveShow = { pricing: showPricing, drivers: showDrivers };
+      const liveNames = showSessions
+        ? await loadLiveSessionNames(
+            client,
+            status.stations.flatMap((st) => st.sessions ?? []),
+            liveShow,
+          )
+        : null;
       const limitCheckStatuses = await stationLimitMethodStatuses(
         client,
         status.stations.map((st) => st.id),
@@ -367,6 +377,16 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                 showSessions,
               ),
             ],
+            ...(liveNames != null
+              ? {
+                  sessions: liveSessions(
+                    s.sessions ?? [],
+                    new Set((appliedEntries.get(s.id)?.pauses ?? []).map((pz) => pz.sessionId)),
+                    liveNames,
+                    liveShow,
+                  ),
+                }
+              : {}),
             ...(showPricing
               ? {
                   tariffLimitsNotEnforced:

@@ -130,7 +130,8 @@
     "unnamedTransformer": "未命名变压器",
     "unnamedUser": "未命名用户",
     "unnamedTemplate": "未命名模板",
-    "unnamedReservation": "未命名预约"
+    "unnamedReservation": "未命名预约",
+    "unnamedDriver": "未命名驾驶员"
   },
   "status": {
     "online": "在线",
@@ -5337,7 +5338,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充电限值检查未通过该方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充电站有单元熔断器额定值，且由 EVtivity 限制每个 EVSE，因此只能使用 EVSE 默认限值。要使用整站限值，请让充电桩自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。",
+    "SITE_SIMULATION_RUNNING": "此充电站已有模拟正在运行。",
+    "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。"
   },
   "logs": {
     "title": "日志",
@@ -6099,8 +6102,6 @@
     "priority": "优先级",
     "allocations": "分配记录",
     "noAllocations": "暂无分配记录。",
-    "show": "显示",
-    "hide": "隐藏",
     "noPanels": "未配置配电盘。添加配电盘以定义电气基础设施。",
     "phaseConnections": "相位连接",
     "phaseAuto": "自动（继承配电盘所有相位）",
@@ -6431,7 +6432,46 @@
     "continuousLoadSourceCountry": "充电站所在国家的默认值",
     "continuousLoadApplied": "已应用 {{percent}}% 持续负载（{{source}}）",
     "continuousLoadAppliedOnePhase": "已应用 {{percent}}% 持续负载（{{source}}），{{voltage}} V，单相",
-    "continuousLoadAppliedThreePhases": "已应用 {{percent}}% 持续负载（{{source}}），{{voltage}} V，三相"
+    "continuousLoadAppliedThreePhases": "已应用 {{percent}}% 持续负载（{{source}}），{{voltage}} V，三相",
+    "tabs": {
+      "live": "充电桩实时视图"
+    },
+    "live": {
+      "description": "每个有充电会话的充电桩的实时情况：负载管理为其设定的限值、决定限值的原因，以及每个会话的费率和驾驶员。",
+      "noActive": "没有充电桩正在充电。",
+      "stationPriority": "优先级 {{priority}}",
+      "heldBy": "限值原因：{{reason}}",
+      "evse": "EVSE",
+      "draw": "功率",
+      "limit": "限值",
+      "reason": "原因",
+      "tariff": "费率",
+      "driver": "驾驶员",
+      "started": "开始时间",
+      "paused": "已暂停",
+      "tariffPriority": "负载管理优先级 {{priority}}",
+      "tariffMaxCurrent": "最大电流 {{current}} A"
+    },
+    "simulation": {
+      "title": "自动模拟",
+      "description": "模拟车辆在此充电站的模拟器充电桩充电：每辆车充电 5 到 30 分钟后离开，另一辆车接替，直到运行结束。不会使用充电站的真实充电桩。会话按充电站费率计费，充电站没有费率时免费。",
+      "cars": "同时车辆数",
+      "carsHint": "同时充电的模拟车辆数，最多 {{evses}} 辆，模拟器充电桩的每个 EVSE 一辆。",
+      "carsRange": "请输入 1 到 {{evses}} 的整数。",
+      "runLength": "运行时长",
+      "minutes_one": "{{count}} 分钟",
+      "minutes_other": "{{count}} 分钟",
+      "hours_one": "{{count}} 小时",
+      "hours_other": "{{count}} 小时",
+      "start": "开始模拟",
+      "stop": "停止模拟",
+      "running": "{{cars}} 辆模拟车辆充电至 {{endsAt}}。",
+      "stopTitle": "停止模拟？",
+      "stopDescription": "不再启动新的模拟车辆，正在充电的模拟车辆将停止并拔出。",
+      "reasonNoStations": "此充电站没有模拟器充电桩。",
+      "reasonOffline": "此充电站没有在线的模拟器充电桩。请启动模拟器后重试。",
+      "reasonLivePayments": "支付提供商处理真实付款，因此无法运行模拟。请使用模拟提供商或测试账户。"
+    }
   },
   "ai": {
     "title": "AI 助手",

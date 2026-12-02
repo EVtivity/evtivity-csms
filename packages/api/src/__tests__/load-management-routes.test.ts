@@ -1041,6 +1041,39 @@ describe('Load management routes', () => {
         const station = JSON.parse(res.body).stations[0];
         expect(station.evseLimits[0]).not.toHaveProperty('sessionId');
         expect(station).not.toHaveProperty('tariffLimitsNotEnforced');
+        expect(station).not.toHaveProperty('sessions');
+      } finally {
+        requestHasPermissionMock.mockImplementation(() => Promise.resolve(true));
+      }
+    });
+
+    it('GET lists the live sessions with sessions:read, without tariff or driver past their permissions', async () => {
+      requestHasPermissionMock.mockImplementation((permission: string) =>
+        Promise.resolve(permission !== 'pricing:read' && permission !== 'drivers:read'),
+      );
+      try {
+        setupDbResults([
+          {
+            siteId: VALID_SITE_ID,
+            strategy: 'equal_share',
+            isEnabled: true,
+            departureBufferMinutes: 30,
+          },
+        ]);
+        allocation(true);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/sites/${VALID_SITE_ID}/load-management`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        const station = JSON.parse(res.body).stations[0];
+        expect(station.sessions.length).toBeGreaterThan(0);
+        for (const session of station.sessions) {
+          expect(session).toMatchObject({ paused: false });
+          expect(typeof session.evseNumber).toBe('number');
+          expect(session).not.toHaveProperty('tariff');
+          expect(session).not.toHaveProperty('driver');
+        }
       } finally {
         requestHasPermissionMock.mockImplementation(() => Promise.resolve(true));
       }

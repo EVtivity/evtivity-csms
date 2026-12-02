@@ -474,6 +474,21 @@ export type {
   UnitLoadBudgetReading,
 } from './lib/load-management-unit-budgets.js';
 export { parseUnboundBreach, recordUnboundBreach } from './lib/load-management-held-stations.js';
+export {
+  currentSiteSimulationRun,
+  finishExpiredSiteSimulationRuns,
+  startSiteSimulationRun,
+  stopAllRunningSiteSimulationRuns,
+  stopSiteSimulationRun,
+  SITE_SIMULATION_MAX_CARS,
+  SITE_SIMULATION_MAX_MINUTES,
+  SITE_SIMULATION_MIN_MINUTES,
+} from './lib/site-simulation-runs.js';
+export type {
+  SiteSimulationRun,
+  SiteSimulationStatus,
+  StartSiteSimulationResult,
+} from './lib/site-simulation-runs.js';
 export type { UnboundBreach, UnboundBreachRecord } from './lib/load-management-held-stations.js';
 export {
   createEnergyAsset,

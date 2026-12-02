@@ -1219,3 +1219,33 @@ describe('ChaosOrchestrator fleet sessions', () => {
     o.stop();
   });
 });
+
+describe('ChaosOrchestrator and a site simulation run', () => {
+  it('sends nothing to a station a site simulation run drives', async () => {
+    const db = makeDb();
+    const free = makePubsub();
+    const o = await loaded(db, free);
+    const stationId = internals(o).stationIds[0] ?? '';
+    const skipped = makePubsub();
+    const s = new ChaosOrchestrator(makeSql(db), skipped, {
+      actionIntervalMs: 1000,
+      skipStations: () => new Set(internals(o).stationIds),
+    });
+    await s.start();
+    s.stop();
+    for (let k = 0; k < 20; k++) {
+      randomQueue.length = 0;
+      randomQueue.push(0.9, 0, 0.9, (k + 0.5) / 20);
+      await internals(s).dispatchRandomAction();
+    }
+    expect(stationId).not.toBe('');
+    expect(published(skipped)).toEqual([]);
+    // The same ticks without the skip do send actions.
+    for (let k = 0; k < 20; k++) {
+      randomQueue.length = 0;
+      randomQueue.push(0.9, 0, 0.9, (k + 0.5) / 20);
+      await internals(o).dispatchRandomAction();
+    }
+    expect(published(free).length).toBeGreaterThan(0);
+  });
+});

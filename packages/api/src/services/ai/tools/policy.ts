@@ -458,6 +458,10 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getSiteChargingPlan: R,
   getSiteLoadManagement: R,
   getSiteLoadManagementHistory: R,
+  // The site simulation drives simulator stations: never through the AI.
+  getSiteSimulation: N,
+  startSiteSimulation: N,
+  stopSiteSimulation: N,
   listSiteLoadAllocations: R,
   getSiteLoadAllocationSeries: R,
   getSiteLoadAllocationSessions: R,

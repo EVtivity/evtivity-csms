@@ -213,6 +213,30 @@ function creditAfterAcceptedClear(
   };
 }
 
+/**
+ * A retired TxProfile after its clear was accepted while its refusal backoff
+ * runs: the station holds none (0 kW), and the refusal count and backoff stay
+ * (R7), so no TxProfile of the transaction goes out before the backoff ends.
+ * Null without a running backoff: the record ends.
+ */
+function clearedEvseRecord(value: unknown, atMs: number): Record<string, unknown> | null {
+  const record = recordOf(value);
+  if (record.refusals == null || record.refusals <= 0 || record.commandId == null) return null;
+  if (record.retryAfterMs == null || record.retryAfterMs <= atMs) return null;
+  return {
+    ...(value as Record<string, unknown>),
+    cleared: true,
+    limit: {
+      state: 'accepted',
+      commandId: record.commandId,
+      sentKw: 0,
+      mightKw: 0,
+      refusals: record.refusals,
+      retryAfterMs: record.retryAfterMs,
+    } satisfies LimitRecord,
+  };
+}
+
 function recordOf(value: unknown): LimitRecord {
   return value != null && typeof value === 'object'
     ? parseLimitRecord((value as Record<string, unknown>)['limit'])
@@ -265,13 +289,21 @@ function entryAfterClearReply(
       return clearUnsettled(record) && record.commandId === event.commandId;
     });
     if (at < 0) continue;
-    const kept = event.resolved
-      ? list.filter((_, i) => i !== at)
-      : list.map((d, i) =>
-          i === at
-            ? { ...(d as Record<string, unknown>), limit: limitTransition(recordOf(d), transition) }
-            : d,
-        );
+    const cleared =
+      key === 'retiredEvses' && event.resolved ? clearedEvseRecord(list[at], atMs) : null;
+    const kept =
+      cleared != null
+        ? list.map((d, i) => (i === at ? cleared : d))
+        : event.resolved
+          ? list.filter((_, i) => i !== at)
+          : list.map((d, i) =>
+              i === at
+                ? {
+                    ...(d as Record<string, unknown>),
+                    limit: limitTransition(recordOf(d), transition),
+                  }
+                : d,
+            );
     if (kept.length > 0) return { ...entry, [key]: kept };
     return Object.fromEntries(Object.entries(entry).filter(([k]) => k !== key));
   }

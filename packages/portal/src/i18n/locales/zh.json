@@ -1111,7 +1111,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充电限值检查未通过该方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充电站有单元熔断器额定值，且由 EVtivity 限制每个 EVSE，因此只能使用 EVSE 默认限值。要使用整站限值，请让充电桩自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。",
+    "SITE_SIMULATION_RUNNING": "此充电站已有模拟正在运行。",
+    "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。"
   },
   "validation": {
     "required": "此字段为必填项",

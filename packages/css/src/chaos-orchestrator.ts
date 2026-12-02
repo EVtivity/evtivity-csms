@@ -3,7 +3,6 @@
 
 import { randomUUID } from 'node:crypto';
 import type postgres from 'postgres';
-import { OCTT_TEST_DRIVER_EMAIL } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
 import { isOcpp21, isOcpp2x, type OcppProtocol } from '@evtivity/lib/ocpp-version';
 import {
@@ -22,6 +21,7 @@ import {
 } from './chaos-fleet.js';
 import { isOcpp201Action } from './lib/ocpp201.js';
 import { logger } from './lib/logger.js';
+import { evPhasesOf, loadPublicPoolTokens } from './chaos-tokens.js';
 
 interface DriverToken {
   idToken: string;
@@ -36,11 +36,7 @@ interface PluggedToken {
   fleet: FleetToken | null;
 }
 
-/** A vehicle AC phases value read from the database, null unless 1 or 3. */
-export function evPhasesOf(value: unknown): 1 | 3 | null {
-  const n = Number(value);
-  return n === 1 || n === 3 ? n : null;
-}
+export { evPhasesOf } from './chaos-tokens.js';
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)] as T;
@@ -617,6 +613,7 @@ export class ChaosOrchestrator {
   private readonly fleet: FleetCharging;
   private readonly commandResults: CommandResultSource | null;
   private stopResults: (() => void) | null = null;
+  private readonly skipStations: (() => ReadonlySet<string>) | null;
 
   constructor(
     sql: postgres.Sql,
@@ -626,8 +623,11 @@ export class ChaosOrchestrator {
       stationLimit?: number;
       commandResults?: CommandResultSource;
       random?: () => number;
+      /** Stations another driver owns now (a site simulation run): chaos sends them nothing. */
+      skipStations?: () => ReadonlySet<string>;
     },
   ) {
+    this.skipStations = options?.skipStations ?? null;
     this.sql = sql;
     this.pubsub = pubsub;
     this.actionIntervalMs = options?.actionIntervalMs ?? 1000;
@@ -660,39 +660,7 @@ export class ChaosOrchestrator {
     // and tariff referenced, so the run's cleanup could not delete them. A
     // driver whose every vehicle is a box truck, bus or semi truck charges at
     // its fleet's depot only (below), never in a public car spot.
-    const publicRows = (
-      await this.sql<Array<{ id_token: string; token_type: string; ac_phases: number | null }>>`
-        SELECT t.id_token, t.token_type,
-          (SELECT v.ac_phases FROM vehicles v
-           WHERE v.id = t.vehicle_id OR (t.vehicle_id IS NULL AND v.driver_id = t.driver_id)
-           ORDER BY v.created_at, v.id LIMIT 1) AS ac_phases
-        FROM driver_tokens t
-        WHERE t.is_active = true
-          AND t.revoked_at IS NULL
-          AND (t.expires_at IS NULL OR t.expires_at > now())
-          AND t.fleet_id IS NULL
-          AND NOT EXISTS (
-            SELECT 1 FROM drivers d
-            WHERE d.id = t.driver_id AND (d.is_active = false OR d.erased_at IS NOT NULL)
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM drivers d
-            WHERE d.id = t.driver_id AND d.email = ${OCTT_TEST_DRIVER_EMAIL}
-          )
-          AND NOT (
-            EXISTS (SELECT 1 FROM vehicles v WHERE v.driver_id = t.driver_id)
-            AND NOT EXISTS (
-              SELECT 1 FROM vehicles v
-              WHERE v.driver_id = t.driver_id
-                AND (v.body_type IS NULL OR v.body_type NOT IN ('box_truck', 'bus', 'semi_truck'))
-            )
-          )
-      `
-    ).map((r) => ({
-      idToken: r.id_token,
-      tokenType: r.token_type,
-      evPhases: evPhasesOf(r.ac_phases),
-    }));
+    const publicRows = await loadPublicPoolTokens(this.sql);
     // Fleet tokens charge only through the fleet share, so the share holds.
     const fleetPool = await this.loadFleetPool();
     const fleetValues = new Set(fleetPool.map((t) => t.idToken));
@@ -1011,6 +979,7 @@ export class ChaosOrchestrator {
       due ??= this.journeys.nextDue(now);
     }
     const stationId = due?.stationId ?? pick(this.stationIds);
+    if (this.skipStations?.().has(stationId) === true) return;
     const protocol = this.stationProtocols.get(stationId) ?? 'ocpp1.6';
 
     // If station is offline, bring it back online

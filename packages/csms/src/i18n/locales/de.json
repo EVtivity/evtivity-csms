@@ -130,7 +130,8 @@
     "unnamedTransformer": "Unbenannter Transformator",
     "unnamedUser": "Unbenannter Benutzer",
     "unnamedTemplate": "Unbenannte Vorlage",
-    "unnamedReservation": "Unbenannte Reservierung"
+    "unnamedReservation": "Unbenannte Reservierung",
+    "unnamedDriver": "Unbenannter Fahrer"
   },
   "status": {
     "online": "Online",
@@ -5337,7 +5338,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Diese Ladelimit-Prüfung hat diese Methode nicht bestanden.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen.",
     "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW).",
+    "SITE_SIMULATION_RUNNING": "An diesem Standort läuft bereits eine Simulation.",
+    "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen."
   },
   "logs": {
     "title": "Protokolle",
@@ -6099,8 +6102,6 @@
     "priority": "Priorität",
     "allocations": "Zuteilungen",
     "noAllocations": "Bisher keine Zuteilungen.",
-    "show": "Anzeigen",
-    "hide": "Ausblenden",
     "noPanels": "Keine Schalttafeln konfiguriert. Fügen Sie eine Schalttafel hinzu, um die elektrische Infrastruktur zu definieren.",
     "phaseConnections": "Phasenanschlüsse",
     "phaseAuto": "Automatisch (alle Phasen der Schalttafel)",
@@ -6431,7 +6432,46 @@
     "continuousLoadSourceCountry": "Standard für das Land des Standorts",
     "continuousLoadApplied": "{{percent}} % Dauerlast angewendet ({{source}})",
     "continuousLoadAppliedOnePhase": "{{percent}} % Dauerlast angewendet ({{source}}), {{voltage}} V, 1 Phase",
-    "continuousLoadAppliedThreePhases": "{{percent}} % Dauerlast angewendet ({{source}}), {{voltage}} V, 3 Phasen"
+    "continuousLoadAppliedThreePhases": "{{percent}} % Dauerlast angewendet ({{source}}), {{voltage}} V, 3 Phasen",
+    "tabs": {
+      "live": "Stationen live"
+    },
+    "live": {
+      "description": "Jede Ladestation mit einem Ladevorgang, live: das Limit, auf das das Lastmanagement sie hält, was es bestimmt, und jeder Ladevorgang mit Tarif und Fahrer.",
+      "noActive": "Keine Ladestation hat einen Ladevorgang.",
+      "stationPriority": "Priorität {{priority}}",
+      "heldBy": "Begrenzt durch: {{reason}}",
+      "evse": "EVSE",
+      "draw": "Bezug",
+      "limit": "Limit",
+      "reason": "Grund",
+      "tariff": "Tarif",
+      "driver": "Fahrer",
+      "started": "Gestartet",
+      "paused": "Pausiert",
+      "tariffPriority": "Lastmanagement-Priorität {{priority}}",
+      "tariffMaxCurrent": "Max. Strom {{current}} A"
+    },
+    "simulation": {
+      "title": "Automatische Simulation",
+      "description": "Simulierte Fahrzeuge laden an den Simulator-Stationen dieses Standorts: Jedes lädt 5 bis 30 Minuten, fährt weg, und ein anderes nimmt seinen Platz ein, bis der Lauf endet. Echte Stationen des Standorts werden nie verwendet. Ladevorgänge werden mit den Tarifen des Standorts berechnet und sind ohne Tarif kostenlos.",
+      "cars": "Gleichzeitige Fahrzeuge",
+      "carsHint": "Wie viele simulierte Fahrzeuge gleichzeitig laden, höchstens {{evses}}, eines pro EVSE der Simulator-Stationen.",
+      "carsRange": "Geben Sie eine ganze Zahl von 1 bis {{evses}} ein.",
+      "runLength": "Laufzeit",
+      "minutes_one": "{{count}} Minute",
+      "minutes_other": "{{count}} Minuten",
+      "hours_one": "{{count}} Stunde",
+      "hours_other": "{{count}} Stunden",
+      "start": "Simulation Starten",
+      "stop": "Simulation Beenden",
+      "running": "{{cars}} simulierte Fahrzeuge laden bis {{endsAt}}.",
+      "stopTitle": "Simulation Beenden?",
+      "stopDescription": "Kein neues simuliertes Fahrzeug startet, und die jetzt ladenden simulierten Fahrzeuge werden gestoppt und abgesteckt.",
+      "reasonNoStations": "Dieser Standort hat keine Simulator-Stationen.",
+      "reasonOffline": "Keine Simulator-Station dieses Standorts ist online. Starten Sie den Simulator und versuchen Sie es erneut.",
+      "reasonLivePayments": "Der Zahlungsanbieter nimmt echte Zahlungen an, daher kann keine Simulation laufen. Verwenden Sie den simulierten Anbieter oder ein Testkonto."
+    }
   },
   "ai": {
     "title": "KI-Assistent",

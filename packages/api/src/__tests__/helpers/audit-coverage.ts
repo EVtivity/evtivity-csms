@@ -927,6 +927,8 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'PUT /sites/:id/carbon-region': { audited: 'site' },
   'PUT /sites/:id/layout': { audited: 'site' },
   'PUT /sites/:id/load-management': { audited: 'site' },
+  'POST /sites/:id/simulation': { audited: 'site' },
+  'POST /sites/:id/simulation/stop': { audited: 'site' },
   'PUT /sites/:id/payment-config': { audited: 'site' },
   'PUT /sites/:id/stations/:stationId/units/:unitId/load-budget': {
     audited: 'site',

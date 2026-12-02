@@ -184,6 +184,49 @@ const evseLimitItem = z
   })
   .loose();
 
+/** One charging session of a station, for the Station Live View. */
+const liveSessionItem = z
+  .object({
+    sessionId: z.string().describe('Charging session id'),
+    evseNumber: z.number().int().describe('EVSE number at the station'),
+    startedAt: z.string().describe('When the session started, ISO 8601'),
+    drawKw: z
+      .number()
+      .nullable()
+      .describe("The EVSE's latest measured draw in kW; null without a reading"),
+    paused: z
+      .boolean()
+      .describe('Load management holds the session at 0 A (0 W on DC) because the cars do not fit'),
+    tariff: z
+      .object({
+        id: z.string().describe('Tariff id'),
+        name: z.string().describe('Tariff name'),
+        loadPriority: z
+          .number()
+          .int()
+          .describe('Tariff load priority in force, 1 (lowest) to 10 (highest)'),
+        maxCurrentA: z
+          .number()
+          .nullable()
+          .describe('Tariff current limit in force, A per phase; null for none'),
+      })
+      .nullable()
+      .optional()
+      .describe('The tariff the session charges at; null without one. Only with pricing:read'),
+    driver: z
+      .object({
+        id: z.string().describe('Driver id'),
+        name: z
+          .string()
+          .nullable()
+          .describe("The driver's first and last name; null without a name"),
+      })
+      .nullable()
+      .optional()
+      .describe('The driver of the session; null without one. Only with drivers:read'),
+  })
+  .loose();
+
 const loadStationItem = z
   .object({
     id: z.string().describe('Station identifier'),
@@ -408,6 +451,12 @@ const loadStationItem = z
       .optional()
       .describe(
         'True when an AC session at the station has a tariff current limit that load management does not enforce (load management off, or the station on no circuit). Only with pricing:read',
+      ),
+    sessions: z
+      .array(liveSessionItem)
+      .optional()
+      .describe(
+        'The charging sessions at the station, in EVSE order, for the Station Live View. Only with sessions:read',
       ),
   })
   .loose();

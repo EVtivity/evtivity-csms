@@ -82,6 +82,7 @@ import {
   clearFleetCreditSettingsCache,
 } from '@evtivity/database';
 import { clearPaymentCaches, isPaymentSettingKey } from '../lib/payments.js';
+import { stopSiteSimulationsOnLivePayments } from '../lib/site-simulation-payments.js';
 import {
   assertPaymentProviderWritable,
   replyIfProviderUpgradePending,
@@ -1398,6 +1399,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         request.log,
       );
       clearCachesForKey(row.key);
+      if (isPaymentSettingKey(row.key)) await stopSiteSimulationsOnLivePayments(request.log);
       if (affectsNotificationSettings(row.key)) await invalidateNotificationSettings();
       if (row.key === 'autocharge.enabled') await invalidateAutochargeCaches(request.log);
       await repushStationMessagesIfChanged(row.key, before?.value, row.value, request.log);
@@ -1504,6 +1506,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         request.log,
       );
       clearCachesForKey(row.key);
+      if (isPaymentSettingKey(row.key)) await stopSiteSimulationsOnLivePayments(request.log);
       if (affectsNotificationSettings(row.key)) await invalidateNotificationSettings();
       if (row.key === 'autocharge.enabled') await invalidateAutochargeCaches(request.log);
       await repushStationMessagesIfChanged(row.key, before?.value, row.value, request.log);
@@ -1572,6 +1575,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         request.log,
       );
       clearCachesForKey(row.key);
+      if (isPaymentSettingKey(row.key)) await stopSiteSimulationsOnLivePayments(request.log);
       if (affectsNotificationSettings(row.key)) await invalidateNotificationSettings();
       if (row.key === 'autocharge.enabled') await invalidateAutochargeCaches(request.log);
       await repushStationMessagesIfChanged(row.key, row.value, undefined, request.log);

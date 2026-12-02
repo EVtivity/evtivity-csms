@@ -78,6 +78,7 @@ import { payoutAccountRoutes } from './routes/payout-accounts.js';
 import { paymentSettingsRoutes } from './routes/payment-settings.js';
 import { eventStreamRoutes } from './routes/events.js';
 import { loadManagementRoutes } from './routes/load-management.js';
+import { siteSimulationRoutes } from './routes/site-simulation.js';
 import { loadAllocationLogRoutes } from './routes/load-allocation-log.js';
 import { notificationRoutes } from './routes/notifications.js';
 import { portalAuthRoutes } from './routes/portal/auth.js';
@@ -299,6 +300,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(paymentSettingsRoutes);
       await v1.register(eventStreamRoutes);
       await v1.register(loadManagementRoutes);
+      await v1.register(siteSimulationRoutes);
       await v1.register(loadAllocationLogRoutes);
       await v1.register(notificationRoutes);
       await v1.register(reservationRoutes);

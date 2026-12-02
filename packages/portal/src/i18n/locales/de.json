@@ -1111,7 +1111,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Diese Ladelimit-Prüfung hat diese Methode nicht bestanden.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen.",
     "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW).",
+    "SITE_SIMULATION_RUNNING": "An diesem Standort läuft bereits eine Simulation.",
+    "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",

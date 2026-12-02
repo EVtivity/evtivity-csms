@@ -75,6 +75,7 @@ export const ID_PREFIXES = {
   departure: 'vdp',
   depotSystem: 'dms',
   unit: 'unt',
+  siteSimulationRun: 'ssr',
 } as const;
 
 export type EntityType = keyof typeof ID_PREFIXES;

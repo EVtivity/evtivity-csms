@@ -130,7 +130,8 @@
     "unnamedTransformer": "未命名變壓器",
     "unnamedUser": "未命名使用者",
     "unnamedTemplate": "未命名範本",
-    "unnamedReservation": "未命名預約"
+    "unnamedReservation": "未命名預約",
+    "unnamedDriver": "未命名駕駛人"
   },
   "status": {
     "online": "線上",
@@ -5337,7 +5338,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充電限值檢查未通過該方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率僅適用於直流 EVSE，此充電樁沒有直流 EVSE。交流工作階段保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充電樁的直流最低功率，最低功率（{{minPowerKw}} kW）超過其持續容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充電樁的直流最低功率，最低功率（{{minPowerKw}} kW）超過其持續容量（{{capacityKw}} kW）。",
+    "SITE_SIMULATION_RUNNING": "此充電站已有模擬正在執行。",
+    "SITE_SIMULATION_UNAVAILABLE": "此充電站現在無法執行模擬。"
   },
   "logs": {
     "title": "日誌",
@@ -6099,8 +6102,6 @@
     "priority": "優先順序",
     "allocations": "分配紀錄",
     "noAllocations": "尚無分配紀錄。",
-    "show": "顯示",
-    "hide": "隱藏",
     "noPanels": "未設定配電盤。新增配電盤以定義電氣基礎設施。",
     "phaseConnections": "相位連線",
     "phaseAuto": "自動（繼承配電盤所有相位）",
@@ -6431,7 +6432,46 @@
     "continuousLoadSourceCountry": "充電站所在國家的預設值",
     "continuousLoadApplied": "已套用 {{percent}}% 持續負載（{{source}}）",
     "continuousLoadAppliedOnePhase": "已套用 {{percent}}% 持續負載（{{source}}），{{voltage}} V，單相",
-    "continuousLoadAppliedThreePhases": "已套用 {{percent}}% 持續負載（{{source}}），{{voltage}} V，三相"
+    "continuousLoadAppliedThreePhases": "已套用 {{percent}}% 持續負載（{{source}}），{{voltage}} V，三相",
+    "tabs": {
+      "live": "充電樁即時檢視"
+    },
+    "live": {
+      "description": "每個有充電工作階段的充電樁的即時情況：負載管理為其設定的限值、決定限值的原因，以及每個工作階段的費率和駕駛人。",
+      "noActive": "沒有充電樁正在充電。",
+      "stationPriority": "優先順序 {{priority}}",
+      "heldBy": "限值原因：{{reason}}",
+      "evse": "EVSE",
+      "draw": "功率",
+      "limit": "限值",
+      "reason": "原因",
+      "tariff": "費率",
+      "driver": "駕駛人",
+      "started": "開始時間",
+      "paused": "已暫停",
+      "tariffPriority": "負載管理優先順序 {{priority}}",
+      "tariffMaxCurrent": "最大電流 {{current}} A"
+    },
+    "simulation": {
+      "title": "自動模擬",
+      "description": "模擬車輛在此充電站的模擬器充電樁充電：每輛車充電 5 到 30 分鐘後離開，另一輛車接替，直到執行結束。不會使用充電站的真實充電樁。工作階段按充電站費率計費，充電站沒有費率時免費。",
+      "cars": "同時車輛數",
+      "carsHint": "同時充電的模擬車輛數，最多 {{evses}} 輛，模擬器充電樁的每個 EVSE 一輛。",
+      "carsRange": "請輸入 1 到 {{evses}} 的整數。",
+      "runLength": "執行時長",
+      "minutes_one": "{{count}} 分鐘",
+      "minutes_other": "{{count}} 分鐘",
+      "hours_one": "{{count}} 小時",
+      "hours_other": "{{count}} 小時",
+      "start": "開始模擬",
+      "stop": "停止模擬",
+      "running": "{{cars}} 輛模擬車輛充電至 {{endsAt}}。",
+      "stopTitle": "停止模擬？",
+      "stopDescription": "不再啟動新的模擬車輛，正在充電的模擬車輛將停止並拔出。",
+      "reasonNoStations": "此充電站沒有模擬器充電樁。",
+      "reasonOffline": "此充電站沒有上線的模擬器充電樁。請啟動模擬器後重試。",
+      "reasonLivePayments": "支付提供商處理真實付款，因此無法執行模擬。請使用模擬提供商或測試帳戶。"
+    }
   },
   "ai": {
     "title": "AI 助理",

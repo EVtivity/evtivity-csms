@@ -1111,7 +1111,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "This Charging Limit Check did not pass that method.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.",
     "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW).",
+    "SITE_SIMULATION_RUNNING": "A simulation already runs at this site.",
+    "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now."
   },
   "validation": {
     "required": "This field is required",

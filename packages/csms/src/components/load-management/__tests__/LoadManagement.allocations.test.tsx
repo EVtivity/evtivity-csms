@@ -110,8 +110,8 @@ function mockHistory(history: { data: unknown[]; total: number }): void {
 async function openHistory(): Promise<void> {
   renderTab();
   await screen.findByText('loadManagement.noPanels');
-  fireEvent.click(screen.getByRole('button', { name: 'loadManagement.show' }));
-  await screen.findByRole('button', { name: 'loadManagement.hide' });
+  fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.allocations' }));
+  await screen.findByTestId('allocations-history');
 }
 
 afterEach(() => {
@@ -240,7 +240,7 @@ describe('LoadManagement allocations history', () => {
     });
     renderTab();
     await screen.findByText('loadManagement.noPanels');
-    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.show' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.allocations' }));
     const panel = await screen.findByTestId('allocations-history');
     expect(await within(panel).findByRole('status')).toBeTruthy();
     expect(within(panel).queryByText('loadManagement.noAllocations')).toBeNull();
@@ -317,9 +317,10 @@ describe('LoadManagement allocations history', () => {
     await openHistory();
     await screen.findByText('CS-1278');
 
-    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.hide' }));
+    // Another tab hides the list; it stays mounted so the open page is kept.
+    fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.electricalInfrastructure' }));
     await vi.waitFor(() => {
-      expect(screen.queryByText('CS-1278')).toBeNull();
+      expect(screen.getByTestId('allocations-history').closest('[hidden]')).not.toBeNull();
     });
   });
 });

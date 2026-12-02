@@ -130,7 +130,8 @@
     "unnamedTransformer": "Unnamed transformer",
     "unnamedUser": "Unnamed user",
     "unnamedTemplate": "Unnamed template",
-    "unnamedReservation": "Unnamed reservation"
+    "unnamedReservation": "Unnamed reservation",
+    "unnamedDriver": "Unnamed driver"
   },
   "status": {
     "online": "Online",
@@ -5337,7 +5338,9 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "This Charging Limit Check did not pass that method.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.",
     "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW).",
+    "SITE_SIMULATION_RUNNING": "A simulation already runs at this site.",
+    "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now."
   },
   "logs": {
     "title": "Logs",
@@ -6099,8 +6102,6 @@
     "priority": "Priority",
     "allocations": "Allocations",
     "noAllocations": "No allocations yet.",
-    "show": "Show",
-    "hide": "Hide",
     "noPanels": "No panels configured. Add a panel to define the electrical infrastructure.",
     "phaseConnections": "Phase Connections",
     "phaseAuto": "Auto (all panel phases)",
@@ -6431,7 +6432,46 @@
     "continuousLoadSourceCountry": "default for the site's country",
     "continuousLoadApplied": "{{percent}}% continuous load applied ({{source}})",
     "continuousLoadAppliedOnePhase": "{{percent}}% continuous load applied ({{source}}), {{voltage}} V, 1 phase",
-    "continuousLoadAppliedThreePhases": "{{percent}}% continuous load applied ({{source}}), {{voltage}} V, 3 phases"
+    "continuousLoadAppliedThreePhases": "{{percent}}% continuous load applied ({{source}}), {{voltage}} V, 3 phases",
+    "tabs": {
+      "live": "Station Live View"
+    },
+    "live": {
+      "description": "Every charging station with a charging session, live: the limit load management holds it to, what holds it, and each session with its tariff and driver.",
+      "noActive": "No charging station has a charging session.",
+      "stationPriority": "Priority {{priority}}",
+      "heldBy": "Held by: {{reason}}",
+      "evse": "EVSE",
+      "draw": "Draw",
+      "limit": "Limit",
+      "reason": "Reason",
+      "tariff": "Tariff",
+      "driver": "Driver",
+      "started": "Started",
+      "paused": "Paused",
+      "tariffPriority": "Load Management Priority {{priority}}",
+      "tariffMaxCurrent": "Max Current {{current}} A"
+    },
+    "simulation": {
+      "title": "Automatic Simulation",
+      "description": "Simulated cars charge on the simulator stations of this site: each charges for 5 to 30 minutes, leaves, and another takes its place, until the run ends. Real stations at the site are never used. Sessions are priced with the site tariffs, and are free when the site has none.",
+      "cars": "Cars at Once",
+      "carsHint": "How many simulated cars charge at the same time, at most {{evses}}, one per EVSE of the simulator stations.",
+      "carsRange": "Enter a whole number from 1 to {{evses}}.",
+      "runLength": "Run Length",
+      "minutes_one": "{{count}} minute",
+      "minutes_other": "{{count}} minutes",
+      "hours_one": "{{count}} hour",
+      "hours_other": "{{count}} hours",
+      "start": "Start Simulation",
+      "stop": "Stop Simulation",
+      "running": "{{cars}} simulated cars charge until {{endsAt}}.",
+      "stopTitle": "Stop Simulation?",
+      "stopDescription": "No new simulated car starts, and the simulated cars that charge now are stopped and unplugged.",
+      "reasonNoStations": "This site has no simulator stations.",
+      "reasonOffline": "No simulator station of this site is online. Start the simulator, then try again.",
+      "reasonLivePayments": "The payment provider takes real payments, so no simulation can run. Use the simulated provider or a test account."
+    }
   },
   "ai": {
     "title": "AI Assistant",

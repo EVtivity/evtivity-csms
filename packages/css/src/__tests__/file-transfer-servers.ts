@@ -53,6 +53,8 @@ function listen(server: NetServer, sockets: Set<Socket>): Promise<number> {
   server.on('connection', (s: Socket) => {
     sockets.add(s);
     s.on('close', () => sockets.delete(s));
+    // A client that stops a transfer (the size cap) resets the connection: expected here.
+    s.on('error', () => s.destroy());
   });
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {

@@ -14,11 +14,13 @@ import {
   index,
   unique,
   check,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { SIMULATOR_DEVICE_PROFILE_IDS } from '@evtivity/lib/simulator-device-profiles';
 import { createId } from '../lib/id.js';
-import { chargingStations } from './assets.js';
+import { chargingStations, sites } from './assets.js';
+import { users } from './identity.js';
 
 export const cssStationStatusEnum = pgEnum('css_station_status', [
   'disconnected',
@@ -347,5 +349,48 @@ export const cssReservations = pgTable(
   (table) => [
     unique('css_reservations_station_reservation').on(table.cssStationId, table.reservationId),
     index('idx_css_reservations_css_station_id').on(table.cssStationId),
+  ],
+);
+
+/**
+ * One automatic simulation run of a site (owner decisions 2026-12-02): the
+ * simulator keeps `cars` simulated cars charging on the site's simulator
+ * stations until `ends_at`. Written only by `lib/site-simulation-runs.ts`, read
+ * by the simulator. At most one run per site is running.
+ */
+export const siteSimulationRuns = pgTable(
+  'site_simulation_runs',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId('siteSimulationRun')),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 16 }).notNull().default('running'),
+    cars: integer('cars').notNull(),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    startedByUserId: text('started_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    stoppedAt: timestamp('stopped_at', { withTimezone: true }),
+    stoppedByUserId: text('stopped_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_site_simulation_runs_site').on(table.siteId, table.createdAt),
+    uniqueIndex('uq_site_simulation_runs_running')
+      .on(table.siteId)
+      .where(sql`${table.status} = 'running'`),
+    check(
+      'site_simulation_runs_status_check',
+      sql`${table.status} IN ('running', 'stopped', 'finished')`,
+    ),
+    check('site_simulation_runs_cars_check', sql`${table.cars} BETWEEN 1 AND 500`),
+    check('site_simulation_runs_window_check', sql`${table.endsAt} > ${table.startsAt}`),
   ],
 );

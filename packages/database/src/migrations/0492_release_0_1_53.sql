@@ -881,3 +881,37 @@ ALTER TABLE "session_tariff_segments" ADD COLUMN IF NOT EXISTS "load_priority" i
 --> statement-breakpoint
 ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "tariff_load_priority" integer;
 -- end of tariff load priority block
+--> statement-breakpoint
+-- v0.1.53 fleet manager invoice email link (GitHub issue 74): the shipped template wrote the
+-- link as {invoiceUrl}, which the template engine leaves as text. A stored copy of that event
+-- (an operator saved the default) gets {{invoiceUrl}}; other text is kept, and a rerun matches
+-- nothing.
+UPDATE "notification_templates"
+SET "body_html" = regexp_replace("body_html", '(?<!\{)\{invoiceUrl\}(?!\})', '{{invoiceUrl}}', 'g'),
+  "updated_at" = now()
+WHERE "event_type" = 'fleet.ManagerInvoiceIssued'
+  AND "body_html" ~ '(?<!\{)\{invoiceUrl\}(?!\})';
+-- end of fleet manager invoice email link block
+--> statement-breakpoint
+-- v0.1.53 site simulation runs (owner decisions 2026-12-02): one automatic simulator run per site.
+CREATE TABLE IF NOT EXISTS "site_simulation_runs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "site_id" text NOT NULL REFERENCES "sites"("id") ON DELETE CASCADE,
+  "status" varchar(16) DEFAULT 'running' NOT NULL,
+  "cars" integer NOT NULL,
+  "starts_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "ends_at" timestamp with time zone NOT NULL,
+  "started_by_user_id" text REFERENCES "users"("id") ON DELETE SET NULL,
+  "stopped_at" timestamp with time zone,
+  "stopped_by_user_id" text REFERENCES "users"("id") ON DELETE SET NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "site_simulation_runs_status_check" CHECK ("status" IN ('running', 'stopped', 'finished')),
+  CONSTRAINT "site_simulation_runs_cars_check" CHECK ("cars" BETWEEN 1 AND 500),
+  CONSTRAINT "site_simulation_runs_window_check" CHECK ("ends_at" > "starts_at")
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_site_simulation_runs_site" ON "site_simulation_runs" ("site_id", "created_at");
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_site_simulation_runs_running" ON "site_simulation_runs" ("site_id") WHERE "status" = 'running';
+-- end of site simulation runs block

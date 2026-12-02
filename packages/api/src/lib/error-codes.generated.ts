@@ -375,6 +375,8 @@ export const ERROR_CODES = {
   SITE_HAS_STATIONS: 'SITE_HAS_STATIONS',
   SITE_NOT_FOUND: 'SITE_NOT_FOUND',
   SITE_PAYMENT_CONFIG_IN_USE: 'SITE_PAYMENT_CONFIG_IN_USE',
+  SITE_SIMULATION_RUNNING: 'SITE_SIMULATION_RUNNING',
+  SITE_SIMULATION_UNAVAILABLE: 'SITE_SIMULATION_UNAVAILABLE',
   SMS_NOT_CONFIGURED: 'SMS_NOT_CONFIGURED',
   SMS_SEND_FAILED: 'SMS_SEND_FAILED',
   SSO_DISABLED: 'SSO_DISABLED',
@@ -826,6 +828,8 @@ export type ErrorCode =
   | 'SITE_HAS_STATIONS'
   | 'SITE_NOT_FOUND'
   | 'SITE_PAYMENT_CONFIG_IN_USE'
+  | 'SITE_SIMULATION_RUNNING'
+  | 'SITE_SIMULATION_UNAVAILABLE'
   | 'SMS_NOT_CONFIGURED'
   | 'SMS_SEND_FAILED'
   | 'SSO_DISABLED'
@@ -1343,6 +1347,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SITE_NOT_FOUND: 'Site not found',
   SITE_PAYMENT_CONFIG_IN_USE:
     "This site's payment configuration has payments and cannot be deleted. Disable it instead.",
+  SITE_SIMULATION_RUNNING: 'A simulation already runs at this site.',
+  SITE_SIMULATION_UNAVAILABLE: 'This site cannot run a simulation now.',
   SMS_NOT_CONFIGURED: 'SMS provider not configured',
   SMS_SEND_FAILED: 'Failed to send SMS',
   SSO_DISABLED: 'SSO is not configured',

@@ -8,6 +8,7 @@ import {
   limitCleared,
   limitInBackoff,
   limitMightKw,
+  limitPartKw,
   refusalBackoffMs,
   limitTransition,
   parseLimitRecord,
@@ -351,14 +352,63 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
     expect(limitMightKw(after)).toBe(4);
   });
 
-  it('counts a car that ignores the cut at its reading', () => {
+  it('counts a car that ignores the cut at what it held before', () => {
+    // A reading above the cut shows the car does not follow it (owner decision 2026-12-02):
+    // it counts at the 11 kW it held before, not at its 10.5 kW reading.
     const ignored = limitTransition(accepted(4, 1_000), {
       type: 'read',
       session: true,
       reading: { kw: 10.5, atMs: 6_000 },
       atMs: 50_000,
     });
-    expect(limitMightKw(ignored)).toBe(10.5);
+    expect(limitMightKw(ignored)).toBe(11);
+  });
+
+  it('takes a reading above the limit as a car that does not follow it', () => {
+    // Cut to 4 kW from 11 kW; a reading after the acceptance at 4.5 kW is within the tolerance.
+    const within = limitTransition(accepted(4, 1_000), {
+      type: 'read',
+      session: true,
+      reading: { kw: 4.5, atMs: 6_000 },
+      atMs: 50_000,
+    });
+    expect(limitPartKw(within)).toBe(4);
+    // At 9 kW the car keeps what it held before: counted at 11 kW, not at the cut.
+    const above = limitTransition(accepted(4, 1_000), {
+      type: 'read',
+      session: true,
+      reading: { kw: 9, atMs: 6_000 },
+      atMs: 50_000,
+    });
+    expect(limitPartKw(above)).toBe(11);
+    expect(limitMightKw(above)).toBe(11);
+  });
+
+  it('keeps the last reading through a read without a new one, drops it once the session ends', () => {
+    const ignored = limitTransition(accepted(4, 1_000), {
+      type: 'read',
+      session: true,
+      reading: { kw: 12.5, atMs: 6_000 },
+      atMs: 50_000,
+    });
+    // The station went offline: the session is still there, no new reading came.
+    const offline = limitTransition(ignored, {
+      type: 'read',
+      session: true,
+      reading: null,
+      atMs: 60_000,
+    });
+    // A car drawing 12.5 kW, above even the 11 kW it held before, still counts at that
+    // reading with no new one (it is kept), not at the 11 kW.
+    expect(limitMightKw(ignored)).toBe(12.5);
+    expect(limitMightKw(offline)).toBe(12.5);
+    const ended = limitTransition(offline, {
+      type: 'read',
+      session: false,
+      reading: null,
+      atMs: 70_000,
+    });
+    expect(limitMightKw(ended)).toBe(4);
   });
 
   it('counts a car that follows, then climbs, at the next reading, with no release step', () => {
@@ -376,7 +426,8 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
       reading: { kw: 9, atMs: 16_000 },
       atMs: 50_000,
     });
-    expect(limitMightKw(record)).toBe(9);
+    // Climbing above the cut, the car may hold its earlier limit again: counted at 11 kW.
+    expect(limitMightKw(record)).toBe(11);
     record = limitTransition(record, {
       type: 'read',
       session: true,

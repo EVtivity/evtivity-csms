@@ -43,6 +43,7 @@ import {
   retiredEvseClearsDue,
   retiredEvseProfileId,
   carriedRetiredEvses,
+  heldTxProfileRecord,
 } from './load-limit-evse-records.js';
 import type { LoadAllocationStrategy, ServiceLogger } from '@evtivity/lib';
 import {
@@ -299,7 +300,7 @@ export async function runSiteLoadManagement(
   // it is not sent, and its entry keeps what was sent last (its kW and record),
   // so the box bound and the session cap read what the station may hold.
   const heldEvseOf = (c: EvseLimitCommand): AppliedEvseLimit | undefined =>
-    previousEvses.get(c.stationDbId)?.find((e) => e.transactionId === c.limit.transactionId);
+    heldTxProfileRecord(previousById.get(c.stationDbId), c.limit.transactionId);
   const heldDefaultOf = (c: EvseDefaultCommand): AppliedEvseDefault | undefined =>
     previousDefaults.get(c.stationDbId)?.find((d) => d.evseNumber === c.value.evseNumber);
   const dueEvseCommands = evseCommands.filter((c) => !evseLimitInBackoff(heldEvseOf(c), nowMs));

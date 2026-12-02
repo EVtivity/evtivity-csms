@@ -58,6 +58,18 @@ describe('shipped notification templates', () => {
       }
     },
   );
+
+  // GitHub issue 74: {invoiceUrl} in one brace stayed as text in the fleet manager invoice
+  // email, so its View Invoice link was broken.
+  it('writes every variable in double braces, never one', () => {
+    const singleBrace = /(?<!\{)\{[A-Za-z][A-Za-z0-9]*\}(?!\})/g;
+    const offenders = files.flatMap(({ file }) =>
+      (readFileSync(file, 'utf-8').match(singleBrace) ?? []).map(
+        (m) => `${relative(PACKAGES_DIR, file)}: ${m}`,
+      ),
+    );
+    expect(offenders).toEqual([]);
+  });
 });
 
 describe('notification template translations', () => {

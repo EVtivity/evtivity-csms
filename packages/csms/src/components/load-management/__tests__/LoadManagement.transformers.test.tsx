@@ -86,17 +86,25 @@ afterEach(() => {
   useAuth.setState({ permissions: [] });
 });
 
+/** Opens the Energy Storage and Solar tab and waits for its asset. */
+async function openEnergyTab(): Promise<void> {
+  fireEvent.click(await screen.findByRole('tab', { name: 'loadManagement.energyAssets' }));
+  await screen.findByText('Carport Solar');
+}
+
 describe('LoadManagement transformers, batteries and solar', () => {
   it('reads the transformers and energy assets of the site and shows the Energy Storage and Solar card', async () => {
     useAuth.setState({ permissions: ['loadManagement:write'] });
     mockApi(true);
     renderTab();
-    expect(await screen.findByText('Carport Solar')).toBeTruthy();
+    expect(
+      await screen.findByRole('button', { name: 'loadManagement.addTransformer' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'loadManagement.addPanel' })).toBeTruthy();
+    await openEnergyTab();
     expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/site1/transformers');
     expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/site1/energy-assets');
-    expect(screen.getByText('loadManagement.energyAssets')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'loadManagement.addTransformer' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'loadManagement.addPanel' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'loadManagement.energyAssets' })).toBeTruthy();
 
     // The simulated source is offered only where the API allows it.
     fireEvent.click(screen.getByRole('button', { name: 'loadManagement.addEnergyAsset' }));
@@ -108,7 +116,7 @@ describe('LoadManagement transformers, batteries and solar', () => {
     useAuth.setState({ permissions: ['loadManagement:write'] });
     mockApi(false);
     renderTab();
-    await screen.findByText('Carport Solar');
+    await openEnergyTab();
     fireEvent.click(screen.getByRole('button', { name: 'loadManagement.addEnergyAsset' }));
     const telemetry = document.getElementById('asset-telemetry') as HTMLSelectElement;
     expect([...telemetry.options].map((o) => o.value)).toEqual(['none', 'api']);
@@ -118,9 +126,10 @@ describe('LoadManagement transformers, batteries and solar', () => {
     useAuth.setState({ permissions: ['loadManagement:read'] });
     mockApi(true);
     renderTab();
-    await screen.findByText('Carport Solar');
+    await screen.findByRole('heading', { name: 'loadManagement.electricalInfrastructure' });
     expect(screen.queryByRole('button', { name: 'loadManagement.addTransformer' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'loadManagement.addPanel' })).toBeNull();
+    await openEnergyTab();
     expect(screen.queryByRole('button', { name: 'loadManagement.addEnergyAsset' })).toBeNull();
   });
 });

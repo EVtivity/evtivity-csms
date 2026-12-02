@@ -76,6 +76,21 @@ export function carriedRetiredEvses(prev: AppliedAllocation | undefined): {
 }
 
 /**
+ * The TxProfile record the station may hold for `transactionId`: its EVSE
+ * record, else its retired record (a released TxProfile keeps its refusal
+ * backoff until it passes, R7).
+ */
+export function heldTxProfileRecord(
+  entry: AppliedAllocation | undefined,
+  transactionId: string,
+): AppliedEvseLimit | undefined {
+  return (
+    entry?.evses?.find((e) => e.transactionId === transactionId) ??
+    entry?.retiredEvses?.find((e) => e.transactionId === transactionId)
+  );
+}
+
+/**
  * The entry with `records` (EVSE TxProfiles the send releases) added to its
  * retired EVSE records, replacing any of the same transaction; `clears`: the
  * clear going out for each, by transaction id, recorded as a send of no limit.
@@ -88,7 +103,14 @@ export function withRetiredEvses(
   if (records.length === 0) return entry;
   const moved = records.map((e) => {
     const clear = clears.get(e.transactionId);
-    return clear != null ? { ...e, limit: clearSent(e.limit ?? UNKNOWN_LIMIT, [clear]) } : e;
+    if (clear == null) return e;
+    const record = e.limit ?? UNKNOWN_LIMIT;
+    // The clear keeps a refusal backoff: no TxProfile of the transaction goes out before it (R7).
+    const sent = clearSent(record, [clear]);
+    return {
+      ...e,
+      limit: record.retryAfterMs != null ? { ...sent, retryAfterMs: record.retryAfterMs } : sent,
+    };
   });
   const ids = new Set(records.map((e) => e.transactionId));
   const kept = (entry.retiredEvses ?? []).filter((e) => !ids.has(e.transactionId));
@@ -107,6 +129,7 @@ export function clearPending(record: LimitRecord): boolean {
 
 /** True while a retired EVSE record may be cleared now: no clear waiting, not in a backoff. */
 export function retiredEvseClearable(e: AppliedEvseLimit, nowMs: number): boolean {
+  if (e.cleared === true) return false;
   const record = e.limit ?? UNKNOWN_LIMIT;
   return !clearPending(record) && !limitInBackoff(record, nowMs);
 }

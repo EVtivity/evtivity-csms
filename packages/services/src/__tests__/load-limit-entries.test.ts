@@ -1383,7 +1383,9 @@ describe('EVSE readings (I13 counting rule)', () => {
     expect(evseReadingsChanged(before, read)).toBe(true);
     const [busy, idle] = read[0]?.evseDefaults ?? [];
     expect(busy?.limit?.reading).toEqual({ kw: 6.9, atMs: NOW });
-    expect(evseDefaultMightKw(busy!)).toBeCloseTo(6.9, 6);
+    // The car draws 6.9 kW above its 4.14 kW cut: it does not follow it, so it counts at the
+    // 11 kW it held before (owner decision 2026-12-02), not at its reading.
+    expect(evseDefaultMightKw(busy!)).toBeCloseTo(11, 6);
     expect(idle?.limit?.priorLimitKw).toBeUndefined();
     expect(evseDefaultMightKw(idle!)).toBeCloseTo(4.14, 6);
     // A station the cycle did not read keeps its entries as they are.
