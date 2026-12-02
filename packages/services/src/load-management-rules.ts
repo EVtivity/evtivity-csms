@@ -3027,8 +3027,8 @@ export function pauseInForceAtMs(
 ): number | null {
   const held = sessionLimitAccepted(entry, session);
   if (held == null) return null;
-  const sentKw = held.sentKw ?? Number.POSITIVE_INFINITY;
-  const carries = held.own ? sentKw <= EPSILON_KW : sentKw <= shareKw + EPSILON_KW;
+  const acceptedKw = held.acceptedKw ?? Number.POSITIVE_INFINITY;
+  const carries = held.own ? acceptedKw <= EPSILON_KW : acceptedKw <= shareKw + EPSILON_KW;
   if (held.acceptedAtMs >= pause.pausedAtMs) return !held.own || carries ? held.acceptedAtMs : null;
   return carries ? pause.pausedAtMs : null;
 }

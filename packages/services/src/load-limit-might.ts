@@ -276,7 +276,7 @@ export function drawBoundKw(
 export function sessionLimitAccepted(
   entry: AppliedAllocation | undefined,
   session: Pick<EvseSessionInfo, 'transactionId' | 'evseNumber'>,
-): { own: boolean; sentKw: number | null; acceptedAtMs: number } | null {
+): { own: boolean; acceptedKw: number | null; acceptedAtMs: number } | null {
   if (entry == null) return null;
   const evse = entry.evses?.find((e) => e.transactionId === session.transactionId)?.limit;
   const evseDefault = onEvseDefaults(entry)
@@ -285,5 +285,5 @@ export function sessionLimitAccepted(
   const own = evse ?? evseDefault;
   const record = own ?? entry.limit;
   if (record.state !== 'accepted' || record.acceptedAtMs == null) return null;
-  return { own: own != null, sentKw: record.sentKw ?? null, acceptedAtMs: record.acceptedAtMs };
+  return { own: own != null, acceptedKw: record.sentKw ?? null, acceptedAtMs: record.acceptedAtMs };
 }

@@ -10700,6 +10700,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
       'sessionId',
       'since',
       'stationId',
+      'stationMaxKw',
       'status',
       'strategy',
       'totalConnectedKw',
