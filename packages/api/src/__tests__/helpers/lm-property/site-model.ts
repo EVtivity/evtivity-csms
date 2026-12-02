@@ -99,6 +99,7 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     evPhases: car.phases === 3 ? 'L1L2L3' : `L${String(car.evsePhase)}`,
     tariffId: car.tariffA != null ? 'trf_property' : null,
     tariffMaxCurrentA: car.tariffA ?? null,
+    tariffLoadPriority: car.tariffPriority ?? null,
   }));
   // What the station measures: each charging EVSE's power and current, sent
   // while the station is connected (an offline station's readings age out).

@@ -124,6 +124,7 @@ export function makeSession(overrides: Partial<EvseSessionInfo> = {}): EvseSessi
     ratingA: 32,
     tariffId: 'trf_1',
     tariffMaxCurrentA: null,
+    tariffLoadPriority: 5,
     phases: null,
     startedAt: new Date('2026-06-04T10:00:00Z'),
     ...overrides,

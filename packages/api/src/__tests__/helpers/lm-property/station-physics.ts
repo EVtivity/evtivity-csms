@@ -52,6 +52,8 @@ export interface ModelCar {
   refusesSwitch: boolean;
   /** The tariff current limit of its session, A (the CSMS holds the default to it); null: none. */
   tariffA?: number | null;
+  /** The tariff load priority of its session, 1 to 10; null: 5. */
+  tariffPriority?: number | null;
   /** It was charging when its station, which ignores a 0 A pause, got a new limit: it keeps 6 A. */
   keepsFloor?: boolean;
   /**

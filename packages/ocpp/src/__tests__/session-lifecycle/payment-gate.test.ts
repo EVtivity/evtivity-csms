@@ -97,6 +97,7 @@ const freeTariff: TariffPriceSnapshot = {
   reservationFeePerMinute: null,
   taxRate: null,
   maxCurrentA: null,
+  loadPriority: null,
 };
 
 const pricedTariff: TariffPriceSnapshot = {

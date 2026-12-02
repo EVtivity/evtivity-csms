@@ -34,6 +34,11 @@ import {
   tariffCurrentLimitBody,
   tariffCurrentLimitError,
 } from '@/components/pricing/TariffCurrentLimitField';
+import {
+  TariffLoadPriorityField,
+  tariffLoadPriorityError,
+  tariffLoadPriorityInput,
+} from '@/components/pricing/TariffLoadPriorityField';
 
 interface Tariff {
   id: string;
@@ -69,6 +74,7 @@ export function TariffCreate(): React.JSX.Element {
   const [reservationFeePerMinute, setReservationFeePerMinute] = useState('');
   const [taxRate, setTaxRate] = useState('');
   const [maxCurrent, setMaxCurrent] = useState('');
+  const [loadPriority, setLoadPriority] = useState(tariffLoadPriorityInput(null));
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   // Restriction state
@@ -152,6 +158,8 @@ export function TariffCreate(): React.JSX.Element {
     }
     const currentError = scope.chargingType === 'dc' ? null : tariffCurrentLimitError(maxCurrent);
     if (currentError != null) errors.maxCurrentA = t(currentError);
+    const priorityError = tariffLoadPriorityError(loadPriority);
+    if (priorityError != null) errors.loadPriority = t(priorityError);
     return errors;
   }
 
@@ -173,7 +181,8 @@ export function TariffCreate(): React.JSX.Element {
       chargingType?: TariffScopeValue['chargingType'];
       siteIds?: string[];
       maxCurrentA?: number | null;
-    } = { name, chargingType: scope.chargingType };
+      loadPriority: number;
+    } = { name, chargingType: scope.chargingType, loadPriority: Number(loadPriority) };
     if (scope.siteIds != null) body.siteIds = scope.siteIds;
     if (pricePerKwh.trim() !== '') body.pricePerKwh = pricePerKwh;
     if (pricePerMinute.trim() !== '') body.pricePerMinute = pricePerMinute;
@@ -346,6 +355,13 @@ export function TariffCreate(): React.JSX.Element {
               value={maxCurrent}
               onChange={setMaxCurrent}
               chargingType={scope.chargingType}
+              idPrefix="tariff"
+              showError={hasSubmitted}
+            />
+
+            <TariffLoadPriorityField
+              value={loadPriority}
+              onChange={setLoadPriority}
               idPrefix="tariff"
               showError={hasSubmitted}
             />

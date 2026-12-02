@@ -23,6 +23,7 @@ const free: TariffPriceSnapshot = {
   reservationFeePerMinute: null,
   taxRate: '0.19',
   maxCurrentA: null,
+  loadPriority: null,
 };
 const paid: TariffPriceSnapshot = { ...free, id: 'trf_peak', pricePerKwh: '0.40' };
 
@@ -94,6 +95,7 @@ describe('sessionStartTariff', () => {
       reservationFeePerMinute: null,
       taxRate: '0.1',
       maxCurrentA: '16.0',
+      loadPriority: null,
     });
   });
 });

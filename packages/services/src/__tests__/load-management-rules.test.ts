@@ -46,6 +46,7 @@ const session = (
   ratingA: 32,
   tariffId: null,
   tariffMaxCurrentA: null,
+  tariffLoadPriority: 5,
   phases: null,
   startedAt: new Date(startedAt),
   ...extra,
@@ -165,6 +166,7 @@ describe('R3 too many cars', () => {
     const shortWith = async (paused: ReadonlySet<string>) =>
       Promise.resolve(paused.size >= 2 ? new Set<string>() : new Set(['low']));
     const paused = await decidePauses({
+      strategy: 'equal_share',
       stations: [low, high],
       held: new Set(),
       pauses: [],
@@ -181,6 +183,7 @@ describe('R3 too many cars', () => {
     const shortWith = async (paused: ReadonlySet<string>) =>
       Promise.resolve(paused.size === 0 ? new Set(['low']) : new Set<string>());
     const paused = await decidePauses({
+      strategy: 'equal_share',
       stations: [low, high],
       held: new Set(),
       pauses,
@@ -192,6 +195,7 @@ describe('R3 too many cars', () => {
 
   it('keeps a pause still in its hold and drops the pause of a session that ended', async () => {
     const paused = await decidePauses({
+      strategy: 'equal_share',
       stations: [low],
       held: new Set(),
       pauses: [pause('low-2', NOW - 1_000, { rootSessionIds: ['low-1'] }), pause('gone', NOW)],

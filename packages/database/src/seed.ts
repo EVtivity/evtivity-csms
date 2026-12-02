@@ -2727,6 +2727,7 @@ async function seed(): Promise<void> {
       reservationFeePerMinute: tariffs.reservationFeePerMinute,
       taxRate: tariffs.taxRate,
       maxCurrentA: sql<string | null>`${tariffs.maxCurrentA}::text`,
+      loadPriority: tariffs.loadPriority,
     })
     .from(tariffs)
     .where(isNotNull(tariffs.pricePerKwh))

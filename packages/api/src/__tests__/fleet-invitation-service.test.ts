@@ -5,7 +5,13 @@ import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { FastifyBaseLogger } from 'fastify';
 
+const DEFAULT_LIMITS = {
+  FLEET_INVITATION_ADDRESS_DAILY_LIMIT: 5,
+  FLEET_INVITATION_USER_HOURLY_LIMIT: 20,
+  FLEET_INVITATION_FLEET_DAILY_LIMIT: 100,
+};
 const mocks = vi.hoisted(() => ({
+  config: {},
   isFleetEnabled: vi.fn(),
   writeAudit: vi.fn(),
   getCompanyName: vi.fn(),
@@ -21,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('argon2', () => ({ default: { hash: mocks.argonHash } }));
 vi.mock('drizzle-orm', async () => (await import('./helpers/mini-drizzle.js')).drizzleOps);
-vi.mock('../lib/config.js', () => ({ config: { PORTAL_URL: 'https://portal.test' } }));
+vi.mock('../lib/config.js', () => ({ config: mocks.config }));
 vi.mock('@evtivity/services/template-dirs', () => ({ ALL_TEMPLATES_DIRS: ['templates'] }));
 vi.mock('@evtivity/services/fleet-invitation-notice', () => ({
   notifyFleetInvitationInviter: mocks.notifyInviter,
@@ -117,9 +123,12 @@ import {
   normalizeInvitationEmail,
   invitationEmailName,
   INVITATION_EMAIL_NAME_MAX,
-  INVITES_PER_USER_PER_HOUR,
-  INVITES_PER_FLEET_PER_DAY,
+  fleetInvitationLimits,
 } from '../services/fleet-invitation.service.js';
+
+const INVITES_PER_ADDRESS_PER_DAY = DEFAULT_LIMITS.FLEET_INVITATION_ADDRESS_DAILY_LIMIT;
+const INVITES_PER_USER_PER_HOUR = DEFAULT_LIMITS.FLEET_INVITATION_USER_HOURLY_LIMIT;
+const INVITES_PER_FLEET_PER_DAY = DEFAULT_LIMITS.FLEET_INVITATION_FLEET_DAILY_LIMIT;
 
 const store = (database as unknown as { __store: MiniDb }).__store;
 const priced = (database as unknown as { __priced: Set<string> }).__priced;
@@ -240,6 +249,7 @@ async function codeOf(p: Promise<unknown>): Promise<{ statusCode: number; code: 
 }
 
 beforeEach(() => {
+  Object.assign(mocks.config, { PORTAL_URL: 'https://portal.test', ...DEFAULT_LIMITS });
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   store.reset();
@@ -389,7 +399,14 @@ describe('createFleetInvitation', () => {
     await createFleetInvitation(FLEET, 'twentieth@example.com', ctx());
     const pendingBefore = addInvitation({ email: 'keep@example.com', createdAt: new Date(0) });
     const err = await codeOf(createFleetInvitation(FLEET, 'keep@example.com', ctx()));
-    expect(err).toMatchObject({ statusCode: 429, code: 'FLEET_INVITATION_RATE_LIMITED' });
+    // The oldest counted one was sent 30 minutes ago, so a slot frees in 30 minutes.
+    expect(err).toMatchObject({
+      statusCode: 429,
+      code: 'FLEET_INVITATION_RATE_LIMITED',
+      limit: 'user',
+      max: INVITES_PER_USER_PER_HOUR,
+      retryAfterSeconds: 30 * 60,
+    });
     // The refused request replaced nothing.
     expect(invitation(pendingBefore.id)?.['status']).toBe('pending');
   });
@@ -404,7 +421,13 @@ describe('createFleetInvitation', () => {
     }
     const before = rows('fleet_invitations').length;
     const err = await codeOf(createFleetInvitation(FLEET, 'x@example.com', ctx()));
-    expect(err).toMatchObject({ statusCode: 429, code: 'FLEET_INVITATION_RATE_LIMITED' });
+    expect(err).toMatchObject({
+      statusCode: 429,
+      code: 'FLEET_INVITATION_RATE_LIMITED',
+      limit: 'fleet',
+      max: INVITES_PER_FLEET_PER_DAY,
+      retryAfterSeconds: 60 * 60,
+    });
     expect(rows('fleet_invitations')).toHaveLength(before);
     // Another fleet is not limited by it.
     await expect(createFleetInvitation(OTHER_FLEET, 'x@example.com', ctx())).resolves.toBeDefined();
@@ -426,19 +449,57 @@ describe('createFleetInvitation', () => {
   });
 });
 
-describe('one invitation per fleet and address a day (L2)', () => {
-  it('refuses a second invitation to the address within 24 hours and keeps the first', async () => {
-    const first = await createFleetInvitation(FLEET, 'ana@example.com', ctx());
-    const err = await codeOf(createFleetInvitation(FLEET, ' ANA@example.com', ctx()));
-    expect(err).toMatchObject({ statusCode: 429, code: 'FLEET_INVITATION_RATE_LIMITED' });
-    expect(invitation(first.invitation.id)?.['status']).toBe('pending');
-    expect(rows('fleet_invitations')).toHaveLength(1);
+describe('five invitations per fleet and address a day (L2)', () => {
+  it('lets a re-invite replace the open one until the address got five in 24 hours', async () => {
+    expect(fleetInvitationLimits()).toEqual({
+      perAddressPerDay: 5,
+      perUserPerHour: 20,
+      perFleetPerDay: 100,
+    });
+    const sent: string[] = [];
+    for (let i = 0; i < INVITES_PER_ADDRESS_PER_DAY; i++) {
+      const email = i % 2 === 0 ? 'ana@example.com' : ' ANA@example.com';
+      sent.push((await createFleetInvitation(FLEET, email, ctx())).invitation.id);
+    }
+    // Each one replaced the open one before it.
+    expect(sent.slice(0, -1).map((id) => invitation(id)?.['status'])).toEqual(
+      Array<string>(INVITES_PER_ADDRESS_PER_DAY - 1).fill('revoked'),
+    );
+    const err = await codeOf(createFleetInvitation(FLEET, 'ana@example.com', ctx()));
+    // All five were sent now, so the first leaves the window in 24 hours.
+    expect(err).toMatchObject({
+      statusCode: 429,
+      code: 'FLEET_INVITATION_RATE_LIMITED',
+      limit: 'address',
+      max: INVITES_PER_ADDRESS_PER_DAY,
+      retryAfterSeconds: 24 * 60 * 60,
+    });
+    expect(invitation(sent.at(-1) ?? '')?.['status']).toBe('pending');
+    expect(rows('fleet_invitations')).toHaveLength(INVITES_PER_ADDRESS_PER_DAY);
   });
 
-  it('counts a revoked or declined invitation of the last 24 hours too', async () => {
-    addInvitation({ status: 'declined', createdAt: new Date(NOW.getTime() - 60_000) });
+  it('counts revoked and declined invitations of the last 24 hours too', async () => {
+    for (let i = 0; i < INVITES_PER_ADDRESS_PER_DAY; i++) {
+      addInvitation({
+        status: i % 2 === 0 ? 'declined' : 'revoked',
+        createdAt: new Date(NOW.getTime() - (10 - i) * 60_000),
+      });
+    }
     const err = await codeOf(createFleetInvitation(FLEET, 'ana@example.com', ctx()));
-    expect(err).toMatchObject({ statusCode: 429, code: 'FLEET_INVITATION_RATE_LIMITED' });
+    // The oldest, 10 minutes old, frees its slot 24 hours after it was sent.
+    expect(err).toMatchObject({
+      statusCode: 429,
+      limit: 'address',
+      retryAfterSeconds: 24 * 60 * 60 - 10 * 60,
+    });
+  });
+
+  it('no longer counts an invitation to the address sent more than 24 hours ago', async () => {
+    for (let i = 0; i < INVITES_PER_ADDRESS_PER_DAY - 1; i++) {
+      addInvitation({ status: 'declined', createdAt: new Date(NOW.getTime() - 60_000) });
+    }
+    addInvitation({ status: 'declined', createdAt: new Date(NOW.getTime() - DAY - 1000) });
+    await expect(createFleetInvitation(FLEET, 'ana@example.com', ctx())).resolves.toBeDefined();
   });
 
   it('lets another fleet invite the same address', async () => {
@@ -446,6 +507,50 @@ describe('one invitation per fleet and address a day (L2)', () => {
     await expect(
       createFleetInvitation(OTHER_FLEET, 'ana@example.com', ctx()),
     ).resolves.toBeDefined();
+  });
+});
+
+describe('invitation limits from the deployment configuration', () => {
+  it('applies a raised per address limit', async () => {
+    Object.assign(mocks.config, { FLEET_INVITATION_ADDRESS_DAILY_LIMIT: 7 });
+    for (let i = 0; i < 6; i++) {
+      addInvitation({ status: 'declined', createdAt: new Date(NOW.getTime() - (10 - i) * 60_000) });
+    }
+    await expect(createFleetInvitation(FLEET, 'ana@example.com', ctx())).resolves.toBeDefined();
+    const err = await codeOf(createFleetInvitation(FLEET, 'ana@example.com', ctx()));
+    expect(err).toMatchObject({ statusCode: 429, limit: 'address', max: 7 });
+  });
+
+  it('frees a slot only once the count falls below a lowered limit', async () => {
+    Object.assign(mocks.config, { FLEET_INVITATION_ADDRESS_DAILY_LIMIT: 2 });
+    // Four counted rows, 40, 30, 20 and 10 minutes old: the count must fall to
+    // 1 for the next invitation to fit, so three must leave the window and the
+    // third oldest (20 minutes) decides.
+    for (const minutes of [40, 30, 20, 10]) {
+      addInvitation({ status: 'declined', createdAt: new Date(NOW.getTime() - minutes * 60_000) });
+    }
+    const err = await codeOf(createFleetInvitation(FLEET, 'ana@example.com', ctx()));
+    expect(err).toMatchObject({
+      statusCode: 429,
+      limit: 'address',
+      max: 2,
+      retryAfterSeconds: 24 * 60 * 60 - 20 * 60,
+    });
+  });
+
+  it('applies the configured per user and per fleet limits', async () => {
+    Object.assign(mocks.config, { FLEET_INVITATION_USER_HOURLY_LIMIT: 1 });
+    await createFleetInvitation(FLEET, 'first@example.com', ctx());
+    expect(await codeOf(createFleetInvitation(FLEET, 'second@example.com', ctx()))).toMatchObject({
+      limit: 'user',
+      max: 1,
+    });
+    Object.assign(mocks.config, { FLEET_INVITATION_USER_HOURLY_LIMIT: 20 });
+    Object.assign(mocks.config, { FLEET_INVITATION_FLEET_DAILY_LIMIT: 1 });
+    expect(await codeOf(createFleetInvitation(FLEET, 'third@example.com', ctx()))).toMatchObject({
+      limit: 'fleet',
+      max: 1,
+    });
   });
 });
 

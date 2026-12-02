@@ -38,9 +38,9 @@ function stationIdsOnCircuits(nodes: DetailNode[], ids = new Set<string>()): Set
 /**
  * The items of the same kind under the same parent as the selected item, in
  * the order the Electrical Infrastructure tree shows them, the selected item
- * included. A transformer outside the tree has the other unlinked
- * transformers as siblings, a station on no circuit the other stations on no
- * circuit. A unit's siblings are the units of its station (`unitIds`, in the
+ * included. A station's siblings are the stations on every circuit of its
+ * panel. A transformer outside the tree has the other unlinked transformers as
+ * siblings, a station on no circuit the other stations on no circuit. A unit's siblings are the units of its station (`unitIds`, in the
  * order of the station's unit list).
  */
 export function infrastructureSiblings(
@@ -75,8 +75,15 @@ export function infrastructureSiblings(
       return [];
     }
     case 'station': {
+      // Every station on the circuits of the station's panel, so a station alone
+      // on its circuit still steps to the stations of the sibling circuits.
       const path = findStationPath(hierarchy, selection.id);
-      if (path != null) return path.circuit.stations.map((s) => ({ kind: 'station', id: s.id }));
+      const panel = path?.ancestors[0];
+      if (panel != null) {
+        return panel.circuits.flatMap((c) =>
+          c.stations.map((s) => ({ kind: 'station' as const, id: s.id })),
+        );
+      }
       const onCircuit = stationIdsOnCircuits(hierarchy);
       return stations
         .filter((s) => !onCircuit.has(s.id))

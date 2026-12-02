@@ -2250,6 +2250,9 @@
     "chargingTypeHelper": "An AC tariff applies on EVSEs with AC connectors, a DC tariff on EVSEs with DC connectors. The default tariff applies to both.",
     "maxCurrent": "Max Current (A)",
     "maxCurrentHint": "Load management limits each session on this tariff to this current per phase. Leave it empty for no limit. Only sites with load management turned on apply it.",
+    "loadPriority": "Load Management Priority",
+    "loadPriorityHint": "Under the Priority Based load management strategy, sessions on this tariff get power before sessions on lower-priority tariffs at stations of the same priority on a circuit. Station priority comes first. 1 is the lowest and 10 the highest, and the default is 5.",
+    "loadPriorityRange": "Enter a whole number from 1 to 10.",
     "maxCurrentAcOnly": "It applies to AC sessions only.",
     "maxCurrentRange": "Enter a current from 6 to 500 A with at most 1 decimal.",
     "maxCurrentNone": "No limit",
@@ -3049,6 +3052,11 @@
       "sent": "Invitation sent",
       "sendFailed": "The invitation could not be sent.",
       "invalidEmail": "Enter a valid email address.",
+      "rateLimited": {
+        "address": "This address already got {{max}} invitations to this fleet in the last 24 hours. You can invite it again after {{time}}.",
+        "user": "You sent {{max}} invitations in the last hour. You can send more after {{time}}.",
+        "fleet": "This fleet got {{max}} invitations in the last 24 hours. You can send more after {{time}}."
+      },
       "title": "Invitations",
       "description": "Invitations sent to join this fleet. A pending invitation stays open until the driver accepts or declines it, it is revoked or it expires.",
       "empty": "No invitations sent yet.",

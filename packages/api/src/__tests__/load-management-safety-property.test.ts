@@ -609,6 +609,7 @@ async function runCase(
           switchTo: null,
           refusesSwitch: e.refuses,
           tariffA: e.tariffA ?? null,
+          tariffPriority: e.tariffPriority ?? null,
         });
         check(`${model.ocppId} car plugged in on EVSE ${String(evse.number)}`);
       } else if (e.kind === 'leave') {

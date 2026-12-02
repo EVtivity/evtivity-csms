@@ -464,6 +464,7 @@ describe('Portal guest routes - handler logic', () => {
         reservationFeePerMinute: null,
         taxRate: null,
         maxCurrentA: null,
+        loadPriority: 5,
         restrictions: null,
         priority: 0,
         isDefault: true,

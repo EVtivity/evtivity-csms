@@ -7,6 +7,7 @@ import {
   circuitConductorPhases,
   continuousLoad,
   continuousRating,
+  DEFAULT_TARIFF_LOAD_PRIORITY,
   evseDefaultsStackLevel,
   isEvseDefaultsMethod,
   type LoadLimitMethod,
@@ -322,6 +323,8 @@ export function effectiveBalancingMode(station: StationPowerInfo): LoadBalancing
   // A station on EVSE defaults is held by its TxDefaultProfiles, never TxProfiles.
   if (isEvseDefaultsMethod(station.limitMethod)) return 'station';
   if (station.balancingMode === 'evse') return 'evse';
+  // Sessions the Priority strategy ranks apart need a limit each.
+  if (station.tariffRanked === true) return 'evse';
   const capped = (station.sessions ?? []).some(
     (s) => s.kind === 'ac' && s.tariffMaxCurrentA != null,
   );
@@ -698,7 +701,7 @@ export function computeEvseLimits(
         kind: 'dc',
         maxLevel: drawCapKw != null ? Math.min(level, drawCapKw) : level,
         weights: { 'station:kw': 1, ...unitWeights(s) },
-        priority: station.loadPriority,
+        priority: strategy === 'priority_based' ? s.tariffLoadPriority : station.loadPriority,
         order: index,
       };
     }
@@ -734,7 +737,7 @@ export function computeEvseLimits(
       kind: 'ac',
       maxLevel: drawCapA != null ? Math.min(maxLevel, drawCapA) : maxLevel,
       weights,
-      priority: station.loadPriority,
+      priority: strategy === 'priority_based' ? s.tariffLoadPriority : station.loadPriority,
       order: index,
     };
   });
@@ -1087,6 +1090,8 @@ interface Slot {
   readingKw: number;
   /** What holds the EVSE below its rating: its tariff, the depot plan or the EV's own needs. */
   cappedBy: 'tariff_limit' | 'depot_plan' | 'connector_max' | null;
+  /** Its session's tariff load priority; the default without a session. */
+  tariffPriority: number;
 }
 
 interface DefaultSlots {
@@ -1178,6 +1183,7 @@ function defaultSlots(
         evse.kind === 'dc' || session?.drawA == null ? 0 : session.drawA * boxPerA,
       ),
       cappedBy,
+      tariffPriority: session?.tariffLoadPriority ?? DEFAULT_TARIFF_LOAD_PRIORITY,
     };
   });
   return { slots, boxLeft, acInW };
@@ -1239,6 +1245,7 @@ function fillDefaults(
   kw: number,
   rate: StationRate | undefined,
   paused: ReadonlySet<number>,
+  strategy: LoadAllocationStrategy,
 ): DefaultSlots | null {
   const shape = defaultSlots(station, rate);
   if (shape == null) return null;
@@ -1274,24 +1281,33 @@ function fillDefaults(
     }
   }
   left = Math.max(0, left);
-  // The cars fill up to their caps; an idle EVSE (no car) holds 0 A.
-  for (let round = 0; round < 50 && left > EPSILON; round++) {
-    const open = charging.filter((s) => s.capKw - s.kw > EPSILON);
-    if (open.length === 0) break;
-    const before = left;
-    const share = left / open.length;
-    // A box's room is shared evenly by its open EVSEs, so one never takes another's.
-    const openInBox = new Map<string, number>();
-    for (const slot of open) {
-      if (slot.boxKey != null) openInBox.set(slot.boxKey, (openInBox.get(slot.boxKey) ?? 0) + 1);
+  // The cars fill up to their caps, under the Priority strategy the higher tariff
+  // priority first; an idle EVSE (no car) holds 0 A.
+  const groups =
+    strategy === 'priority_based'
+      ? [...new Set(charging.map((s) => s.tariffPriority))]
+          .sort((a, b) => b - a)
+          .map((p) => charging.filter((s) => s.tariffPriority === p))
+      : [charging];
+  for (const group of groups) {
+    for (let round = 0; round < 50 && left > EPSILON; round++) {
+      const open = group.filter((s) => s.capKw - s.kw > EPSILON);
+      if (open.length === 0) break;
+      const before = left;
+      const share = left / open.length;
+      // A box's room is shared evenly by its open EVSEs, so one never takes another's.
+      const openInBox = new Map<string, number>();
+      for (const slot of open) {
+        if (slot.boxKey != null) openInBox.set(slot.boxKey, (openInBox.get(slot.boxKey) ?? 0) + 1);
+      }
+      const boxShare = new Map(
+        [...openInBox].map(([key, count]) => [key, (boxLeft.get(key) ?? 0) / count] as const),
+      );
+      for (const slot of open) {
+        give(slot, slot.boxKey != null ? Math.min(share, boxShare.get(slot.boxKey) ?? 0) : share);
+      }
+      if (before - left <= EPSILON) break;
     }
-    const boxShare = new Map(
-      [...openInBox].map(([key, count]) => [key, (boxLeft.get(key) ?? 0) / count] as const),
-    );
-    for (const slot of open) {
-      give(slot, slot.boxKey != null ? Math.min(share, boxShare.get(slot.boxKey) ?? 0) : share);
-    }
-    if (before - left <= EPSILON) break;
   }
   return shape;
 }
@@ -1314,10 +1330,11 @@ export function evseDefaultLimits(
   kw: number,
   rate: StationRate | undefined,
   paused: ReadonlySet<number> = new Set(),
+  strategy: LoadAllocationStrategy = 'equal_share',
 ): EvseDefaultValue[] {
   const method = effectiveLimitMethod(station);
   if (!isEvseDefaultsMethod(method)) return [];
-  const shape = fillDefaults(station, kw, rate, paused);
+  const shape = fillDefaults(station, kw, rate, paused, strategy);
   if (shape == null) return [];
   const { slots, boxLeft, acInW } = shape;
   const stackLevel = evseDefaultsStackLevel(method);
@@ -1386,6 +1403,103 @@ function byPriority(stations: readonly StationPowerInfo[]): StationPowerInfo[] {
 }
 
 /**
+ * A session's rank: its station's priority, then under the Priority strategy its
+ * tariff's priority. Every ordering of sessions reads the rank through this.
+ */
+export function sessionRank(
+  station: Pick<StationPowerInfo, 'loadPriority'>,
+  session: Pick<EvseSessionInfo, 'tariffLoadPriority'>,
+  strategy: LoadAllocationStrategy | EvseLimitStrategy,
+): readonly number[] {
+  return strategy === 'priority_based'
+    ? [station.loadPriority, session.tariffLoadPriority]
+    : [station.loadPriority];
+}
+
+/** Positive when rank `a` comes before rank `b`, negative when after, 0 on a tie. */
+export function compareRank(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? DEFAULT_TARIFF_LOAD_PRIORITY) - (b[i] ?? DEFAULT_TARIFF_LOAD_PRIORITY);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** True when the Priority strategy ranks this station's sessions apart: their tariff priorities differ. */
+export function tariffRanked(station: StationPowerInfo, strategy: LoadAllocationStrategy): boolean {
+  if (strategy !== 'priority_based') return false;
+  const ranks = (station.sessions ?? []).map((s) => sessionRank(station, s, strategy)[1]);
+  return new Set(ranks).size > 1;
+}
+
+/** One block of a station's room under the Priority strategy (`stationPriorityBlocks`). */
+export interface PriorityBlock {
+  tariffPriority: number;
+  /** The station's held minimum for its first block, 0 for the others. */
+  lo: number;
+  /** The most this block alone may take; null: unknown station maximum, set from its group's share. */
+  hi: number | null;
+}
+
+/** The station with every session below tariff priority `p` held at its floor (AC 6 A, DC 0 kW). */
+function withLowerAtFloor(station: StationPowerInfo, p: number): StationPowerInfo {
+  return {
+    ...station,
+    sessions: (station.sessions ?? []).map((s) => {
+      if (s.tariffLoadPriority >= p) return s;
+      return s.kind === 'ac'
+        ? {
+            ...s,
+            tariffMaxCurrentA: Math.min(s.tariffMaxCurrentA ?? AC_MIN_CURRENT_A, AC_MIN_CURRENT_A),
+          }
+        : { ...s, ratingKw: 0 };
+    }),
+  };
+}
+
+/** What a station may take with its sessions as given: its maximum, held to the sum of their caps. */
+function blockCeilingKw(station: StationPowerInfo): number {
+  const max = station.maxPowerKw > 0 ? station.maxPowerKw : Number.POSITIVE_INFINITY;
+  const limit = Math.min(max, sessionCapKw(station, { always: true }) ?? Number.POSITIVE_INFINITY);
+  return Number.isFinite(limit) ? limit : 0;
+}
+
+/**
+ * A station's room under the Priority strategy, one block per tariff priority of its
+ * sessions, highest first. Block k may take what the station's demand limit allows with
+ * every session below it at its floor, less what the blocks above it may take, so the
+ * higher sessions take box room first and the blocks add up to the demand limit. One
+ * block when the sessions tie or the station's maximum is unknown.
+ */
+export function stationPriorityBlocks(station: StationPowerInfo, heldKw: number): PriorityBlock[] {
+  const levels = [...new Set((station.sessions ?? []).map((s) => s.tariffLoadPriority))].sort(
+    (a, b) => b - a,
+  );
+  const limit = stationDemandLimitKw(station);
+  const top = levels[0] ?? DEFAULT_TARIFF_LOAD_PRIORITY;
+  if (levels.length <= 1 || limit <= 0) {
+    return [{ tariffPriority: top, lo: heldKw, hi: limit > 0 ? Math.max(heldKw, limit) : null }];
+  }
+  const all = Math.max(heldKw, limit);
+  const blocks: PriorityBlock[] = [];
+  let reached = heldKw;
+  levels.forEach((p, i) => {
+    const upTo =
+      i === levels.length - 1
+        ? all
+        : Math.min(all, Math.max(heldKw, blockCeilingKw(withLowerAtFloor(station, p))));
+    const next = Math.max(reached, upTo);
+    blocks.push({
+      tariffPriority: p,
+      lo: i === 0 ? heldKw : 0,
+      hi: i === 0 ? next : next - reached,
+    });
+    reached = next;
+  });
+  return blocks;
+}
+
+/**
  * Power in kW one AC session draws at `amps` per phase on the station's
  * circuit: the session's own phases on a three-phase circuit (unknown counts
  * on all of them), else the circuit's conductors. Null without a circuit.
@@ -1412,11 +1526,19 @@ export function acSessionKwAt(
  * the unit of its defaults). Undefined while no session has a limit or a
  * budgeted unit, so such a station allocates as before.
  */
-export function sessionCapKw(station: StationPowerInfo): number | undefined {
+export function sessionCapKw(
+  station: StationPowerInfo,
+  options: { always?: boolean } = {},
+): number | undefined {
   const sessions = station.sessions ?? [];
   const budgets = new Map((station.unitBudgets ?? []).map((b) => [b.unitId, b]));
   const inBudget = (s: EvseSessionInfo): boolean => s.unitId != null && budgets.has(s.unitId);
-  if (!sessions.some((s) => (s.kind === 'ac' && s.tariffMaxCurrentA != null) || inBudget(s))) {
+  // `always`: the sum of the sessions' caps even without a tariff limit or a budget
+  // (the priority blocks need it for a DC or unlimited station).
+  if (
+    options.always !== true &&
+    !sessions.some((s) => (s.kind === 'ac' && s.tariffMaxCurrentA != null) || inBudget(s))
+  ) {
     return undefined;
   }
   let total = 0;
@@ -1687,31 +1809,49 @@ export function computePriorityAllocation(
   const { admitted, stopped } = admitByMinimum(active, available);
 
   const held = heldMinimums(admitted, available);
-  const allocated = new Map(admitted.map((s) => [s.id, held.get(s.id) ?? 0]));
-  const hiById = new Map<string, number>();
-  let remaining = available - [...allocated.values()].reduce((sum, v) => sum + v, 0);
+  // Each station's room in blocks by tariff priority; one block on a tie, as before.
+  const units = admitted.flatMap((station) =>
+    stationPriorityBlocks(station, held.get(station.id) ?? 0).map((block) => ({
+      station,
+      block,
+      rank: [station.loadPriority, block.tariffPriority] as const,
+    })),
+  );
+  let remaining = available - units.reduce((sum, u) => sum + u.block.lo, 0);
 
-  const priorityGroups = new Map<number, StationPowerInfo[]>();
-  for (const station of admitted) {
-    const group = priorityGroups.get(station.loadPriority) ?? [];
-    group.push(station);
-    priorityGroups.set(station.loadPriority, group);
+  const groups = new Map<string, typeof units>();
+  for (const unit of units) {
+    const key = `${String(unit.rank[0])}:${String(unit.rank[1])}`;
+    const group = groups.get(key) ?? [];
+    group.push(unit);
+    groups.set(key, group);
   }
-  for (const priority of [...priorityGroups.keys()].sort((a, b) => b - a)) {
-    const group = priorityGroups.get(priority) ?? [];
-    const groupMin = group.reduce((sum, s) => sum + (allocated.get(s.id) ?? 0), 0);
+  const levelOf = new Map<(typeof units)[number], number>();
+  const allocated = new Map<string, number>();
+  const hiById = new Map<string, number>();
+  const ordered = [...groups.values()].sort((a, b) =>
+    compareRank(b[0]?.rank ?? [], a[0]?.rank ?? []),
+  );
+  for (const group of ordered) {
+    const groupMin = group.reduce((sum, u) => sum + u.block.lo, 0);
     const budget = Math.max(0, remaining) + groupMin;
     const unknownCap = budget / group.length;
-    const bounds = group.map((s) => {
-      const lo = held.get(s.id) ?? 0;
-      return { lo, hi: Math.max(lo, stationHiKw(s, unknownCap)) };
-    });
+    const bounds = group.map((u) => ({
+      lo: u.block.lo,
+      hi: Math.max(u.block.lo, u.block.hi ?? unknownCap),
+    }));
     const levels = waterFill(bounds, budget);
-    group.forEach((s, i) => {
-      allocated.set(s.id, levels[i] ?? 0);
-      hiById.set(s.id, bounds[i]?.hi ?? 0);
+    group.forEach((u, i) => {
+      levelOf.set(u, levels[i] ?? 0);
+      hiById.set(u.station.id, (hiById.get(u.station.id) ?? 0) + (bounds[i]?.hi ?? 0));
     });
     remaining = budget - levels.reduce((sum, v) => sum + v, 0);
+  }
+  for (const unit of units) {
+    allocated.set(
+      unit.station.id,
+      (allocated.get(unit.station.id) ?? 0) + (levelOf.get(unit) ?? unit.block.lo),
+    );
   }
 
   return [
@@ -2878,19 +3018,25 @@ interface Candidate {
   session: EvseSessionInfo;
 }
 
-/** R3 pause order: lowest priority first, then the session that started last, ties by station id. */
-function pauseFirst(a: Candidate, b: Candidate): number {
-  return (
-    a.station.loadPriority - b.station.loadPriority ||
+/**
+ * R3 pause order: lowest rank first (station priority, then under the Priority strategy
+ * tariff priority), then the session that started last, ties by station id.
+ */
+function pauseFirst(strategy: LoadAllocationStrategy): (a: Candidate, b: Candidate) => number {
+  return (a, b) =>
+    compareRank(
+      sessionRank(a.station, a.session, strategy),
+      sessionRank(b.station, b.session, strategy),
+    ) ||
     b.session.startedAt.getTime() - a.session.startedAt.getTime() ||
     b.station.stationId.localeCompare(a.station.stationId) ||
-    b.session.sessionId.localeCompare(a.session.sessionId)
-  );
+    b.session.sessionId.localeCompare(a.session.sessionId);
 }
 
-/** R3 resume order: highest priority first, then the session that started first, ties by station id. */
-function resumeFirst(a: Candidate, b: Candidate): number {
-  return -pauseFirst(a, b);
+/** R3 resume order: highest rank first, then the session that started first, ties by station id. */
+function resumeFirst(strategy: LoadAllocationStrategy): (a: Candidate, b: Candidate) => number {
+  const pause = pauseFirst(strategy);
+  return (a, b) => -pause(a, b);
 }
 
 /**
@@ -2903,6 +3049,7 @@ export function nextPause(
   short: ReadonlySet<string>,
   held: ReadonlySet<string>,
   paused: ReadonlySet<string>,
+  strategy: LoadAllocationStrategy = 'equal_share',
 ): Candidate | null {
   const circuitOf = (s: StationPowerInfo): string => s.circuitId ?? s.id;
   const circuits = new Set(stations.filter((s) => short.has(s.id)).map(circuitOf));
@@ -2913,7 +3060,7 @@ export function nextPause(
         .filter((session) => !paused.has(session.sessionId))
         .map((session) => ({ station, session })),
     )
-    .sort(pauseFirst);
+    .sort(pauseFirst(strategy));
   return pick ?? null;
 }
 
@@ -2944,8 +3091,10 @@ export async function decidePauses(input: {
   pauses: readonly AppliedPause[];
   nowMs: number;
   shortWith: (paused: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
+  /** The site strategy: under `priority_based` the pause and resume order use the tariff priority. */
+  strategy: LoadAllocationStrategy;
 }): Promise<Set<string>> {
-  const { stations, held, nowMs, shortWith } = input;
+  const { stations, held, nowMs, shortWith, strategy } = input;
   const active = new Set(stations.flatMap((s) => (s.sessions ?? []).map((x) => x.sessionId)));
   const pauses = input.pauses.filter((p) => active.has(p.sessionId));
   const paused = new Set(pauses.map((p) => p.sessionId));
@@ -2961,7 +3110,7 @@ export async function decidePauses(input: {
       const c = candidates.get(p.sessionId);
       return c != null && !held.has(c.station.id) ? [c] : [];
     })
-    .sort(resumeFirst);
+    .sort(resumeFirst(strategy));
   for (const c of liftable) {
     const trial = new Set(paused);
     trial.delete(c.session.sessionId);
@@ -2971,7 +3120,7 @@ export async function decidePauses(input: {
   for (let i = 0; i <= limit; i++) {
     const short = await shortWith(paused);
     if (short.size === 0) break;
-    const pick = nextPause(stations, short, held, paused);
+    const pick = nextPause(stations, short, held, paused, strategy);
     if (pick == null) break;
     paused.add(pick.session.sessionId);
   }

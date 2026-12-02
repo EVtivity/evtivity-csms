@@ -2250,6 +2250,9 @@
     "chargingTypeHelper": "Una tarifa de CA se aplica en EVSE con conectores de CA y una tarifa de CC en EVSE con conectores de CC. La tarifa predeterminada se aplica a ambos.",
     "maxCurrent": "Corriente máx. (A)",
     "maxCurrentHint": "La gestión de carga limita cada sesión con esta tarifa a esta corriente por fase. Déjelo vacío si no desea un límite. Solo los sitios con la gestión de carga activada lo aplican.",
+    "loadPriority": "Prioridad de Gestión de Carga",
+    "loadPriorityHint": "Con la estrategia de gestión de carga Basado en prioridad, las sesiones con esta tarifa reciben energía antes que las sesiones con tarifas de menor prioridad en estaciones de la misma prioridad de un circuito. La prioridad de la estación va primero. 1 es la más baja y 10 la más alta, y el valor predeterminado es 5.",
+    "loadPriorityRange": "Introduzca un número entero de 1 a 10.",
     "maxCurrentAcOnly": "Se aplica solo a sesiones de CA.",
     "maxCurrentRange": "Introduzca una corriente de 6 a 500 A con 1 decimal como máximo.",
     "maxCurrentNone": "Sin límite",
@@ -3049,6 +3052,11 @@
       "sent": "Invitación enviada",
       "sendFailed": "No se pudo enviar la invitación.",
       "invalidEmail": "Introduzca un correo electrónico válido.",
+      "rateLimited": {
+        "address": "Esta dirección ya recibió {{max}} invitaciones a esta flota en las últimas 24 horas. Puede volver a invitarla después de {{time}}.",
+        "user": "Envió {{max}} invitaciones en la última hora. Puede enviar más después de {{time}}.",
+        "fleet": "Esta flota envió {{max}} invitaciones en las últimas 24 horas. Puede enviar más después de {{time}}."
+      },
       "title": "Invitaciones",
       "description": "Invitaciones enviadas para unirse a esta flota. Una invitación pendiente sigue abierta hasta que el conductor la acepta o la rechaza, se revoca o caduca.",
       "empty": "Aún no se enviaron invitaciones.",

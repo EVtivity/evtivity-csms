@@ -793,6 +793,7 @@ describe('computeHierarchicalAllocation', () => {
       ratingA: 32,
       tariffId: null,
       tariffMaxCurrentA: null,
+      tariffLoadPriority: 5,
       phases: 'L1',
       startedAt: new Date('2026-06-04T10:00:00Z'),
     }));

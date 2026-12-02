@@ -35,6 +35,8 @@ export interface EvseSessionInfo {
   tariffId: string | null;
   /** The tariff current limit in force, A per phase: the open segment's, else the session's. */
   tariffMaxCurrentA: number | null;
+  /** Tariff load priority in force, 1 to 10: the open segment's, else the session's, else 5. */
+  tariffLoadPriority: number;
   /**
    * The phases the session charges on, as phases of the station's circuit
    * (`alignSessionPhases`); null: not known, counted on every phase.
@@ -128,6 +130,8 @@ export interface StationPowerInfo {
   phasePowerKw: PhaseLoad | null;
   maxPowerKw: number;
   loadPriority: number;
+  /** Set by the allocation under the Priority strategy when its sessions' tariff priorities differ. */
+  tariffRanked?: boolean;
   isOnline: boolean;
   hasActiveSession: boolean;
   /** Every in-service connector of the station reports Available: no car is plugged in. */

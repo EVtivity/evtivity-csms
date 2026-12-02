@@ -8,16 +8,17 @@ import en from '@/i18n/locales/en.json';
 
 const h = vi.hoisted(() => ({ post: vi.fn(), toast: vi.fn() }));
 
-// Keys come back as keys, error codes as their English text (the real lookup of getErrorMessage).
+// Keys come back as keys (with their options), error codes as their English text (the real
+// lookup of getErrorMessage).
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
-    t: (key: string) => {
+    t: (key: string, opts?: Record<string, unknown>) => {
       if (key.startsWith('errors.')) {
         const text = (en.errors as Record<string, string>)[key.slice('errors.'.length)];
         return text ?? key;
       }
-      return key;
+      return opts == null ? key : `${key}:${JSON.stringify(opts)}`;
     },
     i18n: { language: 'en' },
   }),
@@ -34,6 +35,10 @@ vi.mock('@/lib/api', () => {
   return { api: { post: h.post }, ApiError };
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
+vi.mock('@/lib/timezone', () => ({
+  useUserTimezone: () => 'UTC',
+  formatDateTime: (d: Date) => d.toISOString(),
+}));
 
 import { ApiError } from '@/lib/api';
 import { FleetInviteDriverDialog } from '../FleetInviteDriverDialog';
@@ -96,6 +101,43 @@ describe('FleetInviteDriverDialog', () => {
     expect(await screen.findByText(en.errors.FLEET_INVITATION_RATE_LIMITED)).toBeTruthy();
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(h.toast).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['address', 5],
+    ['user', 20],
+    ['fleet', 100],
+  ] as const)('names the %s limit, its size and when it frees', async (limit, max) => {
+    h.post.mockRejectedValue(
+      new ApiError(429, {
+        error: 'Too many invitations',
+        code: 'FLEET_INVITATION_RATE_LIMITED',
+        details: { limit, max, retryAfterSeconds: 1800 },
+      }),
+    );
+    renderDialog();
+    send('driver@example.com');
+    const text = await screen.findByText((content) =>
+      content.startsWith(`fleets.invitations.rateLimited.${limit}:`),
+    );
+    const opts = JSON.parse(
+      text.textContent.slice(`fleets.invitations.rateLimited.${limit}:`.length),
+    ) as { max: number; time: string };
+    expect(opts.max).toBe(max);
+    expect(opts.time).not.toBe('');
+  });
+
+  it('keeps the general rate limit text for a reply with unknown details', async () => {
+    h.post.mockRejectedValue(
+      new ApiError(429, {
+        error: 'Too many invitations',
+        code: 'FLEET_INVITATION_RATE_LIMITED',
+        details: { limit: 'galaxy', max: 1, retryAfterSeconds: 60 },
+      }),
+    );
+    renderDialog();
+    send('driver@example.com');
+    expect(await screen.findByText(en.errors.FLEET_INVITATION_RATE_LIMITED)).toBeTruthy();
   });
 
   it('falls back to the send failure text for a reply without a known code', async () => {

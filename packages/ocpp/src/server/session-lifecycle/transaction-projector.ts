@@ -1439,7 +1439,12 @@ export class TransactionProjector {
     const pricing = await loadSessionPricing(this.deps.sql, sessionId);
     const sessionTariff: TariffPriceSnapshot | null =
       pricing?.tariffId != null
-        ? { id: pricing.tariffId, ...pricing.tariff, maxCurrentA: pricing.tariffMaxCurrentA }
+        ? {
+            id: pricing.tariffId,
+            ...pricing.tariff,
+            maxCurrentA: pricing.tariffMaxCurrentA,
+            loadPriority: pricing.tariffLoadPriority,
+          }
         : null;
     try {
       await tx.attempt.memo(`${stage}:gate`, () =>

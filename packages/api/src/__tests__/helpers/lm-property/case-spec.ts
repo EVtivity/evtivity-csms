@@ -34,6 +34,8 @@ export type EventSpec =
       refuses: boolean;
       /** The tariff current limit of the session, A; absent or null: none. */
       tariffA?: number | null;
+      /** The tariff load priority of the session, 1 to 10; absent or null: 5. */
+      tariffPriority?: number | null;
     }
   | { kind: 'leave'; at: number; station: number; evse: number }
   | { kind: 'reboot'; at: number; station: number; downMs: number }
@@ -229,6 +231,7 @@ export const eventArb = (stations: number): fc.Arbitrary<EventSpec> =>
         evsePhase: fc.constantFrom<1 | 2 | 3>(1, 2, 3),
         refuses: fc.boolean(),
         tariffA: fc.constantFrom<number | null>(null, null, 8, 16, 20),
+        tariffPriority: fc.constantFrom<number | null>(null, 2, 5, 8),
       }),
     },
     {

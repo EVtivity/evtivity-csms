@@ -864,3 +864,20 @@ FOR EACH ROW
 WHEN (NEW.status <> 'active' AND (NEW.boot_check_at IS NOT NULL OR NEW.boot_available_at IS NOT NULL))
 EXECUTE FUNCTION "charging_sessions_clear_boot_check"();
 -- end of sessions lost at boot block B
+--> statement-breakpoint
+-- v0.1.53 tariff load priority (discussion 64): under the Priority strategy it
+-- ranks sessions whose stations have the same priority. Existing tariffs take 5,
+-- the station priority default, so their sessions rank as before.
+ALTER TABLE "tariffs" ADD COLUMN IF NOT EXISTS "load_priority" integer DEFAULT 5 NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "tariffs" DROP CONSTRAINT IF EXISTS "tariffs_load_priority_check";
+--> statement-breakpoint
+ALTER TABLE "tariffs" ADD CONSTRAINT "tariffs_load_priority_check"
+  CHECK ("load_priority" BETWEEN 1 AND 10);
+--> statement-breakpoint
+-- The snapshots copied with the prices. Nullable, no default, no backfill: a null
+-- snapshot counts as 5.
+ALTER TABLE "session_tariff_segments" ADD COLUMN IF NOT EXISTS "load_priority" integer;
+--> statement-breakpoint
+ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "tariff_load_priority" integer;
+-- end of tariff load priority block

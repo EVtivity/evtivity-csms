@@ -43,6 +43,7 @@ import {
   sessionFloorsKw,
   siteEvseLimits,
   splitCreditLimits,
+  tariffRanked,
   unboundBreaches,
   type UnboundBreachNode,
   unitBoxBreaches,
@@ -221,6 +222,9 @@ export async function allocateSite(input: {
     const unbound = unboundEvseDefaults(previousEntries.get(station.id), nowMs, storedLimit);
     if (unbound.length > 0) station.unboundEvseNumbers = unbound.map((d) => d.evseNumber);
     else delete station.unboundEvseNumbers;
+    // Sessions of different tariff priorities under the Priority strategy get a limit each.
+    if (tariffRanked(station, strategy)) station.tariffRanked = true;
+    else delete station.tariffRanked;
   }
   const reservedKw = limitReservations(managed, previous, { nowMs, storedLimits });
   // A station whose stop was refused or not answered counts at its rating until it answers (R7).
@@ -307,6 +311,7 @@ export async function allocateSite(input: {
     pauses: heldPauses,
     nowMs,
     shortWith: async (set) => (await allocateWith(set)).short,
+    strategy: fitStrategy,
   });
   const fitted = await allocateWith(paused);
   const { tree, allowances, fixedKw } = fitted;
@@ -431,7 +436,13 @@ export async function allocateSite(input: {
       const pausedEvses = new Set(
         (station.sessions ?? []).filter((x) => paused.has(x.sessionId)).map((x) => x.evseNumber),
       );
-      const values = evseDefaultLimits(withPlan(station), kw, rates.get(station.id), pausedEvses);
+      const values = evseDefaultLimits(
+        withPlan(station),
+        kw,
+        rates.get(station.id),
+        pausedEvses,
+        strategy,
+      );
       if (values.length > 0) evseDefaults.set(station.id, values);
       continue;
     }

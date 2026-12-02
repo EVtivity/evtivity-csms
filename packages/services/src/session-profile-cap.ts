@@ -37,8 +37,9 @@ export interface SessionProfileCapInput {
 /**
  * True when load management limits a managed station per EVSE: on a connector
  * method (its EVSE defaults are its only bound), else in the operator mode
- * `evse`, with EVSE limits held, or for an AC session with a tariff current
- * limit. The one rule the TxProfile caps and the API profile conflict checks share.
+ * `evse`, with EVSE limits held, for an AC session with a tariff current
+ * limit, or while the Priority strategy ranks its sessions by different tariff
+ * priorities (`tariffRanked`). The one rule the TxProfile caps and the API profile conflict checks share.
  */
 export function stationLimitedPerEvse(input: {
   managed: boolean;
@@ -46,6 +47,7 @@ export function stationLimitedPerEvse(input: {
   balancingMode?: string | null;
   evseLimitsHeld?: boolean;
   acTariffSession?: boolean;
+  tariffRanked?: boolean;
 }): boolean {
   if (!input.managed) return false;
   const method = isLoadLimitMethod(input.loadLimitMethod) ? input.loadLimitMethod : null;
@@ -53,7 +55,8 @@ export function stationLimitedPerEvse(input: {
   return (
     input.balancingMode === 'evse' ||
     input.evseLimitsHeld === true ||
-    input.acTariffSession === true
+    input.acTariffSession === true ||
+    input.tariffRanked === true
   );
 }
 

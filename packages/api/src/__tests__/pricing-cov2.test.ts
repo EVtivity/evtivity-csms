@@ -191,6 +191,7 @@ function tariffRow(overrides: Record<string, unknown> = {}) {
     isDefault: true,
     chargingType: 'both' as const,
     maxCurrentA: null,
+    loadPriority: 5,
     siteScope: 'all',
     siteIds: null,
     createdAt: '2024-01-01T00:00:00Z',

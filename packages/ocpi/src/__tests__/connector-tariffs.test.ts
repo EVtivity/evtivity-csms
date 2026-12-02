@@ -50,6 +50,7 @@ function tariff(id: string, restrictions: Record<string, unknown> | null, isDefa
     reservationFeePerMinute: null,
     taxRate: null,
     maxCurrentA: null,
+    loadPriority: 5,
     restrictions,
     priority: restrictions == null ? 0 : 10,
     isDefault,

@@ -52,6 +52,10 @@ import type { GroupDefaultTariff } from '@evtivity/lib';
 import type { TariffRestrictions } from '@evtivity/lib';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { hasAtMostDecimals } from '@evtivity/lib/connector-power';
+import {
+  DEFAULT_TARIFF_LOAD_PRIORITY,
+  TARIFF_LOAD_PRIORITY_RANGE,
+} from '@evtivity/lib/load-allocation';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import {
   itemResponse,
@@ -143,6 +147,12 @@ const tariffItem = z
       .nullable()
       .describe(
         'Maximum charging current per phase in A that load management gives each AC session on this tariff; null: no limit',
+      ),
+    loadPriority: z
+      .number()
+      .int()
+      .describe(
+        'Load management priority of the sessions on this tariff, 1 (lowest) to 10 (highest), default 5. Applies under the Priority strategy only, among sessions whose stations have the same priority',
       ),
     siteScope: z
       .enum(['all', 'selected'])
@@ -326,6 +336,15 @@ const maxCurrentA = z
 const MAX_CURRENT_DESCRIPTION =
   'Maximum charging current per phase in A (6 to 500, at most 1 decimal), applied by load management to each session on this tariff. Null: no limit. Not allowed on a DC tariff; on a Both tariff it applies to AC sessions only.';
 
+const LOAD_PRIORITY_DESCRIPTION =
+  'Load management priority, 1 (lowest) to 10 (highest), default 5. Under the Priority strategy, sessions on this tariff are served before sessions on lower-priority tariffs at stations of the same priority on a circuit. Station priority ranks first.';
+
+const loadPriority = z
+  .number()
+  .int()
+  .min(TARIFF_LOAD_PRIORITY_RANGE.min)
+  .max(TARIFF_LOAD_PRIORITY_RANGE.max);
+
 const CURRENT_LIMIT_DC = {
   error: 'A current limit cannot be set on a DC tariff',
   code: 'TARIFF_CURRENT_LIMIT_DC',
@@ -368,6 +387,7 @@ const createTariffBody = z.object({
       'Site availability: the sites the tariff applies at (Selected Sites), or null or omitted for All Sites. Only on tariffs of driver and fleet pricing groups.',
     ),
   maxCurrentA: maxCurrentA.nullable().optional().describe(MAX_CURRENT_DESCRIPTION),
+  loadPriority: loadPriority.optional().describe(LOAD_PRIORITY_DESCRIPTION),
 });
 
 const updateGroupBody = z.object({
@@ -401,6 +421,7 @@ const updateTariffBody = z.object({
   chargingType: z.enum(TARIFF_CHARGING_TYPES).optional().describe('Charging type: ac, dc or both'),
   siteIds: siteIdsSchema.nullable().optional().describe('Selected sites, or null for All Sites'),
   maxCurrentA: maxCurrentA.nullable().optional().describe(MAX_CURRENT_DESCRIPTION),
+  loadPriority: loadPriority.optional().describe(LOAD_PRIORITY_DESCRIPTION),
 });
 
 const DEFAULT_REQUIRED_MESSAGE =
@@ -1053,6 +1074,7 @@ export function pricingRoutes(app: FastifyInstance): void {
               chargingType,
               siteScope: siteIds != null ? 'selected' : 'all',
               maxCurrentA: body.maxCurrentA ?? null,
+              loadPriority: body.loadPriority ?? DEFAULT_TARIFF_LOAD_PRIORITY,
             })
             .returning();
           if (inserted == null) return undefined;
@@ -1225,6 +1247,7 @@ export function pricingRoutes(app: FastifyInstance): void {
       }
       if (body.chargingType !== undefined) updateData['chargingType'] = body.chargingType;
       if (body.maxCurrentA !== undefined) updateData['maxCurrentA'] = body.maxCurrentA;
+      if (body.loadPriority !== undefined) updateData['loadPriority'] = body.loadPriority;
       if (body.siteIds !== undefined) {
         updateData['siteScope'] = body.siteIds != null ? 'selected' : 'all';
       }

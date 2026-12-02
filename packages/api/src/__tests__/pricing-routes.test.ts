@@ -426,6 +426,7 @@ describe('Pricing routes', () => {
           isDefault: true,
           chargingType: 'both',
           maxCurrentA: null,
+          loadPriority: 5,
           siteScope: 'all',
           createdAt: '2024-01-01T00:00:00Z',
           updatedAt: '2024-01-01T00:00:00Z',
@@ -493,6 +494,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
@@ -559,6 +561,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
@@ -603,6 +606,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
@@ -640,6 +644,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
@@ -655,6 +660,55 @@ describe('Pricing routes', () => {
       });
       expect(res.statusCode).toBe(201);
       expect(res.json().name).toBe('Bare Minimum');
+    });
+
+    it('stores the Load Management Priority, 5 by default', async () => {
+      const row = (loadPriority: number) => ({
+        id: VALID_TARIFF_ID,
+        pricingGroupId: VALID_GROUP_ID,
+        name: 'Premium',
+        pricePerKwh: null,
+        pricePerMinute: null,
+        pricePerSession: null,
+        isActive: true,
+        idleFeePricePerMinute: null,
+        taxRate: null,
+        restrictions: null,
+        reservationFeePerMinute: null,
+        priority: 0,
+        isDefault: true,
+        chargingType: 'both',
+        maxCurrentA: null,
+        loadPriority,
+        siteScope: 'all',
+        createdAt: '2024-01-01T00:00:00Z',
+        updatedAt: '2024-01-01T00:00:00Z',
+      });
+      for (const [payload, stored] of [
+        [{ name: 'Premium', loadPriority: 8 }, 8],
+        [{ name: 'Premium' }, 5],
+      ] as const) {
+        setupDbResults([], [], [], [row(stored)]);
+        const res = await app.inject({
+          method: 'POST',
+          url: `/pricing-groups/${VALID_GROUP_ID}/tariffs`,
+          headers: { authorization: `Bearer ${token}` },
+          payload,
+        });
+        expect(res.statusCode).toBe(201);
+        expect(res.json().loadPriority).toBe(stored);
+        expect(lastTxInsertValues.at(-1)).toMatchObject({ loadPriority: stored });
+      }
+    });
+
+    it.each([0, 11, 2.5, -1])('refuses a Load Management Priority of %s', async (loadPriority) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/pricing-groups/${VALID_GROUP_ID}/tariffs`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: 'Premium', loadPriority },
+      });
+      expect(res.statusCode).toBe(400);
     });
 
     it('returns 400 when name is missing', async () => {
@@ -713,6 +767,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
@@ -942,6 +997,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',
@@ -1008,6 +1064,7 @@ describe('Pricing routes', () => {
         isDefault: true,
         chargingType: 'both',
         maxCurrentA: null,
+        loadPriority: 5,
         siteScope: 'all',
         createdAt: '2024-01-01T00:00:00Z',
         updatedAt: '2024-01-01T00:00:00Z',

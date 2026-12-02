@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import argon2 from 'argon2';
-import { and, count, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { AppError, dispatchDriverNotification, dispatchSystemNotification } from '@evtivity/lib';
@@ -49,12 +49,46 @@ import {
 // The only writer of `fleet_invitations` and of the memberships an invitation
 // creates. The worker's expiry goes through `expireFleetInvitations`.
 
-/** Invitations one user may send in an hour. */
-export const INVITES_PER_USER_PER_HOUR = 20;
-/** Invitations one fleet may get in 24 hours. */
-export const INVITES_PER_FLEET_PER_DAY = 100;
-/** Invitations (and so invitation emails) one fleet may send one address in 24 hours. */
-export const INVITES_PER_ADDRESS_PER_DAY = 1;
+export interface FleetInvitationLimits {
+  /** Invitations (and so invitation emails) one fleet may send one address in 24 hours. */
+  perAddressPerDay: number;
+  /** Invitations one user may send in an hour. */
+  perUserPerHour: number;
+  /** Invitations one fleet may get in 24 hours. */
+  perFleetPerDay: number;
+}
+
+/** The invitation limits of this deployment (environment variables, read at start). */
+export function fleetInvitationLimits(): FleetInvitationLimits {
+  return {
+    perAddressPerDay: config.FLEET_INVITATION_ADDRESS_DAILY_LIMIT,
+    perUserPerHour: config.FLEET_INVITATION_USER_HOURLY_LIMIT,
+    perFleetPerDay: config.FLEET_INVITATION_FLEET_DAILY_LIMIT,
+  };
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** Which invitation limit refused a send. */
+export type FleetInvitationLimit = 'address' | 'user' | 'fleet';
+
+/**
+ * 429 FLEET_INVITATION_RATE_LIMITED naming the limit that refused the send, its
+ * size and the seconds until the oldest counted invitation leaves its window.
+ * The counts are of the caller's own sends, its fleet and the address it typed,
+ * so the reply tells nothing about whether the address has an account.
+ */
+export class FleetInvitationRateLimitedError extends AppError {
+  constructor(
+    public readonly limit: FleetInvitationLimit,
+    public readonly max: number,
+    public readonly retryAfterSeconds: number,
+  ) {
+    super('Too many invitations were sent. Try again later.', 429, 'FLEET_INVITATION_RATE_LIMITED');
+    this.name = 'FleetInvitationRateLimitedError';
+  }
+}
 
 /** The permission a fleet user needs to manage its fleets' members. */
 export const FLEET_MEMBERS_WRITE = 'fleetMembers:write';
@@ -85,12 +119,6 @@ const accountExists = (): AppError =>
     'An account with this email already exists. Sign in to accept the invitation.',
     409,
     'FLEET_INVITATION_ACCOUNT_EXISTS',
-  );
-const rateLimited = (): AppError =>
-  new AppError(
-    'Too many invitations were sent. Try again later.',
-    429,
-    'FLEET_INVITATION_RATE_LIMITED',
   );
 const fleetsOff = (): AppError =>
   new AppError('Fleet management is turned off. Contact your operator.', 403, 'FLEET_DISABLED');
@@ -270,38 +298,81 @@ export async function createFleetInvitation(
     const user = await lockUser(tx, ctx.userId, 'update');
     if (user == null || !(await userMayManageMembers(tx, user, fleet))) throw fleetNotFound();
 
-    const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
-    const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const hourAgo = new Date(now.getTime() - HOUR_MS);
+    const dayAgo = new Date(now.getTime() - DAY_MS);
+    const byUserWhere = and(
+      eq(fleetInvitations.invitedByUserId, user.id),
+      gt(fleetInvitations.createdAt, hourAgo),
+    );
+    const byFleetWhere = and(
+      eq(fleetInvitations.fleetId, fleet.id),
+      gt(fleetInvitations.createdAt, dayAgo),
+    );
+    // Rows are never deleted, so revoked and declined invitations to the
+    // address count too.
+    const byAddressWhere = and(
+      eq(fleetInvitations.fleetId, fleet.id),
+      eq(fleetInvitations.email, email),
+      gt(fleetInvitations.createdAt, dayAgo),
+    );
+    const countOf = (where: SQL | undefined) =>
+      tx.select({ n: count() }).from(fleetInvitations).where(where);
     const [[byUser], [byFleet], [byAddress]] = await Promise.all([
-      tx
-        .select({ n: count() })
-        .from(fleetInvitations)
-        .where(
-          and(
-            eq(fleetInvitations.invitedByUserId, user.id),
-            gt(fleetInvitations.createdAt, hourAgo),
-          ),
-        ),
-      tx
-        .select({ n: count() })
-        .from(fleetInvitations)
-        .where(and(eq(fleetInvitations.fleetId, fleet.id), gt(fleetInvitations.createdAt, dayAgo))),
-      // One invitation email per fleet and address in 24 hours: rows are
-      // never deleted, so revoked and declined ones count too.
-      tx
-        .select({ n: count() })
-        .from(fleetInvitations)
-        .where(
-          and(
-            eq(fleetInvitations.fleetId, fleet.id),
-            eq(fleetInvitations.email, email),
-            gt(fleetInvitations.createdAt, dayAgo),
-          ),
-        ),
+      countOf(byUserWhere),
+      countOf(byFleetWhere),
+      countOf(byAddressWhere),
     ]);
-    if ((byUser?.n ?? 0) >= INVITES_PER_USER_PER_HOUR) throw rateLimited();
-    if ((byFleet?.n ?? 0) >= INVITES_PER_FLEET_PER_DAY) throw rateLimited();
-    if ((byAddress?.n ?? 0) >= INVITES_PER_ADDRESS_PER_DAY) throw rateLimited();
+    // Seconds until enough of the oldest counted rows leave the window for the
+    // count to fall below the limit (more than one when the limit was lowered).
+    const secondsUntilFree = async (
+      where: SQL | undefined,
+      n: number,
+      max: number,
+      windowMs: number,
+    ): Promise<number> => {
+      const [row] = await tx
+        .select({ createdAt: fleetInvitations.createdAt })
+        .from(fleetInvitations)
+        .where(where)
+        .orderBy(asc(fleetInvitations.createdAt))
+        .offset(n - max)
+        .limit(1);
+      const start = row == null ? now : new Date(row.createdAt);
+      return Math.max(1, Math.ceil((start.getTime() + windowMs - now.getTime()) / 1000));
+    };
+    const limits = fleetInvitationLimits();
+    const checks = [
+      {
+        limit: 'address',
+        n: byAddress?.n ?? 0,
+        max: limits.perAddressPerDay,
+        where: byAddressWhere,
+        windowMs: DAY_MS,
+      },
+      {
+        limit: 'user',
+        n: byUser?.n ?? 0,
+        max: limits.perUserPerHour,
+        where: byUserWhere,
+        windowMs: HOUR_MS,
+      },
+      {
+        limit: 'fleet',
+        n: byFleet?.n ?? 0,
+        max: limits.perFleetPerDay,
+        where: byFleetWhere,
+        windowMs: DAY_MS,
+      },
+    ] as const;
+    for (const c of checks) {
+      if (c.n >= c.max) {
+        throw new FleetInvitationRateLimitedError(
+          c.limit,
+          c.max,
+          await secondsUntilFree(c.where, c.n, c.max, c.windowMs),
+        );
+      }
+    }
 
     // A new invitation to the same address replaces the open one.
     const replaced = await tx

@@ -39,6 +39,8 @@ export interface TariffPriceSnapshot {
   taxRate: string | null;
   /** Tariff current limit, A per phase; null: no limit. */
   maxCurrentA: string | null;
+  /** Tariff load priority, 1 to 10; null: none (counts as 5). */
+  loadPriority: number | null;
 }
 
 /** What a session is priced from, as loadSessionPricing reads it. */
@@ -50,6 +52,8 @@ export interface SessionPricingRow {
   tariff: TariffInput;
   /** The tariff current limit snapshot, A per phase; null: no limit. */
   tariffMaxCurrentA: string | null;
+  /** The tariff load priority snapshot, 1 to 10; null: none recorded. */
+  tariffLoadPriority: number | null;
   idleStartedAt: Date | null;
   idleMinutes: number;
   /** The reservation's start (or creation) when the session fulfilled one. */
@@ -78,6 +82,7 @@ export async function loadSessionPricing(
     SELECT s.id, s.started_at, s.tariff_id, s.tax_basis,
            s.tariff_price_per_kwh, s.tariff_price_per_minute, s.tariff_price_per_session,
            s.tariff_idle_fee_price_per_minute, s.tariff_tax_rate, s.tariff_max_current_a,
+           s.tariff_load_priority,
            CASE WHEN s.tax_basis IS NULL THEN t.reservation_fee_per_minute
                 ELSE s.tariff_reservation_fee_per_minute END AS reservation_fee_per_minute,
            s.idle_started_at, s.idle_minutes, s.cost_ceiling_cents,
@@ -104,6 +109,7 @@ export async function loadSessionPricing(
       taxRate: toPrice(row.tariff_tax_rate),
     },
     tariffMaxCurrentA: toPrice(row.tariff_max_current_a),
+    tariffLoadPriority: (row.tariff_load_priority as number | null) ?? null,
     idleStartedAt: toDateOrNull(row.idle_started_at as RawTimestamp),
     idleMinutes: Number(row.idle_minutes ?? 0),
     reservationReferenceAt: toDateOrNull(row.reservation_reference_at as RawTimestamp),
@@ -359,6 +365,7 @@ export async function snapshotSessionTariff(
         tariff_reservation_fee_per_minute = ${tariff.reservationFeePerMinute},
         tariff_tax_rate = ${tariff.taxRate},
         tariff_max_current_a = ${tariff.maxCurrentA},
+        tariff_load_priority = ${tariff.loadPriority},
         pricing_group_id = (SELECT pricing_group_id FROM tariffs WHERE id = ${tariff.id}),
         tax_basis = ${basis},
         updated_at = now()
@@ -391,13 +398,13 @@ async function insertSegment(
     INSERT INTO session_tariff_segments (
       session_id, tariff_id, started_at, energy_wh_start, price_snapshot,
       price_per_kwh, price_per_minute, price_per_session, idle_fee_price_per_minute,
-      reservation_fee_per_minute, tax_rate, max_current_a
+      reservation_fee_per_minute, tax_rate, max_current_a, load_priority
     )
     VALUES (
       ${sessionId}, ${tariff.id}, ${startedAt}, ${energyWhStart}, true,
       ${tariff.pricePerKwh}, ${tariff.pricePerMinute}, ${tariff.pricePerSession},
       ${tariff.idleFeePricePerMinute}, ${tariff.reservationFeePerMinute}, ${tariff.taxRate},
-      ${tariff.maxCurrentA}
+      ${tariff.maxCurrentA}, ${tariff.loadPriority}
     )
     ON CONFLICT (session_id) WHERE ended_at IS NULL DO NOTHING
   `;
@@ -706,7 +713,8 @@ async function repriceLocked(
           idle_fee_price_per_minute = ${segmentTariff.idleFeePricePerMinute},
           reservation_fee_per_minute = ${segmentTariff.reservationFeePerMinute},
           tax_rate = ${segmentTariff.taxRate},
-          max_current_a = ${segmentTariff.maxCurrentA}
+          max_current_a = ${segmentTariff.maxCurrentA},
+          load_priority = ${segmentTariff.loadPriority}
       WHERE id = ${segment.id as number}
     `;
   }

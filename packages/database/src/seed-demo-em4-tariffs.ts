@@ -18,6 +18,8 @@ export const EM4_DEMO_TARIFFS: ReadonlyArray<{
   groupId: string;
   tariffId: string;
   amps: number;
+  /** Load management priority of the tariff: the faster tariff ranks higher. */
+  loadPriority: number;
   /** The demo RFID cards whose drivers take this group. */
   tokens: readonly string[];
 }> = [
@@ -25,18 +27,21 @@ export const EM4_DEMO_TARIFFS: ReadonlyArray<{
     groupId: 'pgr_demoem4amp08',
     tariffId: 'trf_demoem4amp08',
     amps: 8,
+    loadPriority: 2,
     tokens: ['RFID-000001', 'RFID-000004'],
   },
   {
     groupId: 'pgr_demoem4amp16',
     tariffId: 'trf_demoem4amp16',
     amps: 16,
+    loadPriority: 5,
     tokens: ['RFID-000002', 'RFID-000005'],
   },
   {
     groupId: 'pgr_demoem4amp20',
     tariffId: 'trf_demoem4amp20',
     amps: 20,
+    loadPriority: 8,
     tokens: ['RFID-000003', 'RFID-000006'],
   },
 ];
@@ -83,8 +88,9 @@ export async function seedEm4DemoTariffs(
     const tariffName = `AC ${String(t.amps)} A`;
     const tariffRows = await sql<{ id: string }[]>`
       INSERT INTO tariffs (id, pricing_group_id, name, price_per_kwh, charging_type, site_scope,
-        max_current_a)
-      SELECT ${t.tariffId}, ${t.groupId}, ${tariffName}, '0.39', 'ac', 'selected', ${t.amps}
+        max_current_a, load_priority)
+      SELECT ${t.tariffId}, ${t.groupId}, ${tariffName}, '0.39', 'ac', 'selected', ${t.amps},
+        ${t.loadPriority}
       WHERE EXISTS (SELECT 1 FROM pricing_groups WHERE id = ${t.groupId})
       ON CONFLICT (id) DO NOTHING
       RETURNING id`;
@@ -110,6 +116,7 @@ export async function seedEm4DemoTariffs(
             siteScope: 'selected',
             siteIds: [EM4_DEMO_SITE_ID],
             maxCurrentA: t.amps,
+            loadPriority: t.loadPriority,
           },
           notes: 'Demo data: tariff created',
         },

@@ -3,6 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  clampTariffLoadPriority,
+  DEFAULT_TARIFF_LOAD_PRIORITY,
   circuitConductorPhases,
   computeMaxContinuousKw,
   computeTransformerCapacityKw,
@@ -136,5 +138,26 @@ describe('computeTransformerCapacityKw', () => {
     expect(TRANSFORMER_RATED_KVA_RANGE).toEqual({ min: 1, max: 100_000 });
     expect(TRANSFORMER_KINDS).toEqual(['service', 'step_down']);
     expect(TRANSFORMER_PHASES).toEqual([1, 3]);
+  });
+});
+
+describe('clampTariffLoadPriority (tariff load priority, failure case 4)', () => {
+  it('keeps a whole priority from 1 to 10', () => {
+    expect(clampTariffLoadPriority(1)).toBe(1);
+    expect(clampTariffLoadPriority(8)).toBe(8);
+    expect(clampTariffLoadPriority('10')).toBe(10);
+  });
+
+  it('holds an out of range value inside 1 to 10 and rounds a fraction', () => {
+    expect(clampTariffLoadPriority(0)).toBe(1);
+    expect(clampTariffLoadPriority(42)).toBe(10);
+    expect(clampTariffLoadPriority(7.6)).toBe(8);
+  });
+
+  it('reads no snapshot or a value that is not a number as the default 5', () => {
+    for (const value of [null, undefined, '', ' ', 'high', Number.NaN, {}]) {
+      expect(clampTariffLoadPriority(value)).toBe(DEFAULT_TARIFF_LOAD_PRIORITY);
+    }
+    expect(DEFAULT_TARIFF_LOAD_PRIORITY).toBe(5);
   });
 });

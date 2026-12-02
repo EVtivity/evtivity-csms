@@ -259,6 +259,7 @@ describe('evseLimitReleases', () => {
       ratingA: 32,
       tariffId: null,
       tariffMaxCurrentA: null,
+      tariffLoadPriority: 5,
       phases: null,
       startedAt: now,
     },

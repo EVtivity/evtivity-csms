@@ -2250,6 +2250,9 @@
     "chargingTypeHelper": "Ein AC-Tarif gilt an EVSEs mit AC-Anschlüssen, ein DC-Tarif an EVSEs mit DC-Anschlüssen. Der Standardtarif gilt für beide.",
     "maxCurrent": "Max. Strom (A)",
     "maxCurrentHint": "Das Lastmanagement begrenzt jeden Ladevorgang mit diesem Tarif auf diesen Strom pro Phase. Lassen Sie das Feld leer, wenn keine Begrenzung gelten soll. Nur Standorte mit eingeschaltetem Lastmanagement wenden sie an.",
+    "loadPriority": "Lastmanagement-Priorität",
+    "loadPriorityHint": "Bei der Lastmanagement-Strategie Prioritätsbasiert erhalten Ladevorgänge mit diesem Tarif Strom vor Ladevorgängen mit Tarifen niedrigerer Priorität an Ladestationen gleicher Priorität in einem Stromkreis. Die Priorität der Ladestation geht vor. 1 ist die niedrigste und 10 die höchste Priorität, der Standardwert ist 5.",
+    "loadPriorityRange": "Geben Sie eine ganze Zahl von 1 bis 10 ein.",
     "maxCurrentAcOnly": "Sie gilt nur für AC-Ladevorgänge.",
     "maxCurrentRange": "Geben Sie einen Strom von 6 bis 500 A mit höchstens 1 Dezimalstelle ein.",
     "maxCurrentNone": "Keine Begrenzung",
@@ -3049,6 +3052,11 @@
       "sent": "Einladung gesendet",
       "sendFailed": "Die Einladung konnte nicht gesendet werden.",
       "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
+      "rateLimited": {
+        "address": "Diese Adresse hat in den letzten 24 Stunden bereits {{max}} Einladungen zu dieser Flotte erhalten. Du kannst sie nach {{time}} erneut einladen.",
+        "user": "Du hast in der letzten Stunde {{max}} Einladungen gesendet. Weitere kannst du nach {{time}} senden.",
+        "fleet": "Diese Flotte hat in den letzten 24 Stunden {{max}} Einladungen versendet. Weitere kannst du nach {{time}} senden."
+      },
       "title": "Einladungen",
       "description": "Gesendete Einladungen zu dieser Flotte. Eine offene Einladung bleibt bestehen, bis der Fahrer sie annimmt oder ablehnt, sie widerrufen wird oder abläuft.",
       "empty": "Noch keine Einladungen gesendet.",

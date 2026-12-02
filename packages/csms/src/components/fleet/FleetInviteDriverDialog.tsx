@@ -18,6 +18,8 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { inviteRateLimitDetails } from './invite-rate-limit';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -36,6 +38,7 @@ export function FleetInviteDriverDialog({
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const timezone = useUserTimezone();
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +54,18 @@ export function FleetInviteDriverDialog({
       onOpenChange(false);
     },
     onError: (err) => {
-      setError(getErrorMessage(err, t, 'fleets.invitations.sendFailed'));
+      const limited = inviteRateLimitDetails(err);
+      setError(
+        limited != null
+          ? t(`fleets.invitations.rateLimited.${limited.limit}`, {
+              max: limited.max,
+              time: formatDateTime(limited.freeAt, timezone, {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              }),
+            })
+          : getErrorMessage(err, t, 'fleets.invitations.sendFailed'),
+      );
     },
   });
 

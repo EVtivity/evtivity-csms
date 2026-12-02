@@ -546,6 +546,7 @@ interface EvseManagedStationRow {
   id: string;
   mode: string;
   method: string | null;
+  tariff_ranked: boolean;
 }
 
 interface CappedSessionRow {
@@ -562,8 +563,16 @@ async function evseManagedStation(
     'transactionId' in session
       ? sql`cs.transaction_id = ${session.transactionId}`
       : sql`e.evse_id = ${session.connectorId}`;
+  // Under the Priority strategy, active sessions of different tariff priorities
+  // (the open segment's, else the session's, else 5) make the station per EVSE.
   const stations = (await db.execute(sql`SELECT st.id, st.load_balancing_mode AS mode,
-      st.load_limit_method AS method
+      st.load_limit_method AS method,
+      (slm.strategy = 'priority_based' AND (
+        SELECT count(DISTINCT COALESCE(seg.load_priority, rs.tariff_load_priority, 5))
+        FROM charging_sessions rs
+        LEFT JOIN session_tariff_segments seg ON seg.session_id = rs.id AND seg.ended_at IS NULL
+        WHERE rs.station_id = st.id AND rs.status = 'active'
+      ) > 1) AS tariff_ranked
     FROM charging_stations st
     JOIN circuits c ON c.id = st.circuit_id
     JOIN panels p ON p.id = c.panel_id AND p.site_id = st.site_id
@@ -581,6 +590,7 @@ async function evseManagedStation(
     managed: true,
     loadLimitMethod: station.method ?? null,
     balancingMode: station.mode,
+    tariffRanked: station.tariff_ranked,
   };
   if (stationLimitedPerEvse(rule)) return true;
   // An AC session with a tariff current limit in force (the open segment's,

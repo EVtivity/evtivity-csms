@@ -14,6 +14,11 @@ import {
   tariffCurrentLimitBody,
   tariffCurrentLimitError,
 } from '@/components/pricing/TariffCurrentLimitField';
+import {
+  TariffLoadPriorityField,
+  tariffLoadPriorityError,
+  tariffLoadPriorityInput,
+} from '@/components/pricing/TariffLoadPriorityField';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -72,6 +77,7 @@ interface Tariff {
   siteIds?: string[] | null;
   otherSiteCount?: number;
   maxCurrentA?: number | null;
+  loadPriority?: number;
   currentLimitNotEnforcedSiteIds?: string[];
   createdAt: string;
   updatedAt: string;
@@ -99,6 +105,7 @@ export function TariffDetail(): React.JSX.Element {
   const [reservationFeePerMinute, setReservationFeePerMinute] = useState('');
   const [taxRate, setTaxRate] = useState('');
   const [maxCurrent, setMaxCurrent] = useState('');
+  const [loadPriority, setLoadPriority] = useState(tariffLoadPriorityInput(null));
   const [isActive, setIsActive] = useState(true);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -152,6 +159,7 @@ export function TariffDetail(): React.JSX.Element {
       chargingType?: TariffScopeValue['chargingType'];
       siteIds?: string[] | null;
       maxCurrentA?: number | null;
+      loadPriority?: number;
     }) => api.patch<Tariff>(`/v1/pricing-groups/${id ?? ''}/tariffs/${tariffId ?? ''}`, body),
     onSuccess: () => {
       savedToast();
@@ -187,6 +195,7 @@ export function TariffDetail(): React.JSX.Element {
     setReservationFeePerMinute(tariff.reservationFeePerMinute ?? '');
     setTaxRate(tariff.taxRate ?? '');
     setMaxCurrent(tariff.maxCurrentA != null ? String(tariff.maxCurrentA) : '');
+    setLoadPriority(tariffLoadPriorityInput(tariff.loadPriority));
     setIsActive(tariff.isActive);
     setScope({ chargingType: tariff.chargingType ?? 'both', siteIds: tariff.siteIds ?? null });
 
@@ -252,6 +261,8 @@ export function TariffDetail(): React.JSX.Element {
     }
     const currentError = scope.chargingType === 'dc' ? null : tariffCurrentLimitError(maxCurrent);
     if (currentError != null) errors.maxCurrentA = t(currentError);
+    const priorityError = tariffLoadPriorityError(loadPriority);
+    if (priorityError != null) errors.loadPriority = t(priorityError);
     return errors;
   }
 
@@ -285,6 +296,7 @@ export function TariffDetail(): React.JSX.Element {
       // (pricing writes are all-site); the sites are sent only when changed.
       chargingType: scope.chargingType,
       maxCurrentA: tariffCurrentLimitBody(maxCurrent, scope.chargingType),
+      loadPriority: Number(loadPriority),
       ...(JSON.stringify(scope.siteIds) !== JSON.stringify(tariff?.siteIds ?? null)
         ? { siteIds: scope.siteIds }
         : {}),
@@ -509,6 +521,13 @@ export function TariffDetail(): React.JSX.Element {
                 showError={hasSubmitted}
               />
 
+              <TariffLoadPriorityField
+                value={loadPriority}
+                onChange={setLoadPriority}
+                idPrefix="edit"
+                showError={hasSubmitted}
+              />
+
               <div className="col-span-full border-t pt-4 space-y-4">
                 <p className="text-sm font-medium">{t('pricing.restrictions')}</p>
                 <div className="space-y-2">
@@ -726,6 +745,12 @@ export function TariffDetail(): React.JSX.Element {
                   </dd>
                 </div>
               )}
+              <div>
+                <dt className="text-muted-foreground">{t('pricing.loadPriority')}</dt>
+                <dd className="font-medium" data-testid="tariff-load-priority">
+                  {tariffLoadPriorityInput(tariff.loadPriority)}
+                </dd>
+              </div>
               <div>
                 <dt className="text-muted-foreground">
                   {t('pricing.pricePerKwh', { context: taxBasis })}

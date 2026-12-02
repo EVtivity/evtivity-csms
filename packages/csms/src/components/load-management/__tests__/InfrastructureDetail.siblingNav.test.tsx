@@ -177,18 +177,13 @@ afterEach(() => {
 
 describe('detail pane previous and next arrows', () => {
   it('shows both arrows disabled on an item without siblings, right after its name', () => {
-    for (const selection of [
-      { kind: 'station', id: 'sta_lone' },
-      { kind: 'panel', id: 'p1' },
-    ] as const) {
+    for (const selection of [{ kind: 'panel', id: 'p1' }] as const) {
       renderDetail(selection);
       const nav = screen.getByTestId('sibling-nav');
       expect(prev().disabled).toBe(true);
       expect(next().disabled).toBe(true);
       // The arrows follow the header title, not the actions at the far right.
-      expect(nav.previousElementSibling?.textContent).toBe(
-        selection.kind === 'station' ? 'STA_LONE' : 'Panel p1',
-      );
+      expect(nav.previousElementSibling?.textContent).toBe('Panel p1');
       cleanup();
     }
   });
@@ -198,7 +193,7 @@ describe('detail pane previous and next arrows', () => {
     expect(prev().disabled).toBe(true);
     expect(next().disabled).toBe(false);
     cleanup();
-    renderDetail({ kind: 'station', id: 'sta_c' });
+    renderDetail({ kind: 'station', id: 'sta_units' });
     expect(prev().disabled).toBe(false);
     expect(next().disabled).toBe(true);
     cleanup();
@@ -214,9 +209,21 @@ describe('detail pane previous and next arrows', () => {
     expect(screen.getByText('STA_B')).toBeTruthy();
     fireEvent.click(next());
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'station', id: 'sta_c' });
-    expect(next().disabled).toBe(true);
     fireEvent.click(prev());
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'station', id: 'sta_b' });
+  });
+
+  it('moves a station alone on its circuit to the stations of the sibling circuits', () => {
+    // CS-0281 sat alone on its circuit and its arrows went nowhere (owner 2026-12-02).
+    const onSelect = renderDetail({ kind: 'station', id: 'sta_lone' });
+    expect(prev().disabled).toBe(false);
+    expect(next().disabled).toBe(false);
+    fireEvent.click(prev());
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'station', id: 'sta_c' });
+    cleanup();
+    const onSelectNext = renderDetail({ kind: 'station', id: 'sta_lone' });
+    fireEvent.click(next());
+    expect(onSelectNext).toHaveBeenLastCalledWith({ kind: 'station', id: 'sta_units' });
   });
 
   it('moves between the circuits of one panel', () => {

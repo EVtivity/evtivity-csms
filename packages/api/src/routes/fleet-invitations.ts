@@ -133,7 +133,7 @@ export function fleetInvitationRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Invite a driver to a fleet by email',
         description:
-          'Answers 202 the same way whether or not the email has an account. A driver with portal access gets an email and an invitation in the driver portal; a new address, or a driver without portal access, gets a link to register, which joins the fleet also while portal self-registration is off. A pending invitation to the same address is replaced. The invitation expires after 7 days. A fleet user needs fleetMembers:write and one of its own fleets; an operator needs fleets:write (a user restricted to some sites only for a fleet with no pricing group and no account billing). Limits: 20 invitations per user per hour and 100 per fleet per 24 hours (429 FLEET_INVITATION_RATE_LIMITED).',
+          'Answers 202 the same way whether or not the email has an account. A driver with portal access gets an email and an invitation in the driver portal; a new address, or a driver without portal access, gets a link to register, which joins the fleet also while portal self-registration is off. A pending invitation to the same address is replaced. The invitation expires after 7 days. A fleet user needs fleetMembers:write and one of its own fleets; an operator needs fleets:write (a user restricted to some sites only for a fleet with no pricing group and no account billing). Limits (deployment configuration, defaults): 5 invitations per fleet and address per 24 hours (revoked and declined ones count, FLEET_INVITATION_ADDRESS_DAILY_LIMIT), 20 per user per hour (FLEET_INVITATION_USER_HOURLY_LIMIT) and 100 per fleet per 24 hours (FLEET_INVITATION_FLEET_DAILY_LIMIT). Past one the reply is 429 FLEET_INVITATION_RATE_LIMITED with details naming the limit, its size and the seconds until it frees, and a Retry-After header.',
         operationId: 'createFleetInvitation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -142,7 +142,23 @@ export function fleetInvitationRoutes(app: FastifyInstance): void {
           202: itemResponse(createdItem),
           403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
           404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
-          429: errorWith('Too many invitations', [ERROR_CODES.FLEET_INVITATION_RATE_LIMITED]),
+          429: errorWith('Too many invitations', [ERROR_CODES.FLEET_INVITATION_RATE_LIMITED], {
+            details: z
+              .object({
+                limit: z
+                  .enum(['address', 'user', 'fleet'])
+                  .describe(
+                    'The limit reached: invitations to this address from this fleet in 24 hours, from this user in an hour, or for this fleet in 24 hours',
+                  ),
+                max: z.number().int().describe('Size of the limit reached'),
+                retryAfterSeconds: z
+                  .number()
+                  .int()
+                  .describe('Seconds until the limit lets the next invitation through'),
+              })
+              .optional()
+              .describe('Which limit refused the invitation and when it frees'),
+          }),
         },
       },
     },

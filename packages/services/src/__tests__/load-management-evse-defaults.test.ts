@@ -88,6 +88,7 @@ function master(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo {
       ratingA: 32,
       tariffId: null,
       tariffMaxCurrentA: null,
+      tariffLoadPriority: 5,
       phases: 'L1L2L3',
       startedAt: new Date('2026-11-26T09:00:00Z'),
     })),

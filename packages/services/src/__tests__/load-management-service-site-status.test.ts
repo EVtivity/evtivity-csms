@@ -378,6 +378,8 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
       ratingA: 32,
       tariffId: 'trf_a',
       tariffMaxCurrentA: 6,
+      // No priority snapshot counts as the default.
+      tariffLoadPriority: 5,
       // Two AC sessions and no reported phase rotation: the measured L1 may be
       // any phase of the circuit, so it counts on every phase.
       phases: null,

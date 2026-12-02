@@ -15,6 +15,21 @@ export const LOAD_ALLOCATION_STRATEGIES = [
 
 export type LoadAllocationStrategy = (typeof LOAD_ALLOCATION_STRATEGIES)[number];
 
+// Load Management Priority of a tariff: 1 lowest to 10 highest, as station priority.
+// Under the Priority strategy it ranks sessions whose stations have the same priority.
+export const TARIFF_LOAD_PRIORITY_RANGE = { min: 1, max: 10 } as const;
+export const DEFAULT_TARIFF_LOAD_PRIORITY = 5;
+
+/** A stored tariff priority as the allocation reads it: whole, within 1 to 10, else the default. */
+export function clampTariffLoadPriority(value: unknown): number {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return DEFAULT_TARIFF_LOAD_PRIORITY;
+  return Math.min(
+    TARIFF_LOAD_PRIORITY_RANGE.max,
+    Math.max(TARIFF_LOAD_PRIORITY_RANGE.min, Math.round(n)),
+  );
+}
+
 // Panel voltages the CSMS accepts. A three-phase panel takes its phase to
 // neutral voltage (120 for 208Y/120, 230 for 400Y/230, 277 for 480Y/277): its
 // capacity is voltage x amps per conductor phase. 208 and 480 are line to line

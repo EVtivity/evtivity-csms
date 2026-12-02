@@ -30,7 +30,7 @@ import {
 } from './load-management-rules.js';
 import { EV_PHASES } from '@evtivity/lib/ev-phases';
 import { evNeedsLimitW } from '@evtivity/lib/ev-charging-needs-limit';
-import { isLoadLimitMethod } from '@evtivity/lib/load-allocation';
+import { clampTariffLoadPriority, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
 import type { EvPhases } from '@evtivity/lib/ev-phases';
 import {
   parseConnectorPhaseRotations,
@@ -264,9 +264,11 @@ export function evseSessions(
     evPhases?: string | null;
     tariffId?: string | null;
     tariffMaxCurrentA?: number | string | null;
+    tariffLoadPriority?: number | null;
     segmentId?: number | null;
     segmentTariffId?: string | null;
     segmentMaxCurrentA?: number | string | null;
+    segmentLoadPriority?: number | null;
   }>,
 ): Map<string, EvseSessionInfo[]> {
   const evseInfo = new Map<
@@ -319,6 +321,10 @@ export function evseSessions(
       tariffId: (fromSegment ? row.segmentTariffId : row.tariffId) ?? null,
       tariffMaxCurrentA: positiveOrNull(
         fromSegment ? row.segmentMaxCurrentA : row.tariffMaxCurrentA,
+      ),
+      // A segment from before the priority snapshot keeps the session's.
+      tariffLoadPriority: clampTariffLoadPriority(
+        fromSegment ? (row.segmentLoadPriority ?? row.tariffLoadPriority) : row.tariffLoadPriority,
       ),
       phases: row.evPhases ?? null,
       startedAt: row.startedAt ?? new Date(0),
@@ -728,9 +734,11 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         evPhases: chargingSessions.evPhases,
         tariffId: chargingSessions.tariffId,
         tariffMaxCurrentA: chargingSessions.tariffMaxCurrentA,
+        tariffLoadPriority: chargingSessions.tariffLoadPriority,
         segmentId: sessionTariffSegments.id,
         segmentTariffId: sessionTariffSegments.tariffId,
         segmentMaxCurrentA: sessionTariffSegments.maxCurrentA,
+        segmentLoadPriority: sessionTariffSegments.loadPriority,
       })
       .from(chargingSessions)
       .leftJoin(

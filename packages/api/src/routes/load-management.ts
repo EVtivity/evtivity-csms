@@ -176,6 +176,8 @@ export function loadManagementRoutes(app: FastifyInstance): void {
 
       const enabled = config != null && config.isEnabled && hierarchy.length > 0;
       const managedIds = new Set(enabled ? managed.map((s) => s.id) : []);
+      // The cycle marks its own stations (a station ranked by tariff priority is limited per EVSE).
+      const managedById = new Map(managed.map((s) => [s.id, s]));
       const showSessions = await requestHasPermission(request, 'sessions:read');
       const showPricing = await requestHasPermission(request, 'pricing:read');
       const limitCheckStatuses = await stationLimitMethodStatuses(
@@ -308,7 +310,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             isOnline: s.isOnline,
             hasActiveSession: s.hasActiveSession,
             balancingMode: s.balancingMode ?? 'station',
-            effectiveBalancingMode: effectiveBalancingMode(s),
+            effectiveBalancingMode: effectiveBalancingMode(managedById.get(s.id) ?? s),
             loadLimitMethod: s.limitMethod ?? null,
             provenRateUnits: s.provenRateUnits ?? [],
             limitCheckStatus: limitCheckStatuses.get(s.id) ?? 'not_checked',

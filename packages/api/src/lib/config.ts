@@ -22,6 +22,11 @@ const schema = z.object({
   RATE_LIMIT_WINDOW: z.string().default('1 minute'),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
   AUTH_RATE_LIMIT_WINDOW: z.string().default('1 minute'),
+  // Fleet member invitation limits, counted from the invitation table. At least
+  // 1 each, so a limit can be raised but never turned off.
+  FLEET_INVITATION_ADDRESS_DAILY_LIMIT: z.coerce.number().int().min(1).max(100).default(5),
+  FLEET_INVITATION_USER_HOURLY_LIMIT: z.coerce.number().int().min(1).max(10000).default(20),
+  FLEET_INVITATION_FLEET_DAILY_LIMIT: z.coerce.number().int().min(1).max(100000).default(100),
   METRICS_PORT: z.coerce.number().int().positive().default(9091),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   // Required: encryption key for settings storing secrets (Stripe, S3,

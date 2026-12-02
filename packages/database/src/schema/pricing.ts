@@ -67,6 +67,9 @@ export const tariffs = pgTable(
     // Maximum charging current per phase in A (6 to 500) load management gives
     // each session on this tariff; null: no limit. Not on a DC tariff.
     maxCurrentA: numeric('max_current_a', { precision: 5, scale: 1, mode: 'number' }),
+    // Load Management Priority, 1 (lowest) to 10 (highest): under the Priority strategy it
+    // ranks this tariff's sessions among sessions whose stations have the same priority.
+    loadPriority: integer('load_priority').notNull().default(5),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -91,6 +94,7 @@ export const tariffs = pgTable(
       'tariffs_max_current_a_dc_check',
       sql`${table.maxCurrentA} IS NULL OR ${table.chargingType} <> 'dc'`,
     ),
+    check('tariffs_load_priority_check', sql`${table.loadPriority} BETWEEN 1 AND 10`),
   ],
 );
 
@@ -238,6 +242,7 @@ export const sessionTariffSegments = pgTable(
     reservationFeePerMinute: numeric('reservation_fee_per_minute'),
     taxRate: numeric('tax_rate'),
     maxCurrentA: numeric('max_current_a', { precision: 5, scale: 1, mode: 'number' }),
+    loadPriority: integer('load_priority'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

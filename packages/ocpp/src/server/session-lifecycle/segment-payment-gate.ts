@@ -133,6 +133,8 @@ export function sessionStartTariff(row: Record<string, unknown>): TariffPriceSna
     reservationFeePerMinute: price('tariff_reservation_fee_per_minute'),
     taxRate: price('tariff_tax_rate'),
     maxCurrentA: price('tariff_max_current_a'),
+    loadPriority:
+      typeof row['tariff_load_priority'] === 'number' ? row['tariff_load_priority'] : null,
   };
 }
 
@@ -145,6 +147,7 @@ interface OpenSegmentPriceRow {
   reservation_fee_per_minute: string | null;
   tax_rate: string | null;
   max_current_a: string | null;
+  load_priority: number | null;
 }
 
 /**
@@ -166,7 +169,8 @@ export async function runDuePaymentGate(
   try {
     const [segment] = await deps.sql<OpenSegmentPriceRow[]>`
       SELECT tariff_id, price_per_kwh, price_per_minute, price_per_session,
-             idle_fee_price_per_minute, reservation_fee_per_minute, tax_rate, max_current_a
+             idle_fee_price_per_minute, reservation_fee_per_minute, tax_rate, max_current_a,
+             load_priority
       FROM session_tariff_segments
       WHERE session_id = ${sessionId} AND ended_at IS NULL
       ORDER BY started_at DESC
@@ -182,6 +186,7 @@ export async function runDuePaymentGate(
       reservationFeePerMinute: segment.reservation_fee_per_minute,
       taxRate: segment.tax_rate,
       maxCurrentA: segment.max_current_a,
+      loadPriority: segment.load_priority,
     };
     if (isTariffFree(tariff)) return null;
     return await runSegmentPaymentGate(deps, sessionId, tariff);

@@ -120,6 +120,8 @@ export const chargingSessions = pgTable(
     chargingKind: varchar('charging_kind', { length: 2 }),
     // The tariff current limit snapshot (A per phase), copied with the prices.
     tariffMaxCurrentA: numeric('tariff_max_current_a', { precision: 5, scale: 1, mode: 'number' }),
+    // The tariff load priority snapshot (1 to 10); null: none recorded, counts as 5.
+    tariffLoadPriority: integer('tariff_load_priority'),
     // The phases the session charges on (L1, L1L2L3, ...); null: not known.
     // Written only by lib/session-phases.ts.
     evPhases: varchar('ev_phases', { length: 6 }),

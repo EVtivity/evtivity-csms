@@ -3,6 +3,7 @@
 
 import { TariffSitesSummary, useChargingTypeLabel } from './TariffScopeFields';
 import { TariffCurrentLimitText } from './TariffCurrentLimitField';
+import { tariffLoadPriorityInput } from './TariffLoadPriorityField';
 import { AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -47,6 +48,7 @@ interface Tariff {
   siteIds?: string[] | null;
   otherSiteCount?: number;
   maxCurrentA?: number | null;
+  loadPriority?: number;
   currentLimitNotEnforcedSiteIds?: string[];
   createdAt: string;
 }
@@ -110,6 +112,7 @@ export function PricingGroupTariffsTab({
                 <TableHead>{t('pricing.chargingType')}</TableHead>
                 <TableHead>{t('pricing.siteAvailability')}</TableHead>
                 <TableHead>{t('pricing.maxCurrent')}</TableHead>
+                <TableHead>{t('pricing.loadPriority')}</TableHead>
                 <TableHead>{t('pricing.perKwh', { context: taxBasis })}</TableHead>
                 <TableHead>{t('pricing.perMin', { context: taxBasis })}</TableHead>
                 <TableHead>{t('pricing.perSession', { context: taxBasis })}</TableHead>
@@ -165,6 +168,9 @@ export function PricingGroupTariffsTab({
                         )}
                       </span>
                     )}
+                  </TableCell>
+                  <TableCell data-testid="tariff-load-priority">
+                    {tariffLoadPriorityInput(tariff.loadPriority)}
                   </TableCell>
                   <TableCell>{formatDecimal(tariff.pricePerKwh)}</TableCell>
                   <TableCell>{formatDecimal(tariff.pricePerMinute)}</TableCell>

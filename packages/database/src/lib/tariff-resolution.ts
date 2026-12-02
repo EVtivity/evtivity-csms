@@ -56,6 +56,7 @@ export interface ResolvedPricingGroup {
 export type GroupTariff = TariffWithRestrictions & {
   name: string;
   maxCurrentA: string | null;
+  loadPriority: number | null;
   chargingType: TariffChargingType;
   siteIds: string[] | null;
 };
@@ -139,6 +140,7 @@ interface PricingRow {
   idle_fee_price_per_minute: string | null;
   reservation_fee_per_minute: string | null;
   max_current_a: string | null;
+  load_priority: number | null;
   tax_rate: string | null;
   restrictions: TariffRestrictions | null;
   priority: number | null;
@@ -161,6 +163,7 @@ function toGroupTariff(r: {
   idle_fee_price_per_minute: string | null;
   reservation_fee_per_minute: string | null;
   max_current_a: string | null;
+  load_priority: number | null;
   tax_rate: string | null;
   restrictions: TariffRestrictions | null;
   priority: number | null;
@@ -179,6 +182,7 @@ function toGroupTariff(r: {
     reservationFeePerMinute: r.reservation_fee_per_minute,
     taxRate: r.tax_rate,
     maxCurrentA: r.max_current_a,
+    loadPriority: r.load_priority,
     restrictions: r.restrictions ?? null,
     priority: r.priority ?? 0,
     isDefault: r.is_default === true,
@@ -257,7 +261,7 @@ export async function loadStationPricingChain(
            COALESCE(tz.timezone, sys_tz.timezone, ${DEFAULT_TIMEZONE}) AS timezone,
            tz.site_id AS station_site_id,
            t.id, t.name, t.price_per_kwh, t.price_per_minute, t.price_per_session,
-           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a,
+           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a, t.load_priority,
            t.restrictions, t.priority, t.is_default, t.charging_type, t.site_scope,
            (SELECT array_agg(ts.site_id) FROM tariff_sites ts WHERE ts.tariff_id = t.id) AS site_ids
     FROM chain c
@@ -337,7 +341,7 @@ export async function loadGroupPricingAtStation(
            COALESCE(tz.timezone, sys_tz.timezone, ${DEFAULT_TIMEZONE}) AS timezone,
            tz.site_id AS station_site_id,
            t.id, t.name, t.price_per_kwh, t.price_per_minute, t.price_per_session,
-           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a,
+           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a, t.load_priority,
            t.restrictions, t.priority, t.is_default, t.charging_type, t.site_scope,
            (SELECT array_agg(ts.site_id) FROM tariff_sites ts WHERE ts.tariff_id = t.id) AS site_ids
     FROM pricing_groups pg
@@ -396,6 +400,7 @@ function toStationTariff(pricing: StationPricing, match: GroupTariff): StationTa
     reservationFeePerMinute: match.reservationFeePerMinute,
     taxRate: match.taxRate,
     maxCurrentA: match.maxCurrentA,
+    loadPriority: match.loadPriority,
     restrictions: match.restrictions,
     priority: match.priority,
     isDefault: match.isDefault,
@@ -503,6 +508,7 @@ export async function resolveGroupTariffs(
       idle_fee_price_per_minute: string | null;
       reservation_fee_per_minute: string | null;
       max_current_a: string | null;
+      load_priority: number | null;
       tax_rate: string | null;
       restrictions: TariffRestrictions | null;
       priority: number | null;
@@ -513,7 +519,7 @@ export async function resolveGroupTariffs(
     }>
   >`
     SELECT t.id, t.name, t.price_per_kwh, t.price_per_minute, t.price_per_session,
-           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a,
+           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a, t.load_priority,
            t.restrictions, t.priority, t.is_default, t.charging_type, t.site_scope,
            (SELECT array_agg(ts.site_id) FROM tariff_sites ts WHERE ts.tariff_id = t.id) AS site_ids
     FROM tariffs t
@@ -612,6 +618,7 @@ export async function sessionGroupHasPaidTariff(
       idle_fee_price_per_minute: string | null;
       reservation_fee_per_minute: string | null;
       max_current_a: string | null;
+      load_priority: number | null;
       tax_rate: string | null;
       charging_type: string | null;
       site_scope: string | null;
@@ -621,7 +628,7 @@ export async function sessionGroupHasPaidTariff(
     }>
   >`
     SELECT t.id, t.price_per_kwh, t.price_per_minute, t.price_per_session,
-           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a,
+           t.idle_fee_price_per_minute, t.reservation_fee_per_minute, t.tax_rate, t.max_current_a, t.load_priority,
            t.charging_type, t.site_scope,
            (SELECT array_agg(ts.site_id) FROM tariff_sites ts WHERE ts.tariff_id = t.id) AS site_ids,
            cs.charging_kind, cs.site_id
@@ -653,6 +660,7 @@ export async function sessionGroupHasPaidTariff(
       reservationFeePerMinute: r.reservation_fee_per_minute,
       taxRate: r.tax_rate,
       maxCurrentA: r.max_current_a,
+      loadPriority: r.load_priority,
     })),
   );
 }

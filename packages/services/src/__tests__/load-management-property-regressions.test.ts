@@ -54,6 +54,7 @@ function session(overrides: Partial<EvseSessionInfo> = {}): EvseSessionInfo {
     ratingA: 100,
     tariffId: null,
     tariffMaxCurrentA: null,
+    tariffLoadPriority: 5,
     phases: 'L1L2L3',
     startedAt: new Date('2026-11-24T09:00:00Z'),
     measuredPhases: 'L1L2L3',

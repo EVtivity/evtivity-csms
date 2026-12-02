@@ -177,6 +177,7 @@ describe('buildPlanInput tariff current limits', () => {
           ratingA: 32,
           tariffId: 'trf_1',
           tariffMaxCurrentA: 6,
+          tariffLoadPriority: 5,
           phases: null,
           startedAt: new Date(NOW),
         },
