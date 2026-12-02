@@ -17,6 +17,11 @@
 import { eq, and, ne, or, type SQL } from 'drizzle-orm';
 import { cardMayAuthorizeVehicleId } from '@evtivity/lib/vehicle-id';
 import { CARD_MONTHLY_LIMIT_REASON as CARD_MONTHLY_LIMIT } from '@evtivity/lib/fleet-card';
+import {
+  CARD_CHARGE_SCOPE_REASON,
+  USAGE_LIMIT_REASON,
+  usageLimitAuthorizeStatus,
+} from '@evtivity/lib/fleet-usage-limits';
 import { pickStationTokenRows, stationTokenCondition } from './station-token-match.js';
 import {
   client,
@@ -24,6 +29,10 @@ import {
   loadDriverAccountCredit,
   loadFleetCardAccountCredit,
   readCardMonthlyLimit,
+  readUsageLimits,
+  spendLeftCents,
+  loadCardChargePlace,
+  resolveAccountBilling,
   driverTokens,
   drivers,
   resolveOcpiTokenOwner,
@@ -110,7 +119,9 @@ export async function authorizeToken(
   decision = await checkConcurrentTransaction(input, rules, decision, logger);
   decision = applyPrepaidCredit(decision);
   decision = await checkAccountCredit(input, rules, decision, logger);
-  return checkCardMonthlyLimit(input, rules, decision, logger);
+  decision = await checkCardMonthlyLimit(input, rules, decision, logger);
+  decision = await checkChargeScope(input, rules, decision, logger);
+  return checkUsageLimitsStep(input, rules, decision, logger);
 }
 
 /**
@@ -959,6 +970,112 @@ async function checkCardMonthlyLimit(
     logger.warn(
       { err, stationId: input.stationId, idToken: input.token.value },
       'Fleet card monthly limit lookup failed; keeping the decision',
+    );
+    return decision;
+  }
+}
+
+/**
+ * A fleet card outside its charge scope at this station (the fleet's
+ * stations or the card's sites only) is refused in every context that starts a session:
+ * 2.1 NotAtThisLocation, 1.6 Blocked, reason card_charge_scope. The 2.1
+ * Started answer refuses it too, so the station ends the transaction; the
+ * payment gate stops it again. A failed read keeps the decision (warn).
+ */
+async function checkChargeScope(
+  input: AuthorizeTokenInput,
+  rules: AuthorizeContextRules,
+  decision: AuthorizeDecision,
+  logger: Logger,
+): Promise<AuthorizeDecision> {
+  if (
+    rules.accountCredit === 'off' ||
+    decision.status !== 'accepted' ||
+    decision.fleetCardFleetId == null ||
+    decision.matchedTokenId == null ||
+    input.stationDbId == null
+  ) {
+    return decision;
+  }
+  try {
+    const place = await loadCardChargePlace(client, decision.matchedTokenId, input.stationDbId);
+    if (place == null || place.allowed) return decision;
+    return {
+      ...decision,
+      status: 'not_at_this_location',
+      outcome: 'not_at_this_location',
+      reason: CARD_CHARGE_SCOPE_REASON,
+      echoGroupId: false,
+    };
+  } catch (err) {
+    logger.warn(
+      { err, stationId: input.stationId, idToken: input.token.value },
+      'Fleet card charge scope lookup failed; keeping the decision',
+    );
+    return decision;
+  }
+}
+
+/**
+ * The usage limits of the card, the fleet that bills the session on account
+ * and its member (daily session count, sessions at once, energy, pool and
+ * member spending): in a context that refuses, a reached limit answers 2.1
+ * NotAtThisTime (daily count), ConcurrentTx (at once) or NoCredit (energy,
+ * spending), 1.6 Blocked or ConcurrentTx, reason usage_limit. In the 2.1
+ * Started context (annotate) nothing is refused: a session billed on account
+ * to a fleet with a pool or member spending limit is marked (accountFleetId),
+ * so the response waits for the gate and sends the session's ceiling as
+ * transactionLimit.maxCost, as for a fleet credit limit. Read without a
+ * lock; the payment gate checks again under the fleet row lock. A failed
+ * read keeps the decision (warn).
+ */
+async function checkUsageLimitsStep(
+  input: AuthorizeTokenInput,
+  rules: AuthorizeContextRules,
+  decision: AuthorizeDecision,
+  logger: Logger,
+): Promise<AuthorizeDecision> {
+  if (
+    rules.accountCredit === 'off' ||
+    decision.status !== 'accepted' ||
+    decision.prepaid ||
+    (decision.matchedTokenId == null && decision.matchedDriverId == null)
+  ) {
+    return decision;
+  }
+  try {
+    const fleetId =
+      decision.fleetCardFleetId ??
+      (decision.matchedDriverId != null
+        ? ((await resolveAccountBilling(client, decision.matchedDriverId))?.fleetId ?? null)
+        : null);
+    const usage = await readUsageLimits(
+      client,
+      {
+        tokenId: decision.fleetCardFleetId != null ? decision.matchedTokenId : null,
+        fleetId,
+        driverId: decision.matchedDriverId,
+      },
+      {
+        excludeTransaction:
+          input.transactionId != null
+            ? { stationId: input.stationId, transactionId: input.transactionId }
+            : undefined,
+      },
+    );
+    if (usage == null) return decision;
+    if (rules.accountCredit === 'annotate') {
+      return fleetId != null && decision.accountFleetId == null && spendLeftCents(usage) != null
+        ? { ...decision, accountFleetId: fleetId }
+        : decision;
+    }
+    if (usage.reached == null) return decision;
+    const status = usageLimitAuthorizeStatus(usage.reached.kind);
+    return { ...decision, status, outcome: status, reason: USAGE_LIMIT_REASON, echoGroupId: false };
+  } catch (err) {
+    logger.warn(
+      { err, stationId: input.stationId, idToken: input.token.value },
+      'Fleet usage limit lookup failed; keeping the decision',
     );
     return decision;
   }

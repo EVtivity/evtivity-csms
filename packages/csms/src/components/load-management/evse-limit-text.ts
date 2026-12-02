@@ -19,6 +19,8 @@ export interface EvseLimitView {
   phaseToUse?: number | null;
   /** An EVSE without a session on a station on EVSE Default Limits: the limit is its default. */
   idle?: boolean;
+  /** What held the limit (tariff_limit, station_share, unit_budget, ...). */
+  reason?: string;
   /** When this EVSE limit was last sent (ISO 8601). */
   limitAt?: string | null;
   /** The profile id the station holds for this limit; null: none sent. */

@@ -139,6 +139,8 @@ export const dbState = (() => {
 
   const db = {
     select: vi.fn(() => makeSelectChain()),
+    // The newest finished Charging Limit Check per station (the pause proof read).
+    selectDistinctOn: vi.fn(() => makeSelectChain()),
     insert: vi.fn((table: { __table?: string }) => ({
       values: vi.fn((values: unknown) => {
         insertCalls.push({ table: table.__table ?? 'unknown', values });

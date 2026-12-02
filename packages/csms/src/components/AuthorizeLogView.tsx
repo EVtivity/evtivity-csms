@@ -56,6 +56,8 @@ const OUTCOMES = [
   'expired',
   'no_credit',
   'concurrent_tx',
+  'not_at_this_location',
+  'not_at_this_time',
   'unknown',
   'db_error',
 ] as const;
@@ -68,6 +70,8 @@ function outcomeVariant(outcome: string): 'success' | 'destructive' | 'warning' 
     case 'blocked':
     case 'expired':
     case 'no_credit':
+    case 'not_at_this_location':
+    case 'not_at_this_time':
       return 'destructive';
     case 'db_error':
       return 'warning';

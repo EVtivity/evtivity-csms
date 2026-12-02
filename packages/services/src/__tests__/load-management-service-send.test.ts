@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { dbState, pubsubState } from './helpers/load-management-service-mocks.js';
-import { computeHierarchicalAllocation } from '../load-management-allocation.js';
+import { computeHierarchicalAllocation } from '../load-management-rules.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import {
   dispatchAllocationSend,
@@ -935,7 +935,7 @@ describe('raises wait for the stations to confirm the cuts', () => {
       stationDbId: 'sta_3',
       allocatedKw: 4.14,
       currentDrawKw: 0,
-      limitedBy: 'idle_allowance',
+      limitedBy: 'idle',
     };
     const { cuts, raises } = splitCutsAndRaises(
       [allocations[1] as AllocationResult, first],

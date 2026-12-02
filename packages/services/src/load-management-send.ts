@@ -19,7 +19,6 @@ import { entriesAfterFailures } from './load-limit-failures.js';
 import {
   entriesForCuts,
   entriesForRaises,
-  cutsBeforeRaises,
   defaultReleaseKey,
   RaiseBasisChanged,
   SendClassificationChanged,
@@ -48,7 +47,7 @@ import {
   chargingNeedsProfileId,
   loadManagementDefaultProfileId,
 } from '@evtivity/lib/charging-profile-ids';
-import { stationProfileWatts } from './evse-limits.js';
+import { cutsBeforeRaises, lowersLimit, stationProfileWatts } from './load-management-rules.js';
 import { buildEvseDefaultProfile, buildEvseLimitProfile } from './evse-limit-profiles.js';
 import type {
   EvseDefaultCommand,
@@ -68,7 +67,6 @@ import {
 } from './load-management-rate-units.js';
 import {
   type AllocationResult,
-  EPSILON_KW,
   type HierarchyNode,
   type ChargingRateUnit,
 } from './load-management-model.js';
@@ -437,20 +435,7 @@ export function limitCommands(
  */
 export const LOAD_MANAGEMENT_CUT_CONFIRM_MS = 5_000;
 
-/** How often the worker runs the cycle for every enabled site. */
-export const LOAD_MANAGEMENT_CYCLE_MS = 10_000;
-
 class CutNotPublished extends Error {}
-
-/**
- * True for a cut that lowers what its station may hold: a lower limit, or one
- * whose previous limit is unknown. An unchanged limit lowers nothing, so no
- * raise needs to wait for its answer.
- */
-function lowersLimit(command: PreparedLimitCommand): boolean {
-  const previousKw = command.source.command.previousKw;
-  return previousKw == null || command.enforcedKw < previousKw - EPSILON_KW;
-}
 
 /**
  * Publishes one cut and waits for its station's answer. `published` settles
@@ -765,7 +750,9 @@ export async function dispatchAllocationSend(
   ): Promise<PreparedLimitCommand[]> => {
     if (raiseCount === 0) return publishAll(group);
     const pending = group.map((c) =>
-      lowersLimit(c) && !reserved.has(c.stationDbId) ? publishConfirmedCut(pubsub, c, log) : null,
+      lowersLimit(c.enforcedKw, c.source.command.previousKw) && !reserved.has(c.stationDbId)
+        ? publishConfirmedCut(pubsub, c, log)
+        : null,
     );
     for (const [i, wait] of pending.entries()) {
       const command = group[i];

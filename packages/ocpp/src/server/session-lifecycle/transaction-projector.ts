@@ -2575,6 +2575,7 @@ export class TransactionProjector {
       // session is over. Without this the Map grows unbounded over the
       // process lifetime.
       this.state.costUpdated.forget(sessionRow.id as string);
+      this.state.energyLimit.forget(sessionRow.id as string);
     } else {
       this.state.txBuffer.add(stationId, transactionId, event);
     }

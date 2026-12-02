@@ -850,3 +850,149 @@ describe('RFID card monthly limit member notice', () => {
     expect(mockCardNotice).not.toHaveBeenCalled();
   });
 });
+
+describe('usage limit and charge scope stops', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    calls.length = 0;
+    mockPublishOcppCommand.mockImplementation(() => {
+      calls.push('publish');
+      return Promise.resolve();
+    });
+    mockDispatchOneShot.mockImplementation(() => {
+      calls.push('message');
+      return Promise.resolve();
+    });
+    mockFaultUnbilledSession.mockImplementation(() => {
+      calls.push('fault');
+      return Promise.resolve(true);
+    });
+    mockDispatchDriver.mockImplementation(() => {
+      calls.push('notice');
+      return Promise.resolve();
+    });
+    mockEnqueueRefusedStartStop.mockImplementation(() => {
+      calls.push('enqueue');
+      return Promise.resolve();
+    });
+  });
+
+  for (const [reason, state] of [
+    ['CardChargeScope', 'card_charge_scope'],
+    ['UsageLimit', 'usage_limit'],
+  ] as const) {
+    describe(reason, () => {
+      it('faults unbilled and closes segments before it publishes, then shows its message', async () => {
+        const h = makeHarness();
+        await stopSessionForPayment(h.deps, target, reason);
+        expect(calls).toEqual(['fault', 'segments', 'publish', 'settings', 'message', 'audit']);
+        expect(mockFaultUnbilledSession).toHaveBeenCalledWith(h.sql, {
+          sessionId: 'sess-1',
+          reason,
+          endedAt: expect.any(Date) as Date,
+        });
+        expect(mockPublishOcppCommand).toHaveBeenCalledWith(h.pubsub, {
+          stationId: 'CS-1',
+          action: 'RequestStopTransaction',
+          payload: { transactionId: 'tx-1' },
+        });
+        expect(mockDispatchOneShot).toHaveBeenCalledWith(
+          h.pubsub,
+          h.sql,
+          expect.objectContaining({ state, stationOcppId: 'CS-1' }),
+          { ttlSeconds: 30, autoClearMs: 30_000 },
+        );
+        expect(h.audit).toHaveBeenCalledWith('sess-1', `faulted: ${reason}`);
+        expect(mockDispatchDriver).not.toHaveBeenCalled();
+        expect(mockCardNotice).not.toHaveBeenCalled();
+      });
+
+      it('a refused start waits for the station: the stop and its message go to the delayed job', async () => {
+        const h = makeHarness();
+        await stopSessionForPayment(h.deps, target, reason, { startRefused: true });
+        expect(calls).toEqual(['fault', 'segments', 'enqueue', 'audit']);
+        expect(mockEnqueueRefusedStartStop).toHaveBeenCalledWith(target, state);
+        expect(mockPublishOcppCommand).not.toHaveBeenCalled();
+        expect(mockDispatchOneShot).not.toHaveBeenCalled();
+      });
+
+      it('a refused start stops at once with its message when the job cannot be queued', async () => {
+        const h = makeHarness();
+        mockEnqueueRefusedStartStop.mockRejectedValueOnce(new Error('NOPERM'));
+        await stopSessionForPayment(h.deps, target, reason, { startRefused: true });
+        expect(calls).toEqual(['fault', 'segments', 'publish', 'settings', 'message', 'audit']);
+        expect(mockDispatchOneShot).toHaveBeenCalledWith(
+          h.pubsub,
+          h.sql,
+          expect.objectContaining({ state }),
+          expect.any(Object),
+        );
+      });
+
+      it('sends no stop for a transaction the station already ended', async () => {
+        const h = makeHarness();
+        await stopSessionForPayment(h.deps, target, reason, {
+          startRefused: true,
+          transactionEnded: true,
+        });
+        expect(mockEnqueueRefusedStartStop).not.toHaveBeenCalled();
+        expect(mockPublishOcppCommand).not.toHaveBeenCalled();
+        expect(mockFaultUnbilledSession).toHaveBeenCalledTimes(1);
+      });
+    });
+  }
+
+  describe('UsageLimit at the ceiling (energy or spending limit while charging)', () => {
+    function claimHarness(claimed: boolean): Harness {
+      const h = makeHarness();
+      const read = h.sql.getMockImplementation();
+      h.sql.mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('?').includes('SET stopped_reason')) {
+          calls.push('claim');
+          return Promise.resolve(
+            claimed ? [{ driver_id: 'drv-1', id_token: 'CARD-1', cost_ceiling_cents: 900 }] : [],
+          );
+        }
+        return read != null ? read(strings, ...values) : Promise.resolve([]);
+      });
+      return h;
+    }
+
+    it('claims the stop without a fault (billed up to the stop), publishes, then shows usage_limit', async () => {
+      const h = claimHarness(true);
+      await stopSessionForPayment(h.deps, target, 'UsageLimit', { atCeiling: true });
+      expect(calls).toEqual(['claim', 'publish', 'settings', 'message']);
+      expect(h.sql.mock.calls[0]?.slice(1)).toEqual(['UsageLimit', 'sess-1', 'any', 'any']);
+      expect(mockFaultUnbilledSession).not.toHaveBeenCalled();
+      expect(mockDispatchOneShot).toHaveBeenCalledWith(
+        h.pubsub,
+        h.sql,
+        expect.objectContaining({ state: 'usage_limit' }),
+        expect.any(Object),
+      );
+      expect(h.audit).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when another call claimed the stop', async () => {
+      const h = claimHarness(false);
+      await stopSessionForPayment(h.deps, target, 'UsageLimit', { atCeiling: true });
+      expect(calls).toEqual(['claim']);
+      expect(mockPublishOcppCommand).not.toHaveBeenCalled();
+      expect(mockDispatchOneShot).not.toHaveBeenCalled();
+    });
+  });
+
+  it('ceilingStopReason names UsageLimit when a spending limit binds the ceiling', () => {
+    expect(
+      ceilingStopReason({ billingMode: 'account', tokenId: 'tok-1', usageLimitBound: true }),
+    ).toBe('UsageLimit');
+    expect(
+      ceilingStopReason({
+        billingMode: 'account',
+        tokenId: 'tok-1',
+        cardLimitBound: true,
+        usageLimitBound: true,
+      }),
+    ).toBe('CardMonthlyLimit');
+  });
+});

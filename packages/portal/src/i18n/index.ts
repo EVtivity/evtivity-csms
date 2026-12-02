@@ -40,7 +40,7 @@ void i18n.use(initReactI18next).init({
   interpolation: {
     escapeValue: false,
   },
-  initImmediate: false,
+  initAsync: false,
 });
 
 // Resolves once the saved language bundle is loaded and active. main.tsx waits for it before

@@ -9,7 +9,7 @@ import {
   type LimitRecord,
 } from '@evtivity/lib/load-limit-state';
 import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/lib/energy-supply';
-import { LOAD_MANAGEMENT_CYCLE_MS } from '../load-management-send.js';
+import { LOAD_MANAGEMENT_CYCLE_MS } from '../load-management-model.js';
 import {
   CREDIT_CLOCK_MARGIN_MS,
   creditClearDue,

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   issueSessionCdr: vi.fn(),
   pushCdr: vi.fn(),
   pushLegacyEvseRemoval: vi.fn(),
+  pushFleetCardInvalidation: vi.fn(),
   isRoamingEnabled: vi.fn(),
   inOperatorStation: vi.fn(),
 }));
@@ -46,7 +47,7 @@ vi.mock('@evtivity/database', async () => {
     ocpiCdrBackfill: { id: {}, completedAt: {} },
     ocpiCdrs: { ocpiCdrId: {}, isCredit: {}, chargingSessionId: {}, pushStatus: {}, createdAt: {} },
     ocpiPartnerEndpoints: { partnerId: {}, module: {}, interfaceRole: {} },
-    ocpiPartners: { id: {}, status: {}, legacyEvseUidsRemovedAt: {} },
+    ocpiPartners: { id: {}, status: {}, legacyEvseUidsRemovedAt: {}, fleetCardsInvalidatedAt: {} },
     ocpiRoamingSessions: { chargingSessionId: {} },
     isRoamingEnabled: mocks.isRoamingEnabled,
     pruneRemovedOcpiEvses: vi.fn(async () => undefined),
@@ -59,6 +60,7 @@ vi.mock('../services/cdr.service.js', () => ({
 }));
 vi.mock('../services/push.service.js', () => ({
   pushLegacyEvseRemoval: mocks.pushLegacyEvseRemoval,
+  pushFleetCardInvalidation: mocks.pushFleetCardInvalidation,
   isPushJobName: (name: string) => name.startsWith('push-'),
   processPushJob: vi.fn(async () => undefined),
   pushJobOptions: (id: string) => ({
@@ -74,6 +76,7 @@ const {
   runCdrBackfillStep,
   runCdrSweep,
   runLegacyEvseRemovalJob,
+  runFleetCardInvalidationJob,
   scheduleSessionCdr,
   processOcpiCdrJob,
 } = await import('../services/cdr-jobs.js');
@@ -138,6 +141,27 @@ describe('runCdrPushJob', () => {
     await expect(runCdrPushJob('cdr-c1')).rejects.toThrow('push failed');
     mocks.pushCdr.mockResolvedValue('sent');
     await expect(runCdrPushJob('cdr-c1')).resolves.toBeUndefined();
+  });
+});
+
+describe('runFleetCardInvalidationJob (M1)', () => {
+  it('marks the partner done after every member-held fleet card was pushed invalid', async () => {
+    mocks.pushFleetCardInvalidation.mockResolvedValue(4);
+    await runFleetCardInvalidationJob('opr_1');
+    expect(mocks.pushFleetCardInvalidation).toHaveBeenCalledWith('opr_1');
+    expect(updates).toEqual([{ fleetCardsInvalidatedAt: expect.any(Date) }]);
+  });
+
+  it('leaves the marker unset when the partner has no Tokens receiver', async () => {
+    mocks.pushFleetCardInvalidation.mockResolvedValue(null);
+    await runFleetCardInvalidationJob('opr_1');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('propagates a failed push for a retry and leaves the marker unset', async () => {
+    mocks.pushFleetCardInvalidation.mockRejectedValue(new Error('partner 3000'));
+    await expect(runFleetCardInvalidationJob('opr_1')).rejects.toThrow('partner 3000');
+    expect(updates).toHaveLength(0);
   });
 });
 
@@ -224,8 +248,20 @@ describe('runCdrSweep', () => {
       ],
       [{ ocpiCdrId: 'cdr-c1' }],
       [{ id: 'opr_1' }],
+      [{ id: 'opr_2' }],
     ];
     await runCdrSweep(queue as never);
+    // Once per partner with a Tokens receiver and no marker; a final failure
+    // frees the job id, so the next sweep adds it again.
+    expect(queue.add).toHaveBeenCalledWith(
+      'fleet-card-invalidation',
+      { partnerId: 'opr_2' },
+      expect.objectContaining({
+        jobId: 'fleet-card-invalidation-opr_2',
+        removeOnComplete: true,
+        removeOnFail: true,
+      }),
+    );
     expect(queue.add).toHaveBeenCalledWith(
       'cdr',
       { sessionId: 'ses_1' },
@@ -268,5 +304,11 @@ describe('processOcpiCdrJob', () => {
     );
     expect(mocks.issueSessionCdr).toHaveBeenCalledWith('ses_1');
     expect(mocks.pushLegacyEvseRemoval).toHaveBeenCalledWith('opr_1');
+    mocks.pushFleetCardInvalidation.mockResolvedValue(null);
+    await processOcpiCdrJob(
+      { name: 'fleet-card-invalidation', data: { partnerId: 'opr_2' } } as never,
+      queue as never,
+    );
+    expect(mocks.pushFleetCardInvalidation).toHaveBeenCalledWith('opr_2');
   });
 });

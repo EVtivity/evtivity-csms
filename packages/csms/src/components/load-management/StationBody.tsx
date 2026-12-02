@@ -14,6 +14,7 @@ import { AllocationBar } from './AllocationBar';
 import { FactRow } from './FactRow';
 import { StationLimitProfiles } from './StationLimitProfiles';
 import { capacityValue } from './infrastructure-detail-format';
+import { formatNumber } from '@/lib/formatting';
 
 const PRIORITIES = Array.from({ length: 10 }, (_, i) => i + 1);
 
@@ -50,7 +51,9 @@ export function StationBody({
     onSuccess: invalidate,
   });
   const priority = station.loadPriority ?? DEFAULT_PRIORITY;
-  const capacityKw = station.allocatedLimitKw ?? station.maxPowerKw;
+  const maxKw = station.stationMaxKw ?? station.maxPowerKw;
+  const allocatedKw = station.allocatedLimitKw;
+  const barLimitKw = allocatedKw ?? maxKw;
   const priorityEditable = canWrite && strategy === 'priority_based';
   const writeError = priorityMutation.error;
 
@@ -63,15 +66,19 @@ export function StationBody({
             ? t('sites.levelL2')
             : t('common.na')}
       </FactRow>
-      <FactRow label={t('loadManagement.capacity')}>
-        {capacityKw > 0
-          ? capacityValue(t, {
-              currentDrawKw: station.currentDrawKw,
-              maxContinuousKw: capacityKw,
-            })
+      <FactRow label={t('loadManagement.stationMaxPower')}>
+        {maxKw > 0
+          ? allocatedKw == null
+            ? capacityValue(t, { currentDrawKw: station.currentDrawKw, maxContinuousKw: maxKw })
+            : `${formatNumber(maxKw, 1)} kW`
           : t('stations.maxPowerUnknown')}
       </FactRow>
-      {capacityKw > 0 && <AllocationBar currentKw={station.currentDrawKw} limitKw={capacityKw} />}
+      {allocatedKw != null && (
+        <FactRow label={t('loadManagement.allocated')}>
+          {capacityValue(t, { currentDrawKw: station.currentDrawKw, maxContinuousKw: allocatedKw })}
+        </FactRow>
+      )}
+      {barLimitKw > 0 && <AllocationBar currentKw={station.currentDrawKw} limitKw={barLimitKw} />}
       {strategy === 'priority_based' && (
         <div className="grid gap-2">
           <HintedLabel

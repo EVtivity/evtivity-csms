@@ -198,6 +198,56 @@ export async function activateDriverPortal(
   await endDriverSessions(driverId);
 }
 
+/**
+ * The first password of a driver without portal access, set through a fleet
+ * invitation registration (the emailed token proves the mailbox, like the
+ * portal invite). Runs in the caller's transaction; false when the driver has
+ * a password already or is inactive. Also revokes the driver's open portal
+ * invites. Call `finishInvitationActivation` after the commit.
+ */
+export async function setFirstPasswordFromInvitation(
+  tx: Pick<typeof db, 'update'>,
+  driverId: string,
+  passwordHash: string,
+  now: Date,
+): Promise<boolean> {
+  const [driver] = await tx
+    .update(drivers)
+    .set({ passwordHash, emailVerified: true, updatedAt: now })
+    .where(and(eq(drivers.id, driverId), isNull(drivers.passwordHash), eq(drivers.isActive, true)))
+    .returning({ id: drivers.id });
+  if (driver == null) return false;
+  await tx
+    .update(userTokens)
+    .set({ revokedAt: now })
+    .where(
+      and(
+        eq(userTokens.driverId, driverId),
+        eq(userTokens.type, PORTAL_INVITE),
+        isNull(userTokens.revokedAt),
+      ),
+    );
+  return true;
+}
+
+/** After the commit of `setFirstPasswordFromInvitation`: audit and end every session. */
+export async function finishInvitationActivation(driverId: string, log: Logger): Promise<void> {
+  await writeAudit(
+    AUDIT_TABLE,
+    {
+      entityId: driverId,
+      entityIdSnapshot: driverId,
+      action: 'portal_activated',
+      actor: 'driver',
+      actorDriverId: driverId,
+      notes: 'Registered through a fleet invitation',
+    },
+    db,
+    log,
+  );
+  await endDriverSessions(driverId);
+}
+
 export async function getPortalAccess(
   driverId: string,
 ): Promise<{ status: PortalAccessStatus; inviteExpiresAt: Date | null }> {

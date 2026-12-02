@@ -29,7 +29,8 @@ import { getOutboundToken } from '../lib/outbound-token.js';
 import { config } from '../lib/config.js';
 import { transformLocation } from '../transformers/location.transformer.js';
 import { ocpiTokenTypeOf, transformToken } from '../transformers/token.transformer.js';
-import { loadEmspTokens, loadEmspTombstones } from './emsp-tokens.js';
+import { loadEmspTokens, loadEmspTombstones, memberHeldFleetCardIds } from './emsp-tokens.js';
+import type { EmspTokenRow } from '../transformers/token.transformer.js';
 import { resolvePartnerVersion } from '../lib/ocpi-version.js';
 import { cpoSessionLink, renderCpoSession, syncCpoSessionRow } from './cpo-sessions.js';
 import { connectorTariffIds } from './connector-tariffs.js';
@@ -668,6 +669,26 @@ async function pushTokensToPartner(job: TokenPushJob): Promise<void> {
   const partnerId = job.partnerId;
   const target = await partnerTarget(partnerId, 'tokens');
   if (target == null) return;
+  const { sent, failure } = await putTokens(target, tokens);
+  if (failure == null) {
+    await logSync(partnerId, 'tokens', 'push_update', 'completed', sent);
+    return;
+  }
+  logger.error({ partnerId, err: failure, sent }, 'Failed to push token update');
+  await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, failure.message);
+  throw failure;
+}
+
+/**
+ * PUTs each token to the partner's Tokens receiver; returns the count sent and
+ * the first failure. With `clientErrorIsDone`, a partner client error (2xxx,
+ * it refuses that token for good) counts as done instead of a failure.
+ */
+async function putTokens(
+  target: PartnerTarget,
+  tokens: readonly EmspTokenRow[],
+  options: { clientErrorIsDone?: boolean } = {},
+): Promise<{ sent: number; failure: Error | null }> {
   const version = resolvePartnerVersion(target.version);
   const client = createOcpiClient(target.token, target);
   let sent = 0;
@@ -686,16 +707,43 @@ async function pushTokensToPartner(job: TokenPushJob): Promise<void> {
       assertAccepted(response, 'token');
       sent++;
     } catch (err) {
+      if (options.clientErrorIsDone === true && err instanceof UnrecoverableError) {
+        logger.warn({ err, idToken: token.idToken }, 'Partner refused a fleet card invalidation');
+        continue;
+      }
       failure ??= err instanceof Error ? err : new Error(String(err));
     }
   }
-  if (failure == null) {
-    await logSync(partnerId, 'tokens', 'push_update', 'completed', sent);
-    return;
+  return { sent, failure };
+}
+
+/** Fleet cards per read and push step of the one-time invalidation. */
+const FLEET_CARD_INVALIDATION_CHUNK = 500;
+
+/**
+ * Pushes every fleet RFID card a member holds to the partner as valid =
+ * false (once per partner after the v0.1.53 upgrade: those cards were pushed
+ * valid before, and a push-only partner never pulls). A token the partner
+ * refuses with a client error counts as done; a transport or server error
+ * throws, so the caller's job retries. Returns the number sent; null when the
+ * partner has no Tokens receiver or token (nothing to do, it pulls).
+ */
+export async function pushFleetCardInvalidation(partnerId: string): Promise<number | null> {
+  const target = await partnerTarget(partnerId, 'tokens');
+  if (target == null) return null;
+  const ids = await memberHeldFleetCardIds();
+  let sent = 0;
+  for (let i = 0; i < ids.length; i += FLEET_CARD_INVALIDATION_CHUNK) {
+    const tokens = await loadEmspTokens(ids.slice(i, i + FLEET_CARD_INVALIDATION_CHUNK));
+    const step = await putTokens(target, tokens, { clientErrorIsDone: true });
+    sent += step.sent;
+    if (step.failure != null) {
+      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, step.failure.message);
+      throw step.failure;
+    }
   }
-  logger.error({ partnerId, err: failure, sent }, 'Failed to push token update');
-  await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, failure.message);
-  throw failure;
+  await logSync(partnerId, 'tokens', 'push_update', 'completed', sent);
+  return sent;
 }
 
 /** One push job per connected partner for a token change. */

@@ -32,6 +32,8 @@ export interface CircuitStationStatus {
   /** The allocated value is power kept for the station as a fixed load, not a limit sent to it. */
   limitReserved?: boolean;
   maxPowerKw: number;
+  /** The most the station can draw as load management counts it (unit budgets included). */
+  stationMaxKw?: number;
   loadPriority?: number;
   loadMinPowerKw?: number | null;
   /** The station has a DC EVSE: only then can a minimum power be set. */

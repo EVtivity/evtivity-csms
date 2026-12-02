@@ -3,7 +3,7 @@
 
 import type { LoadAllocationEntryInput } from '@evtivity/database';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
-import { effectiveBalancingMode } from './evse-limits.js';
+import { effectiveBalancingMode } from './load-management-rules.js';
 import type { AllocationSend, PreparedLimitCommand } from './load-management-send.js';
 import type { ChargingRateUnit, StationPowerInfo } from './load-management-model.js';
 

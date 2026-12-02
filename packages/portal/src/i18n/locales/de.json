@@ -742,8 +742,14 @@
     "EVSE_RESERVED": "Der EVSE hat eine aktive oder bevorstehende Reservierung. Storniere sie, bevor du den EVSE stilllegst.",
     "FAVORITE_NOT_FOUND": "Favorit nicht gefunden",
     "FLEET_CREDIT_LIMIT_REACHED": "Das Kreditlimit der Flotte, über die deine Ladevorgänge abgerechnet werden, ist erreicht. Wende dich an deinen Flottenverwalter.",
+    "FLEET_USAGE_LIMIT_REACHED": "Ein Nutzungslimit der Flotte, über die dein Laden abgerechnet wird, ist erreicht.",
+    "FLEET_CHARGE_SCOPE_NOT_ALLOWED": "Deine Flotte erlaubt das Laden an dieser Station nicht. Wende dich an deinen Flottenverwalter.",
     "FLEET_DISABLED": "Flotte ist deaktiviert",
     "FLEET_USER_NO_FLEETS": "Ihnen sind keine Flotten zugewiesen. Wenden Sie sich an Ihren Betreiber.",
+    "FLEET_INVITATION_NOT_FOUND": "Die Flotteneinladung wurde nicht gefunden.",
+    "FLEET_INVITATION_NOT_PENDING": "Diese Einladung ist nicht mehr offen. Sie wurde angenommen, abgelehnt, widerrufen oder ist abgelaufen.",
+    "FLEET_INVITATION_RATE_LIMITED": "Es wurden zu viele Einladungen gesendet. Versuchen Sie es später erneut.",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "Ein Konto mit dieser E-Mail-Adresse besteht bereits. Melden Sie sich im Fahrerportal an, um die Einladung anzunehmen.",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Ein Prozess einer älteren Version ist noch verbunden. Schließe das Upgrade ab und ändere dann die Abrechnung der Flotte.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Die Versionsprüfung des Workers ist in letzter Zeit nicht gelaufen, daher lässt sich das Upgrade nicht bestätigen. Prüfe, ob der Worker läuft, und ändere dann die Abrechnung der Flotte.",
     "FLEET_BILLING_CONTACT_REQUIRED": "Die Flotte benötigt mindestens einen Rechnungskontakt für die automatische Rechnungsstellung und den Rechnungsversand per E-Mail.",
@@ -1104,7 +1110,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Diese Ladelimit-Prüfung hat diese Methode nicht bestanden.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen.",
     "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Die Mindestleistung ({{minPowerKw}} kW) überschreitet die Dauerleistung von {{nodeName}} ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW)."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",
@@ -1722,5 +1728,34 @@
   "connectorTypeNames": {
     "other": "Sonstige",
     "pantograph": "Stromabnehmer"
+  },
+  "fleetInvitations": {
+    "title": "Flotteneinladungen",
+    "loadFailed": "Die Einladung konnte nicht geladen werden.",
+    "empty": "Du hast keine offenen Flotteneinladungen.",
+    "accept": "Annehmen",
+    "decline": "Ablehnen",
+    "accepted": "Du bist der Flotte beigetreten.",
+    "declined": "Einladung abgelehnt.",
+    "answerFailed": "Die Einladung konnte nicht beantwortet werden.",
+    "acceptTitle": "Der Flotte beitreten",
+    "acceptConfirm": "Du wirst Mitglied der Flotte. Der Flottenmanager sieht deinen Namen und die Ladevorgänge, die die Flotte bezahlt. Nur der Flottenmanager oder der Betreiber kann dich aus der Flotte entfernen.",
+    "declineTitle": "Einladung ablehnen",
+    "declineConfirm": "Die Einladung wird geschlossen und der Absender benachrichtigt. Für einen späteren Beitritt brauchst du eine neue Einladung.",
+    "billingCard": "Nach dem Beitritt bezahlst du deine Ladevorgänge mit deiner eigenen Zahlungsmethode.",
+    "billingFleet": "Nach dem Beitritt werden deine Ladevorgänge {{fleet}} in Rechnung gestellt. Du brauchst keine Zahlungskarte.",
+    "billingMember": "Nach dem Beitritt werden deine Ladevorgänge über das Konto von {{fleet}} abgerechnet und dir monatlich in Rechnung gestellt.",
+    "company": "Unternehmen: {{company}}",
+    "invitedBy": "Eingeladen von {{name}}",
+    "expires": "Läuft am {{date}} ab",
+    "notice": "Offene Flotteneinladungen: {{count}}. Tippe, um zu antworten.",
+    "joinTitle": "Einer Flotte beitreten",
+    "invalidLink": "Dieser Einladungslink ist ungültig. Er wurde verwendet, widerrufen oder ist abgelaufen.",
+    "askAgain": "Bitte deinen Flottenmanager um eine neue Einladung.",
+    "registered": "Dein Konto ist bereit und du bist {{fleet}} beigetreten. Melde dich an, um zu laden.",
+    "signInToAccept": "{{email}} hat bereits ein Fahrerkonto. Melde dich an und nimm die Einladung auf der Seite Flotteneinladungen an.",
+    "createAndJoin": "Konto erstellen und beitreten",
+    "firstNameRequired": "Gib deinen Vornamen ein.",
+    "lastNameRequired": "Gib deinen Nachnamen ein."
   }
 }

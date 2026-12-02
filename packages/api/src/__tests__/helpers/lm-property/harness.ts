@@ -4,6 +4,7 @@
 import { currentLoadManagementFence } from '@evtivity/database/src/lib/load-management-fence.js';
 import { type ModelProfile, type ModelStation, type ModelUnit } from './station-physics.js';
 import { SITE_ID } from './site-model.js';
+import type { FloorWindowState } from './floor-window.js';
 
 // The property test harness: one model site runs through real load
 // management cycles (`runSiteLoadManagement`, both claims, the send, the
@@ -68,7 +69,7 @@ export interface StoredProfileRow {
   profileData: Record<string, unknown>;
 }
 
-export interface Harness {
+export interface Harness extends FloorWindowState {
   row: SiteRow;
   models: ModelStation[];
   violations: string[];
@@ -78,20 +79,32 @@ export interface Harness {
   pending: Map<string, Command[]>;
   /** The commands and answers of the case, for a violation message. */
   trace: string[];
-  /** D6: the transactions load management ended (their floors count until the car leaves). */
+  /** R4: the transactions load management sent a stop for. */
   stoppedTransactions: Set<string>;
+  /** R4: the last stop sent per transaction, its reply, time and refusals before it. */
+  stopSends?: Map<string, { reply: string; atMs: number; refusals: number }>;
+  /** R3: the transactions the last cycle paused, with the transactions of the site when each paused. */
+  pausedTransactions?: Map<string, { cycle: number; others: Set<string> }>;
+  /** R4: per paused transaction whose car keeps drawing: the first cycle it was seen so. */
+  ignoringSince?: Map<string, number>;
+  /** R3: when each paused transaction was first seen paused (the 15-minute hold). */
+  pauseStartedAtMs?: Map<string, number>;
+  /** Pauses the R3 hold check saw. */
+  pausesChecked?: number;
   /** Cycles started so far (the harness loop's own count). */
   cyclesStarted: number;
   /** Per published command id: `cyclesStarted` when it went out. */
   commandCycles: Map<string, number>;
+  /**
+   * Per limit record command the CSMS wrote as failed (refused, lost on no
+   * answer, unknown after an error): `cyclesStarted` when it was first written
+   * so (R2 pause window, `limitsOnTheirWay`).
+   */
+  failedLimitCalls?: Map<string, number>;
   /** Per transaction: `cyclesStarted` when its car plugged in (send floors, R3). */
   carArrivals: Map<string, number>;
   /** R1 breaches made entirely of stations counted with no bound (the unavoidable breach). */
   unavoidable: number;
-  /** R1 breaches within the floors of sessions D6 ended that still charge. */
-  stoppedFloorBreaches: number;
-  /** R1 breaches of floors of cars ignoring an accepted 0 A pause before the next reading. */
-  unreadFloorBreaches: number;
   /** Refused 0 A records the refusal check saw (R6). */
   refusedPausesChecked: number;
   /** While a cycle reads: the nodes and unit boxes the harness finds in an unavoidable breach (the cycle must record them). */
@@ -102,6 +115,13 @@ export interface Harness {
   breachRecordsChecked: number;
   /** No breach is allowed (the start check of a case). */
   strictNodes?: boolean;
+  /**
+   * The start check only: the stations on the connector method, which start with no
+   * record and no default sent (I8: each EVSE counts at its rating). The CSMS counts
+   * them with no bound until its first cycle writes their record, so a unit box they
+   * overfill is an unavoidable breach that cycle must record (`checkUnits`).
+   */
+  startUnbound?: ReadonlySet<string>;
   /** Claims and record writes a stale worker tried (refused by the row, as the database does). */
   staleAttempts: number;
   /** Credit profiles (stack level 2) the stations were sent. */
@@ -129,6 +149,8 @@ export interface Harness {
   loggedCreditIds: Map<string, Array<{ id: number; atMs: number }>>;
   /** Clears of a credit profile load management sent. */
   creditClears: number;
+  /** Idle EVSE defaults checked at 0 A (R3 item 5, `checkIdleEvses`). */
+  idleChecked: number;
   publish: (command: Command) => void;
   resultHandlers: Set<(raw: string) => void>;
 }
@@ -149,6 +171,29 @@ export function fakeFenceHolds(): Promise<boolean> {
   return Promise.resolve(h == null ? true : fenceOk(h));
 }
 
+/** Notes each limit record the CSMS now holds as failed (`Harness.failedLimitCalls`). */
+function noteFailedLimits(h: Harness): void {
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const v of value) visit(v);
+      return;
+    }
+    if (value == null || typeof value !== 'object') return;
+    const v = value as Record<string, unknown>;
+    const state = v['state'];
+    const commandId = v['commandId'];
+    if (
+      typeof commandId === 'string' &&
+      (state === 'lost' || state === 'refused' || state === 'unknown')
+    ) {
+      h.failedLimitCalls ??= new Map();
+      if (!h.failedLimitCalls.has(commandId)) h.failedLimitCalls.set(commandId, h.cyclesStarted);
+    }
+    for (const x of Object.values(v)) visit(x);
+  };
+  visit(h.row.appliedAllocations);
+}
+
 /** Fake `claimAndLogAllocations`: the locked, fenced claim of the cycle. */
 export function fakeClaim(input: {
   applied: unknown;
@@ -163,6 +208,7 @@ export function fakeClaim(input: {
   }
   h.row.appliedAllocations =
     input.mergeLocked != null ? input.mergeLocked(h.row.appliedAllocations) : input.applied;
+  noteFailedLimits(h);
   if (input.appliedAt != null) h.row.appliedAt = input.appliedAt;
   return Promise.resolve(true);
 }
@@ -181,6 +227,7 @@ export function fakeWrite(
     return Promise.resolve(false);
   }
   h.row.appliedAllocations = build(h.row.appliedAllocations);
+  noteFailedLimits(h);
   if (options.nullAppliedAt === true) h.row.appliedAt = null;
   return Promise.resolve(true);
 }

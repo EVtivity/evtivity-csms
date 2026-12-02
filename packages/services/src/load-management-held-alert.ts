@@ -3,7 +3,7 @@
 
 import { client, recordUnboundBreach } from '@evtivity/database';
 import { dispatchSystemNotification, type ServiceLogger } from '@evtivity/lib';
-import type { UnboundBreachNode, UnboundBreachReason } from './load-management-unbound-breach.js';
+import type { UnboundBreachNode, UnboundBreachReason } from './load-management-rules.js';
 
 /** System event sent when stations load management cannot bound put a node over its limit. */
 export const LOAD_MANAGEMENT_HELD_EVENT = 'loadManagement.StationHeldCharging';

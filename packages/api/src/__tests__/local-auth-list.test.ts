@@ -84,6 +84,8 @@ vi.mock('@evtivity/database', () => ({
   drivers: {},
   fleets: {},
   isFleetEnabled: vi.fn(async () => true),
+  client: {},
+  cardsOutsideScopeAtStation: vi.fn(async () => new Set<string>()),
   stationLocalAuthVersions: {},
   stationLocalAuthEntries: {},
   writeAudit: vi.fn().mockResolvedValue(undefined),

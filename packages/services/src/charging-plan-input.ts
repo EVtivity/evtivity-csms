@@ -27,7 +27,7 @@ import {
   type PlanSlot,
   type PlanVehicleInput,
 } from '@evtivity/lib/charging-plan';
-import { acSessionKwAt, stationDemandLimitKw } from './load-management-allocation.js';
+import { acSessionKwAt, stationDemandLimitKw } from './load-management-rules.js';
 import { type HierarchyNode, type StationPowerInfo } from './load-management-model.js';
 import { type AppliedAllocation } from './load-limit-records.js';
 import { type PlanMeasureState } from './charging-plan-measurement.js';

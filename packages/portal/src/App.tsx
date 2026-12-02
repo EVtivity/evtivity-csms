@@ -19,6 +19,7 @@ import { Register } from '@/pages/Register';
 import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
 import { Activate } from '@/pages/Activate';
+import { JoinFleet } from '@/pages/JoinFleet';
 import { MfaSetup } from '@/pages/MfaSetup';
 import { PaymentReturn } from '@/pages/PaymentReturn';
 import { PayoutOnboarding, PayoutOnboardingReturn } from '@/pages/PayoutOnboarding';
@@ -36,6 +37,9 @@ const MonthlyStatement = lazy(() =>
   import('@/pages/MonthlyStatement').then((m) => ({ default: m.MonthlyStatement })),
 );
 const Account = lazy(() => import('@/pages/Account').then((m) => ({ default: m.Account })));
+const FleetInvitations = lazy(() =>
+  import('@/pages/FleetInvitations').then((m) => ({ default: m.FleetInvitations })),
+);
 const Invoices = lazy(() => import('@/pages/Invoices').then((m) => ({ default: m.Invoices })));
 const InvoiceDetail = lazy(() =>
   import('@/pages/InvoiceDetail').then((m) => ({ default: m.InvoiceDetail })),
@@ -161,6 +165,7 @@ export function App(): React.JSX.Element {
                 <Route path="/forgot-password" element={<ForgotPassword />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/activate" element={<Activate />} />
+                <Route path="/join-fleet" element={<JoinFleet />} />
                 <Route path="/mfa-setup" element={<MfaSetup />} />
                 <Route path="/payments/return" element={<PaymentReturn />} />
                 <Route path="/payout-onboarding" element={<PayoutOnboarding />} />
@@ -193,6 +198,7 @@ export function App(): React.JSX.Element {
                     <Route path="account/notifications" element={<NotificationPrefs />} />
                     <Route path="account/home-cards" element={<HomeScreen />} />
                     <Route path="account/invoices" element={<Invoices />} />
+                    <Route path="fleet-invitations" element={<FleetInvitations />} />
                     <Route path="account/invoices/:id" element={<InvoiceDetail />} />
                     <Route path="sessions" element={<Sessions />} />
                     <Route path="sessions/:id" element={<SessionDetail />} />

@@ -3,6 +3,7 @@
 
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
 import {
   User,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
   LifeBuoy,
   ChevronRight,
   LogOut,
+  Users,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -23,15 +25,21 @@ import { useAuth } from '@/lib/auth';
 import { useDriverAvatar } from '@/lib/avatar';
 import { DriverAvatar } from '@/components/account/DriverAvatar';
 import { useSupportEnabled } from '@/hooks/use-support-enabled';
+import { usePortalFeatures } from '@/hooks/use-portal-features';
+import { api } from '@/lib/api';
+import { FLEET_INVITATIONS_QUERY_KEY } from '@/lib/fleet-invitations';
+import type { FleetInvitationView } from '@/lib/fleet-invitations';
 
 interface RowProps {
   icon: React.ReactNode;
   title: string;
   to: string;
   divider?: boolean;
+  /** A count shown at the end of the row when above 0. */
+  count?: number;
 }
 
-function Row({ icon, title, to, divider }: RowProps): React.JSX.Element {
+function Row({ icon, title, to, divider, count }: RowProps): React.JSX.Element {
   const navigate = useNavigate();
 
   return (
@@ -46,6 +54,14 @@ function Row({ icon, title, to, divider }: RowProps): React.JSX.Element {
     >
       <span className="text-muted-foreground">{icon}</span>
       <span className="flex-1 text-sm font-medium">{title}</span>
+      {count != null && count > 0 && (
+        <span
+          data-testid="account-row-count"
+          className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground"
+        >
+          {count}
+        </span>
+      )}
       <ChevronRight className="h-4 w-4 text-muted-foreground" />
     </button>
   );
@@ -58,6 +74,14 @@ export function Account(): React.JSX.Element {
   const logout = useAuth((s) => s.logout);
   const { data: avatar } = useDriverAvatar();
   const supportEnabled = useSupportEnabled();
+  const fleetEnabled = usePortalFeatures().data?.fleetEnabled === true;
+  // The open invitations, shared with the Home notice (same query key).
+  const { data: invitations } = useQuery({
+    queryKey: FLEET_INVITATIONS_QUERY_KEY,
+    queryFn: () => api.get<FleetInvitationView[]>('/v1/portal/fleet-invitations'),
+    enabled: fleetEnabled,
+    staleTime: 30_000,
+  });
 
   const fullName = driver != null ? `${driver.firstName} ${driver.lastName}`.trim() : '';
 
@@ -130,6 +154,15 @@ export function Account(): React.JSX.Element {
           to="/account/invoices"
           divider
         />
+        {fleetEnabled && (
+          <Row
+            icon={<Users className="h-5 w-5" />}
+            title={t('fleetInvitations.title')}
+            to="/fleet-invitations"
+            divider
+            count={invitations?.length ?? 0}
+          />
+        )}
         <Row
           icon={<Nfc className="h-5 w-5" />}
           title={t('account.rfidCards')}

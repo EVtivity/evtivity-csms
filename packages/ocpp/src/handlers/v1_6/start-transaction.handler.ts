@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { CARD_CHARGE_SCOPE_REASON, USAGE_LIMIT_REASON } from '@evtivity/lib/fleet-usage-limits';
 import { sql as dsql } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
@@ -174,7 +175,13 @@ export async function handleStartTransaction(
       meterStart: request.meterStart,
       reservationId: request.reservationId,
       ...(vehicleId != null ? { vehicleId } : {}),
-      ...(decision.outcome === 'no_credit' ? { startRefusal: 'no_credit' } : {}),
+      // A start refused for no credit, a fleet card outside its charge scope
+      // or a reached usage limit: the gate waits for the station to end it.
+      ...(decision.outcome === 'no_credit' ||
+      decision.reason === CARD_CHARGE_SCOPE_REASON ||
+      decision.reason === USAGE_LIMIT_REASON
+        ? { startRefusal: 'no_credit' }
+        : {}),
     },
   });
 

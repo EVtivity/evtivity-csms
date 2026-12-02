@@ -125,18 +125,24 @@ export const ERROR_CODES = {
   FLEET_CARD_DEACTIVATED: 'FLEET_CARD_DEACTIVATED',
   FLEET_CARD_DRIVER_NOT_MEMBER: 'FLEET_CARD_DRIVER_NOT_MEMBER',
   FLEET_CARD_NOT_BILLABLE: 'FLEET_CARD_NOT_BILLABLE',
+  FLEET_CHARGE_SCOPE_NOT_ALLOWED: 'FLEET_CHARGE_SCOPE_NOT_ALLOWED',
   FLEET_CHARGING_DISABLED: 'FLEET_CHARGING_DISABLED',
   FLEET_CREDIT_LIMIT_REACHED: 'FLEET_CREDIT_LIMIT_REACHED',
   FLEET_DISABLED: 'FLEET_DISABLED',
   FLEET_HAS_CARDS: 'FLEET_HAS_CARDS',
   FLEET_HAS_OPEN_BILLING: 'FLEET_HAS_OPEN_BILLING',
   FLEET_HAS_RESERVATIONS: 'FLEET_HAS_RESERVATIONS',
+  FLEET_INVITATION_ACCOUNT_EXISTS: 'FLEET_INVITATION_ACCOUNT_EXISTS',
+  FLEET_INVITATION_NOT_FOUND: 'FLEET_INVITATION_NOT_FOUND',
+  FLEET_INVITATION_NOT_PENDING: 'FLEET_INVITATION_NOT_PENDING',
+  FLEET_INVITATION_RATE_LIMITED: 'FLEET_INVITATION_RATE_LIMITED',
   FLEET_INVOICE_NOTHING_TO_BILL: 'FLEET_INVOICE_NOTHING_TO_BILL',
   FLEET_INVOICE_PERIOD_EXISTS: 'FLEET_INVOICE_PERIOD_EXISTS',
   FLEET_NOT_FOUND: 'FLEET_NOT_FOUND',
   FLEET_RESERVATION_ALREADY_CANCELLED: 'FLEET_RESERVATION_ALREADY_CANCELLED',
   FLEET_RESERVATION_CREATE_FAILED: 'FLEET_RESERVATION_CREATE_FAILED',
   FLEET_RESERVATION_NOT_FOUND: 'FLEET_RESERVATION_NOT_FOUND',
+  FLEET_USAGE_LIMIT_REACHED: 'FLEET_USAGE_LIMIT_REACHED',
   FLEET_USER_NO_FLEETS: 'FLEET_USER_NO_FLEETS',
   FLEET_USER_PERMISSION_NOT_ALLOWED: 'FLEET_USER_PERMISSION_NOT_ALLOWED',
   FORBIDDEN: 'FORBIDDEN',
@@ -569,18 +575,24 @@ export type ErrorCode =
   | 'FLEET_CARD_DEACTIVATED'
   | 'FLEET_CARD_DRIVER_NOT_MEMBER'
   | 'FLEET_CARD_NOT_BILLABLE'
+  | 'FLEET_CHARGE_SCOPE_NOT_ALLOWED'
   | 'FLEET_CHARGING_DISABLED'
   | 'FLEET_CREDIT_LIMIT_REACHED'
   | 'FLEET_DISABLED'
   | 'FLEET_HAS_CARDS'
   | 'FLEET_HAS_OPEN_BILLING'
   | 'FLEET_HAS_RESERVATIONS'
+  | 'FLEET_INVITATION_ACCOUNT_EXISTS'
+  | 'FLEET_INVITATION_NOT_FOUND'
+  | 'FLEET_INVITATION_NOT_PENDING'
+  | 'FLEET_INVITATION_RATE_LIMITED'
   | 'FLEET_INVOICE_NOTHING_TO_BILL'
   | 'FLEET_INVOICE_PERIOD_EXISTS'
   | 'FLEET_NOT_FOUND'
   | 'FLEET_RESERVATION_ALREADY_CANCELLED'
   | 'FLEET_RESERVATION_CREATE_FAILED'
   | 'FLEET_RESERVATION_NOT_FOUND'
+  | 'FLEET_USAGE_LIMIT_REACHED'
   | 'FLEET_USER_NO_FLEETS'
   | 'FLEET_USER_PERMISSION_NOT_ALLOWED'
   | 'FORBIDDEN'
@@ -1039,6 +1051,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'The driver is not an active member of the fleet that owns this RFID card',
   FLEET_CARD_NOT_BILLABLE:
     'The fleet does not bill on account, so its RFID cards cannot charge. Turn on account billing for the fleet first',
+  FLEET_CHARGE_SCOPE_NOT_ALLOWED:
+    'Your fleet does not allow charging at this station. Contact your fleet manager.',
   FLEET_CHARGING_DISABLED:
     'Fleet charging is turned off. Turn it on in Settings before you use departure planning.',
   FLEET_CREDIT_LIMIT_REACHED:
@@ -1049,6 +1063,12 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'The fleet has sessions billed to its account and cannot be deleted. Turn off account billing instead.',
   FLEET_HAS_RESERVATIONS:
     'The fleet has fleet reservations and cannot be deleted. Reservations are kept as history.',
+  FLEET_INVITATION_ACCOUNT_EXISTS:
+    'An account with this email already exists. Sign in to the driver portal to accept the invitation.',
+  FLEET_INVITATION_NOT_FOUND: 'The fleet invitation was not found.',
+  FLEET_INVITATION_NOT_PENDING:
+    'This invitation is no longer open. It was accepted, declined, revoked or has expired.',
+  FLEET_INVITATION_RATE_LIMITED: 'Too many invitations were sent. Try again later.',
   FLEET_INVOICE_NOTHING_TO_BILL:
     'The fleet has no unbilled sessions with a cost to invoice for this period.',
   FLEET_INVOICE_PERIOD_EXISTS:
@@ -1057,6 +1077,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   FLEET_RESERVATION_ALREADY_CANCELLED: 'Fleet reservation is already cancelled',
   FLEET_RESERVATION_CREATE_FAILED: 'Failed to create fleet reservation',
   FLEET_RESERVATION_NOT_FOUND: 'Fleet reservation not found',
+  FLEET_USAGE_LIMIT_REACHED: 'A usage limit of the fleet your charging is billed to is reached',
   FLEET_USER_NO_FLEETS: 'No fleets are assigned to you. Contact your operator.',
   FLEET_USER_PERMISSION_NOT_ALLOWED: 'A fleet user cannot hold this permission',
   FORBIDDEN: 'Forbidden',
@@ -1107,7 +1128,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   LOAD_MIN_POWER_DC_ONLY:
     'A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.',
   LOAD_MIN_POWER_EXCEEDS_CAPACITY:
-    'The minimum power (... kW) exceeds the continuous capacity of ... (... kW).',
+    'Together with the DC minimums of all other stations under ..., the minimum power (... kW) exceeds its continuous capacity (... kW).',
   LOAD_NOT_FOUND: 'Load not found',
   LOCAL_CA_EXISTS: 'A local contract CA already exists',
   LOCAL_CA_NOT_CONFIGURED: 'Create the local contract CA first',

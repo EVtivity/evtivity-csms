@@ -529,8 +529,8 @@ function hasStationEntry(current: unknown, stationUuid: string): boolean {
 
 /**
  * The stop ledger (`sessionStops`) after a stop event: a send adds one record
- * per session, never a second; a reply lands only on the record of its command
- * that has none yet.
+ * per session and replaces it only after a refusal or no answer; a reply lands
+ * only on the record of its command that has none yet.
  */
 function entryAfterSessionStopEvent(
   entry: Record<string, unknown>,
@@ -543,16 +543,21 @@ function entryAfterSessionStopEvent(
       )
     : [];
   if (event.type === 'sessionStopSent') {
-    if (stops.some((s) => s['sessionId'] === event.sessionId)) return entry;
+    const held = stops.find((s) => s['sessionId'] === event.sessionId);
+    // A stop in flight or accepted is never sent twice; a refused or unanswered one is resent.
+    if (held != null && held['reply'] !== 'rejected' && held['reply'] !== 'not_sent') return entry;
+    const refusals =
+      held == null ? 0 : (typeof held['refusals'] === 'number' ? held['refusals'] : 0) + 1;
     return {
       ...entry,
       sessionStops: [
-        ...stops,
+        ...stops.filter((s) => s !== held),
         {
           sessionId: event.sessionId,
           transactionId: event.transactionId,
           commandId: event.commandId,
           sentAtMs: atMs,
+          ...(refusals > 0 ? { refusals } : {}),
         },
       ],
     };

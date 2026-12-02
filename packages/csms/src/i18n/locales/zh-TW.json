@@ -2377,6 +2377,7 @@
       "fleets": "車隊",
       "fleetCards": "車隊 RFID 卡",
       "fleetBilling": "管理車隊帳單資料",
+      "fleetMembers": "管理車隊成員",
       "reservations": "預約",
       "support": "客服案件",
       "payments": "支付",
@@ -2964,7 +2965,8 @@
           "deactivated": "已停用",
           "changed": "已變更",
           "deleted": "已刪除",
-          "limit_changed": "每月限額已變更"
+          "limit_changed": "此 RFID 卡的一項限制已變更",
+          "scope_changed": "此 RFID 卡的充電範圍已變更"
         }
       },
       "monthlyLimit": {
@@ -2991,6 +2993,30 @@
         "ISO15693": "其他 RFID 卡（近場卡）",
         "KeyCode": "駕駛員在充電樁上輸入的代碼",
         "Local": "僅本網路識別的 ID"
+      },
+      "chargeScope": {
+        "column": "充電範圍",
+        "label": "此 RFID 卡的充電範圍",
+        "network": "整個網路",
+        "fleet_stations": "本車隊的充電樁",
+        "sites": "所選充電站",
+        "hint": "選擇此 RFID 卡可以在哪裡開始充電。在其他任何充電樁開始充電都會被拒絕。",
+        "hintFleetUser": "選擇此 RFID 卡可以在哪裡開始充電。在其他任何充電樁開始充電都會被拒絕。對於「所選充電站」選項，您可以選擇設有您車隊充電樁的充電站。",
+        "sitesLabel": "充電站",
+        "sitesHint": "勾選此 RFID 卡可以充電的每個充電站，最多 {{max}} 個充電站。",
+        "sitesRequired": "請至少勾選一個充電站，最多 100 個充電站。",
+        "noSites": "沒有可選擇的充電站。",
+        "sitesCount": "所選充電站（{{count}}）",
+        "operatorSites": "您的營運商還選擇了沒有您車隊充電樁的充電站（{{count}}）。變更充電站會移除這些充電站。"
+      },
+      "usageLimits": {
+        "daily": "每日充電次數限制",
+        "dailyHint": "此 RFID 卡在一個日曆日內最多可以開始的充電次數。留空表示不限制。",
+        "concurrent": "同時充電次數限制",
+        "concurrentHint": "此 RFID 卡最多可以同時進行的充電次數。留空表示不限制。",
+        "energy": "每月電量限制 (kWh)",
+        "energyHint": "此 RFID 卡在一個日曆月內最多可以充的電量，充電達到限制時會停止。留空表示不限制。",
+        "invalid": "請輸入 {{min}} 到 {{max}} 之間的整數，或將此欄位留空。"
       }
     },
     "sessionDialog": {
@@ -3014,6 +3040,57 @@
     "sessionsEmpty": {
       "none": "尚無工作階段。成員透過車隊帳戶充電或使用車隊的 RFID 卡後，工作階段會顯示在這裡。",
       "filtered": "沒有符合這些篩選條件的工作階段。"
+    },
+    "invitations": {
+      "invite": "邀請駕駛",
+      "inviteTitle": "邀請駕駛",
+      "inviteDescription": "輸入駕駛的電子郵件地址。擁有入口網站帳戶的駕駛會在駕駛入口網站中收到邀請，可接受或拒絕。其他人會收到建立帳戶並加入車隊的連結。邀請在 7 天後過期。",
+      "send": "傳送邀請",
+      "sent": "邀請已傳送",
+      "sendFailed": "無法傳送邀請。",
+      "invalidEmail": "請輸入有效的電子郵件地址。",
+      "title": "邀請",
+      "description": "加入此車隊的已傳送邀請。待處理的邀請在駕駛接受或拒絕、被撤銷或過期之前一直有效。",
+      "empty": "尚未傳送任何邀請。",
+      "invitedBy": "邀請人",
+      "sentAt": "傳送時間",
+      "expiresAt": "過期時間",
+      "revoke": "撤銷",
+      "revoked": "邀請已撤銷",
+      "revokeFailed": "無法撤銷邀請。",
+      "revokeTitle": "撤銷邀請",
+      "revokeConfirm": "邀請連結將失效，駕駛將無法再接受邀請。",
+      "status": {
+        "pending": "待處理",
+        "accepted": "已接受",
+        "declined": "已拒絕",
+        "revoked": "已撤銷",
+        "expired": "已過期"
+      }
+    },
+    "usageLimits": {
+      "title": "使用限制",
+      "description": "記入此車隊帳戶的充電的限制。超過限制的充電會被拒絕，進行中的充電達到電量或消費限制時會停止。用信用卡支付的充電不計入。",
+      "editTitle": "編輯使用限制",
+      "daily": "每日充電次數限制",
+      "dailyHint": "車隊司機在一個日曆日內最多可以開始的帳戶充電次數。留空表示不限制。",
+      "concurrent": "同時充電次數限制",
+      "concurrentHint": "車隊最多可以同時進行的帳戶充電次數。留空表示不限制。",
+      "energy": "每月電量限制 (kWh)",
+      "energyHint": "車隊的帳戶充電在一個日曆月內最多可以充的電量。留空表示不限制。",
+      "spend": "每月消費限制",
+      "spendHint": "車隊的帳戶充電在一個日曆月內合計最多可以花費的金額。留空表示不限制。",
+      "memberSpend": "每位成員每月消費限制",
+      "memberSpendHint": "每位成員的帳戶充電在一個日曆月內最多可以花費的金額。留空表示不限制。",
+      "alertPercent": "使用提醒門檻 (%)",
+      "alertPercentHint": "當此車隊或其 RFID 卡的某項限制的使用量達到此百分比時，車隊經理會收到警告。",
+      "noLimit": "無限制",
+      "usedToday": "今天已用 {{used}} / {{limit}}",
+      "usedNow": "目前進行中 {{used}} / {{limit}}",
+      "usedThisMonth": "本月已用 {{used}} / {{limit}}",
+      "invalidWhole": "請輸入 {{min}} 到 {{max}} 之間的整數，或將此欄位留空。",
+      "invalidAmount": "請輸入 {{min}} 到 {{max}} 之間的金額，或將此欄位留空。",
+      "loadFailed": "無法載入使用限制"
     }
   },
   "tokens": {
@@ -4618,6 +4695,8 @@
       "payment.AccountCreditLimit": "車隊信用額度已用完",
       "fleet.CreditLimitWarning": "車隊信用額度預警",
       "fleet.CreditLimitReached": "車隊信用額度已用完",
+      "fleet.UsageLimitWarning": "車隊使用限制預警",
+      "fleet.UsageLimitReached": "車隊已達到使用限制",
       "fleet.InvoiceRunFailed": "車隊每月開立發票失敗",
       "fleet.BillingTaxIdChanged": "車隊統一編號已變更",
       "fleet.DepartureAtRisk": "出發有風險",
@@ -4649,7 +4728,12 @@
       "fleet.ManagerCreditLimitWarning": "車隊經理信用額度預警",
       "fleet.ManagerCreditLimitReached": "車隊經理信用額度已達上限",
       "fleet.ManagerInvoiceIssued": "車隊經理新發票",
-      "operator.FleetManagerInvite": "車隊經理邀請"
+      "operator.FleetManagerInvite": "車隊經理邀請",
+      "fleet.InvitationNewDriver": "車隊註冊邀請",
+      "fleet.InvitationExistingDriver": "車隊邀請",
+      "fleet.InvitationAccepted": "車隊邀請已接受",
+      "fleet.InvitationDeclined": "車隊邀請已拒絕",
+      "fleet.InvitationExpired": "車隊邀請已過期"
     },
     "templatePreviewInvalid": "範本有錯誤：",
     "htmlPreview": "HTML 預覽",
@@ -4671,7 +4755,8 @@
       "notConfigured": "未設定：此管道不傳送任何內容。",
       "explanation": "駕駛員會看到必要通知處於開啟並鎖定狀態，並標示為您要求的通知。"
     },
-    "fleetManagerEvents": "車隊經理通知"
+    "fleetManagerEvents": "車隊經理通知",
+    "fleetInvitationEvents": "車隊邀請"
   },
   "reservations": {
     "title": "預約",
@@ -4874,8 +4959,13 @@
     "EVSE_RESERVED": "此 EVSE 有進行中或即將開始的預約。請先取消預約，再將此 EVSE 退役。",
     "FAVORITE_NOT_FOUND": "找不到最愛項目",
     "FLEET_CREDIT_LIMIT_REACHED": "為您的工作階段付費的車隊已達到信用額度。請聯絡您的車隊管理員。",
+    "FLEET_USAGE_LIMIT_REACHED": "為您的充電付費的車隊已達到使用限額。",
     "FLEET_DISABLED": "車隊已停用",
     "FLEET_USER_NO_FLEETS": "沒有為您指派車隊。請聯絡您的營運商。",
+    "FLEET_INVITATION_NOT_FOUND": "找不到該車隊邀請。",
+    "FLEET_INVITATION_NOT_PENDING": "此邀請已不再有效。它已被接受、拒絕、撤銷或已過期。",
+    "FLEET_INVITATION_RATE_LIMITED": "傳送的邀請過多。請稍後再試。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此電子郵件的帳戶已存在。請登入駕駛入口網站接受邀請。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有舊版本的處理程序處於連線狀態。請完成升級後再變更車隊計費。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未執行版本檢查，無法確認升級。請檢查 Worker 是否正在執行，然後再變更車隊計費。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自動開立發票和寄送發票電子郵件需要車隊至少有一個帳單聯絡人。",
@@ -5237,7 +5327,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充電限值檢查未通過該方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率僅適用於直流 EVSE，此充電樁沒有直流 EVSE。交流工作階段保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "最低功率（{{minPowerKw}} kW）超過 {{nodeName}} 的持續容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充電樁的直流最低功率，最低功率（{{minPowerKw}} kW）超過其持續容量（{{capacityKw}} kW）。"
   },
   "logs": {
     "title": "日誌",
@@ -6215,7 +6305,7 @@
       "station_max": "充電樁最大值",
       "connector_max": "連接器最大值",
       "reserved": "已預留",
-      "idle_allowance": "閒置 EVSE 的啟動額度",
+      "idle": "閒置充電站，無充電工作階段",
       "measured_draw": "維持在其測得的功率"
     },
     "replyStates": {
@@ -6238,6 +6328,10 @@
     "kind": "類型",
     "breaker": "斷路器",
     "capacity": "容量",
+    "allocated": "已分配",
+    "stationMaxPower": "最大功率",
+    "evseLimitReason": "原因",
+    "evseLimitIdleReason": "空閒",
     "stations": "充電樁",
     "capacityDraw": "負載 {{kw}} kW（{{percent}}%）",
     "unitBudget": "熔絲額定值",
@@ -6613,7 +6707,9 @@
     "varPaymentApproved": "卡片核准時設定",
     "varPlugInAnyConnector": "駕駛員可在任一連接器插槍時設定（整座充電樁的終端機）",
     "varReceiptUrl": "付款收據連結",
-    "stateCardMonthlyLimit": "卡片每月限額已用完"
+    "stateCardMonthlyLimit": "卡片每月限額已用完",
+    "stateCardChargeScope": "RFID 卡不允許在此充電",
+    "stateUsageLimit": "已達到使用限制"
   },
   "audit": {
     "title": "稽核日誌",
@@ -6679,6 +6775,11 @@
       "marked_paid": "已標記為已付款",
       "member_added": "已新增成員",
       "member_billing_opt_out_changed": "成員計費退出已變更",
+      "invitation_sent": "已傳送邀請",
+      "invitation_revoked": "已撤銷邀請",
+      "invitation_accepted": "已接受邀請",
+      "invitation_declined": "已拒絕邀請",
+      "invitation_expired": "邀請已過期",
       "member_removed": "已移除成員",
       "message_added": "已新增訊息",
       "mfa_disabled": "多重要素驗證已停用",

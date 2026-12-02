@@ -14,7 +14,7 @@ import {
   REFUSED_START_STOP_GRACE_MS,
   showPaymentStopMessage,
 } from '@evtivity/services/refused-start-stop';
-import type { PaymentStopTarget } from '@evtivity/services/refused-start-stop';
+import type { PaymentStopTarget, RefusedStartMessage } from '@evtivity/services/refused-start-stop';
 import { dispatchDriverNotification, ALL_TEMPLATES_DIRS } from '../notification-dispatcher.js';
 import { sendSessionCardMonthlyLimitNotice } from '../card-limit-notice.js';
 import type { ProjectionDeps } from '../projection-support/context.js';
@@ -39,7 +39,17 @@ export type PaymentStopReason =
   | 'PrepaidCreditExhausted'
   | 'GuestHoldExhausted'
   | 'AccountCreditLimit'
-  | 'CardMonthlyLimit';
+  | 'CardMonthlyLimit'
+  | 'CardChargeScope'
+  | 'UsageLimit';
+
+/** The station message of a refused start whose stop waits for the station. */
+const REFUSED_START_MESSAGE: Partial<Record<PaymentStopReason, RefusedStartMessage>> = {
+  AccountCreditLimit: 'account_credit_limit',
+  CardMonthlyLimit: 'card_monthly_limit',
+  CardChargeScope: 'card_charge_scope',
+  UsageLimit: 'usage_limit',
+};
 
 /** Driver notice of a session the fleet credit limit refused at its start or stopped at its ceiling. */
 export const ACCOUNT_CREDIT_LIMIT_EVENT = 'payment.AccountCreditLimit';
@@ -49,7 +59,8 @@ export type CeilingStopReason =
   | 'PrepaidCreditExhausted'
   | 'GuestHoldExhausted'
   | 'AccountCreditLimit'
-  | 'CardMonthlyLimit';
+  | 'CardMonthlyLimit'
+  | 'UsageLimit';
 
 /**
  * The reason of a stop at the cost ceiling, from how the session is paid:
@@ -65,8 +76,11 @@ export function ceilingStopReason(session: {
   tokenId: string | null;
   /** The ceiling is what the session's fleet card may still spend this month. */
   cardLimitBound?: boolean;
+  /** The ceiling is what the fleet's pool or member spending limit leaves. */
+  usageLimitBound?: boolean;
 }): CeilingStopReason {
   if (session.cardLimitBound === true) return 'CardMonthlyLimit';
+  if (session.usageLimitBound === true) return 'UsageLimit';
   if (session.billingMode === 'account') return 'AccountCreditLimit';
   return session.tokenId != null ? 'PrepaidCreditExhausted' : 'GuestHoldExhausted';
 }
@@ -148,12 +162,16 @@ export async function stopSessionForPayment(
   // (noteCostLimitReached), so the notices go out once.
   const accountAtCeiling = reason === 'AccountCreditLimit' && options.atCeiling === true;
   const cardAtCeiling = reason === 'CardMonthlyLimit' && options.atCeiling === true;
+  // A usage limit reached while charging (the energy limit or a spending
+  // ceiling): the station ends the transaction, billed up to the stop.
+  const usageAtCeiling = reason === 'UsageLimit' && options.atCeiling === true;
   let ceilingStop: CeilingStopRow | null = null;
   if (
     reason === 'PrepaidCreditExhausted' ||
     reason === 'GuestHoldExhausted' ||
     accountAtCeiling ||
-    cardAtCeiling
+    cardAtCeiling ||
+    usageAtCeiling
   ) {
     try {
       ceilingStop = await claimCeilingStop(sql, sessionId, reason, 'any');
@@ -169,7 +187,9 @@ export async function stopSessionForPayment(
     reason === 'PaymentFailed' ||
     reason === 'MissingPaymentMethod' ||
     (reason === 'AccountCreditLimit' && !accountAtCeiling) ||
-    (reason === 'CardMonthlyLimit' && !cardAtCeiling);
+    (reason === 'CardMonthlyLimit' && !cardAtCeiling) ||
+    reason === 'CardChargeScope' ||
+    (reason === 'UsageLimit' && !usageAtCeiling);
   let faulted = false;
   if (eagerCleanup) {
     try {
@@ -199,14 +219,16 @@ export async function stopSessionForPayment(
   let stopDeferred = false;
   if (
     ((reason === 'AccountCreditLimit' && !accountAtCeiling) ||
-      (reason === 'CardMonthlyLimit' && !cardAtCeiling)) &&
+      (reason === 'CardMonthlyLimit' && !cardAtCeiling) ||
+      reason === 'CardChargeScope' ||
+      (reason === 'UsageLimit' && !usageAtCeiling)) &&
     options.startRefused === true &&
     options.transactionEnded !== true
   ) {
     try {
       await enqueueRefusedStartStop(
         target,
-        reason === 'CardMonthlyLimit' ? 'card_monthly_limit' : 'account_credit_limit',
+        REFUSED_START_MESSAGE[reason] ?? 'account_credit_limit',
       );
       stopDeferred = true;
     } catch (err) {
@@ -250,6 +272,9 @@ export async function stopSessionForPayment(
     // Only the call that claimed the stop gets here.
     await showPaymentStopMessage(deps, target, 'card_monthly_limit');
     trackCardMonthlyLimitNotice(deps, target);
+  } else if (usageAtCeiling) {
+    // Only the call that claimed the stop gets here.
+    await showPaymentStopMessage(deps, target, 'usage_limit');
   } else {
     // A guest paid by card at the QR checkout; the hold ended the session
     // as the checkout said. No station message.
@@ -262,6 +287,8 @@ export async function stopSessionForPayment(
       GuestHoldExhausted: null,
       AccountCreditLimit: 'account_credit_limit',
       CardMonthlyLimit: 'card_monthly_limit',
+      CardChargeScope: 'card_charge_scope',
+      UsageLimit: 'usage_limit',
     };
     // A deferred stop shows its message from the job, with the stop.
     const messageState = stopDeferred ? null : stateByReason[reason];
@@ -278,6 +305,34 @@ export async function stopSessionForPayment(
   // The audit helper logs its own failures (fail-open).
   if (faulted) {
     await notify.auditLinkedReservationFault(sessionId, `faulted: ${reason}`);
+  }
+}
+
+/**
+ * Sends RequestStopTransaction again for a running session already claimed
+ * at a usage limit (stopped_reason UsageLimit): the first stop may have been
+ * lost, refused or sent to an unreachable station. Only the stop goes out;
+ * the claim, the audit row and the station message stay with the first call.
+ * The caller throttles it (once a minute per session). A failed publish is
+ * logged at warn and the next due reading sends it again.
+ */
+export async function resendUsageLimitStop(
+  deps: ProjectionDeps,
+  target: StopTarget,
+): Promise<boolean> {
+  try {
+    await publishOcppCommand(deps.pubsub, {
+      stationId: target.ocppStationId,
+      action: 'RequestStopTransaction',
+      payload: { transactionId: target.transactionId },
+    });
+    return true;
+  } catch (err) {
+    deps.logger.warn(
+      { err, sessionId: target.sessionId },
+      'Usage limit stop resend not published; the next reading sends it again',
+    );
+    return false;
   }
 }
 

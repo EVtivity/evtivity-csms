@@ -25,7 +25,7 @@ import {
 import { sql } from 'drizzle-orm';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
 import { createId } from '../lib/id.js';
-import { chargingStations, stationUnits } from './assets.js';
+import { chargingStations, sites, stationUnits } from './assets.js';
 import { chargingSessions } from './charging.js';
 
 export const guestSessionStatusEnum = pgEnum('guest_session_status', [
@@ -244,6 +244,16 @@ export const driverTokens = pgTable(
     // The most a fleet card may cost in one calendar month of the system
     // timezone, in cents of the company currency. Null means no limit.
     monthlyLimitCents: integer('monthly_limit_cents'),
+    // Where a fleet card may charge (FLEET_CARD_CHARGE_SCOPES of
+    // @evtivity/lib/fleet-usage-limits): the operator's whole network, the
+    // fleet's stations, or the sites in driver_token_charge_sites. A card
+    // without a fleet is always 'network'.
+    chargeScope: varchar('charge_scope', { length: 16 }).notNull().default('network'),
+    // Usage limits of a fleet card (null: none): sessions per calendar day,
+    // sessions at once, and kWh per calendar month (system timezone).
+    dailySessionLimit: integer('daily_session_limit'),
+    concurrentSessionLimit: integer('concurrent_session_limit'),
+    monthlyEnergyLimitKwh: integer('monthly_energy_limit_kwh'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -266,6 +276,32 @@ export const driverTokens = pgTable(
       'driver_tokens_monthly_limit_check',
       sql`${table.monthlyLimitCents} IS NULL OR ${table.monthlyLimitCents} > 0`,
     ),
+    check(
+      'driver_tokens_charge_scope_check',
+      sql`${table.chargeScope} IN ('network', 'fleet_stations', 'sites')`,
+    ),
+    check(
+      'driver_tokens_usage_limits_check',
+      sql`(${table.dailySessionLimit} IS NULL OR ${table.dailySessionLimit} > 0) AND (${table.concurrentSessionLimit} IS NULL OR ${table.concurrentSessionLimit} > 0) AND (${table.monthlyEnergyLimitKwh} IS NULL OR ${table.monthlyEnergyLimitKwh} > 0)`,
+    ),
+  ],
+);
+
+/** The sites a fleet card with charge scope 'sites' may charge at. */
+export const driverTokenChargeSites = pgTable(
+  'driver_token_charge_sites',
+  {
+    tokenId: text('token_id')
+      .notNull()
+      .references(() => driverTokens.id, { onDelete: 'cascade' }),
+    siteId: text('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ name: 'driver_token_charge_sites_pkey', columns: [table.tokenId, table.siteId] }),
+    index('idx_driver_token_charge_sites_site').on(table.siteId),
   ],
 );
 
@@ -302,6 +338,8 @@ export const authorizeOutcomeEnum = pgEnum('authorize_outcome', [
   'concurrent_tx',
   'unknown',
   'db_error',
+  'not_at_this_location',
+  'not_at_this_time',
 ]);
 
 export const authorizeAttempts = pgTable(
@@ -490,6 +528,16 @@ export const fleets = pgTable(
     // features/fleet-billing.md (credit limit).
     creditLimitCents: integer('credit_limit_cents'),
     creditLimitWarningPercent: smallint('credit_limit_warning_percent').notNull().default(80),
+    // Usage limits of the fleet's account sessions and roaming CDRs (null:
+    // none; calendar day and month of the system timezone), and the percent
+    // of a limit at which the fleet managers and operators are warned.
+    // Written only by setFleetUsageLimits (fleet.service.ts).
+    dailySessionLimit: integer('daily_session_limit'),
+    concurrentSessionLimit: integer('concurrent_session_limit'),
+    monthlyEnergyLimitKwh: integer('monthly_energy_limit_kwh'),
+    monthlySpendLimitCents: integer('monthly_spend_limit_cents'),
+    memberMonthlySpendLimitCents: integer('member_monthly_spend_limit_cents'),
+    usageAlertPercent: smallint('usage_alert_percent').notNull().default(80),
   },
   (table) => [
     check(
@@ -512,6 +560,11 @@ export const fleets = pgTable(
       'fleets_account_invoice_recipient_check',
       sql`${table.accountInvoiceRecipient} IN ('fleet', 'member')`,
     ),
+    check(
+      'fleets_usage_limits_check',
+      sql`(${table.dailySessionLimit} IS NULL OR ${table.dailySessionLimit} > 0) AND (${table.concurrentSessionLimit} IS NULL OR ${table.concurrentSessionLimit} > 0) AND (${table.monthlyEnergyLimitKwh} IS NULL OR ${table.monthlyEnergyLimitKwh} > 0) AND (${table.monthlySpendLimitCents} IS NULL OR ${table.monthlySpendLimitCents} > 0) AND (${table.memberMonthlySpendLimitCents} IS NULL OR ${table.memberMonthlySpendLimitCents} > 0)`,
+    ),
+    check('fleets_usage_alert_percent_check', sql`${table.usageAlertPercent} BETWEEN 1 AND 99`),
     check(
       'fleets_invoice_date_mode_check',
       sql`${table.invoiceDateMode} IN ('run_date', 'period_end')`,
@@ -570,6 +623,41 @@ export const cardMonthlyLimitNotices = pgTable(
       name: 'card_monthly_limit_notices_pkey',
       columns: [table.tokenId, table.periodStart, table.limitCents],
     }),
+  ],
+);
+
+/**
+ * The claim of a usage limit alert (fleet.UsageLimitWarning,
+ * fleet.UsageLimitReached): one row per fleet, subject (`fleet`,
+ * `member:<driverId>` or `card:<tokenId>`), limit kind, level, period and
+ * limit value, so each alert goes out once and a changed limit alerts again.
+ */
+export const fleetUsageLimitNotices = pgTable(
+  'fleet_usage_limit_notices',
+  {
+    fleetId: text('fleet_id')
+      .notNull()
+      .references(() => fleets.id, { onDelete: 'cascade' }),
+    subject: varchar('subject', { length: 80 }).notNull(),
+    kind: varchar('kind', { length: 24 }).notNull(),
+    level: varchar('level', { length: 8 }).notNull(),
+    periodStart: date('period_start').notNull(),
+    limitValue: bigint('limit_value', { mode: 'number' }).notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'fleet_usage_limit_notices_pkey',
+      columns: [
+        table.fleetId,
+        table.subject,
+        table.kind,
+        table.level,
+        table.periodStart,
+        table.limitValue,
+      ],
+    }),
+    check('fleet_usage_limit_notices_level_check', sql`${table.level} IN ('warning', 'reached')`),
   ],
 );
 

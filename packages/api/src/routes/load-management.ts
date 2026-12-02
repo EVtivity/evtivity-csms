@@ -14,7 +14,7 @@ import {
   toIsoOrNull,
   parseUnboundBreach,
 } from '@evtivity/database';
-import { effectiveBalancingMode } from '@evtivity/services/evse-limits';
+import { effectiveBalancingMode } from '@evtivity/services/load-management-rules';
 import {
   stationLimitCheckPassedMethods,
   stationLimitMethodStatuses,
@@ -144,7 +144,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
       const strategy = config?.strategy ?? 'equal_share';
       // The same computation as the control loop, with the power it keeps
       // for offline stations, so the UI shows the limits the stations get.
-      const { status, hierarchy, managed, reservedKw, allocations, evseLimits } =
+      const { status, hierarchy, managed, reservedKw, allocations, evseLimits, evseDefaults } =
         await computeSiteAllocation(
           id,
           strategy,
@@ -263,6 +263,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             limitAppliedAt,
             currentDrawKw: s.currentDrawKw,
             maxPowerKw: s.maxPowerKw,
+            stationMaxKw: connected.get(s.id) ?? s.maxPowerKw,
             allocatedLimitKw,
             stationLimit,
             limitReserved: reservedIds.has(s.id),
@@ -324,6 +325,13 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                 enabled ? (evseLimits.get(s.id) ?? []) : [],
                 evseTimes.get(s.stationId) ?? new Map(),
                 nowDate,
+                enabled ? (s.sessions ?? []) : [],
+                new Map(
+                  (evseDefaults.get(s.id) ?? []).flatMap((d) =>
+                    d.reason != null ? [[d.evseNumber, d.reason] as const] : [],
+                  ),
+                ),
+                showSessions,
               ),
             ],
             ...(showPricing

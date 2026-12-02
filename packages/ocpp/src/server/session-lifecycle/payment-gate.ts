@@ -4,27 +4,36 @@
 import {
   checkCardMonthlyLimit,
   checkFleetCreditLimit,
+  checkUsageLimits,
+  loadCardChargePlace,
+  loadMemberChargePlace,
   fleetCreditNoticesClaimed,
   readFleetCreditLimit,
+  readUsageLimits,
   sessionGroupHasPaidTariff,
   stampFleetCardBilling,
   stampSessionBilling,
 } from '@evtivity/database';
 import type {
+  CardChargePlace,
   CardMonthlyLimitCheck,
   FleetCreditCheck,
+  UsageLimitsCheck,
   SessionBilling,
   TariffPriceSnapshot,
 } from '@evtivity/database';
+import type { UsageNoticeSubject } from '@evtivity/payments';
 import {
   authorizeSessionHold,
   classifySessionPayment,
   dispatchFleetCreditLimitNotices,
+  dispatchUsageLimitNotices,
   failGuestSessionOfFaultedSession,
   withPaymentActor,
 } from '@evtivity/payments';
 import type { HoldOutcome } from '@evtivity/payments';
 import { isTariffFree } from '@evtivity/lib';
+import type { UsageLimitKind, UsageLimitScope } from '@evtivity/lib/fleet-usage-limits';
 import {
   dispatchDriverNotification,
   dispatchSystemNotification,
@@ -225,6 +234,30 @@ export type PaymentGateDecision =
       reason: 'CardMonthlyLimit';
       tokenId: string;
       notice: null;
+    }
+  | {
+      kind: 'stop';
+      /**
+       * The fleet card may not charge at this station (its charge scope), or
+       * a member's account start without a card (portal or app) outside the
+       * scope of the member's cards of the billing fleet (tokenId null).
+       */
+      why: 'card_charge_scope';
+      reason: 'CardChargeScope';
+      tokenId: string | null;
+      notice: null;
+    }
+  | {
+      kind: 'stop';
+      /**
+       * A usage limit of the card, the billing fleet or its member is reached
+       * (daily sessions, sessions at once, energy, pool or member spending).
+       */
+      why: 'usage_limit';
+      reason: 'UsageLimit';
+      limitKind: UsageLimitKind;
+      limitScope: UsageLimitScope;
+      notice: null;
     };
 
 type StopDecision = Extract<PaymentGateDecision, { kind: 'stop' }>;
@@ -249,6 +282,8 @@ export function planPaymentGate(
     'fleetId' | 'level' | 'remainingCents' | 'ceilingCents'
   > | null = null,
   card: Pick<CardMonthlyLimitCheck, 'tokenId' | 'remainingCents' | 'ceilingCents'> | null = null,
+  scope: Pick<CardChargePlace, 'allowed'> | null = null,
+  usage: Pick<UsageLimitsCheck, 'reached'> | null = null,
 ): PaymentGateDecision {
   const {
     driverId,
@@ -293,6 +328,18 @@ export function planPaymentGate(
     return { kind: 'stop', why: 'prepaid_no_credit', reason: 'PaymentFailed', notice: null };
   }
 
+  // A fleet card outside its charge scope never charges at this station, nor
+  // a member's account start outside the scope of the member's cards.
+  if (scope != null && !scope.allowed) {
+    return {
+      kind: 'stop',
+      why: 'card_charge_scope',
+      reason: 'CardChargeScope',
+      tokenId: input.tokenId ?? null,
+      notice: null,
+    };
+  }
+
   // A fleet card at its monthly spending limit charges nothing more this
   // month, whoever holds it and however the session is paid.
   if (card != null && (card.ceilingCents ?? card.remainingCents) <= 0) {
@@ -301,6 +348,18 @@ export function planPaymentGate(
       why: 'card_monthly_limit',
       reason: 'CardMonthlyLimit',
       tokenId: card.tokenId,
+      notice: null,
+    };
+  }
+
+  // A usage limit of the card, its billing fleet or the member is reached.
+  if (usage?.reached != null) {
+    return {
+      kind: 'stop',
+      why: 'usage_limit',
+      reason: 'UsageLimit',
+      limitKind: usage.reached.kind,
+      limitScope: usage.reached.scope,
       notice: null,
     };
   }
@@ -492,6 +551,40 @@ export async function runPaymentGate(
       ? await checkCardMonthlyLimit(deps.sql, input.tokenId, { reserveForSessionId: sessionId })
       : null;
 
+  // Where a fleet card may charge (its charge scope), decided for this
+  // station; for a member's account session without a fleet card (a portal
+  // or app start), the scope of the member's cards of the billing fleet. A
+  // failed read throws (critical): the gate runs again.
+  const scope =
+    input.tokenId != null && input.fleetCardFleetId != null && !input.isRoaming
+      ? await loadCardChargePlace(deps.sql, input.tokenId, input.stationDbId)
+      : input.fleetCardFleetId == null && billing?.mode === 'account' && input.driverId != null
+        ? await loadMemberChargePlace(deps.sql, input.driverId, billing.fleetId, input.stationDbId)
+        : null;
+
+  // The usage limits of the card, the billing fleet and its member, under
+  // the fleet row lock: a reached limit stops the start; else the cost
+  // ceiling is capped at the pool and member spend left and the energy left
+  // is stamped for the meter loop. Not for a card outside its scope (it
+  // stops anyway). A failed check throws (critical).
+  const accountFleetId = billing?.mode === 'account' ? billing.fleetId : null;
+  const usageTokenId = input.fleetCardFleetId != null ? (input.tokenId ?? null) : null;
+  const usage =
+    !input.isRoaming &&
+    input.prepaidBalanceCents == null &&
+    scope?.allowed !== false &&
+    (usageTokenId != null || accountFleetId != null)
+      ? await checkUsageLimits(
+          deps.sql,
+          {
+            tokenId: usageTokenId,
+            fleetId: accountFleetId,
+            driverId: accountFleetId != null ? input.driverId : null,
+          },
+          { reserveForSessionId: sessionId },
+        )
+      : null;
+
   // A free start tariff with a paid tariff ahead in the session's group
   // (split billing) is gated as paid, so the hold is placed now (B3).
   const paidAhead =
@@ -499,7 +592,26 @@ export async function runPaymentGate(
     (isTariffFree(input.sessionTariff, { reserved: input.reserved }) &&
       (await sessionGroupHasPaidTariff(deps.sql, sessionId)));
 
-  let decision = planPaymentGate({ ...input, paidAhead }, billing, credit, card);
+  let decision = planPaymentGate({ ...input, paidAhead }, billing, credit, card, scope, usage);
+
+  // Usage limit alerts (warning and reached) to the fleet managers and the
+  // operators, once per limit, subject and period. Fire-and-forget and
+  // fail-open (P9).
+  if (usage != null) {
+    void deps.eventBus.track(
+      dispatchUsageLimitNotices(
+        usage,
+        {
+          tokenId: usageTokenId,
+          fleetId: accountFleetId,
+          driverId: accountFleetId != null ? input.driverId : null,
+          cardFleetId: input.fleetCardFleetId ?? null,
+        },
+        { templatesDirs: ALL_TEMPLATES_DIRS },
+        logger,
+      ),
+    );
+  }
 
   // Warning and reached notices to the fleet, once per month each.
   // Fire-and-forget and fail-open (P9).
@@ -565,7 +677,10 @@ export async function runPaymentGate(
       {
         transactionEnded: input.transactionEnded === true,
         startRefused:
-          (decision.why === 'account_credit_limit' || decision.why === 'card_monthly_limit') &&
+          (decision.why === 'account_credit_limit' ||
+            decision.why === 'card_monthly_limit' ||
+            decision.why === 'usage_limit' ||
+            decision.why === 'card_charge_scope') &&
           input.startRefused === true,
         ...(unheldGuest ? { faultUnbilled: true } : {}),
       },
@@ -609,6 +724,50 @@ export function trackRunningFleetCreditNotices(
         await dispatchFleetCreditLimitNotices(check, { templatesDirs: ALL_TEMPLATES_DIRS }, logger);
       } catch (err) {
         logger.warn({ err, fleetId }, 'Fleet credit limit notice check failed; continuing');
+      }
+    })(),
+  );
+}
+
+/**
+ * Usage limit alerts (warning and reached) while a session charges: its
+ * energy and cost raise the use of the card and fleet limits, so the alerts
+ * also go out between gate checks, once per limit, subject and period (the
+ * claim in dispatchUsageLimitNotices). Read without a lock, nothing is
+ * reserved. At most one read per fleet and throttle interval in this
+ * process. Fire-and-forget and fail-open (P9): a failure is logged at warn.
+ */
+export function trackRunningUsageLimitNotices(
+  deps: Pick<ProjectionDeps, 'sql' | 'eventBus' | 'logger'>,
+  subject: UsageNoticeSubject,
+  throttle: FleetCreditThrottle,
+  now: number = Date.now(),
+): void {
+  const { sql, eventBus, logger } = deps;
+  const throttleFleetId = subject.fleetId ?? subject.cardFleetId;
+  if (throttleFleetId == null) return;
+  if (!throttle.due('usage', throttleFleetId, now)) return;
+  throttle.mark('usage', throttleFleetId, now);
+  void eventBus.track(
+    (async () => {
+      try {
+        const usage = await readUsageLimits(sql, {
+          tokenId: subject.tokenId,
+          fleetId: subject.fleetId,
+          driverId: subject.driverId,
+        });
+        if (usage == null) return;
+        await dispatchUsageLimitNotices(
+          usage,
+          subject,
+          { templatesDirs: ALL_TEMPLATES_DIRS },
+          logger,
+        );
+      } catch (err) {
+        logger.warn(
+          { err, fleetId: throttleFleetId, tokenId: subject.tokenId },
+          'Running usage limit alert check failed; continuing',
+        );
       }
     })(),
   );
@@ -681,6 +840,18 @@ function logStop(deps: ProjectionDeps, input: PaymentGateInput, decision: StopDe
       logger.warn(
         { sessionId, tokenId: decision.tokenId },
         'Fleet card monthly limit reached, stopping session',
+      );
+      return;
+    case 'card_charge_scope':
+      logger.warn(
+        { sessionId, tokenId: decision.tokenId },
+        'Fleet card outside its charge scope, stopping session',
+      );
+      return;
+    case 'usage_limit':
+      logger.warn(
+        { sessionId, limitKind: decision.limitKind, limitScope: decision.limitScope },
+        'Fleet usage limit reached, stopping session',
       );
       return;
   }

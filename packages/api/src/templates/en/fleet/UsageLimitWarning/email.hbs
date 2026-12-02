@@ -1,0 +1,3 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}Hi {{firstName}},{{else}}Hello,{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if isCardLimit}}The RFID card{{#if cardLabel}} {{cardLabel}}{{/if}} of your fleet{{else}}{{#if isMemberLimit}}The member {{memberName}} of your fleet{{else}}Your fleet{{/if}}{{/if}} <strong>{{fleetName}}</strong> has used {{warningPercent}} % or more of the {{limitLabel}}: {{usedFormatted}} of {{limitFormatted}}.</p>
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>When the limit is reached, new charging sessions under it are refused. Contact your operator to change the limit.</p>

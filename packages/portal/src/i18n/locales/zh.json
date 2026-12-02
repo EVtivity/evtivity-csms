@@ -742,8 +742,14 @@
     "EVSE_RESERVED": "该 EVSE 有进行中或即将开始的预约。请先取消预约，再将该 EVSE 退役。",
     "FAVORITE_NOT_FOUND": "未找到收藏",
     "FLEET_CREDIT_LIMIT_REACHED": "为您的会话付费的车队已达到信用额度。请联系您的车队管理员。",
+    "FLEET_USAGE_LIMIT_REACHED": "为您的充电付费的车队已达到使用限额。",
+    "FLEET_CHARGE_SCOPE_NOT_ALLOWED": "您的车队不允许在此充电站充电。请联系您的车队管理员。",
     "FLEET_DISABLED": "车队已禁用",
     "FLEET_USER_NO_FLEETS": "没有为您分配车队。请联系您的运营商。",
+    "FLEET_INVITATION_NOT_FOUND": "未找到该车队邀请。",
+    "FLEET_INVITATION_NOT_PENDING": "此邀请已不再有效。它已被接受、拒绝、撤销或已过期。",
+    "FLEET_INVITATION_RATE_LIMITED": "发送的邀请过多。请稍后再试。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此电子邮件的账户已存在。请登录司机门户接受邀请。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有旧版本的进程处于连接状态。请完成升级后再更改车队计费。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未运行版本检查，无法确认升级。请检查 Worker 是否正在运行，然后再更改车队计费。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自动开具发票和发送发票邮件需要车队至少有一个账单联系人。",
@@ -1104,7 +1110,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充电限值检查未通过该方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充电站有单元熔断器额定值，且由 EVtivity 限制每个 EVSE，因此只能使用 EVSE 默认限值。要使用整站限值，请让充电桩自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "最低功率（{{minPowerKw}} kW）超过 {{nodeName}} 的持续容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。"
   },
   "validation": {
     "required": "此字段为必填项",
@@ -1721,5 +1727,34 @@
   "connectorTypeNames": {
     "other": "其他",
     "pantograph": "受电弓"
+  },
+  "fleetInvitations": {
+    "title": "车队邀请",
+    "loadFailed": "无法加载邀请。",
+    "empty": "您没有待处理的车队邀请。",
+    "accept": "接受",
+    "decline": "拒绝",
+    "accepted": "您已加入车队。",
+    "declined": "已拒绝邀请。",
+    "answerFailed": "无法回复邀请。",
+    "acceptTitle": "加入车队",
+    "acceptConfirm": "您将成为车队成员。车队管理员可以看到您的姓名以及由车队付费的充电会话。只有车队管理员或运营商可以将您移出车队。",
+    "declineTitle": "拒绝邀请",
+    "declineConfirm": "邀请将关闭并通知发送人。以后加入需要新的邀请。",
+    "billingCard": "加入后，您使用自己的支付方式支付充电费用。",
+    "billingFleet": "加入后，您的充电费用由 {{fleet}} 支付。您不需要支付卡。",
+    "billingMember": "加入后，您的充电费用记入 {{fleet}} 的账户，并每月向您开具发票。",
+    "company": "公司：{{company}}",
+    "invitedBy": "邀请人：{{name}}",
+    "expires": "{{date}} 过期",
+    "notice": "待处理的车队邀请：{{count}}。点按以回复。",
+    "joinTitle": "加入车队",
+    "invalidLink": "此邀请链接无效。它已被使用、撤销或已过期。",
+    "askAgain": "请向您的车队管理员索取新的邀请。",
+    "registered": "您的账户已就绪，并已加入 {{fleet}}。请登录开始充电。",
+    "signInToAccept": "{{email}} 已有司机账户。请登录并在“车队邀请”页面接受邀请。",
+    "createAndJoin": "创建账户并加入",
+    "firstNameRequired": "请输入您的名字。",
+    "lastNameRequired": "请输入您的姓氏。"
   }
 }

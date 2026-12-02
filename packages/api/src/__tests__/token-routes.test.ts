@@ -25,6 +25,17 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
 }));
 
+// No database in these schema tests: every read fails at once, so an accepted
+// body answers 500 and never reaches a real Postgres.
+vi.mock('@evtivity/database', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@evtivity/database')>();
+  const refuse = (): never => {
+    throw new Error('no database in this test');
+  };
+  const noDatabase = new Proxy(refuse, { get: () => refuse, apply: refuse });
+  return { ...actual, db: noDatabase, client: noDatabase };
+});
+
 import { registerAuth } from '../plugins/auth.js';
 import { tokenRoutes } from '../routes/tokens.js';
 

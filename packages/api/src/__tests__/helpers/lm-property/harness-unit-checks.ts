@@ -23,7 +23,10 @@ import {
   profileVariants,
   stopMayHoldWatts,
   unboundEvseNumbers,
+  unreadPauseCar,
+  windowAmps,
 } from './harness-node-checks.js';
+import { endFloorWindow, judgeFloorWindow } from './floor-window.js';
 import {
   boxCapA,
   describePending,
@@ -35,23 +38,24 @@ import {
 // The unit box and EVSE default checks.
 
 /**
- * The floors of the sessions D6 ended that still charge in unit box `unitId`,
- * A per phase: 6 A on each phase of the car, in full on any one phase when
- * the station may enforce W (R3: the session counts at its floor until the
- * station reports the end).
+ * The floors the R9 window allows in unit box `unitId`, A per phase: the cars
+ * ignoring an accepted 0 A pause before R4 ends them (`unreadPauseCar`), 6 A
+ * on each phase of the car, in full on any one phase when the station may
+ * enforce W.
  */
-function stoppedFloorsA(h: Harness, m: ModelStation, unitId: string): PhaseKw {
+function windowFloorsA(h: Harness, m: ModelStation, unitId: string): PhaseKw {
   const amps: PhaseKw = { L1: 0, L2: 0, L3: 0 };
   if (h.strictNodes === true) return amps;
   for (const evse of m.evses) {
     const car = m.cars.get(evse.number);
     if (evse.unitId !== unitId || car == null || evse.kind === 'dc') continue;
-    if (!h.stoppedTransactions.has(car.transactionId)) continue;
+    if (!unreadPauseCar(h, car)) continue;
     const phases = carPanelPhases(m, evse, car);
     const inWatts = stopMayHoldWatts(h, m, evse.number);
+    const a = Math.max(6, windowAmps(m, evse.number, car));
     for (const p of PHASES) {
-      if (inWatts) amps[p] += 6 * phases.length;
-      else if (phases.includes(p)) amps[p] += 6;
+      if (inWatts) amps[p] += a * phases.length;
+      else if (phases.includes(p)) amps[p] += a;
     }
   }
   return amps;
@@ -64,12 +68,13 @@ function stoppedFloorsA(h: Harness, m: ModelStation, unitId: string): PhaseKw {
  * hold included). A station limited as a whole and not on the connector method
  * has no per-box limit (owner decision 2 of 2026-11-24). Allowed above it: a
  * box of a station counted with no bound (the unavoidable breach, which the
- * cycle must record by the unit id, `breachesAtRead`), and the floors of
- * sessions D6 ended that still charge.
+ * cycle must record by the unit id, `breachesAtRead`), and the R9 window
+ * (`floor-window.ts`).
  */
 export function checkUnits(h: Harness, moment: string): void {
   const nowMs = Date.now();
-  const unbound = h.strictNodes === true ? new Set<string>() : countedUnboundedIds(h, nowMs);
+  const unbound =
+    h.strictNodes === true ? (h.startUnbound ?? new Set<string>()) : countedUnboundedIds(h, nowMs);
   // A station with only some EVSE defaults unbound: a box holding one of them (review L1).
   const partly =
     h.strictNodes === true ? new Map<string, Set<number>>() : unboundEvseNumbers(h, nowMs);
@@ -79,7 +84,7 @@ export function checkUnits(h: Harness, moment: string): void {
     const variants = profileVariants(h, m);
     for (const unit of m.units) {
       const capA = boxCapA(unit);
-      const stoppedA = stoppedFloorsA(h, m, unit.id);
+      const floorsA = windowFloorsA(h, m, unit.id);
       for (const p of PHASES) {
         let filled = 0;
         for (const profiles of variants) {
@@ -89,15 +94,25 @@ export function checkUnits(h: Harness, moment: string): void {
           }
         }
         const worst = Math.max(maxUnitPhaseA(m, unit.id, p, nowMs), filled);
-        if (worst <= capA + 0.05) continue;
+        const key = `I2 ${m.ocppId} ${unit.id} ${p}`;
+        if (worst <= capA + 0.05) {
+          endFloorWindow(h, key);
+          continue;
+        }
         const boxUnbound = m.evses.some(
           (e) => e.unitId === unit.id && partly.get(m.id)?.has(e.number) === true,
         );
         if (unbound.has(m.id) || boxUnbound) {
           h.unavoidable += 1;
           h.breachesAtRead?.add(unit.id);
-        } else if (worst <= capA + stoppedA[p] + 0.05) {
-          h.stoppedFloorBreaches += 1;
+        } else if (floorsA[p] > 0) {
+          // R9 window: bounded by the floors, ends at the next cycle.
+          const why = judgeFloorWindow(h, key, worst - capA, floorsA[p], 0.05);
+          if (why != null) {
+            h.violations.push(
+              `R9 window ${key}: ${worst.toFixed(2)} A over ${capA.toFixed(2)} A at ${moment}, ${why} ${describeStation(m)} pending ${describePending(h)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+            );
+          }
         } else {
           h.violations.push(
             `I2 ${m.ocppId} ${unit.id} ${p}: ${worst.toFixed(2)} A over ${capA.toFixed(2)} A at ${moment} ${describeStation(m)} pending ${describePending(h)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,

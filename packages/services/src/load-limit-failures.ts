@@ -127,6 +127,7 @@ export function entriesAfterConfigSave(
       ...(entry.acceptedUnits != null ? { acceptedUnits: entry.acceptedUnits } : {}),
       ...(entry.method != null ? { method: entry.method } : {}),
       ...(entry.sessionStops != null ? { sessionStops: entry.sessionStops } : {}),
+      ...(entry.pauses != null ? { pauses: entry.pauses } : {}),
       // The clears of a turn off are not confirmed: a credit profile may stay,
       // so it is unknown until a cycle's clear of it is answered (B3).
       ...(options.turnsOff

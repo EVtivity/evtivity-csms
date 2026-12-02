@@ -209,3 +209,64 @@ describe('the EVSE limits table of a station without units', () => {
     expect(screen.getByText('loadManagement.evseLimitsNoneYet')).toBeTruthy();
   });
 });
+
+describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
+  const onDefaults: CircuitStationStatus = {
+    ...STATION,
+    balancingMode: 'station',
+    allocatedLimitKw: 18.4,
+    maxPowerKw: 88,
+    stationMaxKw: 61.44,
+    evseLimits: [
+      {
+        evseNumber: 1,
+        unitId: null,
+        kind: 'ac',
+        limitA: 16,
+        limitKw: 11.04,
+        paused: false,
+        idle: false,
+        reason: 'tariff_limit',
+      },
+      {
+        evseNumber: 2,
+        unitId: null,
+        kind: 'ac',
+        limitA: 6,
+        limitKw: 4.14,
+        paused: false,
+        idle: true,
+        reason: 'evse_default',
+      },
+    ],
+  };
+
+  it('shows a charging EVSE as charging with the reason that held it, an idle one as idle', () => {
+    renderTable(onDefaults);
+    expect(screen.getByText('loadManagement.evseLimitReason')).toBeTruthy();
+    expect(
+      screen.getByText('loadManagement.reasons.tariff_limit:{"defaultValue":"tariff_limit"}'),
+    ).toBeTruthy();
+    expect(screen.getAllByText('loadManagement.evseLimitIdleReason')).toHaveLength(1);
+    // The charging EVSE's limit is not greyed out as an idle default.
+    expect(screen.getByText('16 A').className).not.toContain('text-muted-foreground');
+    expect(screen.getByText('6 A').className).toContain('text-muted-foreground');
+  });
+
+  it('shows the station Max Power and the Allocated row with its draw', () => {
+    renderTable(onDefaults);
+    expect(screen.getByText('loadManagement.stationMaxPower')).toBeTruthy();
+    expect(screen.getByText('61.4 kW')).toBeTruthy();
+    expect(screen.getByText('loadManagement.allocated')).toBeTruthy();
+  });
+
+  it('shows Max Power with the draw and no Allocated row while nothing is allocated', () => {
+    const unrated: CircuitStationStatus = { ...onDefaults, allocatedLimitKw: null };
+    delete unrated.stationMaxKw;
+    renderTable(unrated);
+    expect(screen.getByText('loadManagement.stationMaxPower')).toBeTruthy();
+    expect(screen.queryByText('loadManagement.allocated')).toBeNull();
+    // Falls back to the rated sum of the EVSEs.
+    expect(screen.queryByText('61.4 kW')).toBeNull();
+  });
+});

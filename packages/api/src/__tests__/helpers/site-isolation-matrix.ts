@@ -194,9 +194,13 @@ export interface FleetScopeFixture {
 type UrlFn = (f: SiteFixture, w: MatrixWorld) => string;
 type BodyFn = (f: SiteFixture, w: MatrixWorld) => unknown;
 
+let inviteSeq = 0;
+
 /** What a control setup may create, from the integration test's helpers. */
 export interface ControlSetupTools {
   extraStation(siteId: string, label: string): Promise<{ id: string; ocpp: string }>;
+  /** A pending, unexpired invitation of the fleet with this id (reopened when it exists). */
+  pendingFleetInvitation(fleetId: string, invitationId: string): Promise<void>;
 }
 
 /**
@@ -1442,6 +1446,21 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/fleets/:id/credit-limit',
     'fleets:write, payments:write',
     (_f, w) => `/fleets/${w.fleet}/credit-limit`,
+    'FLEET_NOT_FOUND',
+    { body: () => ({}) },
+  ),
+  c(
+    'GET',
+    '/fleets/:id/usage-limits',
+    'fleets:read',
+    (_f, w) => `/fleets/${w.fleet}/usage-limits`,
+    'FLEET_NOT_FOUND',
+  ),
+  c(
+    'PATCH',
+    '/fleets/:id/usage-limits',
+    'fleets:write, payments:write',
+    (_f, w) => `/fleets/${w.fleet}/usage-limits`,
     'FLEET_NOT_FOUND',
     { body: () => ({}) },
   ),
@@ -5473,6 +5492,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   // Fleet RFID card writes span every site: all-site operators and the fleet's
   // own fleet users only (owner decision 2026-11-17); reads stay company-wide.
   c(
+    'GET',
+    '/fleets/:id/card-sites',
+    'fleets:read, fleetCards:write',
+    (_f, w) => `/fleets/${w.cardFleet}/card-sites`,
+    'FLEET_NOT_FOUND',
+  ),
+  c(
     'POST',
     '/fleets/:id/cards',
     'fleets:read, fleetCards:write',
@@ -5530,6 +5556,38 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'fleets:write',
     (_f, w) => `/fleets/${w.pricedFleet}/drivers/${w.driver}`,
     'FLEET_NOT_FOUND',
+  ),
+  // Fleet invitations follow the member rule above: a site-restricted user only
+  // for a fleet with no pricing group and no account billing.
+  c(
+    'GET',
+    '/fleets/:id/invitations',
+    'fleets:read',
+    (_f, w) => `/fleets/${w.pricedFleet}/invitations`,
+    'FLEET_NOT_FOUND',
+  ),
+  c(
+    'POST',
+    '/fleets/:id/invitations',
+    'fleets:write',
+    (_f, w) => `/fleets/${w.pricedFleet}/invitations`,
+    'FLEET_NOT_FOUND',
+    { body: () => ({ email: 'matrix-invite@example.com' }) },
+  ),
+  c(
+    'DELETE',
+    '/fleets/:id/invitations/:invitationId',
+    'fleets:write',
+    (_f, w) => `/fleets/${w.pricedFleet}/invitations/fiv_000000000000`,
+    'FLEET_NOT_FOUND',
+    {
+      control: {
+        // The all-site admin revokes a real pending invitation.
+        setup: async (_f, w, tools) => {
+          await tools.pendingFleetInvitation(w.pricedFleet, 'fiv_000000000000');
+        },
+      },
+    },
   ),
 ];
 
@@ -6040,6 +6098,42 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
     shows: (w) => [w.driver],
     hidden: ['accountBillingOptOut', 'createdAt'],
   },
+  // Fleet members: invitations and member removal with Manage Fleet Members.
+  {
+    method: 'GET',
+    path: '/fleets/:id/invitations',
+    perm: 'fleets:read, fleetMembers:read',
+    url: (w) => `${fl(w)}/invitations`,
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/invitations`)],
+  },
+  {
+    method: 'POST',
+    path: '/fleets/:id/invitations',
+    perm: 'fleets:read, fleetMembers:write',
+    url: (w) => `${fl(w)}/invitations`,
+    // One address per request: a fleet takes one invitation per address a day.
+    body: () => ({ email: `matrix-fleet-invite-${String((inviteSeq += 1))}@example.com` }),
+    status: 202,
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/invitations`)],
+  },
+  {
+    method: 'DELETE',
+    path: '/fleets/:id/invitations/:invitationId',
+    perm: 'fleets:read, fleetMembers:write',
+    url: (w) => `${fl(w)}/invitations/fiv_000000000000`,
+    status: 404,
+    code: 'FLEET_INVITATION_NOT_FOUND',
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/invitations/fiv_000000000000`)],
+  },
+  {
+    method: 'DELETE',
+    path: '/fleets/:id/drivers/:driverId',
+    perm: 'fleets:read, fleetMembers:write',
+    url: (w) => `${fl(w)}/drivers/drv_000000000000`,
+    status: 404,
+    code: 'DRIVER_NOT_FOUND',
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/drivers/drv_000000000000`)],
+  },
   {
     method: 'GET',
     path: '/fleets/:id/vehicles',
@@ -6135,6 +6229,21 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   },
   {
     method: 'GET',
+    path: '/fleets/:id/usage-limits',
+    perm: 'fleets:read',
+    url: (w) => `${fl(w)}/usage-limits`,
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/usage-limits`)],
+  },
+  {
+    method: 'PATCH',
+    path: '/fleets/:id/usage-limits',
+    perm: 'fleets:read, fleetBilling:write',
+    url: (w) => `${fl(w)}/usage-limits`,
+    body: () => ({ usageAlertPercent: 75 }),
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/usage-limits`)],
+  },
+  {
+    method: 'GET',
     path: '/invoices/:id',
     perm: 'payments:read',
     url: (_w, fx) => `/invoices/${fx.invoice}`,
@@ -6182,6 +6291,14 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
       fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/cards/${fx.otherCard}/history`),
       { url: (w, fx) => `${fl(w)}/cards/${fx.otherCard}/history`, code: 'TOKEN_NOT_FOUND' },
     ],
+    cardRoute: true,
+  },
+  {
+    method: 'GET',
+    path: '/fleets/:id/card-sites',
+    perm: 'fleets:read, fleetCards:write',
+    url: (w) => `${fl(w)}/card-sites`,
+    other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/card-sites`)],
     cardRoute: true,
   },
   {

@@ -5,12 +5,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { dbState, pubsubState } from './helpers/load-management-service-mocks.js';
 import {
   computeHierarchicalAllocation,
-  summarizeSiteCapacity,
-  fixedPhaseLoad,
   fixedLoadKw,
-} from '../load-management-allocation.js';
+  fixedPhaseLoad,
+  nodeCapacityKw,
+  splitCreditLimits,
+  stepDownPrimaryPhases,
+  summarizeSiteCapacity,
+  withoutAssetReadings,
+} from '../load-management-rules.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
-import { LOAD_MANAGEMENT_CYCLE_MS, limitCommands } from '../load-management-send.js';
+import { LOAD_MANAGEMENT_CYCLE_MS } from '../load-management-model.js';
+import { limitCommands } from '../load-management-send.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import {
   buildLoadManagementProfile,
@@ -20,7 +25,6 @@ import {
   LOAD_MANAGEMENT_CREDIT_STACK_LEVEL,
   LOAD_MANAGEMENT_CREDIT_RESEND_MS,
 } from '../load-management-profiles.js';
-import { stepDownPrimaryPhases, nodeCapacityKw } from '../load-management-phases.js';
 import {
   localGenerationKw,
   forgetRememberedEnergyAssets,
@@ -28,11 +32,10 @@ import {
   rememberedEnergyAssetSiteIds,
   REMEMBERED_ENERGY_ASSETS_MAX_AGE_MS,
 } from '../load-management-energy-assets.js';
-import { withoutAssetReadings, splitCreditLimits } from '../load-management-credit-split.js';
 import { type HierarchyNode, type AllocationResult } from '../load-management-model.js';
 import { buildPlanNodes, phaseNodeId } from '../charging-plan-nodes.js';
 import { CREDIT_CLOCK_MARGIN_MS } from '../load-limit-credit.js';
-import { cutsBeforeRaises } from '../load-limit-sends.js';
+import { cutsBeforeRaises } from '../load-management-rules.js';
 import {
   acceptedLimit,
   makeLogger,
@@ -1652,10 +1655,9 @@ describe('credit profiles that end with their readings (security case 334)', () 
     ).toBe(true);
   });
 
-  it('fits the start allowances of idle stations without the credit, since they go out with no end (A5, I1)', async () => {
-    // Each idle station holds 30 kW and its minimum is 30 kW: with the credit
-    // both fit the 60 kW transformer, without it the battery is a 20 kW load
-    // and only one fits.
+  // Owner decision 2026-12-01: no start allowance. Idle stations hold nothing, with a
+  // credit or without one (was: allowances fitted without the credit, A5, I1).
+  it('sends idle stations 0 and no credit profile, whatever the credit', async () => {
     site(
       ['1', '2'].map((n) => ({
         stationId: `CS-00${n}`,
@@ -1694,7 +1696,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
     await runLoadManagementCycle(makeLogger(), 'site-1');
 
     const base = sentProfiles().filter((p) => p.stackLevel === 1);
-    expect(base.map((p) => p.limit).sort((a, b) => a - b)).toEqual([0, 30_000]);
+    expect(base.map((p) => p.limit)).toEqual([0, 0]);
     expect(sentProfiles().some((p) => p.stackLevel === 2 && p.limit > 0)).toBe(false);
   });
 

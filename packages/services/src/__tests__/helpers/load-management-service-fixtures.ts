@@ -22,7 +22,7 @@ import {
   type StationPowerInfo,
   type AllocationResult,
 } from '../../load-management-model.js';
-import { cutsBeforeRaises } from '../../load-limit-sends.js';
+import { cutsBeforeRaises } from '../../load-management-rules.js';
 
 // Fixtures shared by the load management service tests (with the mocks of
 // `load-management-service-mocks.ts`).

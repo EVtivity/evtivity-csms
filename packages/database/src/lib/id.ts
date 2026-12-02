@@ -33,6 +33,7 @@ export const ID_PREFIXES = {
   configTemplatePush: 'ctp',
   userSiteAssignment: 'usa',
   userFleetAssignment: 'ufa',
+  fleetInvitation: 'fiv',
   fleetReservation: 'frs',
   cssStation: 'css',
   cssEvse: 'cev',

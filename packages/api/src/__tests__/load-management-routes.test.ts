@@ -167,7 +167,7 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
     const { getSitePowerStatus } = await import('@evtivity/services/load-management-site-status');
     const { buildSiteHierarchy } = await import('@evtivity/services/load-management-hierarchy');
     const { computeHierarchicalAllocation } =
-      await import('@evtivity/services/load-management-allocation');
+      await import('@evtivity/services/load-management-rules');
     const status = await getSitePowerStatus(siteId);
     const hierarchy = await buildSiteHierarchy(siteId, status.stations);
     const allocations =
@@ -189,9 +189,18 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
   }),
 }));
 
-vi.mock('@evtivity/services/load-management-phases', () => ({
+vi.mock('@evtivity/services/load-management-rules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/load-management-rules')>()),
   nodeCapacityKw: (node: { maxContinuousKw: number; safetyMarginKw: number }) =>
     node.maxContinuousKw - node.safetyMarginKw,
+  computeHierarchicalAllocation: vi.fn().mockReturnValue([
+    {
+      stationDbId: 'sit_000000000001',
+      allocatedKw: 45,
+      stationId: 'STATION-001',
+      currentDrawKw: 25,
+    },
+  ]),
 }));
 
 vi.mock('@evtivity/services/load-management-send', () => ({
@@ -249,17 +258,6 @@ vi.mock('@evtivity/services/load-management-site-status', () => ({
 
 vi.mock('@evtivity/services/load-management-hierarchy', () => ({
   buildSiteHierarchy: vi.fn().mockResolvedValue([]),
-}));
-
-vi.mock('@evtivity/services/load-management-allocation', () => ({
-  computeHierarchicalAllocation: vi.fn().mockReturnValue([
-    {
-      stationDbId: 'sit_000000000001',
-      allocatedKw: 45,
-      stationId: 'STATION-001',
-      currentDrawKw: 25,
-    },
-  ]),
 }));
 
 const siteAuditMock = vi.fn().mockResolvedValue(undefined);
@@ -649,6 +647,102 @@ describe('Load management routes', () => {
         idle: true,
         profileId: 1_000_000_005,
       });
+    });
+
+    it('GET shows a charging EVSE on EVSE Default Limits as charging, with its reason and session', async () => {
+      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
+        '@evtivity/services/load-limit-records',
+      );
+      vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
+      const onDefaults = {
+        ...cappedStation,
+        limitMethod: 'evse_defaults_l1' as const,
+        sessions: cappedStation.sessions.map((x) => ({ ...x, evseNumber: 3 })),
+      };
+      try {
+        setupDbResults([
+          {
+            siteId: VALID_SITE_ID,
+            strategy: 'equal_share',
+            isEnabled: true,
+            departureBufferMinutes: 30,
+            appliedAllocations: evseDefaultsEntry('evse_defaults'),
+          },
+        ]);
+        vi.mocked(computeSiteAllocation).mockResolvedValueOnce({
+          status: { totalDrawKw: 4, stations: [onDefaults] },
+          hierarchy: [
+            {
+              type: 'circuit',
+              id: 'cir_1',
+              name: 'Circuit',
+              maxContinuousKw: 22,
+              safetyMarginKw: 0,
+              unmanagedLoadKw: 0,
+              currentDrawKw: 4,
+              stations: [onDefaults],
+              children: [],
+              phases: 3,
+              breakerRatingAmps: 32,
+              voltageV: 230,
+              oversubscriptionRatio: 1,
+              phaseConnections: null,
+              phaseLoad: null,
+              perPhaseCapacityKw: null,
+            },
+          ],
+          managed: [onDefaults],
+          reservedKw: new Map(),
+          allocations: [],
+          baseKw: new Map(),
+          creditValidToMs: null,
+          evseLimits: new Map(),
+          // The cycle held EVSE 3 to its tariff; the record of EVSE 1 names none.
+          evseDefaults: new Map([
+            [
+              VALID_STATION_ID,
+              [
+                {
+                  evseNumber: 3,
+                  unitId: 'unt_box2',
+                  kind: 'ac' as const,
+                  limitA: 6,
+                  limitKw: 4.14,
+                  rateUnit: 'A' as const,
+                  stackLevel: 1 as const,
+                  ratingKw: 22,
+                  reason: 'tariff_limit' as const,
+                },
+              ],
+            ],
+          ]),
+          connectorStations: new Set<string>([VALID_STATION_ID]),
+          retries: [],
+          heldStations: new Set<string>(),
+          storedLimits: new Map(),
+          holdRaises: false,
+        });
+        const res = await app.inject({
+          method: 'GET',
+          url: `/sites/${VALID_SITE_ID}/load-management`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(res.statusCode).toBe(200);
+        const station = JSON.parse(res.body).stations[0] as Record<string, unknown>;
+        // No connector ratings read: the station max falls back to the rated sum.
+        expect(station['stationMaxKw']).toBe(22);
+        expect(station['maxPowerKw']).toBe(22);
+        const limits = station['evseLimits'] as Array<Record<string, unknown>>;
+        expect(limits.map((l) => [l['evseNumber'], l['idle'], l['reason']])).toEqual([
+          [1, true, 'evse_default'],
+          [3, false, 'tariff_limit'],
+          [4, true, 'evse_default'],
+        ]);
+        expect(limits[1]).toMatchObject({ sessionId: 'ses_1', limitA: 6 });
+        expect(limits[0]).not.toHaveProperty('sessionId');
+      } finally {
+        vi.mocked(parseAppliedAllocations).mockImplementation(() => null);
+      }
     });
 
     it('GET derives the TxProfile id of a session EVSE limit from its transaction', async () => {

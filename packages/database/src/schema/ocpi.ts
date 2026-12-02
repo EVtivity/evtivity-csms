@@ -88,6 +88,12 @@ export const ocpiPartners = pgTable(
     legacyEvseUidsRemovedAt: timestamp('legacy_evse_uids_removed_at', {
       withTimezone: true,
     }).defaultNow(),
+    // When the partner was sent every fleet RFID card a member held before
+    // v0.1.53 as valid = false. Null: still to send (partners that existed at
+    // the v0.1.53 migration). New partners never got them valid: default now().
+    fleetCardsInvalidatedAt: timestamp('fleet_cards_invalidated_at', {
+      withTimezone: true,
+    }).defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

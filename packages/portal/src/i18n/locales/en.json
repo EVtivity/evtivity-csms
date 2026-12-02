@@ -742,8 +742,14 @@
     "EVSE_RESERVED": "The EVSE has an active or upcoming reservation. Cancel it before retiring the EVSE.",
     "FAVORITE_NOT_FOUND": "Favorite not found",
     "FLEET_CREDIT_LIMIT_REACHED": "The credit limit of the fleet your sessions are billed to is reached. Contact your fleet manager.",
+    "FLEET_USAGE_LIMIT_REACHED": "A usage limit of the fleet your charging is billed to is reached.",
+    "FLEET_CHARGE_SCOPE_NOT_ALLOWED": "Your fleet does not allow charging at this station. Contact your fleet manager.",
     "FLEET_DISABLED": "Fleet is disabled",
     "FLEET_USER_NO_FLEETS": "No fleets are assigned to you. Contact your operator.",
+    "FLEET_INVITATION_NOT_FOUND": "The fleet invitation was not found.",
+    "FLEET_INVITATION_NOT_PENDING": "This invitation is no longer open. It was accepted, declined, revoked or has expired.",
+    "FLEET_INVITATION_RATE_LIMITED": "Too many invitations were sent. Try again later.",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "An account with this email already exists. Sign in to the driver portal to accept the invitation.",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "A process of an older release is still connected. Finish the upgrade, then change the fleet billing.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "The worker's version check has not run recently, so the upgrade cannot be confirmed. Check that the worker is running, then change the fleet billing.",
     "FLEET_BILLING_CONTACT_REQUIRED": "The fleet needs at least one billing contact for automatic invoicing and invoice emails.",
@@ -1104,7 +1110,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "This Charging Limit Check did not pass that method.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.",
     "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "The minimum power ({{minPowerKw}} kW) exceeds the continuous capacity of {{nodeName}} ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW)."
   },
   "validation": {
     "required": "This field is required",
@@ -1722,5 +1728,34 @@
   "connectorTypeNames": {
     "other": "Other",
     "pantograph": "Pantograph"
+  },
+  "fleetInvitations": {
+    "title": "Fleet Invitations",
+    "loadFailed": "The invitation could not be loaded.",
+    "empty": "You have no open fleet invitations.",
+    "accept": "Accept",
+    "decline": "Decline",
+    "accepted": "You joined the fleet.",
+    "declined": "Invitation declined.",
+    "answerFailed": "The invitation could not be answered.",
+    "acceptTitle": "Join the Fleet",
+    "acceptConfirm": "You become a member of the fleet. The fleet manager sees your name and the charging sessions the fleet pays for. Only the fleet manager or the operator can remove you from the fleet.",
+    "declineTitle": "Decline Invitation",
+    "declineConfirm": "The invitation closes and the sender is told. You need a new invitation to join later.",
+    "billingCard": "After joining, you pay for your charging with your own payment method.",
+    "billingFleet": "After joining, your charging is billed to {{fleet}}. You do not need a payment card.",
+    "billingMember": "After joining, your charging is charged on account of {{fleet}} and invoiced to you each month.",
+    "company": "Company: {{company}}",
+    "invitedBy": "Invited by {{name}}",
+    "expires": "Expires on {{date}}",
+    "notice": "Open fleet invitations: {{count}}. Tap to answer.",
+    "joinTitle": "Join a Fleet",
+    "invalidLink": "This invitation link is not valid. It was used, revoked or has expired.",
+    "askAgain": "Ask your fleet manager for a new invitation.",
+    "registered": "Your account is ready and you joined {{fleet}}. Sign in to start charging.",
+    "signInToAccept": "{{email}} already has a driver account. Sign in and accept the invitation on the Fleet Invitations page.",
+    "createAndJoin": "Create Account and Join",
+    "firstNameRequired": "Enter your first name.",
+    "lastNameRequired": "Enter your last name."
   }
 }

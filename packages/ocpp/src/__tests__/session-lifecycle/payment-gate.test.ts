@@ -28,7 +28,17 @@ const {
   mockCheckFleetCreditLimit,
   mockDispatchFleetCreditLimitNotices,
   mockSessionGroupHasPaidTariff,
+  mockCheckUsageLimits,
+  mockLoadCardChargePlace,
+  mockLoadMemberChargePlace,
+  mockCheckCardMonthlyLimit,
+  mockDispatchUsageLimitNotices,
 } = vi.hoisted(() => ({
+  mockLoadMemberChargePlace: vi.fn(),
+  mockCheckUsageLimits: vi.fn(),
+  mockLoadCardChargePlace: vi.fn(),
+  mockCheckCardMonthlyLimit: vi.fn(),
+  mockDispatchUsageLimitNotices: vi.fn(),
   calls: [] as string[],
   mockAuthorizeSessionHold: vi.fn(),
   mockActivePaymentProvider: vi.fn(),
@@ -50,12 +60,17 @@ vi.mock('@evtivity/database', async (importOriginal) => ({
   stampFleetCardBilling: mockStampFleetCardBilling,
   checkFleetCreditLimit: mockCheckFleetCreditLimit,
   sessionGroupHasPaidTariff: mockSessionGroupHasPaidTariff,
+  checkUsageLimits: mockCheckUsageLimits,
+  loadCardChargePlace: mockLoadCardChargePlace,
+  loadMemberChargePlace: mockLoadMemberChargePlace,
+  checkCardMonthlyLimit: mockCheckCardMonthlyLimit,
 }));
 
 vi.mock('@evtivity/payments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/payments')>()),
   authorizeSessionHold: mockAuthorizeSessionHold,
   dispatchFleetCreditLimitNotices: mockDispatchFleetCreditLimitNotices,
+  dispatchUsageLimitNotices: mockDispatchUsageLimitNotices,
 }));
 
 vi.mock('../../lib/payments.js', () => ({
@@ -111,6 +126,10 @@ const input: PaymentGateInput = {
   reserved: false,
   sessionTariff: pricedTariff,
 };
+
+beforeEach(() => {
+  mockLoadMemberChargePlace.mockReset().mockResolvedValue(null);
+});
 
 describe('planPaymentGate', () => {
   it.each<[string, Partial<PaymentGateInput>, PaymentGateDecision]>([
@@ -571,6 +590,10 @@ describe('runPaymentGate', () => {
     mockCheckFleetCreditLimit.mockResolvedValue(null);
     mockDispatchFleetCreditLimitNotices.mockResolvedValue(null);
     mockSessionGroupHasPaidTariff.mockResolvedValue(false);
+    mockCheckUsageLimits.mockResolvedValue(null);
+    mockLoadCardChargePlace.mockResolvedValue(null);
+    mockCheckCardMonthlyLimit.mockResolvedValue(null);
+    mockDispatchUsageLimitNotices.mockResolvedValue(undefined);
     logger = {
       warn: vi.fn(() => calls.push('log')),
       error: vi.fn(() => calls.push('log')),
@@ -885,6 +908,236 @@ describe('runPaymentGate', () => {
     expect(mockActivePaymentProvider).not.toHaveBeenCalled();
     expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
     expect(mockStopSessionForPayment).not.toHaveBeenCalled();
+  });
+
+  function usageCheck(kind: string, scope: string, limit: number, used: number): unknown {
+    const state = { kind, scope, limit, used };
+    return {
+      states: [state],
+      reached: used >= limit ? state : null,
+      alertPercent: 80,
+      ceilingCents: 4_000,
+      energyLimitWh: null,
+    };
+  }
+
+  describe('fleet usage limits and charge scope', () => {
+    beforeEach(() => {
+      mockStampSessionBilling.mockResolvedValue({
+        mode: 'account',
+        fleetId: 'flt-1',
+        fleetName: 'Acme',
+      });
+    });
+
+    it.each([
+      ['daily_sessions', 'fleet'],
+      ['concurrent_sessions', 'fleet'],
+      ['energy', 'fleet'],
+      ['pool_spend', 'fleet'],
+      ['member_spend', 'member'],
+    ])('stops an account start at a reached %s limit as UsageLimit', async (kind, scope) => {
+      mockCheckUsageLimits.mockResolvedValue(usageCheck(kind, scope, 10, 10));
+
+      const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+
+      expect(decision).toEqual({
+        kind: 'stop',
+        why: 'usage_limit',
+        reason: 'UsageLimit',
+        limitKind: kind,
+        limitScope: scope,
+        notice: null,
+      });
+      expect(mockCheckUsageLimits).toHaveBeenCalledWith(
+        deps.sql,
+        { tokenId: null, fleetId: 'flt-1', driverId: 'drv-1' },
+        { reserveForSessionId: 'sess-1' },
+      );
+      expect(mockStopSessionForPayment).toHaveBeenCalledWith(
+        deps,
+        expect.objectContaining({ sessionId: 'sess-1' }),
+        'UsageLimit',
+        { transactionEnded: false, startRefused: false },
+      );
+      expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
+    });
+
+    it('passes a refused 1.6 start to the stop for a usage limit', async () => {
+      mockCheckUsageLimits.mockResolvedValue(usageCheck('daily_sessions', 'fleet', 1, 1));
+      await runPaymentGate(deps, { ...input, driverId: 'drv-1', startRefused: true });
+      expect(mockStopSessionForPayment).toHaveBeenCalledWith(
+        deps,
+        expect.anything(),
+        'UsageLimit',
+        { transactionEnded: false, startRefused: true },
+      );
+    });
+
+    it('allows below the limits and sends the usage alerts', async () => {
+      const check = usageCheck('pool_spend', 'fleet', 10_000, 8_500);
+      mockCheckUsageLimits.mockResolvedValue(check);
+
+      const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+
+      expect(decision).toEqual({ kind: 'allow', why: 'account' });
+      expect(mockDispatchUsageLimitNotices).toHaveBeenCalledWith(
+        check,
+        { tokenId: null, fleetId: 'flt-1', driverId: 'drv-1', cardFleetId: null },
+        { templatesDirs: [] },
+        logger,
+      );
+      expect(mockStopSessionForPayment).not.toHaveBeenCalled();
+    });
+
+    it('fails the gate when the usage check fails (P9: critical)', async () => {
+      mockCheckUsageLimits.mockRejectedValue(new Error('db down'));
+      await expect(runPaymentGate(deps, { ...input, driverId: 'drv-1' })).rejects.toThrow(
+        'db down',
+      );
+      expect(mockStopSessionForPayment).not.toHaveBeenCalled();
+      expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
+    });
+
+    it("checks a fleet card's own limits under its fleet, never the member's", async () => {
+      mockStampFleetCardBilling.mockResolvedValue({
+        mode: 'account',
+        fleetId: 'flt-card',
+        fleetName: 'Card Fleet',
+      });
+      mockLoadCardChargePlace.mockResolvedValue({ allowed: true });
+      await runPaymentGate(deps, {
+        ...input,
+        driverId: 'drv-1',
+        tokenId: 'tok-1',
+        fleetCardFleetId: 'flt-card',
+      });
+      expect(mockStampSessionBilling).not.toHaveBeenCalled();
+      expect(mockCheckUsageLimits).toHaveBeenCalledWith(
+        deps.sql,
+        { tokenId: 'tok-1', fleetId: 'flt-card', driverId: 'drv-1' },
+        { reserveForSessionId: 'sess-1' },
+      );
+    });
+
+    it('stops a fleet card outside its charge scope without checking usage', async () => {
+      mockStampFleetCardBilling.mockResolvedValue({
+        mode: 'account',
+        fleetId: 'flt-card',
+        fleetName: 'Card Fleet',
+      });
+      mockLoadCardChargePlace.mockResolvedValue({ allowed: false });
+
+      const decision = await runPaymentGate(deps, {
+        ...input,
+        tokenId: 'tok-1',
+        fleetCardFleetId: 'flt-card',
+      });
+
+      expect(decision).toEqual({
+        kind: 'stop',
+        why: 'card_charge_scope',
+        reason: 'CardChargeScope',
+        tokenId: 'tok-1',
+        notice: null,
+      });
+      expect(mockLoadCardChargePlace).toHaveBeenCalledWith(deps.sql, 'tok-1', 'station-uuid');
+      expect(mockCheckUsageLimits).not.toHaveBeenCalled();
+      expect(mockStopSessionForPayment).toHaveBeenCalledWith(
+        deps,
+        expect.anything(),
+        'CardChargeScope',
+        expect.anything(),
+      );
+    });
+
+    it("stops a member's account start outside the scope of its fleet cards (I1)", async () => {
+      mockLoadMemberChargePlace.mockResolvedValue({ allowed: false });
+
+      const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+
+      expect(decision).toEqual({
+        kind: 'stop',
+        why: 'card_charge_scope',
+        reason: 'CardChargeScope',
+        tokenId: null,
+        notice: null,
+      });
+      expect(mockLoadMemberChargePlace).toHaveBeenCalledWith(
+        deps.sql,
+        'drv-1',
+        'flt-1',
+        'station-uuid',
+      );
+      expect(mockCheckUsageLimits).not.toHaveBeenCalled();
+      expect(mockStopSessionForPayment).toHaveBeenCalledWith(
+        deps,
+        expect.anything(),
+        'CardChargeScope',
+        expect.anything(),
+      );
+    });
+
+    it("allows a member's account start inside the scope of its fleet cards", async () => {
+      mockLoadMemberChargePlace.mockResolvedValue({ allowed: true });
+      mockCheckUsageLimits.mockResolvedValue(null);
+      const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+      expect(decision).toEqual({ kind: 'allow', why: 'account' });
+    });
+
+    it('never reads the member scope for a fleet card session or a card-paid one', async () => {
+      mockStampFleetCardBilling.mockResolvedValue({
+        mode: 'account',
+        fleetId: 'flt-card',
+        fleetName: 'Card Fleet',
+      });
+      mockLoadCardChargePlace.mockResolvedValue({ allowed: true });
+      await runPaymentGate(deps, {
+        ...input,
+        driverId: 'drv-1',
+        tokenId: 'tok-1',
+        fleetCardFleetId: 'flt-card',
+      });
+      mockStampSessionBilling.mockResolvedValue({ mode: 'card' });
+      await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+      expect(mockLoadMemberChargePlace).not.toHaveBeenCalled();
+    });
+
+    it('fails the gate when the member scope read fails (critical)', async () => {
+      mockLoadMemberChargePlace.mockRejectedValue(new Error('db down'));
+      await expect(runPaymentGate(deps, { ...input, driverId: 'drv-1' })).rejects.toThrow(
+        'db down',
+      );
+      expect(mockStopSessionForPayment).not.toHaveBeenCalled();
+    });
+
+    it('fails the gate when the charge scope read fails (critical)', async () => {
+      mockStampFleetCardBilling.mockResolvedValue({
+        mode: 'account',
+        fleetId: 'flt-card',
+        fleetName: 'Card Fleet',
+      });
+      mockLoadCardChargePlace.mockRejectedValue(new Error('db down'));
+      await expect(
+        runPaymentGate(deps, { ...input, tokenId: 'tok-1', fleetCardFleetId: 'flt-card' }),
+      ).rejects.toThrow('db down');
+      expect(mockStopSessionForPayment).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Partial<PaymentGateInput>]>([
+      ['roaming', { isRoaming: true }],
+      ['prepaid', { prepaidBalanceCents: 500 }],
+    ])('checks no usage limit for a %s session', async (_label, extra) => {
+      await runPaymentGate(deps, { ...input, driverId: 'drv-1', ...extra });
+      expect(mockCheckUsageLimits).not.toHaveBeenCalled();
+    });
+
+    it('checks no usage limit for a card-paid driver without a fleet card', async () => {
+      mockStampSessionBilling.mockResolvedValue({ mode: 'card', fleetId: null, fleetName: null });
+      mockAuthorizeSessionHold.mockResolvedValue({ outcome: 'authorized' });
+      await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+      expect(mockCheckUsageLimits).not.toHaveBeenCalled();
+    });
   });
 
   function creditCheck(level: FleetCreditCheck['level'], totalCents: number): FleetCreditCheck {

@@ -14,12 +14,14 @@ import type { EmspTokenRow } from '../transformers/token.transformer.js';
 export const INTERNAL_TOKEN_TYPES = ['NoAuthorization', 'Central'];
 
 /**
- * A fleet RFID card no member holds. It is billed to the fleet account and
- * starts no roaming session, so partners never get it as a usable token: the
- * Tokens pull leaves it out and a push sends it as valid = false.
+ * A fleet RFID card, held by a member or not. Fleet cards charge only at the
+ * operator's own stations (never on partner networks), so partners never get
+ * one as a usable token: the Tokens pull serves it as valid = false and a
+ * push sends it as valid = false, so a card a partner got before is
+ * invalidated there (OCPI cannot delete a Token).
  */
-function unassignedFleetCard(): SQL {
-  return sql`(${driverTokens.fleetId} IS NOT NULL AND ${driverTokens.driverId} IS NULL)`;
+function fleetCard(): SQL {
+  return sql`(${driverTokens.fleetId} IS NOT NULL)`;
 }
 
 /** The OCPI Token type of a driver token type column, in SQL (same map as ocpiTokenTypeOf). */
@@ -77,11 +79,8 @@ export async function listEmspTokens(params: {
     .select({
       idToken: driverTokens.idToken,
       tokenType: driverTokens.tokenType,
-      // A fleet card no member holds starts no roaming session: served as not
-      // valid, so a partner that only pulls learns a card taken back from its member.
-      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${unassignedFleetCard()})`.as(
-        'is_active',
-      ),
+      // A fleet card never charges on a partner network: served as not valid.
+      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${fleetCard()})`.as('is_active'),
       expiresAt: driverTokens.expiresAt,
       revokedAt: driverTokens.revokedAt,
       updatedAt: driverTokens.updatedAt,
@@ -125,9 +124,9 @@ export async function listEmspTokens(params: {
 }
 
 /**
- * The live tokens with these ids (internal types left out), for a push. An
- * unassigned fleet card goes out as not active (valid = false), so a card
- * taken back from its member stops working at partners.
+ * The live tokens with these ids (internal types left out), for a push. A
+ * fleet card goes out as not active (valid = false), so a card a partner got
+ * before stops working there.
  */
 export async function loadEmspTokens(tokenIds: readonly string[]): Promise<EmspTokenRow[]> {
   if (tokenIds.length === 0) return [];
@@ -135,7 +134,7 @@ export async function loadEmspTokens(tokenIds: readonly string[]): Promise<EmspT
     .select({
       idToken: driverTokens.idToken,
       tokenType: driverTokens.tokenType,
-      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${unassignedFleetCard()})`,
+      isActive: sql<boolean>`(${driverTokens.isActive} AND NOT ${fleetCard()})`,
       expiresAt: driverTokens.expiresAt,
       revokedAt: driverTokens.revokedAt,
       updatedAt: driverTokens.updatedAt,
@@ -148,6 +147,26 @@ export async function loadEmspTokens(tokenIds: readonly string[]): Promise<EmspT
       ),
     );
   return rows.map((r) => ({ ...r, tombstone: false }));
+}
+
+/**
+ * The ids of the fleet RFID cards a member holds, oldest first. Before
+ * v0.1.53 these were pushed valid; the sweep pushes them once as valid =
+ * false to each partner that may still hold them.
+ */
+export async function memberHeldFleetCardIds(): Promise<string[]> {
+  const rows = await db
+    .select({ id: driverTokens.id })
+    .from(driverTokens)
+    .where(
+      and(
+        sql`${driverTokens.fleetId} IS NOT NULL`,
+        sql`${driverTokens.driverId} IS NOT NULL`,
+        notInArray(driverTokens.tokenType, INTERNAL_TOKEN_TYPES),
+      ),
+    )
+    .orderBy(driverTokens.createdAt, driverTokens.id);
+  return rows.map((r) => r.id);
 }
 
 /**

@@ -28,12 +28,14 @@ import {
   driverTokens,
   driverTokenTombstones,
   drivers,
+  driverTokenChargeSites,
   fleetDrivers,
   fleets,
   pncContracts,
   tokenAuditLog,
   stationLocalAuthEntries,
   stationLocalAuthVersions,
+  sites,
   vehicles,
   writeAudit,
   currentAuditViaAi,
@@ -55,6 +57,12 @@ import {
   tokenVehicleIdCandidates,
 } from '@evtivity/lib/vehicle-id';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import {
+  FLEET_CARD_CHARGE_SITES_MAX,
+  USAGE_LIMIT_BOUNDS,
+  isFleetCardChargeScope,
+  type FleetCardChargeScope,
+} from '@evtivity/lib/fleet-usage-limits';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import type { PaginationParams, PaginatedResponse } from '../lib/pagination.js';
 import type { ListSortParams } from '../lib/list-sort.js';
@@ -62,6 +70,7 @@ import { tokenListSort } from '../lib/sorts/token-list-sort.js';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { isAllSiteUser } from '../lib/site-access.js';
 import { isFleetUser } from '../lib/fleet-scope.js';
+import { sitesOfFleetStations } from '../lib/fleet-station-sites.js';
 import { publishOcpiTokenPush, type OcpiTokenTombstoneRef } from '../lib/ocpi-token-push.js';
 import {
   TOKEN_LABEL_MAX_LENGTH,
@@ -95,7 +104,8 @@ export interface TokenWriteOptions {
   fleet?: FleetCardScope | undefined;
   /**
    * Whether the caller holds `fleetCards:write`. The token routes pass it;
-   * false refuses a fleet card field (fleetId, monthlyLimitCents) and any
+   * false refuses a fleet card field (fleetId, monthlyLimitCents, the charge
+   * scope, its sites and the usage limits) and any
    * write of a card that has a fleet (FleetCardPermissionError), the second
    * layer behind the route check. Left out, it is not checked (the fleet card
    * routes, which authorize fleetCards:write themselves, and system writes).
@@ -147,6 +157,10 @@ const tokenSelect = {
   fleetId: driverTokens.fleetId,
   fleetName: fleets.name,
   monthlyLimitCents: driverTokens.monthlyLimitCents,
+  chargeScope: driverTokens.chargeScope,
+  dailySessionLimit: driverTokens.dailySessionLimit,
+  concurrentSessionLimit: driverTokens.concurrentSessionLimit,
+  monthlyEnergyLimitKwh: driverTokens.monthlyEnergyLimitKwh,
   createdAt: driverTokens.createdAt,
   updatedAt: driverTokens.updatedAt,
   driverFirstName: drivers.firstName,
@@ -226,7 +240,10 @@ export async function getToken(id: string) {
     .leftJoin(drivers, eq(driverTokens.driverId, drivers.id))
     .leftJoin(fleets, eq(driverTokens.fleetId, fleets.id))
     .where(eq(driverTokens.id, id));
-  return token ?? null;
+  if (token == null) return null;
+  const chargeSiteIds =
+    token.fleetId == null ? [] : ((await chargeSitesOfTokens([id])).get(id) ?? []);
+  return { ...token, chargeSiteIds };
 }
 
 export class DuplicateTokenError extends Error {
@@ -437,6 +454,135 @@ function assertCardMonthlyLimit(fleetId: string | null, limitCents: number | nul
     limitCents > FLEET_CARD_MONTHLY_LIMIT_MAX_CENTS
   ) {
     throw new ValidationError('The monthly limit is out of range', { field: 'monthlyLimitCents' });
+  }
+}
+
+/** Where a fleet card may charge, its sites and its usage limits, as a write sends them. */
+export interface CardUsageFields {
+  chargeScope?: FleetCardChargeScope | undefined;
+  /** The sites of scope `sites`; replaces the card's sites. */
+  chargeSiteIds?: string[] | undefined;
+  dailySessionLimit?: number | null | undefined;
+  concurrentSessionLimit?: number | null | undefined;
+  monthlyEnergyLimitKwh?: number | null | undefined;
+}
+
+const CARD_USAGE_LIMIT_FIELDS = [
+  ['dailySessionLimit', USAGE_LIMIT_BOUNDS.cardDailySessions],
+  ['concurrentSessionLimit', USAGE_LIMIT_BOUNDS.cardConcurrentSessions],
+  ['monthlyEnergyLimitKwh', USAGE_LIMIT_BOUNDS.cardMonthlyEnergyKwh],
+] as const;
+
+/** True when a write sets a charge scope other than `network`, sites or a usage limit. */
+function setsCardUsageFields(data: CardUsageFields): boolean {
+  return (
+    (data.chargeScope != null && data.chargeScope !== 'network') ||
+    (data.chargeSiteIds != null && data.chargeSiteIds.length > 0) ||
+    CARD_USAGE_LIMIT_FIELDS.some(([field]) => data[field] != null)
+  );
+}
+
+/**
+ * Only a fleet RFID card has a charge scope other than `network` or a usage
+ * limit, each limit a whole number in range. Unsent fields are not checked.
+ */
+function assertCardUsageFields(fleetId: string | null, data: CardUsageFields): void {
+  if (data.chargeScope !== undefined) {
+    if (!isFleetCardChargeScope(data.chargeScope)) {
+      throw new ValidationError('Unknown charge scope', { field: 'chargeScope' });
+    }
+    if (fleetId == null && data.chargeScope !== 'network') {
+      throw new ValidationError('Only an RFID card of a fleet has a charge scope', {
+        field: 'chargeScope',
+      });
+    }
+  }
+  if (fleetId == null && data.chargeSiteIds != null && data.chargeSiteIds.length > 0) {
+    throw new ValidationError('Only an RFID card of a fleet has sites', {
+      field: 'chargeSiteIds',
+    });
+  }
+  for (const [field, bounds] of CARD_USAGE_LIMIT_FIELDS) {
+    const value = data[field];
+    if (value == null) continue;
+    if (fleetId == null) {
+      throw new ValidationError('Only an RFID card of a fleet has a usage limit', { field });
+    }
+    if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
+      throw new ValidationError('The usage limit is out of range', { field });
+    }
+  }
+}
+
+/**
+ * The sites a card of scope `sites` stores, checked: 1 to 100 existing sites,
+ * and for a fleet user only sites holding a station of the card's fleet (one
+ * answer for an unknown site and another one, so a fleet user learns nothing
+ * about other sites). Any other scope stores no sites.
+ */
+async function checkedChargeSites(
+  scope: string,
+  siteIds: readonly string[],
+  fleetId: string | null,
+  byFleetUser: boolean,
+  conn: Pick<typeof db, 'select' | 'selectDistinct'>,
+): Promise<string[]> {
+  const ids = [...new Set(siteIds)];
+  if (scope !== 'sites') {
+    if (ids.length > 0) {
+      throw new ValidationError('Only the sites charge scope takes sites', {
+        field: 'chargeSiteIds',
+      });
+    }
+    return [];
+  }
+  if (ids.length === 0 || ids.length > FLEET_CARD_CHARGE_SITES_MAX) {
+    throw new ValidationError(
+      `The sites charge scope takes 1 to ${String(FLEET_CARD_CHARGE_SITES_MAX)} sites`,
+      { field: 'chargeSiteIds' },
+    );
+  }
+  const found =
+    byFleetUser && fleetId != null
+      ? await sitesOfFleetStations(fleetId, ids, conn)
+      : await conn.select({ id: sites.id }).from(sites).where(inArray(sites.id, ids));
+  if (found.length !== ids.length) {
+    throw new ValidationError('A site cannot be chosen for this RFID card', {
+      field: 'chargeSiteIds',
+    });
+  }
+  return ids;
+}
+
+/** The sites stored for the given cards, by token id (sorted). */
+export async function chargeSitesOfTokens(
+  tokenIds: readonly string[],
+  conn: TokenDb = db,
+): Promise<Map<string, string[]>> {
+  const bySite = new Map<string, string[]>();
+  if (tokenIds.length === 0) return bySite;
+  const rows = await conn
+    .select({ tokenId: driverTokenChargeSites.tokenId, siteId: driverTokenChargeSites.siteId })
+    .from(driverTokenChargeSites)
+    .where(inArray(driverTokenChargeSites.tokenId, [...tokenIds]))
+    .orderBy(driverTokenChargeSites.tokenId, driverTokenChargeSites.siteId);
+  for (const row of rows) {
+    const list = bySite.get(row.tokenId) ?? [];
+    list.push(row.siteId);
+    bySite.set(row.tokenId, list);
+  }
+  return bySite;
+}
+
+/** Replaces the sites of a card, in the caller's transaction. */
+async function replaceChargeSites(
+  tx: Pick<typeof db, 'insert' | 'delete'>,
+  tokenId: string,
+  siteIds: readonly string[],
+): Promise<void> {
+  await tx.delete(driverTokenChargeSites).where(eq(driverTokenChargeSites.tokenId, tokenId));
+  if (siteIds.length > 0) {
+    await tx.insert(driverTokenChargeSites).values(siteIds.map((siteId) => ({ tokenId, siteId })));
   }
 }
 
@@ -655,6 +801,11 @@ interface TokenSnapshot {
   vehicleId?: string | null;
   fleetId?: string | null;
   monthlyLimitCents?: number | null;
+  chargeScope?: string;
+  chargeSiteIds?: string[];
+  dailySessionLimit?: number | null;
+  concurrentSessionLimit?: number | null;
+  monthlyEnergyLimitKwh?: number | null;
 }
 
 /**
@@ -850,6 +1001,22 @@ async function markLocalAuthListsChanged(stationIds: string[]): Promise<void> {
   await publishLocalAuthListChanged(stationIds);
 }
 
+/**
+ * Marks the local auth lists of these stations changed after the station's
+ * place changed (it joined or left a fleet, or moved to another site): a
+ * fleet card's charge scope (the fleet's stations or chosen sites) lists it
+ * Accepted or Blocked per station, so the station's entries change.
+ * Fail-open (P9): the change already committed; the list shows it at the
+ * next push.
+ */
+export async function markStationLocalAuthListsChanged(stationIds: string[]): Promise<void> {
+  try {
+    await markLocalAuthListsChanged(stationIds);
+  } catch (err) {
+    logger.warn({ err, stationIds }, 'Station local list bump failed, lists show it at next push');
+  }
+}
+
 async function bumpStationsHoldingTokens(tokenIds: string[]): Promise<void> {
   await markLocalAuthListsChanged(await stationsHoldingTokens(tokenIds));
 }
@@ -1014,7 +1181,7 @@ export async function createToken(
     fleetId?: string | null | undefined;
     /** The card's monthly spending limit in cents (fleet cards only), null for none. */
     monthlyLimitCents?: number | null | undefined;
-  },
+  } & CardUsageFields,
   actor: TokenActor = { type: 'system' },
   options: TokenWriteOptions = {},
 ) {
@@ -1029,11 +1196,17 @@ export async function createToken(
   ) {
     throw new FleetCardSiteScopeError();
   }
-  if (options.fleetCardsWrite === false && (fleetId != null || data.monthlyLimitCents != null)) {
+  if (
+    options.fleetCardsWrite === false &&
+    (fleetId != null || data.monthlyLimitCents != null || setsCardUsageFields(data))
+  ) {
     throw new FleetCardPermissionError();
   }
   assertTokenLabel(data.label);
   assertCardMonthlyLimit(fleetId, data.monthlyLimitCents ?? null);
+  assertCardUsageFields(fleetId, data);
+  const chargeScope = data.chargeScope ?? 'network';
+  const byFleetUser = options.fleet?.byFleetUser === true;
   const label = normalizeTokenLabel(data.label);
   // Before any lookup, so the answer says nothing about existing cards. A
   // fleet user is held to the driver rule: no card UID has a vehicle id shape.
@@ -1055,6 +1228,7 @@ export async function createToken(
     await db.transaction(async (tx) => {
       await assertFleetCanHoldCards(fleetId, tx);
       if (data.driverId != null) await assertFleetCardMember(fleetId, data.driverId, tx);
+      await checkedChargeSites(chargeScope, data.chargeSiteIds ?? [], fleetId, true, tx);
     });
   }
   // Check for an existing row first. If it already belongs to the same driver,
@@ -1104,6 +1278,17 @@ export async function createToken(
           ...(data.monthlyLimitCents !== undefined
             ? { monthlyLimitCents: data.monthlyLimitCents }
             : {}),
+          ...(data.chargeScope !== undefined ? { chargeScope: data.chargeScope } : {}),
+          ...(data.chargeSiteIds !== undefined ? { chargeSiteIds: data.chargeSiteIds } : {}),
+          ...(data.dailySessionLimit !== undefined
+            ? { dailySessionLimit: data.dailySessionLimit }
+            : {}),
+          ...(data.concurrentSessionLimit !== undefined
+            ? { concurrentSessionLimit: data.concurrentSessionLimit }
+            : {}),
+          ...(data.monthlyEnergyLimitKwh !== undefined
+            ? { monthlyEnergyLimitKwh: data.monthlyEnergyLimitKwh }
+            : {}),
         },
         actor,
         options,
@@ -1132,11 +1317,16 @@ export async function createToken(
         vehicleId: data.vehicleId ?? null,
         fleetId,
         monthlyLimitCents: data.monthlyLimitCents ?? null,
+        chargeScope,
+        dailySessionLimit: data.dailySessionLimit ?? null,
+        concurrentSessionLimit: data.concurrentSessionLimit ?? null,
+        monthlyEnergyLimitKwh: data.monthlyEnergyLimitKwh ?? null,
       })
       .returning();
     return inserted[0];
   };
   let token: typeof driverTokens.$inferSelect | undefined;
+  let chargeSiteIds: string[] = [];
   try {
     // A fleet card checks its fleet and member under locks held to the insert.
     token =
@@ -1145,14 +1335,24 @@ export async function createToken(
         : await db.transaction(async (tx) => {
             await assertFleetCanHoldCards(fleetId, tx);
             if (data.driverId != null) await assertFleetCardMember(fleetId, data.driverId, tx);
-            return insertToken(tx);
+            chargeSiteIds = await checkedChargeSites(
+              chargeScope,
+              data.chargeSiteIds ?? [],
+              fleetId,
+              byFleetUser,
+              tx,
+            );
+            const inserted = await insertToken(tx);
+            if (inserted != null) await replaceChargeSites(tx, inserted.id, chargeSiteIds);
+            return inserted;
           });
   } catch (err) {
     if (
       err instanceof TokenFleetNotFoundError ||
       err instanceof FleetCardNotBillableError ||
       err instanceof FleetCardDriverNotMemberError ||
-      err instanceof TokenDriverNotFoundError
+      err instanceof TokenDriverNotFoundError ||
+      err instanceof ValidationError
     ) {
       throw err;
     }
@@ -1176,6 +1376,7 @@ export async function createToken(
       vehicleId: token.vehicleId,
       fleetId: token.fleetId,
       monthlyLimitCents: token.monthlyLimitCents,
+      ...cardUsageSnapshot(token, chargeSiteIds),
     },
   });
   if (token.fleetId != null) {
@@ -1188,8 +1389,8 @@ export async function createToken(
     });
   }
   await publishTokenChanged(token.id);
-  // A fleet card no member holds is not a roaming token: partners get it once a member does.
-  if (token.fleetId == null || token.driverId != null) {
+  // A fleet card never charges on a partner network: a new one is not published.
+  if (token.fleetId == null) {
     await publishOcpiTokenPush({ tokenIds: [token.id] });
   }
   return token;
@@ -1220,7 +1421,7 @@ export async function updateToken(
     fleetId?: string | null | undefined;
     /** The card's monthly spending limit in cents (fleet cards only), null for none. */
     monthlyLimitCents?: number | null | undefined;
-  },
+  } & CardUsageFields,
   actor: TokenActor = { type: 'system' },
   options: TokenWriteOptions = {},
 ) {
@@ -1237,14 +1438,22 @@ export async function updateToken(
     ).filter((key) => data[key] !== undefined);
     if (outside.length > 0) {
       throw new ValidationError(
-        'A fleet card change takes the label, status, member and monthly limit only',
+        'A fleet card change takes the label, status, member, monthly limit, charge scope and usage limits only',
         {
           fields: outside,
         },
       );
     }
   }
-  if (actor.type === 'driver' && data.fleetId !== undefined) throw new TokenManagedByFleetError();
+  if (
+    actor.type === 'driver' &&
+    (data.fleetId !== undefined ||
+      data.chargeScope !== undefined ||
+      data.chargeSiteIds !== undefined ||
+      CARD_USAGE_LIMIT_FIELDS.some(([field]) => data[field] !== undefined))
+  ) {
+    throw new TokenManagedByFleetError();
+  }
   if (scope != null && !scope.byFleetUser && !(await mayWriteFleetCardsAsOperator(actor))) {
     throw new FleetCardSiteScopeError();
   }
@@ -1267,9 +1476,15 @@ export async function updateToken(
       vehicleId: string | null;
       fleetId: string | null;
       monthlyLimitCents: number | null;
+      chargeScope: string;
+      dailySessionLimit: number | null;
+      concurrentSessionLimit: number | null;
+      monthlyEnergyLimitKwh: number | null;
       revokedAt: Date | null;
     };
     token: typeof driverTokens.$inferSelect;
+    sitesBefore: string[];
+    sitesAfter: string[];
   } | null;
   try {
     changed = await db.transaction(async (tx) => {
@@ -1287,6 +1502,10 @@ export async function updateToken(
           vehicleId: driverTokens.vehicleId,
           fleetId: driverTokens.fleetId,
           monthlyLimitCents: driverTokens.monthlyLimitCents,
+          chargeScope: driverTokens.chargeScope,
+          dailySessionLimit: driverTokens.dailySessionLimit,
+          concurrentSessionLimit: driverTokens.concurrentSessionLimit,
+          monthlyEnergyLimitKwh: driverTokens.monthlyEnergyLimitKwh,
           revokedAt: driverTokens.revokedAt,
         })
         .from(driverTokens)
@@ -1302,7 +1521,10 @@ export async function updateToken(
       // fleet or a monthly limit, decided on the locked row.
       if (
         options.fleetCardsWrite === false &&
-        (current.fleetId != null || data.fleetId != null || data.monthlyLimitCents != null)
+        (current.fleetId != null ||
+          data.fleetId != null ||
+          data.monthlyLimitCents != null ||
+          setsCardUsageFields(data))
       ) {
         throw new FleetCardPermissionError();
       }
@@ -1380,6 +1602,33 @@ export async function updateToken(
       if (data.monthlyLimitCents !== undefined || nextFleetId == null) {
         assertCardMonthlyLimit(nextFleetId, data.monthlyLimitCents ?? null);
       }
+      // A card that leaves its fleet charges everywhere again, without usage
+      // limits or sites; a card that stays checks what the request sends.
+      assertCardUsageFields(nextFleetId, data);
+      const sitesBefore =
+        current.fleetId == null ? [] : ((await chargeSitesOfTokens([id], tx)).get(id) ?? []);
+      const usageValues: Record<string, unknown> = {};
+      let sitesAfter = sitesBefore;
+      if (nextFleetId == null) {
+        usageValues['chargeScope'] = 'network';
+        for (const [field] of CARD_USAGE_LIMIT_FIELDS) usageValues[field] = null;
+        sitesAfter = [];
+      } else {
+        const nextScope = data.chargeScope ?? current.chargeScope;
+        if (data.chargeScope !== undefined || data.chargeSiteIds !== undefined) {
+          const sitesSent = data.chargeSiteIds !== undefined;
+          sitesAfter =
+            !sitesSent && nextScope === 'sites' && current.chargeScope === 'sites'
+              ? sitesBefore
+              : await checkedChargeSites(
+                  nextScope,
+                  data.chargeSiteIds ?? [],
+                  nextFleetId,
+                  scope?.byFleetUser === true,
+                  tx,
+                );
+        }
+      }
       // A card moved into a fleet or given to a member needs a fleet that bills
       // on account; taking a card back or moving it out of its fleet does not.
       const givenToMember = nextFleetId != null && nextDriverId != null && reassigned;
@@ -1432,8 +1681,10 @@ export async function updateToken(
       const setValues: Record<string, unknown> = { ...data, updatedAt: new Date() };
       if (vehicleChange !== undefined) setValues['vehicleId'] = vehicleChange;
       if (limitLeft) setValues['monthlyLimitCents'] = null;
-      // The expected balance is a condition, not a column.
+      Object.assign(setValues, usageValues);
+      // The expected balance is a condition, and the sites a table, not columns.
       delete setValues['expectedPrepaidBalanceCents'];
+      delete setValues['chargeSiteIds'];
       const sentLabel = normalizeTokenLabel(data.label);
       if (sentLabel !== undefined) setValues['label'] = sentLabel;
       // A token moved to another driver loses its label (owner decision): the
@@ -1471,7 +1722,9 @@ export async function updateToken(
         .set(setValues)
         .where(eq(driverTokens.id, id))
         .returning();
-      return token == null ? null : { current, token };
+      if (token == null) return null;
+      if (!sameSites(sitesBefore, sitesAfter)) await replaceChargeSites(tx, id, sitesAfter);
+      return { current, token, sitesBefore, sitesAfter };
     });
   } catch (err) {
     if (
@@ -1498,7 +1751,7 @@ export async function updateToken(
     });
   }
   if (changed == null) return null;
-  const { current, token } = changed;
+  const { current, token, sitesBefore, sitesAfter } = changed;
 
   const beforeSnapshot: TokenSnapshot = {
     idToken: current.idToken,
@@ -1509,6 +1762,7 @@ export async function updateToken(
     vehicleId: current.vehicleId,
     fleetId: current.fleetId,
     monthlyLimitCents: current.monthlyLimitCents,
+    ...cardUsageSnapshot(current, sitesBefore),
   };
   const afterSnapshot: TokenSnapshot = {
     idToken: token.idToken,
@@ -1519,6 +1773,7 @@ export async function updateToken(
     vehicleId: token.vehicleId,
     fleetId: token.fleetId,
     monthlyLimitCents: token.monthlyLimitCents,
+    ...cardUsageSnapshot(token, sitesAfter),
   };
 
   const labelClearedOnMove =
@@ -1536,7 +1791,10 @@ export async function updateToken(
     (token.expiresAt?.getTime() ?? null) !== (current.expiresAt?.getTime() ?? null) ||
     // A fleet card no member holds is listed only while its fleet can be billed.
     token.fleetId !== current.fleetId ||
-    (token.fleetId != null && (token.driverId == null) !== (current.driverId == null));
+    (token.fleetId != null && (token.driverId == null) !== (current.driverId == null)) ||
+    // A card outside its charge scope is listed Blocked at that station.
+    token.chargeScope !== current.chargeScope ||
+    !sameSites(sitesBefore, sitesAfter);
 
   // Audit + side effects driven by what actually changed.
   if (data.isActive === false && current.isActive) {
@@ -1622,6 +1880,38 @@ export async function updateToken(
   return token;
 }
 
+function sameSites(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((id) => set.has(id));
+}
+
+/** The charge scope, sites and usage limits an audit snapshot carries. */
+function cardUsageSnapshot(
+  row: {
+    chargeScope: string;
+    dailySessionLimit: number | null;
+    concurrentSessionLimit: number | null;
+    monthlyEnergyLimitKwh: number | null;
+  },
+  siteIds: readonly string[],
+): Pick<
+  TokenSnapshot,
+  | 'chargeScope'
+  | 'chargeSiteIds'
+  | 'dailySessionLimit'
+  | 'concurrentSessionLimit'
+  | 'monthlyEnergyLimitKwh'
+> {
+  return {
+    chargeScope: row.chargeScope,
+    chargeSiteIds: [...siteIds].sort(),
+    dailySessionLimit: row.dailySessionLimit,
+    concurrentSessionLimit: row.concurrentSessionLimit,
+    monthlyEnergyLimitKwh: row.monthlyEnergyLimitKwh,
+  };
+}
+
 /** True when an update changed the label and no other column an OCPI Token or the card holds. */
 function labelOnlyChange(
   current: {
@@ -1636,6 +1926,10 @@ function labelOnlyChange(
     vehicleId: string | null;
     fleetId: string | null;
     monthlyLimitCents: number | null;
+    chargeScope: string;
+    dailySessionLimit: number | null;
+    concurrentSessionLimit: number | null;
+    monthlyEnergyLimitKwh: number | null;
     revokedAt: Date | null;
   },
   token: typeof driverTokens.$inferSelect,
@@ -1652,6 +1946,10 @@ function labelOnlyChange(
     current.vehicleId === token.vehicleId &&
     current.fleetId === token.fleetId &&
     current.monthlyLimitCents === token.monthlyLimitCents &&
+    current.chargeScope === token.chargeScope &&
+    current.dailySessionLimit === token.dailySessionLimit &&
+    current.concurrentSessionLimit === token.concurrentSessionLimit &&
+    current.monthlyEnergyLimitKwh === token.monthlyEnergyLimitKwh &&
     (current.revokedAt?.getTime() ?? null) === (token.revokedAt?.getTime() ?? null)
   );
 }

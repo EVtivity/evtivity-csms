@@ -742,8 +742,14 @@
     "EVSE_RESERVED": "El EVSE tiene una reserva activa o próxima. Cancélela antes de retirar el EVSE.",
     "FAVORITE_NOT_FOUND": "Favorito no encontrado",
     "FLEET_CREDIT_LIMIT_REACHED": "Se alcanzó el límite de crédito de la flota a la que se facturan sus sesiones. Contacte al responsable de su flota.",
+    "FLEET_USAGE_LIMIT_REACHED": "Se alcanzó un límite de uso de la flota a la que se factura su carga.",
+    "FLEET_CHARGE_SCOPE_NOT_ALLOWED": "Su flota no permite cargar en esta estación. Contacte al responsable de su flota.",
     "FLEET_DISABLED": "La flota está deshabilitada",
     "FLEET_USER_NO_FLEETS": "No tiene flotas asignadas. Póngase en contacto con su operador.",
+    "FLEET_INVITATION_NOT_FOUND": "No se encontró la invitación a la flota.",
+    "FLEET_INVITATION_NOT_PENDING": "Esta invitación ya no está abierta. Se aceptó, se rechazó, se revocó o caducó.",
+    "FLEET_INVITATION_RATE_LIMITED": "Se enviaron demasiadas invitaciones. Inténtelo de nuevo más tarde.",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "Ya existe una cuenta con este correo electrónico. Inicie sesión en el portal del conductor para aceptar la invitación.",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Todavía hay conectado un proceso de una versión anterior. Termine la actualización y después cambie la facturación de la flota.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "La comprobación de versiones del worker no se ha ejecutado recientemente, por lo que no se puede confirmar la actualización. Compruebe que el worker está en ejecución y después cambie la facturación de la flota.",
     "FLEET_BILLING_CONTACT_REQUIRED": "La flota necesita al menos un contacto de facturación para la facturación automática y el envío de facturas por correo.",
@@ -1104,7 +1110,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Esta comprobación de límites de carga no superó ese método.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Esta estación tiene valores de fusible por unidad y EVtivity limita cada EVSE, así que solo admite límites predeterminados por EVSE. Para usar el límite de toda la estación, deje que la estación reparta entre sus EVSE.",
     "LOAD_MIN_POWER_DC_ONLY": "La potencia mínima solo se aplica a los EVSE de CC y esta estación no tiene ninguno. Las sesiones de CA mantienen su mínimo de 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "La potencia mínima ({{minPowerKw}} kW) supera la capacidad continua de {{nodeName}} ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW)."
   },
   "validation": {
     "required": "Este campo es obligatorio",
@@ -1722,5 +1728,34 @@
   "connectorTypeNames": {
     "other": "Otro",
     "pantograph": "Pantógrafo"
+  },
+  "fleetInvitations": {
+    "title": "Invitaciones a flotas",
+    "loadFailed": "No se pudo cargar la invitación.",
+    "empty": "No tiene invitaciones a flotas abiertas.",
+    "accept": "Aceptar",
+    "decline": "Rechazar",
+    "accepted": "Se unió a la flota.",
+    "declined": "Invitación rechazada.",
+    "answerFailed": "No se pudo responder a la invitación.",
+    "acceptTitle": "Unirse a la flota",
+    "acceptConfirm": "Pasará a ser miembro de la flota. El gestor de la flota ve su nombre y las cargas que paga la flota. Solo el gestor de la flota o el operador pueden quitarle de la flota.",
+    "declineTitle": "Rechazar invitación",
+    "declineConfirm": "La invitación se cierra y se avisa al remitente. Necesitará una nueva invitación para unirse más tarde.",
+    "billingCard": "Después de unirse, paga sus cargas con su propio método de pago.",
+    "billingFleet": "Después de unirse, sus cargas se facturan a {{fleet}}. No necesita una tarjeta de pago.",
+    "billingMember": "Después de unirse, sus cargas se cargan a la cuenta de {{fleet}} y se le facturan cada mes.",
+    "company": "Empresa: {{company}}",
+    "invitedBy": "Invitado por {{name}}",
+    "expires": "Caduca el {{date}}",
+    "notice": "Invitaciones a flotas abiertas: {{count}}. Toque para responder.",
+    "joinTitle": "Unirse a una flota",
+    "invalidLink": "Este enlace de invitación no es válido. Se usó, se revocó o caducó.",
+    "askAgain": "Pida una nueva invitación a su gestor de flota.",
+    "registered": "Su cuenta está lista y se unió a {{fleet}}. Inicie sesión para empezar a cargar.",
+    "signInToAccept": "{{email}} ya tiene una cuenta de conductor. Inicie sesión y acepte la invitación en la página Invitaciones a flotas.",
+    "createAndJoin": "Crear cuenta y unirse",
+    "firstNameRequired": "Introduzca su nombre.",
+    "lastNameRequired": "Introduzca su apellido."
   }
 }

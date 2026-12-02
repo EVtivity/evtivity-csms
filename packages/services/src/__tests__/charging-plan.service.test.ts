@@ -44,7 +44,7 @@ import {
   storedSlotIndex,
   type StoredPlanEntry,
 } from '../charging-plan-stored.js';
-import { circuitPhaseShare, legWeight, subPanelPhaseShare } from '../load-management-phases.js';
+import { circuitPhaseShare, legWeight, subPanelPhaseShare } from '../load-management-rules.js';
 import { type HierarchyNode, type StationPowerInfo } from '../load-management-model.js';
 import type { PlanDepartureRow, PlanSessionRow, StoredSitePlan } from '@evtivity/database';
 import type { PlanNodeUse } from '@evtivity/lib/charging-plan';

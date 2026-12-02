@@ -309,6 +309,7 @@ vi.mock('@evtivity/database', async () => ({
   getCompanyCurrency: vi.fn().mockResolvedValue('USD'),
   getCompanyPriceDisplay: vi.fn().mockResolvedValue('net'),
   readFleetCreditLimit: (...args: unknown[]) => mockReadFleetCreditLimit(...args) as unknown,
+  readUsageLimits: vi.fn().mockResolvedValue(null),
   fleetCreditNoticesClaimed: (...args: unknown[]) =>
     mockFleetCreditNoticesClaimed(...args) as unknown,
   extendFleetSessionCeiling: (...args: unknown[]) =>

@@ -287,6 +287,11 @@ vi.mock('../services/station-security.service.js', () => ({
 
 const { confirmRealStationMock } = vi.hoisted(() => ({ confirmRealStationMock: vi.fn() }));
 
+const { mockMarkStationLists } = vi.hoisted(() => ({ mockMarkStationLists: vi.fn() }));
+vi.mock('../services/token.service.js', () => ({
+  markStationLocalAuthListsChanged: mockMarkStationLists,
+}));
+
 vi.mock('../services/station-simulator.service.js', () => ({
   confirmRealStation: confirmRealStationMock,
 }));
@@ -904,6 +909,8 @@ describe('Station routes - handler logic', () => {
       );
       const repush = mockAddJob.mock.calls.find((c) => c[0] === 'station-message-repush');
       expect(repush?.[1]).toEqual({ stationId: VALID_STATION_ID });
+      // Fleet cards scoped to chosen sites are listed per site.
+      expect(mockMarkStationLists).toHaveBeenCalledWith([VALID_STATION_ID]);
       // The move places the station on a free slot of the new site's layout.
       expect(mockMoveStationLayout).toHaveBeenCalledWith(
         expect.anything(),
@@ -912,6 +919,7 @@ describe('Station routes - handler logic', () => {
       );
 
       mockAddJob.mockClear();
+      mockMarkStationLists.mockClear();
       setupDbResults([{ id: 'sit_000000000002' }], [moved], [moved]);
       await app.inject({
         method: 'PATCH',
@@ -920,6 +928,7 @@ describe('Station routes - handler logic', () => {
         payload: { siteId: 'sit_000000000002' },
       });
       expect(mockAddJob.mock.calls.some((c) => c[0] === 'station-message-repush')).toBe(false);
+      expect(mockMarkStationLists).not.toHaveBeenCalled();
     });
 
     it('refuses another model once a boot reported one, with 409 STATION_REPORTED_FIELD_LOCKED', async () => {

@@ -61,6 +61,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   },
   'DELETE /fleets/:id': { audited: 'fleet' },
   'DELETE /fleets/:id/drivers/:driverId': { audited: 'fleet' },
+  'DELETE /fleets/:id/invitations/:invitationId': {
+    audited: 'fleet',
+    service: 'api/src/services/fleet-invitation.service.ts',
+  },
   'DELETE /fleets/:id/pricing-groups/:pricingGroupId': { audited: ['pricing_assignment', 'fleet'] },
   'DELETE /fleets/:id/stations/:stationId': { audited: 'fleet' },
   'DELETE /mcp': { allow: 'MCP session close' },
@@ -214,6 +218,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/services/fleet.service.ts',
   },
   'PATCH /fleets/:id/drivers/:driverId': {
+    audited: 'fleet',
+    service: 'api/src/services/fleet.service.ts',
+  },
+  'PATCH /fleets/:id/usage-limits': {
     audited: 'fleet',
     service: 'api/src/services/fleet.service.ts',
   },
@@ -505,6 +513,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'services/src/departure.service.ts',
   },
   'POST /fleets/:id/drivers': { audited: 'fleet' },
+  'POST /fleets/:id/invitations': {
+    audited: 'fleet',
+    service: 'api/src/services/fleet-invitation.service.ts',
+  },
   'POST /fleets/:id/invoices': { audited: 'invoice' },
   'POST /fleets/:id/billing-recipient': {
     audited: 'session',
@@ -557,6 +569,21 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /pnc/settings/local-ca/cpo-sub-ca': { audited: 'setting' },
   'POST /pnc/settings/test-provider': { allow: 'connection test, no stored state' },
   'POST /portal/access-logs': { allow: 'is the access log itself' },
+  'POST /portal/auth/fleet-invitation': {
+    allow: 'reads an invitation by its emailed token, changes nothing',
+  },
+  'POST /portal/auth/register-invitation': {
+    audited: ['fleet', 'driver'],
+    service: 'api/src/services/fleet-invitation.service.ts',
+  },
+  'POST /portal/fleet-invitations/:id/accept': {
+    audited: ['fleet', 'driver'],
+    service: 'api/src/services/fleet-invitation.service.ts',
+  },
+  'POST /portal/fleet-invitations/:id/decline': {
+    audited: 'fleet',
+    service: 'api/src/services/fleet-invitation.service.ts',
+  },
   'POST /pricing-groups': { audited: 'pricing_group' },
   'POST /pricing-groups/:id/tariffs': { audited: 'tariff' },
   'POST /pricing-holidays': { audited: 'holiday' },

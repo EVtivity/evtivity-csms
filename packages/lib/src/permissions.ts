@@ -47,6 +47,9 @@ const BUILT_IN_GROUPS = [
   // company name and address, the VAT ID and the invoice language. Operators
   // edit the whole profile with fleets:write and payments:write.
   { resource: 'fleetBilling', kind: 'page' },
+  // A fleet user's members: read lists the fleet's invitations, write invites
+  // drivers, revokes invitations and removes members. Operators use fleets.
+  { resource: 'fleetMembers', kind: 'page' },
   { resource: 'reservations', kind: 'page' },
   { resource: 'support', kind: 'page' },
   { resource: 'payments', kind: 'page' },
@@ -180,8 +183,9 @@ const VIEWER_DEFAULTS: readonly Permission[] = [
 
 /**
  * The most a fleet user (access scope `fleets`) and each of its API keys may hold: its
- * fleets, their sessions and invoices, the fleet RFID cards and its own API keys. Anything
- * else, the write permissions of fleets, sessions and payments included, is refused.
+ * fleets, their sessions and invoices, the fleet RFID cards, the fleet members (invitations
+ * and removal) and its own API keys. Anything else, the write permissions of fleets,
+ * sessions and payments included, is refused.
  */
 export const FLEET_USER_PERMISSIONS: readonly Permission[] = [
   'fleets:read',
@@ -190,6 +194,8 @@ export const FLEET_USER_PERMISSIONS: readonly Permission[] = [
   'fleetCards:read',
   'fleetCards:write',
   'fleetBilling:write',
+  'fleetMembers:read',
+  'fleetMembers:write',
   'settings.apiKeys:read',
   'settings.apiKeys:write',
 ];

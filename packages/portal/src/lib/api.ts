@@ -67,6 +67,7 @@ const PUBLIC_PATHS = new Set([
   '/forgot-password',
   '/reset-password',
   '/activate',
+  '/join-fleet',
   '/mfa-setup',
   '/payments/return',
   '/payout-onboarding',

@@ -141,7 +141,7 @@ export function redactSensitiveNotificationContent(text: string, eventType: stri
   if (!SENSITIVE_EVENT_TYPES.has(eventType)) return text;
   return text
     .replace(
-      /((?:[?&]|&amp;)(?:token|code|verifyToken|verificationToken|magicToken|resetToken|otp)(?:=|&#x3D;|&#61;|%3D))[^&\s"'<>]+/gi,
+      /((?:[?&]|&amp;)(?:token|code|verifyToken|verificationToken|magicToken|resetToken|otp|invitation)(?:=|&#x3D;|&#61;|%3D))[^&\s"'<>]+/gi,
       '$1<redacted>',
     )
     .replace(/\b\d{6}\b/g, '<redacted>');

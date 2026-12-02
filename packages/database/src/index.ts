@@ -209,6 +209,14 @@ export type {
   SessionBillingMoveOutcome,
 } from './lib/fleet-billing.js';
 export {
+  FLEET_INVITATION_TTL_DAYS,
+  fleetInvitationExpiry,
+  invitationIsOpen,
+  effectiveInvitationStatus,
+  expireFleetInvitations,
+} from './lib/fleet-invitations.js';
+export type { ExpiredFleetInvitation } from './lib/fleet-invitations.js';
+export {
   DEFAULT_CREDIT_LIMIT_WARNING_PERCENT,
   fleetCreditLevel,
   loadFleetCreditExposure,
@@ -253,6 +261,28 @@ export type {
   CardMonthlyLimitCheck,
   CardMonthlyLimitNoticeTarget,
 } from './lib/card-monthly-limit.js';
+export {
+  readUsageLimits,
+  checkUsageLimits,
+  spendLeftCents,
+  energyLeftWh,
+  sessionSpendLeftCents,
+  usageSpendBindsSession,
+  energyLimitReached,
+  claimFleetUsageLimitNotice,
+} from './lib/fleet-usage-limits.js';
+export type {
+  UsageSubject,
+  UsageOptions,
+  UsageLimitsCheck,
+  UsageLimitNoticeClaim,
+} from './lib/fleet-usage-limits.js';
+export {
+  loadCardChargePlace,
+  loadMemberChargePlace,
+  cardsOutsideScopeAtStation,
+} from './lib/fleet-card-scope.js';
+export type { CardChargePlace } from './lib/fleet-card-scope.js';
 export {
   FLEET_CREDIT_RESERVATION_KEY,
   DEFAULT_FLEET_CREDIT_RESERVATION_CENTS,

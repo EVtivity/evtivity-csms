@@ -12,7 +12,7 @@ import type {
   HierarchyNode,
   StationPowerInfo,
 } from '../load-management-model.js';
-import { computeEvseLimits } from '../evse-limits.js';
+import { computeEvseLimits } from '../load-management-rules.js';
 import {
   appliedEvseLimit,
   buildEvseLimitProfile,
@@ -26,7 +26,7 @@ vi.mock('@evtivity/database', async () => {
 });
 
 const { selectSessionPhases, PHASE_TO_USE_SETTLE_MS, siteEvseLimits } =
-  await import('../load-management-phase-selection.js');
+  await import('../load-management-rules.js');
 const {
   emptyPhaseCapabilities,
   readPhaseCapability,
@@ -45,8 +45,8 @@ const {
   fixedPhaseLoad,
   stationMinKw,
   reduceAllocations,
-} = await import('../load-management-allocation.js');
-const { withPhaseWeights } = await import('../load-management-site-allocation.js');
+} = await import('../load-management-rules.js');
+const { withPhaseWeights } = await import('../load-management-rules.js');
 
 const NOW = Date.parse('2026-11-24T10:00:00Z');
 
@@ -315,7 +315,14 @@ describe('phaseToUse in the EVSE limit and its profile', () => {
       rateUnit: 'A',
       sessions: [session({ phaseToUse: 2, phaseToUseSinceMs: NOW })],
     });
-    const [limit] = computeEvseLimits(one, 7, { rateUnit: 'A', voltageV: 230, phases: 3 });
+    const [limit] = computeEvseLimits(
+      one,
+      7,
+      { rateUnit: 'A', voltageV: 230, phases: 3 },
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(limit).toMatchObject({ phases: 1, phaseToUse: 2, phaseToUseSinceMs: NOW });
     const three = station({
       id: 'b',
@@ -323,7 +330,14 @@ describe('phaseToUse in the EVSE limit and its profile', () => {
       sessions: [session({ phases: 'L1L2L3', phaseToUse: 2 })],
     });
     expect(
-      computeEvseLimits(three, 7, { rateUnit: 'A', voltageV: 230, phases: 3 })[0],
+      computeEvseLimits(
+        three,
+        7,
+        { rateUnit: 'A', voltageV: 230, phases: 3 },
+        undefined,
+        null,
+        Date.now(),
+      )[0],
     ).not.toHaveProperty('phaseToUse');
   });
 
@@ -530,7 +544,13 @@ describe('a car that has not moved to its chosen phase (review H2)', () => {
       ['a', { rateUnit: 'A' as const, voltageV: 230, phases: 3, profileId: 1 }],
     ]);
     const limits =
-      siteEvseLimits([st], weighted != null ? [weighted] : [], rates, 'equal_share').get('a') ?? [];
+      siteEvseLimits(
+        [st],
+        weighted != null ? [weighted] : [],
+        rates,
+        'equal_share',
+        Date.now(),
+      ).get('a') ?? [];
     // Both cars draw on L1 now: within the busiest share the tree counts on every phase.
     const l1Amps = limits.reduce((sum, l) => sum + (l.limitA ?? 0), 0);
     const countedAmps = (22_000 * Math.max(weights.L1, weights.L2, weights.L3)) / 230;
@@ -655,13 +675,13 @@ describe('W station limits on three-phase circuits (owner decision 2026-11-24)',
     expect(st.sessions?.every((s) => s.pendingPhases == null && s.phaseToUse == null)).toBe(true);
   });
 
-  it('counts the start allowance of an idle W station in full on every phase (third review 4)', () => {
+  it('counts the reservation of an idle W station in full on every phase (third review 4)', () => {
     const idle = wStation({ hasActiveSession: false, sessions: [] });
     expect(wattLimitPhaseLoad(idle)).toEqual({ L1: 1, L2: 1, L3: 1 });
     const bare = wStation({ hasActiveSession: false });
     delete bare.sessions;
     expect(wattLimitPhaseLoad(bare)).toEqual({ L1: 1, L2: 1, L3: 1 });
-    // Its 6 kW allowance, reserved, on a panel whose L1 already carries 8 kW of a
+    // Its 6 kW reservation on a panel whose L1 already carries 8 kW of a
     // single-phase load: L1 holds 10 kW, so only 2 kW of it fits there.
     const circuit = node({
       type: 'circuit',

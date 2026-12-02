@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { HierarchyNode, StationPowerInfo } from '../load-management-model.js';
-import { unboundBreaches, unitBoxBreaches } from '../load-management-unbound-breach.js';
+import { unboundBreaches, unitBoxBreaches } from '../load-management-rules.js';
 
 function station(id: string): StationPowerInfo {
   return {

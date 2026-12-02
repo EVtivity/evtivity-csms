@@ -17,7 +17,7 @@ vi.mock('@evtivity/database', async () => {
 });
 
 const { evseDefaultLimits, connectorFloorsFitBoxes, effectiveLimitMethod, evseDefaultsRateUnit } =
-  await import('../load-management-evse-defaults.js');
+  await import('../load-management-rules.js');
 const { buildEvseDefaultProfile } = await import('../evse-limit-profiles.js');
 const entries = {
   ...(await import('../load-limit-backoff.js')),
@@ -35,7 +35,7 @@ const {
   parseStationRateUnits,
   swappableRejectedUnits,
 } = await import('../load-management-rate-units.js');
-const { effectiveBalancingMode } = await import('../evse-limits.js');
+const { effectiveBalancingMode } = await import('../load-management-rules.js');
 
 const V = 230;
 const RATE = { rateUnit: 'A' as const, voltageV: V, phases: 3, profileId: 1_000_000_000 };
@@ -120,8 +120,58 @@ describe('evseDefaultLimits (I8)', () => {
     expect(sum(values)).toBeLessThanOrEqual(55.2);
   });
 
+  // Owner decision 2026-12-01 (property seed 5): a session load management is ending gets
+  // 0 A whatever its EVSE held, so no floor default outlives the session.
+  it('gives an EVSE whose session D6 is ending 0 A, room or not, and the others their floors', () => {
+    const two = master({ sessions: master().sessions?.slice(0, 2) ?? [] });
+    const ending = new Set([1]);
+    // No room: EVSE 1 gets 0 A, EVSE 2 keeps its own 6 A floor.
+    expect(evseDefaultLimits(two, 0, RATE, ending).map((v) => v.limitA)).toEqual([0, 6, 0, 0]);
+    // Room for more: EVSE 1 still gets 0 A, never its floor or a share.
+    const roomy = evseDefaultLimits(two, 40, RATE, ending);
+    expect(roomy[0]?.limitA).toBe(0);
+    expect(roomy[1]?.limitA ?? 0).toBeGreaterThanOrEqual(6);
+    // Without the stop the same EVSE holds its floor at least.
+    expect(evseDefaultLimits(two, 0, RATE)[0]?.limitA).toBe(6);
+  });
+
+  // Beta.5 fix round (property pause case): the station is allocated at its floors, the
+  // ending one included; an ending EVSE at 0 A never hands that floor to the other EVSEs,
+  // or the station passes its circuit by it while the ending car may still draw 6 A.
+  it('gives a paused EVSE 0 A and its share to the charging EVSEs (R2, R3)', () => {
+    const two = master({ sessions: master().sessions?.slice(0, 2) ?? [] });
+    const values = evseDefaultLimits(two, 12 * PER_A, RATE, new Set([1]));
+    expect(values.map((v) => v.limitA)).toEqual([0, 12, 0, 0]);
+  });
+
+  it('counts a paused car at its reading inside its box (R6)', () => {
+    // EVSEs 1 and 2 share box u1 (25.6 A); the paused car on EVSE 1 still draws 10 A.
+    const sessions = master().sessions?.slice(0, 2) ?? [];
+    const drawing = sessions.map((x, i) => (i === 0 ? { ...x, drawA: 10, drawAAtMs: 1 } : x));
+    const values = evseDefaultLimits(master({ sessions: drawing }), 40 * PER_A, RATE, new Set([1]));
+    expect(values[0]?.limitA).toBe(0);
+    expect(values[1]?.limitA ?? 0).toBeLessThanOrEqual(25.6 - 10 + 1e-6);
+    const idle = evseDefaultLimits(master({ sessions }), 40 * PER_A, RATE, new Set([1]));
+    expect(idle[1]?.limitA ?? 0).toBeGreaterThan(25.6 - 10 + 1e-6);
+  });
+
+  // Property seed 3 (I2): a default the station refused counts at its rating in its box,
+  // so the other EVSEs of the box share only what that leaves.
+  it('holds the rating of an unbound EVSE default in its unit box', () => {
+    const two = master({
+      sessions: master().sessions?.slice(1, 2) ?? [],
+      unboundEvseNumbers: [1],
+    });
+    const values = evseDefaultLimits(two, 40, RATE);
+    // Box u1 carries 25.6 A; EVSE 1 holds its 32 A rating, so the car on EVSE 2 gets only
+    // its floor, and the floors do not fit the box: that session is paused (R3).
+    expect(values[1]?.limitA).toBe(6);
+    expect(connectorFloorsFitBoxes(two, RATE)).toBe(false);
+    expect(connectorFloorsFitBoxes(master({ sessions: two.sessions ?? [] }), RATE)).toBe(true);
+  });
+
   it('never sends more than the allocation or the session floors, counting every phase', () => {
-    // Four charging EVSEs at 6 A on every phase: 16.56 kW of floors, never sent less (D6).
+    // Four charging EVSEs at 6 A on every phase: 16.56 kW of floors, never sent less (R1).
     for (const kw of [0, 3, 8.28, 16.56, 20, 33.12, 40]) {
       const values = evseDefaultLimits(master(), kw, RATE);
       expect(sum(values)).toBeLessThanOrEqual(Math.max(kw, 4 * 6 * PER_A) + 1e-6);
@@ -131,34 +181,44 @@ describe('evseDefaultLimits (I8)', () => {
     }
   });
 
-  it('gives charging EVSEs 6 A first and each idle EVSE its whole 6 A while it fits, else 0 (L1)', () => {
+  it('fills the charging EVSEs to their caps, every idle EVSE at 0 A (I14)', () => {
     const one = master({ sessions: master().sessions?.slice(0, 1) ?? [] });
+    // 12 A of allocation: the car takes all of it, the idle EVSEs nothing.
     const values = evseDefaultLimits(one, 6 * PER_A * 2, RATE);
-    expect(values.find((v) => v.evseNumber === 1)?.limitA).toBe(6);
-    const idle = values.filter((v) => v.evseNumber !== 1).map((v) => v.limitA);
-    expect(idle).toEqual([6, 0, 0]);
+    expect(values.map((v) => v.limitA)).toEqual([12, 0, 0, 0]);
+    // Past the car's cap (its box: 25.6 A) the rest stays unsent: idle EVSEs hold 0 A.
+    const more = evseDefaultLimits(one, (25.6 + 13) * PER_A, RATE);
+    expect(more.map((v) => v.limitA)).toEqual([25.6, 0, 0, 0]);
   });
 
-  it('never leaves an idle EVSE between 0 and 6 A, for any allocation (L1)', () => {
-    const idleStation = master({ sessions: [], hasActiveSession: false });
-    for (let kw = 0; kw <= 4 * 6 * PER_A + 2; kw += 0.37) {
-      const values = evseDefaultLimits(idleStation, kw, RATE);
-      for (const v of values) expect([0, 6]).toContain(v.limitA);
-      expect(sum(values)).toBeLessThanOrEqual(kw + 1e-6);
+  it('gives a car its tariff limit and the idle EVSEs of its station 0 A (I14)', () => {
+    // A car in each box (EVSEs 1 and 3), the idle EVSE beside each.
+    const one = master({
+      sessions: (master().sessions ?? [])
+        .filter((s) => s.evseNumber === 1 || s.evseNumber === 3)
+        .map((s) => ({ ...s, tariffMaxCurrentA: 16 })),
+    });
+    for (const kw of [12 * PER_A, 20 * PER_A, 32 * PER_A, 38 * PER_A, 44 * PER_A]) {
+      const values = evseDefaultLimits(one, kw, RATE);
+      const cars = values.filter((v) => v.evseNumber === 1 || v.evseNumber === 3);
+      const carA = Math.min(16, kw / PER_A / 2);
+      for (const car of cars) expect(car.limitA, `${String(kw)} kW`).toBeCloseTo(carA, 1);
+      const idle = values
+        .filter((v) => v.evseNumber === 2 || v.evseNumber === 4)
+        .map((v) => v.limitA);
+      expect(idle, `${String(kw)} kW`).toEqual([0, 0]);
     }
   });
 
-  it('gives an idle EVSE that cannot take 6 A nothing (L1)', () => {
-    const station = master({ sessions: [], hasActiveSession: false });
-    station.stationEvses = (station.stationEvses ?? []).map((e) =>
-      e.evseNumber === 1 ? { ...e, ratingA: 5, ratingKw: 3.45 } : e,
-    );
-    const values = evseDefaultLimits(station, 40, RATE);
-    expect(values.find((v) => v.evseNumber === 1)?.limitA).toBe(0);
-    expect(values.find((v) => v.evseNumber === 2)?.limitA).toBe(6);
+  it('holds every idle EVSE at 0 A, whatever the allocation', () => {
+    const idleStation = master({ sessions: [], hasActiveSession: false });
+    for (let kw = 0; kw <= 90; kw += 0.37) {
+      const values = evseDefaultLimits(idleStation, kw, RATE);
+      for (const v of values) expect(v.limitA, `${String(kw)} kW`).toBe(0);
+    }
   });
 
-  it('gives an idle EVSE nothing when its box has no room for its whole 6 A (L1)', () => {
+  it('holds a car to 80 percent of its box and the idle EVSE beside it at 0 A', () => {
     const station = master({
       sessions: master().sessions?.slice(0, 1) ?? [],
       unitBudgets: [{ unitId: 'u1', kind: 'ac', maxCurrentA: 10, phases: 3, maxPowerKw: null }],

@@ -61,6 +61,7 @@ export const DRIVER_EVENT_TYPES = [
   'prepaid.LowCredit',
   'prepaid.CreditExhausted',
   'fleet.AccountBillingChanged',
+  'fleet.InvitationExistingDriver',
 ] as const;
 
 export type DriverEventType = (typeof DRIVER_EVENT_TYPES)[number];
@@ -97,6 +98,8 @@ export const REQUIRED_DRIVER_EVENT_TYPES = [
   'invoice.MemberOverdue',
   // A start the driver may not have made (Autocharge): owner decision 2026-10-14.
   'session.AutochargeStarted',
+  // An invitation into a fleet the driver accepts or declines in the portal.
+  'fleet.InvitationExistingDriver',
 ] as const satisfies readonly DriverEventType[];
 
 const REQUIRED = new Set<string>(REQUIRED_DRIVER_EVENT_TYPES);
@@ -120,6 +123,7 @@ export const FLEET_DRIVER_EVENT_TYPES = [
   'invoice.MemberOverdue',
   'fleet.AccountBillingChanged',
   'payment.AccountCreditLimit',
+  'fleet.InvitationExistingDriver',
 ] as const satisfies readonly DriverEventType[];
 
 const FLEET_DRIVER_EVENTS = new Set<string>(FLEET_DRIVER_EVENT_TYPES);
@@ -296,6 +300,8 @@ export const SECURITY_TEMPLATE_EVENTS: Readonly<Record<string, SecurityTemplateS
   'driver.MfaDisabled': NO_SECRETS,
   'mfa.VerificationCode': { links: [], codes: ['code'] },
   'site.PayoutOnboarding': { links: ['onboardingUrl'], codes: [] },
+  'fleet.InvitationNewDriver': { links: ['registerUrl'], codes: [] },
+  'fleet.InvitationExistingDriver': { links: ['invitationsUrl'], codes: [] },
   ...Object.fromEntries(SECURITY_NOTICE_EVENT_TYPES.map((type) => [type, NO_SECRETS])),
 };
 

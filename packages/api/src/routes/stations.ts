@@ -210,6 +210,7 @@ import {
   rotateStationPassword,
 } from '../services/station-security.service.js';
 import { confirmRealStation } from '../services/station-simulator.service.js';
+import { markStationLocalAuthListsChanged } from '../services/token.service.js';
 import {
   retireEvse,
   restoreEvse,
@@ -2387,6 +2388,8 @@ export function stationRoutes(app: FastifyInstance): void {
       // The site sets the station's display language and can change its tariff.
       if (beforeStation != null && beforeStation.siteId !== station.siteId) {
         await requestStationMessageRepush(request.log, { stationId: station.id });
+        // Fleet cards scoped to chosen sites are listed per site (fail-open).
+        await markStationLocalAuthListsChanged([station.id]);
         // Both depot plans lose or gain the station's power.
         for (const siteId of [beforeStation.siteId, station.siteId]) {
           if (siteId != null) {

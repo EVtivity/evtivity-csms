@@ -19,7 +19,7 @@ import {
   stationLimitChecks,
 } from '@evtivity/database';
 import { evseChargingKind } from '@evtivity/lib';
-import { UNRATED_AC_EVSE_A, unitBudgetKw } from './evse-limits.js';
+import { dcMinimumPowerKw, unitBudgetKw, UNRATED_AC_EVSE_A } from './load-management-rules.js';
 import { EV_PHASES } from '@evtivity/lib/ev-phases';
 import { evNeedsLimitW } from '@evtivity/lib/ev-charging-needs-limit';
 import { isLoadLimitMethod } from '@evtivity/lib/load-allocation';
@@ -52,7 +52,6 @@ import {
   parseStationRateUnits,
 } from './load-management-rate-units.js';
 import { loadManagementProfileId } from './load-management-profiles.js';
-import { dcMinimumPowerKw } from './load-management-minimum-fit.js';
 import {
   foreignProfileStationIds,
   ownDefaultProfileIds,

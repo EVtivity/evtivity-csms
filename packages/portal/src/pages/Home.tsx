@@ -16,6 +16,7 @@ import { useDriverTimezone } from '@/lib/timezone';
 import { useHomeCards } from '@/lib/home-cards-store';
 import { HOME_CARDS, type HomeCardId } from '@/lib/home-cards';
 import { isUnchargedSession, sessionDisplayCostCents } from '@evtivity/lib/session-cost';
+import { FleetInvitationsNotice } from '@/components/fleet/FleetInvitationsNotice';
 
 interface Session {
   id: string;
@@ -114,6 +115,8 @@ export function Home(): React.JSX.Element {
         </h1>
         <p className="text-muted-foreground">{t('home.readyToCharge')}</p>
       </div>
+
+      <FleetInvitationsNotice />
 
       {activeSessionsResponse != null && activeSessionsResponse.data.length > 0 && (
         <Card

@@ -50,6 +50,8 @@ export interface ModelCar {
   switchTo: { phase: 1 | 2 | 3; atMs: number } | null;
   /** The car does not follow a phase choice. */
   refusesSwitch: boolean;
+  /** The tariff current limit of its session, A (the CSMS holds the default to it); null: none. */
+  tariffA?: number | null;
   /** It was charging when its station, which ignores a 0 A pause, got a new limit: it keeps 6 A. */
   keepsFloor?: boolean;
   /**
@@ -390,7 +392,11 @@ function limitedUnitPhaseA(
   const onUnit = draws(station, nowMs).filter(
     (d) => d.unitId === unitId && d.phases.includes(phase),
   );
-  const sum = onUnit.reduce((s, d) => s + d.capA, 0);
+  // A station installed to code draws at most 80 percent of its branch breaker (R11).
+  const sum = Math.min(
+    onUnit.reduce((s, d) => s + d.capA, 0),
+    station.installedMaxA ?? Number.POSITIVE_INFINITY,
+  );
   const limit = stationLimit(station, nowMs);
   if (limit == null) return sum;
   if (limit.unit === 'A') return Math.min(sum, limit.limit);
@@ -515,6 +521,15 @@ export function applyProfile(station: ModelStation, profile: ModelProfile): void
       station.keptDefaults = (station.keptDefaults ?? 0) + 1;
     }
   }
+  // The cars this send takes below their 6 A (R2): one that keeps drawing it is new
+  // to the CSMS, which counts the accepted limit and sees the car at its next reading.
+  const appliedAtMs = Date.now();
+  const capsBefore = new Map(
+    station.evses.flatMap((evse) => {
+      const car = station.cars.get(evse.number);
+      return car == null ? [] : [[evse.number, evseCapA(station, evse, car, appliedAtMs)] as const];
+    }),
+  );
   station.profiles = station.profiles.filter(
     (p) =>
       p.id !== profile.id &&
@@ -528,6 +543,13 @@ export function applyProfile(station: ModelStation, profile: ModelProfile): void
   station.profiles.push(profile);
   // A station that ignores a 0 A pause keeps every car already charging at its 6 A.
   keepFloors(station);
+  if (station.pauseIgnored !== true) return;
+  for (const evse of station.evses) {
+    const car = station.cars.get(evse.number);
+    const before = capsBefore.get(evse.number);
+    if (car?.keepsFloor !== true || before == null || before < 6) continue;
+    if (evseCapA(station, evse, car, appliedAtMs) < 6) delete car.floorReadCycle;
+  }
 }
 
 /** A station that ignores a 0 A pause: every car it has keeps drawing its 6 A from now on. */

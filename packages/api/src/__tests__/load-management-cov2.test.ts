@@ -154,7 +154,7 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
     const { getSitePowerStatus } = await import('@evtivity/services/load-management-site-status');
     const { buildSiteHierarchy } = await import('@evtivity/services/load-management-hierarchy');
     const { computeHierarchicalAllocation } =
-      await import('@evtivity/services/load-management-allocation');
+      await import('@evtivity/services/load-management-rules');
     const status = await getSitePowerStatus(siteId);
     const hierarchy = await buildSiteHierarchy(siteId, status.stations);
     const allocations =
@@ -220,19 +220,13 @@ vi.mock('@evtivity/services/load-management-site-status', () => ({
   }),
 }));
 
-vi.mock('@evtivity/services/load-management-phases', () => ({
+vi.mock('@evtivity/services/load-management-rules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/load-management-rules')>()),
   // Without a supply credit the capacity is the rating less the margin.
   nodeCapacityKw: vi.fn(
     (n: { maxContinuousKw: number; safetyMarginKw: number; supplyCreditKw?: number }) =>
       n.maxContinuousKw - n.safetyMarginKw + (n.supplyCreditKw ?? 0),
   ),
-}));
-
-vi.mock('@evtivity/services/load-management-hierarchy', () => ({
-  buildSiteHierarchy: vi.fn().mockResolvedValue([]),
-}));
-
-vi.mock('@evtivity/services/load-management-allocation', () => ({
   computeHierarchicalAllocation: vi.fn().mockReturnValue([
     {
       stationDbId: 'sit_000000000001',
@@ -243,11 +237,15 @@ vi.mock('@evtivity/services/load-management-allocation', () => ({
   ]),
 }));
 
+vi.mock('@evtivity/services/load-management-hierarchy', () => ({
+  buildSiteHierarchy: vi.fn().mockResolvedValue([]),
+}));
+
 import { registerAuth } from '../plugins/auth.js';
 import { loadManagementRoutes } from '../routes/load-management.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { buildSiteHierarchy } from '@evtivity/services/load-management-hierarchy';
-import { computeHierarchicalAllocation } from '@evtivity/services/load-management-allocation';
+import { computeHierarchicalAllocation } from '@evtivity/services/load-management-rules';
 import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
 
 const SITE = 'sit_000000000001';

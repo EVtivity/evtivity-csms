@@ -1306,6 +1306,52 @@
           "evses": 16
         }
       ]
+    },
+    {
+      "id": "sit_demoem4site1",
+      "name": "Tiefgarage Schlossberg",
+      "settings": {
+        "siteType": "parking_lot",
+        "spotsPerRow": 18,
+        "rows": 2,
+        "facingDeg": 0,
+        "chargerPlacement": "islands",
+        "transformers": [],
+        "energyAssets": []
+      },
+      "powerEquipment": {
+        "transformers": [],
+        "energyAssets": []
+      },
+      "panels": [
+        {
+          "id": "pnl_demoem4pnl01",
+          "parentPanelId": null,
+          "transformerId": null,
+          "name": "Main Distribution Board",
+          "breakerRatingAmps": 125,
+          "maxContinuousKw": 69,
+          "circuits": [
+            {
+              "id": "cir_demoem4cir01",
+              "name": "EM4-MASTER-02",
+              "breakerRatingAmps": 115,
+              "maxContinuousKw": 63.48
+            }
+          ]
+        }
+      ],
+      "stations": [
+        {
+          "id": "sta_demoem4sta01",
+          "kind": "ac",
+          "col": 0,
+          "row": 0,
+          "circuitId": "cir_demoem4cir01",
+          "free": null,
+          "evses": 16
+        }
+      ]
     }
   ]
 }

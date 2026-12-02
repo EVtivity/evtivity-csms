@@ -8,6 +8,7 @@ import {
   serial,
   varchar,
   integer,
+  bigint,
   numeric,
   boolean,
   timestamp,
@@ -144,6 +145,15 @@ export const chargingSessions = pgTable(
     costCeilingCents: integer('cost_ceiling_cents'),
     // The ceiling last sent to an OCPP 2.1 station as transactionLimit.maxCost.
     costCeilingSentCents: integer('cost_ceiling_sent_cents'),
+    // The energy the session may still take under its card's and fleet's
+    // monthly energy limits, stamped by the payment gate (Wh; null: no energy
+    // limit). The meter loop then checks the period energy at each reading.
+    energyLimitWh: bigint('energy_limit_wh', { mode: 'number' }),
+    // When the payment gate gave the session its daily and concurrent usage
+    // slot, under the fleet row lock. Another start still waiting for its gate
+    // (null, created moments ago) is left out of those counts, so of two starts
+    // racing for the last slot exactly one wins.
+    usageSlotAt: timestamp('usage_slot_at', { withTimezone: true }),
     // OCPP 2.1 local cost calculation (I08, I11, I12): the tariffId the
     // station last reported for the transaction (transactionInfo.tariffId),
     // its last reported costDetails, its total including tax in cents, and,

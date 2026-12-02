@@ -61,8 +61,13 @@ export interface AppliedAllocation {
    */
   retiredEvses?: AppliedEvseLimit[];
   /**
-   * Sessions load management ended because the station cannot pause them and
-   * their floors do not fit (D6): one stop per session, recorded before the send.
+   * Sessions load management paused at 0 A (0 W) because their floors did not
+   * fit, each with its time, recorded before the limit that carries the pause.
+   */
+  pauses?: AppliedPause[];
+  /**
+   * Sessions load management ended because the station kept drawing after it
+   * accepted their pause: one stop per session, recorded before the send.
    */
   sessionStops?: AppliedSessionStop[];
   /** The station's share of the limit per phase when split per phase. */
@@ -74,12 +79,25 @@ export interface AppliedAllocation {
   method?: 'evse_defaults';
 }
 
-/** One RequestStopTransaction load management sent (D6), with its reply. */
+/** One session load management paused (0 A, 0 W for DC). */
+export interface AppliedPause {
+  sessionId: string;
+  /** When the pause was first recorded (epoch ms, CSMS time). */
+  pausedAtMs: number;
+  /** The other sessions under the same root node when it paused: one that ends frees room. */
+  rootSessionIds: string[];
+  /** What the first reading after the station accepted the pause showed. */
+  verdict?: 'followed' | 'ignored';
+}
+
+/** One RequestStopTransaction load management sent, with its reply. */
 export interface AppliedSessionStop {
   sessionId: string;
   transactionId: string;
   commandId: string;
   sentAtMs: number;
+  /** Earlier sends of this stop that were refused or not answered. */
+  refusals?: number;
   reply?: SessionStopReply;
   repliedAtMs?: number;
 }
@@ -108,8 +126,32 @@ export function parseAppliedSessionStops(value: unknown): AppliedSessionStop[] {
       transactionId: r['transactionId'],
       commandId: r['commandId'],
       sentAtMs: r['sentAtMs'],
+      ...(typeof r['refusals'] === 'number' && r['refusals'] > 0
+        ? { refusals: r['refusals'] }
+        : {}),
       ...(reply != null ? { reply } : {}),
       ...(typeof r['repliedAtMs'] === 'number' ? { repliedAtMs: r['repliedAtMs'] } : {}),
+    });
+  }
+  return out;
+}
+
+export function parseAppliedPauses(value: unknown): AppliedPause[] {
+  if (!Array.isArray(value)) return [];
+  const out: AppliedPause[] = [];
+  for (const item of value as unknown[]) {
+    if (item == null || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r['sessionId'] !== 'string' || typeof r['pausedAtMs'] !== 'number') continue;
+    const roots = Array.isArray(r['rootSessionIds'])
+      ? (r['rootSessionIds'] as unknown[]).filter((x): x is string => typeof x === 'string')
+      : [];
+    const verdict = r['verdict'] === 'followed' || r['verdict'] === 'ignored' ? r['verdict'] : null;
+    out.push({
+      sessionId: r['sessionId'],
+      pausedAtMs: r['pausedAtMs'],
+      rootSessionIds: roots,
+      ...(verdict != null ? { verdict } : {}),
     });
   }
   return out;
@@ -158,6 +200,7 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
       earlierTxProfiles(row['txProfiles']),
     );
     const sessionStops = parseAppliedSessionStops(row['sessionStops']);
+    const pauses = parseAppliedPauses(row['pauses']);
     result.push({
       stationId: row['stationId'],
       stationDbId: row['stationDbId'],
@@ -175,6 +218,7 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
       ...(evseDefaults.length > 0 ? { evseDefaults } : {}),
       ...(retiredDefaults.length > 0 ? { retiredDefaults } : {}),
       ...(retiredEvses.length > 0 ? { retiredEvses } : {}),
+      ...(pauses.length > 0 ? { pauses } : {}),
       ...(sessionStops.length > 0 ? { sessionStops } : {}),
       ...parsePhaseWeights(row['phaseWeights']),
       ...(onDefaults ? { method: 'evse_defaults' as const } : {}),

@@ -32,6 +32,8 @@ export type EventSpec =
       maxA: number;
       evsePhase: 1 | 2 | 3;
       refuses: boolean;
+      /** The tariff current limit of the session, A; absent or null: none. */
+      tariffA?: number | null;
     }
   | { kind: 'leave'; at: number; station: number; evse: number }
   | { kind: 'reboot'; at: number; station: number; downMs: number }
@@ -72,6 +74,11 @@ export interface StationSpec {
   minPowerKw: number;
   /** Refuses every station max profile (an ABL eM4 master with extenders). */
   refusesStationMax: boolean;
+  /**
+   * Accepts a 0 A pause but keeps each AC car at 6 A (the ABL eM4). Absent in a
+   * fixed case: true, the model those cases were recorded with.
+   */
+  ignoresPause?: boolean;
   /** Refuses every credit profile, accepts the rest (review L2; regression cases only). */
   refusesCredit?: boolean;
   /** An OCPP 2.x station that reports MaxExternalConstraintsId (B3: its credit ids are known). */
@@ -133,6 +140,7 @@ export const stationArb: fc.Arbitrary<StationSpec> = fc
     loadPriority: fc.integer({ min: 1, max: 9 }),
     minPowerKw: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 12 })),
     refusesStationMax: fc.integer({ min: 0, max: 4 }).map((n) => n === 0),
+    ignoresPause: fc.boolean(),
     reportsProfileId: fc.boolean(),
     dropsOnLostCut: fc.integer({ min: 0, max: 4 }).map((n) => n === 0),
     limitMethod: fc.constantFrom<NonNullable<StationSpec['limitMethod']> | null>(
@@ -219,6 +227,7 @@ export const eventArb = (stations: number): fc.Arbitrary<EventSpec> =>
         maxA: fc.constantFrom(10, 16, 32),
         evsePhase: fc.constantFrom<1 | 2 | 3>(1, 2, 3),
         refuses: fc.boolean(),
+        tariffA: fc.constantFrom<number | null>(null, null, 8, 16, 20),
       }),
     },
     {

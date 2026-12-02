@@ -58,7 +58,9 @@ export type AuthorizeStatus =
   | 'expired'
   | 'invalid'
   | 'no_credit'
-  | 'concurrent_tx';
+  | 'concurrent_tx'
+  | 'not_at_this_location'
+  | 'not_at_this_time';
 
 export type AuthorizeSource =
   | 'free_vend'
@@ -101,7 +103,8 @@ export interface AuthorizeDecision {
   prepaidBalanceCents: number | null;
   /**
    * The fleet an accepted token's driver charges on account with, set when
-   * that fleet has a credit limit and the context checks it (plan S8): the
+   * that fleet has a credit limit, a pool spending limit or a member spending
+   * limit and the context checks it (plan S8): the
    * 2.1 TransactionEvent Started response then sends the session's reserved
    * ceiling as transactionLimit.maxCost.
    */
@@ -231,7 +234,8 @@ const TYPED_TX_START: AuthorizeContextRules = {
   concurrentTx: 'prepaid_only',
   // The handler sends an account session's reserved ceiling as maxCost, and
   // waits for the payment gate only for a driver whose billing fleet has a
-  // credit limit (plan S8). The gate stops a start without credit.
+  // credit limit or a pool or member spending limit (plan S8). The gate
+  // stops a start without credit.
   accountCredit: 'annotate',
 };
 

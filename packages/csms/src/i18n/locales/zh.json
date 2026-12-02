@@ -2377,6 +2377,7 @@
       "fleets": "车队",
       "fleetCards": "车队 RFID 卡",
       "fleetBilling": "管理车队账单资料",
+      "fleetMembers": "管理车队成员",
       "reservations": "预约",
       "support": "工单管理",
       "payments": "支付",
@@ -2964,7 +2965,8 @@
           "deactivated": "已停用",
           "changed": "已更改",
           "deleted": "已删除",
-          "limit_changed": "每月限额已更改"
+          "limit_changed": "此 RFID 卡的一项限制已更改",
+          "scope_changed": "此 RFID 卡的充电范围已更改"
         }
       },
       "monthlyLimit": {
@@ -2991,6 +2993,30 @@
         "ISO15693": "其他 RFID 卡（近场卡）",
         "KeyCode": "驾驶员在充电桩上输入的代码",
         "Local": "仅本网络识别的 ID"
+      },
+      "chargeScope": {
+        "column": "充电范围",
+        "label": "此 RFID 卡的充电范围",
+        "network": "整个网络",
+        "fleet_stations": "本车队的充电桩",
+        "sites": "所选充电站",
+        "hint": "选择此 RFID 卡可以在哪里开始充电。在其他任何充电桩开始充电都会被拒绝。",
+        "hintFleetUser": "选择此 RFID 卡可以在哪里开始充电。在其他任何充电桩开始充电都会被拒绝。对于“所选充电站”选项，您可以选择设有您车队充电桩的充电站。",
+        "sitesLabel": "充电站",
+        "sitesHint": "勾选此 RFID 卡可以充电的每个充电站，最多 {{max}} 个充电站。",
+        "sitesRequired": "请至少勾选一个充电站，最多 100 个充电站。",
+        "noSites": "没有可选择的充电站。",
+        "sitesCount": "所选充电站（{{count}}）",
+        "operatorSites": "您的运营商还选择了没有您车队充电桩的充电站（{{count}}）。更改充电站会移除这些充电站。"
+      },
+      "usageLimits": {
+        "daily": "每日充电次数限制",
+        "dailyHint": "此 RFID 卡在一个日历日内最多可以开始的充电次数。留空表示不限制。",
+        "concurrent": "同时充电次数限制",
+        "concurrentHint": "此 RFID 卡最多可以同时进行的充电次数。留空表示不限制。",
+        "energy": "每月电量限制 (kWh)",
+        "energyHint": "此 RFID 卡在一个日历月内最多可以充的电量，充电达到限制时会停止。留空表示不限制。",
+        "invalid": "请输入 {{min}} 到 {{max}} 之间的整数，或将此字段留空。"
       }
     },
     "sessionDialog": {
@@ -3014,6 +3040,57 @@
     "sessionsEmpty": {
       "none": "暂无会话。成员通过车队账户充电或使用车队的 RFID 卡后，会话会显示在这里。",
       "filtered": "没有符合这些筛选条件的会话。"
+    },
+    "invitations": {
+      "invite": "邀请司机",
+      "inviteTitle": "邀请司机",
+      "inviteDescription": "输入司机的电子邮件地址。拥有门户账户的司机会在司机门户中收到邀请，可接受或拒绝。其他人会收到创建账户并加入车队的链接。邀请在 7 天后过期。",
+      "send": "发送邀请",
+      "sent": "邀请已发送",
+      "sendFailed": "无法发送邀请。",
+      "invalidEmail": "请输入有效的电子邮件地址。",
+      "title": "邀请",
+      "description": "加入此车队的已发送邀请。待处理的邀请在司机接受或拒绝、被撤销或过期之前一直有效。",
+      "empty": "尚未发送任何邀请。",
+      "invitedBy": "邀请人",
+      "sentAt": "发送时间",
+      "expiresAt": "过期时间",
+      "revoke": "撤销",
+      "revoked": "邀请已撤销",
+      "revokeFailed": "无法撤销邀请。",
+      "revokeTitle": "撤销邀请",
+      "revokeConfirm": "邀请链接将失效，司机将无法再接受邀请。",
+      "status": {
+        "pending": "待处理",
+        "accepted": "已接受",
+        "declined": "已拒绝",
+        "revoked": "已撤销",
+        "expired": "已过期"
+      }
+    },
+    "usageLimits": {
+      "title": "使用限制",
+      "description": "记入此车队账户的充电的限制。超过限制的充电会被拒绝，进行中的充电达到电量或消费限制时会停止。用信用卡支付的充电不计入。",
+      "editTitle": "编辑使用限制",
+      "daily": "每日充电次数限制",
+      "dailyHint": "车队司机在一个日历日内最多可以开始的账户充电次数。留空表示不限制。",
+      "concurrent": "同时充电次数限制",
+      "concurrentHint": "车队最多可以同时进行的账户充电次数。留空表示不限制。",
+      "energy": "每月电量限制 (kWh)",
+      "energyHint": "车队的账户充电在一个日历月内最多可以充的电量。留空表示不限制。",
+      "spend": "每月消费限制",
+      "spendHint": "车队的账户充电在一个日历月内合计最多可以花费的金额。留空表示不限制。",
+      "memberSpend": "每位成员每月消费限制",
+      "memberSpendHint": "每位成员的账户充电在一个日历月内最多可以花费的金额。留空表示不限制。",
+      "alertPercent": "使用提醒阈值 (%)",
+      "alertPercentHint": "当此车队或其 RFID 卡的某项限制的使用量达到此百分比时，车队经理会收到警告。",
+      "noLimit": "无限制",
+      "usedToday": "今天已用 {{used}} / {{limit}}",
+      "usedNow": "当前进行中 {{used}} / {{limit}}",
+      "usedThisMonth": "本月已用 {{used}} / {{limit}}",
+      "invalidWhole": "请输入 {{min}} 到 {{max}} 之间的整数，或将此字段留空。",
+      "invalidAmount": "请输入 {{min}} 到 {{max}} 之间的金额，或将此字段留空。",
+      "loadFailed": "无法加载使用限制"
     }
   },
   "tokens": {
@@ -4618,6 +4695,8 @@
       "payment.AccountCreditLimit": "车队信用额度已用完",
       "fleet.CreditLimitWarning": "车队信用额度预警",
       "fleet.CreditLimitReached": "车队信用额度已用完",
+      "fleet.UsageLimitWarning": "车队使用限制预警",
+      "fleet.UsageLimitReached": "车队已达到使用限制",
       "fleet.InvoiceRunFailed": "车队月度开票失败",
       "fleet.BillingTaxIdChanged": "车队税号已更改",
       "fleet.DepartureAtRisk": "出发存在风险",
@@ -4649,7 +4728,12 @@
       "fleet.ManagerCreditLimitWarning": "车队经理信用额度预警",
       "fleet.ManagerCreditLimitReached": "车队经理信用额度已达上限",
       "fleet.ManagerInvoiceIssued": "车队经理新发票",
-      "operator.FleetManagerInvite": "车队经理邀请"
+      "operator.FleetManagerInvite": "车队经理邀请",
+      "fleet.InvitationNewDriver": "车队注册邀请",
+      "fleet.InvitationExistingDriver": "车队邀请",
+      "fleet.InvitationAccepted": "车队邀请已接受",
+      "fleet.InvitationDeclined": "车队邀请已拒绝",
+      "fleet.InvitationExpired": "车队邀请已过期"
     },
     "templatePreviewInvalid": "模板存在错误：",
     "htmlPreview": "HTML 预览",
@@ -4671,7 +4755,8 @@
       "notConfigured": "未配置：此渠道不发送任何内容。",
       "explanation": "驾驶员会看到必需通知处于开启并锁定状态，并标明为您要求的通知。"
     },
-    "fleetManagerEvents": "车队经理通知"
+    "fleetManagerEvents": "车队经理通知",
+    "fleetInvitationEvents": "车队邀请"
   },
   "reservations": {
     "title": "预约",
@@ -4874,8 +4959,13 @@
     "EVSE_RESERVED": "该 EVSE 有进行中或即将开始的预约。请先取消预约，再将该 EVSE 退役。",
     "FAVORITE_NOT_FOUND": "未找到收藏",
     "FLEET_CREDIT_LIMIT_REACHED": "为您的会话付费的车队已达到信用额度。请联系您的车队管理员。",
+    "FLEET_USAGE_LIMIT_REACHED": "为您的充电付费的车队已达到使用限额。",
     "FLEET_DISABLED": "车队已禁用",
     "FLEET_USER_NO_FLEETS": "没有为您分配车队。请联系您的运营商。",
+    "FLEET_INVITATION_NOT_FOUND": "未找到该车队邀请。",
+    "FLEET_INVITATION_NOT_PENDING": "此邀请已不再有效。它已被接受、拒绝、撤销或已过期。",
+    "FLEET_INVITATION_RATE_LIMITED": "发送的邀请过多。请稍后再试。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此电子邮件的账户已存在。请登录司机门户接受邀请。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有旧版本的进程处于连接状态。请完成升级后再更改车队计费。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未运行版本检查，无法确认升级。请检查 Worker 是否正在运行，然后再更改车队计费。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自动开具发票和发送发票邮件需要车队至少有一个账单联系人。",
@@ -5237,7 +5327,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充电限值检查未通过该方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充电站有单元熔断器额定值，且由 EVtivity 限制每个 EVSE，因此只能使用 EVSE 默认限值。要使用整站限值，请让充电桩自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "最低功率（{{minPowerKw}} kW）超过 {{nodeName}} 的持续容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。"
   },
   "logs": {
     "title": "日志",
@@ -6215,7 +6305,7 @@
       "station_max": "充电桩最大值",
       "connector_max": "连接器最大值",
       "reserved": "已预留",
-      "idle_allowance": "空闲 EVSE 的启动额度",
+      "idle": "空闲充电站，无充电会话",
       "measured_draw": "保持在其测得的功率"
     },
     "replyStates": {
@@ -6238,6 +6328,10 @@
     "kind": "类型",
     "breaker": "断路器",
     "capacity": "容量",
+    "allocated": "已分配",
+    "stationMaxPower": "最大功率",
+    "evseLimitReason": "原因",
+    "evseLimitIdleReason": "空闲",
     "stations": "充电桩",
     "capacityDraw": "负载 {{kw}} kW（{{percent}}%）",
     "unitBudget": "熔断器额定值",
@@ -6613,7 +6707,9 @@
     "varPaymentApproved": "卡片获批时设置",
     "varPlugInAnyConnector": "驾驶员可以在任意连接器插枪时设置（整个充电桩的终端）",
     "varReceiptUrl": "支付收据链接",
-    "stateCardMonthlyLimit": "卡片每月限额已用完"
+    "stateCardMonthlyLimit": "卡片每月限额已用完",
+    "stateCardChargeScope": "RFID 卡不允许在此充电",
+    "stateUsageLimit": "已达到使用限制"
   },
   "audit": {
     "title": "审计日志",
@@ -6679,6 +6775,11 @@
       "marked_paid": "已标记为已付款",
       "member_added": "已添加成员",
       "member_billing_opt_out_changed": "成员计费退出已更改",
+      "invitation_sent": "已发送邀请",
+      "invitation_revoked": "已撤销邀请",
+      "invitation_accepted": "已接受邀请",
+      "invitation_declined": "已拒绝邀请",
+      "invitation_expired": "邀请已过期",
       "member_removed": "已移除成员",
       "message_added": "已添加消息",
       "mfa_disabled": "MFA 已停用",

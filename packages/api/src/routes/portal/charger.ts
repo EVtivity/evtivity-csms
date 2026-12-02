@@ -20,6 +20,8 @@ import {
   resolveAccountBilling,
   sessionBillingColumns,
   checkFleetCreditLimit,
+  readUsageLimits,
+  loadMemberChargePlace,
   resolveStationPricing,
   isSplitBillingEnabled,
   hasPaidTariff,
@@ -2231,7 +2233,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         tags: ['Portal Chargers'],
         summary: 'Start a charging session on a charger EVSE',
         description:
-          'Validates connector availability, performs a fail-fast pre-authorization with the active payment provider on the supplied payment method (skipped for free tariffs and for drivers whose fleet bills on account, who need no payment method), then dispatches RequestStartTransaction (OCPP 2.1) or RemoteStartTransaction (OCPP 1.6) to the station. On TxInProgress rejection, attempts ghost-transaction recovery (RequestStop + retry). Returns 402 PAYMENT_PREAUTH_FAILED if the card is declined, 402 FLEET_CREDIT_LIMIT_REACHED when the billing fleet of the driver is at its credit limit, 400 if the connector is not in a startable state, 502/504 on station rejection or timeout.',
+          'Validates connector availability, performs a fail-fast pre-authorization with the active payment provider on the supplied payment method (skipped for free tariffs and for drivers whose fleet bills on account, who need no payment method), then dispatches RequestStartTransaction (OCPP 2.1) or RemoteStartTransaction (OCPP 1.6) to the station. On TxInProgress rejection, attempts ghost-transaction recovery (RequestStop + retry). Returns 402 PAYMENT_PREAUTH_FAILED if the card is declined, 402 FLEET_CREDIT_LIMIT_REACHED when the billing fleet of the driver is at its credit limit, 402 FLEET_USAGE_LIMIT_REACHED when a usage limit of that fleet (sessions per day, sessions at once, energy or spend per month, the spend of each member) is reached, 403 FLEET_CHARGE_SCOPE_NOT_ALLOWED when the driver holds fleet RFID cards of that fleet and none may charge at this station (their charge scope), 400 if the connector is not in a startable state, 502/504 on station rejection or timeout.',
         operationId: 'portalStartCharging',
         security: [{ bearerAuth: [] }],
         params: zodSchema(chargerParams),
@@ -2247,10 +2249,12 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           ]),
           402: errorWith('Payment required', [
             ERROR_CODES.FLEET_CREDIT_LIMIT_REACHED,
+            ERROR_CODES.FLEET_USAGE_LIMIT_REACHED,
             ERROR_CODES.PAYMENT_PREAUTH_FAILED,
           ]),
           403: errorWith('Forbidden', [
             ERROR_CODES.CONNECTOR_RESERVED,
+            ERROR_CODES.FLEET_CHARGE_SCOPE_NOT_ALLOWED,
             ERROR_CODES.STATION_OFFLINE,
           ]),
           404: errorWith('Resource not found', [
@@ -2495,6 +2499,37 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             error:
               'The credit limit of the fleet your sessions are billed to is reached. Contact your fleet manager.',
             code: 'FLEET_CREDIT_LIMIT_REACHED',
+          });
+          return;
+        }
+        // Where the member may charge on account: the charge scope of the
+        // member's fleet cards of the billing fleet (none, or one with the
+        // network scope: anywhere). The payment gate checks again at Started.
+        const scope = await loadMemberChargePlace(
+          client,
+          driverId,
+          accountBilling.fleetId,
+          station.id,
+        );
+        if (scope != null && !scope.allowed) {
+          await reply.status(403).send({
+            error:
+              'Your fleet does not allow charging at this station. Contact your fleet manager.',
+            code: 'FLEET_CHARGE_SCOPE_NOT_ALLOWED',
+          });
+          return;
+        }
+        // Fleet usage limits: read without the lock; the payment gate checks
+        // them again under the fleet row lock at Started.
+        const usage = await readUsageLimits(client, {
+          tokenId: null,
+          fleetId: accountBilling.fleetId,
+          driverId,
+        });
+        if (usage?.reached != null) {
+          await reply.status(402).send({
+            error: 'A usage limit of the fleet your charging is billed to is reached',
+            code: 'FLEET_USAGE_LIMIT_REACHED',
           });
           return;
         }

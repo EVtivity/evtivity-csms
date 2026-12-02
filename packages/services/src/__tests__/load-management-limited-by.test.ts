@@ -17,7 +17,7 @@ const {
   demandLimitReason,
   computeHierarchicalAllocation,
   reduceAllocations,
-} = await import('../load-management-allocation.js');
+} = await import('../load-management-rules.js');
 
 function station(overrides: Partial<StationPowerInfo> & { id: string }): StationPowerInfo {
   return {

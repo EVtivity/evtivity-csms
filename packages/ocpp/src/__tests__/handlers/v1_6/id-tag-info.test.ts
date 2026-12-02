@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { idTagInfoFor } from '../../../handlers/v1_6/id-tag-info.js';
 import type { AuthorizeDecision } from '../../../authorization/authorize-context.js';
+import { usageLimitAuthorizeStatus } from '@evtivity/lib/fleet-usage-limits';
 
 const NOW = new Date('2026-10-07T12:00:00.000Z');
 const FUTURE = new Date('2027-01-01T00:00:00.000Z');
@@ -36,6 +37,8 @@ describe('idTagInfoFor', () => {
     ['invalid', 'Invalid'],
     ['no_credit', 'Blocked'],
     ['concurrent_tx', 'ConcurrentTx'],
+    ['not_at_this_location', 'Blocked'],
+    ['not_at_this_time', 'Blocked'],
   ] as const)('maps %s to %s', (status, expected) => {
     expect(idTagInfoFor(decision({ status }))).toEqual({ status: expected });
   });
@@ -60,5 +63,33 @@ describe('idTagInfoFor', () => {
       status: status === 'accepted' ? 'Accepted' : 'Blocked',
       expiryDate: NOW.toISOString(),
     });
+  });
+});
+
+describe('idTagInfoFor usage limit and charge scope refusals', () => {
+  it.each([
+    ['daily_sessions', 'Blocked'],
+    ['concurrent_sessions', 'ConcurrentTx'],
+    ['energy', 'Blocked'],
+    ['pool_spend', 'Blocked'],
+    ['member_spend', 'Blocked'],
+  ] as const)('answers a reached %s limit %s', (kind, expected) => {
+    const status = usageLimitAuthorizeStatus(kind);
+    expect(idTagInfoFor(decision({ status, outcome: status, reason: 'usage_limit' }))).toEqual({
+      status: expected,
+    });
+  });
+
+  it('answers a card outside its charge scope Blocked without an expiry', () => {
+    expect(
+      idTagInfoFor(
+        decision({
+          status: 'not_at_this_location',
+          outcome: 'not_at_this_location',
+          reason: 'card_charge_scope',
+          expiresAt: FUTURE,
+        }),
+      ),
+    ).toEqual({ status: 'Blocked' });
   });
 });

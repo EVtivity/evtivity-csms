@@ -38,6 +38,8 @@ type StationMessageState =
   | 'prepaid_exhausted'
   | 'account_credit_limit'
   | 'card_monthly_limit'
+  | 'card_charge_scope'
+  | 'usage_limit'
   | 'terminal_card'
   | 'terminal_result'
   | 'terminal_receipt';
@@ -86,6 +88,8 @@ const ALL: ReadonlySet<StationMessageState> = new Set([
   'prepaid_exhausted',
   'account_credit_limit',
   'card_monthly_limit',
+  'card_charge_scope',
+  'usage_limit',
   'terminal_card',
   'terminal_result',
   'terminal_receipt',
@@ -194,6 +198,8 @@ const STATES: StationMessageState[] = [
   'prepaid_exhausted',
   'account_credit_limit',
   'card_monthly_limit',
+  'card_charge_scope',
+  'usage_limit',
   // Payment terminal prompts, shown on the station display for a terminal
   // without a screen (VP7200): present card, result, receipt link.
   'terminal_card',
@@ -217,6 +223,8 @@ const STATE_LABEL_KEY: Record<StationMessageState, string> = {
   prepaid_exhausted: 'messages.statePrepaidExhausted',
   account_credit_limit: 'messages.stateAccountCreditLimit',
   card_monthly_limit: 'messages.stateCardMonthlyLimit',
+  card_charge_scope: 'messages.stateCardChargeScope',
+  usage_limit: 'messages.stateUsageLimit',
   terminal_card: 'messages.stateTerminalCard',
   terminal_result: 'messages.stateTerminalResult',
   terminal_receipt: 'messages.stateTerminalReceipt',

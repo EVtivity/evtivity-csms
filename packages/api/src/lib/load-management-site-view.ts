@@ -16,7 +16,7 @@ import {
 } from '@evtivity/database';
 import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
 import { loadManagementDefaultProfileId } from '@evtivity/lib/charging-profile-ids';
-import { nodeCapacityKw } from '@evtivity/services/load-management-phases';
+import { nodeCapacityKw } from '@evtivity/services/load-management-rules';
 import { evseDefaultViews } from '@evtivity/services/load-limit-views';
 import { type AppliedAllocation } from '@evtivity/services/load-limit-records';
 import { buildEvseDefaultProfile } from '@evtivity/services/evse-limit-profiles';
@@ -113,7 +113,9 @@ const evseLimitItem = z
     phases: z.number().int().nullable().describe('Phases the AC limit counts; null for DC'),
     reason: z
       .string()
-      .describe('What set the limit: tariff_limit, connector_max, station_share or ac_min_pause'),
+      .describe(
+        'What set the limit: tariff_limit, connector_max, station_share, unit_budget, depot_plan, measured_draw or ac_min_pause; evse_default for an idle EVSE on EVSE Default Limits',
+      ),
     paused: z.boolean().describe('True when the AC EVSE is paused at 0 A (below 6 A)'),
     phaseSwitchingSupported: z
       .boolean()
@@ -134,7 +136,7 @@ const evseLimitItem = z
     idle: z
       .boolean()
       .describe(
-        'True for an EVSE without a session on a station on EVSE Default Limits: the limit is its current default (TxDefaultProfile)',
+        'True for an EVSE without a session on a station on EVSE Default Limits: the limit is its current default (TxDefaultProfile). A charging EVSE of such a station is false, with the reason that held its default',
       ),
     limitAt: z
       .string()
@@ -195,6 +197,14 @@ const loadStationItem = z
         'The station limit load management holds the station to; null on EVSE Default Limits or while unmanaged',
       ),
     currentDrawKw: z.number().describe('Current power draw in kW'),
+    maxPowerKw: z
+      .number()
+      .describe('Sum of the highest connector rating of each EVSE in kW; 0 while one is unrated'),
+    stationMaxKw: z
+      .number()
+      .describe(
+        'The most the station can draw as load management counts it, in kW: the highest connector rating of each EVSE, the EVSEs of a unit with a load budget held to 80 percent of it (100 percent when rated for continuous load); 0 while an EVSE has no rating',
+      ),
     allocatedLimitKw: z
       .number()
       .nullable()
@@ -284,19 +294,32 @@ const loadStationItem = z
   })
   .loose();
 
-/** The EVSE defaults of a station on EVSE Default Limits whose EVSE has no session this cycle. */
+/**
+ * The EVSE defaults of a station on EVSE Default Limits that have no TxProfile
+ * row this cycle: each charging EVSE (a session on it) with the reason that
+ * held its default, then each idle EVSE (idle true, reason `evse_default`).
+ */
 export function idleEvseDefaults(
   stationProfileId: number,
   entry: AppliedAllocation | undefined,
   charging: ReadonlyArray<{ evseNumber: number }>,
   times: ReadonlyMap<number, string>,
   now: Date,
+  sessions: ReadonlyArray<{ evseNumber: number; sessionId: string }> = [],
+  cycleReasons: ReadonlyMap<number, string> = new Map(),
+  showSessions = false,
 ): Array<Record<string, unknown>> {
   const busy = new Set(charging.map((l) => l.evseNumber));
+  const sessionByEvse = new Map(sessions.map((s) => [s.evseNumber, s.sessionId]));
   return evseDefaultViews(entry)
     .filter((d) => !busy.has(d.evseNumber))
     .sort((a, b) => a.evseNumber - b.evseNumber)
     .map((d) => {
+      const sessionId = sessionByEvse.get(d.evseNumber);
+      const idle = sessionId == null;
+      const reason = idle
+        ? 'evse_default'
+        : (cycleReasons.get(d.evseNumber) ?? d.reason ?? 'station_share');
       const profileId = loadManagementDefaultProfileId(stationProfileId, d.evseNumber);
       return {
         evseNumber: d.evseNumber,
@@ -305,11 +328,12 @@ export function idleEvseDefaults(
         limitA: d.limitA,
         limitKw: d.limitKw,
         phases: null,
-        reason: 'evse_default',
+        reason,
         paused: false,
         phaseSwitchingSupported: false,
         phaseToUse: null,
-        idle: true,
+        ...(showSessions && sessionId != null ? { sessionId } : {}),
+        idle,
         rateUnit: d.rateUnit,
         limitAt: times.get(d.evseNumber) ?? null,
         profileId,

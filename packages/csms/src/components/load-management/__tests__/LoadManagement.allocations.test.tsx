@@ -63,7 +63,7 @@ const STATION_ROW = (stationId: string, allocatedKw: number): AllocationLogRow =
   profileId: 1000000000,
   stackLevel: 1,
   purpose: 'ChargingStationMaxProfile',
-  reason: 'idle_allowance',
+  reason: 'idle',
 });
 
 const EVSE_ROW = (

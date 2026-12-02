@@ -2377,6 +2377,7 @@
       "fleets": "Flotas",
       "fleetCards": "Tarjetas RFID de flota",
       "fleetBilling": "Gestionar perfil de facturación de flota",
+      "fleetMembers": "Gestionar miembros de la flota",
       "reservations": "Reservas",
       "support": "Casos de Soporte",
       "payments": "Pagos",
@@ -2964,7 +2965,8 @@
           "deactivated": "Desactivada",
           "changed": "Modificada",
           "deleted": "Eliminada",
-          "limit_changed": "Límite mensual cambiado"
+          "limit_changed": "Cambió un límite de esta tarjeta RFID",
+          "scope_changed": "Cambió dónde carga esta tarjeta RFID"
         }
       },
       "monthlyLimit": {
@@ -2991,6 +2993,30 @@
         "ISO15693": "Otra tarjeta RFID (tarjeta de proximidad)",
         "KeyCode": "Código que el conductor escribe en el cargador",
         "Local": "Id. que solo conoce esta red"
+      },
+      "chargeScope": {
+        "column": "Carga En",
+        "label": "Dónde Carga Esta Tarjeta RFID",
+        "network": "Toda la Red",
+        "fleet_stations": "Estaciones de Esta Flota",
+        "sites": "Sitios Elegidos",
+        "hint": "Elija dónde puede iniciar una carga esta tarjeta RFID. Se rechaza un inicio en cualquier otra estación.",
+        "hintFleetUser": "Elija dónde puede iniciar una carga esta tarjeta RFID. Se rechaza un inicio en cualquier otra estación. Para la opción Sitios Elegidos, puede elegir los sitios que tienen estaciones de su flota.",
+        "sitesLabel": "Sitios",
+        "sitesHint": "Marque cada sitio donde esta tarjeta RFID puede cargar, hasta {{max}} sitios.",
+        "sitesRequired": "Marque al menos un sitio, hasta 100 sitios.",
+        "noSites": "No hay sitios para elegir.",
+        "sitesCount": "Sitios Elegidos ({{count}})",
+        "operatorSites": "Su operador también eligió sitios que no tienen ninguna estación de su flota ({{count}}). Si cambia los sitios, se quitan."
+      },
+      "usageLimits": {
+        "daily": "Límite Diario de Sesiones",
+        "dailyHint": "El máximo de sesiones que esta tarjeta RFID puede iniciar en un día natural. Deje el campo vacío para no tener límite.",
+        "concurrent": "Límite de Sesiones Simultáneas",
+        "concurrentHint": "El máximo de sesiones que esta tarjeta RFID puede tener en curso a la vez. Deje el campo vacío para no tener límite.",
+        "energy": "Límite Mensual de Energía (kWh)",
+        "energyHint": "La energía máxima que esta tarjeta RFID puede cargar en un mes natural, y una sesión se detiene al alcanzar el límite. Deje el campo vacío para no tener límite.",
+        "invalid": "Introduzca un número entero de {{min}} a {{max}} o deje el campo vacío."
       }
     },
     "sessionDialog": {
@@ -3014,6 +3040,57 @@
     "sessionsEmpty": {
       "none": "Aún no hay sesiones. Las sesiones aparecen aquí cuando los miembros cargan a cuenta de la flota o se usan las tarjetas RFID de la flota.",
       "filtered": "Ninguna sesión coincide con estos filtros."
+    },
+    "invitations": {
+      "invite": "Invitar conductor",
+      "inviteTitle": "Invitar a un conductor",
+      "inviteDescription": "Introduzca el correo electrónico del conductor. Un conductor con cuenta en el portal recibe la invitación en el portal del conductor para aceptarla o rechazarla. Cualquier otra persona recibe un enlace para crear una cuenta y unirse a la flota. La invitación caduca a los 7 días.",
+      "send": "Enviar invitación",
+      "sent": "Invitación enviada",
+      "sendFailed": "No se pudo enviar la invitación.",
+      "invalidEmail": "Introduzca un correo electrónico válido.",
+      "title": "Invitaciones",
+      "description": "Invitaciones enviadas para unirse a esta flota. Una invitación pendiente sigue abierta hasta que el conductor la acepta o la rechaza, se revoca o caduca.",
+      "empty": "Aún no se enviaron invitaciones.",
+      "invitedBy": "Invitado por",
+      "sentAt": "Enviada",
+      "expiresAt": "Caduca",
+      "revoke": "Revocar",
+      "revoked": "Invitación revocada",
+      "revokeFailed": "No se pudo revocar la invitación.",
+      "revokeTitle": "Revocar invitación",
+      "revokeConfirm": "El enlace de la invitación deja de funcionar y el conductor ya no puede aceptarla.",
+      "status": {
+        "pending": "Pendiente",
+        "accepted": "Aceptada",
+        "declined": "Rechazada",
+        "revoked": "Revocada",
+        "expired": "Caducada"
+      }
+    },
+    "usageLimits": {
+      "title": "Límites de Uso",
+      "description": "Límites para las sesiones facturadas a la cuenta de esta flota. Se rechaza un inicio por encima de un límite, y una sesión en curso se detiene al alcanzar el límite de energía o de gasto. Las sesiones pagadas con tarjeta de crédito no cuentan.",
+      "editTitle": "Editar Límites de Uso",
+      "daily": "Límite Diario de Sesiones",
+      "dailyHint": "El máximo de sesiones a cuenta que los conductores de la flota pueden iniciar en un día natural. Deje el campo vacío para no tener límite.",
+      "concurrent": "Límite de Sesiones Simultáneas",
+      "concurrentHint": "El máximo de sesiones a cuenta de la flota que pueden estar en curso a la vez. Deje el campo vacío para no tener límite.",
+      "energy": "Límite Mensual de Energía (kWh)",
+      "energyHint": "La energía máxima que pueden cargar las sesiones a cuenta de la flota en un mes natural. Deje el campo vacío para no tener límite.",
+      "spend": "Límite Mensual de Gasto",
+      "spendHint": "Lo máximo que pueden costar juntas las sesiones a cuenta de la flota en un mes natural. Deje el campo vacío para no tener límite.",
+      "memberSpend": "Límite Mensual de Gasto por Miembro",
+      "memberSpendHint": "Lo máximo que pueden costar las sesiones a cuenta de cada miembro en un mes natural. Deje el campo vacío para no tener límite.",
+      "alertPercent": "Aviso de Uso al (%)",
+      "alertPercentHint": "Los gestores de la flota reciben un aviso cuando el uso de un límite de esta flota o de sus tarjetas RFID alcanza este porcentaje.",
+      "noLimit": "Sin límite",
+      "usedToday": "{{used}} de {{limit}} usados hoy",
+      "usedNow": "{{used}} de {{limit}} en curso ahora",
+      "usedThisMonth": "{{used}} de {{limit}} usados este mes",
+      "invalidWhole": "Introduzca un número entero de {{min}} a {{max}} o deje el campo vacío.",
+      "invalidAmount": "Introduzca un importe de {{min}} a {{max}} o deje el campo vacío.",
+      "loadFailed": "No se pudieron cargar los límites de uso"
     }
   },
   "tokens": {
@@ -4618,6 +4695,8 @@
       "payment.AccountCreditLimit": "Límite de crédito de la flota alcanzado",
       "fleet.CreditLimitWarning": "Aviso de límite de crédito de la flota",
       "fleet.CreditLimitReached": "Límite de crédito de la flota alcanzado",
+      "fleet.UsageLimitWarning": "Aviso de límite de uso de la flota",
+      "fleet.UsageLimitReached": "Límite de uso de la flota alcanzado",
       "fleet.InvoiceRunFailed": "Falló la facturación mensual de la flota",
       "fleet.BillingTaxIdChanged": "NIF de la flota cambiado",
       "fleet.DepartureAtRisk": "Salida en riesgo",
@@ -4649,7 +4728,12 @@
       "fleet.ManagerCreditLimitWarning": "Aviso de límite de crédito para gestores de flota",
       "fleet.ManagerCreditLimitReached": "Límite de crédito alcanzado para gestores de flota",
       "fleet.ManagerInvoiceIssued": "Nueva factura para gestores de flota",
-      "operator.FleetManagerInvite": "Invitación para gestores de flota"
+      "operator.FleetManagerInvite": "Invitación para gestores de flota",
+      "fleet.InvitationNewDriver": "Invitación a la flota para registrarse",
+      "fleet.InvitationExistingDriver": "Invitación a la flota",
+      "fleet.InvitationAccepted": "Invitación a la flota aceptada",
+      "fleet.InvitationDeclined": "Invitación a la flota rechazada",
+      "fleet.InvitationExpired": "Invitación a la flota caducada"
     },
     "templatePreviewInvalid": "La plantilla tiene un error:",
     "htmlPreview": "Vista previa HTML",
@@ -4671,7 +4755,8 @@
       "notConfigured": "No configurado: no se envía nada por este canal.",
       "explanation": "Los conductores ven una notificación obligatoria activada y bloqueada, marcada como exigida por usted."
     },
-    "fleetManagerEvents": "Avisos para gestores de flota"
+    "fleetManagerEvents": "Avisos para gestores de flota",
+    "fleetInvitationEvents": "Invitaciones a la flota"
   },
   "reservations": {
     "title": "Reservas",
@@ -4874,8 +4959,13 @@
     "EVSE_RESERVED": "El EVSE tiene una reserva activa o próxima. Cancélela antes de retirar el EVSE.",
     "FAVORITE_NOT_FOUND": "Favorito no encontrado",
     "FLEET_CREDIT_LIMIT_REACHED": "Se alcanzó el límite de crédito de la flota a la que se facturan sus sesiones. Contacte al responsable de su flota.",
+    "FLEET_USAGE_LIMIT_REACHED": "Se alcanzó un límite de uso de la flota a la que se factura su carga.",
     "FLEET_DISABLED": "La flota está deshabilitada",
     "FLEET_USER_NO_FLEETS": "No tiene flotas asignadas. Póngase en contacto con su operador.",
+    "FLEET_INVITATION_NOT_FOUND": "No se encontró la invitación a la flota.",
+    "FLEET_INVITATION_NOT_PENDING": "Esta invitación ya no está abierta. Se aceptó, se rechazó, se revocó o caducó.",
+    "FLEET_INVITATION_RATE_LIMITED": "Se enviaron demasiadas invitaciones. Inténtelo de nuevo más tarde.",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "Ya existe una cuenta con este correo electrónico. Inicie sesión en el portal del conductor para aceptar la invitación.",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Todavía hay conectado un proceso de una versión anterior. Termine la actualización y después cambie la facturación de la flota.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "La comprobación de versiones del worker no se ha ejecutado recientemente, por lo que no se puede confirmar la actualización. Compruebe que el worker está en ejecución y después cambie la facturación de la flota.",
     "FLEET_BILLING_CONTACT_REQUIRED": "La flota necesita al menos un contacto de facturación para la facturación automática y el envío de facturas por correo.",
@@ -5237,7 +5327,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Esta comprobación de límites de carga no superó ese método.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Esta estación tiene valores de fusible por unidad y EVtivity limita cada EVSE, así que solo admite límites predeterminados por EVSE. Para usar el límite de toda la estación, deje que la estación reparta entre sus EVSE.",
     "LOAD_MIN_POWER_DC_ONLY": "La potencia mínima solo se aplica a los EVSE de CC y esta estación no tiene ninguno. Las sesiones de CA mantienen su mínimo de 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "La potencia mínima ({{minPowerKw}} kW) supera la capacidad continua de {{nodeName}} ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW)."
   },
   "logs": {
     "title": "Registros",
@@ -6215,7 +6305,7 @@
       "station_max": "Máximo de la estación",
       "connector_max": "Máximo del conector",
       "reserved": "Reservada",
-      "idle_allowance": "Asignación de inicio para un EVSE inactivo",
+      "idle": "Estación de carga inactiva, sin sesión",
       "measured_draw": "Mantenido en su consumo medido"
     },
     "replyStates": {
@@ -6238,6 +6328,10 @@
     "kind": "Tipo",
     "breaker": "Disyuntor",
     "capacity": "Capacidad",
+    "allocated": "Asignado",
+    "stationMaxPower": "Potencia max.",
+    "evseLimitReason": "Motivo",
+    "evseLimitIdleReason": "Libre",
     "stations": "Estaciones",
     "capacityDraw": "consumo {{kw}} kW ({{percent}}%)",
     "unitBudget": "Fusible",
@@ -6613,7 +6707,9 @@
     "varPaymentApproved": "Se activa cuando la tarjeta fue aprobada",
     "varPlugInAnyConnector": "Se activa cuando el conductor puede conectar en cualquier conector (terminal de toda la estación)",
     "varReceiptUrl": "Enlace al recibo del pago",
-    "stateCardMonthlyLimit": "Límite mensual de la tarjeta alcanzado"
+    "stateCardMonthlyLimit": "Límite mensual de la tarjeta alcanzado",
+    "stateCardChargeScope": "Tarjeta RFID no permitida aquí",
+    "stateUsageLimit": "Límite de uso alcanzado"
   },
   "audit": {
     "title": "Registro de auditoría",
@@ -6679,6 +6775,11 @@
       "marked_paid": "Marcada como pagada",
       "member_added": "Miembro añadido",
       "member_billing_opt_out_changed": "Exclusión de facturación del miembro cambiada",
+      "invitation_sent": "Invitación enviada",
+      "invitation_revoked": "Invitación revocada",
+      "invitation_accepted": "Invitación aceptada",
+      "invitation_declined": "Invitación rechazada",
+      "invitation_expired": "Invitación caducada",
       "member_removed": "Miembro eliminado",
       "message_added": "Mensaje añadido",
       "mfa_disabled": "MFA desactivada",

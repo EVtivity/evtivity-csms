@@ -16,7 +16,7 @@
 //   longer than a day), oldest first; `cdr-push` jobs for stored CDRs still
 //   pending after 10 minutes at a partner with a CDRs receiver (an operator
 //   credit or retry, a lost push), a credit only once its original was sent;
-//   and `legacy-evse-removal` jobs. It also prunes `ocpi_removed_evses` past
+//   `legacy-evse-removal` and `fleet-card-invalidation` jobs. It also prunes `ocpi_removed_evses` past
 //   the retention period, and runs one step of the one-time CDR backfill
 //   (`runCdrBackfillStep`).
 // - `cdr-push` (jobId `cdr-push-<ocpiCdrId>`, or with the retry stamp of an
@@ -26,6 +26,10 @@
 //   (push.service.ts), deduplicated per object and partner.
 // - `legacy-evse-removal` (jobId `legacy-evse-removal-<partnerId>`): sends
 //   REMOVED once per partner for the EVSE uids published before v0.1.32.
+// - `fleet-card-invalidation` (jobId `fleet-card-invalidation-<partnerId>`):
+//   pushes the fleet RFID cards members held before v0.1.53 as valid = false
+//   once per partner with a Tokens receiver. Removed when done or failed, so
+//   the sweep adds it again until the partner is marked.
 
 import { Queue, Worker } from 'bullmq';
 import type { ConnectionOptions, Job } from 'bullmq';
@@ -48,6 +52,7 @@ import {
   isPushJobName,
   processPushJob,
   pushJobOptions,
+  pushFleetCardInvalidation,
   pushLegacyEvseRemoval,
 } from './push.service.js';
 import type { PushJobSink } from './push.service.js';
@@ -87,6 +92,10 @@ export function cdrJobId(sessionId: string, generation = 0): string {
 /** The jobId of a CDR push; an operator retry passes its retry stamp. */
 export function cdrPushJobId(ocpiCdrId: string, retry?: string): string {
   return retry != null ? `cdr-push-${ocpiCdrId}-${retry}` : `cdr-push-${ocpiCdrId}`;
+}
+
+export function fleetCardInvalidationJobId(partnerId: string): string {
+  return `fleet-card-invalidation-${partnerId}`;
 }
 
 export function legacyRemovalJobId(partnerId: string): string {
@@ -191,6 +200,21 @@ export async function runLegacyEvseRemovalJob(partnerId: string): Promise<void> 
     .set({ legacyEvseUidsRemovedAt: new Date() })
     .where(and(eq(ocpiPartners.id, partnerId), isNull(ocpiPartners.legacyEvseUidsRemovedAt)));
   logger.info({ partnerId, sent }, 'Legacy EVSE uids removed at partner');
+}
+
+/**
+ * Pushes every member-held fleet RFID card to the partner as valid = false
+ * once, then marks the partner done. Nothing is marked when the partner has
+ * no Tokens receiver or token yet (it pulls, or the next sweep tries again).
+ */
+export async function runFleetCardInvalidationJob(partnerId: string): Promise<void> {
+  const sent = await pushFleetCardInvalidation(partnerId);
+  if (sent == null) return;
+  await db
+    .update(ocpiPartners)
+    .set({ fleetCardsInvalidatedAt: new Date() })
+    .where(and(eq(ocpiPartners.id, partnerId), isNull(ocpiPartners.fleetCardsInvalidatedAt)));
+  logger.info({ partnerId, sent }, 'Fleet cards pushed as invalid to partner');
 }
 
 /**
@@ -351,9 +375,48 @@ export async function runCdrSweep(queue: Queue, now: Date = new Date()): Promise
     );
   }
 
-  if (sessions.length > 0 || pending.length > 0 || partners.length > 0) {
+  // Fleet cards a member held before v0.1.53 were pushed valid: each partner
+  // with a Tokens receiver that existed then gets them once as invalid. A
+  // final failure frees the job id, so the next sweep adds it again.
+  const fleetCardPartners = await db
+    .selectDistinct({ id: ocpiPartners.id })
+    .from(ocpiPartners)
+    .innerJoin(
+      ocpiPartnerEndpoints,
+      and(
+        eq(ocpiPartnerEndpoints.partnerId, ocpiPartners.id),
+        eq(ocpiPartnerEndpoints.module, 'tokens'),
+        eq(ocpiPartnerEndpoints.interfaceRole, 'RECEIVER'),
+      ),
+    )
+    .where(and(eq(ocpiPartners.status, 'connected'), isNull(ocpiPartners.fleetCardsInvalidatedAt)));
+  for (const { id } of fleetCardPartners) {
+    await queue.add(
+      'fleet-card-invalidation',
+      { partnerId: id },
+      {
+        jobId: fleetCardInvalidationJobId(id),
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 60_000 },
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    );
+  }
+
+  if (
+    sessions.length > 0 ||
+    pending.length > 0 ||
+    partners.length > 0 ||
+    fleetCardPartners.length > 0
+  ) {
     logger.info(
-      { cdrs: sessions.length, pendingCdrs: pending.length, legacyRemovals: partners.length },
+      {
+        cdrs: sessions.length,
+        pendingCdrs: pending.length,
+        legacyRemovals: partners.length,
+        fleetCardInvalidations: fleetCardPartners.length,
+      },
       'OCPI sweep scheduled jobs',
     );
   }
@@ -377,6 +440,9 @@ export async function processOcpiCdrJob(job: Job, queue: Queue): Promise<void> {
       return;
     case 'legacy-evse-removal':
       if (data.partnerId != null) await runLegacyEvseRemovalJob(data.partnerId);
+      return;
+    case 'fleet-card-invalidation':
+      if (data.partnerId != null) await runFleetCardInvalidationJob(data.partnerId);
       return;
     case 'cdr-sweep':
       await runCdrSweep(queue);

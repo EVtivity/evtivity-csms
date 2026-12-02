@@ -4,7 +4,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { creditLogState, dbState, pubsubState } from './helpers/load-management-service-mocks.js';
 import { LOAD_MANAGEMENT_CUT_CONFIRM_MS } from '../load-management-send.js';
-import { allocateSite, reservedStationLimitsKw } from '../load-management-site-allocation.js';
+import { allocateSite } from '../load-management-site-allocation.js';
+import { reservedStationLimitsKw } from '../load-management-rules.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import {
   buildLoadManagementProfile,
@@ -195,7 +196,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: null,
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
     setResult('meterValues', [
       { stationId: 'sta_1', evseDbId: null, value: '4000', unit: 'W', phase: null },
     ]);
@@ -280,7 +281,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: null,
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
     const order: string[] = [];
     const database = await import('@evtivity/database');
     const claimMock = vi.mocked(database.claimAndLogAllocations);
@@ -1042,7 +1043,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: null,
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
     pubsubState.publish.mockImplementation(async (channel: string) => {
       if (channel === 'ocpp_commands') throw new Error('redis down');
     });
@@ -1165,7 +1166,7 @@ describe('runLoadManagementCycle', () => {
         appliedAt: null,
       },
     ]);
-    oneCircuitSite([station1]);
+    oneCircuitSite([station1], { charging: true });
     setResult('panels', [panelRow({ id: 'p1', maxContinuousKw: '500', phases: 3, voltageV: 230 })]);
     setResult('stationConfigurations', [{ stationId: 'sta_1', value: 'A' }]);
 
@@ -1383,7 +1384,11 @@ describe('runLoadManagementCycle', () => {
   });
 
   describe('unknown credit clear (B3, review M2)', () => {
-    function creditSite(credit: Record<string, unknown>, appliedAt: Date | null): void {
+    function creditSite(
+      credit: Record<string, unknown>,
+      appliedAt: Date | null,
+      charging = false,
+    ): void {
       setResult('siteLoadManagement', [
         {
           isEnabled: true,
@@ -1402,7 +1407,7 @@ describe('runLoadManagementCycle', () => {
           appliedAt,
         },
       ]);
-      oneCircuitSite([station1]);
+      oneCircuitSite([station1], { charging });
     }
     const clears = (): PublishedCommand[] =>
       ocppPublishes().filter((c) => c.action === 'ClearChargingProfile');
@@ -1428,9 +1433,11 @@ describe('runLoadManagementCycle', () => {
     });
 
     it('sends nothing while its clear waits for an answer within the wait', async () => {
+      // Charging: an idle station's 40 kW would be cut to 0 (no start allowance).
       creditSite(
         { state: 'awaiting', commandId: 'k1', mightKw: null },
         new Date(Date.now() - 1_000),
+        true,
       );
 
       await runLoadManagementCycle(makeLogger(), 'site-credit');
@@ -1499,7 +1506,7 @@ describe('runLoadManagementCycle', () => {
         connectorType: 'Type2',
       },
     ]);
-    // CS-002 is idle: a refused station is retried only without a session (I10).
+    // CS-002 is idle: retried at 0, since a station with no session holds nothing.
     setResult('chargingSessions', [{ stationId: 'sta_1' }]);
 
     await runLoadManagementCycle(makeLogger(), 'site-pending');
@@ -1520,10 +1527,10 @@ describe('runLoadManagementCycle', () => {
     expect(byStation.get('CS-001')?.chargingSchedule[0]?.chargingSchedulePeriod[0]?.limit).toBe(
       29000,
     );
-    // CS-002 rejected W: it is sent its reservation in A (11000 / 240 = 45.8 A).
+    // CS-002 rejected W: its retry goes out in A, at 0 A (owner decision 2026-12-01).
     const retry = byStation.get('CS-002')?.chargingSchedule[0];
     expect(retry?.chargingRateUnit).toBe('A');
-    expect(retry?.chargingSchedulePeriod[0]?.limit).toBe(45.8);
+    expect(retry?.chargingSchedulePeriod[0]?.limit).toBe(0);
     // The raise of CS-001 is recorded by the second claim; the claim of the
     // cuts records the retry of the refused station.
     const claim = dbState.updateCalls.find((c) => c.table === 'siteLoadManagement');
@@ -1543,8 +1550,8 @@ describe('runLoadManagementCycle', () => {
         limit: {
           state: 'awaiting',
           commandId: expect.any(String) as unknown,
-          // The kW allocated (the 45.8 A sent is 10.992 kW, below it).
-          sentKw: 11,
+          // Its 0 A retry: an idle station holds nothing.
+          sentKw: 0,
           mightKw: null,
           sentProfileIds: [LOAD_MANAGEMENT_PROFILE_ID],
         },
@@ -1711,8 +1718,55 @@ describe('reservedStationLimitsKw', () => {
       ...overrides,
     };
   }
+  // A station whose session row is active while its EVSEs report Available (an Ended that
+  // was lost): no car floor, so its retry is the room it is fitted to.
   const idle = (id: string): StationPowerInfo =>
-    makeStation({ id, stationId: id.toUpperCase(), maxPowerKw: 22, hasActiveSession: false });
+    makeStation({
+      id,
+      stationId: id.toUpperCase(),
+      maxPowerKw: 22,
+      hasActiveSession: true,
+      evsesAllAvailable: true,
+      sessions: [],
+    });
+
+  // Owner decision 2026-12-01: no start allowance, a station with no session holds nothing.
+  it('retries a reserved station with no session at 0, whatever the room', () => {
+    const none = makeStation({
+      id: 's1',
+      stationId: 'S1',
+      maxPowerKw: 22,
+      hasActiveSession: false,
+    });
+    const tree = [
+      node({
+        type: 'panel',
+        id: 'p1',
+        maxContinuousKw: 100,
+        children: [node({ stations: [none] })],
+      }),
+    ];
+    expect(
+      reservedStationLimitsKw(tree, 'equal_share', new Map([['s1', 22]]), [], ['s1']).get('s1'),
+    ).toBe(0);
+    // The same room goes to a station whose session row is still active.
+    expect(
+      reservedStationLimitsKw(
+        [
+          node({
+            type: 'panel',
+            id: 'p1',
+            maxContinuousKw: 100,
+            children: [node({ stations: [idle('s1')] })],
+          }),
+        ],
+        'equal_share',
+        new Map([['s1', 22]]),
+        [],
+        ['s1'],
+      ).get('s1'),
+    ).toBeCloseTo(17.664, 3);
+  });
 
   it('cuts a reservation above its circuit to what the circuit holds', () => {
     const tree = [
@@ -1832,12 +1886,13 @@ describe('reservedStationLimitsKw', () => {
       reservedStationLimitsKw([], 'equal_share', new Map([['s1', 22]]), [], ['s1']).get('s1'),
     ).toBe(0);
   });
-  describe('the start allowance while a session charges (D4, R3)', () => {
+  describe('the retry is the sum of the shares it carries (R10, R1)', () => {
     const session = (id: string): NonNullable<StationPowerInfo['sessions']>[number] =>
       ({
         sessionId: id,
         transactionId: id,
         evseNumber: 1,
+        kind: 'ac',
         phases: 3,
         startedAt: new Date('2026-11-27T08:00:00Z'),
       }) as never;
@@ -1873,8 +1928,7 @@ describe('reservedStationLimitsKw', () => {
       { stationId: 'S2', stationDbId: 's2', allocatedKw: 22 - roomKw, currentDrawKw: 0 },
     ];
     // The station takes A: its limit holds every phase, so 6 A is 6 x 230 x 3 W.
-    const inA = new Map([['s1', { rateUnit: 'A' as const, voltageV: 230, phases: 3 }]]);
-    // `mightKw` null: no limit bounds the station (R3 sends it its floor at once).
+    // `mightKw` null: no limit bounds the station.
     const retry = (
       s1: StationPowerInfo,
       roomKw: number,
@@ -1888,7 +1942,6 @@ describe('reservedStationLimitsKw', () => {
         othersLeaving(roomKw),
         ['s1'],
         new Map(),
-        inA,
         mightKw == null ? new Map() : new Map([['s1', mightKw]]),
       ).get('s1');
 
@@ -1897,40 +1950,36 @@ describe('reservedStationLimitsKw', () => {
       expect(retry(charger('s1'), 4.2)).toBeCloseTo(4.2, 6);
     });
 
-    it('sends a charging station no limit bounds its floor at once, even above the room (R3)', () => {
-      // The room when it holds more than the floor.
+    it('sends a station no limit bounds its room at once, never above its reservation', () => {
       expect(retry(charger('s1'), 10, 22, null)).toBeCloseTo(10, 6);
-      // No room: still its floor (6 A on every phase, 4.14 kW), never held, never 0 W.
-      expect(retry(charger('s1'), 0, 22, null)).toBeCloseTo(4.14, 6);
-      // Never more than its reservation.
-      expect(retry(charger('s1'), 0, 3, null)).toBeCloseTo(3, 6);
+      // No room for its floor: 0, a pause, never a floor above the room (R1, R9).
+      expect(retry(charger('s1'), 0, 22, null)).toBe(0);
+      // A reservation below the 4.14 kW floor holds no floor either.
+      expect(retry(charger('s1'), 10, 3, null)).toBe(0);
     });
 
-    it('sends its floor up to what it might enforce when the room holds less', () => {
-      // 6 A on every phase as an A limit is 4.14 kW: a 1.5 kW room still gets it.
-      expect(retry(charger('s1'), 1.5)).toBeCloseTo(4.14, 6);
-      expect(retry(charger('s1'), 4)).toBeCloseTo(4.14, 6);
+    it('sends 0 when the room holds less than the floors it carries, never in between (R1)', () => {
+      expect(retry(charger('s1'), 1.5)).toBe(0);
+      expect(retry(charger('s1'), 4)).toBe(0);
       // A single-phase car needs 6 A too, which an A limit holds on every phase.
       const onePhase = charger('s1', {
         sessions: [{ ...session('c'), phases: 1 } as never],
       });
-      expect(retry(onePhase, 2)).toBeCloseTo(4.14, 6);
+      expect(retry(onePhase, 2)).toBe(0);
       // Two sessions of a station limited as a whole need 12 A.
       const two = charger('s1', { sessions: [session('a'), session('b')] });
-      expect(retry(two, 6)).toBeCloseTo(8.28, 6);
+      expect(retry(two, 6)).toBe(0);
       expect(retry(two, 8.3)).toBeCloseTo(8.3, 6);
     });
 
-    it('takes a minimum only within the room, and a reservation below the allowance', () => {
-      // A minimum never goes out above the room: only the 6 A floors do (cases 134, 137).
-      // A room below the minimum admits nothing, so the floors go out alone.
+    it('takes a DC minimum only within the room, the AC floors without it', () => {
+      // A room below the 6 kW minimum pauses the DC part: only the 4.14 kW AC floor goes out.
       expect(retry(charger('s1', { minPowerKw: 6 }), 5)).toBeCloseTo(4.14, 6);
-      expect(retry(charger('s1', { minPowerKw: 6 }), 3)).toBeCloseTo(4.14, 6);
+      expect(retry(charger('s1', { minPowerKw: 6 }), 3)).toBe(0);
       expect(retry(charger('s1', { minPowerKw: 6 }), 7)).toBeCloseTo(7, 6);
-      expect(retry(charger('s1'), 10, 3)).toBeCloseTo(3, 6);
     });
 
-    it('never raises what the station might enforce, and never sends 0 W while charging', () => {
+    it('never raises what the station might enforce', () => {
       const withMight = (
         s1: StationPowerInfo,
         roomKw: number,
@@ -1943,18 +1992,15 @@ describe('reservedStationLimitsKw', () => {
           othersLeaving(roomKw),
           ['s1'],
           new Map(),
-          inA,
           new Map([['s1', mightKw]]),
         ).get('s1');
-      // A lost record that might enforce 3 kW is sent at most 3 kW, below its allowance.
-      expect(withMight(charger('s1'), 1, 3)).toBeCloseTo(3, 6);
-      // With no room it is still sent its floor up to what it might enforce, never 0 W.
-      expect(retry(charger('s1'), 0)).toBeCloseTo(4.14, 6);
-      // Nothing it might enforce: held, never 0 W.
-      expect(withMight(charger('s1'), 0, 0)).toBeUndefined();
-      // An idle station is still sent 0 when it gets no room.
+      expect(withMight(charger('s1'), 10, 5)).toBeCloseTo(5, 6);
+      // At most 3 kW it might enforce: below the floor, so 0.
+      expect(withMight(charger('s1'), 10, 3)).toBe(0);
+      expect(withMight(charger('s1'), 0, 0)).toBe(0);
+      // An idle station is sent 0.
       const idle = charger('s1', { hasActiveSession: false, sessions: [] });
-      expect(retry(idle, 0)).toBe(0);
+      expect(retry(idle, 10)).toBe(0);
     });
 
     it('sends a retried station limited per EVSE its TxProfiles, pausing sessions to its stop floor', async () => {
@@ -1972,13 +2018,20 @@ describe('reservedStationLimitsKw', () => {
         sessions: [acSession('a', 1), acSession('b', 2)],
       });
       // s1 holds a 22 kW station limit but its credit profile is unknown: reserved at its
-      // maximum and retried (a known limit bounds it). s2 takes the rest.
+      // maximum and retried (a known limit bounds it). s2 holds an accepted 5 kW, so the
+      // floors of s1 fit beside it and no session is paused.
       const result = await allocateSite({
         siteId: 'site-1',
         strategy: 'equal_share',
         hierarchy: site(s1),
         stations: [s1],
         previous: [
+          {
+            stationId: 'S2',
+            stationDbId: 's2',
+            allocatedKw: 5,
+            limit: acceptedLimit(5),
+          } as unknown as AppliedAllocation,
           {
             stationId: 'S1',
             stationDbId: 's1',
@@ -1994,6 +2047,7 @@ describe('reservedStationLimitsKw', () => {
         energyAssets: 'read',
         nowMs: Date.now(),
       });
+      expect(result.sessionEnds).toEqual([]);
       const retry = result.retries.find((r) => r.stationDbId === 's1');
       expect(retry?.allocatedKw).toBeGreaterThan(0);
       const limits = result.evseLimits.get('s1') ?? [];
@@ -2193,9 +2247,10 @@ describe('reservedStationLimitsKw', () => {
         });
       const charging = await allocate(foreign, 40);
       expect(charging.reservedKw.get('s1')).toBe(22);
-      // Counted at its rating, never held: its own accepted limit is in force, so no retry.
+      // Counted at its rating, never held by a Charging Limit Check.
       expect([...charging.heldStations]).toEqual([]);
-      expect(charging.retries).toEqual([]);
+      // Its retry follows R10: never above the limit it holds (what it might enforce).
+      for (const r of charging.retries) expect(r.allocatedKw).toBeLessThanOrEqual(6 + 1e-9);
       const over = await allocate(foreign, 20);
       expect(over.unboundBreaches?.map((b) => b.stationDbIds)).toEqual([['s1']]);
       // Without the profile its accepted 6 kW bounds it.
@@ -2305,25 +2360,31 @@ describe('reservedStationLimitsKw', () => {
       expect(charging?.allocatedKw).toBeLessThanOrEqual(22 + 1e-6);
     });
 
-    it('holds a station taking W with a known bound and no room, never 0 W, and sends it the room', () => {
-      const inW = new Map([['s1', { rateUnit: 'W' as const, voltageV: 230, phases: 3 }]]);
+    it('sends a station taking W the room it is fitted in, a W limit counted in full on every phase', () => {
       const sendW = (roomKw: number): number | undefined =>
         reservedStationLimitsKw(
-          site(charger('s1', { rateUnit: 'W', minPowerKw: 0 })),
+          site(
+            charger('s1', {
+              rateUnit: 'W',
+              minPowerKw: 0,
+              sessions: [],
+              hasActiveSession: true,
+              evsesAllAvailable: true,
+            }),
+          ),
           'equal_share',
           new Map([['s1', 22]]),
           othersLeaving(roomKw),
           ['s1'],
           new Map(),
-          inW,
           new Map([['s1', 22]]),
         ).get('s1');
-      expect(sendW(0)).toBeUndefined();
-      // A W limit counts in full on every phase: 3 kW of room is 1 kW on the phase left.
+      expect(sendW(0)).toBe(0);
+      // 3 kW of room is 1 kW on the phase left.
       expect(sendW(3)).toBeCloseTo(1, 6);
     });
 
-    it('gives a station limited per EVSE the 6 A floors of all its sessions', () => {
+    it('carries the 6 A floors of every session a station limited per EVSE keeps', () => {
       const two = charger('s1', {
         balancingMode: 'evse',
         sessions: [
@@ -2331,8 +2392,8 @@ describe('reservedStationLimitsKw', () => {
           { ...session('b'), kind: 'ac', evseNumber: 2 } as never,
         ],
       });
-      // No session is paused at 0 A: both keep their 6 A floors (D6).
-      expect(retry(two, 1)).toBeCloseTo(8.28, 6);
+      expect(retry(two, 1)).toBe(0);
+      expect(retry(two, 8.3)).toBeCloseTo(8.3, 6);
     });
   });
 });

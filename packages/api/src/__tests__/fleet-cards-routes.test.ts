@@ -41,6 +41,7 @@ const { state, svc } = vi.hoisted(() => {
       tokenActorOf,
       createToken: vi.fn(),
       updateToken: vi.fn(),
+      chargeSitesOfTokens: vi.fn((): Promise<Map<string, string[]>> => Promise.resolve(new Map())),
     },
   };
 });
@@ -119,6 +120,8 @@ const spend = vi.hoisted(() => ({
   cardsMonthSpend: vi.fn((): Promise<Map<string, number>> => Promise.resolve(new Map())),
 }));
 vi.mock('../lib/fleet-card-history.js', () => history);
+const stationSites = vi.hoisted(() => ({ sitesOfFleetStations: vi.fn() }));
+vi.mock('../lib/fleet-station-sites.js', () => stationSites);
 vi.mock('../lib/fleet-scope.js', async () =>
   (await import('./helpers/fleet-scope-mock.js')).fleetScopeMock(),
 );
@@ -145,6 +148,10 @@ function cardRow(over: Record<string, unknown> = {}): Record<string, unknown> {
     driverFirstName: null,
     driverLastName: null,
     monthlyLimitCents: null,
+    chargeScope: 'network',
+    dailySessionLimit: null,
+    concurrentSessionLimit: null,
+    monthlyEnergyLimitKwh: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...over,
@@ -674,5 +681,173 @@ describe('fleet card routes', () => {
       'POST /fleets/:id/cards/import',
     ]);
     expect(cardRoutes.every((r) => r.fleetScope === true)).toBe(true);
+  });
+});
+
+describe('fleet card charge scope and usage limits', () => {
+  const SITE_A = 'sit_00000000000a';
+  const SITE_B = 'sit_00000000000b';
+
+  beforeEach(() => {
+    svc.chargeSitesOfTokens.mockReset().mockResolvedValue(new Map());
+    stationSites.sitesOfFleetStations.mockReset();
+  });
+
+  it('lists each card with its scope, sites and usage limits', async () => {
+    svc.chargeSitesOfTokens.mockResolvedValueOnce(new Map([[TOKEN_ID, [SITE_A, SITE_B]]]));
+    setupDbResults(
+      [{ id: FLEET_ID }],
+      [cardRow({ chargeScope: 'sites', dailySessionLimit: 3, monthlyEnergyLimitKwh: 400 })],
+      [{ count: 1 }],
+    );
+    const res = await app.inject({
+      method: 'GET',
+      url: `/fleets/${FLEET_ID}/cards`,
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data[0]).toMatchObject({
+      chargeScope: 'sites',
+      chargeSiteIds: [SITE_A, SITE_B],
+      dailySessionLimit: 3,
+      concurrentSessionLimit: null,
+      monthlyEnergyLimitKwh: 400,
+    });
+    expect(svc.chargeSitesOfTokens).toHaveBeenCalledWith([TOKEN_ID]);
+  });
+
+  it('passes only the sent scope and limit fields to the token service', async () => {
+    setMockUserAccess(USER_ID, { kind: 'fleets', fleetIds: [FLEET_ID] });
+    setupDbResults([{ id: FLEET_ID }], [cardRow({ chargeScope: 'sites' })]);
+    svc.updateToken.mockResolvedValue({ id: TOKEN_ID });
+    svc.chargeSitesOfTokens.mockResolvedValueOnce(new Map([[TOKEN_ID, [SITE_A]]]));
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/fleets/${FLEET_ID}/cards/${TOKEN_ID}`,
+      headers: auth,
+      payload: { chargeScope: 'sites', chargeSiteIds: [SITE_A], concurrentSessionLimit: null },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ chargeScope: 'sites', chargeSiteIds: [SITE_A] });
+    expect(svc.updateToken).toHaveBeenCalledWith(
+      TOKEN_ID,
+      { chargeScope: 'sites', chargeSiteIds: [SITE_A], concurrentSessionLimit: null },
+      { type: 'operator', userId: USER_ID },
+      { fleet: { fleetId: FLEET_ID, byFleetUser: true } },
+    );
+  });
+
+  it('takes a scope or a usage limit alone as a change', async () => {
+    setupDbResults([{ id: FLEET_ID }], [cardRow()]);
+    svc.updateToken.mockResolvedValue({ id: TOKEN_ID });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/fleets/${FLEET_ID}/cards/${TOKEN_ID}`,
+      headers: auth,
+      payload: { monthlyEnergyLimitKwh: 10 },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('passes the scope of a new card to the token service', async () => {
+    setMockUserAccess(USER_ID, { kind: 'fleets', fleetIds: [FLEET_ID] });
+    setupDbResults([{ id: FLEET_ID }], [cardRow({ chargeScope: 'fleet_stations' })]);
+    svc.createToken.mockResolvedValue({ id: TOKEN_ID });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/fleets/${FLEET_ID}/cards`,
+      headers: auth,
+      payload: { idToken: 'CARD-1', chargeScope: 'fleet_stations', dailySessionLimit: 2 },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(svc.createToken).toHaveBeenCalledWith(
+      expect.objectContaining({ chargeScope: 'fleet_stations', dailySessionLimit: 2 }),
+      { type: 'operator', userId: USER_ID },
+      { fleet: { fleetId: FLEET_ID, byFleetUser: true } },
+    );
+    expect(res.json()).toMatchObject({ chargeScope: 'fleet_stations', chargeSiteIds: [] });
+  });
+
+  it.each([
+    ['an unknown scope', { chargeScope: 'partners' }],
+    ['101 sites', { chargeSiteIds: Array.from({ length: 101 }, () => SITE_A) }],
+    ['a site id of another shape', { chargeSiteIds: ['not-a-site'] }],
+    ['a daily limit of 0', { dailySessionLimit: 0 }],
+    ['a daily limit above 1000', { dailySessionLimit: 1001 }],
+    ['101 sessions at once', { concurrentSessionLimit: 101 }],
+    ['a fraction of a kWh', { monthlyEnergyLimitKwh: 1.5 }],
+    ['more than 1000000 kWh', { monthlyEnergyLimitKwh: 1_000_001 }],
+  ])('refuses %s before the token service', async (_name, payload) => {
+    setupDbResults([{ id: FLEET_ID }], [cardRow()]);
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/fleets/${FLEET_ID}/cards/${TOKEN_ID}`,
+      headers: auth,
+      payload,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(svc.updateToken).not.toHaveBeenCalled();
+  });
+
+  it('accepts 100 sites', async () => {
+    setupDbResults([{ id: FLEET_ID }], [cardRow()]);
+    svc.updateToken.mockResolvedValue({ id: TOKEN_ID });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/fleets/${FLEET_ID}/cards/${TOKEN_ID}`,
+      headers: auth,
+      payload: { chargeScope: 'sites', chargeSiteIds: Array.from({ length: 100 }, () => SITE_A) },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  describe('GET /fleets/:id/card-sites', () => {
+    it('lists the sites of the fleet stations to a fleet user of the fleet', async () => {
+      setMockUserAccess(USER_ID, { kind: 'fleets', fleetIds: [FLEET_ID] });
+      setupDbResults([{ id: FLEET_ID }]);
+      stationSites.sitesOfFleetStations.mockResolvedValue([{ id: SITE_A, name: 'Depot' }]);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/fleets/${FLEET_ID}/card-sites`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ data: [{ id: SITE_A, name: 'Depot' }] });
+      expect(stationSites.sitesOfFleetStations).toHaveBeenCalledWith(FLEET_ID);
+    });
+
+    it('answers 404 to a fleet user of another fleet without a read', async () => {
+      setMockUserAccess(USER_ID, { kind: 'fleets', fleetIds: [OTHER_FLEET] });
+      const res = await app.inject({
+        method: 'GET',
+        url: `/fleets/${FLEET_ID}/card-sites`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ code: 'FLEET_NOT_FOUND' });
+      expect(stationSites.sitesOfFleetStations).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 to a site-restricted operator, like other card writes', async () => {
+      state.allSites = false;
+      const res = await app.inject({
+        method: 'GET',
+        url: `/fleets/${FLEET_ID}/card-sites`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(404);
+      expect(stationSites.sitesOfFleetStations).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a missing fleet', async () => {
+      setupDbResults([]);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/fleets/${FLEET_ID}/card-sites`,
+        headers: auth,
+      });
+      expect(res.statusCode).toBe(404);
+      expect(stationSites.sitesOfFleetStations).not.toHaveBeenCalled();
+    });
   });
 });

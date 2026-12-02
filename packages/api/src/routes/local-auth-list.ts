@@ -23,6 +23,8 @@ import {
   pgErrorCode,
   PG_UNIQUE_VIOLATION,
   isFleetEnabled,
+  cardsOutsideScopeAtStation,
+  client,
 } from '@evtivity/database';
 import { isUnbillableFleetCard } from '@evtivity/lib/fleet-card';
 import {
@@ -179,7 +181,8 @@ interface PushedEntry {
  * authorize check answers it: Blocked when the token is inactive or revoked or
  * its driver is deactivated, Expired after its expiry, else Accepted. A fleet
  * card that no member holds is billed to its fleet, so it is Blocked while the
- * fleet cannot be billed (Fleets off or the fleet's account billing off).
+ * fleet cannot be billed (Fleets off or the fleet's account billing off). A
+ * fleet card is Blocked at a station outside its charge scope.
  */
 export function localAuthStatusOf(
   token: {
@@ -188,6 +191,8 @@ export function localAuthStatusOf(
     expiresAt: Date | null;
     driverIsActive: boolean | null;
     unbillableFleetCard?: boolean;
+    /** A fleet card outside its charge scope at this station. */
+    outsideChargeScope?: boolean;
   },
   now: Date,
 ): LocalAuthStatus {
@@ -195,7 +200,8 @@ export function localAuthStatusOf(
     !token.isActive ||
     token.revokedAt != null ||
     token.driverIsActive === false ||
-    token.unbillableFleetCard === true
+    token.unbillableFleetCard === true ||
+    token.outsideChargeScope === true
   ) {
     return 'Blocked';
   }
@@ -246,6 +252,7 @@ async function reconcileLocalAuthEntries(stationId: string, now: Date): Promise<
       entryIdToken: stationLocalAuthEntries.idToken,
       entryTokenType: stationLocalAuthEntries.tokenType,
       entryAuthStatus: stationLocalAuthEntries.authStatus,
+      tokenId: driverTokens.id,
       idToken: driverTokens.idToken,
       tokenType: driverTokens.tokenType,
       isActive: driverTokens.isActive,
@@ -264,6 +271,11 @@ async function reconcileLocalAuthEntries(stationId: string, now: Date): Promise<
     .orderBy(stationLocalAuthEntries.id);
 
   const fleetEnabled = rows.some((r) => r.fleetId != null) ? await isFleetEnabled() : true;
+  const outsideScope = await cardsOutsideScopeAtStation(
+    client,
+    rows.filter((r) => r.fleetId != null).map((r) => r.tokenId),
+    stationId,
+  );
   const pushed: PushedEntry[] = [];
   const seen = new Set<string>();
   const byCase = new Map<string, PushedEntry>();
@@ -272,7 +284,10 @@ async function reconcileLocalAuthEntries(stationId: string, now: Date): Promise<
       fleetEnabled,
       accountBillingEnabled: row.fleetAccountBilling,
     });
-    const authStatus = localAuthStatusOf({ ...row, unbillableFleetCard }, now);
+    const authStatus = localAuthStatusOf(
+      { ...row, unbillableFleetCard, outsideChargeScope: outsideScope.has(row.tokenId) },
+      now,
+    );
     if (
       row.entryIdToken !== row.idToken ||
       row.entryTokenType !== row.tokenType ||

@@ -742,8 +742,14 @@
     "EVSE_RESERVED": "此 EVSE 有進行中或即將開始的預約。請先取消預約，再將此 EVSE 退役。",
     "FAVORITE_NOT_FOUND": "找不到最愛項目",
     "FLEET_CREDIT_LIMIT_REACHED": "為您的工作階段付費的車隊已達到信用額度。請聯絡您的車隊管理員。",
+    "FLEET_USAGE_LIMIT_REACHED": "為您的充電付費的車隊已達到使用限額。",
+    "FLEET_CHARGE_SCOPE_NOT_ALLOWED": "您的車隊不允許在此充電站充電。請聯絡您的車隊管理員。",
     "FLEET_DISABLED": "車隊已停用",
     "FLEET_USER_NO_FLEETS": "沒有為您指派車隊。請聯絡您的營運商。",
+    "FLEET_INVITATION_NOT_FOUND": "找不到該車隊邀請。",
+    "FLEET_INVITATION_NOT_PENDING": "此邀請已不再有效。它已被接受、拒絕、撤銷或已過期。",
+    "FLEET_INVITATION_RATE_LIMITED": "傳送的邀請過多。請稍後再試。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此電子郵件的帳戶已存在。請登入駕駛入口網站接受邀請。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有舊版本的處理程序處於連線狀態。請完成升級後再變更車隊計費。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未執行版本檢查，無法確認升級。請檢查 Worker 是否正在執行，然後再變更車隊計費。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自動開立發票和寄送發票電子郵件需要車隊至少有一個帳單聯絡人。",
@@ -1104,7 +1110,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充電限值檢查未通過該方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。",
     "LOAD_MIN_POWER_DC_ONLY": "最低功率僅適用於直流 EVSE，此充電樁沒有直流 EVSE。交流工作階段保持 6 A 的下限。",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "最低功率（{{minPowerKw}} kW）超過 {{nodeName}} 的持續容量（{{capacityKw}} kW）。"
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充電樁的直流最低功率，最低功率（{{minPowerKw}} kW）超過其持續容量（{{capacityKw}} kW）。"
   },
   "validation": {
     "required": "此欄位為必填項",
@@ -1721,5 +1727,34 @@
   "connectorTypeNames": {
     "other": "其他",
     "pantograph": "受電弓"
+  },
+  "fleetInvitations": {
+    "title": "車隊邀請",
+    "loadFailed": "無法載入邀請。",
+    "empty": "您沒有待處理的車隊邀請。",
+    "accept": "接受",
+    "decline": "拒絕",
+    "accepted": "您已加入車隊。",
+    "declined": "已拒絕邀請。",
+    "answerFailed": "無法回覆邀請。",
+    "acceptTitle": "加入車隊",
+    "acceptConfirm": "您將成為車隊成員。車隊管理員可以看到您的姓名以及由車隊付費的充電工作階段。只有車隊管理員或營運商可以將您移出車隊。",
+    "declineTitle": "拒絕邀請",
+    "declineConfirm": "邀請將關閉並通知傳送人。之後加入需要新的邀請。",
+    "billingCard": "加入後，您使用自己的付款方式支付充電費用。",
+    "billingFleet": "加入後，您的充電費用由 {{fleet}} 支付。您不需要付款卡。",
+    "billingMember": "加入後，您的充電費用記入 {{fleet}} 的帳戶，並每月向您開立發票。",
+    "company": "公司：{{company}}",
+    "invitedBy": "邀請人：{{name}}",
+    "expires": "{{date}} 過期",
+    "notice": "待處理的車隊邀請：{{count}}。點按以回覆。",
+    "joinTitle": "加入車隊",
+    "invalidLink": "此邀請連結無效。它已被使用、撤銷或已過期。",
+    "askAgain": "請向您的車隊管理員索取新的邀請。",
+    "registered": "您的帳戶已就緒，並已加入 {{fleet}}。請登入開始充電。",
+    "signInToAccept": "{{email}} 已有駕駛帳戶。請登入並在「車隊邀請」頁面接受邀請。",
+    "createAndJoin": "建立帳戶並加入",
+    "firstNameRequired": "請輸入您的名字。",
+    "lastNameRequired": "請輸入您的姓氏。"
   }
 }

@@ -13,7 +13,7 @@ vi.mock('@evtivity/database', () => ({
 }));
 vi.mock('../ocpp-command.js', () => ({ sendOcppCommandAndWait: vi.fn() }));
 
-const { stopSessionsForFloors } = await import('../load-management-session-stops.js');
+const { endPausedSessions } = await import('../load-management-session-stops.js');
 
 const log: ServiceLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const choice = { stationDbId: 's1', stationId: 'S1', sessionId: 'ses-1', transactionId: 'tx-1' };
@@ -33,10 +33,10 @@ function ports(recorded: boolean) {
   };
 }
 
-describe('stopSessionsForFloors', () => {
+describe('endPausedSessions', () => {
   it('records the stop before it audits and sends it, then records the reply', async () => {
     const p = ports(true);
-    const { sent, replies } = await stopSessionsForFloors([choice], log, p.ports);
+    const { sent, replies } = await endPausedSessions([choice], log, p.ports);
     await Promise.all(replies);
     expect(sent).toEqual([choice]);
     expect(p.ports.audit).toHaveBeenCalledTimes(1);
@@ -47,7 +47,7 @@ describe('stopSessionsForFloors', () => {
 
   it('sends no second stop for a session already recorded', async () => {
     const p = ports(false);
-    const { sent } = await stopSessionsForFloors([choice], log, p.ports);
+    const { sent } = await endPausedSessions([choice], log, p.ports);
     expect(sent).toEqual([]);
     expect(p.ports.audit).not.toHaveBeenCalled();
     expect(p.ports.send).not.toHaveBeenCalled();
@@ -56,7 +56,7 @@ describe('stopSessionsForFloors', () => {
   it('sends nothing when the stop cannot be recorded', async () => {
     const p = ports(true);
     p.ports.record.mockRejectedValueOnce(new Error('db down'));
-    const { sent } = await stopSessionsForFloors([choice], log, p.ports);
+    const { sent } = await endPausedSessions([choice], log, p.ports);
     expect(sent).toEqual([]);
     expect(p.ports.send).not.toHaveBeenCalled();
   });
@@ -64,7 +64,7 @@ describe('stopSessionsForFloors', () => {
   it('records not_sent when the send fails', async () => {
     const p = ports(true);
     p.ports.send.mockRejectedValueOnce(new Error('offline'));
-    const { replies } = await stopSessionsForFloors([choice], log, p.ports);
+    const { replies } = await endPausedSessions([choice], log, p.ports);
     await Promise.all(replies);
     expect(p.events[1]?.reply).toBe('not_sent');
   });

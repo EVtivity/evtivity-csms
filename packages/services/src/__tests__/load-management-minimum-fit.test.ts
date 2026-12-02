@@ -7,7 +7,7 @@ import {
   dcMinimumPowerKw,
   dcMinimumSaveProblem,
   nodePerPhaseKw,
-} from '../load-management-minimum-fit.js';
+} from '../load-management-rules.js';
 
 function node(overrides: Partial<HierarchyNode> & { type: HierarchyNode['type'] }): HierarchyNode {
   return {

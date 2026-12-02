@@ -28,6 +28,7 @@ export type FleetCardChange =
   | 'taken_back'
   | 'renamed'
   | 'limit_changed'
+  | 'scope_changed'
   | 'turned_off'
   | 'turned_on'
   | 'deactivated'

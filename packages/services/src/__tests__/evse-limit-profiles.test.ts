@@ -13,8 +13,8 @@ import {
   parseAppliedEvseLimits,
   evseDefaultsWithoutProfileId,
 } from '../evse-limit-profiles.js';
-import { cutsBeforeRaises } from '../load-limit-sends.js';
-import type { EvseLimitResult } from '../evse-limits.js';
+import { cutsBeforeRaises } from '../load-management-rules.js';
+import type { EvseLimitResult } from '../load-management-rules.js';
 import type { StationPowerInfo } from '../load-management-model.js';
 
 const now = new Date('2026-11-24T10:00:00.400Z');
@@ -111,6 +111,54 @@ describe('buildEvseLimitProfile', () => {
     ) as Profile;
     expect(p.chargingProfile.chargingSchedule[0]?.chargingSchedulePeriod).toEqual([
       { startPeriod: 0, limit: 3680, numberPhases: 1 },
+    ]);
+  });
+
+  it('asks for preconditioning only inside the window, at the same limit (M4 carrier)', () => {
+    // startSchedule is 09:59:00; the window is 10:30 to 11:00.
+    const fromMs = Date.parse('2026-11-24T10:30:00Z');
+    const toMs = Date.parse('2026-11-24T11:00:00Z');
+    const p = buildEvseLimitProfile(
+      'CS-1',
+      acLimit({ limitA: 32, limitKw: 22, phases: null, preconditioning: { fromMs, toMs } }),
+      'A',
+      now,
+    ) as Profile;
+    expect(p.chargingProfile.chargingProfilePurpose).toBe('TxProfile');
+    expect(p.chargingProfile.chargingSchedule[0]?.chargingSchedulePeriod).toEqual([
+      { startPeriod: 0, limit: 32 },
+      { startPeriod: 1860, limit: 32, preconditioningRequest: true },
+      { startPeriod: 3660, limit: 32 },
+    ]);
+  });
+
+  it('starts with the request inside an open window and sends none for a past window', () => {
+    const open = buildEvseLimitProfile(
+      'CS-1',
+      acLimit({
+        limitA: 16,
+        phases: null,
+        preconditioning: { fromMs: now.getTime() - 600_000, toMs: now.getTime() + 600_000 },
+      }),
+      'A',
+      now,
+    ) as Profile;
+    expect(open.chargingProfile.chargingSchedule[0]?.chargingSchedulePeriod).toEqual([
+      { startPeriod: 0, limit: 16, preconditioningRequest: true },
+      { startPeriod: 660, limit: 16 },
+    ]);
+    const past = buildEvseLimitProfile(
+      'CS-1',
+      acLimit({
+        limitA: 16,
+        phases: null,
+        preconditioning: { fromMs: now.getTime() - 900_000, toMs: now.getTime() - 120_000 },
+      }),
+      'A',
+      now,
+    ) as Profile;
+    expect(past.chargingProfile.chargingSchedule[0]?.chargingSchedulePeriod).toEqual([
+      { startPeriod: 0, limit: 16 },
     ]);
   });
 

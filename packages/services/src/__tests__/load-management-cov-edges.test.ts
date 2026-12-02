@@ -42,7 +42,7 @@ vi.mock('../charging-plan-dispatch.js', () => ({
 const { stationMaxPowerKw } = await import('../load-management-site-status.js');
 const { localGenerationKw } = await import('../load-management-energy-assets.js');
 const { computePriorityAllocation, weightedFixedKw, computeHierarchicalAllocation } =
-  await import('../load-management-allocation.js');
+  await import('../load-management-rules.js');
 const { clearLoadManagementProfiles } = await import('../load-management-send.js');
 const {
   loadManagementProfileId,

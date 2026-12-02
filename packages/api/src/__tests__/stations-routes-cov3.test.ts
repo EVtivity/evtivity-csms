@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
+
+// The station local list bump of a site move (token service, its own tests).
+vi.mock('../services/token.service.js', () => ({
+  markStationLocalAuthListsChanged: vi.fn(),
+}));
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 

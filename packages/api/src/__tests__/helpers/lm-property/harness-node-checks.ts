@@ -3,9 +3,11 @@
 
 import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { countedUnbounded, unboundEvseDefaults } from '@evtivity/services/load-limit-reservations';
+import { stationStopsNotInForce } from '@evtivity/services/load-management-rules';
 import { chargingProfileClearCriteria } from '@evtivity/lib';
 import {
   WORST_FILLS,
+  actualDraws,
   applyClear,
   applyProfile,
   carPanelPhases,
@@ -23,6 +25,7 @@ import {
 } from './station-physics.js';
 import { circuitKw, panelPhaseKw, type SiteSpec, type SolarState } from './site-model.js';
 import { solarKw } from './harness-cycle.js';
+import { endFloorWindow, judgeFloorWindow } from './floor-window.js';
 import {
   type Command,
   describePending,
@@ -35,8 +38,8 @@ import {
 // The node check (R1): no circuit, panel phase or transformer above its limit,
 // counting each station at what it may hold. Allowed above a limit, and nothing
 // else: the unavoidable breach (the stations counted with no bound and the
-// fixed load exceed the node alone, and the cycle records it) and the floors of
-// sessions D6 ended that the station has not reported ended.
+// fixed load exceed the node alone, and the cycle records it) and the R9 window
+// (`floor-window.ts`).
 
 export interface NodeLoad {
   phase: PhaseKw;
@@ -48,19 +51,18 @@ export type NodeId = 'cir_three' | 'cir_single' | 'pnl_main' | 'tfm_main';
 
 /**
  * The stations the CSMS counts with no bound now (`countedUnbounded` of their
- * records): the only stations an unavoidable breach (I1) may be made of. A
+ * records): the only stations an recorded breach (R7) may be made of. A
  * station without a record counts with no bound until a cycle writes one.
  */
 export function countedUnboundedIds(h: Harness, nowMs: number): Set<string> {
   const entries = parseAppliedAllocations(h.row.appliedAllocations) ?? [];
   return new Set(
     h.models
-      .filter((m) =>
-        countedUnbounded(
-          entries.find((e) => e.stationDbId === m.id),
-          nowMs,
-        ),
-      )
+      .filter((m) => {
+        const entry = entries.find((e) => e.stationDbId === m.id);
+        // A station whose stop was refused or not answered counts at its rating too (R7).
+        return countedUnbounded(entry, nowMs) || stationStopsNotInForce(entry);
+      })
       .map((m) => m.id),
   );
 }
@@ -68,7 +70,7 @@ export function countedUnboundedIds(h: Harness, nowMs: number): Set<string> {
 /**
  * The EVSEs the CSMS counts with no bound now on a station whose other EVSEs
  * have a bound (`unboundEvseDefaults` of its record), by station id: an
- * unavoidable breach (I1) may be made of them too.
+ * recorded breach (R7) may be made of them too.
  */
 export function unboundEvseNumbers(h: Harness, nowMs: number): Map<string, Set<number>> {
   const entries = parseAppliedAllocations(h.row.appliedAllocations) ?? [];
@@ -81,40 +83,49 @@ export function unboundEvseNumbers(h: Harness, nowMs: number): Map<string, Set<n
 }
 
 /**
- * The floor of each session load management ended (D6) whose car still
- * charges: the station has not reported the end, so it keeps its 6 A (R3).
- * In kW per panel phase and in all; a floor under a W limit lands in full on
- * any one phase.
- */
-export function stoppedFloors(h: Harness, m: ModelStation): NodeLoad {
-  return floorsOf(h, m, (car) => h.stoppedTransactions.has(car.transactionId));
-}
-
-/**
  * The floor of each car that ignores an accepted 0 A pause the CSMS has not
  * acted on yet: the CSMS counts an accepted limit as sent and sees the 6 A at
  * the next reading (R2, `ModelCar.floorReadCycle`). The node may carry it
  * until then and while the limits that cycle or a later one sent are on their
- * way, and no longer. Sessions D6 ended count in `stoppedFloors`.
+ * way, and no longer; R4 then ends its session.
  */
 export function unreadPauseFloors(h: Harness, m: ModelStation): NodeLoad {
-  return floorsOf(
-    h,
-    m,
-    (car) =>
-      car.keepsFloor === true &&
-      !h.stoppedTransactions.has(car.transactionId) &&
-      (car.floorReadCycle == null || limitsOnTheirWay(h, car.floorReadCycle)),
+  return floorsOf(h, m, (car) => unreadPauseCar(h, car));
+}
+
+/**
+ * True for a car the node may carry above its limits in the R9 window: one
+ * ignoring an accepted 0 A pause until the CSMS acts on it, or any paused car
+ * still drawing (firmware that keeps a running transaction at its starting
+ * default) until R4 ends it; `judgeFloorWindow` bounds how long.
+ */
+export function unreadPauseCar(h: Harness, car: ModelCar): boolean {
+  if (h.pausedTransactions?.has(car.transactionId) === true) return true;
+  return (
+    car.keepsFloor === true &&
+    (car.floorReadCycle == null || limitsOnTheirWay(h, car.floorReadCycle))
   );
+}
+
+/** What a car in the R9 window draws above its limits, A per phase: its 6 A, or all it draws. */
+export function windowAmps(m: ModelStation, evseNumber: number, car: ModelCar): number {
+  if (car.keepsFloor === true) return 6;
+  return actualDraws(m, Date.now()).get(evseNumber)?.a ?? 0;
 }
 
 /**
  * True while a limit a cycle from `cycle` on sent to any station has no answer
- * yet: its call is on its way, or the CSMS still awaits its reply.
+ * yet (its call is on its way, or the CSMS still awaits its reply), and after one
+ * of them was refused, answered with an error or timed out until the first cycle
+ * after that has run: the CSMS learns of the failure between cycles and acts on it
+ * only in its next cycle (R2 on a pause, owner decision 2026-12-01).
  */
 function limitsOnTheirWay(h: Harness, cycle: number): boolean {
   const from = (commandId: string | undefined): boolean =>
     commandId != null && (h.commandCycles.get(commandId) ?? -1) >= cycle;
+  for (const [commandId, learnedIn] of h.failedLimitCalls ?? []) {
+    if (from(commandId) && (h.cyclesEnded ?? 0) <= learnedIn) return true;
+  }
   if (h.models.some((m) => pendingLimitCalls(h, m).some((c) => from(c.commandId)))) return true;
   const awaiting = (value: unknown): boolean => {
     if (Array.isArray(value)) return value.some(awaiting);
@@ -130,14 +141,22 @@ function limitsOnTheirWay(h: Harness, cycle: number): boolean {
 
 function floorsOf(h: Harness, m: ModelStation, counts: (car: ModelCar) => boolean): NodeLoad {
   const load: NodeLoad = { phase: { L1: 0, L2: 0, L3: 0 }, total: 0 };
-  const kw = (6 * PHASE_VOLTAGE_V) / 1000;
   for (const evse of m.evses) {
     const car = m.cars.get(evse.number);
     if (car == null || evse.kind === 'dc' || !counts(car)) continue;
+    const kw = (Math.max(6, windowAmps(m, evse.number, car)) * PHASE_VOLTAGE_V) / 1000;
     const phases = carPanelPhases(m, evse, car);
-    const inWatts = stopMayHoldWatts(h, m, evse.number);
-    for (const p of inWatts ? PHASES : phases) load.phase[p] += inWatts ? kw * phases.length : kw;
-    load.total += kw * phases.length;
+    if (stopMayHoldWatts(h, m, evse.number)) {
+      // A floor in W lands in full on any one phase.
+      for (const p of PHASES) load.phase[p] += kw * phases.length;
+      load.total += kw * phases.length;
+      continue;
+    }
+    // A floor in A holds on every phase the EVSE is wired to: a three-phase car
+    // that replaces this one may draw it there (the new car `worstLoad` counts).
+    const wired = carPanelPhases(m, evse, { ...car, phases: 3 });
+    for (const p of wired) load.phase[p] += kw;
+    load.total += kw * wired.length;
   }
   return load;
 }
@@ -150,8 +169,6 @@ interface Allowance {
   fixedKw: number;
   /** The 6 A floors of the AC cars of the stations a limit bounds (review M3). */
   boundedFloorKw: number;
-  /** The floors of the sessions D6 ended that still charge. */
-  stoppedKw: number;
   /** The floors of cars ignoring an accepted 0 A pause that no cycle read yet. */
   unreadFloorKw: number;
 }
@@ -165,7 +182,10 @@ function fail(
   detail: () => string,
   allow: Allowance | null,
 ): void {
-  if (load <= cap + 1e-3) return;
+  if (load <= cap + 1e-3) {
+    endFloorWindow(h, what);
+    return;
+  }
   // The unavoidable breach: the stations counted with no bound and the fixed load
   // exceed the node on their own. The cycle must record it (`breachesAtRead`).
   // Bounded (review M3): the other stations are at their floors at most, else a cut
@@ -174,30 +194,21 @@ function fail(
     allow != null &&
     allow.unboundKw > 0 &&
     allow.unboundKw + allow.fixedKw > cap + 1e-3 &&
-    load <=
-      allow.unboundKw +
-        allow.fixedKw +
-        allow.boundedFloorKw +
-        allow.stoppedKw +
-        allow.unreadFloorKw +
-        1e-3
+    load <= allow.unboundKw + allow.fixedKw + allow.boundedFloorKw + allow.unreadFloorKw + 1e-3
   ) {
     h.unavoidable += 1;
     h.breachesAtRead?.add(allow.node);
     return;
   }
-  // D6: a session load management ended keeps its floor until the station reports the end.
-  if (allow != null && allow.stoppedKw > 0 && load <= cap + allow.stoppedKw + 1e-3) {
-    h.stoppedFloorBreaches += 1;
-    return;
-  }
-  // R2: a car ignoring an accepted 0 A pause counts from the next reading, one reading late.
-  if (
-    allow != null &&
-    allow.unreadFloorKw > 0 &&
-    load <= cap + allow.stoppedKw + allow.unreadFloorKw + 1e-3
-  ) {
-    h.unreadFloorBreaches += 1;
+  // R9 window: the floors of cars ignoring an accepted 0 A pause until R4 ends them,
+  // bounded in size and time.
+  const floorsKw = allow == null ? 0 : allow.unreadFloorKw;
+  if (allow != null && floorsKw > 0) {
+    const why = judgeFloorWindow(h, what, load - cap, floorsKw, 1e-3);
+    if (why == null) return;
+    h.violations.push(
+      `R9 window ${what}: ${load.toFixed(3)} kW over ${cap.toFixed(3)} kW at ${moment}, ${why} ${detail()} TRACE ${h.trace.slice(-40).join(' | ')}`,
+    );
     return;
   }
   h.violations.push(
@@ -240,7 +251,6 @@ function checkSiteNodes(
       );
     }
   }
-  const stopped = new Map(h.models.map((m) => [m.id, stoppedFloors(h, m)]));
   // The floors of the cars a limit bounds: every car of a bounded station, the cars
   // on the bounded EVSEs of a station with only some EVSEs counted with no bound.
   const partlyUnbound = strict ? new Map<string, Set<number>>() : unboundEvseNumbers(h, nowMs);
@@ -277,10 +287,6 @@ function checkSiteNodes(
           fixedKw,
           boundedFloorKw: sumOf(list, (m) => {
             const l = boundedFloors.get(m.id);
-            return l == null ? 0 : pick(l);
-          }),
-          stoppedKw: sumOf(list, (m) => {
-            const l = stopped.get(m.id);
             return l == null ? 0 : pick(l);
           }),
           unreadFloorKw: sumOf(list, (m) => {

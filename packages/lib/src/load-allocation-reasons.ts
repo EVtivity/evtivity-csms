@@ -14,7 +14,7 @@ export const LOAD_ALLOCATION_REASONS = [
   'station_max',
   'connector_max',
   'reserved',
-  'idle_allowance',
+  'idle',
   'measured_draw',
 ] as const;
 

@@ -5,7 +5,7 @@ import { stationRates } from '@evtivity/services/load-management-send';
 import { storedLimitsOf, allocateSite } from '@evtivity/services/load-management-site-allocation';
 import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { runSiteLoadManagement } from '@evtivity/services/load-management.service';
-import { stopSessionsForFloors } from '@evtivity/services/load-management-session-stops';
+import { endPausedSessions } from '@evtivity/services/load-management-session-stops';
 import {
   type HierarchyNode,
   type StationPowerInfo,
@@ -14,6 +14,8 @@ import { runWithLoadManagementFence } from '@evtivity/database/src/lib/load-mana
 import { keepFloors, recordCycleReads, type ModelStation } from './station-physics.js';
 import { SITE_ID, siteTree, stationStatus, type SiteSpec, type SolarState } from './site-model.js';
 import { applyEvent } from './harness-answers.js';
+import { checkIdleEvses } from './harness-idle-checks.js';
+import { checkPauses, checkStopSend, recordStopReply } from './harness-pause-checks.js';
 import { type Harness } from './harness.js';
 
 // One load management cycle of the harness and the records it starts from.
@@ -85,26 +87,33 @@ export async function runCycle(
             if (car.keepsFloor === true) car.floorReadCycle ??= h.cyclesStarted;
           }
         }
-        const allocation = await allocateSite({
-          siteId: SITE_ID,
-          strategy: spec.strategy,
-          hierarchy: view.roots,
-          stations: view.stations,
-          previous,
-          storedLimits: await storedProfiles(h, view.roots, view.stations, nowMs),
-          energyAssets: view.energyAssets,
-          nowMs,
-        });
+        const allocateOn = async (
+          v: ReturnType<typeof cycleView>,
+          from: typeof previous,
+        ): ReturnType<typeof allocateSite> =>
+          allocateSite({
+            siteId: SITE_ID,
+            strategy: spec.strategy,
+            hierarchy: v.roots,
+            stations: v.stations,
+            previous: from,
+            storedLimits: await storedProfiles(h, v.roots, v.stations, nowMs),
+            energyAssets: v.energyAssets,
+            nowMs,
+          });
+        const allocation = await allocateOn(view, previous);
+        checkPauses(h, view.stations, allocation, nowMs);
+        checkIdleEvses(h, view.stations, allocation, `cycle ${String(h.cyclesStarted)}`);
         return { status: { totalDrawKw: 0, stations: view.stations }, ...allocation };
       },
       planOwnedSessions: () => Promise.resolve(new Set()),
-      // The unavoidable breach the cycle records (I1): checked against the harness at the read.
+      // The recorded breach of R7: checked against the harness at the read.
       recordBreach: (nodes) => {
         for (const node of nodes) h.recordedBreaches.add(node.nodeId);
         return Promise.resolve();
       },
       stopSessions: async (choices) => {
-        const { replies } = await stopSessionsForFloors(choices, log, sessionStopPorts(h));
+        const { replies } = await endPausedSessions(choices, log, sessionStopPorts(h));
         await Promise.all(replies);
       },
       clearProfiles: () => Promise.resolve(true),
@@ -131,11 +140,12 @@ export async function runCycle(
 }
 
 /**
- * D6 stops on the model: recorded through the database event writer, then
- * published through the same checks as every other command (no stop to a held
- * or unbounded station), once per session; the station ends the transaction.
+ * R4 stops on the model: recorded through the database event writer, then
+ * published through the same checks as every other command, checked by
+ * `checkStopSend`; an online station ends the transaction, an offline one
+ * answers not sent.
  */
-function sessionStopPorts(h: Harness): Parameters<typeof stopSessionsForFloors>[2] {
+function sessionStopPorts(h: Harness): Parameters<typeof endPausedSessions>[2] {
   return {
     record: (stationDbId, event) => {
       const model = h.models.find((m) => m.id === stationDbId);
@@ -144,16 +154,19 @@ function sessionStopPorts(h: Harness): Parameters<typeof stopSessionsForFloors>[
     audit: () => Promise.resolve(),
     send: (choice) => {
       const model = h.models.find((m) => m.id === choice.stationDbId);
-      if (h.stoppedTransactions.has(choice.transactionId)) {
-        h.violations.push(`D6 ${choice.stationId}: a second stop of ${choice.transactionId}`);
-      }
+      const atMs = Date.now();
+      checkStopSend(h, choice.stationId, choice.transactionId, atMs);
       h.stoppedTransactions.add(choice.transactionId);
       h.publish({
         stationId: choice.stationId,
         action: 'RequestStopTransaction',
         payload: { transactionId: choice.transactionId },
       });
-      if (model == null || !model.online) return Promise.resolve('not_sent' as const);
+      if (model == null || !model.online) {
+        recordStopReply(h, choice.transactionId, 'not_sent', atMs);
+        return Promise.resolve('not_sent' as const);
+      }
+      recordStopReply(h, choice.transactionId, 'accepted', atMs);
       for (const [evse, car] of model.cars) {
         if (car.transactionId !== choice.transactionId) continue;
         model.cars.delete(evse);

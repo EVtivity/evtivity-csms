@@ -5,7 +5,7 @@ import type { PreconditioningWindow } from './charging-plan-stored.js';
 import { type AppliedAllocation } from './load-limit-records.js';
 import type { ServiceLogger } from '@evtivity/lib';
 import type { StationPowerInfo, HierarchyNode, AllocationResult } from './load-management-model.js';
-import { computeHierarchicalAllocation } from './load-management-allocation.js';
+import { computeHierarchicalAllocation } from './load-management-rules.js';
 
 /**
  * The sessions whose station may still hold a plan TxProfile (`planOwnedSessionIds`),

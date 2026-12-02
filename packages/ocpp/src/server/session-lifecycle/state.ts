@@ -34,7 +34,9 @@ export type FleetCreditThrottleKind =
   /** The running notice check (the fleet-wide exposure aggregate). */
   | 'notices'
   /** A ceiling extension that found the fleet without credit. */
-  | 'no_credit';
+  | 'no_credit'
+  /** The running usage limit alert check of a fleet's sessions. */
+  | 'usage';
 
 /**
  * Per-fleet, in-process throttle of the fleet credit work a meter reading
@@ -73,4 +75,10 @@ export interface SessionLifecycleState {
   readonly projectionQueue: ProjectionQueue;
   readonly costUpdated: CostUpdatedThrottle;
   readonly fleetCredit: FleetCreditThrottle;
+  /**
+   * Per-session throttle of the energy limit work a meter reading triggers:
+   * the energy limit read, or the resend of its stop once the session is
+   * claimed at the usage limit, at most once per interval.
+   */
+  readonly energyLimit: CostUpdatedThrottle;
 }

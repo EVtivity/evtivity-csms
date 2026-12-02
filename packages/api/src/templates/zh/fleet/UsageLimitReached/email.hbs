@@ -1,0 +1,3 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}您好 {{firstName}},{{else}}您好,{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>您的车队 <strong>{{fleetName}}</strong>{{#if isCardLimit}} 的 RFID 卡{{#if cardLabel}} {{cardLabel}}{{/if}}{{else}}{{#if isMemberLimit}} 的成员 {{memberName}}{{/if}}{{/if}} 已达到{{limitLabel}}：{{usedFormatted}}/{{limitFormatted}}。</p>
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>在限制重新留出余量之前（下一周期、进行中的会话结束或限制提高后），受此限制的新充电会话将被拒绝。如需更改限制，请联系您的运营商。</p>

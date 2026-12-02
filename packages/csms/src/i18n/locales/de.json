@@ -2377,6 +2377,7 @@
       "fleets": "Flotten",
       "fleetCards": "Flotten-RFID-Karten",
       "fleetBilling": "Flotten-Rechnungsprofil verwalten",
+      "fleetMembers": "Flottenmitglieder verwalten",
       "reservations": "Reservierungen",
       "support": "Supportfälle",
       "payments": "Zahlungen",
@@ -2964,7 +2965,8 @@
           "deactivated": "Deaktiviert",
           "changed": "Geändert",
           "deleted": "Gelöscht",
-          "limit_changed": "Monatslimit geändert"
+          "limit_changed": "Ein Limit dieser RFID-Karte wurde geändert",
+          "scope_changed": "Wo diese RFID-Karte lädt, wurde geändert"
         }
       },
       "monthlyLimit": {
@@ -2991,6 +2993,30 @@
         "ISO15693": "Andere RFID-Karte (Vicinity-Karte)",
         "KeyCode": "Code, den der Fahrer an der Ladestation eingibt",
         "Local": "ID, die nur dieses Netz kennt"
+      },
+      "chargeScope": {
+        "column": "Lädt An",
+        "label": "Wo Diese RFID-Karte Lädt",
+        "network": "Gesamtes Netz",
+        "fleet_stations": "Stationen Dieser Flotte",
+        "sites": "Ausgewählte Standorte",
+        "hint": "Wählen Sie, wo diese RFID-Karte einen Ladevorgang starten darf. Ein Start an jeder anderen Station wird abgelehnt.",
+        "hintFleetUser": "Wählen Sie, wo diese RFID-Karte einen Ladevorgang starten darf. Ein Start an jeder anderen Station wird abgelehnt. Für die Option Ausgewählte Standorte können Sie die Standorte wählen, an denen Stationen Ihrer Flotte stehen.",
+        "sitesLabel": "Standorte",
+        "sitesHint": "Markieren Sie jeden Standort, an dem diese RFID-Karte laden darf, bis zu {{max}} Standorte.",
+        "sitesRequired": "Markieren Sie mindestens einen Standort, bis zu 100 Standorte.",
+        "noSites": "Es gibt keine Standorte zur Auswahl.",
+        "sitesCount": "Ausgewählte Standorte ({{count}})",
+        "operatorSites": "Ihr Betreiber hat auch Standorte gewählt, an denen keine Station Ihrer Flotte steht ({{count}}). Wenn Sie die Standorte ändern, werden diese entfernt."
+      },
+      "usageLimits": {
+        "daily": "Tageslimit für Ladevorgänge",
+        "dailyHint": "Die meisten Ladevorgänge, die diese RFID-Karte an einem Kalendertag starten darf. Lassen Sie das Feld leer für kein Limit.",
+        "concurrent": "Limit Gleichzeitiger Ladevorgänge",
+        "concurrentHint": "Die meisten Ladevorgänge, die diese RFID-Karte gleichzeitig ausführen darf. Lassen Sie das Feld leer für kein Limit.",
+        "energy": "Monatliches Energielimit (kWh)",
+        "energyHint": "Die meiste Energie, die diese RFID-Karte in einem Kalendermonat laden darf, und ein Ladevorgang endet, wenn er das Limit erreicht. Lassen Sie das Feld leer für kein Limit.",
+        "invalid": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein oder lassen Sie das Feld leer."
       }
     },
     "sessionDialog": {
@@ -3014,6 +3040,57 @@
     "sessionsEmpty": {
       "none": "Noch keine Ladevorgänge. Ladevorgänge erscheinen hier, wenn Mitglieder über das Flottenkonto laden oder die RFID-Karten der Flotte genutzt werden.",
       "filtered": "Keine Ladevorgänge entsprechen diesen Filtern."
+    },
+    "invitations": {
+      "invite": "Fahrer einladen",
+      "inviteTitle": "Fahrer einladen",
+      "inviteDescription": "Gib die E-Mail-Adresse des Fahrers ein. Ein Fahrer mit Portalkonto erhält die Einladung im Fahrerportal und kann sie annehmen oder ablehnen. Alle anderen erhalten einen Link, um ein Konto zu erstellen und der Flotte beizutreten. Die Einladung läuft nach 7 Tagen ab.",
+      "send": "Einladung senden",
+      "sent": "Einladung gesendet",
+      "sendFailed": "Die Einladung konnte nicht gesendet werden.",
+      "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
+      "title": "Einladungen",
+      "description": "Gesendete Einladungen zu dieser Flotte. Eine offene Einladung bleibt bestehen, bis der Fahrer sie annimmt oder ablehnt, sie widerrufen wird oder abläuft.",
+      "empty": "Noch keine Einladungen gesendet.",
+      "invitedBy": "Eingeladen von",
+      "sentAt": "Gesendet",
+      "expiresAt": "Läuft ab",
+      "revoke": "Widerrufen",
+      "revoked": "Einladung widerrufen",
+      "revokeFailed": "Die Einladung konnte nicht widerrufen werden.",
+      "revokeTitle": "Einladung widerrufen",
+      "revokeConfirm": "Der Einladungslink funktioniert nicht mehr, und der Fahrer kann die Einladung nicht mehr annehmen.",
+      "status": {
+        "pending": "Offen",
+        "accepted": "Angenommen",
+        "declined": "Abgelehnt",
+        "revoked": "Widerrufen",
+        "expired": "Abgelaufen"
+      }
+    },
+    "usageLimits": {
+      "title": "Nutzungslimits",
+      "description": "Limits für die Ladevorgänge, die über das Konto dieser Flotte abgerechnet werden. Ein Start über einem Limit wird abgelehnt, und ein laufender Ladevorgang endet, wenn er das Energie- oder Ausgabenlimit erreicht. Mit Kreditkarte bezahlte Ladevorgänge zählen nicht.",
+      "editTitle": "Nutzungslimits Bearbeiten",
+      "daily": "Tageslimit für Ladevorgänge",
+      "dailyHint": "Die meisten Kontoladevorgänge, die die Fahrer der Flotte an einem Kalendertag starten dürfen. Lassen Sie das Feld leer für kein Limit.",
+      "concurrent": "Limit Gleichzeitiger Ladevorgänge",
+      "concurrentHint": "Die meisten Kontoladevorgänge der Flotte, die gleichzeitig laufen dürfen. Lassen Sie das Feld leer für kein Limit.",
+      "energy": "Monatliches Energielimit (kWh)",
+      "energyHint": "Die meiste Energie, die die Kontoladevorgänge der Flotte in einem Kalendermonat laden dürfen. Lassen Sie das Feld leer für kein Limit.",
+      "spend": "Monatliches Ausgabenlimit",
+      "spendHint": "Der höchste Betrag, den die Kontoladevorgänge der Flotte zusammen in einem Kalendermonat kosten dürfen. Lassen Sie das Feld leer für kein Limit.",
+      "memberSpend": "Monatliches Ausgabenlimit pro Mitglied",
+      "memberSpendHint": "Der höchste Betrag, den die Kontoladevorgänge jedes Mitglieds in einem Kalendermonat kosten dürfen. Lassen Sie das Feld leer für kein Limit.",
+      "alertPercent": "Nutzungswarnung bei (%)",
+      "alertPercentHint": "Die Flottenmanager erhalten eine Warnung, wenn die Nutzung eines Limits dieser Flotte oder ihrer RFID-Karten diesen Prozentsatz erreicht.",
+      "noLimit": "Kein Limit",
+      "usedToday": "{{used}} von {{limit}} heute genutzt",
+      "usedNow": "{{used}} von {{limit}} laufen gerade",
+      "usedThisMonth": "{{used}} von {{limit}} diesen Monat genutzt",
+      "invalidWhole": "Geben Sie eine ganze Zahl von {{min}} bis {{max}} ein oder lassen Sie das Feld leer.",
+      "invalidAmount": "Geben Sie einen Betrag von {{min}} bis {{max}} ein oder lassen Sie das Feld leer.",
+      "loadFailed": "Die Nutzungslimits konnten nicht geladen werden"
     }
   },
   "tokens": {
@@ -4618,6 +4695,8 @@
       "payment.AccountCreditLimit": "Kreditlimit der Flotte erreicht",
       "fleet.CreditLimitWarning": "Kreditlimit-Warnung der Flotte",
       "fleet.CreditLimitReached": "Kreditlimit der Flotte erreicht",
+      "fleet.UsageLimitWarning": "Nutzungslimit-Warnung der Flotte",
+      "fleet.UsageLimitReached": "Nutzungslimit der Flotte erreicht",
       "fleet.InvoiceRunFailed": "Monatlicher Flottenrechnungslauf fehlgeschlagen",
       "fleet.BillingTaxIdChanged": "USt-IdNr. der Flotte geändert",
       "fleet.DepartureAtRisk": "Abfahrt gefährdet",
@@ -4649,7 +4728,12 @@
       "fleet.ManagerCreditLimitWarning": "Kreditlimit-Warnung für Flottenmanager",
       "fleet.ManagerCreditLimitReached": "Kreditlimit erreicht für Flottenmanager",
       "fleet.ManagerInvoiceIssued": "Neue Rechnung für Flottenmanager",
-      "operator.FleetManagerInvite": "Einladung für Flottenmanager"
+      "operator.FleetManagerInvite": "Einladung für Flottenmanager",
+      "fleet.InvitationNewDriver": "Flotteneinladung zur Registrierung",
+      "fleet.InvitationExistingDriver": "Flotteneinladung",
+      "fleet.InvitationAccepted": "Flotteneinladung angenommen",
+      "fleet.InvitationDeclined": "Flotteneinladung abgelehnt",
+      "fleet.InvitationExpired": "Flotteneinladung abgelaufen"
     },
     "templatePreviewInvalid": "Die Vorlage enthält einen Fehler:",
     "htmlPreview": "HTML-Vorschau",
@@ -4671,7 +4755,8 @@
       "notConfigured": "Nicht eingerichtet: Auf diesem Kanal wird nichts gesendet.",
       "explanation": "Fahrer sehen eine Pflichtbenachrichtigung gesperrt eingeschaltet, als von Ihnen vorgeschrieben gekennzeichnet."
     },
-    "fleetManagerEvents": "Hinweise für Flottenmanager"
+    "fleetManagerEvents": "Hinweise für Flottenmanager",
+    "fleetInvitationEvents": "Flotteneinladungen"
   },
   "reservations": {
     "title": "Reservierungen",
@@ -4874,8 +4959,13 @@
     "EVSE_RESERVED": "Der EVSE hat eine aktive oder bevorstehende Reservierung. Stornieren Sie sie, bevor Sie den EVSE stilllegen.",
     "FAVORITE_NOT_FOUND": "Favorit nicht gefunden",
     "FLEET_CREDIT_LIMIT_REACHED": "Das Kreditlimit der Flotte, über die Ihre Ladevorgänge abgerechnet werden, ist erreicht. Wenden Sie sich an Ihren Flottenverwalter.",
+    "FLEET_USAGE_LIMIT_REACHED": "Ein Nutzungslimit der Flotte, über die Ihr Laden abgerechnet wird, ist erreicht.",
     "FLEET_DISABLED": "Flotte ist deaktiviert",
     "FLEET_USER_NO_FLEETS": "Ihnen sind keine Flotten zugewiesen. Wenden Sie sich an Ihren Betreiber.",
+    "FLEET_INVITATION_NOT_FOUND": "Die Flotteneinladung wurde nicht gefunden.",
+    "FLEET_INVITATION_NOT_PENDING": "Diese Einladung ist nicht mehr offen. Sie wurde angenommen, abgelehnt, widerrufen oder ist abgelaufen.",
+    "FLEET_INVITATION_RATE_LIMITED": "Es wurden zu viele Einladungen gesendet. Versuchen Sie es später erneut.",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "Ein Konto mit dieser E-Mail-Adresse besteht bereits. Melden Sie sich im Fahrerportal an, um die Einladung anzunehmen.",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "Ein Prozess einer älteren Version ist noch verbunden. Schließen Sie das Upgrade ab und ändern Sie dann die Abrechnung der Flotte.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Die Versionsprüfung des Workers ist in letzter Zeit nicht gelaufen, daher lässt sich das Upgrade nicht bestätigen. Prüfen Sie, ob der Worker läuft, und ändern Sie dann die Abrechnung der Flotte.",
     "FLEET_BILLING_CONTACT_REQUIRED": "Die Flotte benötigt mindestens einen Rechnungskontakt für die automatische Rechnungsstellung und den Rechnungsversand per E-Mail.",
@@ -5237,7 +5327,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "Diese Ladelimit-Prüfung hat diese Methode nicht bestanden.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "Diese Station hat Sicherungswerte für ihre Einheiten und EVtivity begrenzt jedes EVSE, daher nimmt sie nur EVSE-Standardlimits an. Für das Limit für die ganze Station lassen Sie die Station auf ihre EVSEs verteilen.",
     "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Die Mindestleistung ({{minPowerKw}} kW) überschreitet die Dauerleistung von {{nodeName}} ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW)."
   },
   "logs": {
     "title": "Protokolle",
@@ -6215,7 +6305,7 @@
       "station_max": "Maximum der Station",
       "connector_max": "Maximum des Anschlusses",
       "reserved": "Reserviert",
-      "idle_allowance": "Startfreigabe für einen freien EVSE",
+      "idle": "Freie Ladestation, kein Ladevorgang",
       "measured_draw": "Auf seiner gemessenen Last gehalten"
     },
     "replyStates": {
@@ -6238,6 +6328,10 @@
     "kind": "Art",
     "breaker": "Sicherung",
     "capacity": "Kapazität",
+    "allocated": "Zugeteilt",
+    "stationMaxPower": "Max. Leistung",
+    "evseLimitReason": "Grund",
+    "evseLimitIdleReason": "Frei",
     "stations": "Stationen",
     "capacityDraw": "Bezug {{kw}} kW ({{percent}}%)",
     "unitBudget": "Absicherung",
@@ -6613,7 +6707,9 @@
     "varPaymentApproved": "Gesetzt, wenn die Karte akzeptiert wurde",
     "varPlugInAnyConnector": "Gesetzt, wenn der Fahrer an einem beliebigen Anschluss einstecken kann (Terminal für die ganze Station)",
     "varReceiptUrl": "Link zum Zahlungsbeleg",
-    "stateCardMonthlyLimit": "Monatslimit der Karte erreicht"
+    "stateCardMonthlyLimit": "Monatslimit der Karte erreicht",
+    "stateCardChargeScope": "RFID-Karte hier nicht erlaubt",
+    "stateUsageLimit": "Nutzungslimit erreicht"
   },
   "audit": {
     "title": "Auditprotokoll",
@@ -6679,6 +6775,11 @@
       "marked_paid": "Als bezahlt markiert",
       "member_added": "Mitglied hinzugefügt",
       "member_billing_opt_out_changed": "Abrechnungsausnahme des Mitglieds geändert",
+      "invitation_sent": "Einladung gesendet",
+      "invitation_revoked": "Einladung widerrufen",
+      "invitation_accepted": "Einladung angenommen",
+      "invitation_declined": "Einladung abgelehnt",
+      "invitation_expired": "Einladung abgelaufen",
       "member_removed": "Mitglied entfernt",
       "message_added": "Nachricht hinzugefügt",
       "mfa_disabled": "MFA deaktiviert",

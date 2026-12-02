@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { computeHierarchicalAllocation, stationMinKw } from '../load-management-allocation.js';
+import {
+  computeEvseLimits,
+  computeHierarchicalAllocation,
+  idleLimits,
+  measuredDemandCapKw,
+  stationProfileWatts,
+} from '../load-management-rules.js';
 import {
   latestEvsePhaseCurrentA,
   latestEvsePhaseCurrentAtMs,
@@ -10,21 +16,13 @@ import {
   reportedEvseRotations,
 } from '../load-management-site-status.js';
 import { allocateSite } from '../load-management-site-allocation.js';
-import { type StationRate } from '../load-management-profiles.js';
 import { type AppliedAllocation } from '../load-limit-records.js';
-import {
-  idleAllowances,
-  fitIdleAllowances,
-  startAllowances,
-  smallestUnitBudgetKw,
-} from '../load-management-allowances.js';
 import {
   type EvseSessionInfo,
   type HierarchyNode,
   type StationPowerInfo,
   type AllocationResult,
 } from '../load-management-model.js';
-import { computeEvseLimits, measuredDemandCapKw, stationProfileWatts } from '../evse-limits.js';
 import { limitReservations } from '../load-limit-reservations.js';
 import {
   acceptedLimit,
@@ -118,7 +116,9 @@ describe('load management review (v0.1.53)', () => {
     expect(a2).toBeGreaterThan(0);
   });
 
-  it('gives idle stations their start allowance and keeps an offline one at its held limit (H0)', () => {
+  // Owner decision 2026-12-01: no start allowance. Every online idle station that is not
+  // reserved is sent 0, a DC minimum or a mixed station's 6 A included.
+  it('sends idle stations 0 and keeps an offline one at its held limit (H0)', () => {
     const idle = makeStation({
       id: 's1',
       stationId: 'CS-001',
@@ -135,39 +135,20 @@ describe('load management review (v0.1.53)', () => {
       hasDcEvse: true,
       hasAcEvse: false,
     };
+    const mixed = { ...idleMin, id: 's7', stationId: 'CS-007', minPowerKw: 10, hasAcEvse: true };
     const offline = { ...idle, id: 's3', stationId: 'CS-003', isOnline: false };
     const offlineNew = { ...idle, id: 's4', stationId: 'CS-004', isOnline: false };
     const charging = { ...idle, id: 's5', stationId: 'CS-005', hasActiveSession: true };
     const reserved = { ...idle, id: 's6', stationId: 'CS-006' };
-    const rates = new Map(
-      ['s1', 's2', 's3', 's4', 's5', 's6'].map((id) => [
-        id,
-        { rateUnit: 'A' as const, voltageV: 230, phases: 3, profileId: 1 },
-      ]),
-    );
-    const online = idleAllowances(
-      [idle, idleMin, offline, offlineNew, charging, reserved],
+    const online = idleLimits(
+      [idle, idleMin, mixed, offline, offlineNew, charging, reserved],
       new Map([['s6', 9]]),
-      rates,
+      new Set(),
     );
     expect(online.map((a) => [a.stationDbId, a.allocatedKw, a.limitedBy])).toEqual([
-      ['s1', (6 * 230 * 3) / 1000, 'idle_allowance'],
-      ['s2', 2, 'idle_allowance'],
-    ]);
-    // A mixed station holds the higher of its DC minimum and the 6 A allowance (review L4):
-    // an AC car may start on it, and a minimum below 6 A would start that car below its floor.
-    const mixed = (minPowerKw: number) => ({ ...idleMin, minPowerKw, hasAcEvse: true });
-    const mixedAllowances = idleAllowances(
-      [mixed(2), { ...mixed(10), id: 's7' }],
-      new Map(),
-      new Map([
-        ['s2', { rateUnit: 'A' as const, voltageV: 230, phases: 3, profileId: 1 }],
-        ['s7', { rateUnit: 'A' as const, voltageV: 230, phases: 3, profileId: 1 }],
-      ]),
-    );
-    expect(mixedAllowances.map((a) => [a.stationDbId, a.allocatedKw])).toEqual([
-      ['s2', (6 * 230 * 3) / 1000],
-      ['s7', 10],
+      ['s1', 0, 'idle'],
+      ['s2', 0, 'idle'],
+      ['s7', 0, 'idle'],
     ]);
     // Offline stations are reserved at what they may draw: the limit they
     // accepted, else (nothing known) their maximum.
@@ -273,11 +254,8 @@ describe('load management review (v0.1.53)', () => {
 });
 
 describe('second load management review (v0.1.53)', () => {
-  const rateOf = { rateUnit: 'A' as const, voltageV: 230, phases: 3, profileId: 1 };
-  // 32 A three-phase 230 V at 80 percent: 17.664 kW. A start allowance is
-  // 6 A on three phases, 4.14 kW.
+  // 32 A three-phase 230 V at 80 percent: 17.664 kW.
   const CIRCUIT_KW = (32 * 230 * 3 * 0.8) / 1000;
-  const ALLOWANCE_KW = (6 * 230 * 3) / 1000;
   function site(stations: StationPowerInfo[]): HierarchyNode[] {
     const base = {
       safetyMarginKw: 0,
@@ -327,7 +305,9 @@ describe('second load management review (v0.1.53)', () => {
       circuitVoltageV: 230,
     });
 
-  it('fits the start allowances after the active session on its circuit (review H1)', () => {
+  // Owner decision 2026-12-01: idle stations hold nothing, so the charging station gets the
+  // whole circuit and every idle station is sent 0 (was: start allowances, review H1).
+  it('sends every idle station 0 and leaves the circuit to the charging station', async () => {
     const idle = Array.from({ length: 8 }, (_, i) => idleStation(i + 1));
     const active = makeStation({
       id: 'busy',
@@ -339,124 +319,26 @@ describe('second load management review (v0.1.53)', () => {
       circuitVoltageV: 230,
     });
     const managed = [...idle, active];
-    const hierarchy = site(managed);
-    const rates = new Map(managed.map((s) => [s.id, rateOf]));
-    const reserved = new Map<string, number>();
-    const allowances = startAllowances(hierarchy, 'equal_share', managed, reserved, rates);
-    const fixed = new Map(reserved);
-    for (const a of allowances) fixed.set(a.stationDbId, a.allocatedKw);
-    const sessions = computeHierarchicalAllocation(hierarchy, 'equal_share', fixed);
-    const busy = sessions.find((a) => a.stationDbId === 'busy')?.allocatedKw ?? 0;
-    const total = [...allowances, ...sessions].reduce((sum, a) => sum + a.allocatedKw, 0);
-    expect(total).toBeLessThanOrEqual(CIRCUIT_KW + 1e-6);
-    // The active session keeps at least what an allowance holds.
-    expect(busy).toBeGreaterThanOrEqual(ALLOWANCE_KW - 1e-6);
-    // Whole allowances only, the highest priority idle stations first.
-    const given = allowances.filter((a) => a.allocatedKw > 0);
-    expect(given.map((a) => a.stationDbId).sort()).toEqual(['idle6', 'idle7', 'idle8']);
-    for (const a of given) expect(a.allocatedKw).toBeCloseTo(ALLOWANCE_KW, 6);
-    expect(allowances.every((a) => a.limitedBy === 'idle_allowance')).toBe(true);
-  });
-
-  it('leaves room for the whole minimum of a charging station, its 6 A floor included', () => {
-    // Room for the 0.3 kW station minimum alone is not room for its 6 A session floor.
-    const idle = Array.from({ length: 4 }, (_, i) => idleStation(i + 1));
-    const busy = makeStation({
-      id: 'busy',
-      stationId: 'CS-BUSY',
-      maxPowerKw: 22,
-      minPowerKw: 0.3,
-      loadPriority: 9,
-      rateUnit: 'W',
-      circuitPhases: 3,
-      circuitVoltageV: 230,
-      sessions: [makeSession({ phases: 'L1' })],
+    // Every station holds an accepted limit, so none is reserved or retried.
+    const result = await allocateSite({
+      siteId: 'site-1',
+      strategy: 'equal_share',
+      hierarchy: site(managed),
+      stations: managed,
+      previous: managed.map((m) => ({
+        stationId: m.stationId,
+        stationDbId: m.id,
+        allocatedKw: 4,
+        limit: acceptedLimit(4),
+      })) as unknown as AppliedAllocation[],
+      storedLimits: new Map(),
+      energyAssets: 'read',
+      nowMs: Date.now(),
     });
-    const managed = [...idle, busy];
-    const hierarchy = site(managed);
-    const rates = new Map<string, StationRate>([
-      ...idle.map((s) => [s.id, rateOf] as const),
-      [busy.id, { ...rateOf, rateUnit: 'W' as const }],
-    ]);
-    const floor = stationMinKw(busy);
-    expect(floor).toBeGreaterThan(1);
-    const allowances = startAllowances(hierarchy, 'equal_share', managed, new Map(), rates);
-    const fixed = new Map<string, number>();
-    for (const a of allowances) fixed.set(a.stationDbId, a.allocatedKw);
-    const sessions = computeHierarchicalAllocation(hierarchy, 'equal_share', fixed);
-    const busyKw = sessions.find((a) => a.stationDbId === 'busy')?.allocatedKw ?? 0;
-    expect(busyKw).toBeGreaterThanOrEqual(floor - 1e-6);
-    expect(allowances.some((a) => a.allocatedKw > 0)).toBe(true);
-  });
-
-  it('gives every idle station its allowance when the circuit holds them', () => {
-    const idle = [idleStation(1), idleStation(2)];
-    const fitted = fitIdleAllowances(
-      site(idle),
-      'equal_share',
-      idle,
-      new Map(),
-      idleAllowances(idle, new Map(), new Map(idle.map((s) => [s.id, rateOf]))),
-      new Map(idle.map((s) => [s.id, rateOf])),
-    );
-    expect(fitted.map((a) => a.allocatedKw)).toEqual([ALLOWANCE_KW, ALLOWANCE_KW]);
-  });
-
-  it('fits each idle allowance inside the smallest unit box of its station (third review 3)', () => {
-    // A 7.4 kW minimum on a station whose smallest box is a 10 A single-phase fuse.
-    const boxes = [
-      { unitId: 'u1', kind: 'ac' as const, maxCurrentA: 32, phases: 3, maxPowerKw: null },
-      { unitId: 'u2', kind: 'ac' as const, maxCurrentA: 10, phases: 1, maxPowerKw: null },
-    ];
-    const withBoxes = (n: number, rateUnit: 'A' | 'W'): StationPowerInfo => ({
-      ...idleStation(n),
-      minPowerKw: 7.4,
-      rateUnit,
-      usesUnits: true,
-      unitBudgets: boxes,
-    });
-    const amps = withBoxes(1, 'A');
-    const watts = withBoxes(2, 'W');
-    const idle = [amps, watts];
-    const rates = new Map<string, StationRate>([
-      [amps.id, rateOf],
-      [watts.id, { ...rateOf, rateUnit: 'W' }],
-    ]);
-    const fitted = fitIdleAllowances(
-      site(idle),
-      'equal_share',
-      idle,
-      new Map(),
-      idleAllowances(idle, new Map(), rates),
-      rates,
-    );
-    // A limit: 8 A on every phase holds the single-phase box to 8 A, so in the
-    // station's terms (three phases) it is 8 x 230 V x 3 = 5.52 kW (review M3).
-    expect(fitted[0]?.allocatedKw).toBeCloseTo((10 * 0.8 * 230 * 3) / 1000, 6);
-    // W limit: the worst case puts all of it on the box's one phase, 1.84 kW too.
-    expect(fitted[1]?.allocatedKw).toBeCloseTo((10 * 0.8 * 230) / 1000, 6);
-    // A three-phase box under an A limit counts its three phases.
-    expect(smallestUnitBudgetKw({ ...amps, unitBudgets: [boxes[0]!] }, rateOf)).toBeCloseTo(
-      (32 * 0.8 * 230 * 3) / 1000,
-      6,
-    );
-    // Under a W limit the same box holds only one phase's worth.
-    expect(
-      smallestUnitBudgetKw({ ...watts, unitBudgets: [boxes[0]!] }, { ...rateOf, rateUnit: 'W' }),
-    ).toBeCloseTo((32 * 0.8 * 230) / 1000, 6);
-    // A DC box counts its kW at 80 percent; no box, no cap.
-    expect(
-      smallestUnitBudgetKw(
-        {
-          ...amps,
-          unitBudgets: [
-            { unitId: 'd', kind: 'dc', maxCurrentA: null, phases: null, maxPowerKw: 5 },
-          ],
-        },
-        rateOf,
-      ),
-    ).toBeCloseTo(4, 6);
-    expect(smallestUnitBudgetKw(idleStation(3), rateOf)).toBeNull();
+    const kwOf = (id: string): number | undefined =>
+      result.allocations.find((a) => a.stationDbId === id)?.allocatedKw;
+    for (const s of idle) expect(kwOf(s.id), s.id).toBe(0);
+    expect(kwOf('busy') ?? 0).toBeCloseTo(CIRCUIT_KW, 6);
   });
 
   it('reads the highest latest phase current of each EVSE for the measured-draw cap (review H3)', () => {
@@ -511,8 +393,9 @@ describe('second load management review (v0.1.53)', () => {
   });
 });
 
-describe('session floors that do not fit (D6)', () => {
-  function circuit(stations: StationPowerInfo[]): HierarchyNode[] {
+describe('session floors that do not fit: pause (R3), end on draw (R4)', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00Z');
+  function circuit(stations: StationPowerInfo[], circuitKw = 3): HierarchyNode[] {
     return [
       {
         type: 'panel',
@@ -523,7 +406,7 @@ describe('session floors that do not fit (D6)', () => {
         unmanagedLoadKw: 0,
         currentDrawKw: 0,
         stations: [],
-        children: circuitNodes(stations),
+        children: circuitNodes(stations, circuitKw),
         phases: 1,
         breakerRatingAmps: 100,
         voltageV: 230,
@@ -534,13 +417,13 @@ describe('session floors that do not fit (D6)', () => {
       },
     ];
   }
-  function circuitNodes(stations: StationPowerInfo[]): HierarchyNode[] {
+  function circuitNodes(stations: StationPowerInfo[], circuitKw = 3): HierarchyNode[] {
     return [
       {
         type: 'circuit',
         id: 'c1',
         name: 'Circuit 1',
-        maxContinuousKw: 3,
+        maxContinuousKw: circuitKw,
         safetyMarginKw: 0,
         unmanagedLoadKw: 0,
         currentDrawKw: 0,
@@ -556,7 +439,7 @@ describe('session floors that do not fit (D6)', () => {
       },
     ];
   }
-  const acSession = (id: string, evseNumber: number, startedAt: string) =>
+  const acSession = (id: string, evseNumber: number, startedAt: string, extra: object = {}) =>
     ({
       sessionId: id,
       transactionId: `tx-${id}`,
@@ -569,6 +452,7 @@ describe('session floors that do not fit (D6)', () => {
       tariffMaxCurrentA: null,
       phases: null,
       startedAt: new Date(startedAt),
+      ...extra,
     }) as never;
   const charger = (id: string, extra: Partial<StationPowerInfo>): StationPowerInfo =>
     makeStation({
@@ -596,38 +480,163 @@ describe('session floors that do not fit (D6)', () => {
     });
     return { u, t };
   };
-  const run = (u: StationPowerInfo, t: StationPowerInfo, previousExtra: object = {}) =>
+  const run = (
+    stations: StationPowerInfo[],
+    entries: Record<string, object> = {},
+    options: { circuitKw?: number; nowMs?: number } = {},
+  ) =>
     allocateSite({
       siteId: 'site-1',
       strategy: 'equal_share',
-      hierarchy: circuit([u, t]),
-      stations: [u, t],
-      previous: [
-        {
-          stationId: 'U',
-          stationDbId: 'u',
-          allocatedKw: 3,
-          limit: acceptedLimit(3),
-          ...previousExtra,
-        },
-        { stationId: 'T', stationDbId: 't', allocatedKw: 3, limit: acceptedLimit(3) },
-      ] as unknown as AppliedAllocation[],
+      hierarchy: circuit(stations, options.circuitKw ?? 3),
+      stations,
+      previous: stations.map((s) => ({
+        stationId: s.stationId,
+        stationDbId: s.id,
+        allocatedKw: 3,
+        limit: acceptedLimit(3),
+        ...(entries[s.id] ?? {}),
+      })) as unknown as AppliedAllocation[],
       storedLimits: new Map(),
       energyAssets: 'read',
-      nowMs: Date.now(),
+      nowMs: options.nowMs ?? NOW,
     });
   const kwOf = (result: { allocations: AllocationResult[] }, id: string): number =>
     result.allocations.find((a) => a.stationDbId === id)?.allocatedKw ?? Number.NaN;
-
-  it('sends every station at least its session floors, never 0 A to a car', async () => {
-    const { u, t } = site();
-    const result = await run(u, t);
-    // u is cut first but sent its two 1.38 kW floors; t its one, though they do not fit.
-    expect(kwOf(result, 'u')).toBeCloseTo(2.76, 6);
-    expect(kwOf(result, 't')).toBeCloseTo(1.38, 6);
+  const pausedOf = (result: { pauses?: Map<string, Array<{ sessionId: string }>> }) =>
+    [...(result.pauses?.values() ?? [])].flat().map((p) => p.sessionId);
+  const pause = (sessionId: string, pausedAtMs: number, extra: object = {}) => ({
+    sessionId,
+    pausedAtMs,
+    rootSessionIds: ['u-early', 'u-late', 't-1'].filter((x) => x !== sessionId),
+    ...extra,
   });
 
-  it('sends the base limit under a credit at least the session floors (I11)', async () => {
+  it('pauses the newest session of the lowest-priority station, never a limit below 6 A', async () => {
+    const { u, t } = site();
+    const result = await run([u, t]);
+    expect(pausedOf(result)).toEqual(['u-late']);
+    expect(result.sessionEnds).toEqual([]);
+    // Each limit carries the floors of the sessions it keeps and the sum fits the circuit.
+    expect(kwOf(result, 'u')).toBeGreaterThanOrEqual(1.38 - 1e-9);
+    expect(kwOf(result, 't')).toBeGreaterThanOrEqual(1.38 - 1e-9);
+    expect(kwOf(result, 'u') + kwOf(result, 't')).toBeLessThanOrEqual(3 + 1e-9);
+    // The pause is stamped with the cycle time.
+    expect(result.pauses?.get('u')?.[0]?.pausedAtMs).toBe(NOW);
+  });
+
+  it('pauses as many sessions in one cycle as the shortfall needs, in the R3 order', async () => {
+    const { u, t } = site();
+    const result = await run([u, t], {}, { circuitKw: 1.5 });
+    expect(pausedOf(result)).toEqual(['u-early', 'u-late']);
+    // A station whose sessions are all paused is sent 0 (paused), the other its floor.
+    expect(kwOf(result, 'u')).toBe(0);
+    expect(result.allocations.find((a) => a.stationDbId === 'u')?.limitedBy).toBe('ac_min_pause');
+    expect(kwOf(result, 't')).toBeGreaterThanOrEqual(1.38 - 1e-9);
+  });
+
+  it('pauses the session that started last among equal priority, ties by station id', async () => {
+    const a = charger('a', { sessions: [acSession('a-1', 1, '2026-11-27T08:00:00Z')] });
+    const b = charger('b', { sessions: [acSession('b-1', 1, '2026-11-27T09:00:00Z')] });
+    const c = charger('c', { sessions: [acSession('c-1', 1, '2026-11-27T08:00:00Z')] });
+    // Room for two floors of three: b-1 started last.
+    expect(pausedOf(await run([a, b, c]))).toEqual(['b-1']);
+    // a-1 and c-1 started together: the higher station id (c) goes first.
+    expect(pausedOf(await run([a, c], {}, { circuitKw: 2 }))).toEqual(['c-1']);
+  });
+
+  it('keeps a pause at least 15 minutes, even when its floor fits again', async () => {
+    const { u, t } = site();
+    const held = { pauses: [pause('u-late', NOW - 60_000)] };
+    const kept = await run([u, t], { u: held }, { circuitKw: 100 });
+    expect(pausedOf(kept)).toEqual(['u-late']);
+    // It keeps its first pause time.
+    expect(kept.pauses?.get('u')?.[0]?.pausedAtMs).toBe(NOW - 60_000);
+    // 15 minutes later it resumes once its floor fits.
+    const later = await run([u, t], { u: held }, { circuitKw: 100, nowMs: NOW + 15 * 60_000 });
+    expect(pausedOf(later)).toEqual([]);
+    // Not when the floor still does not fit.
+    const tight = await run([u, t], { u: held }, { nowMs: NOW + 15 * 60_000 });
+    expect(pausedOf(tight)).toEqual(['u-late']);
+  });
+
+  it('lifts a pause at once when a session under its root ended', async () => {
+    const { u } = site();
+    // t-1 charged when u-late paused and has ended since: room freed.
+    const held = { pauses: [pause('u-late', NOW - 60_000)] };
+    const result = await run([u], { u: held }, { circuitKw: 100 });
+    expect(pausedOf(result)).toEqual([]);
+  });
+
+  it('resumes the highest priority first, then the earliest start', async () => {
+    const u = charger('u', {
+      loadPriority: 1,
+      sessions: [acSession('u-1', 1, '2026-11-27T08:00:00Z')],
+    });
+    const t = charger('t', {
+      loadPriority: 5,
+      sessions: [acSession('t-1', 1, '2026-11-27T09:00:00Z')],
+    });
+    const old = NOW - 20 * 60_000;
+    const entries = {
+      u: { pauses: [pause('u-1', old)] },
+      t: { pauses: [pause('t-1', old)] },
+    };
+    // Room for one floor: t (priority 5) resumes, u stays paused.
+    expect(pausedOf(await run([u, t], entries, { circuitKw: 2 }))).toEqual(['u-1']);
+    const v = charger('v', {
+      loadPriority: 1,
+      sessions: [acSession('v-1', 1, '2026-11-27T07:00:00Z')],
+    });
+    // Equal priority: v-1 started first and resumes first.
+    const equal = { u: entries.u, v: { pauses: [pause('v-1', old)] } };
+    expect(pausedOf(await run([u, v], equal, { circuitKw: 2 }))).toEqual(['u-1']);
+  });
+
+  it('never pauses a session of a station a Charging Limit Check holds', async () => {
+    const { u, t } = site();
+    const held = { ...u, limitCheck: { open: true, pendingTestProfiles: 0 } };
+    const result = await run([held, t]);
+    // u is reserved at the 3 kW it holds and keeps its sessions; t's session is paused.
+    expect(pausedOf(result)).toEqual(['t-1']);
+  });
+
+  it('pauses a session of a charging station no limit bounds too (R3, R7)', async () => {
+    const { u, t } = site();
+    const result = await run([u, t], { u: { limit: { state: 'refused', mightKw: null } } });
+    // u is reserved at its rating: its floors get no room until both its sessions pause,
+    // then t's floor does not fit beside the reservation either.
+    expect(pausedOf(result)).toContain('u-late');
+    for (const r of result.retries) {
+      const station = r.stationDbId === 'u' ? u : t;
+      // R1: every retry is 0 or at least the floors it carries.
+      const kept = (station.sessions ?? []).filter((s) => !pausedOf(result).includes(s.sessionId));
+      expect(r.allocatedKw === 0 || r.allocatedKw >= kept.length * 1.38 - 1e-9).toBe(true);
+    }
+  });
+
+  it('gives the TxProfile of a paused session 0 A and the others the whole share', async () => {
+    const u = charger('u', {
+      balancingMode: 'evse',
+      sessions: [
+        acSession('u-early', 1, '2026-11-27T08:00:00Z'),
+        acSession('u-late', 2, '2026-11-27T09:00:00Z'),
+      ],
+    });
+    // Held: paused a minute ago, and u-early, the only other session, still charges.
+    const held = { ...pause('u-late', NOW - 60_000), rootSessionIds: ['u-early'] };
+    const result = await run([u], { u: { pauses: [held] } }, { circuitKw: 100 });
+    expect(pausedOf(result)).toEqual(['u-late']);
+    const limits = result.evseLimits.get('u') ?? [];
+    const late = limits.find((l) => l.sessionId === 'u-late');
+    const early = limits.find((l) => l.sessionId === 'u-early');
+    expect(late?.limitA).toBe(0);
+    expect(late?.limitKw).toBe(0);
+    // The paused session takes no share: the other one gets the station's whole allocation.
+    expect(early?.limitKw ?? 0).toBeCloseTo(Math.min(7.36, kwOf(result, 'u')), 6);
+  });
+
+  it('sends a credit base that cannot carry the floors at 0, never in between (R1)', async () => {
     const b = charger('b', { sessions: [acSession('b-1', 1, '2026-11-27T08:00:00Z')] });
     const [c1] = circuitNodes([b]);
     if (c1 == null) throw new Error('no circuit');
@@ -654,9 +663,9 @@ describe('session floors that do not fit (D6)', () => {
           creditKw: 3,
           loadKw: 0,
           creditApplied: true,
-          readingReceivedAt: new Date(),
+          readingReceivedAt: new Date(NOW),
           socPercent: 80,
-          freshUntil: new Date(Date.now() + 10 * 60_000),
+          freshUntil: new Date(NOW + 10 * 60_000),
         },
       ],
       children: [c1],
@@ -671,11 +680,10 @@ describe('session floors that do not fit (D6)', () => {
       ] as unknown as AppliedAllocation[],
       storedLimits: new Map(),
       energyAssets: 'read',
-      nowMs: Date.now(),
+      nowMs: NOW,
     });
     expect(kwOf(result, 'b')).toBeGreaterThan(1.38);
-    // When the credit ends the base is in force: never below the 1.38 kW floor.
-    expect(result.baseKw.get('b')).toBeCloseTo(1.38, 6);
+    expect(result.baseKw.get('b')).toBe(0);
   });
 
   describe('a DC minimum the room cannot carry (review M2)', () => {
@@ -685,38 +693,17 @@ describe('session floors that do not fit (D6)', () => {
         kind: 'dc',
         ratingKw: 50,
       }) as never;
-    // Reserved: its last limit was lost, so it is counted at its maximum and retried.
-    const lost = { state: 'lost', commandId: 'x1', mightKw: null };
-    const runAlone = (station: StationPowerInfo, circuitKw: number) => {
-      const [c1] = circuitNodes([station]);
-      if (c1 == null) throw new Error('no circuit');
-      return allocateSite({
-        siteId: 'site-1',
-        strategy: 'equal_share',
-        hierarchy: [{ ...circuit([])[0]!, children: [{ ...c1, maxContinuousKw: circuitKw }] }],
-        stations: [station],
-        previous: [
-          { stationId: station.stationId, stationDbId: station.id, allocatedKw: 0, limit: lost },
-        ] as unknown as AppliedAllocation[],
-        storedLimits: new Map(),
-        energyAssets: 'read',
-        nowMs: Date.now(),
-      });
-    };
+    const lost = { limit: { state: 'lost', commandId: 'x1', mightKw: null } };
     const retryOf = (result: { retries: AllocationResult[] }, id: string) =>
       result.retries.find((r) => r.stationDbId === id)?.allocatedKw;
 
     it('pauses a DC-only station at 0 W, never a limit below its minimum', async () => {
       const dc = charger('d', { rateUnit: 'W', minPowerKw: 2.9, sessions: [dcSession('d-1', 1)] });
-      // 2.8 kW of room: below the 2.9 kW minimum, so 0 W, a bounded pause.
-      const short = await runAlone(dc, 2.8);
+      const short = await run([dc], { d: lost }, { circuitKw: 2.8 });
       expect(retryOf(short, 'd')).toBe(0);
-      expect(short.sessionStops).toEqual([]);
-      // With room for the minimum it gets the room.
-      expect(retryOf(await runAlone(dc, 3), 'd')).toBeCloseTo(3, 6);
-      // No minimum and no room: sent 0 W, not held unbound.
+      expect(retryOf(await run([dc], { d: lost }), 'd')).toBeCloseTo(3, 6);
       const none = { ...dc, minPowerKw: 0 };
-      expect(retryOf(await runAlone(none, 0), 'd')).toBe(0);
+      expect(retryOf(await run([none], { d: lost }, { circuitKw: 0 }), 'd')).toBe(0);
     });
 
     it('keeps the AC session of a mixed station and pauses only its DC part', async () => {
@@ -727,85 +714,152 @@ describe('session floors that do not fit (D6)', () => {
         sessions: [acSession('m-ac', 1, '2026-11-27T08:00:00Z'), dcSession('m-dc', 2)],
       });
       // The two 6 A floors (2.76 kW) fit, the 2.9 kW minimum does not.
-      const result = await runAlone(mixed, 2.8);
-      expect(result.sessionStops).toEqual([]);
+      const result = await run([mixed], { m: lost }, { circuitKw: 2.8 });
+      expect(pausedOf(result)).toEqual([]);
       expect(retryOf(result, 'm')).toBeCloseTo(2.76, 6);
     });
   });
 
-  it('ends the latest session of the lowest-priority station whose floors do not fit', async () => {
-    const { u, t } = site();
-    const result = await run(u, t);
-    expect(result.sessionStops).toEqual([
-      { stationDbId: 'u', stationId: 'U', sessionId: 'u-late', transactionId: 'tx-u-late' },
-    ]);
-  });
+  describe('floors that do not fit a unit box (R3 with R11)', () => {
+    // A 16 A one-phase box (12.8 A, 2.944 kW) holds EVSEs 1 and 2; EVSE 3 is outside any
+    // box. Three cars need 18 A from the one station limit, which also reaches the box.
+    const boxed = (): StationPowerInfo =>
+      charger('b', {
+        loadPriority: 1,
+        unitBudgets: [{ unitId: 'u1', kind: 'ac', maxCurrentA: 16, phases: 1, maxPowerKw: null }],
+        unitEvses: [1, 2].map((evseNumber) => ({
+          evseNumber,
+          unitId: 'u1',
+          kind: 'ac' as const,
+          ratingA: 32,
+          ratingKw: 7.36,
+        })),
+        sessions: [
+          acSession('b-1', 1, '2026-11-27T08:00:00Z'),
+          acSession('b-2', 2, '2026-11-27T08:10:00Z'),
+          acSession('b-3', 3, '2026-11-27T08:20:00Z'),
+        ],
+      });
+    const boxKw = (16 * 0.8 * 230) / 1000;
 
-  it('sends no second stop while one in flight lets the floors fit', async () => {
-    const { u, t } = site();
-    const stop = { sessionId: 'u-late', transactionId: 'tx-u-late', commandId: 'c1' };
-    const result = await run(u, t, { sessionStops: [{ ...stop, sentAtMs: Date.now() }] });
-    expect(result.sessionStops).toEqual([]);
-    // The ended session keeps counting at its floor until the station reports it ended.
-    expect(kwOf(result, 'u')).toBeCloseTo(2.76, 6);
-    // A stop that timed out ends nothing: the next session goes.
-    const late = await run(u, t, { sessionStops: [{ ...stop, sentAtMs: 1 }] });
-    expect(late.sessionStops?.map((s) => s.sessionId)).toEqual(['u-early']);
-  });
-
-  it('ends as many sessions in one cycle as the floors need', async () => {
-    const { u, t } = site();
-    const [panel] = circuit([u, t]);
-    const [c1] = panel?.children ?? [];
-    if (panel == null || c1 == null) throw new Error('no circuit');
-    const result = await allocateSite({
-      siteId: 'site-1',
-      strategy: 'equal_share',
-      hierarchy: [{ ...panel, children: [{ ...c1, maxContinuousKw: 1.5 }] }],
-      stations: [u, t],
-      previous: [
-        { stationId: 'U', stationDbId: 'u', allocatedKw: 1, limit: acceptedLimit(1) },
-        { stationId: 'T', stationDbId: 't', allocatedKw: 1, limit: acceptedLimit(1) },
-      ] as unknown as AppliedAllocation[],
-      storedLimits: new Map(),
-      energyAssets: 'read',
-      nowMs: Date.now(),
+    it('pauses the newest session and sends no more than the box', async () => {
+      const result = await run(
+        [boxed()],
+        { b: { limit: acceptedLimit(boxKw) } },
+        { circuitKw: 20 },
+      );
+      expect(pausedOf(result)).toEqual(['b-3']);
+      expect(kwOf(result, 'b')).toBeLessThanOrEqual(boxKw + 1e-9);
     });
-    expect(result.sessionStops?.map((s) => s.sessionId)).toEqual(['u-late', 'u-early']);
-  });
 
-  it('ends a session of a station held for its Charging Limit Check, which holds profiles only', async () => {
-    const { u, t } = site();
-    const held = { ...u, limitCheck: { open: true, pendingTestProfiles: 0 } };
-    const result = await run(held, t);
-    // u is reserved at the 3 kW it holds: after its latest session the floors still do not fit.
-    expect(result.sessionStops).toEqual([
-      { stationDbId: 'u', stationId: 'U', sessionId: 'u-late', transactionId: 'tx-u-late' },
-      { stationDbId: 't', stationId: 'T', sessionId: 't-1', transactionId: 'tx-t-1' },
-    ]);
-  });
-
-  it('ends a session of a charging station no limit bounds too, lowest priority and latest first (D6, R3)', async () => {
-    const { u, t } = site();
-    const result = await run(u, t, { limit: { state: 'refused', mightKw: null } });
-    // u refused its limit: no hold, it is reserved and a stop is safe whatever reply is
-    // pending. Its latest session ends first; reserved, its floors still do not fit, so t's too.
-    expect(result.sessionStops).toEqual([
-      { stationDbId: 'u', stationId: 'U', sessionId: 'u-late', transactionId: 'tx-u-late' },
-      { stationDbId: 't', stationId: 'T', sessionId: 't-1', transactionId: 'tx-t-1' },
-    ]);
-  });
-
-  it('ends a session of a station whose limit reply is lost (I11)', async () => {
-    const { u, t } = site();
-    const result = await run(u, t, {
-      limit: { state: 'lost', commandId: 'c1', sentKw: 3, mightKw: 3, sentInW: false },
+    it('pauses the newest session of a reserved station too, its retry within the box', async () => {
+      const lostBox = {
+        limit: { state: 'lost', commandId: 'c1', sentKw: boxKw, mightKw: boxKw, sentInW: false },
+      };
+      const result = await run([boxed()], { b: lostBox }, { circuitKw: 20 });
+      expect(pausedOf(result)).toEqual(['b-3']);
+      for (const r of result.retries) expect(r.allocatedKw).toBeLessThanOrEqual(boxKw + 1e-9);
     });
-    expect(result.sessionStops?.[0]).toEqual({
-      stationDbId: 'u',
-      stationId: 'U',
-      sessionId: 'u-late',
-      transactionId: 'tx-u-late',
+  });
+
+  describe('a station that ignores the pause (R4)', () => {
+    const pausedAt = NOW - 60_000;
+    const accepted = { ...acceptedLimit(1.38), acceptedAtMs: pausedAt + 1_000 };
+    const withDraw = (drawA: number, atMs: number) => {
+      const { u, t } = site();
+      const late = (u.sessions ?? [])[1] as unknown as Record<string, unknown>;
+      return {
+        u: {
+          ...u,
+          sessions: [(u.sessions ?? [])[0]!, { ...late, drawA, drawAAtMs: atMs } as never],
+        },
+        t,
+      };
+    };
+    const entry = (extra: object = {}) => ({
+      u: { limit: accepted, pauses: [pause('u-late', pausedAt)], ...extra },
+    });
+
+    it('ends the session when the first reading after the acceptance draws more than 1 A', async () => {
+      const { u, t } = withDraw(6, pausedAt + 2_000);
+      const result = await run([u, t], entry());
+      expect(result.sessionEnds).toEqual([
+        { stationDbId: 'u', stationId: 'U', sessionId: 'u-late', transactionId: 'tx-u-late' },
+      ]);
+      expect(result.pauses?.get('u')?.[0]?.verdict).toBe('ignored');
+    });
+
+    it('ends nothing for a car that follows the pause, and keeps that verdict', async () => {
+      const { u, t } = withDraw(0.5, pausedAt + 2_000);
+      const result = await run([u, t], entry());
+      expect(result.sessionEnds).toEqual([]);
+      expect(result.pauses?.get('u')?.[0]?.verdict).toBe('followed');
+      // A later reading that climbs changes nothing: the first reading decided.
+      const later = withDraw(6, pausedAt + 60_000);
+      const kept = await run([later.u, later.t], {
+        u: { limit: accepted, pauses: [pause('u-late', pausedAt, { verdict: 'followed' })] },
+      });
+      expect(kept.sessionEnds).toEqual([]);
+    });
+
+    it('decides nothing without a reading taken after the acceptance', async () => {
+      const { u, t } = withDraw(6, pausedAt + 500);
+      const result = await run([u, t], entry());
+      expect(result.sessionEnds).toEqual([]);
+      expect(result.pauses?.get('u')?.[0]?.verdict).toBeUndefined();
+    });
+
+    it('judges a pause the station limit it already holds carries, with no new send', async () => {
+      const { u, t } = withDraw(6, pausedAt + 2_000);
+      // Accepted before the pause at 1.38 kW, at or below u's share now: the pause is in force.
+      const held = { ...acceptedLimit(1.38), acceptedAtMs: pausedAt - 1_000 };
+      const result = await run([u, t], {
+        u: { limit: held, pauses: [pause('u-late', pausedAt)] },
+      });
+      expect(result.sessionEnds?.map((x) => x.sessionId)).toEqual(['u-late']);
+      // A held limit above the share does not carry the pause: nothing is judged yet.
+      const above = { ...acceptedLimit(20), acceptedAtMs: pausedAt - 1_000 };
+      const later = await run([u, t], {
+        u: { limit: above, pauses: [pause('u-late', pausedAt)] },
+      });
+      expect(later.sessionEnds).toEqual([]);
+    });
+
+    it('sends no second stop while one is in flight or accepted', async () => {
+      const { u, t } = withDraw(6, pausedAt + 2_000);
+      const stop = { sessionId: 'u-late', transactionId: 'tx-u-late', commandId: 'c1' };
+      const inFlight = await run([u, t], entry({ sessionStops: [{ ...stop, sentAtMs: NOW }] }));
+      expect(inFlight.sessionEnds).toEqual([]);
+      const done = await run(
+        [u, t],
+        entry({ sessionStops: [{ ...stop, sentAtMs: NOW - 5_000, reply: 'accepted' }] }),
+      );
+      expect(done.sessionEnds).toEqual([]);
+    });
+
+    it('counts a station with a refused stop at its rating and resends after the backoff (R7)', async () => {
+      const { u, t } = withDraw(6, pausedAt + 2_000);
+      const refused = (repliedAtMs: number) =>
+        entry({
+          sessionStops: [
+            {
+              sessionId: 'u-late',
+              transactionId: 'tx-u-late',
+              commandId: 'c1',
+              sentAtMs: repliedAtMs - 1_000,
+              reply: 'rejected',
+              repliedAtMs,
+            },
+          ],
+        });
+      const waiting = await run([u, t], refused(NOW - 10_000), { circuitKw: 100 });
+      expect(waiting.sessionEnds).toEqual([]);
+      expect(waiting.reservedKw.get('u')).toBe(22);
+      const due = await run([u, t], refused(NOW - 31_000), { circuitKw: 100 });
+      expect(due.sessionEnds?.map((s) => s.sessionId)).toEqual(['u-late']);
+      // Alone over its node it is the recorded breach of R7.
+      const tight = await run([u, t], refused(NOW - 10_000));
+      expect(tight.unboundBreaches?.[0]?.reasons?.['u']).toBe('no_answer');
     });
   });
 });

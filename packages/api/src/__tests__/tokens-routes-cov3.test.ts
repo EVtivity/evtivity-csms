@@ -146,6 +146,10 @@ function token(overrides: Record<string, unknown> = {}): Record<string, unknown>
     prepaidBalanceCents: null,
     vehicleId: null,
     fleetId: null,
+    chargeScope: 'network',
+    dailySessionLimit: null,
+    concurrentSessionLimit: null,
+    monthlyEnergyLimitKwh: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides,
@@ -182,6 +186,11 @@ describe('token routes error mapping (cov3)', () => {
     it.each([
       ['a fleet', { fleetId: 'flt_000000000001' }],
       ['a monthly limit', { monthlyLimitCents: 5000 }],
+      ['a charge scope', { chargeScope: 'fleet_stations' }],
+      ['charge sites', { chargeSiteIds: ['sit_000000000001'] }],
+      ['a daily session limit', { dailySessionLimit: 3 }],
+      ['a concurrent session limit', { concurrentSessionLimit: 1 }],
+      ['a monthly energy limit', { monthlyEnergyLimitKwh: 100 }],
     ])('refuses POST /tokens with %s, before any write', async (_name, extra) => {
       fleetCardsPerm.granted = false;
       const res = await app.inject({
@@ -220,7 +229,14 @@ describe('token routes error mapping (cov3)', () => {
     it('refuses giving a card a fleet or a monthly limit through PATCH', async () => {
       fleetCardsPerm.granted = false;
       svc.anyFleetCard.mockResolvedValue(false);
-      for (const payload of [{ fleetId: 'flt_000000000001' }, { monthlyLimitCents: 100 }]) {
+      for (const payload of [
+        { fleetId: 'flt_000000000001' },
+        { monthlyLimitCents: 100 },
+        { chargeScope: 'sites', chargeSiteIds: ['sit_000000000001'] },
+        { dailySessionLimit: 2 },
+        { concurrentSessionLimit: 2 },
+        { monthlyEnergyLimitKwh: 2 },
+      ]) {
         const res = await app.inject({
           method: 'PATCH',
           url: `/tokens/${TOKEN_ID}`,
@@ -229,6 +245,40 @@ describe('token routes error mapping (cov3)', () => {
         });
         expect(res.statusCode).toBe(403);
       }
+      expect(svc.updateToken).not.toHaveBeenCalled();
+    });
+
+    it('lets the network scope and cleared limits through on drivers:write, telling the service', async () => {
+      fleetCardsPerm.granted = false;
+      svc.anyFleetCard.mockResolvedValue(false);
+      svc.updateToken.mockResolvedValue(token());
+      const payload = { chargeScope: 'network', chargeSiteIds: [], dailySessionLimit: null };
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/tokens/${TOKEN_ID}`,
+        headers: auth,
+        payload,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(svc.updateToken).toHaveBeenCalledWith(TOKEN_ID, payload, expect.anything(), {
+        fleetCardsWrite: false,
+      });
+    });
+
+    it.each([
+      [{ chargeSiteIds: Array.from({ length: 101 }, () => 'sit_000000000001') }],
+      [{ dailySessionLimit: 0 }],
+      [{ concurrentSessionLimit: 101 }],
+      [{ monthlyEnergyLimitKwh: 1_000_001 }],
+      [{ chargeScope: 'partners' }],
+    ])('refuses %j at the schema', async (payload) => {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/tokens/${TOKEN_ID}`,
+        headers: auth,
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
       expect(svc.updateToken).not.toHaveBeenCalled();
     });
 

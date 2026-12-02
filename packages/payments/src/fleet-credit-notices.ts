@@ -26,7 +26,8 @@ export interface FleetCreditNoticeDeps {
   templatesDirs: string[];
 }
 
-interface NoticeRecipient {
+/** A recipient of a fleet notice, as dispatchSystemNotification takes it. */
+export interface NoticeRecipient {
   email: string;
   phone?: string | undefined;
   firstName?: string | undefined;
@@ -39,9 +40,10 @@ interface NoticeRecipient {
 /**
  * Active all-site operators with FLEET_CREDIT_NOTICE_PERMISSION. Fleets are
  * not site-scoped, so the API refuses them to site-restricted users, and so
- * do the notices (fleet names, limits, exposure).
+ * do the notices (fleet names, limits, exposure). Also the operator
+ * recipients of the usage limit alerts (fleet-usage-notices.ts).
  */
-async function loadFleetOperators(): Promise<NoticeRecipient[]> {
+export async function loadFleetOperators(): Promise<NoticeRecipient[]> {
   const rows = await client<
     Array<{
       id: string;

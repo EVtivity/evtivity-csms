@@ -63,7 +63,12 @@ import type {
 import { allocationSendEntries } from './load-allocation-entries.js';
 import { swappableRejectedUnits } from './load-management-rate-units.js';
 import { recordAndAlertUnboundBreach } from './load-management-held-alert.js';
-import type { UnboundBreachNode } from './load-management-unbound-breach.js';
+import {
+  retryCreditCapKw,
+  type SessionEndChoice,
+  summarizeSiteCapacity,
+  type UnboundBreachNode,
+} from './load-management-rules.js';
 import { type SiteAllocation, computeSiteAllocation } from './load-management-site-allocation.js';
 import type { StationPowerInfo } from './load-management-model.js';
 import { planOwnedSessions, clearHeldPlanProfiles } from './load-management-plan-bridge.js';
@@ -77,14 +82,12 @@ import {
   runLimitSend,
 } from './load-management-send.js';
 import { LOAD_MANAGEMENT_REFRESH_MS } from './load-management-profiles.js';
-import { summarizeSiteCapacity } from './load-management-allocation.js';
 import {
   refreshCreditProfiles,
   mightMap,
   countedLimits,
 } from './load-management-credit-refresh.js';
-import { stopSessionsForFloors } from './load-management-session-stops.js';
-import { countedLimitKw, type SessionStopChoice } from './load-management-unproven-pauses.js';
+import { endPausedSessions } from './load-management-session-stops.js';
 
 /** A site row of the cycle: its id, strategy and stored records. */
 interface LoadManagementSiteRow {
@@ -120,8 +123,8 @@ export interface SiteCycleSources {
   creditProfileIds?: (stationDbIds: string[], since: Date) => Promise<Map<string, number[]>>;
   /** Records the unavoidable breach (I1) and alerts the operators of the stations that joined it. */
   recordBreach?: (nodes: UnboundBreachNode[], now: Date) => Promise<void>;
-  /** Ends the sessions D6 chose (`SiteAllocation.sessionStops`). */
-  stopSessions?: (choices: SessionStopChoice[]) => Promise<void>;
+  /** Ends the sessions R4 chose (`SiteAllocation.sessionEnds`). */
+  stopSessions?: (choices: SessionEndChoice[]) => Promise<void>;
 }
 
 export function siteCycleSources(
@@ -158,7 +161,7 @@ export function siteCycleSources(
     recordBreach: (nodes, now) =>
       recordAndAlertUnboundBreach(site.siteId, nodes, log, templatesDirs, now),
     stopSessions: async (choices) => {
-      await stopSessionsForFloors(choices, log);
+      await endPausedSessions(choices, log);
     },
   };
 }
@@ -230,10 +233,10 @@ export async function runSiteLoadManagement(
       log.warn({ err, siteId: site.siteId }, 'EVSE readings not stored, read again next cycle');
     }
   }
-  const sessionStops = allocation.sessionStops ?? [];
-  if (sessionStops.length > 0 && sources.stopSessions != null) {
+  const sessionEnds = allocation.sessionEnds ?? [];
+  if (sessionEnds.length > 0 && sources.stopSessions != null) {
     try {
-      await sources.stopSessions(sessionStops);
+      await sources.stopSessions(sessionEnds);
     } catch (err: unknown) {
       log.warn({ err, siteId: site.siteId }, 'Session stops failed, retried next cycle');
     }
@@ -367,9 +370,17 @@ export async function runSiteLoadManagement(
     const credit = carriedCredit(stationDbId);
     return credit != null ? { credit } : {};
   };
+  const pausedSessionIds = new Set(
+    [...(allocation.pauses?.values() ?? [])].flat().map((p) => p.sessionId),
+  );
   const activeSessionIds = new Set(
     managed.flatMap((s) => (s.sessions ?? []).map((session) => session.sessionId)),
   );
+  // The pauses of this cycle, recorded with the limits that carry them.
+  const pausesField = (stationDbId: string): Pick<AppliedAllocation, 'pauses'> => {
+    const list = allocation.pauses?.get(stationDbId);
+    return list != null && list.length > 0 ? { pauses: list } : {};
+  };
   const carried = (stationDbId: string): Partial<AppliedAllocation> => {
     const prev = previousById.get(stationDbId);
     return {
@@ -379,6 +390,7 @@ export async function runSiteLoadManagement(
       ...(prev?.retiredDefaults != null ? { retiredDefaults: prev.retiredDefaults } : {}),
       ...carriedRetiredEvses(prev),
       ...carriedSessionStops(prev, activeSessionIds),
+      ...pausesField(stationDbId),
       ...carriedCreditField(stationDbId),
     };
   };
@@ -510,14 +522,14 @@ export async function runSiteLoadManagement(
     if (validTo == null) continue;
     const previousBaseKw = baseMightKw(prev, storedLimits.get(a.stationDbId) ?? null);
     // A reserved station's retry never raises the credit profile it may hold: the
-    // replacement is at most what that profile might enforce, which counts at
-    // least at the station's session floors, so it never goes below them (I11).
+    // replacement is at most what that profile might enforce, and 0 below the floors
+    // of the sessions it carries (R1).
     const creditMight =
       retryIds.has(a.stationDbId) && heldCredit != null ? creditMightKw(heldCredit) : null;
     const creditStation = stationById.get(a.stationDbId);
     const heldCreditKw =
       creditMight != null && creditStation != null
-        ? countedLimitKw(creditStation, creditMight)
+        ? retryCreditCapKw(creditStation, creditMight, pausedSessionIds)
         : creditMight;
     creditLimits.set(a.stationDbId, {
       baseKw: base ?? a.allocatedKw,

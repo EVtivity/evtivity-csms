@@ -347,3 +347,9 @@ export {
   FLEET_CREDIT_NOTICE_PERMISSION,
 } from './fleet-credit-notices.js';
 export type { FleetCreditNoticeDeps } from './fleet-credit-notices.js';
+export {
+  dispatchUsageLimitNotices,
+  FLEET_USAGE_LIMIT_WARNING_EVENT,
+  FLEET_USAGE_LIMIT_REACHED_EVENT,
+} from './fleet-usage-notices.js';
+export type { FleetUsageNoticeDeps, UsageNoticeSubject } from './fleet-usage-notices.js';

@@ -20,29 +20,7 @@ import {
 } from './load-limit-records.js';
 import { isLimitReserved } from './load-limit-reservations.js';
 
-// The entries a limit send records: cuts before raises, the first claim and
-// the raise claim.
-
-/**
- * Splits the commands of a send into cuts and raises: one whose limit (`kw`)
- * is above the limit it replaces (`previousKw`) is a raise and goes after
- * every cut; one that replaces no known limit is a cut.
- */
-export function cutsBeforeRaises<T extends { previousKw?: number }>(
-  commands: readonly T[],
-  kw: (command: T) => number,
-): { cuts: T[]; raises: T[] } {
-  const cuts: T[] = [];
-  const raises: T[] = [];
-  for (const command of commands) {
-    if (command.previousKw != null && kw(command) > command.previousKw + 1e-9) {
-      raises.push(command);
-    } else {
-      cuts.push(command);
-    }
-  }
-  return { cuts, raises };
-}
+// The entries a limit send records: the first claim and the raise claim.
 
 /** One limit of a send, as the state model sees it. */
 export interface LimitSendCommand {

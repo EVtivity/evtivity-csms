@@ -48,6 +48,8 @@ import {
   dcInputAmps,
   evseBreakerAmps,
   LINDENHOF_BOX_AMPS,
+  EM4_DEMO_CIRCUIT_AMPS,
+  EM4_DEMO_STATION_ID,
   DEMO_AC_KW,
   demoStationConnectorKw,
   demoStationEvseCount,
@@ -625,6 +627,9 @@ describe('site layout demo plan', () => {
     /** The continuous current a station draws from its panel, per phase it uses, in A. */
     const loadAmps = (site: LayoutDemoSite, stationId: string): number => {
       const st = site.stations.find((s) => s.id === stationId)!;
+      // The discussion 64 garage: its feeder is sized for the load management limit
+      // (an energy management system, NEC 625.42), 115 A for 92 A of continuous load.
+      if (stationId === EM4_DEMO_STATION_ID) return EM4_DEMO_CIRCUIT_AMPS / 1.25;
       // A master with extenders: every box at 32 A three-phase on the station's one circuit.
       if (st.units != null) return st.units.length * LINDENHOF_BOX_AMPS;
       if (st.kind === 'ac') return LEVEL_2_AMPS;
@@ -663,8 +668,11 @@ describe('site layout demo plan', () => {
         for (const st of site.stations) {
           const { circuit } = circuitOf(site, st.circuitId);
           expect(circuit.breakerRatingAmps).toBeGreaterThanOrEqual(1.25 * loadAmps(site, st.id));
-          // The next standard rating, not a larger one than needed.
-          expect(circuit.breakerRatingAmps).toBe(evseBreakerAmps(loadAmps(site, st.id)));
+          // The next standard rating, not a larger one than needed; the discussion 64
+          // garage keeps the 115 A breaker the tester reported.
+          if (st.id !== EM4_DEMO_STATION_ID) {
+            expect(circuit.breakerRatingAmps).toBe(evseBreakerAmps(loadAmps(site, st.id)));
+          }
         }
         // No circuit is left without its charger.
         for (const p of site.panels) {
@@ -795,6 +803,20 @@ describe('site layout demo plan', () => {
       // The API refuses a circuit assignment when the stations on the panel's
       // circuits, the highest connector of each EVSE, pass the panel
       // capacity times its oversubscription ratio (issue 72).
+      // The check holds each Station Unit with a load budget to 80 percent of it, as
+      // the allocation counts it (`stationConnectedKw`).
+      const connectedKw = (st: LayoutDemoSite['stations'][number]): number => {
+        const evseKw = demoStationConnectorKw(st);
+        const budget = st.unitLoadBudget;
+        if (st.units == null || budget == null) return demoStationEvseCount(st) * evseKw;
+        const voltageV = st.acSupply?.voltage ?? 230;
+        const boxKw = (0.8 * budget.maxCurrentA * voltageV * budget.phases) / 1000;
+        const inUnits = st.units.reduce((n, u) => n + u.evseIds.length, 0);
+        return (
+          st.units.reduce((sum, u) => sum + Math.min(u.evseIds.length * evseKw, boxKw), 0) +
+          (demoStationEvseCount(st) - inUnits) * evseKw
+        );
+      };
       const over: string[] = [];
       for (const site of LAYOUT_DEMO.sites) {
         for (const panel of site.panels) {
@@ -802,13 +824,17 @@ describe('site layout demo plan', () => {
             const st = site.stations.find((s) => s.circuitId === c.id);
             return st == null ? sum : sum + demoStationEvseCount(st) * demoStationConnectorKw(st);
           }, 0);
+          const assignedKw = panel.circuits.reduce((sum, c) => {
+            const st = site.stations.find((s) => s.circuitId === c.id);
+            return st == null ? sum : sum + connectedKw(st);
+          }, 0);
           const ratio = panel.oversubscriptionRatio ?? 1;
           // Within the API's 1 to 3 range, on a quarter step.
           expect(ratio).toBeGreaterThanOrEqual(1);
           expect(ratio).toBeLessThanOrEqual(3);
           expect((ratio * 4) % 1).toBe(0);
-          if (nameplateKw > panel.maxContinuousKw * ratio + 1e-6) {
-            over.push(`${site.name} ${panel.name}: ${String(nameplateKw)} kW`);
+          if (assignedKw > panel.maxContinuousKw * ratio + 1e-6) {
+            over.push(`${site.name} ${panel.name}: ${String(assignedKw)} kW`);
           }
           // No more oversubscription than the stations need.
           if (ratio > 1) {

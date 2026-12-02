@@ -23,6 +23,12 @@ import { getAuditActor } from '../lib/audit-actor.js';
 import { isFleetUser, requireFleetAccess } from '../lib/fleet-scope.js';
 import { getUserSiteIds, isAllSiteUser } from '../lib/site-access.js';
 import { readFleetCardHistory } from '../lib/fleet-card-history.js';
+import { sitesOfFleetStations } from '../lib/fleet-station-sites.js';
+import {
+  cardUsageBodyFields,
+  cardUsageResponseFields,
+  sentCardUsageFields,
+} from '../lib/fleet-card-usage-schemas.js';
 import { tokenLabelSchema } from '../lib/token-label.js';
 import { importFleetCards } from '../services/fleet-card-import.js';
 
@@ -58,6 +64,7 @@ const fleetCardItem = z
       .describe(
         'Most the card may cost in one calendar month of the system timezone, in cents of the company currency; null for no limit',
       ),
+    ...cardUsageResponseFields,
     monthSpentCents: z
       .number()
       .nullable()
@@ -105,6 +112,7 @@ const fleetCardHistoryItem = z
           'taken_back',
           'renamed',
           'limit_changed',
+          'scope_changed',
           'turned_off',
           'turned_on',
           'deactivated',
@@ -113,7 +121,7 @@ const fleetCardHistoryItem = z
         ]),
       )
       .describe(
-        'What changed: added, moved into or out of the fleet, given to or taken back from a member, renamed, its monthly limit changed (limit_changed, no amounts), turned off or on, deactivated for good, changed (another field), deleted',
+        'What changed: added, moved into or out of the fleet, given to or taken back from a member, renamed, its monthly limit or a usage limit changed (limit_changed, no amounts), where it may charge changed (scope_changed, no sites), turned off or on, deactivated for good, changed (another field), deleted',
       ),
     reason: z
       .enum(['member_left'])
@@ -159,6 +167,7 @@ const createBody = z.object({
   tokenType: cardTypeSchema.default('ISO14443').describe('OCPP IdToken type (ISO14443 default)'),
   label: labelSchema.nullable().optional(),
   monthlyLimitCents: monthlyLimitSchema,
+  ...cardUsageBodyFields,
   driverId: ID_PARAMS.driverId
     .nullable()
     .optional()
@@ -171,6 +180,7 @@ const createBody = z.object({
 const updateBody = z.object({
   label: labelSchema.nullable().optional(),
   monthlyLimitCents: monthlyLimitSchema,
+  ...cardUsageBodyFields,
   isActive: z.boolean().optional().describe('Turn the card on or off'),
   driverId: ID_PARAMS.driverId
     .nullable()
@@ -190,6 +200,10 @@ const cardColumns = {
   driverFirstName: drivers.firstName,
   driverLastName: drivers.lastName,
   monthlyLimitCents: driverTokens.monthlyLimitCents,
+  chargeScope: driverTokens.chargeScope,
+  dailySessionLimit: driverTokens.dailySessionLimit,
+  concurrentSessionLimit: driverTokens.concurrentSessionLimit,
+  monthlyEnergyLimitKwh: driverTokens.monthlyEnergyLimitKwh,
   createdAt: driverTokens.createdAt,
   updatedAt: driverTokens.updatedAt,
 };
@@ -206,6 +220,10 @@ interface CardRow {
   driverFirstName: string | null;
   driverLastName: string | null;
   monthlyLimitCents: number | null;
+  chargeScope: string;
+  dailySessionLimit: number | null;
+  concurrentSessionLimit: number | null;
+  monthlyEnergyLimitKwh: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -225,7 +243,11 @@ async function cardSpend(
   return cardsMonthSpend(client, [...tokenIds]);
 }
 
-function cardView(row: CardRow, spent: Map<string, number> | null) {
+function cardView(
+  row: CardRow,
+  spent: Map<string, number> | null,
+  chargeSites: ReadonlyMap<string, string[]>,
+) {
   return {
     id: row.id,
     idToken: row.idToken,
@@ -239,10 +261,23 @@ function cardView(row: CardRow, spent: Map<string, number> | null) {
         ? null
         : { id: row.driverId, firstName: row.driverFirstName, lastName: row.driverLastName },
     monthlyLimitCents: row.monthlyLimitCents,
+    chargeScope: row.chargeScope,
+    chargeSiteIds: chargeSites.get(row.id) ?? [],
+    dailySessionLimit: row.dailySessionLimit,
+    concurrentSessionLimit: row.concurrentSessionLimit,
+    monthlyEnergyLimitKwh: row.monthlyEnergyLimitKwh,
     monthSpentCents: spent == null ? null : (spent.get(row.id) ?? 0),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+async function cardViewOf(request: FastifyRequest, card: CardRow) {
+  const [spent, chargeSites] = await Promise.all([
+    cardSpend(request, [card.id]),
+    tokenService.chargeSitesOfTokens([card.id]),
+  ]);
+  return cardView(card, spent, chargeSites);
 }
 
 async function findCard(fleetId: string, tokenId: string): Promise<CardRow | null> {
@@ -389,6 +424,21 @@ async function sendCardWriteError(
   return false;
 }
 
+const cardSitesResponse = z
+  .object({
+    data: z
+      .array(
+        z
+          .object({
+            id: z.string().describe('Site ID'),
+            name: z.string().describe('Site name'),
+          })
+          .loose(),
+      )
+      .describe("The sites holding the fleet's stations, sorted by name then id"),
+  })
+  .loose();
+
 export function fleetCardRoutes(app: FastifyInstance): void {
   app.get(
     '/fleets/:id/cards',
@@ -435,11 +485,12 @@ export function fleetCardRoutes(app: FastifyInstance): void {
           .from(driverTokens)
           .where(where),
       ]);
-      const spent = await cardSpend(
-        request,
-        rows.map((row) => row.id),
-      );
-      const data = rows.map((row) => cardView(row, spent));
+      const ids = rows.map((row) => row.id);
+      const [spent, chargeSites] = await Promise.all([
+        cardSpend(request, ids),
+        tokenService.chargeSitesOfTokens(ids),
+      ]);
+      const data = rows.map((row) => cardView(row, spent, chargeSites));
       return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
         (typeof data)[number]
       >;
@@ -487,6 +538,32 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         page,
         limit,
       );
+    },
+  );
+
+  app.get(
+    '/fleets/:id/card-sites',
+    {
+      onRequest: [authorize('fleets:read', 'fleetCards:write')],
+      config: { fleetScope: true },
+      schema: {
+        tags: ['Fleets'],
+        summary: 'List the sites a fleet RFID card may be limited to',
+        description:
+          'The sites that hold at least one station of the fleet, sorted by name, at most 100 (the most sites a card takes): the sites a fleet user may choose for a fleet RFID card of charge scope sites. Each item is the site id and name only. A fleet user reads only its assigned fleets; a user restricted to some sites gets 404 FLEET_NOT_FOUND, like other fleet card writes.',
+        operationId: 'listFleetCardSites',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(fleetParams),
+        response: {
+          200: itemResponse(cardSitesResponse),
+          404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof fleetParams>;
+      if ((await fleetScopeOf(request, reply, id, true)) == null) return;
+      return { data: await sitesOfFleetStations(id) };
     },
   );
 
@@ -542,6 +619,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
             ...(body.monthlyLimitCents !== undefined
               ? { monthlyLimitCents: body.monthlyLimitCents }
               : {}),
+            ...sentCardUsageFields(body),
           },
           tokenService.tokenActorOf(getAuditActor(request)),
           { fleet: scope },
@@ -552,7 +630,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
       }
       const card = token == null ? null : await findCard(id, token.id);
       if (card == null) throw new Error('Fleet card insert returned no row');
-      await reply.status(201).send(cardView(card, await cardSpend(request, [card.id])));
+      await reply.status(201).send(await cardViewOf(request, card));
     },
   );
 
@@ -641,7 +719,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Change an RFID card of a fleet',
         description:
-          'Renames the card, turns it on or off, sets its monthly spending limit, or gives it to an active member of the fleet (driverId null takes it back). The value and type never change here. A card an operator turned off cannot be turned on by a fleet user (403 TOKEN_BLOCKED_BY_OPERATOR), and a deactivated card cannot be turned on again here (409 FLEET_CARD_DEACTIVATED). A body without a key answers 400.',
+          'Renames the card, turns it on or off, sets its monthly spending limit, where it may charge (chargeScope, chargeSiteIds) and its usage limits, or gives it to an active member of the fleet (driverId null takes it back). The value and type never change here. A card an operator turned off cannot be turned on by a fleet user (403 TOKEN_BLOCKED_BY_OPERATOR), and a deactivated card cannot be turned on again here (409 FLEET_CARD_DEACTIVATED). A body without a key answers 400.',
         operationId: 'updateFleetCard',
         security: [{ bearerAuth: [] }],
         params: zodSchema(cardParams),
@@ -673,10 +751,12 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         body.label === undefined &&
         body.isActive === undefined &&
         body.driverId === undefined &&
-        body.monthlyLimitCents === undefined
+        body.monthlyLimitCents === undefined &&
+        Object.keys(sentCardUsageFields(body)).length === 0
       ) {
         await reply.status(400).send({
-          error: 'Send label, isActive, driverId or monthlyLimitCents',
+          error:
+            'Send label, isActive, driverId, monthlyLimitCents, chargeScope, chargeSiteIds or a usage limit',
           code: 'VALIDATION_ERROR',
         });
         return;
@@ -693,6 +773,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
             ...(body.monthlyLimitCents !== undefined
               ? { monthlyLimitCents: body.monthlyLimitCents }
               : {}),
+            ...sentCardUsageFields(body),
           },
           tokenService.tokenActorOf(getAuditActor(request)),
           { fleet: scope },
@@ -710,7 +791,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         await reply.status(404).send(TOKEN_NOT_FOUND);
         return;
       }
-      return cardView(card, await cardSpend(request, [card.id]));
+      return cardViewOf(request, card);
     },
   );
 
@@ -752,8 +833,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         await reply.status(403).send(REVOKE_REFUSED);
         return;
       }
-      if (current.revokedAt != null && !current.isActive)
-        return cardView(current, await cardSpend(request, [current.id]));
+      if (current.revokedAt != null && !current.isActive) return cardViewOf(request, current);
       const updated = await tokenService.updateToken(
         tokenId,
         { isActive: false, revokedReason: FLEET_CARD_DEACTIVATE_REASON },
@@ -765,7 +845,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         await reply.status(404).send(TOKEN_NOT_FOUND);
         return;
       }
-      return cardView(card, await cardSpend(request, [card.id]));
+      return cardViewOf(request, card);
     },
   );
 }

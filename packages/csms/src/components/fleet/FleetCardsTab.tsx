@@ -63,6 +63,19 @@ import {
   monthlyLimitInput,
   parseMonthlyLimitInput,
 } from '@/components/fleet/FleetCardMonthlyLimitField';
+import type { FleetCardChargeScope } from '@evtivity/lib/fleet-usage-limits';
+import {
+  chargeSitesValid,
+  CARD_USAGE_LIMIT_FIELDS,
+  FleetCardChargeScopeField,
+  FleetCardScopeText,
+  FleetCardUsageLimitFields,
+  isSameSiteSet,
+  parseUsageLimits,
+  usageLimitInput,
+  type CardUsageLimitField,
+  type CardUsageLimitInputs,
+} from '@/components/fleet/FleetCardChargeFields';
 
 export type FleetCardStatus = 'active' | 'suspended' | 'deactivated';
 
@@ -78,11 +91,30 @@ export interface FleetCard {
   monthlyLimitCents: number | null;
   /** Null without payments:read, or for a site-restricted operator. */
   monthSpentCents: number | null;
+  chargeScope: FleetCardChargeScope;
+  chargeSiteIds: string[];
+  dailySessionLimit: number | null;
+  concurrentSessionLimit: number | null;
+  monthlyEnergyLimitKwh: number | null;
   createdAt: string;
   updatedAt: string;
 }
 
 const PAGE_SIZE = 10;
+
+const EMPTY_USAGE_INPUTS: CardUsageLimitInputs = {
+  dailySessionLimit: '',
+  concurrentSessionLimit: '',
+  monthlyEnergyLimitKwh: '',
+};
+
+function cardUsageInputs(card: Pick<FleetCard, CardUsageLimitField>): CardUsageLimitInputs {
+  return {
+    dailySessionLimit: usageLimitInput(card.dailySessionLimit),
+    concurrentSessionLimit: usageLimitInput(card.concurrentSessionLimit),
+    monthlyEnergyLimitKwh: usageLimitInput(card.monthlyEnergyLimitKwh),
+  };
+}
 
 const STATUS_VARIANT: Record<FleetCardStatus, 'success' | 'warning' | 'outline'> = {
   active: 'success',
@@ -155,7 +187,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
 
   const rows = data?.data ?? [];
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
-  const colSpan = 7;
+  const colSpan = 8;
   // A fleet without any card yet: the empty list says how to start and holds the add actions.
   const noCardsYet = !isLoading && !isError && rows.length === 0 && search === '';
   const showHeaderActions = canWrite && !noCardsYet;
@@ -226,6 +258,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
                   <TableHead>{t('tokens.label')}</TableHead>
                   <TableHead>{t('fleets.cards.member')}</TableHead>
                   <TableHead>{t('common.status')}</TableHead>
+                  <TableHead>{t('fleets.cards.chargeScope.column')}</TableHead>
                   <TableHead>{t('fleets.cards.monthlyLimit.column')}</TableHead>
                   <TableHead className="text-right">{t('common.actions')}</TableHead>
                 </TableRow>
@@ -266,6 +299,12 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
                       <Badge variant={STATUS_VARIANT[card.status]}>
                         {t(`fleets.cards.status.${card.status}`)}
                       </Badge>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <FleetCardScopeText
+                        scope={card.chargeScope}
+                        siteCount={card.chargeSiteIds.length}
+                      />
                     </TableCell>
                     <TableCell className="whitespace-nowrap tabular-nums">
                       <FleetCardMonthSpend
@@ -386,9 +425,13 @@ function FleetCardAddDialog({
   const [label, setLabel] = useState('');
   const [member, setMember] = useState<FleetMemberSelection | null>(null);
   const [limit, setLimit] = useState('');
+  const [scope, setScope] = useState<FleetCardChargeScope>('network');
+  const [siteIds, setSiteIds] = useState<string[]>([]);
+  const [usage, setUsage] = useState<CardUsageLimitInputs>(EMPTY_USAGE_INPUTS);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const currency = useCompanyCurrency().currency ?? '';
   const limitCents = parseMonthlyLimitInput(limit);
+  const usageLimits = parseUsageLimits(usage);
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -398,6 +441,13 @@ function FleetCardAddDialog({
         ...(label.trim() !== '' ? { label: label.trim() } : {}),
         ...(member != null ? { driverId: member.id } : {}),
         ...(typeof limitCents === 'number' ? { monthlyLimitCents: limitCents } : {}),
+        chargeScope: scope,
+        ...(scope === 'sites' ? { chargeSiteIds: siteIds } : {}),
+        ...Object.fromEntries(
+          CARD_USAGE_LIMIT_FIELDS.flatMap(({ field }) =>
+            usageLimits.values[field] != null ? [[field, usageLimits.values[field]]] : [],
+          ),
+        ),
       }),
     onSuccess: () => {
       savedToast();
@@ -409,6 +459,9 @@ function FleetCardAddDialog({
   const errors: Record<string, string> = {};
   if (idToken.trim() === '') errors['idToken'] = t('validation.required');
   if (limitCents === 'invalid') errors['limit'] = t('fleets.cards.monthlyLimit.invalid');
+  if (!chargeSitesValid(scope, siteIds))
+    errors['sites'] = t('fleets.cards.chargeScope.sitesRequired');
+  if (usageLimits.invalid.length > 0) errors['usage'] = 'invalid';
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
@@ -501,6 +554,30 @@ function FleetCardAddDialog({
               currency={currency}
               error={hasSubmitted ? errors['limit'] : undefined}
             />
+            <FleetCardChargeScopeField
+              idPrefix="fleet-card"
+              fleetId={fleetId}
+              scope={scope}
+              onScopeChange={(value) => {
+                setScope(value);
+                mutation.reset();
+              }}
+              siteIds={siteIds}
+              onSiteIdsChange={(ids) => {
+                setSiteIds(ids);
+                mutation.reset();
+              }}
+              error={hasSubmitted ? errors['sites'] : undefined}
+            />
+            <FleetCardUsageLimitFields
+              idPrefix="fleet-card"
+              values={usage}
+              onChange={(field, value) => {
+                setUsage((prev) => ({ ...prev, [field]: value }));
+                mutation.reset();
+              }}
+              invalid={hasSubmitted ? usageLimits.invalid : []}
+            />
           </DialogBody>
           {mutation.isError && (
             <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
@@ -540,10 +617,17 @@ function FleetCardEditDialog({
   const [member, setMember] = useState<FleetMemberSelection | null>(cardMember(card));
   const [isActive, setIsActive] = useState(card.isActive);
   const [limit, setLimit] = useState(monthlyLimitInput(card.monthlyLimitCents));
+  const [scope, setScope] = useState<FleetCardChargeScope>(card.chargeScope);
+  const [siteIds, setSiteIds] = useState<string[]>(card.chargeSiteIds);
+  const [usage, setUsage] = useState<CardUsageLimitInputs>(cardUsageInputs(card));
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const currency = useCompanyCurrency().currency ?? '';
   const limitCents = parseMonthlyLimitInput(limit);
   const limitError = limitCents === 'invalid' ? t('fleets.cards.monthlyLimit.invalid') : undefined;
+  const usageLimits = parseUsageLimits(usage);
+  const sitesError = chargeSitesValid(scope, siteIds)
+    ? undefined
+    : t('fleets.cards.chargeScope.sitesRequired');
 
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -558,9 +642,19 @@ function FleetCardEditDialog({
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (limitCents === 'invalid') return;
+    if (limitCents === 'invalid' || sitesError != null || usageLimits.invalid.length > 0) return;
     const body: Record<string, unknown> = {};
     if (limitCents !== card.monthlyLimitCents) body['monthlyLimitCents'] = limitCents;
+    if (scope !== card.chargeScope) body['chargeScope'] = scope;
+    if (scope === 'sites') {
+      if (scope !== card.chargeScope || !isSameSiteSet(siteIds, card.chargeSiteIds)) {
+        body['chargeScope'] = scope;
+        body['chargeSiteIds'] = siteIds;
+      }
+    }
+    for (const { field } of CARD_USAGE_LIMIT_FIELDS) {
+      if (usageLimits.values[field] !== card[field]) body[field] = usageLimits.values[field];
+    }
     const nextLabel = label.trim() === '' ? null : label.trim();
     if (nextLabel !== card.label) body['label'] = nextLabel;
     const nextDriver = member?.id ?? null;
@@ -661,6 +755,30 @@ function FleetCardEditDialog({
                 currency={currency}
               />
             </p>
+            <FleetCardChargeScopeField
+              idPrefix="fleet-card-edit"
+              fleetId={fleetId}
+              scope={scope}
+              onScopeChange={(value) => {
+                setScope(value);
+                mutation.reset();
+              }}
+              siteIds={siteIds}
+              onSiteIdsChange={(ids) => {
+                setSiteIds(ids);
+                mutation.reset();
+              }}
+              error={hasSubmitted ? sitesError : undefined}
+            />
+            <FleetCardUsageLimitFields
+              idPrefix="fleet-card-edit"
+              values={usage}
+              onChange={(field, value) => {
+                setUsage((prev) => ({ ...prev, [field]: value }));
+                mutation.reset();
+              }}
+              invalid={hasSubmitted ? usageLimits.invalid : []}
+            />
           </DialogBody>
           {mutation.isError && (
             <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>

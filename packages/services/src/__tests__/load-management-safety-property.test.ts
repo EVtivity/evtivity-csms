@@ -59,15 +59,14 @@ vi.mock('@evtivity/lib/pubsub-instance', async () => {
   };
 });
 
-import { computeHierarchicalAllocation } from '../load-management-allocation.js';
+import { computeHierarchicalAllocation } from '../load-management-rules.js';
 import {
   dispatchAllocationSend,
   LOAD_MANAGEMENT_CUT_CONFIRM_MS,
   limitSendCommand,
   prepareAllocationSend,
 } from '../load-management-send.js';
-import { reservedStationLimitsKw } from '../load-management-site-allocation.js';
-import { startAllowances } from '../load-management-allowances.js';
+import { idleLimits, reservedStationLimitsKw } from '../load-management-rules.js';
 import {
   type AllocationResult,
   type HierarchyNode,
@@ -254,8 +253,8 @@ async function runSite(models: StationModel[], cycles: number): Promise<void> {
       return sum + Math.min(might ?? m.maxKw, m.maxKw);
     }, 0);
     if (counted > CIRCUIT_KW) return;
-    // Idle stations hold their start allowance as a fixed load, as the cycle does.
-    const allowances = startAllowances(hierarchy, 'equal_share', stations, reservedKw, new Map());
+    // Idle stations are sent 0, as the cycle does (no start allowance).
+    const allowances = idleLimits(stations, reservedKw, new Set());
     const fixedKw = new Map(reservedKw);
     for (const a of allowances) fixedKw.set(a.stationDbId, a.allocatedKw);
     const allocations = [

@@ -110,7 +110,10 @@ export const DRIVER_WATCH_EVENTS = ['watch.StationAvailable'] as const;
 
 export const DRIVER_PREPAID_EVENTS = ['prepaid.LowCredit', 'prepaid.CreditExhausted'] as const;
 
-export const DRIVER_FLEET_EVENTS = ['fleet.AccountBillingChanged'] as const;
+export const DRIVER_FLEET_EVENTS = [
+  'fleet.AccountBillingChanged',
+  'fleet.InvitationExistingDriver',
+] as const;
 
 // All driver-facing event types (for backward compat)
 export const DRIVER_EVENT_TYPES = [
@@ -158,10 +161,12 @@ export const OPERATOR_LOAD_MANAGEMENT_EVENTS = ['loadManagement.StationHeldCharg
 // Site host events: notifications sent to a site's contact
 export const SITE_HOST_EVENTS = ['site.PayoutOnboarding'] as const;
 
-// Fleet billing alerts: sent to a fleet's billing contacts and the operators who manage fleets
+// Fleet billing alerts: sent to a fleet's billing contacts, fleet managers and the operators who manage fleets
 export const FLEET_BILLING_SYSTEM_EVENTS = [
   'fleet.CreditLimitWarning',
   'fleet.CreditLimitReached',
+  'fleet.UsageLimitWarning',
+  'fleet.UsageLimitReached',
   'fleet.InvoiceRunFailed',
   'fleet.BillingTaxIdChanged',
 ] as const;
@@ -171,6 +176,14 @@ export const FLEET_MANAGER_EVENTS = [
   'fleet.ManagerCreditLimitWarning',
   'fleet.ManagerCreditLimitReached',
   'fleet.ManagerInvoiceIssued',
+] as const;
+
+// Fleet invitations: the registration link to an invited address, and the notices to the inviter
+export const FLEET_INVITATION_EVENTS = [
+  'fleet.InvitationNewDriver',
+  'fleet.InvitationAccepted',
+  'fleet.InvitationDeclined',
+  'fleet.InvitationExpired',
 ] as const;
 
 // Depot departure alerts: sent to the operators who manage fleets at the depot
@@ -207,6 +220,7 @@ export const OPERATOR_EVENT_TYPES = [
   ...SITE_HOST_EVENTS,
   ...FLEET_BILLING_SYSTEM_EVENTS,
   ...FLEET_MANAGER_EVENTS,
+  ...FLEET_INVITATION_EVENTS,
   ...FLEET_DEPARTURE_EVENTS,
   ...FLEET_INVOICE_EVENTS,
   ...OPERATOR_AI_EVENTS,
@@ -1164,6 +1178,50 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'warningPercent', description: 'Warning percent of the credit limit (e.g. 80)' },
     { name: 'currency', description: 'Currency code' },
   ],
+  'fleet.UsageLimitWarning': [
+    { name: 'firstName', description: 'Recipient first name' },
+    { name: 'lastName', description: 'Recipient last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    {
+      name: 'limitKind',
+      description:
+        'Limit kind: daily_sessions, concurrent_sessions, energy, pool_spend or member_spend',
+    },
+    { name: 'limitLabel', description: 'Name of the limit in the template language' },
+    { name: 'scope', description: 'Whose limit it is: card, fleet or member' },
+    { name: 'isCardLimit', description: 'True for a limit of one RFID card' },
+    { name: 'isMemberLimit', description: 'True for the limit of one fleet member' },
+    { name: 'cardLabel', description: 'Label of the RFID card (empty without a label)' },
+    { name: 'memberName', description: 'Name of the fleet member (member limits only)' },
+    {
+      name: 'limitFormatted',
+      description: 'The limit: an amount with currency, kWh or a number of sessions',
+    },
+    { name: 'usedFormatted', description: 'What was used of the limit, in the same unit' },
+    { name: 'warningPercent', description: 'Alert percent of the fleet (e.g. 80)' },
+  ],
+  'fleet.UsageLimitReached': [
+    { name: 'firstName', description: 'Recipient first name' },
+    { name: 'lastName', description: 'Recipient last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    {
+      name: 'limitKind',
+      description:
+        'Limit kind: daily_sessions, concurrent_sessions, energy, pool_spend or member_spend',
+    },
+    { name: 'limitLabel', description: 'Name of the limit in the template language' },
+    { name: 'scope', description: 'Whose limit it is: card, fleet or member' },
+    { name: 'isCardLimit', description: 'True for a limit of one RFID card' },
+    { name: 'isMemberLimit', description: 'True for the limit of one fleet member' },
+    { name: 'cardLabel', description: 'Label of the RFID card (empty without a label)' },
+    { name: 'memberName', description: 'Name of the fleet member (member limits only)' },
+    {
+      name: 'limitFormatted',
+      description: 'The limit: an amount with currency, kWh or a number of sessions',
+    },
+    { name: 'usedFormatted', description: 'What was used of the limit, in the same unit' },
+    { name: 'warningPercent', description: 'Alert percent of the fleet (e.g. 80)' },
+  ],
   'fleet.ManagerCreditLimitWarning': [
     { name: 'firstName', description: 'Fleet user first name' },
     { name: 'lastName', description: 'Fleet user last name' },
@@ -1193,6 +1251,51 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'limitCents', description: 'Credit limit in cents' },
     { name: 'warningPercent', description: 'Warning percent of the credit limit (e.g. 80)' },
     { name: 'currency', description: 'Currency code' },
+  ],
+  'fleet.InvitationNewDriver': [
+    { name: 'email', description: 'The invited email address' },
+    { name: 'fleetName', description: 'Fleet name' },
+    {
+      name: 'fleetCompanyName',
+      description: 'The company of the fleet (its billing name, else the fleet name)',
+    },
+    { name: 'inviterName', description: 'Who sent the invitation' },
+    {
+      name: 'registerUrl',
+      description: 'Link to register in the driver portal and join the fleet',
+    },
+    { name: 'expiresInDays', description: 'Days until the invitation expires' },
+  ],
+  'fleet.InvitationExistingDriver': [
+    { name: 'firstName', description: 'Driver first name' },
+    { name: 'lastName', description: 'Driver last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    {
+      name: 'fleetCompanyName',
+      description: 'The company of the fleet (its billing name, else the fleet name)',
+    },
+    { name: 'inviterName', description: 'Who sent the invitation' },
+    { name: 'invitationsUrl', description: 'Link to the invitations page of the driver portal' },
+    { name: 'expiresInDays', description: 'Days until the invitation expires' },
+  ],
+  'fleet.InvitationAccepted': [
+    { name: 'firstName', description: 'Inviter first name' },
+    { name: 'lastName', description: 'Inviter last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    { name: 'inviteeEmail', description: 'The invited email address' },
+    { name: 'driverName', description: 'Name of the driver who joined' },
+  ],
+  'fleet.InvitationDeclined': [
+    { name: 'firstName', description: 'Inviter first name' },
+    { name: 'lastName', description: 'Inviter last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    { name: 'inviteeEmail', description: 'The invited email address' },
+  ],
+  'fleet.InvitationExpired': [
+    { name: 'firstName', description: 'Inviter first name' },
+    { name: 'lastName', description: 'Inviter last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    { name: 'inviteeEmail', description: 'The invited email address' },
   ],
   'fleet.ManagerInvoiceIssued': [
     { name: 'firstName', description: 'Fleet user first name' },

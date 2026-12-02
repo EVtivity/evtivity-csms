@@ -110,8 +110,8 @@ export function modelOf(spec: StationSpec, index: number, site: SiteSpec): Model
     minPowerKw: spec.evses.some((e) => e.dc) ? spec.minPowerKw : 0,
     refusesStationMax: spec.refusesStationMax,
     ...(spec.refusesCredit === true ? { refusesCredit: true } : {}),
-    // No station is trusted to pause a car: each AC car keeps its 6 A (D6).
-    pauseIgnored: true,
+    // Half the stations keep a paused car at 6 A (R4 ends that session after its first reading).
+    pauseIgnored: spec.ignoresPause !== false,
     keepsTxDefaultMs: spec.keepsTxDefaultMs ?? null,
     climbsAfterMs: spec.climbsAfterMs ?? null,
     reportsProfileId: spec.protocol !== 'ocpp1.6' && spec.reportsProfileId === true,

@@ -98,6 +98,8 @@ vi.mock('@evtivity/database', async () => ({
     email: 'email',
   },
   pncContracts: { driverTokenId: 'driverTokenId', status: 'status' },
+  driverTokenChargeSites: { tokenId: 'dtcs.tokenId', siteId: 'dtcs.siteId' },
+  sites: { id: 'sites.id', name: 'sites.name' },
   fleets: { id: 'fleets.id', name: 'fleets.name' },
   fleetDrivers: { id: 'fd.id', fleetId: 'fd.fleetId', driverId: 'fd.driverId' },
   driverTokenTombstones: { idToken: 'idToken', tokenType: 'tokenType' },
@@ -170,6 +172,16 @@ vi.mock('../lib/fleet-scope.js', () => ({
   isFleetUser: vi.fn(() => Promise.resolve(siteScope.fleetUser)),
 }));
 
+// The sites holding the fleet's stations: by default every site asked for.
+const sitesOfFleetStationsMock = vi.hoisted(() =>
+  vi.fn((_fleetId: string, ids?: readonly string[]) =>
+    Promise.resolve((ids ?? []).map((id) => ({ id, name: id }))),
+  ),
+);
+vi.mock('../lib/fleet-station-sites.js', () => ({
+  sitesOfFleetStations: sitesOfFleetStationsMock,
+}));
+
 const publishOcpiTokenPushMock = vi.fn().mockResolvedValue(undefined);
 vi.mock('../lib/ocpi-token-push.js', () => ({
   publishOcpiTokenPush: (...args: unknown[]) => publishOcpiTokenPushMock(...args) as unknown,
@@ -216,6 +228,7 @@ import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import * as databaseModule from '@evtivity/database';
 import { isFleetEnabled } from '@evtivity/database';
 import { tokenLabelProblem } from '../lib/token-label.js';
+import { ValidationError } from '@evtivity/lib';
 
 beforeEach(() => {
   dbResults = [];
@@ -289,7 +302,22 @@ describe('getToken', () => {
 
     const result = await getToken('t1');
 
-    expect(result).toEqual(token);
+    // A card without a fleet has no charge sites and reads none.
+    expect(result).toEqual({ ...token, chargeSiteIds: [] });
+    expect(dbCallIndex).toBe(1);
+  });
+
+  it('returns the charge sites of a fleet card', async () => {
+    const token = { id: 't1', idToken: 'TOKEN1', tokenType: 'ISO14443', fleetId: 'flt_1' };
+    setupDbResults(
+      [token],
+      [
+        { tokenId: 't1', siteId: 'sit_a' },
+        { tokenId: 't1', siteId: 'sit_b' },
+      ],
+    );
+
+    expect(await getToken('t1')).toEqual({ ...token, chargeSiteIds: ['sit_a', 'sit_b'] });
   });
 
   it('returns null when not found', async () => {
@@ -1975,8 +2003,8 @@ describe('fleet RFID cards', () => {
         expect.anything(),
         expect.anything(),
       );
-      // A card a member holds reaches roaming partners like the member's own cards.
-      expect(publishOcpiTokenPushMock).toHaveBeenCalledWith({ tokenIds: ['dtk_1'] });
+      // A fleet card never charges on a partner network, held by a member or not.
+      expect(publishOcpiTokenPushMock).not.toHaveBeenCalled();
     });
 
     it('sends a fleet card no member holds to no roaming partner', async () => {
@@ -2046,10 +2074,10 @@ describe('fleet RFID cards', () => {
     it('takes only the label, status and member through the fleet routes', async () => {
       await expect(
         updateToken('dtk_1', { idToken: 'OTHER' }, operator, fleetUserScope),
-      ).rejects.toThrow('label, status, member and monthly limit only');
+      ).rejects.toThrow('label, status, member, monthly limit, charge scope and usage limits only');
       await expect(
         updateToken('dtk_1', { fleetId: null }, operator, fleetUserScope),
-      ).rejects.toThrow('label, status, member and monthly limit only');
+      ).rejects.toThrow('label, status, member, monthly limit, charge scope and usage limits only');
     });
 
     it('never lets a fleet user lift an operator block or bring back a revoked card', async () => {
@@ -2137,8 +2165,10 @@ describe('fleet RFID cards', () => {
     it('revokes a card an operator suspended on the fleet delete and audits it as revoked', async () => {
       const captured = captureTx();
       const suspended = { ...card, isActive: false, deactivatedBy: 'fleet' };
+      // the locked card, its charge sites, then the update
       setupDbResults(
         [suspended],
+        [],
         [
           {
             ...suspended,
@@ -2179,6 +2209,7 @@ describe('fleet RFID cards', () => {
       // current, fleet billing, fleet member check (driver, membership), active driver, collision, update
       setupDbResults(
         [{ ...card, driverId: 'drv_1' }],
+        [],
         [FLEET_ROW],
         [OWNER_ROW],
         [{ id: 1 }],
@@ -2216,6 +2247,7 @@ describe('fleet RFID cards', () => {
       captureTx();
       setupDbResults(
         [{ ...card, driverId: 'drv_1' }],
+        [],
         [FLEET_ROW],
         [OWNER_ROW],
         [{ id: 1 }],
@@ -2239,6 +2271,7 @@ describe('fleet RFID cards', () => {
       captureTx();
       setupDbResults(
         [{ ...card, driverId: null }],
+        [],
         [{ ...FLEET_ROW, accountBillingEnabled: false }],
       );
       await expect(
@@ -2250,6 +2283,7 @@ describe('fleet RFID cards', () => {
       captureTx();
       setupDbResults(
         [{ ...card, driverId: 'drv_1' }],
+        [],
         [],
         [{ ...card, id: 'dtk_1', driverId: null }],
       );
@@ -2363,6 +2397,411 @@ describe('fleet RFID cards', () => {
         throw new Error('db down');
       });
       await expect(markFleetCardListsChanged('flt_1')).resolves.toBeUndefined();
+    });
+  });
+});
+
+describe('fleet card charge scope and usage limits', () => {
+  const operator = { type: 'operator' as const, userId: 'usr_1' };
+  const fleetUserScope = { fleet: { fleetId: 'flt_1', byFleetUser: true } };
+  const usage = {
+    chargeScope: 'network',
+    dailySessionLimit: null,
+    concurrentSessionLimit: null,
+    monthlyEnergyLimitKwh: null,
+  };
+  const card = {
+    id: 'dtk_1',
+    idToken: 'CARD-1',
+    tokenType: 'ISO14443',
+    driverId: null,
+    label: 'Van 12',
+    isActive: true,
+    expiresAt: null,
+    revokedReason: null,
+    deactivatedBy: null,
+    prepaidBalanceCents: null,
+    vehicleId: null,
+    fleetId: 'flt_1',
+    monthlyLimitCents: null,
+    revokedAt: null,
+    ...usage,
+  };
+
+  /** One transaction whose update SET, insert VALUES and deletes are recorded. */
+  function captureTx() {
+    const captured = {
+      set: vi.fn(),
+      values: vi.fn(),
+      deleted: vi.fn(),
+      select: vi.fn(() => makeChain()),
+    };
+    vi.mocked(databaseModule.db.transaction).mockImplementationOnce((async (
+      fn: (tx: unknown) => Promise<unknown>,
+    ) => {
+      const update = vi.fn(() => {
+        const chain = makeChain();
+        chain['set'] = vi.fn((v: unknown) => {
+          captured.set(v);
+          return chain;
+        });
+        return chain;
+      });
+      const insert = vi.fn((table: unknown) => {
+        const chain = makeChain();
+        chain['values'] = vi.fn((v: unknown) => {
+          captured.values(table, v);
+          return chain;
+        });
+        return chain;
+      });
+      const del = vi.fn((table: unknown) => {
+        captured.deleted(table);
+        return makeChain();
+      });
+      return fn({ select: captured.select, insert, update, delete: del });
+    }) as never);
+    return captured;
+  }
+
+  function auditCall(action: string) {
+    return vi
+      .mocked(databaseModule.writeAudit)
+      .mock.calls.find((c) => (c[1] as { action: string }).action === action)?.[1] as
+      | { before?: Record<string, unknown>; after: Record<string, unknown> }
+      | undefined;
+  }
+
+  beforeEach(() => {
+    sitesOfFleetStationsMock.mockClear();
+  });
+
+  describe('only a fleet card takes a scope, sites or a usage limit', () => {
+    it.each([
+      ['chargeScope', { chargeScope: 'sites' as const }],
+      ['chargeScope', { chargeScope: 'fleet_stations' as const }],
+      ['chargeSiteIds', { chargeSiteIds: ['sit_000000000001'] }],
+      ['dailySessionLimit', { dailySessionLimit: 5 }],
+      ['concurrentSessionLimit', { concurrentSessionLimit: 1 }],
+      ['monthlyEnergyLimitKwh', { monthlyEnergyLimitKwh: 100 }],
+    ])('refuses %s on a card without a fleet, before any read', async (field, extra) => {
+      const err = await createToken(
+        { idToken: 'CARD-1', tokenType: 'ISO14443', ...extra },
+        operator,
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ValidationError);
+      expect(err).toMatchObject({ details: { field } });
+      expect(databaseModule.db.select).not.toHaveBeenCalled();
+    });
+
+    it('accepts the network scope on a card without a fleet', async () => {
+      setupDbResults([], [], [{ ...card, fleetId: null }]);
+      await expect(
+        createToken({ idToken: 'CARD-1', tokenType: 'ISO14443', chargeScope: 'network' }, operator),
+      ).resolves.toMatchObject({ id: 'dtk_1' });
+    });
+
+    it.each([
+      ['dailySessionLimit', 0],
+      ['dailySessionLimit', 1001],
+      ['concurrentSessionLimit', 101],
+      ['monthlyEnergyLimitKwh', 1_000_001],
+      ['monthlyEnergyLimitKwh', 1.5],
+    ])('refuses %s %s on a fleet card as out of range', async (field, value) => {
+      await expect(
+        createToken(
+          { idToken: 'CARD-1', tokenType: 'ISO14443', fleetId: 'flt_1', [field]: value },
+          operator,
+        ),
+      ).rejects.toMatchObject({ details: { field } });
+      expect(databaseModule.db.select).not.toHaveBeenCalled();
+    });
+
+    it('refuses a scope or a limit without fleetCards:write', async () => {
+      for (const extra of [
+        { chargeScope: 'sites' as const },
+        { chargeSiteIds: ['sit_000000000001'] },
+        { monthlyEnergyLimitKwh: 10 },
+      ]) {
+        await expect(
+          createToken({ idToken: 'CARD-1', tokenType: 'ISO14443', ...extra }, operator, {
+            fleetCardsWrite: false,
+          }),
+        ).rejects.toBeInstanceOf(FleetCardPermissionError);
+      }
+      expect(databaseModule.db.select).not.toHaveBeenCalled();
+    });
+
+    it('refuses a driver sending a scope or a limit on its card', async () => {
+      for (const extra of [{ chargeScope: 'network' as const }, { dailySessionLimit: null }]) {
+        await expect(
+          updateToken('dtk_1', extra, { type: 'driver', driverId: 'drv_1' }),
+        ).rejects.toBeInstanceOf(TokenManagedByFleetError);
+      }
+      expect(databaseModule.db.transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sites of a card of scope sites', () => {
+    it('lets a fleet user name only sites holding a station of the fleet, before the value lookup', async () => {
+      sitesOfFleetStationsMock.mockResolvedValueOnce([{ id: 'sit_a', name: 'A' }]);
+      // the precheck transaction: fleet FOR SHARE
+      setupDbResults([{ id: 'flt_1', accountBillingEnabled: true }]);
+      const tx = captureTx();
+      const err = await createToken(
+        {
+          idToken: 'CARD-1',
+          tokenType: 'ISO14443',
+          chargeScope: 'sites',
+          chargeSiteIds: ['sit_a', 'sit_other'],
+        },
+        operator,
+        fleetUserScope,
+      ).catch((e: unknown) => e);
+      expect(err).toMatchObject({ details: { field: 'chargeSiteIds' } });
+      expect(sitesOfFleetStationsMock).toHaveBeenCalledWith(
+        'flt_1',
+        ['sit_a', 'sit_other'],
+        expect.anything(),
+      );
+      // The refusal never depends on whether the card value exists.
+      expect(databaseModule.db.select).not.toHaveBeenCalled();
+      expect(tx.values).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['no site', 'sites', []],
+      ['101 sites', 'sites', Array.from({ length: 101 }, (_, i) => `sit_${String(i)}`)],
+      ['sites on another scope', 'fleet_stations', ['sit_a']],
+    ] as const)('refuses %s', async (_name, chargeScope, chargeSiteIds) => {
+      setupDbResults([{ id: 'flt_1', accountBillingEnabled: true }]);
+      captureTx();
+      await expect(
+        createToken(
+          {
+            idToken: 'CARD-1',
+            tokenType: 'ISO14443',
+            chargeScope,
+            chargeSiteIds: [...chargeSiteIds],
+          },
+          operator,
+          fleetUserScope,
+        ),
+      ).rejects.toMatchObject({ details: { field: 'chargeSiteIds' } });
+      expect(sitesOfFleetStationsMock).not.toHaveBeenCalled();
+    });
+
+    it('counts a repeated site once toward the 100', async () => {
+      const ids = Array.from({ length: 100 }, (_, i) => `sit_${String(i)}`);
+      setupDbResults([{ id: 'flt_1', accountBillingEnabled: true }]);
+      captureTx();
+      // Passes the site checks, then stops at the value lookup in this test.
+      vi.mocked(databaseModule.db.select).mockImplementationOnce(() => {
+        throw new Error('value lookup reached');
+      });
+      await expect(
+        createToken(
+          {
+            idToken: 'CARD-1',
+            tokenType: 'ISO14443',
+            chargeScope: 'sites',
+            chargeSiteIds: [...ids, 'sit_0'],
+          },
+          operator,
+          fleetUserScope,
+        ),
+      ).rejects.toThrow('value lookup reached');
+      expect(sitesOfFleetStationsMock).toHaveBeenCalledWith('flt_1', ids, expect.anything());
+    });
+
+    it('checks an operator site against every site, not the fleet stations', async () => {
+      // value lookup, vehicle id collision, then the insert transaction: fleet, sites (one of two)
+      setupDbResults([], [], [{ id: 'flt_1', accountBillingEnabled: true }], [{ id: 'sit_a' }]);
+      captureTx();
+      await expect(
+        createToken(
+          {
+            idToken: 'CARD-1',
+            tokenType: 'ISO14443',
+            fleetId: 'flt_1',
+            chargeScope: 'sites',
+            chargeSiteIds: ['sit_a', 'sit_missing'],
+          },
+          operator,
+        ),
+      ).rejects.toMatchObject({ details: { field: 'chargeSiteIds' } });
+      expect(sitesOfFleetStationsMock).not.toHaveBeenCalled();
+    });
+
+    it('stores the scope and the sites, audits them, and sends partners nothing', async () => {
+      const inserted = { ...card, chargeScope: 'sites', dailySessionLimit: 4 };
+      setupDbResults(
+        [],
+        [],
+        [{ id: 'flt_1', accountBillingEnabled: true }],
+        [{ id: 'sit_b' }, { id: 'sit_a' }],
+        [inserted],
+      );
+      const tx = captureTx();
+      await createToken(
+        {
+          idToken: 'CARD-1',
+          tokenType: 'ISO14443',
+          fleetId: 'flt_1',
+          chargeScope: 'sites',
+          chargeSiteIds: ['sit_b', 'sit_a'],
+          dailySessionLimit: 4,
+        },
+        operator,
+      );
+      expect(tx.values).toHaveBeenCalledWith(
+        databaseModule.driverTokens,
+        expect.objectContaining({ chargeScope: 'sites', dailySessionLimit: 4, fleetId: 'flt_1' }),
+      );
+      expect(tx.values).toHaveBeenCalledWith(databaseModule.driverTokenChargeSites, [
+        { tokenId: 'dtk_1', siteId: 'sit_b' },
+        { tokenId: 'dtk_1', siteId: 'sit_a' },
+      ]);
+      expect(auditCall('created')?.after).toMatchObject({
+        chargeScope: 'sites',
+        chargeSiteIds: ['sit_a', 'sit_b'],
+        dailySessionLimit: 4,
+      });
+      expect(publishOcpiTokenPushMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('updateToken', () => {
+    it('resets the scope, sites and limits of a card that leaves its fleet', async () => {
+      const current = {
+        ...card,
+        chargeScope: 'sites',
+        dailySessionLimit: 3,
+        concurrentSessionLimit: 1,
+        monthlyEnergyLimitKwh: 50,
+      };
+      setupDbResults(
+        [current],
+        [{ tokenId: 'dtk_1', siteId: 'sit_a' }],
+        [{ ...current, fleetId: null, ...usage }],
+      );
+      const tx = captureTx();
+      await updateToken('dtk_1', { fleetId: null }, operator);
+      expect(tx.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fleetId: null,
+          chargeScope: 'network',
+          dailySessionLimit: null,
+          concurrentSessionLimit: null,
+          monthlyEnergyLimitKwh: null,
+        }),
+      );
+      expect(tx.deleted).toHaveBeenCalledWith(databaseModule.driverTokenChargeSites);
+      expect(tx.values).not.toHaveBeenCalledWith(
+        databaseModule.driverTokenChargeSites,
+        expect.anything(),
+      );
+      const audit = auditCall('updated');
+      expect(audit?.before).toMatchObject({ chargeScope: 'sites', chargeSiteIds: ['sit_a'] });
+      expect(audit?.after).toMatchObject({
+        chargeScope: 'network',
+        chargeSiteIds: [],
+        dailySessionLimit: null,
+      });
+      // It is an ordinary card again: partners get it.
+      expect(publishOcpiTokenPushMock).toHaveBeenCalledWith(
+        expect.objectContaining({ tokenIds: ['dtk_1'] }),
+      );
+    });
+
+    it('refuses a usage limit sent with the move out of the fleet', async () => {
+      setupDbResults([card], []);
+      captureTx();
+      await expect(
+        updateToken('dtk_1', { fleetId: null, dailySessionLimit: 2 }, operator),
+      ).rejects.toMatchObject({ details: { field: 'dailySessionLimit' } });
+    });
+
+    it('refuses a fleet user a site outside the fleet stations, writing nothing', async () => {
+      sitesOfFleetStationsMock.mockResolvedValueOnce([]);
+      setupDbResults([card], []);
+      const tx = captureTx();
+      await expect(
+        updateToken(
+          'dtk_1',
+          { chargeScope: 'sites', chargeSiteIds: ['sit_other'] },
+          operator,
+          fleetUserScope,
+        ),
+      ).rejects.toMatchObject({ details: { field: 'chargeSiteIds' } });
+      expect(sitesOfFleetStationsMock).toHaveBeenCalledWith(
+        'flt_1',
+        ['sit_other'],
+        expect.anything(),
+      );
+      expect(tx.set).not.toHaveBeenCalled();
+    });
+
+    it('refuses scope sites without a site', async () => {
+      setupDbResults([card], []);
+      captureTx();
+      await expect(
+        updateToken('dtk_1', { chargeScope: 'sites' }, operator, fleetUserScope),
+      ).rejects.toMatchObject({ details: { field: 'chargeSiteIds' } });
+    });
+
+    it('marks the local lists holding the card changed on a scope change', async () => {
+      setupDbResults(
+        [card],
+        [],
+        [{ ...card, chargeScope: 'fleet_stations' }],
+        [{ stationId: 'sta_1' }],
+      );
+      captureTx();
+      await updateToken('dtk_1', { chargeScope: 'fleet_stations' }, operator, fleetUserScope);
+      expect(databaseModule.db.update).toHaveBeenCalledWith(
+        databaseModule.stationLocalAuthVersions,
+      );
+    });
+
+    it('marks the local lists changed when only the sites change', async () => {
+      const current = { ...card, chargeScope: 'sites' };
+      setupDbResults(
+        [current],
+        [{ tokenId: 'dtk_1', siteId: 'sit_a' }],
+        [current],
+        // the sites delete and insert
+        [],
+        [],
+        [{ stationId: 'sta_1' }],
+      );
+      const tx = captureTx();
+      await updateToken('dtk_1', { chargeSiteIds: ['sit_b'] }, operator, fleetUserScope);
+      expect(tx.values).toHaveBeenCalledWith(databaseModule.driverTokenChargeSites, [
+        { tokenId: 'dtk_1', siteId: 'sit_b' },
+      ]);
+      expect(databaseModule.db.update).toHaveBeenCalledWith(
+        databaseModule.stationLocalAuthVersions,
+      );
+    });
+
+    it('leaves the local lists alone on a usage limit change', async () => {
+      setupDbResults([card], [], [{ ...card, dailySessionLimit: 2 }], [{ stationId: 'sta_1' }]);
+      const tx = captureTx();
+      await updateToken('dtk_1', { dailySessionLimit: 2 }, operator, fleetUserScope);
+      expect(tx.deleted).not.toHaveBeenCalled();
+      expect(databaseModule.db.update).not.toHaveBeenCalledWith(
+        databaseModule.stationLocalAuthVersions,
+      );
+      expect(auditCall('updated')?.after).toMatchObject({ dailySessionLimit: 2 });
+    });
+
+    it('refuses a fleet card scope change without fleetCards:write', async () => {
+      setupDbResults([{ ...card, fleetId: null }]);
+      captureTx();
+      await expect(
+        updateToken('dtk_1', { monthlyEnergyLimitKwh: 5 }, operator, { fleetCardsWrite: false }),
+      ).rejects.toBeInstanceOf(FleetCardPermissionError);
     });
   });
 });

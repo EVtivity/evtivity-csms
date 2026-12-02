@@ -11,9 +11,9 @@ import {
 } from '@evtivity/database';
 import type { ServiceLogger } from '@evtivity/lib';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
-import type { SessionStopChoice } from './load-management-unproven-pauses.js';
+import type { SessionEndChoice } from './load-management-rules.js';
 
-const SESSION_STOP_REASON = 'floors_do_not_fit';
+const SESSION_STOP_REASON = 'pause_ignored';
 
 /** How a stop reaches the station and the ledger; replaced in tests. */
 interface SessionStopPorts {
@@ -28,8 +28,8 @@ interface SessionStopPorts {
           reply: 'accepted' | 'rejected' | 'not_sent';
         },
   ) => Promise<boolean>;
-  audit: (choice: SessionStopChoice) => Promise<void>;
-  send: (choice: SessionStopChoice) => Promise<'accepted' | 'rejected' | 'not_sent'>;
+  audit: (choice: SessionEndChoice) => Promise<void>;
+  send: (choice: SessionEndChoice) => Promise<'accepted' | 'rejected' | 'not_sent'>;
 }
 
 function defaultSessionStopPorts(log: ServiceLogger): SessionStopPorts {
@@ -44,7 +44,7 @@ function defaultSessionStopPorts(log: ServiceLogger): SessionStopPorts {
           action: 'command_dispatched',
           actor: 'system',
           actorLabel: 'load_management',
-          notes: `Load management ended session ${choice.sessionId}: the station cannot pause it at 0 A and the 6 A floors do not fit`,
+          notes: `Load management ended session ${choice.sessionId}: the station kept it charging after accepting its pause at 0 A`,
           after: {
             action: 'RequestStopTransaction',
             sessionId: choice.sessionId,
@@ -66,17 +66,17 @@ function defaultSessionStopPorts(log: ServiceLogger): SessionStopPorts {
 }
 
 /**
- * Ends each chosen session (D6): the stop is recorded on the station's entry
- * first, and only a newly recorded stop is audited and sent, so no session gets
- * a second stop. The reply is recorded when it comes; the cycle does not wait.
- * Returns the stops sent.
+ * Ends each chosen session (R4): the stop is recorded on the station's entry
+ * first, and only a newly recorded stop (a first one, or a resend after a
+ * refusal or no answer) is audited and sent. The reply is recorded when it
+ * comes; the cycle does not wait. Returns the stops sent.
  */
-export async function stopSessionsForFloors(
-  choices: readonly SessionStopChoice[],
+export async function endPausedSessions(
+  choices: readonly SessionEndChoice[],
   log: ServiceLogger,
   ports: SessionStopPorts = defaultSessionStopPorts(log),
-): Promise<{ sent: SessionStopChoice[]; replies: Promise<void>[] }> {
-  const sent: SessionStopChoice[] = [];
+): Promise<{ sent: SessionEndChoice[]; replies: Promise<void>[] }> {
+  const sent: SessionEndChoice[] = [];
   const replies: Promise<void>[] = [];
   for (const choice of choices) {
     const commandId = randomUUID();

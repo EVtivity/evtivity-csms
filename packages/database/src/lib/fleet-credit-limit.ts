@@ -6,6 +6,7 @@ import { getCompanyCurrency, getSystemTimezone } from './system-settings.js';
 import { resolveAccountBilling, resolveFleetCardBilling } from './fleet-billing.js';
 import { getFleetCreditReservationCents } from './fleet-credit-settings.js';
 import { readCardMonthlyLimit } from './card-monthly-limit.js';
+import { sessionSpendLeftCents } from './fleet-usage-limits.js';
 import { FLEET_CREDIT_LIMIT_NOTICE_KINDS } from '../schema/drivers.js';
 import type { FleetCreditLimitNoticeKind } from '../schema/drivers.js';
 
@@ -431,6 +432,11 @@ export async function extendFleetSessionCeiling(
         exposure,
         activeReservedCents,
       );
+    }
+    // The fleet's pool and member spending limits cap the growth too.
+    const spendLeft = await sessionSpendLeftCents(tx, sessionId);
+    if (spendLeft != null) {
+      availableCents = availableCents == null ? spendLeft : Math.min(availableCents, spendLeft);
     }
     // A fleet card with a monthly limit never grows past what it may still spend.
     if (session.token_id != null) {

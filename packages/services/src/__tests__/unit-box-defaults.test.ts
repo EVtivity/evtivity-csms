@@ -14,14 +14,17 @@ vi.mock('@evtivity/database', async () => {
   return fakeDatabaseModule(fake, { isOperatorStation: () => 'OPERATOR_STATION' });
 });
 
-const { unitBoxPlan, unitBoxKw } = await import('../load-management-unit-boxes.js');
+const { unitBoxPlan, unitBoxKw } = await import('../load-management-rules.js');
 const { clearRemovesDefaultProfiles } = await import('../load-management-profiles.js');
-const { boxCappedKw } = await import('../load-management-allocation.js');
+const { boxCappedKw, sessionFloorsKw } = await import('../load-management-rules.js');
 const profiles = await import('../evse-limit-profiles.js');
 
 const V = 230;
 const RATE = { rateUnit: 'A' as const, voltageV: V, phases: 3, profileId: 1_000_000_000 };
 const BOX_KW = (32 * 0.8 * V * 3) / 1000;
+/** The plan as the allocation builds it: the station's unsplit session floors. */
+const planOf = (st: StationPowerInfo, rate: typeof RATE = RATE) =>
+  unitBoxPlan(st, rate, sessionFloorsKw({ ...st, phaseSplit: false }));
 
 /** Parkhaus Lindenhof: one station, 8 boxes of 2 EVSEs, 32 A three-phase box budgets. */
 function lindenhof(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo {
@@ -84,7 +87,7 @@ function lindenhof(overrides: Partial<StationPowerInfo> = {}): StationPowerInfo 
 describe('unit box cap', () => {
   it('caps a station on a station limit at one box while its EVSE ratings pass the budget', () => {
     for (const st of [lindenhof(), lindenhof({ balancingMode: 'station' })]) {
-      expect(unitBoxPlan(st, RATE).capKw).toBeCloseTo(BOX_KW, 6);
+      expect(planOf(st).capKw).toBeCloseTo(BOX_KW, 6);
     }
   });
 
@@ -97,7 +100,7 @@ describe('unit box cap', () => {
       unitBudgets: [{ unitId: 'd1', kind: 'dc', maxCurrentA: null, phases: null, maxPowerKw: 200 }],
       sessions: [],
     });
-    expect(unitBoxPlan(st, RATE).capKw).toBeCloseTo(160, 6);
+    expect(planOf(st).capKw).toBeCloseTo(160, 6);
   });
 
   it('clears a default the station no longer needs by its id, and skips a reserved station', () => {
@@ -192,7 +195,7 @@ describe('a single-phase box on a three-phase station (review M3)', () => {
   });
 
   it('pauses a station whose box cannot carry its own minimum or its sessions floor', () => {
-    const carries = (st: StationPowerInfo): boolean => unitBoxPlan(st, RATE).carriesMinimum;
+    const carries = (st: StationPowerInfo): boolean => planOf(st).carriesMinimum;
     // One one-phase car needs 6 A on its phase: 1.38 kW fits the 2.944 kW box.
     expect(carries(oneCar)).toBe(true);
     // A 6 kW own minimum does not, whatever the station limit allows on the other phases.
@@ -214,6 +217,31 @@ describe('a single-phase box on a three-phase station (review M3)', () => {
     expect(carries(two)).toBe(false);
     // No session is paused at 0 A: both floors count, also limited per EVSE (D6).
     expect(carries({ ...two, balancingMode: 'evse' })).toBe(false);
+  });
+
+  it('counts the station short when its floors pass a box cap its one station limit reaches (s1)', () => {
+    // Property test seed 1: a 16 A one-phase box (12.8 A) holds EVSEs 1 and 2, EVSE 3 is
+    // outside any box, three one-phase cars. The box's own two floors (12 A) fit, but the
+    // one station limit must carry all three (18 A on L1): it can never be at once at the
+    // floors and within the box, so D6 ends a session until the floors fit.
+    const car = (n: number) => ({
+      ...lindenhof().sessions![0]!,
+      sessionId: `ses_${String(n)}`,
+      transactionId: `tx-${String(n)}`,
+      evseNumber: n,
+      unitId: n < 3 ? 'u1' : null,
+      phases: 'L1',
+    });
+    const three = lindenhof({
+      minPowerKw: 0,
+      unitBudgets: [single],
+      sessions: [1, 2, 3].map(car),
+    });
+    expect(planOf(three).carriesMinimum).toBe(false);
+    // With one car ended the two floors (12 A) fit the 12.8 A cap.
+    expect(planOf({ ...three, sessions: [1, 3].map(car) }).carriesMinimum).toBe(true);
+    // Floors given in the terms the limit goes out in decide alone.
+    expect(unitBoxPlan(three, RATE, 0).carriesMinimum).toBe(true);
   });
 
   it('holds each box to the floors of its own sessions only', () => {
@@ -240,7 +268,7 @@ describe('a single-phase box on a three-phase station (review M3)', () => {
         },
       ],
     });
-    expect(unitBoxPlan(st, RATE).carriesMinimum).toBe(true);
+    expect(planOf(st).carriesMinimum).toBe(true);
   });
 });
 
@@ -259,7 +287,7 @@ describe('what a unit box delivers to its sessions (review C3)', () => {
         measuredPhases: p.measured,
       })),
     });
-  const delivered = (st: StationPowerInfo): number | null => unitBoxPlan(st, RATE).capBoxKw;
+  const delivered = (st: StationPowerInfo): number | null => planOf(st).capBoxKw;
   const phaseKw = (32 * 0.8 * V) / 1000;
 
   it('gives two one-phase cars on one phase that phase only', () => {
@@ -298,7 +326,7 @@ describe('what a unit box delivers to its sessions (review C3)', () => {
 
 describe('holdToBoxes (review I3 H1)', () => {
   it('holds a split station to the box by the limit it is sent, three times its busiest share', async () => {
-    const { holdToBoxes } = await import('../load-management-site-allocation.js');
+    const { holdToBoxes } = await import('../load-management-rules.js');
     const st = lindenhof();
     const split = {
       stationId: 'S',
@@ -336,6 +364,6 @@ describe('a single-phase box', () => {
         { ...lindenhof().sessions![1]!, phases: null, measuredPhases: null },
       ],
     });
-    expect(unitBoxPlan(unaligned, RATE).carriesMinimum).toBe(true);
+    expect(planOf(unaligned).carriesMinimum).toBe(true);
   });
 });

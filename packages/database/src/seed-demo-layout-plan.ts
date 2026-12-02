@@ -451,6 +451,39 @@ export const LINDENHOF_UNITS: ReadonlyArray<{ name: string; evseIds: readonly nu
 /** The box current, three-phase (each box on its own 32 A three-phase fuses, discussion 59). */
 export const LINDENHOF_BOX_AMPS = 32;
 
+/**
+ * Tiefgarage Schlossberg, a fictional garage in Freiburg with the setup a tester
+ * reported in GitHub discussion 64: the same ABL eM4 master and seven extenders
+ * as Parkhaus Lindenhof (8 boxes of 2 Type 2 EVSEs, 32 A three-phase each), but
+ * on a 115 A three-phase circuit under a 125 A board, so load management holds
+ * the 16 EVSEs well below their 352 kW nameplate. AC tariffs with current
+ * limits of 8, 16 and 20 A (`seed-demo-em4-tariffs.ts`) give its sessions
+ * different caps.
+ */
+export const EM4_DEMO_SITE_ID = 'sit_demoem4site1';
+export const EM4_DEMO_STATION_ID = 'sta_demoem4sta01';
+export const EM4_DEMO_OCPP_ID = 'EM4-MASTER-02';
+/** The circuit breaker of the tester's setup, per phase. */
+export const EM4_DEMO_CIRCUIT_AMPS = 115;
+/** The board above it, the next standard breaker. */
+export const EM4_DEMO_PANEL_AMPS = 125;
+
+const EM4_DEMO_SETTINGS: DemoLayoutSettings = {
+  siteType: 'parking_lot',
+  spotsPerRow: 18,
+  rows: 2,
+  facingDeg: 0,
+  chargerPlacement: 'islands',
+  transformers: [],
+  energyAssets: [],
+};
+
+/**
+ * The most a demo panel may be oversubscribed: the panel API's maximum. A panel
+ * whose stations need more (the discussion 64 garage) is held there.
+ */
+const DEMO_MAX_OVERSUBSCRIPTION = 3;
+
 export interface LayoutDemoTerminal {
   providerDeviceId: string;
   label: string;
@@ -670,7 +703,10 @@ export function demoPanelOversubscriptionRatio(
     }
   }
   const need = nameplateKw / panel.maxContinuousKw;
-  return Math.max(1, Math.ceil(need / OVERSUBSCRIPTION_STEP - 1e-9) * OVERSUBSCRIPTION_STEP);
+  return Math.min(
+    DEMO_MAX_OVERSUBSCRIPTION,
+    Math.max(1, Math.ceil(need / OVERSUBSCRIPTION_STEP - 1e-9) * OVERSUBSCRIPTION_STEP),
+  );
 }
 
 /** Every panel of the demo sites with the oversubscription its stations need. */
@@ -1999,6 +2035,56 @@ export const LAYOUT_DEMO: {
           // Controlled from the start; a reviewer confirms it with the Check.
           loadLimitMethod: 'evse_defaults_l0',
           // Answers like the master a tester reported (GitHub discussion 64).
+          deviceProfile: 'abl_em4',
+        },
+      ],
+    },
+    {
+      id: EM4_DEMO_SITE_ID,
+      name: 'Tiefgarage Schlossberg',
+      address: 'Schlossbergring 5',
+      city: 'Freiburg im Breisgau',
+      state: null,
+      postalCode: '79098',
+      country: 'DE',
+      timezone: 'Europe/Berlin',
+      latitude: '47.993600',
+      longitude: '7.857400',
+      settings: EM4_DEMO_SETTINGS,
+      // 400Y/230 V service. One 115 A three-phase circuit feeds the master and its
+      // extenders (92 A continuous, 63.5 kW), so load management decides how the
+      // 16 EVSEs share it.
+      panels: [
+        panelOf('pnl_demoem4pnl01', null, 'Main Distribution Board', EM4_DEMO_PANEL_AMPS, V230, [
+          {
+            id: 'cir_demoem4cir01',
+            name: EM4_DEMO_OCPP_ID,
+            breakerRatingAmps: EM4_DEMO_CIRCUIT_AMPS,
+            maxContinuousKw: round2(computeMaxContinuousKw(EM4_DEMO_CIRCUIT_AMPS, V230, 3)),
+            phaseConnections: null,
+          },
+        ]),
+      ],
+      stations: [
+        {
+          id: EM4_DEMO_STATION_ID,
+          stationId: EM4_DEMO_OCPP_ID,
+          kind: 'ac',
+          col: 0,
+          row: 0,
+          circuitId: 'cir_demoem4cir01',
+          rowKey: 'm4',
+          model: 'Master w/ Extenders',
+          serialNumber: 'SN-LY-0102',
+          ocppProtocol: 'ocpp1.6',
+          evses: 16,
+          connectorType: 'Type2',
+          maxPowerKw: 22,
+          acSupply: { phases: 3, voltage: 230 },
+          units: LINDENHOF_UNITS,
+          unitLoadBudget: { maxCurrentA: LINDENHOF_BOX_AMPS, phases: 3 },
+          // The simulated eM4 refuses a TxDefaultProfile at stack level 1.
+          loadLimitMethod: 'evse_defaults_l0',
           deviceProfile: 'abl_em4',
         },
       ],

@@ -19,6 +19,8 @@ import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/aut
 import { getErrorMessage } from '@/lib/error-message';
 import { useUserTimezone } from '@/lib/timezone';
 import type { AvatarData } from '@/components/AccountAvatar';
+import { FleetInviteDriverDialog } from '@/components/fleet/FleetInviteDriverDialog';
+import { FleetInvitationsCard } from '@/components/fleet/FleetInvitationsCard';
 
 interface FleetDriver {
   id: string;
@@ -56,6 +58,7 @@ export function FleetDriversTab({
 
   const [page, setPage] = useState(1);
   const [removeDriverId, setRemoveDriverId] = useState<string | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [billingChange, setBillingChange] = useState<{
     driverId: string;
     optOut: boolean;
@@ -68,6 +71,14 @@ export function FleetDriversTab({
   const hasAllSiteAccess = useHasAllSiteAccess();
   // A fleet user sees the members' names and status only, with no driver pages.
   const isFleetUser = useIsFleetUser();
+  // Fleet users manage members with Manage Fleet Members; operators with fleets:write.
+  const canManageFleetMembers = useHasPermission('fleetMembers:write');
+  const canReadFleetMembers = useHasPermission('fleetMembers:read');
+  // An operator adds, invites and removes members only with fleets:write, as the API.
+  const canAddMembers = canManageMembers && canWrite;
+  const canRemove = isFleetUser ? canManageFleetMembers : canAddMembers;
+  const canInvite = isFleetUser ? canManageFleetMembers : canAddMembers;
+  const canReadInvitations = isFleetUser ? canReadFleetMembers : canManageMembers;
   const limit = 10;
   const urlSort = useListSort(DRIVER_SORT_KEYS);
   // A new sort starts again at page 1.
@@ -143,13 +154,27 @@ export function FleetDriversTab({
           )
         }
         actions={
-          canManageMembers ? (
-            <CreateButton
-              label={t('fleets.addDriver')}
-              onClick={() => {
-                void navigate(`/fleets/${fleetId}/drivers/add`);
-              }}
-            />
+          canAddMembers || canInvite ? (
+            <div className="flex flex-wrap gap-2">
+              {canInvite && (
+                <CreateButton
+                  label={t('fleets.invitations.invite')}
+                  variant={canAddMembers ? 'outline' : 'default'}
+                  testId="fleet-invite-driver"
+                  onClick={() => {
+                    setInviteOpen(true);
+                  }}
+                />
+              )}
+              {canAddMembers && (
+                <CreateButton
+                  label={t('fleets.addDriver')}
+                  onClick={() => {
+                    void navigate(`/fleets/${fleetId}/drivers/add`);
+                  }}
+                />
+              )}
+            </div>
           ) : undefined
         }
       >
@@ -195,7 +220,7 @@ export function FleetDriversTab({
                   },
                 },
               })}
-          {...(canManageMembers && !isFleetUser
+          {...(canRemove
             ? {
                 onRemove: (driverId: string): void => {
                   setRemoveDriverId(driverId);
@@ -205,6 +230,11 @@ export function FleetDriversTab({
         />
         <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </TabPanel>
+
+      {canReadInvitations && <FleetInvitationsCard fleetId={fleetId} canWrite={canInvite} />}
+      {canInvite && (
+        <FleetInviteDriverDialog fleetId={fleetId} open={inviteOpen} onOpenChange={setInviteOpen} />
+      )}
 
       <ConfirmDialog
         open={billingChange != null}

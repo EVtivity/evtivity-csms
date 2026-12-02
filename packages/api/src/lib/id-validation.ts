@@ -27,6 +27,7 @@ export const ID_PARAMS = {
   driverTokenId: prefixedId('dtk'),
   vehicleId: prefixedId('veh'),
   fleetId: prefixedId('flt'),
+  fleetInvitationId: prefixedId('fiv'),
   tariffId: prefixedId('trf'),
   pricingGroupId: prefixedId('pgr'),
   reservationId: prefixedId('rsv'),

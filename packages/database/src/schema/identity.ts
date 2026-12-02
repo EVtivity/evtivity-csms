@@ -355,6 +355,70 @@ export const userFleetAssignments = pgTable(
   ],
 );
 
+export const FLEET_INVITATION_STATUSES = [
+  'pending',
+  'accepted',
+  'declined',
+  'revoked',
+  'expired',
+] as const;
+export type FleetInvitationStatus = (typeof FLEET_INVITATION_STATUSES)[number];
+
+/**
+ * An invitation by email to join a fleet. The emailed token is stored only as
+ * its SHA-256. A pending row past its expiry counts as expired.
+ */
+export const fleetInvitations = pgTable(
+  'fleet_invitations',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId('fleetInvitation')),
+    fleetId: text('fleet_id')
+      .notNull()
+      .references(() => fleets.id, { onDelete: 'cascade' }),
+    email: varchar('email', { length: 255 }).notNull(),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull().unique(),
+    status: varchar('status', { length: 10 })
+      .$type<FleetInvitationStatus>()
+      .notNull()
+      .default('pending'),
+    invitedByUserId: text('invited_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    inviterScope: varchar('inviter_scope', { length: 10 }).$type<UserAccessScope>().notNull(),
+    inviterName: varchar('inviter_name', { length: 200 }),
+    driverId: text('driver_id').references(() => drivers.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+    revokedByUserId: text('revoked_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_fleet_invitations_pending')
+      .on(table.fleetId, table.email)
+      .where(sql`${table.status} = 'pending'`),
+    index('idx_fleet_invitations_fleet').on(table.fleetId, table.createdAt.desc(), table.id.desc()),
+    index('idx_fleet_invitations_email_pending')
+      .on(table.email)
+      .where(sql`${table.status} = 'pending'`),
+    index('idx_fleet_invitations_inviter_created').on(table.invitedByUserId, table.createdAt),
+    index('idx_fleet_invitations_expiry')
+      .on(table.expiresAt)
+      .where(sql`${table.status} = 'pending'`),
+    check(
+      'fleet_invitations_status_check',
+      sql`${table.status} IN ('pending', 'accepted', 'declined', 'revoked', 'expired')`,
+    ),
+    check(
+      'fleet_invitations_inviter_scope_check',
+      sql`${table.inviterScope} IN ('sites', 'fleets')`,
+    ),
+  ],
+);
+
 export const userNotificationPreferences = pgTable(
   'user_notification_preferences',
   {

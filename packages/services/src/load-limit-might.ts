@@ -79,7 +79,7 @@ export function baseMightKw(
 /**
  * The highest limit the station might enforce, in kW; null when it may be
  * unlimited. The one input of every safety decision about the station:
- * ordering, reservations, start allowances, the claim, the views and the depot
+ * ordering, reservations, the retries, the claim, the views and the depot
  * interface. A credit profile that may still hold counts above the base.
  */
 export function mightEnforceKw(
@@ -266,4 +266,24 @@ export function drawBoundKw(
 ): number {
   const might = mightEnforceKw(entry, options);
   return Math.max(might ?? stationMaximumKw(station), station.currentDrawKw, 0);
+}
+
+/**
+ * The accepted record that carries a session's limit: its TxProfile, else its
+ * EVSE default on EVSE Default Limits, else the station limit (`own` false).
+ * Null while that record is not accepted.
+ */
+export function sessionLimitAccepted(
+  entry: AppliedAllocation | undefined,
+  session: Pick<EvseSessionInfo, 'transactionId' | 'evseNumber'>,
+): { own: boolean; sentKw: number | null; acceptedAtMs: number } | null {
+  if (entry == null) return null;
+  const evse = entry.evses?.find((e) => e.transactionId === session.transactionId)?.limit;
+  const evseDefault = onEvseDefaults(entry)
+    ? entry.evseDefaults?.find((d) => d.evseNumber === session.evseNumber)?.limit
+    : undefined;
+  const own = evse ?? evseDefault;
+  const record = own ?? entry.limit;
+  if (record.state !== 'accepted' || record.acceptedAtMs == null) return null;
+  return { own: own != null, sentKw: record.sentKw ?? null, acceptedAtMs: record.acceptedAtMs };
 }

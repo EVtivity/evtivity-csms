@@ -12,7 +12,7 @@ import {
   hasKnownAcEvse,
   supportedRateUnits,
 } from '@evtivity/services/load-management-rate-units';
-import { circuitPhaseShare } from '@evtivity/services/load-management-phases';
+import { circuitPhaseShare } from '@evtivity/services/load-management-rules';
 import {
   alignSessionPhases,
   evseSessions,
@@ -96,8 +96,8 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     chargingKind: model.evses.find((e) => e.number === evseNumber)?.kind ?? 'ac',
     // What the station measures, in the EVSE's own frame.
     evPhases: car.phases === 3 ? 'L1L2L3' : `L${String(car.evsePhase)}`,
-    tariffId: null,
-    tariffMaxCurrentA: null,
+    tariffId: car.tariffA != null ? 'trf_property' : null,
+    tariffMaxCurrentA: car.tariffA ?? null,
   }));
   // What the station measures: each charging EVSE's power and current, sent
   // while the station is connected (an offline station's readings age out).

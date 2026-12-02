@@ -22,6 +22,8 @@ const PORTAL_CSRF_SKIP_PATHS = new Set([
   '/v1/portal/auth/forgot-password',
   '/v1/portal/auth/reset-password',
   '/v1/portal/auth/activate',
+  '/v1/portal/auth/fleet-invitation',
+  '/v1/portal/auth/register-invitation',
   '/v1/portal/payout-onboarding/link',
   '/v1/portal/payout-onboarding/status',
   '/v1/portal/auth/mfa/verify',

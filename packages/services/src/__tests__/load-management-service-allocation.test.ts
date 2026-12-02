@@ -4,19 +4,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { computeMaxContinuousKw } from '@evtivity/lib/load-allocation';
 import {
-  computeEqualShareAllocation,
-  computePriorityAllocation,
-  computeHierarchicalAllocation,
-  summarizeSiteCapacity,
   acSessionKwAt,
+  computeEqualShareAllocation,
+  computeHierarchicalAllocation,
+  computePriorityAllocation,
   sessionCapKw,
+  siteEvseLimits,
   stationDemandLimitKw,
-} from '../load-management-allocation.js';
+  summarizeSiteCapacity,
+} from '../load-management-rules.js';
 import { stationMaxPowerKw, stationConnectedKw } from '../load-management-site-status.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import { limitInUnit } from '../load-management-profiles.js';
 import { chargingRateUnitFor, supportedRateUnits } from '../load-management-rate-units.js';
-import { siteEvseLimits } from '../load-management-phase-selection.js';
 import {
   type HierarchyNode,
   type StationPowerInfo,
@@ -231,6 +231,7 @@ describe('siteEvseLimits', () => {
         ['c', rate],
       ]),
       'equal_share',
+      Date.now(),
     );
     expect([...limits.keys()]).toEqual(['a']);
     expect(limits.get('a')?.map((l) => [l.sessionId, l.limitA, l.reason])).toEqual([
@@ -245,6 +246,7 @@ describe('siteEvseLimits', () => {
       [alloc('b', 22.08)],
       new Map([['b', rate]]),
       'priority_based',
+      Date.now(),
     );
     expect(limits.size).toBe(0);
   });

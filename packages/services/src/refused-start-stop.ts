@@ -21,8 +21,22 @@ export interface PaymentStopTarget {
   message?: RefusedStartMessage;
 }
 
-/** Why a start was refused: the fleet credit limit or the card's monthly limit. */
-export type RefusedStartMessage = 'account_credit_limit' | 'card_monthly_limit';
+/**
+ * Why a start was refused: the fleet credit limit, the card's monthly limit,
+ * the card's charge scope or a usage limit.
+ */
+export type RefusedStartMessage =
+  | 'account_credit_limit'
+  | 'card_monthly_limit'
+  | 'card_charge_scope'
+  | 'usage_limit';
+
+const REFUSED_START_REASON: Record<RefusedStartMessage, string> = {
+  account_credit_limit: 'AccountCreditLimit',
+  card_monthly_limit: 'CardMonthlyLimit',
+  card_charge_scope: 'CardChargeScope',
+  usage_limit: 'UsageLimit',
+};
 
 /**
  * How long the CSMS waits before it stops a transaction whose start it
@@ -106,7 +120,7 @@ export async function runRefusedStartStop(
       after: {
         command: 'RequestStopTransaction',
         transactionId: target.transactionId,
-        reason: message === 'card_monthly_limit' ? 'CardMonthlyLimit' : 'AccountCreditLimit',
+        reason: REFUSED_START_REASON[message],
       },
       notes: `The station did not end the refused transaction within ${String(REFUSED_START_STOP_GRACE_MS / 1000)} s`,
     },

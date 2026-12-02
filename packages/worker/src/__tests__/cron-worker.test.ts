@@ -111,6 +111,7 @@ const handlerMocks = {
   aiTariffAnomaliesHandler: vi.fn().mockResolvedValue(undefined),
   aiProposalSweepHandler: vi.fn().mockResolvedValue(undefined),
   aiProposalDigestHandler: vi.fn().mockResolvedValue(undefined),
+  fleetInvitationExpiryHandler: vi.fn().mockResolvedValue(undefined),
   aiInsightScanHandler: vi.fn().mockResolvedValue(undefined),
   driverAiSweepHandler: vi.fn().mockResolvedValue(undefined),
   paymentTerminalReconcileHandler: vi.fn().mockResolvedValue(undefined),
@@ -255,6 +256,10 @@ vi.mock('../handlers/driver-ai-sweep.js', () => ({
 }));
 vi.mock('../handlers/ai-proposal-digest.js', () => ({
   aiProposalDigestHandler: (...a: unknown[]) => handlerMocks.aiProposalDigestHandler(...a),
+}));
+vi.mock('../handlers/fleet-invitation-expiry.js', () => ({
+  fleetInvitationExpiryHandler: (...a: unknown[]) =>
+    handlerMocks.fleetInvitationExpiryHandler(...a),
 }));
 
 const migrationsDir = join(import.meta.dirname, '..', '..', '..', 'database', 'src', 'migrations');
@@ -404,6 +409,7 @@ describe('cron-worker processor dispatch', () => {
       ['ai-proposal-sweep', 'aiProposalSweepHandler'],
       ['charging-profile-push-sweep', 'chargingProfilePushSweepHandler'],
       ['ai-proposal-digest', 'aiProposalDigestHandler'],
+      ['fleet-invitation-expiry', 'fleetInvitationExpiryHandler'],
       ['ai-insight-scan', 'aiInsightScanHandler'],
       ['driver-ai-sweep', 'driverAiSweepHandler'],
       ['payment-terminal-reconcile', 'paymentTerminalReconcileHandler'],

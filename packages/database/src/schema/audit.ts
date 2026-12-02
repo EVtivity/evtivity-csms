@@ -194,6 +194,11 @@ export const fleetAuditActionEnum = pgEnum('fleet_audit_action', [
   'pricing_assignment_changed',
   'billing_updated',
   'member_billing_opt_out_changed',
+  'invitation_sent',
+  'invitation_revoked',
+  'invitation_accepted',
+  'invitation_declined',
+  'invitation_expired',
 ]);
 
 export const fleetAuditLog = pgTable(

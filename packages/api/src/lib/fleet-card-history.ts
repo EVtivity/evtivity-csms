@@ -8,6 +8,7 @@ import { visibleUserIds } from './user-management-scope.js';
 
 export type FleetCardChange =
   | 'limit_changed'
+  | 'scope_changed'
   | 'added'
   | 'moved_into_fleet'
   | 'moved_out_of_fleet'
@@ -57,18 +58,31 @@ interface Snapshot {
   label: string | null;
   fleetId: string | null;
   monthlyLimitCents: number | null;
+  dailySessionLimit: number | null;
+  concurrentSessionLimit: number | null;
+  monthlyEnergyLimitKwh: number | null;
+  chargeScope: string | null;
+  chargeSiteIds: string;
 }
 
 function snapshotOf(value: unknown): Snapshot | null {
   if (value == null || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   const str = (k: string): string | null => (typeof v[k] === 'string' ? v[k] : null);
-  const limit = v['monthlyLimitCents'];
+  const num = (k: string): number | null => (typeof v[k] === 'number' ? v[k] : null);
+  const sites = Array.isArray(v['chargeSiteIds'])
+    ? v['chargeSiteIds'].filter((id): id is string => typeof id === 'string').sort()
+    : [];
   return {
     driverId: str('driverId'),
     label: str('label'),
     fleetId: str('fleetId'),
-    monthlyLimitCents: typeof limit === 'number' ? limit : null,
+    monthlyLimitCents: num('monthlyLimitCents'),
+    dailySessionLimit: num('dailySessionLimit'),
+    concurrentSessionLimit: num('concurrentSessionLimit'),
+    monthlyEnergyLimitKwh: num('monthlyEnergyLimitKwh'),
+    chargeScope: str('chargeScope'),
+    chargeSiteIds: sites.join(','),
   };
 }
 
@@ -116,8 +130,20 @@ export function fleetCardHistoryEntries(
       }
       if (shownBefore.label !== shownAfter.label) changes.push('renamed');
       // The amounts stay out, like the earlier values of every other field.
-      if (shownBefore.monthlyLimitCents !== shownAfter.monthlyLimitCents) {
+      if (
+        shownBefore.monthlyLimitCents !== shownAfter.monthlyLimitCents ||
+        shownBefore.dailySessionLimit !== shownAfter.dailySessionLimit ||
+        shownBefore.concurrentSessionLimit !== shownAfter.concurrentSessionLimit ||
+        shownBefore.monthlyEnergyLimitKwh !== shownAfter.monthlyEnergyLimitKwh
+      ) {
         changes.push('limit_changed');
+      }
+      // The sites stay out too: a fleet user may not see every site an operator chose.
+      if (
+        shownBefore.chargeScope !== shownAfter.chargeScope ||
+        shownBefore.chargeSiteIds !== shownAfter.chargeSiteIds
+      ) {
+        changes.push('scope_changed');
       }
     } else if (row.action !== 'deleted' && shownAfter?.driverId != null) {
       changes.push('given');

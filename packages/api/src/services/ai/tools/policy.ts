@@ -93,6 +93,17 @@ function write(options: { omit: readonly string[] }): ToolPolicy {
   return { ...W, omit: options.omit };
 }
 
+/** The fleet card fields of a token write, which the assistant never sends. */
+const FLEET_CARD_AI_OMIT = [
+  'monthlyLimitCents',
+  'fleetId',
+  'chargeScope',
+  'chargeSiteIds',
+  'dailySessionLimit',
+  'concurrentSessionLimit',
+  'monthlyEnergyLimitKwh',
+] as const;
+
 /**
  * The fields of a panel update that change its computed capacity or the phase
  * topology, which the assistant never sends (security case 356).
@@ -353,9 +364,14 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Fleet RFID cards: billed to the fleet account, never through the assistant.
   listFleetCards: N,
   listFleetCardHistory: N,
+  listFleetCardSites: N,
   importFleetCards: N,
   // Fleet users are company-wide accounts, read on the fleet page only.
   listFleetManagers: N,
+  // Fleet member invitations send an account link by email: never.
+  listFleetInvitations: N,
+  createFleetInvitation: N,
+  revokeFleetInvitation: N,
   createFleetCard: N,
   updateFleetCard: N,
   deactivateFleetCard: N,
@@ -364,6 +380,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   deleteFleet: W,
   getFleet: R,
   getFleetCreditLimit: R,
+  getFleetUsageLimits: R,
   getFleetEnergyHistory: R,
   getFleetMetrics: R,
   getFleetMetricsSummary: R,
@@ -388,6 +405,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   updateFleetBilling: N,
   updateFleetBillingProfile: N,
   updateFleetCreditLimit: N,
+  updateFleetUsageLimits: N,
   updateFleetDriverBilling: N,
   // Health
   getHealth: N,
@@ -814,6 +832,11 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   portalDownloadInvoicePdf: N,
   portalGetInvoice: N,
   portalListInvoices: N,
+  portalListFleetInvitations: N,
+  portalAcceptFleetInvitation: N,
+  portalDeclineFleetInvitation: N,
+  portalGetFleetInvitationByToken: N,
+  portalRegisterWithFleetInvitation: N,
   // Portal Notifications
   portalGetUnreadNotificationCount: N,
   portalListNotifications: N,
@@ -1173,9 +1196,9 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Tokens
   bulkSetTokensActive: W,
   // A prepaid balance is stored value that pays for charging, a fleet card's
-  // monthly limit decides how much it may spend, and a card's fleet decides
-  // whose account its sessions charge.
-  createToken: write({ omit: ['prepaidBalanceCents', 'monthlyLimitCents', 'fleetId'] }),
+  // monthly limit, usage limits and charge scope decide how much and where it
+  // may charge, and a card's fleet decides whose account its sessions charge.
+  createToken: write({ omit: ['prepaidBalanceCents', ...FLEET_CARD_AI_OMIT] }),
   deleteToken: W,
   exportTokens: N,
   getToken: R,
@@ -1186,7 +1209,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   listTokenSessions: R,
   listTokens: R,
   updateToken: write({
-    omit: ['prepaidBalanceCents', 'expectedPrepaidBalanceCents', 'monthlyLimitCents', 'fleetId'],
+    omit: ['prepaidBalanceCents', 'expectedPrepaidBalanceCents', ...FLEET_CARD_AI_OMIT],
   }),
   // Transactions
   getTransactionById: R,
@@ -1427,6 +1450,7 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   deleteFleet: false,
   getFleet: true,
   getFleetCreditLimit: true,
+  getFleetUsageLimits: true,
   getFleetEnergyHistory: true,
   getFleetMetrics: true,
   getFleetMetricsSummary: true,

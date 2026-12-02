@@ -55,7 +55,11 @@ const dbState = vi.hoisted(() => {
     }),
   }));
   const insert = vi.fn(() => ({ values: () => Promise.resolve() }));
-  return { tables, results, db: { select: vi.fn(() => chain()), update, insert } };
+  return {
+    tables,
+    results,
+    db: { select: vi.fn(() => chain()), selectDistinctOn: vi.fn(() => chain()), update, insert },
+  };
 });
 
 vi.mock('@evtivity/database', () => ({
@@ -90,7 +94,7 @@ vi.mock('../charging-plan-dispatch.js', () => ({
   clearDepotPlanProfiles: planMock.clearDepotPlanProfiles,
 }));
 
-import { computeHierarchicalAllocation } from '../load-management-allocation.js';
+import { computeHierarchicalAllocation } from '../load-management-rules.js';
 import { computeSiteAllocation } from '../load-management-site-allocation.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import { type HierarchyNode, type StationPowerInfo } from '../load-management-model.js';

@@ -15,7 +15,7 @@ import {
 import { changeStationLoadLimitMethod } from '@evtivity/services/station-limit-method';
 import { getSitePowerStatus } from '@evtivity/services/load-management-site-status';
 import { buildSiteHierarchy } from '@evtivity/services/load-management-hierarchy';
-import { dcMinimumSaveProblem } from '@evtivity/services/load-management-minimum-fit';
+import { dcMinimumSaveProblem } from '@evtivity/services/load-management-rules';
 import { LOAD_LIMIT_METHODS } from '@evtivity/lib';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith, badRequestWith } from '../lib/response-schemas.js';

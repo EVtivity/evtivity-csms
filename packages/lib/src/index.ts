@@ -1034,3 +1034,24 @@ export {
   isUnassignedFleetCard,
   isUnbillableFleetCard,
 } from './fleet-card.js';
+export {
+  CARD_CHARGE_SCOPE_REASON,
+  FLEET_CARD_CHARGE_SCOPES,
+  FLEET_CARD_CHARGE_SITES_MAX,
+  USAGE_LIMIT_BOUNDS,
+  USAGE_LIMIT_KINDS,
+  USAGE_LIMIT_REASON,
+  chargeScopeAllows,
+  firstReachedLimit,
+  isFleetCardChargeScope,
+  usageAlertLevel,
+  usageLimitAuthorizeStatus,
+  usageRemaining,
+} from './fleet-usage-limits.js';
+export type {
+  ChargePlace,
+  FleetCardChargeScope,
+  UsageLimitKind,
+  UsageLimitScope,
+  UsageLimitState,
+} from './fleet-usage-limits.js';

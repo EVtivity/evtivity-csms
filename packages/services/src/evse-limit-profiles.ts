@@ -14,7 +14,7 @@ import {
 import { evseDefaultMightKw, evseMightKw } from './load-limit-might.js';
 import { retiredDefaultClearsDue } from './load-limit-evse-records.js';
 import { type AppliedAllocation } from './load-limit-records.js';
-import type { EvseLimitResult } from './evse-limits.js';
+import type { EvseLimitResult } from './load-management-rules.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
 import type { ChargingRateUnit, StationPowerInfo } from './load-management-model.js';
 

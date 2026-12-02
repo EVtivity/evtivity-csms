@@ -104,6 +104,13 @@ export function EvseLimitsTable({
         {evseLimitValueText(l, t)}
       </TableCell>
       <TableCell className="text-muted-foreground">
+        {l.idle === true
+          ? t('loadManagement.evseLimitIdleReason')
+          : l.reason != null
+            ? t(`loadManagement.reasons.${l.reason}`, { defaultValue: l.reason })
+            : t('common.na')}
+      </TableCell>
+      <TableCell className="text-muted-foreground">
         {l.limitAt != null ? formatDateTime(l.limitAt, timezone) : t('common.na')}
       </TableCell>
       <TableCell>{profileCell(l)}</TableCell>
@@ -153,6 +160,7 @@ export function EvseLimitsTable({
                   </Tooltip>
                 </span>
               </TableHead>
+              <TableHead>{t('loadManagement.evseLimitReason')}</TableHead>
               <TableHead>{t('loadManagement.lastSent')}</TableHead>
               <TableHead>{t('loadManagement.profile')}</TableHead>
             </TableRow>
@@ -163,7 +171,7 @@ export function EvseLimitsTable({
               : groups.map((g) => (
                   <Fragment key={g.key}>
                     <TableRow className="bg-muted/50" data-testid={`evse-limit-unit-${g.key}`}>
-                      <TableCell colSpan={4} className="py-2">
+                      <TableCell colSpan={5} className="py-2">
                         <span className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-medium">
                             {g.unit?.name ?? t('loadManagement.evsesWithoutUnit')}

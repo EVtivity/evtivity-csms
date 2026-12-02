@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { groupIdTokenFor, idTokenStatusFor } from '../../../handlers/v2_1/id-token-info.js';
 import type { AuthorizeDecision } from '../../../authorization/authorize-context.js';
+import { usageLimitAuthorizeStatus } from '@evtivity/lib/fleet-usage-limits';
 
 function decision(fields: Partial<AuthorizeDecision>): AuthorizeDecision {
   return {
@@ -29,8 +30,25 @@ describe('idTokenStatusFor', () => {
     ['invalid', 'Invalid'],
     ['no_credit', 'NoCredit'],
     ['concurrent_tx', 'ConcurrentTx'],
+    ['not_at_this_location', 'NotAtThisLocation'],
+    ['not_at_this_time', 'NotAtThisTime'],
   ] as const)('maps %s to %s', (status, expected) => {
     expect(idTokenStatusFor(decision({ status }))).toBe(expected);
+  });
+});
+
+describe('idTokenStatusFor usage limit refusals', () => {
+  it.each([
+    ['daily_sessions', 'NotAtThisTime'],
+    ['concurrent_sessions', 'ConcurrentTx'],
+    ['energy', 'NoCredit'],
+    ['pool_spend', 'NoCredit'],
+    ['member_spend', 'NoCredit'],
+  ] as const)('answers a reached %s limit %s', (kind, expected) => {
+    const status = usageLimitAuthorizeStatus(kind);
+    expect(idTokenStatusFor(decision({ status, outcome: status, reason: 'usage_limit' }))).toBe(
+      expected,
+    );
   });
 });
 

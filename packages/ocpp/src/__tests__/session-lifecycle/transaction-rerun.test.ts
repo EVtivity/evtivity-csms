@@ -480,6 +480,7 @@ function createProjector(): InstanceType<typeof TransactionProjector> {
     txBuffer: { drain, add: vi.fn() },
     projectionQueue: { signal: vi.fn(), settled: vi.fn().mockResolvedValue(undefined) },
     costUpdated: { forget: vi.fn() },
+    energyLimit: { forget: vi.fn() },
   };
   return new TransactionProjector(createDeps(), state as never);
 }

@@ -102,9 +102,9 @@ describe('hasAnySettingsPermission', () => {
 describe('built-in permission catalog', () => {
   const all = permissionCatalog.all();
 
-  it('holds 42 resources with read and write each', () => {
-    expect(permissionCatalog.groups()).toHaveLength(42);
-    expect(all).toHaveLength(84);
+  it('holds 43 resources with read and write each', () => {
+    expect(permissionCatalog.groups()).toHaveLength(43);
+    expect(all).toHaveLength(86);
     expect(new Set(all).size).toBe(all.length);
   });
 
@@ -160,7 +160,7 @@ describe('built-in permission catalog', () => {
     for (const p of operator) expect(permissionCatalog.isKnown(p)).toBe(true);
   });
 
-  it('gives viewer read-only access to every page but AI usage, MCP, security events and the fleet billing profile', () => {
+  it('gives viewer read-only access to every page but AI usage, MCP, security events and the fleet billing and member permissions', () => {
     const viewer = permissionCatalog.defaultsFor('viewer');
     const pageReads = permissionCatalog
       .groups()
@@ -171,7 +171,8 @@ describe('built-in permission catalog', () => {
           p !== 'aiUsage:read' &&
           p !== 'aiMcp:read' &&
           p !== 'securityEvents:read' &&
-          p !== 'fleetBilling:read',
+          p !== 'fleetBilling:read' &&
+          p !== 'fleetMembers:read',
       );
     expect([...viewer].sort()).toEqual([...pageReads].sort());
     // A viewer can read AI conversations but not chat (aiAssistant:write).
@@ -181,6 +182,8 @@ describe('built-in permission catalog', () => {
     expect(viewer).not.toContain('securityEvents:read');
     // The fleet billing profile permission is for fleet users an operator grants it to.
     expect(viewer).not.toContain('fleetBilling:read');
+    // Operators manage fleet members through fleets:read and fleets:write.
+    expect(viewer).not.toContain('fleetMembers:read');
   });
 
   it('gives any other role the operator defaults', () => {
@@ -197,10 +200,10 @@ describe('built-in permission catalog', () => {
     permissionCatalog.defaultsFor('operator').push('x:read');
     const [first] = permissionCatalog.groups();
     if (first != null) first.resource = 'changed';
-    expect(permissionCatalog.all()).toHaveLength(84);
+    expect(permissionCatalog.all()).toHaveLength(86);
     expect(permissionCatalog.defaultsFor('operator')).toHaveLength(52);
     permissionCatalog.defaultsFor('fleet_manager').push('x:read');
-    expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(7);
+    expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(9);
     expect(permissionCatalog.groups()[0]?.resource).toBe('dashboard');
   });
 });
@@ -289,7 +292,7 @@ describe('AI roadmap permissions (TC-AI-C-12)', () => {
 });
 
 describe('fleet user permissions', () => {
-  it('lists the eight fleet user permissions, all in the catalog', () => {
+  it('lists the ten fleet user permissions, all in the catalog', () => {
     expect([...FLEET_USER_PERMISSIONS]).toEqual([
       'fleets:read',
       'sessions:read',
@@ -297,6 +300,8 @@ describe('fleet user permissions', () => {
       'fleetCards:read',
       'fleetCards:write',
       'fleetBilling:write',
+      'fleetMembers:read',
+      'fleetMembers:write',
       'settings.apiKeys:read',
       'settings.apiKeys:write',
     ]);

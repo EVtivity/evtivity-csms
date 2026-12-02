@@ -155,17 +155,21 @@ vi.mock('drizzle-orm', () => ({
   inArray: vi.fn(),
 }));
 
-const { releaseCardsMock, cardsAfterCommitMock, markCardListsMock } = vi.hoisted(() => ({
-  releaseCardsMock: vi.fn(),
-  cardsAfterCommitMock: vi.fn(),
-  markCardListsMock: vi.fn(),
-}));
+const { releaseCardsMock, cardsAfterCommitMock, markCardListsMock, markStationListsMock } =
+  vi.hoisted(() => ({
+    markStationListsMock: vi.fn(),
+    releaseCardsMock: vi.fn(),
+    cardsAfterCommitMock: vi.fn(),
+    markCardListsMock: vi.fn(),
+  }));
 vi.mock('../services/token.service.js', () => ({
   releaseMemberFleetCards: releaseCardsMock,
   markFleetCardListsChanged: markCardListsMock,
+  markStationLocalAuthListsChanged: markStationListsMock,
 }));
 
 beforeEach(() => {
+  markStationListsMock.mockReset().mockResolvedValue(undefined);
   cardsAfterCommitMock.mockReset().mockResolvedValue(undefined);
   releaseCardsMock
     .mockReset()
@@ -1008,6 +1012,14 @@ describe('addStationToFleet', () => {
     const result = await addStationToFleet('f1', 's1');
 
     expect(result).toEqual(record);
+    // The fleet's cards scoped to its stations now charge here.
+    expect(markStationListsMock).toHaveBeenCalledWith(['s1']);
+  });
+
+  it('bumps no list when the station was already in the fleet', async () => {
+    setupDbResults([]);
+    expect(await addStationToFleet('f1', 's1')).toBeNull();
+    expect(markStationListsMock).not.toHaveBeenCalled();
   });
 });
 
@@ -1019,6 +1031,8 @@ describe('removeStationFromFleet', () => {
     const result = await removeStationFromFleet('f1', 's1');
 
     expect(result).toEqual(record);
+    // A card scoped to the fleet's stations must stop being Accepted offline here.
+    expect(markStationListsMock).toHaveBeenCalledWith(['s1']);
   });
 
   it('returns null when not found', async () => {
@@ -1027,6 +1041,7 @@ describe('removeStationFromFleet', () => {
     const result = await removeStationFromFleet('f1', 's999');
 
     expect(result).toBeNull();
+    expect(markStationListsMock).not.toHaveBeenCalled();
   });
 });
 

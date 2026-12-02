@@ -199,6 +199,14 @@ vi.mock('@evtivity/database', () => ({
     const credit = h.state.accountCredit;
     return credit instanceof Error ? Promise.reject(credit) : Promise.resolve(credit);
   },
+  // Fleet card and usage limit reads: none of the matrix tokens is a fleet
+  // card or belongs to a fleet with usage limits (their own tests cover them).
+  loadFleetCardAccountCredit: () => Promise.resolve(null),
+  readCardMonthlyLimit: () => Promise.resolve(null),
+  loadCardChargePlace: () => Promise.resolve(null),
+  resolveAccountBilling: () => Promise.resolve(null),
+  readUsageLimits: () => Promise.resolve(null),
+  spendLeftCents: () => null,
   isSiteFreeVendEnabledByStation: () => setting('freeVend', h.state.freeVend),
   // The station tariff builder over the resolved tariff, with the lib mapping
   // (no split billing, 5 idle grace minutes, conditions supported).

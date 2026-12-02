@@ -1,0 +1,3 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}Estimado/a {{firstName}}:{{else}}Estimado/a cliente:{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if isCardLimit}}La tarjeta RFID{{#if cardLabel}} {{cardLabel}}{{/if}} de su flota{{else}}{{#if isMemberLimit}}El miembro {{memberName}} de su flota{{else}}Su flota{{/if}}{{/if}} <strong>{{fleetName}}</strong> ha usado el {{warningPercent}} % o más del {{limitLabel}}: {{usedFormatted}} de {{limitFormatted}}.</p>
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>Cuando se alcance el límite, se rechazarán las nuevas sesiones de carga sujetas a él. Para cambiar el límite, póngase en contacto con su operador.</p>

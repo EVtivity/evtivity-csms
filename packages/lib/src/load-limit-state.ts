@@ -211,7 +211,7 @@ export function limitMightKw(record: LimitRecord): number | null {
  * held before a send are decided on it, so a car drawing a little above its
  * limit never turns a refresh at the same value into a cut.
  */
-function limitPartKw(record: LimitRecord): number | null {
+export function limitPartKw(record: LimitRecord): number | null {
   const kw = recordLimitKw(record);
   if (kw == null) return null;
   if (

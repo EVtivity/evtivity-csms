@@ -13,6 +13,8 @@ const sessionChargingKind = (v: unknown): 'ac' | 'dc' | null =>
   v === 'ac' || v === 'dc' ? v : null;
 import {
   cardLimitBindsSession,
+  energyLimitReached,
+  usageSpendBindsSession,
   client,
   isSplitBillingEnabled,
   getOfflineCommandTtlHours,
@@ -66,10 +68,14 @@ import { CACHE_MAX_SIZE } from './projection-support/ttl-cache.js';
 import { createProjectionLookups } from './projection-support/lookups.js';
 import { createProjectionNotifier } from './projection-support/notify.js';
 import type { ProjectionDeps } from './projection-support/context.js';
-import { trackRunningFleetCreditNotices } from './session-lifecycle/payment-gate.js';
+import {
+  trackRunningFleetCreditNotices,
+  trackRunningUsageLimitNotices,
+} from './session-lifecycle/payment-gate.js';
 import {
   ceilingStopReason,
   costLimitReported,
+  resendUsageLimitStop,
   stopSessionForPayment,
 } from './session-lifecycle/payment-stop.js';
 import { projectNotifySettlement, settleTransactionEnded } from './session-lifecycle/settlement.js';
@@ -277,6 +283,8 @@ export function registerProjections(
   // Per-fleet credit work of meter readings (notice checks, extensions of a
   // fleet without credit): at most once a minute per fleet and process (P6).
   const FLEET_CREDIT_THROTTLE_MS = 60_000;
+  // Energy limit read, or the resend of its stop: once a minute per session.
+  const ENERGY_LIMIT_THROTTLE_MS = 60_000;
 
   // The EventBus fires handlers with `void Promise.allSettled(...)`, so in-flight
   // promises accumulate without backpressure. With 2000+ stations sending MeterValues
@@ -297,6 +305,7 @@ export function registerProjections(
     projectionQueue: projectionQueueFor(eventBus),
     costUpdated: new CostUpdatedThrottle(COST_UPDATED_THROTTLE_MS),
     fleetCredit: new FleetCreditThrottle(FLEET_CREDIT_THROTTLE_MS),
+    energyLimit: new CostUpdatedThrottle(ENERGY_LIMIT_THROTTLE_MS),
   };
   const projector = new TransactionProjector(deps, state);
 
@@ -1793,12 +1802,19 @@ export function registerProjections(
                  cs.tariff_tax_rate,
                  cs.energy_delivered_wh, cs.current_cost_cents, cs.cost_ceiling_cents,
                  cs.idle_started_at, cs.idle_minutes, st.ocpp_protocol,
-                 cs.billing_mode, cs.billing_fleet_id, cs.stopped_reason,
-                 f.credit_limit_cents AS fleet_credit_limit_cents
+                 cs.billing_mode, cs.billing_fleet_id, cs.stopped_reason, cs.energy_limit_wh,
+                 f.credit_limit_cents AS fleet_credit_limit_cents,
+                 (f.daily_session_limit IS NOT NULL OR f.concurrent_session_limit IS NOT NULL
+                   OR f.monthly_energy_limit_kwh IS NOT NULL OR f.monthly_spend_limit_cents IS NOT NULL
+                   OR f.member_monthly_spend_limit_cents IS NOT NULL) AS fleet_has_usage_limits,
+                 CASE WHEN cs.energy_limit_wh IS NOT NULL OR f.id IS NOT NULL THEN
+                   (SELECT dt.fleet_id FROM driver_tokens dt WHERE dt.id = cs.token_id)
+                 END AS card_fleet_id
           FROM charging_sessions cs
           JOIN charging_stations st ON st.id = cs.station_id
           LEFT JOIN fleets f ON f.id = cs.billing_fleet_id AND cs.billing_mode = 'account'
-          WHERE cs.station_id = ${stationUuid} AND cs.status = 'active' AND cs.tariff_id IS NOT NULL
+          WHERE cs.station_id = ${stationUuid} AND cs.status = 'active'
+            AND (cs.tariff_id IS NOT NULL OR cs.energy_limit_wh IS NOT NULL)
             AND (cs.id = ${sessionId} OR (${sessionId}::text IS NULL AND cs.evse_id = ${evseUuid}))
         `,
             )
@@ -1809,6 +1825,86 @@ export function registerProjections(
         const sessionId = session.id as string;
         const now = new Date();
         const energyWh = Number(session.energy_delivered_wh ?? 0);
+
+        // Usage limit alerts while charging: for an account session whose
+        // billing fleet has a usage limit, or a session with an energy limit
+        // (of its card or fleet). Fire-and-forget and fail-open (P9).
+        const accountFleetId =
+          session.billing_mode === 'account' ? (session.billing_fleet_id as string | null) : null;
+        const trackUsageNotices = (): void => {
+          if (
+            session.stopped_reason != null ||
+            !(
+              (accountFleetId != null && session.fleet_has_usage_limits === true) ||
+              session.energy_limit_wh != null
+            )
+          ) {
+            return;
+          }
+          const cardFleetId = session.card_fleet_id as string | null;
+          trackRunningUsageLimitNotices(
+            deps,
+            {
+              tokenId: cardFleetId != null ? (session.token_id as string | null) : null,
+              fleetId: accountFleetId,
+              driverId: accountFleetId != null ? (session.driver_id as string | null) : null,
+              cardFleetId,
+            },
+            state.fleetCredit,
+          );
+        };
+
+        // Energy limit of the card or the fleet (stamped at the start): the
+        // session stops at the first checked reading where the month's
+        // energy, this session included, reaches the limit. Billed up to the
+        // stop. Runs for every session with an energy limit, with or without
+        // a tariff (a free session's energy counts toward the limit too). The
+        // read runs at most once a minute per session, and always at a reading
+        // where the session's own energy reaches the energy left it was
+        // stamped with. Once the session is claimed at the usage limit, the
+        // stop is sent again once a minute until the session ends.
+        const stopAtEnergyLimit = async (): Promise<void> => {
+          const energyTxId = session.transaction_id as string | null;
+          if (
+            session.energy_limit_wh == null ||
+            energyTxId == null ||
+            (session.stopped_reason != null && session.stopped_reason !== 'UsageLimit')
+          ) {
+            return;
+          }
+          const checkAtMs = Date.now();
+          const claimed = session.stopped_reason === 'UsageLimit';
+          const ownEnergyReached = energyWh >= Number(session.energy_limit_wh);
+          if (!state.energyLimit.due(sessionId, checkAtMs) && (claimed || !ownEnergyReached)) {
+            return;
+          }
+          state.energyLimit.markSent(sessionId, checkAtMs);
+          const target = {
+            sessionId,
+            transactionId: energyTxId,
+            ocppStationId: stationId,
+            stationDbId: stationUuid,
+          };
+          if (claimed) {
+            logger.info(
+              { sessionId, energyWh },
+              'Usage limit stop still running, sending it again',
+            );
+            await resendUsageLimitStop(deps, target);
+            return;
+          }
+          if (!(await sessionEnergyLimitReached(sql, sessionId, logger))) return;
+          logger.info({ sessionId, energyWh }, 'Energy limit reached, stopping the transaction');
+          await stopSessionForPayment(deps, target, 'UsageLimit', { atCeiling: true });
+        };
+
+        // A session without a tariff has no running cost: only its energy
+        // limit is checked (it reached this loop because it has one).
+        if (session.tariff_id == null) {
+          trackUsageNotices();
+          await stopAtEnergyLimit();
+          continue;
+        }
 
         // Split billing: when the tariff that applies at the newest reading
         // (its timestamp, at most now; finding B5) differs from the one of the
@@ -1872,7 +1968,10 @@ export function registerProjections(
         // The running cost, from the one cost assembly the final cost uses
         // (segments, idle grace, and the reservation holding fee).
         let breakdown = await priceSessionAt(sql, sessionId, now, energyWh);
-        if (breakdown == null) continue;
+        if (breakdown == null) {
+          await stopAtEnergyLimit();
+          continue;
+        }
 
         // Account session of a credit-limited fleet (bounded
         // reservation): near its ceiling the ceiling grows by another slice
@@ -1904,7 +2003,10 @@ export function registerProjections(
           if (grown > ceilingCents) {
             ceilingCents = grown;
             breakdown = await priceSessionAt(sql, sessionId, now, energyWh);
-            if (breakdown == null) continue;
+            if (breakdown == null) {
+              await stopAtEnergyLimit();
+              continue;
+            }
           }
         }
         const totalCents = breakdown.grossCents;
@@ -1942,6 +2044,8 @@ export function registerProjections(
           );
         }
 
+        trackUsageNotices();
+
         // Cost ceiling: a guest's card hold (the authorization is the ceiling
         // for the cost, C25), a prepaid token's credit (C17.FR.03), stamped
         // by the Started projection, or the fleet credit an account session
@@ -1968,11 +2072,16 @@ export function registerProjections(
             // (its ceiling is the fleet credit it reserved), a prepaid token's
             // credit, or a guest's hold (no driver token).
             const tokenId = session.token_id as string | null;
+            const cardLimitBound =
+              tokenId != null && (await ceilingIsCardLimit(sql, sessionId, ceilingCents, logger));
             const reason = ceilingStopReason({
               billingMode: session.billing_mode as string | null,
               tokenId,
-              cardLimitBound:
-                tokenId != null && (await ceilingIsCardLimit(sql, sessionId, ceilingCents, logger)),
+              cardLimitBound,
+              usageLimitBound:
+                !cardLimitBound &&
+                session.billing_mode === 'account' &&
+                (await ceilingIsUsageLimit(sql, sessionId, ceilingCents, logger)),
             });
             logger.info(
               {
@@ -1997,6 +2106,8 @@ export function registerProjections(
             );
           }
         }
+
+        await stopAtEnergyLimit();
 
         // Send CostUpdated to station when cost changes (OCPP 2.x).
         // Throttled per session via state.costUpdated to keep dispatch volume
@@ -4040,6 +4151,38 @@ export function registerProjections(
  * stop then names the card limit). A failed read counts as false (warn): the
  * session still stops at its ceiling, under the reason of how it is paid.
  */
+/** Whether a ceiling is the pool or member spending limit (a failed read: false, warn). */
+async function ceilingIsUsageLimit(
+  sql: postgres.Sql,
+  sessionId: string,
+  ceilingCents: number,
+  log: Pick<ProjectionDeps['logger'], 'warn'>,
+): Promise<boolean> {
+  try {
+    return await usageSpendBindsSession(sql, sessionId, ceilingCents);
+  } catch (err) {
+    log.warn({ err, sessionId }, 'Fleet spending limit read failed at the cost ceiling');
+    return false;
+  }
+}
+
+/**
+ * Whether a session with an energy limit reached it. A failed read is logged
+ * at warn and the next reading checks again.
+ */
+async function sessionEnergyLimitReached(
+  sql: postgres.Sql,
+  sessionId: string,
+  log: Pick<ProjectionDeps['logger'], 'warn'>,
+): Promise<boolean> {
+  try {
+    return await energyLimitReached(sql, sessionId);
+  } catch (err) {
+    log.warn({ err, sessionId }, 'Energy limit read failed; the next reading checks again');
+    return false;
+  }
+}
+
 async function ceilingIsCardLimit(
   sql: postgres.Sql,
   sessionId: string,

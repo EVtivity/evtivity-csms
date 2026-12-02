@@ -275,10 +275,12 @@ ALTER TABLE "load_allocation_entries" ADD CONSTRAINT "load_allocation_entries_ra
 -- The list of @evtivity/lib/load-allocation-reasons.
 ALTER TABLE "load_allocation_entries" DROP CONSTRAINT IF EXISTS "load_allocation_entries_reason_check";
 --> statement-breakpoint
+UPDATE "load_allocation_entries" SET "reason" = 'idle' WHERE "reason" = 'idle_allowance';
+--> statement-breakpoint
 ALTER TABLE "load_allocation_entries" ADD CONSTRAINT "load_allocation_entries_reason_check"
   CHECK ("reason" IN ('tariff_limit', 'unit_budget', 'station_share', 'circuit_limit',
     'panel_limit', 'transformer_limit', 'ac_min_pause', 'min_power_stop', 'depot_plan',
-    'station_max', 'connector_max', 'reserved', 'idle_allowance', 'measured_draw'));
+    'station_max', 'connector_max', 'reserved', 'idle', 'measured_draw'));
 --> statement-breakpoint
 ALTER TABLE "load_allocation_entries" DROP CONSTRAINT IF EXISTS "load_allocation_entries_reply_check";
 --> statement-breakpoint
@@ -582,3 +584,164 @@ BEGIN
   END IF;
 END $$;
 -- end of load management block G
+--> statement-breakpoint
+-- v0.1.53 fleet invitations, block A (discussion 67): a fleet manager or an
+-- operator invites a driver by email into a fleet. The emailed token is stored
+-- only as its SHA-256; a pending row past its expiry counts as expired.
+ALTER TYPE "fleet_audit_action" ADD VALUE IF NOT EXISTS 'invitation_sent';
+--> statement-breakpoint
+ALTER TYPE "fleet_audit_action" ADD VALUE IF NOT EXISTS 'invitation_revoked';
+--> statement-breakpoint
+ALTER TYPE "fleet_audit_action" ADD VALUE IF NOT EXISTS 'invitation_accepted';
+--> statement-breakpoint
+ALTER TYPE "fleet_audit_action" ADD VALUE IF NOT EXISTS 'invitation_declined';
+--> statement-breakpoint
+ALTER TYPE "fleet_audit_action" ADD VALUE IF NOT EXISTS 'invitation_expired';
+--> statement-breakpoint
+-- The Manage Fleet Members permissions, once, to the users of the Fleet Manager
+-- role (its new defaults), only while no user holds them yet.
+INSERT INTO "user_permissions" ("user_id", "permission")
+SELECT u."id", p.perm
+FROM "users" u
+JOIN "roles" r ON r."id" = u."role_id"
+CROSS JOIN (VALUES ('fleetMembers:read'), ('fleetMembers:write')) AS p(perm)
+WHERE r."name" = 'fleet_manager'
+  AND NOT EXISTS (SELECT 1 FROM "user_permissions" WHERE "permission" = 'fleetMembers:read')
+ON CONFLICT DO NOTHING;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "fleet_invitations" (
+  "id" text PRIMARY KEY NOT NULL,
+  "fleet_id" text NOT NULL,
+  "email" varchar(255) NOT NULL,
+  "token_hash" varchar(64) NOT NULL,
+  "status" varchar(10) DEFAULT 'pending' NOT NULL,
+  "invited_by_user_id" text,
+  "inviter_scope" varchar(10) NOT NULL,
+  "inviter_name" varchar(200),
+  "driver_id" text,
+  "expires_at" timestamp with time zone NOT NULL,
+  "responded_at" timestamp with time zone,
+  "revoked_by_user_id" text,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "fleet_invitations_token_hash_unique" UNIQUE ("token_hash"),
+  CONSTRAINT "fleet_invitations_fleet_id_fleets_id_fk" FOREIGN KEY ("fleet_id") REFERENCES "fleets"("id") ON DELETE cascade,
+  CONSTRAINT "fleet_invitations_invited_by_user_id_users_id_fk" FOREIGN KEY ("invited_by_user_id") REFERENCES "users"("id") ON DELETE set null,
+  CONSTRAINT "fleet_invitations_driver_id_drivers_id_fk" FOREIGN KEY ("driver_id") REFERENCES "drivers"("id") ON DELETE set null,
+  CONSTRAINT "fleet_invitations_revoked_by_user_id_users_id_fk" FOREIGN KEY ("revoked_by_user_id") REFERENCES "users"("id") ON DELETE set null
+);
+--> statement-breakpoint
+ALTER TABLE "fleet_invitations" DROP CONSTRAINT IF EXISTS "fleet_invitations_status_check";
+--> statement-breakpoint
+ALTER TABLE "fleet_invitations" ADD CONSTRAINT "fleet_invitations_status_check" CHECK ("status" IN ('pending', 'accepted', 'declined', 'revoked', 'expired'));
+--> statement-breakpoint
+ALTER TABLE "fleet_invitations" DROP CONSTRAINT IF EXISTS "fleet_invitations_inviter_scope_check";
+--> statement-breakpoint
+ALTER TABLE "fleet_invitations" ADD CONSTRAINT "fleet_invitations_inviter_scope_check" CHECK ("inviter_scope" IN ('sites', 'fleets'));
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_fleet_invitations_pending" ON "fleet_invitations" ("fleet_id", "email") WHERE "status" = 'pending';
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_fleet_invitations_fleet" ON "fleet_invitations" ("fleet_id", "created_at" DESC, "id" DESC);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_fleet_invitations_email_pending" ON "fleet_invitations" ("email") WHERE "status" = 'pending';
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_fleet_invitations_inviter_created" ON "fleet_invitations" ("invited_by_user_id", "created_at");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_fleet_invitations_expiry" ON "fleet_invitations" ("expires_at") WHERE "status" = 'pending';
+--> statement-breakpoint
+-- Hourly: marks pending invitations past their expiry and tells the inviter.
+INSERT INTO "cronjobs" ("name", "schedule", "status", "next_run_at")
+SELECT 'fleet-invitation-expiry', '17 * * * *', 'pending', now() + interval '1 hour'
+WHERE NOT EXISTS (SELECT 1 FROM "cronjobs" WHERE "name" = 'fleet-invitation-expiry');
+-- end of fleet invitations block A
+--> statement-breakpoint
+-- v0.1.53 fleet manager additions, block A:
+-- where a fleet RFID card charges on the operator's network, usage limits of fleet cards and fleets,
+-- usage limit alert claims, and the energy a session may take.
+-- The two new authorize outcomes (no statement of this file uses them).
+ALTER TYPE "authorize_outcome" ADD VALUE IF NOT EXISTS 'not_at_this_location';
+--> statement-breakpoint
+ALTER TYPE "authorize_outcome" ADD VALUE IF NOT EXISTS 'not_at_this_time';
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" ADD COLUMN IF NOT EXISTS "charge_scope" varchar(16) DEFAULT 'network' NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" ADD COLUMN IF NOT EXISTS "daily_session_limit" integer;
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" ADD COLUMN IF NOT EXISTS "concurrent_session_limit" integer;
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" ADD COLUMN IF NOT EXISTS "monthly_energy_limit_kwh" integer;
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" DROP CONSTRAINT IF EXISTS "driver_tokens_charge_scope_check";
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" ADD CONSTRAINT "driver_tokens_charge_scope_check" CHECK ("charge_scope" IN ('network', 'fleet_stations', 'sites'));
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" DROP CONSTRAINT IF EXISTS "driver_tokens_usage_limits_check";
+--> statement-breakpoint
+ALTER TABLE "driver_tokens" ADD CONSTRAINT "driver_tokens_usage_limits_check" CHECK (("daily_session_limit" IS NULL OR "daily_session_limit" > 0) AND ("concurrent_session_limit" IS NULL OR "concurrent_session_limit" > 0) AND ("monthly_energy_limit_kwh" IS NULL OR "monthly_energy_limit_kwh" > 0));
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "driver_token_charge_sites" (
+  "token_id" text NOT NULL,
+  "site_id" text NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "driver_token_charge_sites_pkey" PRIMARY KEY ("token_id", "site_id"),
+  CONSTRAINT "driver_token_charge_sites_token_id_driver_tokens_id_fk" FOREIGN KEY ("token_id") REFERENCES "driver_tokens"("id") ON DELETE cascade,
+  CONSTRAINT "driver_token_charge_sites_site_id_sites_id_fk" FOREIGN KEY ("site_id") REFERENCES "sites"("id") ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_driver_token_charge_sites_site" ON "driver_token_charge_sites" ("site_id");
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "daily_session_limit" integer;
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "concurrent_session_limit" integer;
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "monthly_energy_limit_kwh" integer;
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "monthly_spend_limit_cents" integer;
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "member_monthly_spend_limit_cents" integer;
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "usage_alert_percent" smallint DEFAULT 80 NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "fleets" DROP CONSTRAINT IF EXISTS "fleets_usage_limits_check";
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD CONSTRAINT "fleets_usage_limits_check" CHECK (("daily_session_limit" IS NULL OR "daily_session_limit" > 0) AND ("concurrent_session_limit" IS NULL OR "concurrent_session_limit" > 0) AND ("monthly_energy_limit_kwh" IS NULL OR "monthly_energy_limit_kwh" > 0) AND ("monthly_spend_limit_cents" IS NULL OR "monthly_spend_limit_cents" > 0) AND ("member_monthly_spend_limit_cents" IS NULL OR "member_monthly_spend_limit_cents" > 0));
+--> statement-breakpoint
+ALTER TABLE "fleets" DROP CONSTRAINT IF EXISTS "fleets_usage_alert_percent_check";
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD CONSTRAINT "fleets_usage_alert_percent_check" CHECK ("usage_alert_percent" BETWEEN 1 AND 99);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "fleet_usage_limit_notices" (
+  "fleet_id" text NOT NULL,
+  "subject" varchar(80) NOT NULL,
+  "kind" varchar(24) NOT NULL,
+  "level" varchar(8) NOT NULL,
+  "period_start" date NOT NULL,
+  "limit_value" bigint NOT NULL,
+  "sent_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "fleet_usage_limit_notices_pkey" PRIMARY KEY ("fleet_id", "subject", "kind", "level", "period_start", "limit_value"),
+  CONSTRAINT "fleet_usage_limit_notices_fleet_id_fleets_id_fk" FOREIGN KEY ("fleet_id") REFERENCES "fleets"("id") ON DELETE cascade,
+  CONSTRAINT "fleet_usage_limit_notices_level_check" CHECK ("level" IN ('warning', 'reached'))
+);
+--> statement-breakpoint
+-- Nullable columns without a default: metadata only on charging_sessions.
+ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "energy_limit_wh" bigint;
+--> statement-breakpoint
+-- Fleet cards never charge on partner networks: the OCPI Tokens module now
+-- serves them as valid = false. Moves last_updated of the cards a member held
+-- before this release, so a partner pulling changes since a date learns it.
+UPDATE "driver_tokens" SET "updated_at" = now()
+WHERE "fleet_id" IS NOT NULL AND "driver_id" IS NOT NULL
+  AND "updated_at" < '2026-12-01 00:00:00+00';
+--> statement-breakpoint
+-- Push-only partners never pull: the OCPI sweep pushes those cards as
+-- valid = false once to each partner that existed before this release (null),
+-- then marks it. Partners added later never got them valid (default now()).
+ALTER TABLE "ocpi_partners" ADD COLUMN IF NOT EXISTS "fleet_cards_invalidated_at" timestamp with time zone;
+--> statement-breakpoint
+ALTER TABLE "ocpi_partners" ALTER COLUMN "fleet_cards_invalidated_at" SET DEFAULT now();
+-- end of fleet manager additions block A
+--> statement-breakpoint
+-- v0.1.53 fleet usage slot, block A:
+-- when the payment gate gave a start its daily and concurrent slot. Nullable, no
+-- default: metadata only on charging_sessions, no backfill.
+ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "usage_slot_at" timestamp with time zone;
+-- end of fleet usage slot block A

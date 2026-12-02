@@ -15,11 +15,11 @@ vi.mock('@evtivity/database', async () => {
   return fakeDatabaseModule(fake, { isOperatorStation: () => 'OPERATOR_STATION' });
 });
 
-const { reservedStationLimitsKw } = await import('../load-management-site-allocation.js');
+const { reservedStationLimitsKw } = await import('../load-management-rules.js');
 const { wattLimitPhaseLoad, computeHierarchicalAllocation, withSendRateUnits, fixedPhaseLoad } =
-  await import('../load-management-allocation.js');
+  await import('../load-management-rules.js');
 const { unitEvsesOf } = await import('../load-management-site-status.js');
-const { unitBoxPlan } = await import('../load-management-unit-boxes.js');
+const { unitBoxPlan } = await import('../load-management-rules.js');
 
 function station(overrides: Partial<StationPowerInfo> & { id: string }): StationPowerInfo {
   return {
@@ -101,14 +101,17 @@ describe('load management property test counterexamples', () => {
   it('fits a retry against the limit another station still enforces, not its unconfirmed cut (2)', () => {
     // s0 accepted 21 kW and is cut to 0 this cycle; s1 refused and is retried.
     // The cut may not land (a CALLERROR), so the retry must leave s0's 21 kW.
-    // A limits hold every phase, so the circuit total decides. s1 is idle: a charging
-    // station no limit bounds is retried only once its sessions end (I10).
+    // A limits hold every phase, so the circuit total decides. s1's session row is active
+    // while its EVSEs report Available (no car floor), so its retry is the room it is
+    // fitted to; a station with no session at all is retried at 0 (owner decision 2026-12-01).
     const s0 = station({ id: 's0', rateUnit: 'A', supportedRateUnits: ['A'] });
     const s1 = station({
       id: 's1',
       rateUnit: 'A',
       supportedRateUnits: ['A'],
-      hasActiveSession: false,
+      hasActiveSession: true,
+      evsesAllAvailable: true,
+      sessions: [],
     });
     const roots = tree([s0, s1], { maxContinuousKw: 32 });
     const limits = reservedStationLimitsKw(
@@ -306,7 +309,7 @@ describe('load management property test counterexamples', () => {
       phases: 3,
       profileId: 1,
     };
-    const plan = (s: StationPowerInfo, r = rate) => unitBoxPlan(s, r);
+    const plan = (s: StationPowerInfo, r = rate) => unitBoxPlan(s, r, 0);
     expect(plan(st).capKw).toBeCloseTo((32 * 0.8 * 230 * 3) / 1000, 6);
     // EVSEs that fit the box together need no cap.
     expect(plan({ ...st, unitEvses: box.map((e) => ({ ...e, ratingA: 12.8 })) }).capKw).toBeNull();

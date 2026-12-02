@@ -51,6 +51,7 @@ import {
   refuseSiteRestrictedFleetMembership,
 } from '../lib/fleet-billing-access.js';
 import { isFleetUser, requireFleetAccess } from '../lib/fleet-scope.js';
+import { requireFleetMemberAccess } from '../lib/fleet-member-access.js';
 import { fleetReaderOf, sortsByHiddenField } from '../lib/fleet-reader.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
 import { pricingGroupExists } from '../lib/pricing-group-lookup.js';
@@ -1335,17 +1336,20 @@ export function fleetRoutes(app: FastifyInstance): void {
   app.delete(
     '/fleets/:id/drivers/:driverId',
     {
-      onRequest: [authorize('fleets:write')],
+      // fleets:write for operators and fleetMembers:write for fleet users, checked in the handler.
+      onRequest: [authorize('fleets:read')],
+      config: { fleetScope: true },
       schema: {
         tags: ['Fleets'],
         summary: 'Remove a driver from a fleet',
         description:
-          'A user restricted to some sites may remove members only from a fleet with no pricing group and no account billing; otherwise it gets 404 FLEET_NOT_FOUND.',
+          'An operator needs fleets:write; a user restricted to some sites may remove members only from a fleet with no pricing group and no account billing, otherwise it gets 404 FLEET_NOT_FOUND. A fleet user needs fleetMembers:write and removes members of its own fleets only (another fleet answers 404 FLEET_NOT_FOUND).',
         operationId: 'removeFleetDriver',
         security: [{ bearerAuth: [] }],
         params: zodSchema(driverParams),
         response: {
           200: itemResponse(fleetDriverRecordItem),
+          403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
           404: errorWith('Fleet or driver not found', [
             ERROR_CODES.FLEET_NOT_FOUND,
             ERROR_CODES.DRIVER_NOT_FOUND,
@@ -1355,12 +1359,25 @@ export function fleetRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id, driverId } = request.params as z.infer<typeof driverParams>;
-      if (await refuseSiteRestrictedFleetMembership(request, reply, id)) return;
-      const record = await fleetService.removeDriverFromFleet(
-        id,
-        driverId,
-        tokenActorOf(getAuditActor(request)),
-      );
+      if (!(await requireFleetMemberAccess(request, reply, id, 'write'))) return;
+      const { userId } = request.user as { userId: string };
+      const fleetUser = await isFleetUser(userId);
+      if (!fleetUser && (await refuseSiteRestrictedFleetMembership(request, reply, id))) return;
+      let record;
+      try {
+        record = await fleetService.removeDriverFromFleet(
+          id,
+          driverId,
+          tokenActorOf(getAuditActor(request)),
+          fleetUser ? { fleetUserId: userId } : {},
+        );
+      } catch (err) {
+        if (err instanceof fleetService.FleetAssignmentLostError) {
+          await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
+          return;
+        }
+        throw err;
+      }
       if (record == null) {
         await reply
           .status(404)

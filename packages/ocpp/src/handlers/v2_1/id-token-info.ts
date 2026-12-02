@@ -12,6 +12,8 @@ const STATUS: Record<AuthorizeStatus, AuthorizationStatusEnum> = {
   invalid: 'Invalid',
   no_credit: 'NoCredit',
   concurrent_tx: 'ConcurrentTx',
+  not_at_this_location: 'NotAtThisLocation',
+  not_at_this_time: 'NotAtThisTime',
 };
 
 /** The 2.1 AuthorizationStatusEnum for an authorize decision. */

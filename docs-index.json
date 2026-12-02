@@ -145,6 +145,16 @@
     "description": "Distribute available power across charging stations within the limits of the site's transformers, panels and circuits, with battery and solar supply and an automatic 10-second control loop."
   },
   {
+    "path": "/docs/csms/load-management-limit-methods",
+    "title": "Limit Methods",
+    "description": "Choose which OCPP charging profile carries a station's load management limit, and run the Charging Limit Check to see which methods the station follows."
+  },
+  {
+    "path": "/docs/csms/load-management-sharing",
+    "title": "How Load Management Shares Power",
+    "description": "The rules load management follows to share power, pause and resume cars, hold idle charging points at 0 A and stay within every breaker, fuse and transformer limit."
+  },
+  {
     "path": "/docs/csms/local-auth-list",
     "title": "Local Auth List",
     "description": "Manage offline authorization tokens stored on each charging station."
@@ -603,6 +613,11 @@
     "path": "/docs/portal/favorites",
     "title": "Favorites",
     "description": "Save and manage favorite charging stations for quick access."
+  },
+  {
+    "path": "/docs/portal/fleet-invitations",
+    "title": "Fleet Invitations",
+    "description": "Accept or decline an invitation to join a fleet, or create your driver account from the invitation email."
   },
   {
     "path": "/docs/portal/guest-charging",

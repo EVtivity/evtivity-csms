@@ -8,7 +8,7 @@
 // into fixed allocations for the load management cycle.
 
 import { circuitConductorPhases } from '@evtivity/lib';
-import { acMinimumKw } from '@evtivity/lib/evse-allocation';
+import { acMinimumKw } from './load-management-rules.js';
 import {
   PLAN_HORIZON_HOURS,
   PLAN_SLOT_MINUTES,
@@ -17,13 +17,15 @@ import {
 import {
   ALL_PHASES,
   circuitPhaseShare,
+  fixedLoadKw,
+  fixedPhaseLoad,
   legWeight,
   mapsThroughStepDown,
   nodeCapacityKw as busCapacityKw,
   stepDownPrimaryPhases,
   subPanelPhaseShare,
-} from './load-management-phases.js';
-import { fixedLoadKw, fixedPhaseLoad, weightedFixedKw } from './load-management-allocation.js';
+  weightedFixedKw,
+} from './load-management-rules.js';
 import {
   type HierarchyNode,
   type PhaseLoad,

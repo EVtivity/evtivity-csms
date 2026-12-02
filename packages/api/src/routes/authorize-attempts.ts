@@ -26,6 +26,8 @@ const OUTCOMES = [
   'expired',
   'no_credit',
   'concurrent_tx',
+  'not_at_this_location',
+  'not_at_this_time',
   'unknown',
   'db_error',
 ] as const;

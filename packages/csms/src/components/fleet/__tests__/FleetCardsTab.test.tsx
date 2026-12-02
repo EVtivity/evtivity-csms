@@ -52,6 +52,11 @@ function card(over: Partial<FleetCard>): FleetCard {
     driver: null,
     monthlyLimitCents: null,
     monthSpentCents: 0,
+    chargeScope: 'network',
+    chargeSiteIds: [],
+    dailySessionLimit: null,
+    concurrentSessionLimit: null,
+    monthlyEnergyLimitKwh: null,
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
     ...over,
@@ -206,6 +211,7 @@ describe('FleetCardsTab', () => {
         tokenType: 'ISO14443',
         label: 'Van 9',
         driverId: 'drv_1',
+        chargeScope: 'network',
       });
     });
   });
@@ -276,6 +282,7 @@ describe('FleetCardsTab', () => {
       expect(h.post).toHaveBeenCalledWith('/v1/fleets/flt_1/cards', {
         idToken: 'CARD-0009',
         tokenType: 'ISO15693',
+        chargeScope: 'network',
       });
     });
   });
@@ -405,5 +412,111 @@ describe('fleetCardActiveLock', () => {
     expect(within(limited).getByText('$100.00')).toBeTruthy();
     const open = screen.getByTestId('fleet-card-row-dtk_2');
     expect(within(open).getByText('common.na')).toBeTruthy();
+  });
+});
+
+describe('FleetCardsTab charge scope and usage limits', () => {
+  function mockGetsWithSites(cards: FleetCard[]): void {
+    h.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes('card-sites') || url.startsWith('/v1/sites')
+          ? { data: [{ id: 'sit_1', name: 'Depot North' }] }
+          : { data: cards, total: cards.length },
+      ),
+    );
+  }
+
+  it('adds a card for chosen sites with its limits', async () => {
+    mockGetsWithSites([]);
+    h.post.mockResolvedValue(card({}));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.addCard' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.value'), {
+      target: { value: 'CARD-0010' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.chargeScope.label'), {
+      target: { value: 'sites' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.usageLimits.daily'), {
+      target: { value: '4' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.usageLimits.energy'), {
+      target: { value: '500' },
+    });
+    // Chosen Sites without a site is refused before sending.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+    expect(await within(dialog).findByText('fleets.cards.chargeScope.sitesRequired')).toBeTruthy();
+    expect(h.post).not.toHaveBeenCalled();
+    fireEvent.click(await within(dialog).findByLabelText('Depot North'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledWith('/v1/fleets/flt_1/cards', {
+        idToken: 'CARD-0010',
+        tokenType: 'ISO14443',
+        chargeScope: 'sites',
+        chargeSiteIds: ['sit_1'],
+        dailySessionLimit: 4,
+        monthlyEnergyLimitKwh: 500,
+      });
+    });
+  });
+
+  it('refuses a card limit out of its bounds', async () => {
+    mockGetsWithSites([]);
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.addCard' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.value'), {
+      target: { value: 'CARD-0011' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.usageLimits.concurrent'), {
+      target: { value: '101' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+    expect(await within(dialog).findByText('fleets.cards.usageLimits.invalid')).toBeTruthy();
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('sends only the changed scope and limits of an edit', async () => {
+    mockGetsWithSites([
+      card({ chargeScope: 'sites', chargeSiteIds: ['sit_1'], dailySessionLimit: 5 }),
+    ]);
+    h.patch.mockResolvedValue(card({}));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.editCard' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.chargeScope.label'), {
+      target: { value: 'fleet_stations' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.usageLimits.daily'), {
+      target: { value: '' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('fleets.cards.usageLimits.concurrent'), {
+      target: { value: '2' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(h.patch).toHaveBeenCalledWith('/v1/fleets/flt_1/cards/dtk_1', {
+        chargeScope: 'fleet_stations',
+        dailySessionLimit: null,
+        concurrentSessionLimit: 2,
+      });
+    });
+  });
+
+  it('sends the sites again only when the chosen sites changed', async () => {
+    mockGetsWithSites([card({ chargeScope: 'sites', chargeSiteIds: ['sit_1'] })]);
+    h.patch.mockResolvedValue(card({}));
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.editCard' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('tokens.label'), {
+      target: { value: 'Van 14' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(h.patch).toHaveBeenCalledWith('/v1/fleets/flt_1/cards/dtk_1', { label: 'Van 14' });
+    });
   });
 });

@@ -39,6 +39,7 @@ import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getUserSiteIds, isAllSiteUser } from '../lib/site-access.js';
 import { sessionsAtSites } from '../lib/session-site-scope.js';
 import { getAuditActor } from '../lib/audit-actor.js';
+import { cardUsageBodyFields, cardUsageResponseFields } from '../lib/fleet-card-usage-schemas.js';
 import { tokenLabelSchema } from '../lib/token-label.js';
 
 const tokenTypeSchema = z.enum(OCPP_ID_TOKEN_TYPES);
@@ -93,6 +94,10 @@ const tokenItem = z
       .describe(
         'Monthly spending limit of a fleet card in cents of the company currency, null for none',
       ),
+    ...cardUsageResponseFields,
+    chargeSiteIds: cardUsageResponseFields.chargeSiteIds
+      .optional()
+      .describe('The sites of scope sites, empty for another scope; returned by the token detail'),
     fleetName: z.string().nullable().describe('Name of the fleet that owns the card, null if none'),
     createdAt: z.coerce.date().describe('Timestamp when the token was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the token was last updated'),
@@ -138,6 +143,10 @@ const tokenCreated = z
       .describe(
         'Monthly spending limit of a fleet card in cents of the company currency, null for none',
       ),
+    ...cardUsageResponseFields,
+    chargeSiteIds: cardUsageResponseFields.chargeSiteIds
+      .optional()
+      .describe('Not returned here: read the token for the sites of scope sites'),
     createdAt: z.coerce.date().describe('Timestamp when the token was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the token was last updated'),
   })
@@ -212,6 +221,7 @@ const createTokenBody = z.object({
       'Fleet that owns the card (a fleet RFID card), null for a driver card. A card with a fleet and a driver needs the driver to be an active member of that fleet (400 FLEET_CARD_DRIVER_NOT_MEMBER); an unknown fleet answers 404 FLEET_NOT_FOUND',
     ),
   monthlyLimitCents: monthlyLimitSchema,
+  ...cardUsageBodyFields,
 });
 
 const updateTokenBody = z
@@ -249,6 +259,7 @@ const updateTokenBody = z
         'Fleet that owns the card (a fleet RFID card), null for a driver card. A card with a fleet and a driver needs the driver to be an active member of that fleet (400 FLEET_CARD_DRIVER_NOT_MEMBER); an unknown fleet answers 404 FLEET_NOT_FOUND',
       ),
     monthlyLimitCents: monthlyLimitSchema,
+    ...cardUsageBodyFields,
     expectedPrepaidBalanceCents: z
       .number()
       .int()
@@ -318,7 +329,7 @@ const FLEET_CARD_PERMISSION = {
 
 /**
  * Fleet RFID cards are a feature permission on this shared route: a card's
- * fleet, its monthly limit and every write of a card that has a fleet need
+ * fleet, its monthly limit, charge scope, sites and usage limits and every write of a card that has a fleet need
  * fleetCards:write on top of drivers:write. True when the reply was sent; the
  * token service checks again on the locked row (fleetCardsWrite).
  */
@@ -329,10 +340,22 @@ async function refuseFleetCardPermission(
     tokenIds?: readonly string[] | undefined;
     fleetId?: string | null | undefined;
     monthlyLimitCents?: number | null | undefined;
+    chargeScope?: string | undefined;
+    chargeSiteIds?: readonly string[] | undefined;
+    dailySessionLimit?: number | null | undefined;
+    concurrentSessionLimit?: number | null | undefined;
+    monthlyEnergyLimitKwh?: number | null | undefined;
   },
 ): Promise<boolean> {
   if (await requestHasPermission(request, 'fleetCards:write')) return false;
-  const fieldSet = check.fleetId != null || check.monthlyLimitCents != null;
+  const fieldSet =
+    check.fleetId != null ||
+    check.monthlyLimitCents != null ||
+    (check.chargeScope != null && check.chargeScope !== 'network') ||
+    (check.chargeSiteIds != null && check.chargeSiteIds.length > 0) ||
+    check.dailySessionLimit != null ||
+    check.concurrentSessionLimit != null ||
+    check.monthlyEnergyLimitKwh != null;
   if (!fieldSet && !(await tokenService.anyFleetCard(check.tokenIds ?? []))) return false;
   await reply.status(403).send(FLEET_CARD_PERMISSION);
   return true;
@@ -640,11 +663,12 @@ export function tokenRoutes(app: FastifyInstance): void {
         body: zodSchema(createTokenBody),
         response: {
           201: itemResponse(tokenCreated),
-          400: errorWith('The driver is not an active member of the card fleet', [
-            ERROR_CODES.FLEET_CARD_DRIVER_NOT_MEMBER,
-          ]),
+          400: errorWith(
+            'The driver is not an active member of the card fleet, or a fleet card field (monthly limit, charge scope, sites, usage limits) is refused',
+            [ERROR_CODES.VALIDATION_ERROR, ERROR_CODES.FLEET_CARD_DRIVER_NOT_MEMBER],
+          ),
           403: errorWith(
-            'A site-restricted operator named a fleet, or a caller without fleetCards:write set a fleet or a monthly limit or re-added a fleet card',
+            'A site-restricted operator named a fleet, or a caller without fleetCards:write set a fleet, a monthly limit, a charge scope, sites or a usage limit, or re-added a fleet card',
             [ERROR_CODES.FORBIDDEN, ERROR_CODES.INSUFFICIENT_PERMISSIONS],
           ),
           404: errorWith('Driver or fleet not found', [
@@ -764,7 +788,7 @@ export function tokenRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(tokenCreated),
           400: errorWith(
-            'prepaidBalanceCents without expectedPrepaidBalanceCents, or a fleet card given to a driver that is not an active member of the fleet',
+            'prepaidBalanceCents without expectedPrepaidBalanceCents, a refused fleet card field (monthly limit, charge scope, sites, usage limits), or a fleet card given to a driver that is not an active member of the fleet',
             [ERROR_CODES.VALIDATION_ERROR, ERROR_CODES.FLEET_CARD_DRIVER_NOT_MEMBER],
           ),
           403: errorWith(
@@ -796,9 +820,8 @@ export function tokenRoutes(app: FastifyInstance): void {
       if (await refuseFleetCardWrite(request, reply, id, body.fleetId)) return;
       if (
         await refuseFleetCardPermission(request, reply, {
+          ...body,
           tokenIds: [id],
-          fleetId: body.fleetId,
-          monthlyLimitCents: body.monthlyLimitCents,
         })
       ) {
         return;

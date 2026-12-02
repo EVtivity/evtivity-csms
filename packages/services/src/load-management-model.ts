@@ -135,6 +135,12 @@ export interface StationPowerInfo {
    */
   limitCheck?: { open: boolean; pendingTestProfiles: number };
   /**
+   * EVSEs on EVSE defaults whose default no limit of ours bounds this cycle
+   * (`unboundEvseDefaults`: refused, lost, unknown): each counts at its rating
+   * in its unit box, whatever it is sent, since the send may not land (I8, I2).
+   */
+  unboundEvseNumbers?: number[];
+  /**
    * EVtivity knows the station holds a charging profile load management does
    * not bound (`foreignProfileStationIds`): it counts at its rating, unbound,
    * until that profile is gone.
@@ -440,3 +446,6 @@ export interface SiteHierarchyOptions {
 
 // Floating point slack for kW comparisons.
 export const EPSILON_KW = 1e-9;
+
+/** How often the worker runs the cycle for every enabled site. */
+export const LOAD_MANAGEMENT_CYCLE_MS = 10_000;

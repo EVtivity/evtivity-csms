@@ -78,6 +78,7 @@ const mockFleetService = vi.hoisted(() => ({
     }
   },
   setMemberBillingOptOut: vi.fn(),
+  FleetAssignmentLostError: class FleetAssignmentLostError extends Error {},
   notifyMemberJoined: vi.fn(),
   notifyMemberLeft: vi.fn(),
 }));
@@ -181,11 +182,19 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
   requestHasPermission: vi.fn((_request: unknown, permission: string) =>
     Promise.resolve(
-      permission.startsWith('fleetBilling:') ? heldPayments.fleetBilling : heldPayments.read,
+      permission.startsWith('fleetMembers:')
+        ? heldPayments.fleetMembers.includes(permission)
+        : permission.startsWith('fleetBilling:')
+          ? heldPayments.fleetBilling
+          : heldPayments.read,
     ),
   ),
 }));
-const heldPayments = vi.hoisted(() => ({ read: true, fleetBilling: false }));
+const heldPayments = vi.hoisted(() => ({
+  read: true,
+  fleetBilling: false,
+  fleetMembers: [] as string[],
+}));
 
 import { registerAuth } from '../plugins/auth.js';
 import { fleetRoutes } from '../routes/fleets.js';
@@ -1215,6 +1224,8 @@ describe('Fleet routes - handler logic', () => {
         VALID_FLEET_ID,
         'drv_000000000001',
         expect.objectContaining({ type: 'operator' }),
+        // An operator's removal re-checks no fleet assignment.
+        {},
       );
       expect(mockFleetService.notifyMemberLeft).toHaveBeenCalledWith(record, expect.anything());
       expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
@@ -1249,6 +1260,70 @@ describe('Fleet routes - handler logic', () => {
         url: `/fleets/${VALID_FLEET_ID}/drivers/drv_000000000001`,
       });
       expect(response.statusCode).toBe(401);
+    });
+    describe('as a fleet user', () => {
+      const FLEET_USER = 'usr_000000000009';
+      const fleetUserAuth = () => ({
+        authorization: `Bearer ${app.jwt.sign({ userId: FLEET_USER, roleId: VALID_ROLE_ID })}`,
+      });
+      const remove = (fleetId = VALID_FLEET_ID) =>
+        app.inject({
+          method: 'DELETE',
+          url: `/fleets/${fleetId}/drivers/drv_000000000001`,
+          headers: fleetUserAuth(),
+        });
+
+      beforeEach(() => {
+        resetFleetScopeMock();
+        setMockUserAccess(FLEET_USER, { kind: 'fleets', fleetIds: [VALID_FLEET_ID] });
+        heldPayments.fleetMembers = ['fleetMembers:write'];
+      });
+
+      afterEach(() => {
+        heldPayments.fleetMembers = [];
+        resetFleetScopeMock();
+      });
+
+      it('removes a member of its own fleet, re-checking its assignment in the service', async () => {
+        mockFleetService.removeDriverFromFleet.mockResolvedValue({
+          fleetId: VALID_FLEET_ID,
+          driverId: 'drv_000000000001',
+        });
+        const res = await remove();
+        expect(res.statusCode).toBe(200);
+        expect(mockFleetService.removeDriverFromFleet).toHaveBeenCalledWith(
+          VALID_FLEET_ID,
+          'drv_000000000001',
+          expect.anything(),
+          { fleetUserId: FLEET_USER },
+        );
+        expect(mockRefuseMembership).not.toHaveBeenCalled();
+      });
+
+      it('answers 403 INSUFFICIENT_PERMISSIONS without fleetMembers:write', async () => {
+        heldPayments.fleetMembers = ['fleetMembers:read'];
+        const res = await remove();
+        expect(res.statusCode).toBe(403);
+        expect(res.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(mockFleetService.removeDriverFromFleet).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 FLEET_NOT_FOUND for another fleet', async () => {
+        const res = await remove('flt_000000000099');
+        expect(res.statusCode).toBe(404);
+        expect(res.json().code).toBe('FLEET_NOT_FOUND');
+        expect(mockFleetService.removeDriverFromFleet).not.toHaveBeenCalled();
+      });
+
+      it('answers 404 FLEET_NOT_FOUND when the assignment is gone in the delete transaction', async () => {
+        mockFleetService.removeDriverFromFleet.mockRejectedValue(
+          new mockFleetService.FleetAssignmentLostError(),
+        );
+        const res = await remove();
+        expect(res.statusCode).toBe(404);
+        expect(res.json().code).toBe('FLEET_NOT_FOUND');
+        expect(vi.mocked(writeAudit)).not.toHaveBeenCalled();
+      });
     });
   });
 
@@ -2518,6 +2593,8 @@ describe('Fleet routes - fleet user (access scope fleets)', () => {
         'GET /fleets/:id/sessions/export',
         'GET /fleets/:id/vehicles',
         'PATCH /fleets/:id/billing-profile',
+        // Fleet users with fleetMembers:write remove members of their own fleets.
+        'DELETE /fleets/:id/drivers/:driverId',
       ].sort(),
     );
   });

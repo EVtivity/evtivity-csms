@@ -66,7 +66,8 @@ export function checkRefusalBackoff(h: Harness, command: Command): void {
  * limit holds every car on a phase), 6 A x 230 V x the car's phases in W
  * (a W limit bounds the total; one per EVSE bounds that car; in a
  * single-phase unit box one phase's 6 A). A car that plugged in after the
- * cycle read is not yet counted: the cycle cannot know its session.
+ * cycle read is not yet counted: the cycle cannot know its session. A paused
+ * session owes none, and a limit of 0 is a pause (R1: 0 A or at least 6 A).
  */
 export function checkSendFloors(h: Harness, command: Command): void {
   if (command.action !== 'SetChargingProfile') return;
@@ -80,6 +81,9 @@ export function checkSendFloors(h: Harness, command: Command): void {
     const car = model.cars.get(evse.number);
     if (car == null || evse.kind !== 'ac') return [];
     if ((h.carArrivals.get(car.transactionId) ?? -1) >= h.cyclesStarted) return [];
+    // A paused session (and one being ended) owes no floor: it gets 0 A (R3, R10).
+    if (h.pausedTransactions?.has(car.transactionId) === true) return [];
+    if (h.stoppedTransactions.has(car.transactionId)) return [];
     if (p.purpose === 'TxProfile' && car.transactionId !== p.transactionId) return [];
     if (p.evseId > 0 && evse.number !== p.evseId) return [];
     // A single-phase unit box feeds its EVSEs on one phase: a W floor there is one phase's 6 A.
@@ -87,7 +91,7 @@ export function checkSendFloors(h: Harness, command: Command): void {
     return [{ phases: carPanelPhases(model, evse, car), wPhases: onePhaseBox ? 1 : null, car }];
   });
   if (cars.length === 0) return;
-  // A station limit to a reserved station is its retry: the retry floor is this floor (R3).
+  // A station limit to a reserved station is its retry: the same floors hold (R10).
   if (station && p.stackLevel === 1 && p.evseId === 0) {
     const entry = (parseAppliedAllocations(h.row.appliedAllocations) ?? []).find(
       (e) => e.stationDbId === model.id,
@@ -104,9 +108,9 @@ export function checkSendFloors(h: Harness, command: Command): void {
       ? 6
       : Math.max(...cars.map(wattsOf));
   h.sendFloorsChecked += 1;
-  if (p.limit < floor - (p.unit === 'A' ? 0.05 : 1)) {
+  if (p.limit > 1e-9 && p.limit < floor - (p.unit === 'A' ? 0.05 : 1)) {
     h.violations.push(
-      `R3 ${model.ocppId}: ${p.purpose}@${String(p.stackLevel)} e${String(p.evseId)} sent ${String(p.limit)} ${p.unit} below the session floors ${String(floor)} ${p.unit} (${cars.map((c) => c.car.transactionId).join(', ')}) ${describeStation(model)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
+      `R1 ${model.ocppId}: ${p.purpose}@${String(p.stackLevel)} e${String(p.evseId)} sent ${String(p.limit)} ${p.unit} below the session floors ${String(floor)} ${p.unit} (${cars.map((c) => c.car.transactionId).join(', ')}) ${describeStation(model)} rows ${JSON.stringify(h.row.appliedAllocations)} TRACE ${h.trace.slice(-30).join(' | ')}`,
     );
   }
 }

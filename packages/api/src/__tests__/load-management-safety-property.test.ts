@@ -1,34 +1,37 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The safety spec's property test (rules R1 to R7, the narrowed model of
-// 2026-11-30): a model site (a service transformer with solar, a three-phase
-// panel with per-phase limits, a three-phase and a single-phase circuit) with 2
-// or 3 stations of OCPP 1.6, 2.0.1 and 2.1 (A and W, single- and three-phase
-// chargers and cars, at most 2 unit boxes, limits per station, per EVSE or by
-// EVSE defaults, phase switching) runs the real per-site cycle for 5 cycles
-// against an in-memory site row. One fault set: stations answer, refuse, answer
-// with an error, answer late, answer twice, apply without answering, never
-// answer (a timeout), reboot, drop off and reconnect; cars come and go and
-// follow phase choices; a manual TxProfile push meets the API rule; the solar
-// reading goes stale; a second worker takes the site over from one whose lease
-// was lost. After every change at a station and every publish the test checks
-// R1 per node, phase and unit box (the station models: what they hold, the
-// calls on their way, a new car on every EVSE), the CSMS records against the
-// models (R2, R4), every send (the fence R5, the floors R3, the backoff R6),
-// and after every cycle that no TxProfile of another sender reaches a
-// load-managed station (R7).
+// The safety spec's property test (rules R1 to R11 of 2026-12-01): a model
+// site (a service transformer with solar, a three-phase panel with per-phase
+// limits, a three-phase and a single-phase circuit) with 2 or 3 stations of
+// OCPP 1.6, 2.0.1 and 2.1 (A and W, single- and three-phase chargers and cars,
+// at most 2 unit boxes, limits per station, per EVSE or by EVSE defaults, phase
+// switching) runs the real per-site cycle for 5 cycles against an in-memory
+// site row. One fault set: stations answer, refuse, answer with an error,
+// answer late, answer twice, apply without answering, never answer (a
+// timeout), reboot, drop off and reconnect; cars come and go and follow phase
+// choices; half the stations keep a paused car at 6 A (R4); a manual TxProfile
+// push meets the API rule; the solar reading goes stale; a second worker takes
+// the site over from one whose lease was lost. After every change at a station
+// and every publish the test checks the node limits (R9, R11) per node, phase
+// and unit box (the station models: what they hold, the calls on their way, a
+// new car on every EVSE), the CSMS records against the models (R6, R7), every
+// send (the fence R8, the floors R1, the backoff R7, R5 and R10 at 0), the
+// pauses (R3: the 15-minute hold), the session ends (R4: only a paused session,
+// once, resent only after a backoff, and a paused car that keeps drawing ended
+// within a few cycles), and after every cycle that no TxProfile of another
+// sender reaches a load-managed station (R10).
 //
-// R1 is checked strictly after every step, per circuit, panel phase,
-// transformer phase and unit box (80 percent of its fuse, 100 percent when
-// rated for continuous load). Only two loads may stand above a limit, both
-// allowed by the safety spec: the unavoidable breach (I1), where the stations
-// the CSMS counts with no bound (`countedUnbounded`) and the fixed load exceed
-// the node on their own, which no cut or stop of another station can undo
-// (each one found at a cycle's read, a unit box included, must be recorded by
-// that cycle's `recordBreach`); and the floor of
-// a session D6 ended, which keeps its 6 A until the station reports the end
-// (R3). No window, kept default or unconfirmed default is excused.
+// The node limits are checked strictly after every step, per circuit, panel
+// phase, transformer phase and unit box (80 percent of its fuse, 100 percent
+// when rated for continuous load). Only two loads may stand above a limit: the
+// recorded breach (R7), where the stations the CSMS counts with no bound
+// (`countedUnbounded`, a refused or unanswered stop included) and the fixed
+// load exceed the node on their own (each one found at a cycle's read, a unit
+// box included, must be recorded by that cycle's `recordBreach`); and the R9
+// window, the 6 A of a car that ignores its accepted pause until R4 ends it,
+// at most until the end of the next cycle (`floor-window.ts`). No allowance
+// stands for a paused or ended car beyond that window.
 //
 // 300 cases by default within a 60 s budget (the vitest timeout and an elapsed
 // time check). LM_PROPERTY_RUNS sets the run count (3000 before a release),
@@ -47,7 +50,7 @@ import { iso15118SendDecision } from '@evtivity/services/iso15118-send-decision'
 import { clearDepotPlanProfiles } from '@evtivity/services/charging-plan-dispatch';
 import type { PubSubClient } from '@evtivity/lib';
 import { loadManagementProfileConflict } from '../lib/load-management-profile-conflict.js';
-import { applyEvent } from './helpers/lm-property/harness-answers.js';
+import { applyEvent, specBackoffMs } from './helpers/lm-property/harness-answers.js';
 import { checkCounted, checkRefusedPauses } from './helpers/lm-property/harness-counted-checks.js';
 import { checkCountedNodes, checkNodes } from './helpers/lm-property/harness-node-checks.js';
 import {
@@ -297,7 +300,7 @@ async function probeTxProfiles(
         stationDbId: m.id,
         kind,
         evPhases: car.phases === 3 ? 'L1L2L3' : `L${String(car.evsePhase)}`,
-        tariffMaxCurrentA: null,
+        tariffMaxCurrentA: car.tariffA ?? null,
         circuit: null,
         loadManagementEnabled: h.row.enabled,
         appliedAllocations: h.row.appliedAllocations,
@@ -475,8 +478,8 @@ async function runCase(
     commandCycles: new Map(),
     carArrivals: new Map(),
     unavoidable: 0,
-    stoppedFloorBreaches: 0,
-    unreadFloorBreaches: 0,
+    floorWindows: new Map(),
+    floorWindowBreaches: 0,
     refusedPausesChecked: 0,
     breachesAtRead: null,
     recordedBreaches: new Set(),
@@ -495,6 +498,7 @@ async function runCase(
     forgottenIds: new Set(),
     loggedCreditIds: new Map(),
     creditClears: 0,
+    idleChecked: 0,
     publish: () => undefined,
     resultHandlers: hooks.results,
   };
@@ -604,6 +608,7 @@ async function runCase(
           evsePhase: e.evsePhase,
           switchTo: null,
           refusesSwitch: e.refuses,
+          tariffA: e.tariffA ?? null,
         });
         check(`${model.ocppId} car plugged in on EVSE ${String(evse.number)}`);
       } else if (e.kind === 'leave') {
@@ -649,8 +654,14 @@ async function runCase(
           if (e.kind === 'reboot') {
             applyEvent(h, model, { type: 'boot' });
             // A boot ends every backoff: the answers still to come start none.
+            // A boot counts as unbound (owner decision 2026-12-01, review M-LM2):
+            // the station's latest limits count as failed calls the next cycle acts
+            // on, so a floor window that waited on them ends with that cycle (R1).
+            h.failedLimitCalls ??= new Map();
             for (const [key, id] of h.latestSend) {
-              if (key.startsWith(`${model.ocppId}|`)) h.forgottenIds.add(id);
+              if (!key.startsWith(`${model.ocppId}|`)) continue;
+              h.forgottenIds.add(id);
+              h.failedLimitCalls.set(id, h.cyclesStarted);
             }
           }
           check(`${model.ocppId} back online`);
@@ -723,6 +734,7 @@ async function runCase(
       await vi.advanceTimersByTimeAsync(250);
     }
     await Promise.all(runs);
+    h.cyclesEnded = h.cyclesStarted;
     // R7: no TxProfile of another sender reaches a load-managed station.
     await probeTxProfiles(h, site, solar, txProbes);
     for (const node of breachesAtRead) {
@@ -775,8 +787,8 @@ hooks.unitBoxEvses = (stationId) => {
     .map((e) => ({ evse_id: e.number, stack_level: level }));
 };
 
-/** True when the site starts safe: whatever cars plug in under what the stations hold fits every node, phase and unit box. */
-function startsSafe(site: SiteSpec, specs: StationSpec[]): boolean {
+/** What breaks the start: whatever cars plug in under what the stations hold must fit every node, phase and unit box. */
+function startViolations(site: SiteSpec, specs: StationSpec[]): string[] {
   const solar: SolarState = { creditKw: 0, freshUntilMs: null, unknown: false };
   const probe = {
     models: specs.map((s, i) => modelOf(s, i, site)),
@@ -787,13 +799,27 @@ function startsSafe(site: SiteSpec, specs: StationSpec[]): boolean {
     stoppedTransactions: new Set(),
     commandCycles: new Map(),
     strictNodes: true,
+    // A station on the connector method starts with no record and no default sent.
+    startUnbound: new Set(
+      specs.flatMap((s, i) =>
+        s.limitMethod != null && s.startEntry === 'none' ? [`sta_${String(i)}`] : [],
+      ),
+    ),
+    unavoidable: 0,
+    floorWindows: new Map(),
+    floorWindowBreaches: 0,
   } as unknown as Harness;
   checkCountedNodes(probe, site, solar, 'start');
   checkUnits(probe, 'start');
-  return probe.violations.length === 0;
+  return probe.violations;
 }
 
-describe('load management safety property (R1 to R7)', () => {
+/** True when the site starts safe (`startViolations` finds nothing). */
+function startsSafe(site: SiteSpec, specs: StationSpec[]): boolean {
+  return startViolations(site, specs).length === 0;
+}
+
+describe('load management safety property (R1 to R11)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(START);
@@ -862,6 +888,48 @@ describe('load management safety property (R1 to R7)', () => {
     ).toBe(false);
   });
 
+  // Review L2: a station that refuses every credit profile, over enough cycles for the
+  // accepted clear of the refused credit and the next credit send. The refusal backoff
+  // stays across the accepted clear, so the credit goes out again only after the doubled wait.
+  it('keeps the credit refusal backoff across an accepted clear of the refused credit', async () => {
+    const [site, [specs, events], solar] = REGRESSIONS.find(
+      (r) => (r as [unknown, [StationSpec[]]])[1][0][0]?.refusesCredit === true,
+    ) as [
+      SiteSpec,
+      [StationSpec[], EventSpec[]],
+      { creditKw: number; readings: number[]; ttlMs: number },
+    ];
+    const cycles = 16;
+    const readings = Array.from({ length: cycles }, () => 5);
+    const result = await runCase(site, specs, events, { ...solar, readings }, null, cycles);
+    expect(result.h.violations).toEqual([]);
+    const credits = result.h.trace.filter((t) => t.includes('ChargingStationMaxProfile@2'));
+    const clears = result.h.trace.filter((t) => /ClearChargingProfile/.test(t));
+    // Refused credits, each cleared, and sent again: at 30 s, then 60 s and 120 s apart at least.
+    expect(credits.length).toBeGreaterThanOrEqual(3);
+    expect(clears.length).toBeGreaterThanOrEqual(2);
+    // The trace stamps each send in seconds.
+    const at = credits.map((t) => Number(t.trim().split(' ')[0]));
+    console.info('L2 credit sends at', at.join(','), 'clears', clears.length);
+    for (let i = 1; i < at.length; i++) {
+      expect((at[i] ?? 0) - (at[i - 1] ?? 0), `credit ${String(i)}`).toBeGreaterThanOrEqual(
+        specBackoffMs(i) / 1000,
+      );
+    }
+  });
+
+  // A case that fails the start check is skipped by `fc.pre` and tests nothing: every
+  // regression and a replayed counterexample must start safe.
+  it('starts every regression case and a replayed case safe', () => {
+    const cases = REPLAY == null ? REGRESSIONS : [REPLAY];
+    const unsafe = cases.flatMap((c, i) => {
+      const [site, [specs]] = c as [SiteSpec, [StationSpec[]]];
+      const found = startViolations(site, specs);
+      return found.length === 0 ? [] : [`case ${String(i)}: ${found[0]?.slice(0, 400) ?? ''}`];
+    });
+    expect(unsafe).toEqual([]);
+  });
+
   it(
     'keeps every node, phase and unit box within its limit, counts every station at least at what it may draw, sends no limit below the session floors and backs off every refusal and timeout',
     { timeout: BUDGET_MS },
@@ -881,13 +949,15 @@ describe('load management safety property (R1 to R7)', () => {
         sendFloors: 0,
         unavoidable: 0,
         breachRecordsChecked: 0,
-        stoppedFloorBreaches: 0,
-        unreadFloorBreaches: 0,
+        floorWindowBreaches: 0,
         refusedPausesChecked: 0,
         keptDefaults: 0,
         lostCutDrops: 0,
         pushesRefused: 0,
         managedSessions: 0,
+        idleChecked: 0,
+        pausesChecked: 0,
+        stopsSent: 0,
       };
       await fc.assert(
         fc.asyncProperty(
@@ -900,7 +970,9 @@ describe('load management safety property (R1 to R7)', () => {
             // stations hold at the start fits every node, phase and unit box.
             vi.clearAllTimers();
             vi.setSystemTime(START);
-            fc.pre(startsSafe(site, specs));
+            // A replayed case runs as given: an unsafe start fails it, never a random case instead.
+            if (REPLAY != null) expect(startViolations(site, specs)).toEqual([]);
+            else fc.pre(startsSafe(site, specs));
             const { h, txProbes, overlaps } = await runCase(
               site,
               specs,
@@ -921,13 +993,15 @@ describe('load management safety property (R1 to R7)', () => {
             totals.sendFloors += h.sendFloorsChecked;
             totals.unavoidable += h.unavoidable;
             totals.breachRecordsChecked += h.breachRecordsChecked;
-            totals.stoppedFloorBreaches += h.stoppedFloorBreaches;
-            totals.unreadFloorBreaches += h.unreadFloorBreaches;
+            totals.floorWindowBreaches += h.floorWindowBreaches;
             totals.refusedPausesChecked += h.refusedPausesChecked;
             totals.keptDefaults += h.models.reduce((n, m) => n + (m.keptDefaults ?? 0), 0);
             totals.lostCutDrops += h.models.reduce((n, m) => n + (m.lostCutDrops ?? 0), 0);
             totals.pushesRefused += txProbes.pushesRefused;
             totals.managedSessions += txProbes.managedSessions;
+            totals.idleChecked += h.idleChecked;
+            totals.pausesChecked += h.pausesChecked ?? 0;
+            totals.stopsSent += h.stopSends?.size ?? 0;
             expect(h.violations).toEqual([]);
           },
         ),
@@ -958,6 +1032,11 @@ describe('load management safety property (R1 to R7)', () => {
       // and load-managed sessions probed for other TxProfile senders (R7).
       expect(totals.managedSessions).toBeGreaterThan(0);
       expect(totals.pushesRefused).toBeGreaterThan(0);
+      // idle EVSEs on EVSE Default Limits checked at 0 A (R5),
+      expect(totals.idleChecked).toBeGreaterThan(0);
+      // pauses held against their 15 minutes (R3) and sessions ended after an ignored pause (R4).
+      expect(totals.pausesChecked).toBeGreaterThan(0);
+      expect(totals.stopsSent).toBeGreaterThan(0);
       const elapsedMs = vi.getRealSystemTime() - startedMs;
       console.info(
         `load management property: ${String(PROPERTY_RUNS)} cases and ${String(REGRESSIONS.length)} regressions in ${String(elapsedMs)} ms (budget ${String(BUDGET_MS)} ms), ${JSON.stringify(totals)}`,

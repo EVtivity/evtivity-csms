@@ -4,7 +4,7 @@
 import { client } from '@evtivity/database';
 import { circuitConductorPhases, effectiveCircuitVoltageV, evseChargingKind } from '@evtivity/lib';
 import { isEvseDefaultsMethod, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
-import { acSessionKwAt } from './load-management-allocation.js';
+import { acSessionKwAt } from './load-management-rules.js';
 import { parseAppliedAllocations } from './load-limit-records.js';
 import type { TxProfileStation } from './iso15118-send-decision.js';
 

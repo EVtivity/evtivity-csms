@@ -291,6 +291,8 @@ describe('demo electrical trees on the 3D layout', () => {
       'parking_lot',
       // Parkhaus Lindenhof: the master with extenders.
       'parking_lot',
+      // Tiefgarage Schlossberg (discussion 64): the same master on a 115 A circuit.
+      'parking_lot',
     ]);
   });
 
@@ -308,7 +310,12 @@ describe('demo electrical trees on the 3D layout', () => {
   }
 
   it('stands the equipment pad at the lot edge next to the DC group it feeds', () => {
-    for (const site of drawn.filter((s) => s.settings.siteType === 'parking_lot')) {
+    // A garage fed from its building's board (Tiefgarage Schlossberg) has no pad of its own.
+    const withPad = drawn.filter(
+      (s) => s.settings.siteType === 'parking_lot' && s.settings.transformers.length > 0,
+    );
+    expect(withPad.length).toBeGreaterThanOrEqual(3);
+    for (const site of withPad) {
       const settings = placedOf(site);
       const lot = lotOf(settings);
       const t = settings.transformers[0]!;

@@ -25,10 +25,7 @@ import {
 import type { ServiceLogger } from '@evtivity/lib';
 import { afterSitePlanWrite } from './departure-notice.service.js';
 import { planDepotCharging, withStationIssue } from '@evtivity/lib/charging-plan';
-import {
-  computeHierarchicalAllocation,
-  stationDemandLimitKw,
-} from './load-management-allocation.js';
+import { computeHierarchicalAllocation, stationDemandLimitKw } from './load-management-rules.js';
 import {
   type PlannedAllocationInput,
   type AllocationResult,

@@ -15,6 +15,13 @@ import {
 } from '../../authorization/issued-central-tokens.js';
 
 type Row = Record<string, unknown>;
+interface UsageRead {
+  states: { kind: string; scope: string; limit: number; used: number }[];
+  reached: { kind: string; scope: string; limit: number; used: number } | null;
+  alertPercent: number | null;
+  ceilingCents: null;
+  energyLimitWh: null;
+}
 type Cond =
   | { op: 'eq' | 'ne'; col: string; val: unknown }
   | { op: 'in' | 'nin'; col: string; vals: unknown[] }
@@ -43,6 +50,10 @@ const h = vi.hoisted(() => {
     fleetCardCreditCalls: string[];
     cardLimit: { remainingCents: number } | null | Error;
     cardLimitCalls: string[];
+    accountBilling: { fleetId: string } | null | Error;
+    usage: UsageRead | null | Error;
+    usageCalls: { tokenId: string | null; fleetId: string | null; driverId: string | null }[];
+    chargePlace: { allowed: boolean } | null | Error;
     vehicle: {
       vehicleId: string;
       driverId: string;
@@ -67,6 +78,10 @@ const h = vi.hoisted(() => {
     fleetCardCreditCalls: [],
     cardLimit: null,
     cardLimitCalls: [],
+    accountBilling: null,
+    usage: null,
+    usageCalls: [],
+    chargePlace: null,
     vehicle: null,
     blockedVehicle: null,
     vehicleOwners: [],
@@ -138,6 +153,24 @@ const selectFn = vi.fn(() => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
+  // The pool and member spend left, as the database rule reads it.
+  spendLeftCents: (c: UsageRead): number | null => {
+    const spend = c.states.filter((x) => x.kind === 'pool_spend' || x.kind === 'member_spend');
+    return spend.length === 0 ? null : Math.min(...spend.map((x) => Math.max(x.limit - x.used, 0)));
+  },
+  resolveAccountBilling: () =>
+    h.accountBilling instanceof Error
+      ? Promise.reject(h.accountBilling)
+      : Promise.resolve(h.accountBilling),
+  readUsageLimits: (
+    _sql: unknown,
+    subject: { tokenId: string | null; fleetId: string | null; driverId: string | null },
+  ) => {
+    h.usageCalls.push(subject);
+    return h.usage instanceof Error ? Promise.reject(h.usage) : Promise.resolve(h.usage);
+  },
+  loadCardChargePlace: () =>
+    h.chargePlace instanceof Error ? Promise.reject(h.chargePlace) : Promise.resolve(h.chargePlace),
   db: { select: selectFn },
   client: {},
   loadDriverAccountCredit: (
@@ -269,6 +302,10 @@ beforeEach(() => {
   h.fleetCardCreditCalls = [];
   h.cardLimit = null;
   h.cardLimitCalls = [];
+  h.accountBilling = null;
+  h.usage = null;
+  h.usageCalls = [];
+  h.chargePlace = null;
   h.vehicle = null;
   h.blockedVehicle = null;
   h.vehicleOwners = [];
@@ -2035,5 +2072,156 @@ describe('Autocharge vehicles', () => {
         echoGroupId: true,
       }),
     ).toBe('Autocharge vehicle accepted');
+  });
+});
+
+function usageRead(kind: string, limit: number, used: number): UsageRead {
+  const state = { kind, scope: kind === 'member_spend' ? 'member' : 'fleet', limit, used };
+  return {
+    states: [state],
+    reached: used >= limit ? state : null,
+    alertPercent: 80,
+    ceilingCents: null,
+    energyLimitWh: null,
+  };
+}
+
+describe('authorizeToken: fleet usage limits', () => {
+  beforeEach(() => {
+    h.tables['driver_tokens'] = [
+      token({ id: 'tok-d', idToken: 'DRIVERTAG', tokenType: 'ISO14443', driverId: 'drv-1' }),
+    ];
+    h.accountBilling = { fleetId: 'flt-1' };
+  });
+
+  it.each([
+    ['daily_sessions', 'not_at_this_time'],
+    ['concurrent_sessions', 'concurrent_tx'],
+    ['energy', 'no_credit'],
+    ['pool_spend', 'no_credit'],
+    ['member_spend', 'no_credit'],
+  ] as const)('refuses a reached %s limit at Authorize as %s', async (kind, status) => {
+    h.usage = usageRead(kind, 10, 10);
+    const d = await authorizeToken(input('authorize', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d).toMatchObject({ status, outcome: status, reason: 'usage_limit', echoGroupId: false });
+    expect(h.usageCalls).toEqual([{ tokenId: null, fleetId: 'flt-1', driverId: 'drv-1' }]);
+  });
+
+  it('refuses a reached limit at a 1.6 StartTransaction (no Authorize first)', async () => {
+    h.usage = usageRead('energy', 10, 12);
+    const d = await authorizeToken(
+      input('tx_start', 'DRIVERTAG', null, { transactionId: 'tx-9' }),
+      logger,
+    );
+    expect(d).toMatchObject({ status: 'no_credit', reason: 'usage_limit' });
+  });
+
+  it('accepts below every limit', async () => {
+    h.usage = usageRead('daily_sessions', 10, 9);
+    const d = await authorizeToken(input('authorize', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+  });
+
+  it('keeps the decision and warns when the usage read fails (the gate checks again)', async () => {
+    h.usage = new Error('db down');
+    const d = await authorizeToken(input('authorize', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('never refuses at a 2.1 TransactionEvent Started; the gate decides', async () => {
+    h.usage = usageRead('daily_sessions', 5, 5);
+    const d = await authorizeToken(input('tx_start', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+  });
+
+  it.each(['pool_spend', 'member_spend'] as const)(
+    'marks a 2.1 Started of a fleet with a %s limit for transactionLimit.maxCost',
+    async (kind) => {
+      h.usage = usageRead(kind, 10_000, 2_000);
+      const d = await authorizeToken(input('tx_start', 'DRIVERTAG', 'ISO14443'), logger);
+      expect(d).toMatchObject({ status: 'accepted', accountFleetId: 'flt-1' });
+    },
+  );
+
+  it('does not mark a 2.1 Started for count or energy limits only (no cost ceiling)', async () => {
+    h.usage = usageRead('energy', 10_000, 2_000);
+    const d = await authorizeToken(input('tx_start', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+    expect(d.accountFleetId).toBeUndefined();
+  });
+
+  it('does not mark a 2.1 Started of a driver who is not billed on account', async () => {
+    h.accountBilling = null;
+    h.usage = usageRead('pool_spend', 10_000, 2_000);
+    const d = await authorizeToken(input('tx_start', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.accountFleetId).toBeUndefined();
+  });
+
+  it('reads nothing during a running transaction', async () => {
+    h.usage = usageRead('daily_sessions', 1, 5);
+    const d = await authorizeToken(input('tx_update', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+    expect(h.usageCalls).toEqual([]);
+  });
+
+  it("checks a fleet card's own limits and its fleet, never the member's billing fleet", async () => {
+    h.tables['driver_tokens'] = [
+      token({
+        id: 'tok-f',
+        idToken: 'FLEETCARD',
+        tokenType: 'ISO14443',
+        driverId: 'drv-1',
+        fleetId: 'flt-card',
+      }),
+    ];
+    h.fleetCardCredit = null;
+    h.accountBilling = { fleetId: 'flt-member' };
+    h.usage = usageRead('concurrent_sessions', 1, 1);
+    const d = await authorizeToken(input('authorize', 'FLEETCARD', 'ISO14443'), logger);
+    expect(d).toMatchObject({ status: 'concurrent_tx', reason: 'usage_limit' });
+    expect(h.usageCalls).toEqual([{ tokenId: 'tok-f', fleetId: 'flt-card', driverId: 'drv-1' }]);
+  });
+});
+
+describe('authorizeToken: fleet card charge scope', () => {
+  beforeEach(() => {
+    h.tables['driver_tokens'] = [
+      token({ id: 'tok-s', idToken: 'SCOPED', tokenType: 'ISO14443', fleetId: 'flt-1' }),
+    ];
+  });
+
+  it.each([
+    ['authorize', 'ISO14443'],
+    ['authorize', null],
+    ['tx_start', 'ISO14443'],
+    ['tx_start', null],
+  ] as const)('%s (%s) refuses a card outside its scope', async (ctx, type) => {
+    h.chargePlace = { allowed: false };
+    const d = await authorizeToken(input(ctx, 'SCOPED', type), logger);
+    expect(d).toMatchObject({
+      status: 'not_at_this_location',
+      reason: 'card_charge_scope',
+      echoGroupId: false,
+    });
+  });
+
+  it('accepts a card inside its scope', async () => {
+    h.chargePlace = { allowed: true };
+    const d = await authorizeToken(input('authorize', 'SCOPED', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+  });
+
+  it('keeps the decision and warns when the scope read fails', async () => {
+    h.chargePlace = new Error('db down');
+    const d = await authorizeToken(input('authorize', 'SCOPED', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('is not checked during a running transaction', async () => {
+    h.chargePlace = { allowed: false };
+    const d = await authorizeToken(input('tx_update', 'SCOPED', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
   });
 });

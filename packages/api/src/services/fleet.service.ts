@@ -17,6 +17,7 @@ import {
   releaseUpgradePending,
   fleetCreditLevel,
   loadFleetCreditExposure,
+  readUsageLimits,
   isOperatorStation,
   inOperatorStation,
 } from '@evtivity/database';
@@ -83,6 +84,7 @@ import { driverAvatarColumns } from './driver-avatar.service.js';
 import { withAvatars } from './account-avatar.js';
 import {
   markFleetCardListsChanged,
+  markStationLocalAuthListsChanged,
   releaseMemberFleetCards,
   type TokenActor,
 } from './token.service.js';
@@ -691,6 +693,141 @@ export async function setFleetCreditLimit(
   return getFleetCreditLimit(fleetId);
 }
 
+/** The six usage limit columns of a fleet (null: no limit; the alert percent is always set). */
+export interface FleetUsageLimitValues {
+  dailySessionLimit: number | null;
+  concurrentSessionLimit: number | null;
+  monthlyEnergyLimitKwh: number | null;
+  monthlySpendLimitCents: number | null;
+  memberMonthlySpendLimitCents: number | null;
+  usageAlertPercent: number;
+}
+
+/** A fleet usage limit with its use this period; energy in kWh (3 decimals), spend in cents. */
+export interface FleetUsageState {
+  kind: 'daily_sessions' | 'concurrent_sessions' | 'energy' | 'pool_spend';
+  limit: number;
+  used: number;
+}
+
+/** GET and PATCH /v1/fleets/:id/usage-limits. */
+export interface FleetUsageLimitsView extends FleetUsageLimitValues {
+  usage: FleetUsageState[];
+}
+
+const toKwh = (wh: number): number => Math.round(wh) / 1000;
+
+/**
+ * The fleet's usage limits and their use (readUsageLimits for the fleet alone:
+ * no card, no member), or null when the fleet does not exist.
+ */
+export async function getFleetUsageLimits(fleetId: string): Promise<FleetUsageLimitsView | null> {
+  const [fleet] = await db
+    .select({
+      dailySessionLimit: fleets.dailySessionLimit,
+      concurrentSessionLimit: fleets.concurrentSessionLimit,
+      monthlyEnergyLimitKwh: fleets.monthlyEnergyLimitKwh,
+      monthlySpendLimitCents: fleets.monthlySpendLimitCents,
+      memberMonthlySpendLimitCents: fleets.memberMonthlySpendLimitCents,
+      usageAlertPercent: fleets.usageAlertPercent,
+    })
+    .from(fleets)
+    .where(eq(fleets.id, fleetId));
+  if (fleet == null) return null;
+  const check = await readUsageLimits(client, { tokenId: null, fleetId, driverId: null });
+  const usage: FleetUsageState[] = [];
+  for (const state of check?.states ?? []) {
+    if (state.scope !== 'fleet' || state.kind === 'member_spend') continue;
+    usage.push(
+      state.kind === 'energy'
+        ? { kind: state.kind, limit: toKwh(state.limit), used: toKwh(state.used) }
+        : { kind: state.kind, limit: state.limit, used: state.used },
+    );
+  }
+  return { ...fleet, usage };
+}
+
+/**
+ * Sets the fleet's usage limits (null clears one) and alert percent: the only
+ * writer of fleets.daily_session_limit, concurrent_session_limit,
+ * monthly_energy_limit_kwh, monthly_spend_limit_cents,
+ * member_monthly_spend_limit_cents and usage_alert_percent (P3). Runs under
+ * the fleet row lock (SELECT ... FOR UPDATE), the lock the start checks take,
+ * so a check never reads a half-written set: a value left out keeps the
+ * locked row's value, only the keys that differ are written, and a change
+ * writes fleet_audit_log `billing_updated` with the changed keys only (P7: a
+ * repeated request writes and audits nothing). A fleet user's change needs
+ * its assignment to the fleet, read under the lock. Null when the fleet does
+ * not exist or the fleet user is not assigned to it.
+ */
+export async function setFleetUsageLimits(
+  fleetId: string,
+  input: { [K in keyof FleetUsageLimitValues]?: FleetUsageLimitValues[K] | undefined },
+  ctx: FleetBillingContext & { fleetUserId?: string | undefined },
+): Promise<FleetUsageLimitsView | null> {
+  const result = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        dailySessionLimit: fleets.dailySessionLimit,
+        concurrentSessionLimit: fleets.concurrentSessionLimit,
+        monthlyEnergyLimitKwh: fleets.monthlyEnergyLimitKwh,
+        monthlySpendLimitCents: fleets.monthlySpendLimitCents,
+        memberMonthlySpendLimitCents: fleets.memberMonthlySpendLimitCents,
+        usageAlertPercent: fleets.usageAlertPercent,
+      })
+      .from(fleets)
+      .where(eq(fleets.id, fleetId))
+      .for('update');
+    if (current == null) return null;
+    if (ctx.fleetUserId != null) {
+      const [assigned] = await tx
+        .select({ id: userFleetAssignments.id })
+        .from(userFleetAssignments)
+        .where(
+          and(
+            eq(userFleetAssignments.userId, ctx.fleetUserId),
+            eq(userFleetAssignments.fleetId, fleetId),
+          ),
+        )
+        .for('share');
+      if (assigned == null) return null;
+    }
+    const before: Partial<FleetUsageLimitValues> = {};
+    const after: Partial<FleetUsageLimitValues> = {};
+    const keys = Object.keys(current) as (keyof FleetUsageLimitValues)[];
+    for (const key of keys) {
+      const value = input[key];
+      if (value === undefined || value === current[key]) continue;
+      Object.assign(before, { [key]: current[key] });
+      Object.assign(after, { [key]: value });
+    }
+    if (Object.keys(after).length === 0) return { diff: null };
+    await tx
+      .update(fleets)
+      .set({ ...after, updatedAt: new Date() })
+      .where(eq(fleets.id, fleetId));
+    return { diff: { before, after } };
+  });
+  if (result == null) return null;
+  if (result.diff != null) {
+    await writeAudit(
+      { table: fleetAuditLog, idColumn: 'fleet_id' },
+      {
+        entityId: fleetId,
+        entityIdSnapshot: fleetId,
+        action: 'billing_updated',
+        ...ctx.actor,
+        before: result.diff.before,
+        after: result.diff.after,
+        notes: ctx.fleetUserId != null ? 'Usage limits changed by a fleet manager' : null,
+      },
+      db,
+      ctx.log,
+    );
+  }
+  return getFleetUsageLimits(fleetId);
+}
+
 /**
  * Sets a member's opt-out back to card (fleet_drivers.account_billing_opt_out):
  * the only writer of the column (P3). Changes it only when it differs (P7). On
@@ -875,12 +1012,34 @@ export async function addDriverToFleet(fleetId: string, driverId: string) {
  * fleet's RFID cards the member held (given to no member and suspended, so
  * the fleet can hand them out again).
  */
+/** A fleet user lost its assignment to the fleet before its removal of a member ran. */
+export class FleetAssignmentLostError extends Error {
+  constructor() {
+    super('The fleet user is no longer assigned to the fleet');
+  }
+}
+
 export async function removeDriverFromFleet(
   fleetId: string,
   driverId: string,
   actor: TokenActor = { type: 'system' },
+  options: { fleetUserId?: string | undefined } = {},
 ) {
   const result = await db.transaction(async (tx) => {
+    // A fleet user removes members only while it is still assigned to the fleet.
+    if (options.fleetUserId != null) {
+      const [assignment] = await tx
+        .select({ id: userFleetAssignments.id })
+        .from(userFleetAssignments)
+        .where(
+          and(
+            eq(userFleetAssignments.userId, options.fleetUserId),
+            eq(userFleetAssignments.fleetId, fleetId),
+          ),
+        )
+        .for('share');
+      if (assignment == null) throw new FleetAssignmentLostError();
+    }
     const [record] = await tx
       .delete(fleetDrivers)
       .where(and(eq(fleetDrivers.fleetId, fleetId), eq(fleetDrivers.driverId, driverId)))
@@ -940,6 +1099,8 @@ export async function addStationToFleet(fleetId: string, stationId: string) {
     .values({ fleetId, stationId })
     .onConflictDoNothing()
     .returning();
+  // The fleet's cards scoped to its stations now charge here.
+  if (record != null) await markStationLocalAuthListsChanged([stationId]);
   return record ?? null;
 }
 
@@ -948,6 +1109,8 @@ export async function removeStationFromFleet(fleetId: string, stationId: string)
     .delete(fleetStations)
     .where(and(eq(fleetStations.fleetId, fleetId), eq(fleetStations.stationId, stationId)))
     .returning();
+  // The fleet's cards scoped to its stations no longer charge here.
+  if (record != null) await markStationLocalAuthListsChanged([stationId]);
   return record ?? null;
 }
 

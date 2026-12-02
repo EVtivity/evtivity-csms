@@ -2377,6 +2377,7 @@
       "fleets": "Fleets",
       "fleetCards": "Fleet RFID Cards",
       "fleetBilling": "Manage Fleet Billing Profile",
+      "fleetMembers": "Manage Fleet Members",
       "reservations": "Reservations",
       "support": "Support Cases",
       "payments": "Payments",
@@ -2964,7 +2965,8 @@
           "deactivated": "Deactivated",
           "changed": "Changed",
           "deleted": "Deleted",
-          "limit_changed": "Monthly limit changed"
+          "limit_changed": "A limit of this RFID card changed",
+          "scope_changed": "Where this RFID card charges changed"
         }
       },
       "monthlyLimit": {
@@ -2991,6 +2993,30 @@
         "ISO15693": "Other RFID card (vicinity card)",
         "KeyCode": "Code the driver types at the charger",
         "Local": "Id only this network knows"
+      },
+      "chargeScope": {
+        "column": "Charges At",
+        "label": "Where This RFID Card Charges",
+        "network": "Whole Network",
+        "fleet_stations": "This Fleet's Stations",
+        "sites": "Chosen Sites",
+        "hint": "Choose where this RFID card may start charging. A start at any other station is refused.",
+        "hintFleetUser": "Choose where this RFID card may start charging. A start at any other station is refused. For the Chosen Sites option, you can choose the sites that hold your fleet's stations.",
+        "sitesLabel": "Sites",
+        "sitesHint": "Check each site where this RFID card may charge, up to {{max}} sites.",
+        "sitesRequired": "Check at least one site, up to 100 sites.",
+        "noSites": "There are no sites to choose from.",
+        "sitesCount": "Chosen Sites ({{count}})",
+        "operatorSites": "Your operator also chose sites that hold none of your fleet's stations ({{count}}). Changing the sites removes them."
+      },
+      "usageLimits": {
+        "daily": "Daily Session Limit",
+        "dailyHint": "The most sessions this RFID card may start in one calendar day. Leave the field empty for no limit.",
+        "concurrent": "Sessions at Once Limit",
+        "concurrentHint": "The most sessions this RFID card may run at the same time. Leave the field empty for no limit.",
+        "energy": "Monthly Energy Limit (kWh)",
+        "energyHint": "The most energy this RFID card may charge in one calendar month, and a session stops when it reaches the limit. Leave the field empty for no limit.",
+        "invalid": "Enter a whole number from {{min}} to {{max}}, or leave the field empty."
       }
     },
     "sessionDialog": {
@@ -3014,6 +3040,57 @@
     "sessionsEmpty": {
       "none": "No sessions yet. Sessions show here when members charge on the fleet account or the fleet's RFID cards are used.",
       "filtered": "No sessions match these filters."
+    },
+    "invitations": {
+      "invite": "Invite Driver",
+      "inviteTitle": "Invite a Driver",
+      "inviteDescription": "Enter the driver's email address. A driver with a portal account gets the invitation in the driver portal to accept or decline. Anyone else gets a link to create an account and join the fleet. The invitation expires after 7 days.",
+      "send": "Send Invitation",
+      "sent": "Invitation sent",
+      "sendFailed": "The invitation could not be sent.",
+      "invalidEmail": "Enter a valid email address.",
+      "title": "Invitations",
+      "description": "Invitations sent to join this fleet. A pending invitation stays open until the driver accepts or declines it, it is revoked or it expires.",
+      "empty": "No invitations sent yet.",
+      "invitedBy": "Invited By",
+      "sentAt": "Sent",
+      "expiresAt": "Expires",
+      "revoke": "Revoke",
+      "revoked": "Invitation revoked",
+      "revokeFailed": "The invitation could not be revoked.",
+      "revokeTitle": "Revoke Invitation",
+      "revokeConfirm": "The invitation link stops working and the driver can no longer accept it.",
+      "status": {
+        "pending": "Pending",
+        "accepted": "Accepted",
+        "declined": "Declined",
+        "revoked": "Revoked",
+        "expired": "Expired"
+      }
+    },
+    "usageLimits": {
+      "title": "Usage Limits",
+      "description": "Limits for the sessions billed to this fleet account. A start past a limit is refused, and a running session stops when it reaches the energy or spending limit. Sessions paid by credit card do not count.",
+      "editTitle": "Edit Usage Limits",
+      "daily": "Daily Session Limit",
+      "dailyHint": "The most account sessions the fleet's drivers may start in one calendar day. Leave the field empty for no limit.",
+      "concurrent": "Sessions at Once Limit",
+      "concurrentHint": "The most account sessions of the fleet that may run at the same time. Leave the field empty for no limit.",
+      "energy": "Monthly Energy Limit (kWh)",
+      "energyHint": "The most energy the fleet's account sessions may charge in one calendar month. Leave the field empty for no limit.",
+      "spend": "Monthly Spending Limit",
+      "spendHint": "The most the fleet's account sessions may cost together in one calendar month. Leave the field empty for no limit.",
+      "memberSpend": "Monthly Spending Limit per Member",
+      "memberSpendHint": "The most the account sessions of each member may cost in one calendar month. Leave the field empty for no limit.",
+      "alertPercent": "Usage Alert At (%)",
+      "alertPercentHint": "The fleet managers get a warning when the use of a limit of this fleet or of its RFID cards reaches this percent.",
+      "noLimit": "No limit",
+      "usedToday": "{{used}} of {{limit}} used today",
+      "usedNow": "{{used}} of {{limit}} running now",
+      "usedThisMonth": "{{used}} of {{limit}} used this month",
+      "invalidWhole": "Enter a whole number from {{min}} to {{max}}, or leave the field empty.",
+      "invalidAmount": "Enter an amount from {{min}} to {{max}}, or leave the field empty.",
+      "loadFailed": "Could not load the usage limits"
     }
   },
   "tokens": {
@@ -4618,6 +4695,8 @@
       "payment.AccountCreditLimit": "Fleet Credit Limit Reached",
       "fleet.CreditLimitWarning": "Fleet Credit Limit Warning",
       "fleet.CreditLimitReached": "Fleet Credit Limit Reached",
+      "fleet.UsageLimitWarning": "Fleet Usage Limit Warning",
+      "fleet.UsageLimitReached": "Fleet Usage Limit Reached",
       "fleet.InvoiceRunFailed": "Fleet Invoice Run Failed",
       "fleet.BillingTaxIdChanged": "Fleet VAT ID Changed",
       "fleet.DepartureAtRisk": "Departure at Risk",
@@ -4649,7 +4728,12 @@
       "fleet.ManagerCreditLimitWarning": "Fleet Manager Credit Limit Warning",
       "fleet.ManagerCreditLimitReached": "Fleet Manager Credit Limit Reached",
       "fleet.ManagerInvoiceIssued": "Fleet Manager New Invoice",
-      "operator.FleetManagerInvite": "Fleet Manager Invitation"
+      "operator.FleetManagerInvite": "Fleet Manager Invitation",
+      "fleet.InvitationNewDriver": "Fleet Invitation to Register",
+      "fleet.InvitationExistingDriver": "Fleet Invitation",
+      "fleet.InvitationAccepted": "Fleet Invitation Accepted",
+      "fleet.InvitationDeclined": "Fleet Invitation Declined",
+      "fleet.InvitationExpired": "Fleet Invitation Expired"
     },
     "templatePreviewInvalid": "The template has an error:",
     "htmlPreview": "HTML preview",
@@ -4671,7 +4755,8 @@
       "notConfigured": "Not configured: nothing is sent on this channel.",
       "explanation": "Drivers see a mandatory notification locked on, marked as required by you."
     },
-    "fleetManagerEvents": "Fleet Manager Notices"
+    "fleetManagerEvents": "Fleet Manager Notices",
+    "fleetInvitationEvents": "Fleet Invitations"
   },
   "reservations": {
     "title": "Reservations",
@@ -4874,8 +4959,13 @@
     "EVSE_RESERVED": "The EVSE has an active or upcoming reservation. Cancel it before retiring the EVSE.",
     "FAVORITE_NOT_FOUND": "Favorite not found",
     "FLEET_CREDIT_LIMIT_REACHED": "The credit limit of the fleet your sessions are billed to is reached. Contact your fleet manager.",
+    "FLEET_USAGE_LIMIT_REACHED": "A usage limit of the fleet your charging is billed to is reached.",
     "FLEET_DISABLED": "Fleet is disabled",
     "FLEET_USER_NO_FLEETS": "No fleets are assigned to you. Contact your operator.",
+    "FLEET_INVITATION_NOT_FOUND": "The fleet invitation was not found.",
+    "FLEET_INVITATION_NOT_PENDING": "This invitation is no longer open. It was accepted, declined, revoked or has expired.",
+    "FLEET_INVITATION_RATE_LIMITED": "Too many invitations were sent. Try again later.",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "An account with this email already exists. Sign in to the driver portal to accept the invitation.",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "A process of an older release is still connected. Finish the upgrade, then change the fleet billing.",
     "FLEET_BILLING_VERSION_CHECK_STALE": "The worker's version check has not run recently, so the upgrade cannot be confirmed. Check that the worker is running, then change the fleet billing.",
     "FLEET_BILLING_CONTACT_REQUIRED": "The fleet needs at least one billing contact for automatic invoicing and invoice emails.",
@@ -5237,7 +5327,7 @@
     "LIMIT_CHECK_METHOD_NOT_PASSED": "This Charging Limit Check did not pass that method.",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "This station has unit fuse ratings and EVtivity balances each EVSE, so it takes EVSE Default Limits only. To use the Whole-Station Limit, let the station balance its EVSEs.",
     "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
-    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "The minimum power ({{minPowerKw}} kW) exceeds the continuous capacity of {{nodeName}} ({{capacityKw}} kW)."
+    "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW)."
   },
   "logs": {
     "title": "Logs",
@@ -6215,7 +6305,7 @@
       "station_max": "Station maximum",
       "connector_max": "Connector maximum",
       "reserved": "Reserved",
-      "idle_allowance": "Start allowance for an idle EVSE",
+      "idle": "Idle charging station, no session",
       "measured_draw": "Held at its measured draw"
     },
     "replyStates": {
@@ -6238,6 +6328,10 @@
     "kind": "Kind",
     "breaker": "Breaker",
     "capacity": "Capacity",
+    "allocated": "Allocated",
+    "stationMaxPower": "Max Power",
+    "evseLimitReason": "Reason",
+    "evseLimitIdleReason": "Idle",
     "stations": "Stations",
     "capacityDraw": "draw {{kw}} kW ({{percent}}%)",
     "unitBudget": "Fuse Rating",
@@ -6613,7 +6707,9 @@
     "varPaymentApproved": "Set when the card was approved",
     "varPlugInAnyConnector": "Set when the driver may plug in at any connector (station-wide terminal)",
     "varReceiptUrl": "Link to the payment receipt",
-    "stateCardMonthlyLimit": "Card Monthly Limit Reached"
+    "stateCardMonthlyLimit": "Card Monthly Limit Reached",
+    "stateCardChargeScope": "RFID Card Not Allowed Here",
+    "stateUsageLimit": "Usage Limit Reached"
   },
   "audit": {
     "title": "Audit Log",
@@ -6679,6 +6775,11 @@
       "marked_paid": "Marked paid",
       "member_added": "Member added",
       "member_billing_opt_out_changed": "Member billing opt-out changed",
+      "invitation_sent": "Invitation sent",
+      "invitation_revoked": "Invitation revoked",
+      "invitation_accepted": "Invitation accepted",
+      "invitation_declined": "Invitation declined",
+      "invitation_expired": "Invitation expired",
       "member_removed": "Member removed",
       "message_added": "Message added",
       "mfa_disabled": "MFA disabled",

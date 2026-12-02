@@ -15,6 +15,10 @@ const STATUS: Record<
   invalid: 'Invalid',
   no_credit: 'Blocked',
   concurrent_tx: 'ConcurrentTx',
+  // 1.6 has no location or time status: a fleet card outside its charge
+  // scope or past its daily session count is Blocked.
+  not_at_this_location: 'Blocked',
+  not_at_this_time: 'Blocked',
 };
 
 /**

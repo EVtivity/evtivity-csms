@@ -55,6 +55,10 @@ export const STATION_MESSAGE_DEFAULTS: Record<
       'Fleet credit limit reached.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     card_monthly_limit:
       'Monthly limit of this card reached.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+    card_charge_scope:
+      'Card not allowed\nat this station.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+    usage_limit:
+      'Charging limit reached.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     terminal_card:
       'Pay by card\nPresent your card\non the payment reader\nHold: {{terminalAmount}}',
     terminal_result:
@@ -86,6 +90,10 @@ export const STATION_MESSAGE_DEFAULTS: Record<
       'Kreditlimit der Flotte erreicht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     card_monthly_limit:
       'Monatslimit dieser Karte erreicht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+    card_charge_scope:
+      'Karte an dieser Station\nnicht zugelassen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
+    usage_limit:
+      'Ladelimit erreicht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}',
     terminal_card:
       'Mit Karte bezahlen\nKarte an das Lesegerät halten\nReservierung: {{terminalAmount}}',
     terminal_result:
@@ -118,6 +126,10 @@ export const STATION_MESSAGE_DEFAULTS: Record<
       'Límite de crédito de la flota alcanzado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
     card_monthly_limit:
       'Límite mensual de esta tarjeta alcanzado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
+    card_charge_scope:
+      'Tarjeta no permitida\nen esta estación.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
+    usage_limit:
+      'Límite de carga alcanzado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}',
     terminal_card: 'Pago con tarjeta\nAcerque la tarjeta al lector\nRetención: {{terminalAmount}}',
     terminal_result:
       '{{#if paymentApproved}}Pago aprobado.\n{{#if plugInAnyConnector}}Conecte en cualquier conector.{{else}}La carga comienza ahora.{{/if}}{{else}}Pago no aprobado.\nNo se realizó ningún cargo.{{/if}}',
@@ -147,6 +159,10 @@ export const STATION_MESSAGE_DEFAULTS: Record<
       '车队信用额度已用完。\n充电已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
     card_monthly_limit:
       '此卡已达到每月限额。\n充电已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
+    card_charge_scope:
+      '此卡不能在此充电站使用。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
+    usage_limit:
+      '已达到充电限额。\n充电已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
     terminal_card: '刷卡支付\n请在读卡器上出示银行卡\n预授权：{{terminalAmount}}',
     terminal_result:
       '{{#if paymentApproved}}支付已批准。\n{{#if plugInAnyConnector}}请插入任意充电枪。{{else}}现在开始充电。{{/if}}{{else}}支付未获批准。\n未产生任何费用。{{/if}}',
@@ -176,6 +192,9 @@ export const STATION_MESSAGE_DEFAULTS: Record<
       '車隊信用額度已用完。\n充電已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
     card_monthly_limit:
       '此卡已達每月限額。\n充電已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
+    card_charge_scope:
+      '此卡不能在此充電站使用。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
+    usage_limit: '已達充電限額。\n充電已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}',
     terminal_card: '刷卡付款\n請在讀卡機上出示銀行卡\n預授權：{{terminalAmount}}',
     terminal_result:
       '{{#if paymentApproved}}付款已核准。\n{{#if plugInAnyConnector}}請插入任一充電槍。{{else}}現在開始充電。{{/if}}{{else}}付款未獲核准。\n未產生任何費用。{{/if}}',

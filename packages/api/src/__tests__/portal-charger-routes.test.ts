@@ -161,6 +161,8 @@ vi.mock('@evtivity/database', async () => ({
   isStationChargingFree: vi.fn().mockResolvedValue(true),
   resolveAccountBilling: vi.fn().mockResolvedValue(null),
   checkFleetCreditLimit: vi.fn().mockResolvedValue(null),
+  readUsageLimits: vi.fn().mockResolvedValue(null),
+  loadMemberChargePlace: vi.fn().mockResolvedValue(null),
   sessionBillingColumns: (billing: { fleetId: string } | null) =>
     billing == null
       ? { billingMode: 'card', billingFleetId: null }
@@ -310,6 +312,8 @@ import {
   isStationChargingFree,
   resolveAccountBilling,
   checkFleetCreditLimit,
+  readUsageLimits,
+  loadMemberChargePlace,
 } from '@evtivity/database';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { isEvseInReservationBuffer } from '../lib/reservation-buffer.js';
@@ -363,6 +367,8 @@ describe('Portal charger routes - handler logic', () => {
     vi.mocked(isStationChargingFree).mockResolvedValue(true);
     vi.mocked(resolveAccountBilling).mockResolvedValue(null);
     vi.mocked(checkFleetCreditLimit).mockResolvedValue(null);
+    vi.mocked(readUsageLimits).mockResolvedValue(null);
+    vi.mocked(loadMemberChargePlace).mockResolvedValue(null);
     mockDispatchFleetCreditLimitNotices.mockResolvedValue(null);
     vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
     vi.mocked(getActiveMaintenanceForStation).mockResolvedValue(null);
@@ -1353,6 +1359,121 @@ describe('Portal charger routes - handler logic', () => {
       );
       expect(sessionInsertValues()).toHaveLength(0);
       expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+    });
+
+    describe('fleet usage limits', () => {
+      const accountFleet = { fleetId: 'flt_1', fleetName: 'Acme', recipient: 'fleet' as const };
+      const reachedState = { kind: 'daily_sessions', scope: 'fleet', limit: 5, used: 5 };
+
+      async function startOnAccount() {
+        vi.mocked(resolveAccountBilling).mockResolvedValue(accountFleet);
+        vi.mocked(db.insert).mockClear();
+        setupStartRows([{ id: VALID_SESSION_ID }]);
+        return app.inject({
+          method: 'POST',
+          url: '/portal/chargers/CS-001/evse/1/start',
+          headers: { authorization: `Bearer ${driverToken}` },
+          payload: {},
+        });
+      }
+
+      it.each(['daily_sessions', 'concurrent_sessions', 'energy', 'pool_spend', 'member_spend'])(
+        'refuses an account start at the %s limit with 402 before any session row',
+        async (kind) => {
+          const reached = {
+            ...reachedState,
+            kind,
+            scope: kind === 'member_spend' ? 'member' : 'fleet',
+          };
+          vi.mocked(readUsageLimits).mockResolvedValue({
+            states: [reached],
+            reached,
+          } as never);
+          const response = await startOnAccount();
+          expect(response.statusCode).toBe(402);
+          expect(response.json().code).toBe('FLEET_USAGE_LIMIT_REACHED');
+          expect(readUsageLimits).toHaveBeenCalledWith(expect.anything(), {
+            tokenId: null,
+            fleetId: 'flt_1',
+            driverId: DRIVER_ID,
+          });
+          expect(sessionInsertValues()).toHaveLength(0);
+          expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+        },
+      );
+
+      it('refuses an account start outside the scope of the member fleet cards with 403 (I1)', async () => {
+        vi.mocked(loadMemberChargePlace).mockResolvedValue({
+          scope: 'fleet_stations',
+          place: { fleetStation: false, inScopeSites: false },
+          allowed: false,
+        });
+        const response = await startOnAccount();
+        expect(response.statusCode).toBe(403);
+        expect(response.json().code).toBe('FLEET_CHARGE_SCOPE_NOT_ALLOWED');
+        expect(loadMemberChargePlace).toHaveBeenCalledWith(
+          expect.anything(),
+          DRIVER_ID,
+          'flt_1',
+          expect.any(String),
+        );
+        expect(sessionInsertValues()).toHaveLength(0);
+        expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+      });
+
+      it('starts an account driver inside the scope of the member fleet cards', async () => {
+        vi.mocked(loadMemberChargePlace).mockResolvedValue({
+          scope: 'fleet_stations',
+          place: { fleetStation: true, inScopeSites: false },
+          allowed: true,
+        });
+        const response = await startOnAccount();
+        expect(response.statusCode).toBe(200);
+      });
+
+      it('fails closed when the member scope read fails, before any session row', async () => {
+        vi.mocked(loadMemberChargePlace).mockRejectedValue(new Error('database down'));
+        const response = await startOnAccount();
+        expect(response.statusCode).toBe(500);
+        expect(sessionInsertValues()).toHaveLength(0);
+      });
+
+      it('starts an account driver with limits not reached', async () => {
+        vi.mocked(readUsageLimits).mockResolvedValue({
+          states: [{ ...reachedState, used: 4 }],
+          reached: null,
+        } as never);
+        const response = await startOnAccount();
+        expect(response.statusCode).toBe(200);
+        expect(sessionInsertValues()).toHaveLength(1);
+      });
+
+      it('fails closed when the usage read fails, before any session row', async () => {
+        vi.mocked(readUsageLimits).mockRejectedValue(new Error('database down'));
+        const response = await startOnAccount();
+        expect(response.statusCode).toBe(500);
+        expect(sessionInsertValues()).toHaveLength(0);
+        expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+      });
+
+      it('checks the credit limit first and reads no usage when it is reached', async () => {
+        vi.mocked(checkFleetCreditLimit).mockResolvedValue(creditCheck('reached', 10_000));
+        const response = await startOnAccount();
+        expect(response.json().code).toBe('FLEET_CREDIT_LIMIT_REACHED');
+        expect(readUsageLimits).not.toHaveBeenCalled();
+      });
+
+      it('reads no usage for a driver who does not charge on account', async () => {
+        vi.mocked(db.insert).mockClear();
+        setupStartRows([{ id: VALID_SESSION_ID }]);
+        await app.inject({
+          method: 'POST',
+          url: '/portal/chargers/CS-001/evse/1/start',
+          headers: { authorization: `Bearer ${driverToken}` },
+          payload: { paymentMethodId: 7 },
+        });
+        expect(readUsageLimits).not.toHaveBeenCalled();
+      });
     });
 
     it('refuses an account start when running sessions reserve the rest of the limit', async () => {

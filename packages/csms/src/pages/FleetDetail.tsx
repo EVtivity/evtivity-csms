@@ -23,6 +23,7 @@ import { FleetBillingTab } from '@/components/fleet/FleetBillingTab';
 import { FleetBillingProfileCard } from '@/components/fleet/FleetBillingProfileCard';
 import type { FleetBillingProfile } from '@/components/fleet/FleetBillingProfileCard';
 import { FleetCreditLimitCard } from '@/components/fleet/FleetCreditLimitCard';
+import { FleetUsageLimitsCard } from '@/components/fleet/FleetUsageLimitsCard';
 import { FleetInvoicesCard } from '@/components/fleet/FleetInvoicesCard';
 import { FleetCardsTab } from '@/components/fleet/FleetCardsTab';
 import { FleetManagersTab } from '@/components/fleet/FleetManagersTab';
@@ -167,6 +168,7 @@ export function FleetDetail(): React.JSX.Element {
               <FleetBillingProfileCard fleet={fleet} managerMode={isFleetUser} />
             )}
             {canReadPayments && <FleetCreditLimitCard fleetId={fleetId} />}
+            <FleetUsageLimitsCard fleetId={fleetId} />
             {showBillingMoney && (
               <FleetInvoicesCard fleetId={fleetId} recipient={fleet.accountInvoiceRecipient} />
             )}

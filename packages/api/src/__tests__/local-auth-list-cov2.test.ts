@@ -7,26 +7,29 @@ import type { FastifyInstance } from 'fastify';
 
 const STATION_ID = 'sta_000000000001';
 
-const { results, ops, sendOcppCommandAndWait, getUserSiteIds, drizzle } = vi.hoisted(() => ({
-  results: [] as unknown[][],
-  ops: [] as Array<{ op: string; args: unknown[] }>,
-  sendOcppCommandAndWait: vi.fn(),
-  getUserSiteIds: vi.fn(),
-  drizzle: {
-    eq: vi.fn((col: unknown, val: unknown) => ({ eq: [col, val] })),
-    and: vi.fn((...c: unknown[]) => ({ and: c })),
-    or: vi.fn((...c: unknown[]) => ({ or: c })),
-    ilike: vi.fn((col: unknown, val: unknown) => ({ ilike: [col, val] })),
-    notInArray: vi.fn((col: unknown, val: unknown) => ({ notInArray: [col, val] })),
-    inArray: vi.fn((col: unknown, val: unknown) => ({ inArray: [col, val] })),
-    isNull: vi.fn((col: unknown) => ({ isNull: col })),
-    isNotNull: vi.fn((col: unknown) => ({ isNotNull: col })),
-    lt: vi.fn((col: unknown, val: unknown) => ({ lt: [col, val] })),
-    sql: vi.fn(() => 'sql'),
-    desc: vi.fn(),
-    count: vi.fn(() => 'count'),
-  },
-}));
+const { results, ops, sendOcppCommandAndWait, getUserSiteIds, drizzle, outsideScope } = vi.hoisted(
+  () => ({
+    outsideScope: vi.fn(async (): Promise<Set<string>> => new Set<string>()),
+    results: [] as unknown[][],
+    ops: [] as Array<{ op: string; args: unknown[] }>,
+    sendOcppCommandAndWait: vi.fn(),
+    getUserSiteIds: vi.fn(),
+    drizzle: {
+      eq: vi.fn((col: unknown, val: unknown) => ({ eq: [col, val] })),
+      and: vi.fn((...c: unknown[]) => ({ and: c })),
+      or: vi.fn((...c: unknown[]) => ({ or: c })),
+      ilike: vi.fn((col: unknown, val: unknown) => ({ ilike: [col, val] })),
+      notInArray: vi.fn((col: unknown, val: unknown) => ({ notInArray: [col, val] })),
+      inArray: vi.fn((col: unknown, val: unknown) => ({ inArray: [col, val] })),
+      isNull: vi.fn((col: unknown) => ({ isNull: col })),
+      isNotNull: vi.fn((col: unknown) => ({ isNotNull: col })),
+      lt: vi.fn((col: unknown, val: unknown) => ({ lt: [col, val] })),
+      sql: vi.fn(() => 'sql'),
+      desc: vi.fn(),
+      count: vi.fn(() => 'count'),
+    },
+  }),
+);
 
 function makeChain(kind: string): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
@@ -80,6 +83,8 @@ vi.mock('@evtivity/database', () => ({
   pgErrorCode: (err: unknown) => (err as { code?: string }).code,
   PG_UNIQUE_VIOLATION: '23505',
   localAuthListAuditLog: {},
+  client: { name: 'client' },
+  cardsOutsideScopeAtStation: outsideScope,
 }));
 
 vi.mock('drizzle-orm', () => drizzle);
@@ -102,7 +107,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 import { registerAuth } from '../plugins/auth.js';
-import { localAuthListRoutes } from '../routes/local-auth-list.js';
+import { localAuthListRoutes, localAuthStatusOf } from '../routes/local-auth-list.js';
 
 const onlineStation = {
   id: STATION_ID,
@@ -239,6 +244,7 @@ describe('local auth list routes - uncovered paths', () => {
       revokedAt: Date | null;
       expiresAt: Date | null;
       driverIsActive: boolean | null;
+      tokenId?: string;
       driverId?: string | null;
       fleetId?: string | null;
       fleetAccountBilling?: boolean | null;
@@ -342,6 +348,55 @@ describe('local auth list routes - uncovered paths', () => {
         ),
       ).toBe(true);
       expect(drizzle.inArray).toHaveBeenCalledWith('e.id', [1, 2, 3, 4, 5, 6]);
+    });
+
+    it('lists a fleet card Blocked at a station outside its charge scope', async () => {
+      const { client } = await import('@evtivity/database');
+      outsideScope.mockResolvedValueOnce(new Set(['dtk_out']));
+      queuePush(
+        [
+          row({
+            entryId: 1,
+            tokenId: 'dtk_out',
+            idToken: 'OUT',
+            entryIdToken: 'OUT',
+            driverId: 'drv_1',
+            fleetId: 'flt_1',
+            fleetAccountBilling: true,
+          }),
+          row({
+            entryId: 2,
+            tokenId: 'dtk_in',
+            idToken: 'IN',
+            entryIdToken: 'IN',
+            driverId: 'drv_2',
+            fleetId: 'flt_1',
+            fleetAccountBilling: true,
+          }),
+          row({ entryId: 3, tokenId: 'dtk_own', idToken: 'OWN', entryIdToken: 'OWN' }),
+        ],
+        1,
+      );
+      results.push([], []);
+      sendOcppCommandAndWait.mockResolvedValue({ response: { status: 'Accepted' } });
+      const res = await app.inject({
+        method: 'POST',
+        url: `/stations/${STATION_ID}/local-auth-list/push`,
+        headers,
+      });
+      expect(res.statusCode).toBe(200);
+      // Only the fleet cards are checked, at this station.
+      expect(outsideScope).toHaveBeenCalledWith(client, ['dtk_out', 'dtk_in'], STATION_ID);
+      const info = (status: string) => ({ status });
+      expect(sendOcppCommandAndWait).toHaveBeenCalledWith('CS-001', 'SendLocalList', {
+        versionNumber: 5,
+        updateType: 'Full',
+        localAuthorizationList: [
+          { idToken: { idToken: 'OUT', type: 'ISO14443' }, idTokenInfo: info('Blocked') },
+          { idToken: { idToken: 'IN', type: 'ISO14443' }, idTokenInfo: info('Accepted') },
+          { idToken: { idToken: 'OWN', type: 'ISO14443' }, idTokenInfo: info('Accepted') },
+        ],
+      });
     });
 
     it('lists a fleet card, held by a member or not, only while its fleet can be billed', async () => {
@@ -527,5 +582,19 @@ describe('local auth list routes - uncovered paths', () => {
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: 'No valid entries found', code: 'NO_VALID_ENTRIES' });
     expect(ops.some((o) => o.op.startsWith('delete'))).toBe(false);
+  });
+});
+
+describe('localAuthStatusOf charge scope', () => {
+  const now = new Date('2026-12-01T00:00:00Z');
+  const token = { isActive: true, revokedAt: null, expiresAt: null, driverIsActive: true };
+
+  it('blocks a fleet card outside its charge scope at the station', () => {
+    expect(localAuthStatusOf({ ...token, outsideChargeScope: true }, now)).toBe('Blocked');
+  });
+
+  it('accepts it inside its scope', () => {
+    expect(localAuthStatusOf({ ...token, outsideChargeScope: false }, now)).toBe('Accepted');
+    expect(localAuthStatusOf(token, now)).toBe('Accepted');
   });
 });

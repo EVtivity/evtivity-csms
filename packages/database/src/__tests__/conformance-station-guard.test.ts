@@ -58,6 +58,9 @@ const BY_ID_ONLY = new Set([
   'api/src/routes/audit.ts',
   'api/src/routes/display-messages.ts',
   'api/src/routes/fleet-reservations.ts',
+  // A fleet card's charge scope and usage at one station, by the station id.
+  'database/src/lib/fleet-card-scope.ts',
+  'database/src/lib/fleet-usage-limits.ts',
   // A station of the URL site, by its id.
   'api/src/routes/unit-load-budgets.ts',
   'api/src/routes/fleets.ts',

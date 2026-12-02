@@ -1,0 +1,3 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}您好 {{firstName}},{{else}}您好,{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>您的車隊 <strong>{{fleetName}}</strong>{{#if isCardLimit}} 的 RFID 卡{{#if cardLabel}} {{cardLabel}}{{/if}}{{else}}{{#if isMemberLimit}} 的成員 {{memberName}}{{/if}}{{/if}} 已使用{{limitLabel}}的 {{warningPercent}}% 或以上：{{usedFormatted}}/{{limitFormatted}}。</p>
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>達到限制後，受此限制的新充電工作階段將被拒絕。如需變更限制，請聯絡您的營運商。</p>

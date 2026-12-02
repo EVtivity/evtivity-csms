@@ -29,7 +29,7 @@ import {
   mapsThroughStepDown,
   stepDownPrimaryPhases,
   subPanelPhaseShare,
-} from './load-management-phases.js';
+} from './load-management-rules.js';
 
 /**
  * Build the hierarchy tree of a site: service transformers (rated, linked by a

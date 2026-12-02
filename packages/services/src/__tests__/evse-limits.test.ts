@@ -15,7 +15,7 @@ import {
   stationProfileWatts,
   unitContinuousA,
   unitContinuousKw,
-} from '../evse-limits.js';
+} from '../load-management-rules.js';
 import type { EvseSessionInfo, StationPowerInfo } from '../load-management-model.js';
 import type { StationRate } from '../load-management-profiles.js';
 
@@ -87,7 +87,7 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_2', transactionId: 'tx-2', evseNumber: 2 }),
       ],
     });
-    const limits = computeEvseLimits(s, kwAt(32), threePhase);
+    const limits = computeEvseLimits(s, kwAt(32), threePhase, undefined, null, Date.now());
     expect(limits).toEqual([
       {
         sessionId: 'ses_1',
@@ -127,14 +127,16 @@ describe('computeEvseLimits', () => {
         }),
       ],
     });
-    const [first, second] = computeEvseLimits(s, kwAt(10), threePhase);
+    const [first, second] = computeEvseLimits(s, kwAt(10), threePhase, undefined, null, Date.now());
     expect(first).toMatchObject({ limitA: 10, paused: false, reason: 'station_share' });
     expect(second).toMatchObject({ limitA: 6, limitKw: 4.14, paused: false });
   });
 
   it('holds a session to its EVSE rating when it binds before the tariff', () => {
     const s = station({ sessions: [session({ ratingA: 16, tariffMaxCurrentA: 20 })] });
-    expect(computeEvseLimits(s, kwAt(32), threePhase)[0]).toMatchObject({
+    expect(
+      computeEvseLimits(s, kwAt(32), threePhase, undefined, null, Date.now())[0],
+    ).toMatchObject({
       limitA: 16,
       reason: 'connector_max',
     });
@@ -147,7 +149,7 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_2', evseNumber: 2, phases: 'L1L2L3' }),
       ],
     });
-    const [single, three] = computeEvseLimits(s, kwAt(32), threePhase);
+    const [single, three] = computeEvseLimits(s, kwAt(32), threePhase, undefined, null, Date.now());
     expect(single).toMatchObject({ limitA: 16, phases: 1, limitKw: (16 * 230) / 1000 });
     expect(three).toMatchObject({ limitA: 16, phases: 3 });
   });
@@ -160,7 +162,14 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_3', transactionId: 'tx-3', evseNumber: 3 }),
       ],
     });
-    const [planned, ev, free] = computeEvseLimits(s, kwAt(40), threePhase);
+    const [planned, ev, free] = computeEvseLimits(
+      s,
+      kwAt(40),
+      threePhase,
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(planned).toMatchObject({ limitA: 10, reason: 'depot_plan', paused: false });
     expect(ev).toMatchObject({ limitA: 8, reason: 'connector_max', paused: false });
     // The share they leave goes to the third session.
@@ -169,12 +178,16 @@ describe('computeEvseLimits', () => {
 
   it('takes the lower of the plan power and the EV limit', () => {
     const s = station({ sessions: [session({ planKw: kwAt(16), evNeedsKw: kwAt(12) })] });
-    expect(computeEvseLimits(s, kwAt(32), threePhase)[0]).toMatchObject({
+    expect(
+      computeEvseLimits(s, kwAt(32), threePhase, undefined, null, Date.now())[0],
+    ).toMatchObject({
       limitA: 12,
       reason: 'connector_max',
     });
     const t = station({ sessions: [session({ planKw: kwAt(9), evNeedsKw: kwAt(12) })] });
-    expect(computeEvseLimits(t, kwAt(32), threePhase)[0]).toMatchObject({
+    expect(
+      computeEvseLimits(t, kwAt(32), threePhase, undefined, null, Date.now())[0],
+    ).toMatchObject({
       limitA: 9,
       reason: 'depot_plan',
     });
@@ -184,7 +197,9 @@ describe('computeEvseLimits', () => {
     // EVSE limits never pause (D6): the station limit, the sum of the plan, holds the station.
     for (const planKw of [kwAt(2), 0]) {
       const low = station({ sessions: [session({ planKw })] });
-      expect(computeEvseLimits(low, kwAt(32), threePhase)[0]).toMatchObject({
+      expect(
+        computeEvseLimits(low, kwAt(32), threePhase, undefined, null, Date.now())[0],
+      ).toMatchObject({
         limitA: 6,
         paused: false,
         reason: 'depot_plan',
@@ -194,17 +209,33 @@ describe('computeEvseLimits', () => {
 
   it('never raises a session above its share or rating for a plan power above them', () => {
     const s = station({ sessions: [session({ planKw: kwAt(64) })] });
-    expect(computeEvseLimits(s, kwAt(20), threePhase)[0]).toMatchObject({ limitA: 20 });
+    expect(
+      computeEvseLimits(s, kwAt(20), threePhase, undefined, null, Date.now())[0],
+    ).toMatchObject({ limitA: 20 });
     const dc = station({
       rateUnit: 'W',
       sessions: [session({ kind: 'dc', ratingKw: 150, ratingA: null, evNeedsKw: 50 })],
     });
     expect(
-      computeEvseLimits(dc, 100, { rateUnit: 'W', voltageV: 230, phases: 3 })[0],
+      computeEvseLimits(
+        dc,
+        100,
+        { rateUnit: 'W', voltageV: 230, phases: 3 },
+        undefined,
+        null,
+        Date.now(),
+      )[0],
     ).toMatchObject({ limitKw: 50, reason: 'connector_max' });
-    expect(computeEvseLimits(dc, 40, { rateUnit: 'W', voltageV: 230, phases: 3 })[0]?.limitKw).toBe(
-      40,
-    );
+    expect(
+      computeEvseLimits(
+        dc,
+        40,
+        { rateUnit: 'W', voltageV: 230, phases: 3 },
+        undefined,
+        null,
+        Date.now(),
+      )[0]?.limitKw,
+    ).toBe(40);
   });
 
   it('gives a DC session a kW limit and never pauses it', () => {
@@ -215,7 +246,14 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_2', kind: 'dc', evseNumber: 2, ratingKw: 150, ratingA: null }),
       ],
     });
-    const limits = computeEvseLimits(s, 3, { rateUnit: 'W', voltageV: 230, phases: 3 });
+    const limits = computeEvseLimits(
+      s,
+      3,
+      { rateUnit: 'W', voltageV: 230, phases: 3 },
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(limits.map((l) => [l.limitKw, l.limitA, l.phases, l.paused])).toEqual([
       [1.5, null, null, false],
       [1.5, null, null, false],
@@ -230,14 +268,24 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_2', kind: 'dc', evseNumber: 2, ratingKw: 50, ratingA: null }),
       ],
     });
-    const [ac, dc] = computeEvseLimits(s, 40, { rateUnit: 'W', voltageV: 230, phases: 3 });
+    const [ac, dc] = computeEvseLimits(
+      s,
+      40,
+      { rateUnit: 'W', voltageV: 230, phases: 3 },
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(ac).toMatchObject({ limitA: 16, reason: 'tariff_limit' });
     expect(dc?.limitKw).toBeCloseTo(40 - kwAt(16), 9);
   });
 
   it('holds every AC session of a station allocated 0 at its 6 A floor (D6)', () => {
     const s = station({ sessions: [session({ tariffMaxCurrentA: 6 })] });
-    expect(computeEvseLimits(s, 0, threePhase)[0]).toMatchObject({ limitA: 6, paused: false });
+    expect(computeEvseLimits(s, 0, threePhase, undefined, null, Date.now())[0]).toMatchObject({
+      limitA: 6,
+      paused: false,
+    });
   });
 
   it('shares each unit budget between its EVSEs within the station share', () => {
@@ -253,7 +301,7 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_3', transactionId: 'tx-3', evseNumber: 3, unitId: 'unt_2' }),
       ],
     });
-    const limits = computeEvseLimits(s, kwAt(64), threePhase);
+    const limits = computeEvseLimits(s, kwAt(64), threePhase, undefined, null, Date.now());
     // A 32 A box fuse holds a continuous load of 25.6 A (80 percent).
     expect(limits.map((l) => [l.limitA, l.reason])).toEqual([
       [12.8, 'unit_budget'],
@@ -270,7 +318,7 @@ describe('computeEvseLimits', () => {
         session({ sessionId: 'ses_2', transactionId: 'tx-2', evseNumber: 2, phases: 'L2' }),
       ],
     });
-    const limits = computeEvseLimits(s, kwAt(64), threePhase);
+    const limits = computeEvseLimits(s, kwAt(64), threePhase, undefined, null, Date.now());
     expect(limits.map((l) => l.limitA)).toEqual([8, 8]);
     expect(limits.every((l) => l.reason === 'unit_budget')).toBe(true);
   });
@@ -280,7 +328,12 @@ describe('computeEvseLimits', () => {
       unitBudgets: [{ unitId: 'unt_1', kind: 'ac', maxCurrentA: 10, phases: 3, maxPowerKw: null }],
       sessions: [session(), session({ sessionId: 'ses_2', transactionId: 'tx-2', evseNumber: 2 })],
     });
-    expect(computeEvseLimits(s, kwAt(64), threePhase).map((l) => [l.limitA, l.paused])).toEqual([
+    expect(
+      computeEvseLimits(s, kwAt(64), threePhase, undefined, null, Date.now()).map((l) => [
+        l.limitA,
+        l.paused,
+      ]),
+    ).toEqual([
       [8, false],
       [6, false],
     ]);
@@ -299,7 +352,14 @@ describe('computeEvseLimits', () => {
         session({ ...dc, sessionId: 'ses_2', transactionId: 'tx-2', evseNumber: 2 }),
       ],
     });
-    const limits = computeEvseLimits(s, 300, { rateUnit: 'W', voltageV: 230, phases: 3 });
+    const limits = computeEvseLimits(
+      s,
+      300,
+      { rateUnit: 'W', voltageV: 230, phases: 3 },
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(limits.map((l) => [l.limitKw, l.reason])).toEqual([
       [40, 'unit_budget'],
       [40, 'unit_budget'],
@@ -308,13 +368,22 @@ describe('computeEvseLimits', () => {
 
   it('adds no constraint for a unit without a budget', () => {
     const s = station({ sessions: [session(), session({ sessionId: 'ses_2', evseNumber: 2 })] });
-    expect(computeEvseLimits(s, kwAt(64), threePhase).map((l) => l.limitA)).toEqual([32, 32]);
+    expect(
+      computeEvseLimits(s, kwAt(64), threePhase, undefined, null, Date.now()).map((l) => l.limitA),
+    ).toEqual([32, 32]);
   });
 
   it('returns no EVSE limit without a session or a circuit voltage', () => {
-    expect(computeEvseLimits(station(), 10, threePhase)).toEqual([]);
+    expect(computeEvseLimits(station(), 10, threePhase, undefined, null, Date.now())).toEqual([]);
     expect(
-      computeEvseLimits(station({ circuitVoltageV: 0, sessions: [session()] }), 10, undefined),
+      computeEvseLimits(
+        station({ circuitVoltageV: 0, sessions: [session()] }),
+        10,
+        undefined,
+        undefined,
+        null,
+        Date.now(),
+      ),
     ).toEqual([]);
   });
 });
@@ -330,7 +399,14 @@ describe('per-phase split of the station limit (owner decision 3)', () => {
     expect(stationPhaseWeights(s)).toEqual({ L1: 0.5, L2: 0.5, L3: 0 });
     // 11 kW split per phase: 5.5 kW on L1 and on L2, 23.9 A each (an even
     // spread over three phases would leave each car 15.9 A).
-    const limits = computeEvseLimits(s, 11, threePhase, 'equal_share', stationPhaseWeights(s));
+    const limits = computeEvseLimits(
+      s,
+      11,
+      threePhase,
+      'equal_share',
+      stationPhaseWeights(s),
+      Date.now(),
+    );
     expect(limits.map((l) => l.limitA)).toEqual([23.9, 23.9]);
     expect(limits.map((l) => l.phases)).toEqual([1, 1]);
     expect(limits.reduce((sum, l) => sum + l.limitKw, 0)).toBeLessThanOrEqual(11);
@@ -351,6 +427,7 @@ describe('per-phase split of the station limit (owner decision 3)', () => {
       threePhase,
       'equal_share',
       stationPhaseWeights(s),
+      Date.now(),
     );
     // 22.08 kW: L1 holds 48 A for both cars, L2 and L3 24 A for the
     // three-phase car, so each gets 24 A and the whole limit is used (an even
@@ -379,6 +456,9 @@ describe('per-phase split of the station limit (owner decision 3)', () => {
       station({ balancingMode: 'evse', sessions: three }),
       11,
       threePhase,
+      undefined,
+      null,
+      Date.now(),
     );
     expect(even[0]?.limitA).toBe(15.9);
   });
@@ -480,7 +560,14 @@ describe('W stations split per EVSE on a three-phase circuit (A3, I3)', () => {
     station({ rateUnit: 'W', balancingMode: 'evse', sessions });
 
   it('lets a one-phase session take the whole W limit on its phase', () => {
-    const [limit] = computeEvseLimits(wStation([session({ phases: 'L1' })]), 1.748, wRate);
+    const [limit] = computeEvseLimits(
+      wStation([session({ phases: 'L1' })]),
+      1.748,
+      wRate,
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(limit?.paused).toBe(false);
     expect(limit?.limitA).toBeCloseTo(7.6, 9);
   });
@@ -494,7 +581,7 @@ describe('W stations split per EVSE on a three-phase circuit (A3, I3)', () => {
         phases,
       }),
     );
-    const limits = computeEvseLimits(wStation(sessions), 6.9, wRate);
+    const limits = computeEvseLimits(wStation(sessions), 6.9, wRate, undefined, null, Date.now());
     const totalKw = limits.reduce((sum, l) => sum + ((l.limitA ?? 0) * 230) / 1000, 0);
     expect(totalKw).toBeLessThanOrEqual(6.9 + 1e-9);
     expect(limits.every((l) => (l.limitA ?? 0) >= 6)).toBe(true);
@@ -515,13 +602,20 @@ describe('W-only stations and unit boxes (A3, I2)', () => {
   const boxA = 16 * 0.8;
 
   it('keeps a W limit for a session of unknown phases within the box on any one phase', () => {
-    const [limit] = computeEvseLimits(boxed(session({ phases: null })), 22, wRate);
+    const [limit] = computeEvseLimits(
+      boxed(session({ phases: null })),
+      22,
+      wRate,
+      undefined,
+      null,
+      Date.now(),
+    );
     expect(((limit?.limitKw ?? 0) * 1000) / 230).toBeLessThanOrEqual(boxA + 1e-9);
   });
 
   it('converts the limit of a session measured on one phase at that one phase', () => {
     const one = session({ phases: null, measuredPhases: 'L1' });
-    const [limit] = computeEvseLimits(boxed(one), 22, wRate);
+    const [limit] = computeEvseLimits(boxed(one), 22, wRate, undefined, null, Date.now());
     expect(limit?.paused).toBe(false);
     expect(limit?.limitA).toBeCloseTo(boxA, 9);
     expect(limit?.phases).toBe(1);
