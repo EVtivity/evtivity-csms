@@ -19,7 +19,11 @@ const fromFn = vi.fn(() => ({ where: whereFn, leftJoin: () => ({ where: whereFn 
 const selectFn = vi.fn(() => ({ from: fromFn }));
 const insertValuesFn = vi.fn().mockResolvedValue(undefined);
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  // The real station token rule, on this file's mocked driverTokens.
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../../../database/src/lib/station-token-match.js',
+  )),
   db: { select: selectFn, insert: vi.fn(() => ({ values: insertValuesFn })) },
   drivers: { id: 'drivers.id', isActive: 'drivers.is_active' },
   driverTokens: {

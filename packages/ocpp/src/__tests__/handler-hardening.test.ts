@@ -35,7 +35,11 @@ const {
   };
 });
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  // The real station token rule, on this file's mocked driverTokens.
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../database/src/lib/station-token-match.js',
+  )),
   db: { select: mockSelect },
   drivers: { id: 'drivers.id', isActive: 'drivers.is_active' },
   driverTokens: { idToken: 'idToken', isActive: 'isActive' },

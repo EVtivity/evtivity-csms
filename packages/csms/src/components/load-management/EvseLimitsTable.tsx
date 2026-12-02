@@ -3,7 +3,7 @@
 
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, HelpCircle } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -13,17 +13,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Tooltip } from '@/components/ui/tooltip';
 import { Separator } from '@/components/ui/separator';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import {
   evseLimitValueText,
-  evseLimitsSummaryText,
   type EvseLimitView,
   type EvseLimitsSummaryValue,
 } from './evse-limit-text';
 import { EvseLimitsSummary } from './EvseLimitsSummary';
 import { ChargingProfileDialog } from './ChargingProfileDialog';
+import { HelpTip } from '@/components/ui/help-tip';
+
+/** Columns of the EVSE limit table: EVSE, Sent Limit, Reason, Last Sent, Profile. */
+const COLUMNS = 5;
 
 /** One unit of a station with units: its EVSE rows sit under a row with its name. */
 export interface EvseLimitsUnitGroup {
@@ -40,13 +42,10 @@ export interface EvseLimitsUnitGroup {
  */
 export function EvseLimitsTable({
   limits,
-  summary,
   emptyNote,
   units,
 }: {
   limits: readonly EvseLimitView[];
-  /** The Total / Max callout above the table; null: none. */
-  summary?: EvseLimitsSummaryValue | null;
   /** The note instead of the table while no limit is sent; null: render nothing. */
   emptyNote?: string | null;
   /** The units of the station, in order: the rows group under them. */
@@ -116,6 +115,19 @@ export function EvseLimitsTable({
       <TableCell>{profileCell(l)}</TableCell>
     </TableRow>
   );
+  // One full-width row per box: the name on the left, its Total / Max on the right, the bar
+  // below; the EVSE rows of the box follow as normal table rows.
+  const unitHeading = (key: string, unit: EvseLimitsUnitGroup | null): React.JSX.Element => {
+    const title = (
+      <span className="font-medium" data-testid={`evse-limit-unit-heading-${key}`}>
+        {unit?.name ?? t('loadManagement.evsesWithoutUnit')}
+      </span>
+    );
+    if (unit?.summary != null) {
+      return <EvseLimitsSummary summary={unit.summary} title={title} />;
+    }
+    return title;
+  };
   const groups: { key: string; unit: EvseLimitsUnitGroup | null; rows: EvseLimitView[] }[] | null =
     units != null && units.length > 0
       ? [
@@ -140,7 +152,6 @@ export function EvseLimitsTable({
         <h3 className="text-2xl font-semibold leading-none tracking-tight">
           {t('loadManagement.evseLimitProfiles')}
         </h3>
-        {summary != null && <EvseLimitsSummary {...summary} />}
       </div>
       <div className="overflow-x-auto">
         <Table>
@@ -148,17 +159,12 @@ export function EvseLimitsTable({
             <TableRow>
               <TableHead>{t('loadManagement.evse')}</TableHead>
               <TableHead>
-                <span className="inline-flex items-center gap-1.5">
+                <HelpTip
+                  content={t('loadManagement.evseLimitHint')}
+                  label={t('loadManagement.helpFor', { label: t('loadManagement.limit') })}
+                >
                   {t('loadManagement.limit')}
-                  <Tooltip content={t('loadManagement.evseLimitHint')} side="top">
-                    <span
-                      tabIndex={0}
-                      className="rounded-sm text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <HelpCircle className="h-3.5 w-3.5" />
-                    </span>
-                  </Tooltip>
-                </span>
+                </HelpTip>
               </TableHead>
               <TableHead>{t('loadManagement.evseLimitReason')}</TableHead>
               <TableHead>{t('loadManagement.lastSent')}</TableHead>
@@ -171,22 +177,8 @@ export function EvseLimitsTable({
               : groups.map((g) => (
                   <Fragment key={g.key}>
                     <TableRow className="bg-muted/50" data-testid={`evse-limit-unit-${g.key}`}>
-                      <TableCell colSpan={5} className="py-2">
-                        <span className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-medium">
-                            {g.unit?.name ?? t('loadManagement.evsesWithoutUnit')}
-                          </span>
-                          {g.unit?.summary != null && (
-                            <span className="text-xs text-muted-foreground">
-                              {evseLimitsSummaryText(
-                                g.unit.summary.total,
-                                g.unit.summary.max,
-                                g.unit.summary.unit,
-                                t,
-                              )}
-                            </span>
-                          )}
-                        </span>
+                      <TableCell colSpan={COLUMNS} className="whitespace-normal py-2">
+                        {unitHeading(g.key, g.unit)}
                       </TableCell>
                     </TableRow>
                     {g.rows.map(row)}

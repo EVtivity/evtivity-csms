@@ -15,6 +15,7 @@ import {
 import { cancelOpenSessionHold, failGuestSessionOfFaultedSession } from '@evtivity/payments';
 import { paymentContext } from '../lib/payments.js';
 import { notifySessionEndFailed } from './session-end-alert.js';
+import { claimSessionsLostAtBoot } from './session-lifecycle/boot-lost-sessions.js';
 import type { CsmsSessionEndReason } from '@evtivity/database';
 
 /**
@@ -143,7 +144,9 @@ export async function subscribeSessionEndRequests(
 /**
  * Ends every active session with an end request that no pod holds a lease on:
  * a request whose pub/sub message was lost, or whose processing died. Every
- * OCPP pod sweeps; the claim lets one of them end each session.
+ * OCPP pod sweeps; the claim lets one of them end each session. First records
+ * the PowerLoss end request of sessions a station lost at a boot whose wait
+ * has passed, so the same run ends them.
  */
 export async function sweepSessionEndRequests(
   sql: postgres.Sql,
@@ -151,6 +154,20 @@ export async function sweepSessionEndRequests(
   logger: Logger,
   pubsub?: PubSubClient,
 ): Promise<number> {
+  try {
+    const lost = await claimSessionsLostAtBoot(sql);
+    for (const sessionId of lost.claimed) {
+      logger.info(
+        { sessionId },
+        'Station reported nothing of the transaction since its boot and the wait; ending the session as PowerLoss',
+      );
+    }
+    for (const sessionId of lost.kept) {
+      logger.info({ sessionId }, 'Station reported the transaction after its boot; session kept');
+    }
+  } catch (err: unknown) {
+    logger.error({ err }, 'Claiming sessions lost at boot failed; the next sweep tries again');
+  }
   const pending = await sql`
     SELECT id, end_request_reason, end_attempts FROM charging_sessions
     WHERE status = 'active'

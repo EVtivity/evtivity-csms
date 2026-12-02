@@ -47,6 +47,8 @@ import {
   circuitConductorPhases,
   computeMaxContinuousKw,
   computeTransformerCapacityKw,
+  countryContinuousLoadPercent,
+  NEC_CONTINUOUS_LOAD_PERCENT,
 } from '@evtivity/lib/load-allocation';
 import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
@@ -726,6 +728,9 @@ const round2 = (v: number): number => Math.round(v * 100) / 100;
 const V480 = 277;
 const V208 = 120;
 
+/** Continuous Load (%) of the German demo sites: their country default. */
+const DE_CONTINUOUS_PERCENT = countryContinuousLoadPercent('DE');
+
 function panelOf(
   id: string,
   parentPanelId: string | null,
@@ -734,6 +739,7 @@ function panelOf(
   voltageV: number,
   circuits: LayoutDemoCircuit[],
   renamedFrom?: LayoutDemoPanel['renamedFrom'],
+  continuousPercent: number = NEC_CONTINUOUS_LOAD_PERCENT,
 ): LayoutDemoPanel {
   return {
     id,
@@ -742,7 +748,7 @@ function panelOf(
     breakerRatingAmps: amps,
     voltageV,
     phases: 3,
-    maxContinuousKw: round2(computeMaxContinuousKw(amps, voltageV, 3)),
+    maxContinuousKw: round2(computeMaxContinuousKw(amps, voltageV, 3, continuousPercent)),
     ...(renamedFrom != null ? { renamedFrom } : {}),
     circuits,
   };
@@ -784,7 +790,7 @@ function dcCircuit(
     id: evseCircuitId(n),
     name: `Charger CS-${String(3000 + n)}`,
     breakerRatingAmps: amps,
-    maxContinuousKw: round2(computeMaxContinuousKw(amps, V480, 3)),
+    maxContinuousKw: round2(computeMaxContinuousKw(amps, V480, 3, NEC_CONTINUOUS_LOAD_PERCENT)),
     phaseConnections: null,
     ...(renamedFrom != null ? { renamedFrom } : {}),
   };
@@ -805,7 +811,12 @@ function acCircuit(
     name: `Charger CS-${String(3000 + n)}`,
     breakerRatingAmps: amps,
     maxContinuousKw: round2(
-      computeMaxContinuousKw(amps, V208, circuitConductorPhases(phaseConnections, 3)),
+      computeMaxContinuousKw(
+        amps,
+        V208,
+        circuitConductorPhases(phaseConnections, 3),
+        NEC_CONTINUOUS_LOAD_PERCENT,
+      ),
     ),
     phaseConnections,
     ...(renamedFrom != null ? { renamedFrom } : {}),
@@ -1992,21 +2003,35 @@ export const LAYOUT_DEMO: {
       // Phase G). Main board 400 A: 256 A continuous is 64 percent, under the
       // 80 percent limit (NEC 215.2(A)(1), 215.3).
       panels: [
-        panelOf('pnl_demogarage01', null, 'Main Distribution Board', 400, V230, [
-          {
-            id: 'cir_demogarage01',
-            name: 'EM4-MASTER-01',
-            renamedFrom: [
-              { name: 'EM4-MASTER-01 Boxes 1 to 8', panelId: 'pnl_demogarage01' },
-              { name: 'EM4-MASTER-01 Unit', panelId: 'pnl_demogarage01' },
-            ],
-            breakerRatingAmps: evseBreakerAmps(8 * LINDENHOF_BOX_AMPS),
-            maxContinuousKw: round2(
-              computeMaxContinuousKw(evseBreakerAmps(8 * LINDENHOF_BOX_AMPS), V230, 3),
-            ),
-            phaseConnections: null,
-          },
-        ]),
+        panelOf(
+          'pnl_demogarage01',
+          null,
+          'Main Distribution Board',
+          400,
+          V230,
+          [
+            {
+              id: 'cir_demogarage01',
+              name: 'EM4-MASTER-01',
+              renamedFrom: [
+                { name: 'EM4-MASTER-01 Boxes 1 to 8', panelId: 'pnl_demogarage01' },
+                { name: 'EM4-MASTER-01 Unit', panelId: 'pnl_demogarage01' },
+              ],
+              breakerRatingAmps: evseBreakerAmps(8 * LINDENHOF_BOX_AMPS),
+              maxContinuousKw: round2(
+                computeMaxContinuousKw(
+                  evseBreakerAmps(8 * LINDENHOF_BOX_AMPS),
+                  V230,
+                  3,
+                  DE_CONTINUOUS_PERCENT,
+                ),
+              ),
+              phaseConnections: null,
+            },
+          ],
+          undefined,
+          DE_CONTINUOUS_PERCENT,
+        ),
       ],
       stations: [
         {
@@ -2055,15 +2080,26 @@ export const LAYOUT_DEMO: {
       // extenders (92 A continuous, 63.5 kW), so load management decides how the
       // 16 EVSEs share it.
       panels: [
-        panelOf('pnl_demoem4pnl01', null, 'Main Distribution Board', EM4_DEMO_PANEL_AMPS, V230, [
-          {
-            id: 'cir_demoem4cir01',
-            name: EM4_DEMO_OCPP_ID,
-            breakerRatingAmps: EM4_DEMO_CIRCUIT_AMPS,
-            maxContinuousKw: round2(computeMaxContinuousKw(EM4_DEMO_CIRCUIT_AMPS, V230, 3)),
-            phaseConnections: null,
-          },
-        ]),
+        panelOf(
+          'pnl_demoem4pnl01',
+          null,
+          'Main Distribution Board',
+          EM4_DEMO_PANEL_AMPS,
+          V230,
+          [
+            {
+              id: 'cir_demoem4cir01',
+              name: EM4_DEMO_OCPP_ID,
+              breakerRatingAmps: EM4_DEMO_CIRCUIT_AMPS,
+              maxContinuousKw: round2(
+                computeMaxContinuousKw(EM4_DEMO_CIRCUIT_AMPS, V230, 3, DE_CONTINUOUS_PERCENT),
+              ),
+              phaseConnections: null,
+            },
+          ],
+          undefined,
+          DE_CONTINUOUS_PERCENT,
+        ),
       ],
       stations: [
         {

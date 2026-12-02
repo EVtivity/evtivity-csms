@@ -74,7 +74,7 @@ const acRow = (over: Record<string, unknown> = {}) => ({
   maxCurrentA: '32.0',
   phases: 3,
   maxPowerKw: null,
-  ratedContinuous: false,
+  continuousLoadPercent: null,
   createdAt: new Date(),
   updatedAt: new Date(),
   ...over,
@@ -94,6 +94,7 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1'), type2('evs_2')],
+      [{ country: 'US' }],
       [{ phaseConnections: null, panelPhases: 3 }],
       [],
       [acRow()],
@@ -112,7 +113,7 @@ describe('setUnitLoadBudget', () => {
         maxCurrentA: 32,
         phases: 3,
         maxPowerKw: null,
-        ratedContinuous: false,
+        continuousLoadPercent: null,
       },
     });
     const insert = state.ops.find((o) => o.op === 'insert');
@@ -123,7 +124,7 @@ describe('setUnitLoadBudget', () => {
       maxCurrentA: '32.0',
       phases: 3,
       maxPowerKw: null,
-      ratedContinuous: false,
+      continuousLoadPercent: null,
     });
     expect(writeAuditMock).toHaveBeenCalledTimes(1);
     const audit = writeAuditMock.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -141,21 +142,26 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1'), type2('evs_2')],
+      [{ country: 'US' }],
       [acRow()],
-      [acRow({ ratedContinuous: true })],
+      [acRow({ continuousLoadPercent: 100 })],
     ];
     const result = await setUnitLoadBudget(
-      { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3, ratedContinuous: true } },
+      { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3, continuousLoadPercent: 100 } },
       CTX,
     );
-    expect(result).toMatchObject({ ok: true, changed: true, budget: { ratedContinuous: true } });
+    expect(result).toMatchObject({
+      ok: true,
+      changed: true,
+      budget: { continuousLoadPercent: 100 },
+    });
     const insert = state.ops.find((o) => o.op === 'insert');
     const values = insert?.calls.find(([m]) => m === 'values')?.[1][0];
-    expect(values).toMatchObject({ ratedContinuous: true });
+    expect(values).toMatchObject({ continuousLoadPercent: 100 });
     const audit = writeAuditMock.mock.calls[0]?.[1] as Record<string, unknown>;
     expect(audit).toMatchObject({
-      before: { unitBudget: { ratedContinuous: false } },
-      after: { unitBudget: { ratedContinuous: true } },
+      before: { unitBudget: { continuousLoadPercent: null } },
+      after: { unitBudget: { continuousLoadPercent: 100 } },
     });
   });
 
@@ -165,6 +171,7 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: 'cir_1' }],
       [{ name: 'Box 1' }],
       [type2('evs_1')],
+      [{ country: 'US' }],
       [{ phaseConnections: 'L1', panelPhases: 3 }],
       [],
       [acRow({ phases: 1 })],
@@ -250,6 +257,7 @@ describe('setUnitLoadBudget', () => {
       [{ circuitId: null }],
       [{ name: 'Box 1' }],
       [type2('evs_1')],
+      [{ country: 'US' }],
       [acRow()],
       [acRow()],
     ];
@@ -297,6 +305,7 @@ describe('setUnitLoadBudget', () => {
           [evseStation(method)],
           [{ name: 'Box 1' }],
           [type2('evs_1')],
+          [{ country: 'US' }],
           [],
           [],
           [],
@@ -331,6 +340,7 @@ describe('setUnitLoadBudget', () => {
         [evseStation(null)],
         [{ name: 'Box 1' }],
         [type2('evs_1')],
+        [{ country: 'US' }],
         [],
         [],
         [{ id: 'ses_1' }],
@@ -349,6 +359,7 @@ describe('setUnitLoadBudget', () => {
         [evseStation(null)],
         [{ name: 'Box 1' }],
         [type2('evs_1')],
+        [{ country: 'US' }],
         [],
         [{ unitId: 'unt_2' }],
         [acRow()],
@@ -364,6 +375,7 @@ describe('setUnitLoadBudget', () => {
         [evseStation('evse_defaults_l0')],
         [{ name: 'Box 1' }],
         [type2('evs_1')],
+        [{ country: 'US' }],
         [],
         [acRow()],
       ];
@@ -394,5 +406,61 @@ describe('clearUnitLoadBudget', () => {
     state.results = [[{ circuitId: null }], [{ name: 'Box 1' }], []];
     expect(await clearUnitLoadBudget(INPUT, CTX)).toEqual({ ok: true, removed: false });
     expect(writeAuditMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('setUnitLoadBudget Continuous Load (%) (R11)', () => {
+  const kindRows = (): unknown[][] => [
+    [],
+    [{ circuitId: 'cir_1' }],
+    [{ name: 'Box 1' }],
+    [type2('evs_1')],
+  ];
+
+  it('refuses 49 and 101 before any write', async () => {
+    for (const percent of [49, 101]) {
+      state.results = kindRows();
+      state.index = 0;
+      state.ops = [];
+      await expect(
+        setUnitLoadBudget(
+          {
+            ...INPUT,
+            budget: { kind: 'ac', maxCurrentA: 32, phases: 3, continuousLoadPercent: percent },
+          },
+          CTX,
+        ),
+      ).rejects.toMatchObject({ field: 'continuousLoadPercent' });
+      expect(state.ops.some((o) => o.op === 'insert')).toBe(false);
+    }
+    expect(writeAuditMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses an AC box whose continuous current falls below 6 A', async () => {
+    // 10 A at 50 percent leaves 5 A, below the 6 A an AC session needs.
+    state.results = [...kindRows(), [{ country: 'US' }]];
+    await expect(
+      setUnitLoadBudget(
+        {
+          ...INPUT,
+          budget: { kind: 'ac', maxCurrentA: 10, phases: 3, continuousLoadPercent: 50 },
+        },
+        CTX,
+      ),
+    ).rejects.toMatchObject({ field: 'maxCurrentA' });
+    expect(state.ops.some((o) => o.op === 'insert')).toBe(false);
+  });
+
+  it('stores an empty percent as null (the site country default)', async () => {
+    state.results = [...kindRows(), [{ country: 'DE' }], [], [acRow()]];
+    const result = await setUnitLoadBudget(
+      { ...INPUT, budget: { kind: 'ac', maxCurrentA: 32, phases: 3, continuousLoadPercent: null } },
+      CTX,
+    );
+    expect(result).toMatchObject({ ok: true, budget: { continuousLoadPercent: null } });
+    const values = state.ops
+      .find((o) => o.op === 'insert')
+      ?.calls.find(([m]) => m === 'values')?.[1][0] as Record<string, unknown>;
+    expect(values['continuousLoadPercent']).toBeNull();
   });
 });

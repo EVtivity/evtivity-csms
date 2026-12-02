@@ -968,6 +968,7 @@ describe('Event projections', () => {
         [], // SELECT charging_stations FOR UPDATE (availability lock)
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
+        [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
         [{ id: 'session-1', transaction_id: 'tx-1' }], // SELECT the active session with an open idle period
         [
           {
@@ -1064,6 +1065,7 @@ describe('Event projections', () => {
         [], // SELECT charging_stations FOR UPDATE (availability lock)
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
+        [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
         [{ id: 'session-1', transaction_id: 'tx-1' }], // SELECT the active session with an open idle period
         [
           {
@@ -1122,6 +1124,7 @@ describe('Event projections', () => {
         [], // SELECT charging_stations FOR UPDATE (availability lock)
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
+        [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
         [{ id: 'session-1', transaction_id: 'tx-1' }], // SELECT the active session with an open idle period
         [
           {

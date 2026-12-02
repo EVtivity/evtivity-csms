@@ -27,6 +27,7 @@ import {
   computeMaxContinuousKw,
   isPanelVoltageAllowed,
   isSubPanelPhaseConnectionAllowed,
+  type ContinuousLoad,
 } from '@evtivity/lib/load-allocation';
 import { formatNumber } from '@/lib/formatting';
 import { getErrorMessage } from '@/lib/error-message';
@@ -38,6 +39,17 @@ import {
   type TransformerItem,
   type TreeNode,
 } from './load-management-types';
+import { FormulaLabel } from './FormulaLabel';
+import { panelCapacityFormula, safetyMarginHint } from './infrastructure-formulas';
+import { ContinuousLoadField } from './ContinuousLoadField';
+import {
+  continuousLoadError,
+  continuousLoadInput,
+  continuousLoadOfInput,
+  continuousLoadSourceText,
+  continuousLoadValue,
+  useSiteContinuousLoadDefault,
+} from './continuous-load';
 
 interface PanelStatus {
   type?: 'panel' | 'circuit' | 'transformer';
@@ -47,6 +59,8 @@ interface PanelStatus {
   voltageV: number;
   phases: number;
   maxContinuousKw: number;
+  continuousLoadPercent?: number | null;
+  continuousLoad?: ContinuousLoad | null;
   safetyMarginKw: number;
   oversubscriptionRatio: number;
   phaseConnections?: string | null;
@@ -110,7 +124,9 @@ export function PanelForm({
   const [oversubscriptionRatio, setOversubscriptionRatio] = useState('1');
   const [phaseConnections, setPhaseConnections] = useState<string | null>(null);
   const [transformerId, setTransformerId] = useState<string | null>(null);
+  const [continuousPercent, setContinuousPercent] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const defaultPercent = useSiteContinuousLoadDefault(siteId);
 
   useEffect(() => {
     if (open) {
@@ -123,6 +139,7 @@ export function PanelForm({
         setSafetyMarginKw(String(panel.safetyMarginKw));
         setOversubscriptionRatio(String(panel.oversubscriptionRatio));
         setPhaseConnections(panel.phaseConnections ?? null);
+        setContinuousPercent(continuousLoadInput(panel));
         setTransformerId(transformers.find((tx) => tx.panelIds.includes(panel.id))?.id ?? null);
       } else {
         setName('');
@@ -134,6 +151,7 @@ export function PanelForm({
         setSafetyMarginKw('0');
         setOversubscriptionRatio('1');
         setPhaseConnections(null);
+        setContinuousPercent('');
       }
       setHasSubmitted(false);
     }
@@ -170,7 +188,13 @@ export function PanelForm({
       : null;
   const showPhaseConnections = isSubPanelPhaseConnectionAllowed(phases, parentPhases);
 
-  const maxContinuousKw = computeMaxContinuousKw(breakerRatingAmps, voltageV, phases);
+  const continuousLoad = continuousLoadOfInput(continuousPercent, defaultPercent);
+  const maxContinuousKw = computeMaxContinuousKw(
+    breakerRatingAmps,
+    voltageV,
+    phases,
+    continuousLoad.percent,
+  );
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -180,6 +204,7 @@ export function PanelForm({
         breakerRatingAmps,
         voltageV,
         phases,
+        continuousLoadPercent: continuousLoadValue(continuousPercent),
         safetyMarginKw: Number(safetyMarginKw),
         oversubscriptionRatio: Number(oversubscriptionRatio),
         // On edit, null clears the feeding phases (the load counts on every
@@ -211,6 +236,8 @@ export function PanelForm({
     if (!isPanelVoltageAllowed(voltageV, phases)) {
       errors.voltageV = t('loadManagement.threePhaseVoltageHint');
     }
+    const percentError = continuousLoadError(continuousPercent, t);
+    if (percentError != null) errors.continuousLoadPercent = percentError;
     const margin = Number(safetyMarginKw);
     if (safetyMarginKw.trim() === '') errors.safetyMarginKw = t('validation.required');
     else if (!Number.isFinite(margin)) errors.safetyMarginKw = t('validation.invalidNumber');
@@ -322,6 +349,14 @@ export function PanelForm({
               </div>
             </div>
 
+            <ContinuousLoadField
+              id="panel-continuous-load"
+              value={continuousPercent}
+              onChange={setContinuousPercent}
+              defaultPercent={defaultPercent}
+              error={hasSubmitted ? (errors.continuousLoadPercent ?? null) : null}
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
               <div className="grid gap-2">
                 <Label htmlFor="phases">{t('loadManagement.phases')}</Label>
@@ -337,7 +372,17 @@ export function PanelForm({
                 </Select>
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="safety-margin">{t('loadManagement.safetyMargin')}</Label>
+                <FieldLabel
+                  htmlFor="safety-margin"
+                  label={t('loadManagement.safetyMargin')}
+                  hint={safetyMarginHint(
+                    t,
+                    'panel',
+                    isEdit
+                      ? { usableKw: maxContinuousKw, marginKw: Number(safetyMarginKw), phases }
+                      : null,
+                  )}
+                />
                 <DecimalInput
                   id="safety-margin"
                   value={safetyMarginKw}
@@ -422,10 +467,23 @@ export function PanelForm({
 
             <div className="rounded-md bg-muted p-3">
               <p className="text-sm text-muted-foreground">
-                {t('loadManagement.maxContinuousPower')}
+                <FormulaLabel
+                  label={t('loadManagement.maxContinuousPower')}
+                  tip={panelCapacityFormula(t, {
+                    breakerRatingAmps,
+                    voltageV,
+                    phases,
+                    continuousLoad,
+                  })}
+                />
               </p>
               <p className="text-lg font-semibold">{formatNumber(maxContinuousKw, 1)} kW</p>
-              <p className="text-xs text-muted-foreground">{t('loadManagement.necRule')}</p>
+              <p className="text-xs text-muted-foreground">
+                {t('loadManagement.continuousLoadApplied', {
+                  percent: continuousLoad.percent,
+                  source: continuousLoadSourceText(t, continuousLoad),
+                })}
+              </p>
             </div>
           </DialogBody>
 

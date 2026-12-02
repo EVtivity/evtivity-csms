@@ -298,7 +298,14 @@ export type { SecurityTemplateDraft, SecurityTemplateRendered } from './security
 export {
   LOAD_ALLOCATION_STRATEGIES,
   PANEL_VOLTAGES,
-  CONTINUOUS_LOAD_FACTOR,
+  NEC_CONTINUOUS_LOAD_PERCENT,
+  IEC_CONTINUOUS_LOAD_PERCENT,
+  CONTINUOUS_LOAD_PERCENT_RANGE,
+  IEC_CONTINUOUS_LOAD_COUNTRIES,
+  isContinuousLoadPercentAllowed,
+  countryContinuousLoadPercent,
+  continuousLoad,
+  continuousRating,
   isPanelVoltageAllowed,
   circuitConductorPhases,
   computeMaxContinuousKw,
@@ -321,6 +328,8 @@ export {
 } from './load-allocation.js';
 export type {
   LoadAllocationStrategy,
+  ContinuousLoad,
+  ContinuousLoadSource,
   LoadLimitMethod,
   LoadLimitMethodChoice,
   TransformerKind,

@@ -2,51 +2,42 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { HelpCircle } from 'lucide-react';
-import { Tooltip } from '@/components/ui/tooltip';
 import { formatNumberUpTo } from '@/lib/formatting';
 import type { EvseLimitsSummaryValue } from './evse-limit-text';
 
 /**
- * The Total / Max card above the EVSE Limit Profiles table of a station:
- * a quarter of the width on desktop, full width on phones, with
- * the percent of the bound in use muted under the figures and a tooltip on
- * Max that explains the calculation.
+ * The Total / Max summary of a unit box row: the box name on the left and one
+ * line on the right, "Total 0 / Max 32 A / 0 % Used" (owner request 2026-12-02).
  */
 export function EvseLimitsSummary({
-  total,
-  max,
-  unit,
-  maxHint,
-}: EvseLimitsSummaryValue): React.JSX.Element | null {
+  summary,
+  title,
+}: {
+  summary: EvseLimitsSummaryValue;
+  /** What the summary is of (a unit box name), on the left of the figures. */
+  title?: React.ReactNode;
+}): React.JSX.Element {
   const { t } = useTranslation();
-  if (max <= 0) return null;
+  const { total, max, unit } = summary;
+  const figures = t('loadManagement.evseLimitsSummary', {
+    total: formatNumberUpTo(total, 1),
+    max: formatNumberUpTo(max, 1),
+    unit,
+  });
+  const used = t('loadManagement.evseLimitsSummaryUsed', {
+    percent: max > 0 ? Math.round((total / max) * 100) : 0,
+  });
   return (
     <div
-      className="w-full rounded-lg border bg-muted p-3 shadow-xs sm:w-1/4"
-      data-testid="evse-limits-summary"
+      className="flex w-full flex-wrap items-start justify-between gap-2"
+      data-testid="evse-limits-summary-row"
     >
-      <p className="flex items-center gap-1 text-sm">
-        <span>
-          {t('loadManagement.evseLimitsSummary', {
-            total: formatNumberUpTo(total, 1),
-            max: formatNumberUpTo(max, 1),
-            unit,
-          })}
-        </span>
-        <Tooltip content={t(maxHint)} side="top">
-          <span
-            tabIndex={0}
-            className="rounded-sm text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <HelpCircle className="h-3.5 w-3.5" />
-          </span>
-        </Tooltip>
-      </p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        {t('loadManagement.evseLimitsSummaryUsed', {
-          percent: Math.round((total / max) * 100),
-        })}
+      <div className="min-w-0">{title}</div>
+      <p
+        className="ml-auto text-right text-xs text-muted-foreground"
+        data-testid="evse-limits-summary-figures"
+      >
+        {`${figures} / ${used}`}
       </p>
     </div>
   );

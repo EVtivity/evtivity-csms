@@ -12,6 +12,12 @@
 // its circuits, and a panel that is no longer three-phase clears the phase
 // connections of its sub-panels.
 //
+// Panels and circuits: the writer computes `max_continuous_kw` on every
+// create and update from the rating, voltage, conductor phases and the
+// Continuous Load (%) in force (set on the row, else the site country
+// default, `continuousLoad`), and refuses a percent outside 50 to 100. A site
+// country change recomputes the whole tree (`recomputeSiteContinuousCapacity`).
+//
 // Transformers: the writer computes `max_continuous_kw` (rated kVA x power
 // factor x loading limit, `computeTransformerCapacityKw`) on every write, and
 // refuses (LoadTreeValidationError, 400 VALIDATION_ERROR with `field`) a link
@@ -30,28 +36,35 @@
 // only while it still holds what that plan seeded (`onlyIf`: no audit when no
 // row changed).
 
-import { and, eq, isNotNull, type SQL } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import {
   circuitConductorPhases,
   computeMaxContinuousKw,
   computeTransformerCapacityKw,
+  continuousLoad,
+  isContinuousLoadPercentAllowed,
   effectiveCircuitVoltageV,
   isCircuitVoltageAllowed,
   ValidationError,
 } from '@evtivity/lib';
 import { db } from '../config.js';
-import { panels, circuits, transformers } from '../schema/load-management.js';
-import { chargingStations } from '../schema/assets.js';
+import {
+  panels,
+  circuits,
+  transformers,
+  stationUnitLoadBudgets,
+} from '../schema/load-management.js';
+import { chargingStations, sites } from '../schema/assets.js';
 import { siteAuditLog } from '../schema/audit.js';
 import { writeAudit, type AuditActor } from './audit.js';
 
 export type PanelRow = typeof panels.$inferSelect;
 
-export type PanelValues = typeof panels.$inferInsert;
+export type PanelValues = Omit<typeof panels.$inferInsert, 'maxContinuousKw'>;
 
 export type CircuitRow = typeof circuits.$inferSelect;
 
-export type CircuitValues = typeof circuits.$inferInsert;
+export type CircuitValues = Omit<typeof circuits.$inferInsert, 'maxContinuousKw'>;
 
 export type PanelChanges = Partial<Omit<PanelValues, 'id' | 'siteId' | 'createdAt'>>;
 
@@ -143,6 +156,215 @@ export async function writeTreeAudit(
   );
 }
 
+// The schema defaults of `panels.voltage_v` and `panels.phases`.
+const PANEL_DEFAULT_VOLTAGE_V = 240;
+const PANEL_DEFAULT_PHASES = 1;
+
+type TreeDb = Pick<typeof db, 'select' | 'update'>;
+
+/** The row as an update leaves it: `row` with every defined value of `set`. */
+function withChanges<T extends object>(row: T, set: object): T {
+  const merged = { ...row } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(set)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged as T;
+}
+
+/** Refuses a Continuous Load (%) that is not a whole number from 50 to 100. */
+export function assertContinuousLoadPercent(percent: number | null | undefined): void {
+  if (percent != null && !isContinuousLoadPercentAllowed(percent)) {
+    throw new LoadTreeValidationError(
+      'Continuous Load (%) must be a whole number from 50 to 100',
+      'continuousLoadPercent',
+    );
+  }
+}
+
+/** The country of a site as stored (a code or an English name), null when unset or missing. */
+export async function readSiteCountry(
+  siteId: string,
+  executor: TreeDb = db,
+): Promise<string | null> {
+  const [row] = await executor
+    .select({ country: sites.country })
+    .from(sites)
+    .where(eq(sites.id, siteId));
+  return row?.country ?? null;
+}
+
+type PanelCapacityShape = Pick<
+  PanelRow,
+  'breakerRatingAmps' | 'voltageV' | 'phases' | 'continuousLoadPercent'
+>;
+
+type CircuitCapacityShape = Pick<
+  CircuitRow,
+  'breakerRatingAmps' | 'voltageV' | 'phaseConnections' | 'continuousLoadPercent'
+>;
+
+/** The stored capacity of a panel: its breaker at the Continuous Load (%) in force. */
+function panelCapacityKw(panel: PanelCapacityShape, country: string | null): string {
+  return String(
+    computeMaxContinuousKw(
+      panel.breakerRatingAmps,
+      panel.voltageV,
+      panel.phases,
+      continuousLoad(panel.continuousLoadPercent, country).percent,
+    ),
+  );
+}
+
+/** The stored capacity of a circuit on `panel`. */
+function circuitCapacityKw(
+  circuit: CircuitCapacityShape,
+  panel: Pick<PanelRow, 'voltageV' | 'phases'>,
+  country: string | null,
+): string {
+  return String(
+    computeMaxContinuousKw(
+      circuit.breakerRatingAmps,
+      effectiveCircuitVoltageV(circuit.voltageV, panel.voltageV, panel.phases),
+      circuitConductorPhases(circuit.phaseConnections, panel.phases),
+      continuousLoad(circuit.continuousLoadPercent, country).percent,
+    ),
+  );
+}
+
+async function readCircuitPanel(
+  panelId: string,
+): Promise<{ voltageV: number; phases: number; siteId: string; country: string | null } | null> {
+  const [row] = await db
+    .select({
+      voltageV: panels.voltageV,
+      phases: panels.phases,
+      siteId: panels.siteId,
+      country: sites.country,
+    })
+    .from(panels)
+    .innerJoin(sites, eq(sites.id, panels.siteId))
+    .where(eq(panels.id, panelId));
+  return row ?? null;
+}
+
+/**
+ * Whether a site has load management equipment whose capacity follows its
+ * country: a panel, a transformer or a unit box budget of one of its stations.
+ */
+export async function siteHasLoadManagementTree(
+  siteId: string,
+  executor: TreeDb = db,
+): Promise<boolean> {
+  const [row] = await executor
+    .select({
+      // Aliased tables: a single-table select renders its columns unqualified.
+      found: sql<boolean>`EXISTS (SELECT 1 FROM panels p WHERE p.site_id = ${siteId})
+        OR EXISTS (SELECT 1 FROM transformers t WHERE t.site_id = ${siteId})
+        OR EXISTS (SELECT 1 FROM station_unit_load_budgets b
+          JOIN charging_stations cs ON cs.id = b.station_id
+          WHERE cs.site_id = ${siteId})`,
+    })
+    .from(sites)
+    .where(eq(sites.id, siteId));
+  return row?.found === true;
+}
+
+/**
+ * Recomputes the stored capacity of every panel and circuit of a site after
+ * its country changed: a row without its own Continuous Load (%) takes the new
+ * country default. Runs on the caller's transaction; writes one audit row with
+ * the country, its default and the capacities before and after, and the unit
+ * box budgets that follow the default (computed at read). None when the
+ * default did not move and no capacity changed.
+ */
+export async function recomputeSiteContinuousCapacity(
+  executor: TreeDb & Pick<typeof db, 'insert'>,
+  siteId: string,
+  ctx: LoadTreeWriteContext,
+  options: { countryBefore?: string | null } = {},
+): Promise<{ panelIds: string[]; circuitIds: string[]; unitIds: string[] }> {
+  const country = await readSiteCountry(siteId, executor);
+  const defaultBefore = continuousLoad(null, options.countryBefore ?? null).percent;
+  const defaultAfter = continuousLoad(null, country).percent;
+  const sitePanels = await executor.select().from(panels).where(eq(panels.siteId, siteId));
+  const before: Row = {};
+  const after: Row = {};
+  const panelIds: string[] = [];
+  const circuitIds: string[] = [];
+  for (const panel of sitePanels) {
+    const kw = panelCapacityKw(panel, country);
+    if (Number(kw) !== Number(panel.maxContinuousKw)) {
+      await executor
+        .update(panels)
+        .set({ maxContinuousKw: kw, updatedAt: new Date() })
+        .where(eq(panels.id, panel.id));
+      before[panel.id] = panel.maxContinuousKw;
+      after[panel.id] = kw;
+      panelIds.push(panel.id);
+    }
+    const panelCircuits = await executor
+      .select()
+      .from(circuits)
+      .where(eq(circuits.panelId, panel.id));
+    for (const circuit of panelCircuits) {
+      const circuitKw = circuitCapacityKw(circuit, panel, country);
+      if (Number(circuitKw) === Number(circuit.maxContinuousKw)) continue;
+      await executor
+        .update(circuits)
+        .set({ maxContinuousKw: circuitKw, updatedAt: new Date() })
+        .where(eq(circuits.id, circuit.id));
+      before[circuit.id] = circuit.maxContinuousKw;
+      after[circuit.id] = circuitKw;
+      circuitIds.push(circuit.id);
+    }
+  }
+  const unitIds =
+    defaultBefore === defaultAfter
+      ? []
+      : (
+          await executor
+            .select({ unitId: stationUnitLoadBudgets.unitId })
+            .from(stationUnitLoadBudgets)
+            .innerJoin(chargingStations, eq(chargingStations.id, stationUnitLoadBudgets.stationId))
+            .where(
+              and(
+                eq(chargingStations.siteId, siteId),
+                isNull(stationUnitLoadBudgets.continuousLoadPercent),
+              ),
+            )
+        ).map((r) => r.unitId);
+  if (panelIds.length > 0 || circuitIds.length > 0 || unitIds.length > 0) {
+    await writeAudit(
+      { table: siteAuditLog, idColumn: 'site_id' },
+      {
+        entityId: siteId,
+        entityIdSnapshot: siteId,
+        action: 'load_management_changed',
+        actor: ctx.actor,
+        actorUserId: ctx.actorUserId ?? null,
+        actorDriverId: ctx.actorDriverId ?? null,
+        actorApiKeyId: ctx.actorApiKeyId ?? null,
+        actorLabel: ctx.actorLabel ?? null,
+        before: {
+          country: options.countryBefore ?? null,
+          continuousLoadDefaultPercent: defaultBefore,
+          maxContinuousKw: before,
+        },
+        after: {
+          country,
+          continuousLoadDefaultPercent: defaultAfter,
+          maxContinuousKw: after,
+          unitBudgetsAtDefault: unitIds,
+        },
+        notes: ctx.notes ?? 'capacity recomputed for the site country',
+      },
+      executor,
+      ctx.logger,
+    );
+  }
+  return { panelIds, circuitIds, unitIds };
+}
+
 /**
  * Inserts a panel of `values.siteId`. Returns the new row, or null when none
  * was written (`ifMissing` and the id exists): then nothing is audited.
@@ -152,6 +374,7 @@ export async function createPanel(
   ctx: LoadTreeWriteContext,
   options: { ifMissing?: boolean } = {},
 ): Promise<PanelRow | null> {
+  assertContinuousLoadPercent(values.continuousLoadPercent);
   if (values.transformerId != null) {
     await assertPanelTransformerLink(
       values.siteId,
@@ -159,7 +382,16 @@ export async function createPanel(
       values.parentPanelId ?? null,
     );
   }
-  const insert = db.insert(panels).values(values);
+  const maxContinuousKw = panelCapacityKw(
+    {
+      breakerRatingAmps: values.breakerRatingAmps,
+      voltageV: values.voltageV ?? PANEL_DEFAULT_VOLTAGE_V,
+      phases: values.phases ?? PANEL_DEFAULT_PHASES,
+      continuousLoadPercent: values.continuousLoadPercent ?? null,
+    },
+    await readSiteCountry(values.siteId),
+  );
+  const insert = db.insert(panels).values({ ...values, maxContinuousKw });
   const rows =
     options.ifMissing === true
       ? await insert.onConflictDoNothing({ target: panels.id }).returning()
@@ -216,9 +448,12 @@ export async function updatePanel(
     }
   }
 
+  assertContinuousLoadPercent(input.set.continuousLoadPercent);
+  const country = await readSiteCountry(siteId);
+  const maxContinuousKw = panelCapacityKw(withChanges(existing, input.set), country);
   const rows = await db
     .update(panels)
-    .set({ ...input.set, updatedAt: input.set.updatedAt ?? new Date() })
+    .set({ ...input.set, maxContinuousKw, updatedAt: input.set.updatedAt ?? new Date() })
     .where(
       input.onlyIf == null ? eq(panels.id, panelId) : and(eq(panels.id, panelId), input.onlyIf),
     )
@@ -232,14 +467,10 @@ export async function updatePanel(
       const keepVoltage =
         circuit.voltageV != null &&
         isCircuitVoltageAllowed(circuit.voltageV, updated.voltageV, updated.phases);
-      const circuitMaxKw = computeMaxContinuousKw(
-        circuit.breakerRatingAmps,
-        effectiveCircuitVoltageV(
-          keepVoltage ? circuit.voltageV : null,
-          updated.voltageV,
-          updated.phases,
-        ),
-        circuitConductorPhases(circuit.phaseConnections, updated.phases),
+      const circuitMaxKw = circuitCapacityKw(
+        { ...circuit, voltageV: keepVoltage ? circuit.voltageV : null },
+        updated,
+        country,
       );
       // A phase rotation names three phases: a circuit left on fewer drops it.
       const dropRotation =
@@ -248,7 +479,7 @@ export async function updatePanel(
       await db
         .update(circuits)
         .set({
-          maxContinuousKw: String(circuitMaxKw),
+          maxContinuousKw: circuitMaxKw,
           ...(circuit.voltageV != null && !keepVoltage ? { voltageV: null } : {}),
           ...(dropRotation ? { phaseRotation: null } : {}),
           updatedAt: new Date(),
@@ -328,7 +559,22 @@ export async function createCircuit(
   ctx: LoadTreeWriteContext,
   options: { ifMissing?: boolean } = {},
 ): Promise<CircuitRow | null> {
-  const insert = db.insert(circuits).values(values);
+  assertContinuousLoadPercent(values.continuousLoadPercent);
+  const panel = await readCircuitPanel(values.panelId);
+  if (panel == null || panel.siteId !== siteId) {
+    throw new LoadTreeValidationError('Panel not found in this site', 'panelId');
+  }
+  const maxContinuousKw = circuitCapacityKw(
+    {
+      breakerRatingAmps: values.breakerRatingAmps,
+      voltageV: values.voltageV ?? null,
+      phaseConnections: values.phaseConnections ?? null,
+      continuousLoadPercent: values.continuousLoadPercent ?? null,
+    },
+    panel,
+    panel.country,
+  );
+  const insert = db.insert(circuits).values({ ...values, maxContinuousKw });
   const rows =
     options.ifMissing === true
       ? await insert.onConflictDoNothing({ target: circuits.id }).returning()
@@ -366,9 +612,16 @@ export async function updateCircuit(
     if (existing == null) return null;
   }
 
+  assertContinuousLoadPercent(input.set.continuousLoadPercent);
+  const merged = withChanges(existing, input.set);
+  const panel = await readCircuitPanel(merged.panelId);
+  if (panel == null || panel.siteId !== siteId) {
+    throw new LoadTreeValidationError('Panel not found in this site', 'panelId');
+  }
+  const maxContinuousKw = circuitCapacityKw(merged, panel, panel.country);
   const rows = await db
     .update(circuits)
-    .set({ ...input.set, updatedAt: input.set.updatedAt ?? new Date() })
+    .set({ ...input.set, maxContinuousKw, updatedAt: input.set.updatedAt ?? new Date() })
     .where(
       input.onlyIf == null
         ? eq(circuits.id, circuitId)

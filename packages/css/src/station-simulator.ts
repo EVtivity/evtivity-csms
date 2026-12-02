@@ -7826,7 +7826,10 @@ export class StationSimulator {
     triggerPayload: Record<string, unknown>,
   ): Promise<void> {
     const evseObj = triggerPayload['evse'] as Record<string, unknown> | undefined;
-    const triggerEvseId = evseObj?.['id'] as number | undefined;
+    // A 1.6 trigger names its connector only, and 1.6 connector N is EVSE N.
+    const triggerEvseId = this.is16
+      ? (triggerPayload['connectorId'] as number | undefined)
+      : (evseObj?.['id'] as number | undefined);
     const triggerConnectorId =
       (triggerPayload['connectorId'] as number | undefined) ??
       (evseObj?.['connectorId'] as number | undefined);

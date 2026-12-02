@@ -5,7 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { PowerBar } from './PowerBar';
 import { type DetailNode } from './infrastructure-detail-tree';
 
-/** The load bars of a panel or transformer: per phase for three-phase, plus the credit. */
+/**
+ * The load bars of a panel or transformer: per phase for three-phase, plus the credit.
+ * Plain bars without calculation tooltips (owner request 2026-12-02).
+ */
 export function NodeLoadBars({ node }: { node: DetailNode }): React.JSX.Element {
   const { t } = useTranslation();
   const creditKw = node.supplyCreditKw ?? 0;

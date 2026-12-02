@@ -17,9 +17,17 @@ import {
   stationUnitLoadBudgets,
   stationUnits,
   stationLimitChecks,
+  sites,
 } from '@evtivity/database';
-import { evseChargingKind } from '@evtivity/lib';
-import { dcMinimumPowerKw, unitBudgetKw, UNRATED_AC_EVSE_A } from './load-management-rules.js';
+import { continuousLoad, evseChargingKind, type ContinuousLoadSource } from '@evtivity/lib';
+import {
+  dcMinimumPowerKw,
+  unitBudgetKw,
+  unitContinuousFactor,
+  unitContinuousPercent,
+  unitPhaseFactor,
+  UNRATED_AC_EVSE_A,
+} from './load-management-rules.js';
 import { EV_PHASES } from '@evtivity/lib/ev-phases';
 import { evNeedsLimitW } from '@evtivity/lib/ev-charging-needs-limit';
 import { isLoadLimitMethod } from '@evtivity/lib/load-allocation';
@@ -90,6 +98,120 @@ export function stationMaxPowerKw(
   return result;
 }
 
+/** One EVSE of a station's connected power: its highest connector rating, null when unrated. */
+export interface ConnectedEvsePart {
+  evseDbId: string;
+  evseNumber: number | null;
+  unitId: string | null;
+  kw: number | null;
+}
+
+/**
+ * One unit with a load budget: its EVSEs' summed ratings and the budget cap,
+ * kW, with the inputs of the cap (`unitBudgetKw`): an AC box its fuse rating
+ * x continuous factor x circuit voltage x phase factor, a DC box its power
+ * rating x continuous factor.
+ */
+export interface ConnectedUnitPart {
+  unitId: string;
+  unitName: string | null;
+  evseKw: number;
+  capKw: number | null;
+  kind: 'ac' | 'dc';
+  ratingA: number | null;
+  ratingKw: number | null;
+  continuousFactor: number;
+  /** The Continuous Load (%) of the box and where it comes from (set, or the site country default). */
+  continuousPercent: number;
+  continuousSource: ContinuousLoadSource;
+  voltageV: number | null;
+  phaseFactor: number | null;
+}
+
+/** The parts of a station's connected power and their total (`stationConnectedKw`). */
+export interface StationConnectedParts {
+  totalKw: number;
+  evses: ConnectedEvsePart[];
+  units: ConnectedUnitPart[];
+}
+
+/**
+ * The parts of a station's connected power: each EVSE at its highest
+ * connector rating, each unit with a budget at the lower of its EVSEs'
+ * summed ratings and the budget (`unitBudgetKw`). Total 0 when an EVSE has no
+ * rating, as `stationMaxPowerKw`.
+ */
+export function stationConnectedParts(
+  connectorRows: ReadonlyArray<{
+    evseDbId: string;
+    evseNumber?: number | null;
+    unitId?: string | null;
+    maxPowerKw: string | null;
+  }>,
+  unitBudgets: readonly UnitBudgetInfo[],
+  circuitVoltageV: number | undefined,
+  conductorPhases: number,
+): StationConnectedParts {
+  const evses = new Map<string, ConnectedEvsePart>();
+  for (const row of connectorRows) {
+    const rating = row.maxPowerKw != null ? Number(row.maxPowerKw) : null;
+    const known = rating != null && rating > 0 ? rating : null;
+    const current = evses.get(row.evseDbId);
+    if (current === undefined) {
+      evses.set(row.evseDbId, {
+        evseDbId: row.evseDbId,
+        evseNumber: row.evseNumber ?? null,
+        unitId: row.unitId ?? null,
+        kw: known,
+      });
+    } else if (known != null && (current.kw == null || known > current.kw)) {
+      current.kw = known;
+    }
+  }
+  const parts = [...evses.values()];
+  const budgets = new Map(unitBudgets.map((b) => [b.unitId, b]));
+  const unitTotals = new Map<string, number>();
+  let total = 0;
+  let unrated = false;
+  for (const evse of parts) {
+    if (evse.kw == null) {
+      unrated = true;
+      continue;
+    }
+    if (evse.unitId != null && budgets.has(evse.unitId)) {
+      unitTotals.set(evse.unitId, (unitTotals.get(evse.unitId) ?? 0) + evse.kw);
+    } else {
+      total += evse.kw;
+    }
+  }
+  const units: ConnectedUnitPart[] = [];
+  for (const [unitId, unitKw] of unitTotals) {
+    const budget = budgets.get(unitId);
+    if (budget == null) {
+      total += unitKw;
+      continue;
+    }
+    const capKw = unitBudgetKw(budget, circuitVoltageV, conductorPhases);
+    const ac = budget.kind !== 'dc';
+    units.push({
+      unitId,
+      unitName: budget.unitName ?? null,
+      evseKw: unitKw,
+      capKw,
+      kind: ac ? 'ac' : 'dc',
+      ratingA: ac ? budget.maxCurrentA : null,
+      ratingKw: ac ? null : budget.maxPowerKw,
+      continuousFactor: unitContinuousFactor(budget),
+      continuousPercent: unitContinuousPercent(budget),
+      continuousSource: budget.continuousLoad?.source ?? 'country',
+      voltageV: ac ? (circuitVoltageV ?? null) : null,
+      phaseFactor: ac ? unitPhaseFactor(budget.phases, conductorPhases) : null,
+    });
+    total += capKw == null ? unitKw : Math.min(unitKw, capKw);
+  }
+  return { totalKw: unrated ? 0 : total, evses: parts, units };
+}
+
 /**
  * Connected power of one station from its connector rows: per unit with a
  * budget the lower of its EVSEs' summed ratings and the budget
@@ -106,34 +228,8 @@ export function stationConnectedKw(
   circuitVoltageV: number | undefined,
   conductorPhases: number,
 ): number {
-  const evses = new Map<string, { unitId: string | null; kw: number | null }>();
-  for (const row of connectorRows) {
-    const rating = row.maxPowerKw != null ? Number(row.maxPowerKw) : null;
-    const known = rating != null && rating > 0 ? rating : null;
-    const current = evses.get(row.evseDbId);
-    if (current === undefined) {
-      evses.set(row.evseDbId, { unitId: row.unitId ?? null, kw: known });
-    } else if (known != null && (current.kw == null || known > current.kw)) {
-      current.kw = known;
-    }
-  }
-  const budgets = new Map(unitBudgets.map((b) => [b.unitId, b]));
-  const unitTotals = new Map<string, number>();
-  let total = 0;
-  for (const evse of evses.values()) {
-    if (evse.kw == null) return 0;
-    if (evse.unitId != null && budgets.has(evse.unitId)) {
-      unitTotals.set(evse.unitId, (unitTotals.get(evse.unitId) ?? 0) + evse.kw);
-    } else {
-      total += evse.kw;
-    }
-  }
-  for (const [unitId, unitKw] of unitTotals) {
-    const budget = budgets.get(unitId);
-    const capKw = budget == null ? null : unitBudgetKw(budget, circuitVoltageV, conductorPhases);
-    total += capKw == null ? unitKw : Math.min(unitKw, capKw);
-  }
-  return total;
+  return stationConnectedParts(connectorRows, unitBudgets, circuitVoltageV, conductorPhases)
+    .totalKw;
 }
 
 const positiveOrNull = (value: number | string | null | undefined): number | null => {
@@ -708,11 +804,14 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         maxCurrentA: stationUnitLoadBudgets.maxCurrentA,
         phases: stationUnitLoadBudgets.phases,
         maxPowerKw: stationUnitLoadBudgets.maxPowerKw,
-        ratedContinuous: stationUnitLoadBudgets.ratedContinuous,
+        continuousLoadPercent: stationUnitLoadBudgets.continuousLoadPercent,
+        siteCountry: sites.country,
         unitName: stationUnits.name,
       })
       .from(stationUnitLoadBudgets)
       .innerJoin(stationUnits, eq(stationUnits.id, stationUnitLoadBudgets.unitId))
+      .innerJoin(chargingStations, eq(chargingStations.id, stationUnitLoadBudgets.stationId))
+      .leftJoin(sites, eq(sites.id, chargingStations.siteId))
       .where(inArray(stationUnitLoadBudgets.stationId, stationDbIds)),
     db
       .select({
@@ -745,7 +844,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       maxCurrentA: positiveOrNull(row.maxCurrentA),
       phases: row.phases,
       maxPowerKw: positiveOrNull(row.maxPowerKw),
-      ...(row.ratedContinuous ? { ratedContinuous: true } : {}),
+      continuousLoad: continuousLoad(row.continuousLoadPercent, row.siteCountry),
       unitName: row.unitName,
     });
     unitBudgetsByStation.set(row.stationId, list);

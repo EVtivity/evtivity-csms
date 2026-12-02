@@ -22,6 +22,7 @@ import {
   type EvseLimitView,
   type UnitBudgetUnit,
 } from './StationUnitBudgetRows';
+import type { MaxPowerParts } from './station-formulas';
 
 /** A station of the load management reply, as the circuit station rows show it. */
 export interface CircuitStationStatus {
@@ -34,6 +35,10 @@ export interface CircuitStationStatus {
   maxPowerKw: number;
   /** The most the station can draw as load management counts it (unit budgets included). */
   stationMaxKw?: number;
+  /** The parts `stationMaxKw` adds up, for its calculation tooltip. */
+  maxPowerParts?: MaxPowerParts | null;
+  /** What held `allocatedLimitKw` (a `LOAD_ALLOCATION_REASONS` value); null when not known. */
+  allocationLimitedBy?: string | null;
   loadPriority?: number;
   loadMinPowerKw?: number | null;
   /** The station has a DC EVSE: only then can a minimum power be set. */
@@ -63,6 +68,17 @@ export interface CircuitStationStatus {
   /** The station limit, when load management holds the station by one station limit. */
   stationLimit?: StationLimitView | null;
   evseLimits?: EvseLimitView[];
+  /** The limit records load management holds for the station and their reply states. */
+  limitRecords?: LimitRecordsView | null;
+}
+
+/** The limit records of a station: one station limit, or one default per EVSE, each with its reply state. */
+export interface LimitRecordsView {
+  kind: 'station_limit' | 'evse_defaults';
+  records: Array<{
+    evseNumber: number;
+    status: 'accepted' | 'awaiting' | 'refused' | 'lost' | 'unknown';
+  }>;
 }
 
 export type BalancingMode = 'station' | 'evse';

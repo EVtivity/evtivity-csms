@@ -9,7 +9,7 @@ import type {
   TransformerKind,
 } from '@evtivity/lib';
 import type { PhaseRotation } from '@evtivity/lib/phase-rotation';
-import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
+import type { ContinuousLoad, LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
 
 export interface PhaseLoad {
@@ -113,8 +113,11 @@ export interface UnitBudgetInfo {
   maxCurrentA: number | null;
   phases: number | null;
   maxPowerKw: number | null;
-  /** The box's device is rated for continuous load: it counts at 100 percent of its rating. */
-  ratedContinuous?: boolean;
+  /**
+   * The Continuous Load (%) in force on the box: set on it, else its site
+   * country default. Absent counts as an unknown country (the NEC default).
+   */
+  continuousLoad?: ContinuousLoad;
 }
 
 export interface StationPowerInfo {
@@ -335,6 +338,8 @@ export interface HierarchyNode {
   id: string;
   name: string;
   maxContinuousKw: number;
+  /** Panels and circuits: the Continuous Load (%) their capacity is computed with. */
+  continuousLoad?: ContinuousLoad;
   safetyMarginKw: number;
   unmanagedLoadKw: number;
   currentDrawKw: number;
@@ -372,6 +377,10 @@ export interface PanelRow {
   oversubscriptionRatio: string;
   phaseConnections: string | null;
   transformerId: string | null;
+  /** Continuous Load (%) set on the panel; null or absent: the site country default. */
+  continuousLoadPercent?: number | null;
+  /** The site country as stored; absent or null counts as unknown (the NEC default). */
+  siteCountry?: string | null;
 }
 
 export interface TransformerRow {
@@ -421,6 +430,8 @@ export interface CircuitRow {
   maxContinuousKw: string;
   phaseConnections: string | null;
   voltageV: number | null;
+  /** Continuous Load (%) set on the circuit; null or absent: the site country default. */
+  continuousLoadPercent?: number | null;
 }
 
 export interface UnmanagedLoadRow {

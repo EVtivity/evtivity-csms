@@ -3,6 +3,7 @@
 
 import { type CircuitStationStatus } from './CircuitStationTable';
 import { type NodeEnergyAsset } from './load-management-types';
+import type { ContinuousLoad } from '@evtivity/lib/load-allocation';
 
 export interface DetailUnmanaged {
   id: number;
@@ -15,6 +16,10 @@ export interface DetailCircuit {
   name: string;
   breakerRatingAmps: number;
   maxContinuousKw: number;
+  /** The connected station capacity on the circuit, as the panel counts it. */
+  totalConnectedKw?: number;
+  /** The Continuous Load (%) of the capacity: set on the circuit, else the site country default. */
+  continuousLoad?: ContinuousLoad | null;
   currentDrawKw: number;
   availableKw: number;
   phaseConnections?: string | null;
@@ -33,6 +38,8 @@ export interface DetailNode {
   voltageV: number;
   phases: number;
   maxContinuousKw: number;
+  /** Panels: the Continuous Load (%) of the capacity; null for a transformer. */
+  continuousLoad?: ContinuousLoad | null;
   safetyMarginKw: number;
   oversubscriptionRatio: number;
   currentDrawKw: number;
@@ -41,6 +48,10 @@ export interface DetailNode {
   totalConnectedKw: number;
   phaseConnections?: string | null;
   supplyCreditKw?: number;
+  /** Usable capacity as the allocation counts it: capacity less margin, plus the credit it can carry. */
+  capacityKw?: number;
+  /** The node's own fixed loads (unmanaged, battery grid charging, local generation). */
+  ownFixedKw?: number;
   phaseLoad: { L1: number; L2: number; L3: number } | null;
   perPhaseCapacityKw: number | null;
   energyAssets?: NodeEnergyAsset[];
@@ -87,6 +98,22 @@ export function findUnmanaged(nodes: DetailNode[], id: string): DetailUnmanaged 
     }
     const nested = findUnmanaged(node.childPanels, id);
     if (nested != null) return nested;
+  }
+  return null;
+}
+
+/** Where a station sits: its circuit, then every panel and transformer above it, nearest first. */
+export interface StationPath {
+  circuit: DetailCircuit;
+  ancestors: DetailNode[];
+}
+
+export function findStationPath(nodes: DetailNode[], stationDbId: string): StationPath | null {
+  for (const node of nodes) {
+    const circuit = node.circuits.find((c) => c.stations.some((s) => s.id === stationDbId));
+    if (circuit != null) return { circuit, ancestors: [node] };
+    const found = findStationPath(node.childPanels, stationDbId);
+    if (found != null) return { circuit: found.circuit, ancestors: [...found.ancestors, node] };
   }
   return null;
 }

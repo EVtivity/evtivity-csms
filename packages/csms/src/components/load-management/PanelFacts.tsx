@@ -9,12 +9,13 @@ import { FactPair } from './FactPair';
 import { FactRow } from './FactRow';
 import { NodeAssets } from './NodeAssets';
 import { NodeLoadBars } from './NodeLoadBars';
-import { capacityValue } from './infrastructure-detail-format';
 import { type DetailNode } from './infrastructure-detail-tree';
+import { panelCapacityFormula } from './infrastructure-formulas';
 
 /** The facts of a panel, plus its load bars, assets and its circuits. */
 export function PanelFacts({ node }: { node: DetailNode }): React.JSX.Element {
   const { t } = useTranslation();
+  const capacityTip = panelCapacityFormula(t, node);
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -23,16 +24,15 @@ export function PanelFacts({ node }: { node: DetailNode }): React.JSX.Element {
         <FactPair label={t('loadManagement.voltage')}>{node.voltageV}V</FactPair>
         <FactPair label={t('loadManagement.phases')}>{node.phases}</FactPair>
       </div>
-      <FactRow label={t('loadManagement.capacity')}>
-        {capacityValue(t, node)}
+      <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
+        <span className="tabular-nums">{`${formatNumber(node.maxContinuousKw, 1)} kW`}</span>
         {node.totalConnectedKw > node.maxContinuousKw && (
           <Badge variant="warning" className="ml-2">
-            {t('loadManagement.oversubscribed')}{' '}
-            {formatNumber(node.totalConnectedKw / node.maxContinuousKw, 2)}x
+            {`${t('loadManagement.oversubscribed')} ${formatNumber(node.totalConnectedKw / node.maxContinuousKw, 2)}x`}
           </Badge>
         )}
       </FactRow>
-      <AllocationBar currentKw={node.currentDrawKw} limitKw={node.maxContinuousKw} />
+      <AllocationBar value={node.currentDrawKw} limit={node.maxContinuousKw} />
       <NodeLoadBars node={node} />
       <NodeAssets assets={node.energyAssets ?? []} />
     </>

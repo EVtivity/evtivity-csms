@@ -43,6 +43,8 @@ import {
   type TransformerItem,
   type TreeNode,
 } from './load-management-types';
+import { FormulaLabel } from './FormulaLabel';
+import { safetyMarginHint, transformerCapacityFormula } from './infrastructure-formulas';
 
 const CUSTOM = 'custom';
 const UNRATED = '';
@@ -397,7 +399,15 @@ export function TransformerForm({
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="transformer-safety-margin">{t('loadManagement.safetyMargin')}</Label>
+              <FieldLabel
+                htmlFor="transformer-safety-margin"
+                label={t('loadManagement.safetyMargin')}
+                hint={safetyMarginHint(
+                  t,
+                  'transformer',
+                  isEdit ? { usableKw: capacityKw, marginKw: Number(safetyMargin), phases } : null,
+                )}
+              />
               <DecimalInput
                 id="transformer-safety-margin"
                 value={safetyMargin}
@@ -439,7 +449,18 @@ export function TransformerForm({
 
             <div className="rounded-md bg-muted p-3" data-testid="transformer-capacity">
               <p className="text-sm text-muted-foreground">
-                {t('loadManagement.transformerCapacity')}
+                <FormulaLabel
+                  label={t('loadManagement.transformerCapacity')}
+                  tip={
+                    capacityKw != null && Number.isFinite(capacityKw)
+                      ? transformerCapacityFormula(t, {
+                          ratedKva,
+                          powerFactor: Number(powerFactor),
+                          loadingLimitPercent: Number(loadingLimit),
+                        })
+                      : null
+                  }
+                />
               </p>
               {capacityKw != null && Number.isFinite(capacityKw) ? (
                 <>

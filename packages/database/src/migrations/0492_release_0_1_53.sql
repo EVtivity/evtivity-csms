@@ -536,11 +536,7 @@ ALTER TABLE "sites" ADD CONSTRAINT "sites_station_message_language_check"
   CHECK ("station_message_language" IN ('en', 'de', 'es', 'zh', 'zh-TW'));
 -- end of language removal block B
 --> statement-breakpoint
--- v0.1.53 load management, block F (review of f38743de2). A Station Unit budget
--- whose device is rated for continuous load counts at 100 percent of its
--- rating; every other one at 80 percent. False on every existing row.
-ALTER TABLE "station_unit_load_budgets" ADD COLUMN IF NOT EXISTS "rated_continuous" boolean DEFAULT false NOT NULL;
---> statement-breakpoint
+-- v0.1.53 load management, block F (review of f38743de2).
 -- The EVSE and connector set of the station when its Charging Limit Check
 -- started: Apply refuses a check whose station has another set. Null on every
 -- existing check, which Apply then treats as out of date.
@@ -745,3 +741,126 @@ ALTER TABLE "ocpi_partners" ALTER COLUMN "fleet_cards_invalidated_at" SET DEFAUL
 -- default: metadata only on charging_sessions, no backfill.
 ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "usage_slot_at" timestamp with time zone;
 -- end of fleet usage slot block A
+--> statement-breakpoint
+-- v0.1.53 continuous load block (owner decision 2026-12-01, R11): Continuous
+-- Load (%) on panels, circuits and Station Unit budgets, null for the site
+-- country default (100 in IEC countries, 80 elsewhere). Every stored capacity
+-- was computed at 80 percent, so the run that adds the column scales the
+-- panels and circuits of a site in an IEC country by 100 / 80; a rerun finds
+-- the column and scales nothing. The country keys are the codes and English
+-- names of IEC_CONTINUOUS_LOAD_COUNTRIES (letters only, lower case); a country
+-- written another way stays at 80 until the site or the node is saved.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'panels'
+      AND column_name = 'continuous_load_percent'
+  ) THEN
+    ALTER TABLE "panels" ADD COLUMN "continuous_load_percent" smallint;
+    UPDATE "panels" p SET "max_continuous_kw" = p."max_continuous_kw" * 100 / 80
+    FROM "sites" s
+    WHERE s."id" = p."site_id" AND lower(regexp_replace(coalesce(s."country", ''), '[^A-Za-z]', '', 'g')) IN (
+      'at', 'au', 'aus', 'australia', 'austria', 'aut', 'be', 'bel', 'belgium', 'bg', 'bgr',
+      'bulgaria', 'ch', 'che', 'croatia', 'cy', 'cyp', 'cyprus', 'cz', 'cze', 'czechia',
+      'czechrepublic', 'de', 'denmark', 'deu', 'dk', 'dnk', 'ee', 'england', 'es', 'esp', 'est',
+      'estonia', 'fi', 'fin', 'finland', 'fr', 'fra', 'france', 'gb', 'gbr', 'germany', 'gr', 'grc',
+      'greatbritain', 'greece', 'holland', 'hr', 'hrv', 'hu', 'hun', 'hungary', 'iceland', 'ie',
+      'ireland', 'irl', 'is', 'isl', 'it', 'ita', 'italy', 'latvia', 'lithuania', 'lt', 'ltu', 'lu',
+      'lux', 'luxembourg', 'lv', 'lva', 'macedonia', 'malta', 'mk', 'mkd', 'mlt', 'mt',
+      'netherlands', 'newzealand', 'nl', 'nld', 'no', 'nor', 'northernireland', 'northmacedonia',
+      'norway', 'nz', 'nzl', 'pl', 'pol', 'poland', 'portugal', 'prt', 'pt', 'ro', 'romania', 'rou',
+      'rs', 'scotland', 'se', 'serbia', 'si', 'sk', 'slovakia', 'slovenia', 'spain', 'srb', 'svk',
+      'svn', 'swe', 'sweden', 'switzerland', 'thenetherlands', 'tr', 'tur', 'turkey', 'turkiye',
+      'uk', 'unitedkingdom', 'wales'
+    );
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'circuits'
+      AND column_name = 'continuous_load_percent'
+  ) THEN
+    ALTER TABLE "circuits" ADD COLUMN "continuous_load_percent" smallint;
+    UPDATE "circuits" c SET "max_continuous_kw" = c."max_continuous_kw" * 100 / 80
+    FROM "panels" p JOIN "sites" s ON s."id" = p."site_id"
+    WHERE p."id" = c."panel_id" AND lower(regexp_replace(coalesce(s."country", ''), '[^A-Za-z]', '', 'g')) IN (
+      'at', 'au', 'aus', 'australia', 'austria', 'aut', 'be', 'bel', 'belgium', 'bg', 'bgr',
+      'bulgaria', 'ch', 'che', 'croatia', 'cy', 'cyp', 'cyprus', 'cz', 'cze', 'czechia',
+      'czechrepublic', 'de', 'denmark', 'deu', 'dk', 'dnk', 'ee', 'england', 'es', 'esp', 'est',
+      'estonia', 'fi', 'fin', 'finland', 'fr', 'fra', 'france', 'gb', 'gbr', 'germany', 'gr', 'grc',
+      'greatbritain', 'greece', 'holland', 'hr', 'hrv', 'hu', 'hun', 'hungary', 'iceland', 'ie',
+      'ireland', 'irl', 'is', 'isl', 'it', 'ita', 'italy', 'latvia', 'lithuania', 'lt', 'ltu', 'lu',
+      'lux', 'luxembourg', 'lv', 'lva', 'macedonia', 'malta', 'mk', 'mkd', 'mlt', 'mt',
+      'netherlands', 'newzealand', 'nl', 'nld', 'no', 'nor', 'northernireland', 'northmacedonia',
+      'norway', 'nz', 'nzl', 'pl', 'pol', 'poland', 'portugal', 'prt', 'pt', 'ro', 'romania', 'rou',
+      'rs', 'scotland', 'se', 'serbia', 'si', 'sk', 'slovakia', 'slovenia', 'spain', 'srb', 'svk',
+      'svn', 'swe', 'sweden', 'switzerland', 'thenetherlands', 'tr', 'tur', 'turkey', 'turkiye',
+      'uk', 'unitedkingdom', 'wales'
+    );
+  END IF;
+END $$;
+--> statement-breakpoint
+-- A unit box ticked Rated for Continuous Load (rated_continuous, added by an
+-- earlier build of this file) becomes 100 percent, an unticked one the site
+-- country default, then the checkbox column goes.
+ALTER TABLE "station_unit_load_budgets" ADD COLUMN IF NOT EXISTS "continuous_load_percent" smallint;
+--> statement-breakpoint
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'station_unit_load_budgets'
+      AND column_name = 'rated_continuous'
+  ) THEN
+    EXECUTE 'UPDATE "station_unit_load_budgets" SET "continuous_load_percent" = 100 '
+      || 'WHERE "rated_continuous" AND "continuous_load_percent" IS NULL';
+    ALTER TABLE "station_unit_load_budgets" DROP COLUMN "rated_continuous";
+  END IF;
+END $$;
+--> statement-breakpoint
+ALTER TABLE "panels" DROP CONSTRAINT IF EXISTS "panels_continuous_load_percent_check";
+--> statement-breakpoint
+ALTER TABLE "panels" ADD CONSTRAINT "panels_continuous_load_percent_check"
+  CHECK ("continuous_load_percent" IS NULL OR "continuous_load_percent" BETWEEN 50 AND 100);
+--> statement-breakpoint
+ALTER TABLE "circuits" DROP CONSTRAINT IF EXISTS "circuits_continuous_load_percent_check";
+--> statement-breakpoint
+ALTER TABLE "circuits" ADD CONSTRAINT "circuits_continuous_load_percent_check"
+  CHECK ("continuous_load_percent" IS NULL OR "continuous_load_percent" BETWEEN 50 AND 100);
+--> statement-breakpoint
+ALTER TABLE "station_unit_load_budgets" DROP CONSTRAINT IF EXISTS "station_unit_load_budgets_continuous_load_percent_check";
+--> statement-breakpoint
+ALTER TABLE "station_unit_load_budgets" ADD CONSTRAINT "station_unit_load_budgets_continuous_load_percent_check"
+  CHECK ("continuous_load_percent" IS NULL OR "continuous_load_percent" BETWEEN 50 AND 100);
+-- end of continuous load block
+--> statement-breakpoint
+-- v0.1.53 sessions lost at boot, block A:
+-- when the station booted while the session was active (null: no boot check
+-- pending). Nullable, no default: metadata only on charging_sessions, no backfill.
+ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "boot_check_at" timestamp with time zone;
+-- end of sessions lost at boot block A
+--> statement-breakpoint
+-- v0.1.53 sessions lost at boot, block B:
+-- when the station reported the session's connector Available after a boot
+-- without the transaction (the wait before the PowerLoss end starts there).
+-- Nullable, no default: metadata only on charging_sessions, no backfill.
+ALTER TABLE "charging_sessions" ADD COLUMN IF NOT EXISTS "boot_available_at" timestamp with time zone;
+--> statement-breakpoint
+-- Every session end clears both boot marks, whatever path ended it.
+CREATE OR REPLACE FUNCTION "charging_sessions_clear_boot_check"() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.boot_check_at := NULL;
+  NEW.boot_available_at := NULL;
+  RETURN NEW;
+END;
+$$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS "charging_sessions_clear_boot_check" ON "charging_sessions";
+--> statement-breakpoint
+CREATE TRIGGER "charging_sessions_clear_boot_check"
+BEFORE UPDATE ON "charging_sessions"
+FOR EACH ROW
+WHEN (NEW.status <> 'active' AND (NEW.boot_check_at IS NOT NULL OR NEW.boot_available_at IS NOT NULL))
+EXECUTE FUNCTION "charging_sessions_clear_boot_check"();
+-- end of sessions lost at boot block B

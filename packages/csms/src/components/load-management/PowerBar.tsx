@@ -4,6 +4,8 @@
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { formatNumber } from '@/lib/formatting';
+import type { FormulaText } from './formula-text';
+import { FormulaFigure } from './FormulaLabel';
 
 interface PowerBarProps {
   currentKw: number;
@@ -16,7 +18,25 @@ interface PowerBarProps {
    * supply read apart.
    */
   creditKw?: number;
+  /** Unit of the figures: kW (the default) or A (a unit box against its fuse). */
+  unit?: 'kW' | 'A';
+  /** The calculations of the shown figures, each behind the help icon of its label. */
+  tips?: {
+    current?: FormulaText | readonly FormulaText[] | null;
+    limit?: FormulaText | readonly FormulaText[] | null;
+    max?: FormulaText | readonly FormulaText[] | null;
+  };
+  /** False draws the bar alone, for a summary whose text already states the figures. */
+  showFigures?: boolean;
 }
+
+// Draw, Limit and Max share one row on every width: each "Label value" stays on one line and
+// wraps the value under its label only when its column is too narrow.
+const FIGURE_CELL = {
+  start: 'flex min-w-0 flex-wrap items-center justify-start gap-x-1 text-left',
+  center: 'flex min-w-0 flex-wrap items-center justify-center gap-x-1 text-center',
+  end: 'flex min-w-0 flex-wrap items-center justify-end gap-x-1 text-right',
+} as const;
 
 function getBarColor(percentage: number): string {
   if (percentage >= 95) return 'bg-destructive';
@@ -30,8 +50,12 @@ export function PowerBar({
   maxKw,
   label,
   creditKw = 0,
+  unit = 'kW',
+  tips,
+  showFigures = true,
 }: PowerBarProps): React.JSX.Element {
   const { t } = useTranslation();
+  const figure = (value: number): string => `${formatNumber(value, 1)} ${unit}`;
   const credit = creditKw > 0 ? creditKw : 0;
   const effectiveMax = maxKw > 0 ? maxKw : Math.max(currentKw, limitKw, 1);
   const total = effectiveMax + credit;
@@ -66,18 +90,49 @@ export function PowerBar({
           />
         )}
       </div>
-      <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
-        <span>{formatNumber(currentKw, 1)} kW</span>
-        {limitKw > 0 && (
-          <span>{t('loadManagement.powerBarLimit', { kw: formatNumber(limitKw, 1) })}</span>
-        )}
-        <span>{t('loadManagement.powerBarMax', { kw: formatNumber(effectiveMax, 1) })}</span>
-        {credit > 0 && (
-          <span className="text-info">
-            {t('loadManagement.powerBarLocalSupply', { kw: formatNumber(credit, 1) })}
-          </span>
-        )}
-      </div>
+      {showFigures && (
+        <div
+          className="grid grid-cols-3 gap-x-2 text-xs text-muted-foreground"
+          data-testid="power-bar-figures"
+        >
+          <FormulaFigure
+            className={FIGURE_CELL.start}
+            label={t('loadManagement.barDraw')}
+            tip={tips?.current}
+          >
+            {figure(currentKw)}
+          </FormulaFigure>
+          {limitKw > 0 || (limitKw === 0 && maxKw > 0) ? (
+            <FormulaFigure
+              className={FIGURE_CELL.center}
+              label={t('loadManagement.barLimit')}
+              tip={tips?.limit}
+            >
+              {figure(limitKw)}
+            </FormulaFigure>
+          ) : (
+            <span aria-hidden="true" />
+          )}
+          {maxKw > 0 ? (
+            <FormulaFigure
+              className={FIGURE_CELL.end}
+              label={t('loadManagement.barMax')}
+              tip={tips?.max}
+            >
+              {figure(maxKw)}
+            </FormulaFigure>
+          ) : (
+            <span aria-hidden="true" />
+          )}
+        </div>
+      )}
+      {showFigures && credit > 0 && (
+        <div className="flex justify-end text-xs text-info">
+          <FormulaFigure label={t('loadManagement.barLocalSupply')} tip={null}>
+            {figure(credit)}
+          </FormulaFigure>
+        </div>
+      )}
     </div>
   );
 }

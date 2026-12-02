@@ -24,6 +24,8 @@
 // Station Unit budgets (`station_unit_load_budgets`): a budget goes on a unit
 // of a station of the site whose EVSEs are all AC or all DC, of that kind; an
 // AC budget without phases takes the conductor phases of the station circuit.
+// Its Continuous Load (%) is 50 to 100 or null (the site country default); an
+// AC budget must leave at least 6 A of continuous current.
 //
 // Seeds insert rows with fixed ids only while the id is free (`ifMissing`: no
 // row written and no audit when it exists), and move a row of an earlier plan
@@ -32,7 +34,13 @@
 
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { circuitConductorPhases, evseChargingKind } from '@evtivity/lib';
-import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/lib/load-allocation';
+import {
+  type ContinuousLoad,
+  continuousLoad,
+  continuousRating,
+  UNIT_BUDGET_MIN_AC_A,
+  UNIT_BUDGET_MIN_CONTINUOUS_AC_A,
+} from '@evtivity/lib/load-allocation';
 import { db } from '../config.js';
 import {
   panels,
@@ -40,7 +48,7 @@ import {
   siteLoadManagement,
   stationUnitLoadBudgets,
 } from '../schema/load-management.js';
-import { chargingStations, connectors, evses, stationUnits } from '../schema/assets.js';
+import { chargingStations, connectors, evses, sites, stationUnits } from '../schema/assets.js';
 import { chargingSessions } from '../schema/charging.js';
 import {
   allocationsAfterMethodChange,
@@ -48,8 +56,10 @@ import {
   isWholeStationMethod,
 } from './load-management-state.js';
 import {
+  assertContinuousLoadPercent,
   type LoadTreeWriteContext,
   LoadTreeValidationError,
+  readSiteCountry,
   writeTreeAudit,
 } from './load-management-tree.js';
 
@@ -57,8 +67,13 @@ export type UnitLoadBudgetRow = typeof stationUnitLoadBudgets.$inferSelect;
 
 /** A unit budget as the caller sends it: AC in A per phase, DC in kW. */
 export type UnitLoadBudgetInput =
-  | { kind: 'ac'; maxCurrentA: number; phases?: 1 | 3 | null; ratedContinuous?: boolean }
-  | { kind: 'dc'; maxPowerKw: number; ratedContinuous?: boolean };
+  | {
+      kind: 'ac';
+      maxCurrentA: number;
+      phases?: 1 | 3 | null;
+      continuousLoadPercent?: number | null;
+    }
+  | { kind: 'dc'; maxPowerKw: number; continuousLoadPercent?: number | null };
 
 /** A unit budget as the audit row and the routes show it. */
 export interface UnitLoadBudgetView {
@@ -68,9 +83,12 @@ export interface UnitLoadBudgetView {
   maxCurrentA: number | null;
   phases: number | null;
   maxPowerKw: number | null;
-  /** Rated for continuous load: counted at 100 percent of the rating, else 80 percent. */
-  ratedContinuous: boolean;
+  /** Continuous Load (%) set on the box, 50 to 100; null: the site country default. */
+  continuousLoadPercent: number | null;
 }
+
+/** A unit budget with the Continuous Load (%) in force (set, else the site country default). */
+export type UnitLoadBudgetReading = UnitLoadBudgetView & { continuousLoad: ContinuousLoad };
 
 export type UnitBudgetRefusal =
   | 'station_not_found'
@@ -103,7 +121,7 @@ export function unitLoadBudgetView(row: UnitLoadBudgetRow): UnitLoadBudgetView {
     maxCurrentA: row.maxCurrentA == null ? null : Number(row.maxCurrentA),
     phases: row.phases,
     maxPowerKw: row.maxPowerKw == null ? null : Number(row.maxPowerKw),
-    ratedContinuous: row.ratedContinuous,
+    continuousLoadPercent: row.continuousLoadPercent,
   };
 }
 
@@ -232,7 +250,7 @@ function sameBudget(a: UnitLoadBudgetView | null, b: UnitLoadBudgetView): boolea
     a.maxCurrentA === b.maxCurrentA &&
     a.phases === b.phases &&
     a.maxPowerKw === b.maxPowerKw &&
-    a.ratedContinuous === b.ratedContinuous
+    a.continuousLoadPercent === b.continuousLoadPercent
   );
 }
 
@@ -268,11 +286,24 @@ export async function setUnitLoadBudget(
     if (kind != null && kind !== budget.kind) {
       return { ok: false as const, reason: 'kind_mismatch' as const };
     }
+    assertContinuousLoadPercent(budget.continuousLoadPercent);
     let phases: 1 | 3 | null = null;
     if (budget.kind === 'ac') {
       if (!(budget.maxCurrentA >= UNIT_BUDGET_MIN_AC_A)) {
         throw new LoadTreeValidationError(
           `An AC unit budget is at least ${String(UNIT_BUDGET_MIN_AC_A)} A: 80 percent of it must reach the 6 A an AC session needs`,
+          'maxCurrentA',
+        );
+      }
+      const { percent } = continuousLoad(
+        budget.continuousLoadPercent,
+        await readSiteCountry(siteId, tx),
+      );
+      if (continuousRating(budget.maxCurrentA, percent) < UNIT_BUDGET_MIN_CONTINUOUS_AC_A) {
+        throw new LoadTreeValidationError(
+          `At ${String(percent)} percent an AC unit budget must be at least ${String(
+            Math.ceil((UNIT_BUDGET_MIN_CONTINUOUS_AC_A * 1000) / percent) / 10,
+          )} A to leave the 6 A an AC session needs`,
           'maxCurrentA',
         );
       }
@@ -289,7 +320,7 @@ export async function setUnitLoadBudget(
       maxCurrentA: budget.kind === 'ac' ? budget.maxCurrentA.toFixed(1) : null,
       phases,
       maxPowerKw: budget.kind === 'dc' ? budget.maxPowerKw.toFixed(2) : null,
-      ratedContinuous: budget.ratedContinuous === true,
+      continuousLoadPercent: budget.continuousLoadPercent ?? null,
     };
     const [previousRow] = await tx
       .select()
@@ -397,11 +428,16 @@ export async function clearUnitLoadBudget(
 /** The budgets of the units of the given stations. */
 export async function readUnitLoadBudgets(
   stationIds: readonly string[],
-): Promise<UnitLoadBudgetView[]> {
+): Promise<UnitLoadBudgetReading[]> {
   if (stationIds.length === 0) return [];
   const rows = await db
-    .select()
+    .select({ budget: stationUnitLoadBudgets, country: sites.country })
     .from(stationUnitLoadBudgets)
+    .innerJoin(chargingStations, eq(chargingStations.id, stationUnitLoadBudgets.stationId))
+    .leftJoin(sites, eq(sites.id, chargingStations.siteId))
     .where(inArray(stationUnitLoadBudgets.stationId, [...stationIds]));
-  return rows.map(unitLoadBudgetView);
+  return rows.map((row) => ({
+    ...unitLoadBudgetView(row.budget),
+    continuousLoad: continuousLoad(row.budget.continuousLoadPercent, row.country),
+  }));
 }

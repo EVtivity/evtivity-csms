@@ -16,6 +16,7 @@ import type postgres from 'postgres';
 import argon2 from 'argon2';
 import {
   computeMaxContinuousKw,
+  countryContinuousLoadPercent,
   IEC_SINGLE_PHASE_SUPPLY,
   IEC_THREE_PHASE_SUPPLY,
   STATION_PASSWORD_HASH_OPTIONS,
@@ -166,15 +167,20 @@ export const EUROPE_DEMO = {
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
+/** The Continuous Load (%) the tree writer applies at the site: the Netherlands default. */
+export const EUROPE_CONTINUOUS_PERCENT = countryContinuousLoadPercent('NL');
+
 /** The continuous capacity of a circuit on the three-phase board. */
 export function europeCircuitKw(station: EuropeStation): number {
   const phases = station.circuit.phaseConnections == null ? 3 : 1;
-  return round2(computeMaxContinuousKw(station.circuit.breakerAmps, V230, phases));
+  return round2(
+    computeMaxContinuousKw(station.circuit.breakerAmps, V230, phases, EUROPE_CONTINUOUS_PERCENT),
+  );
 }
 
 /** The continuous capacity of the main distribution board. */
 export function europeBoardKw(): number {
-  return round2(computeMaxContinuousKw(MAIN_BOARD_AMPS, V230, 3));
+  return round2(computeMaxContinuousKw(MAIN_BOARD_AMPS, V230, 3, EUROPE_CONTINUOUS_PERCENT));
 }
 
 /** Seeds the European demo site; returns the stations it inserted. */
@@ -228,7 +234,6 @@ export async function seedEuropeDemo(
       breakerRatingAmps: MAIN_BOARD_AMPS,
       voltageV: V230,
       phases: 3,
-      maxContinuousKw: String(europeBoardKw()),
       safetyMarginKw: '0',
       transformerId: demo.transformerId,
       sortOrder: 0,
@@ -249,7 +254,6 @@ export async function seedEuropeDemo(
         panelId: demo.panelId,
         name: station.circuit.name,
         breakerRatingAmps: station.circuit.breakerAmps,
-        maxContinuousKw: String(europeCircuitKw(station)),
         phaseConnections: station.circuit.phaseConnections,
         sortOrder: i,
       },

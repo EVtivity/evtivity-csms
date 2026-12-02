@@ -19,7 +19,10 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import type { StationLimitView } from './evse-limit-text';
 import { ChargingProfileDialog } from './ChargingProfileDialog';
 
-/** The limit of a station held by one station limit: a one-row table like the EVSE table. */
+/**
+ * The limit of a station held by one station limit: the heading, then a
+ * one-row table like the EVSE table.
+ */
 export function StationLimitTable({ limit }: { limit: StationLimitView }): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -28,16 +31,18 @@ export function StationLimitTable({ limit }: { limit: StationLimitView }): React
     profileId: number;
     profile: Record<string, unknown>;
   } | null>(null);
+  const kwText = `${formatNumberUpTo(limit.allocatedKw, 1)} kW`;
+  const inAmps = limit.rateUnit === 'A' && limit.limitA != null;
   const limitText =
-    limit.rateUnit === 'A' && limit.limitA != null
-      ? `${formatNumberUpTo(limit.allocatedKw, 1)} kW (${formatNumberUpTo(limit.limitA, 1)} A)`
-      : `${formatNumberUpTo(limit.allocatedKw, 1)} kW`;
+    inAmps && limit.limitA != null ? `${kwText} (${formatNumberUpTo(limit.limitA, 1)} A)` : kwText;
   return (
     <>
       <Separator className="mb-4" />
-      <h3 className="mb-4 text-2xl font-semibold leading-none tracking-tight">
-        {t('loadManagement.stationLimitProfiles')}
-      </h3>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-4">
+        <h3 className="text-2xl font-semibold leading-none tracking-tight">
+          {t('loadManagement.stationLimitProfiles')}
+        </h3>
+      </div>
       <div className="overflow-x-auto">
         <Table>
           <TableHeader className="bg-muted">

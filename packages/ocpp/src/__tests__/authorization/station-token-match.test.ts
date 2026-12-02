@@ -47,9 +47,13 @@ vi.mock('drizzle-orm', () => ({
   asc: (col: { col: string }) => ({ asc: col.col }),
 }));
 
-vi.mock('@evtivity/database', () => {
+vi.mock('@evtivity/database', async () => {
   const col = (c: string) => ({ col: c });
   return {
+    // The real station token rule, on this file's mocked driverTokens.
+    ...(await vi.importActual<Record<string, unknown>>(
+      '../../../../database/src/lib/station-token-match.js',
+    )),
     driverTokens: {
       id: col('id'),
       driverId: col('driverId'),

@@ -58,6 +58,7 @@ function makeChain(): Record<string, unknown> {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  readSiteCountry: vi.fn(async () => 'US'),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: {
     select: vi.fn(() => makeChain()),

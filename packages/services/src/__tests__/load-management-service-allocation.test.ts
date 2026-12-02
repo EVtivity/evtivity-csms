@@ -13,7 +13,11 @@ import {
   stationDemandLimitKw,
   summarizeSiteCapacity,
 } from '../load-management-rules.js';
-import { stationMaxPowerKw, stationConnectedKw } from '../load-management-site-status.js';
+import {
+  stationMaxPowerKw,
+  stationConnectedKw,
+  stationConnectedParts,
+} from '../load-management-site-status.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import { limitInUnit } from '../load-management-profiles.js';
 import { chargingRateUnitFor, supportedRateUnits } from '../load-management-rate-units.js';
@@ -644,7 +648,7 @@ describe('computeHierarchicalAllocation', () => {
       { stationId: 'sta_1', evseDbId: 'evse_2', maxPowerKw: '6.66' },
     ]).get('sta_1');
     expect(maxPowerKw).toBeCloseTo(13.32, 2);
-    const circuitKw = computeMaxContinuousKw(40, 120, 2);
+    const circuitKw = computeMaxContinuousKw(40, 120, 2, 80);
     const circuit = circuitNode({
       maxContinuousKw: circuitKw,
       voltageV: 120,
@@ -654,7 +658,7 @@ describe('computeHierarchicalAllocation', () => {
       stations: [makeStation({ id: 's1', stationId: 'CS-3054', maxPowerKw: maxPowerKw ?? 0 })],
     });
     const panel = panelNode({
-      maxContinuousKw: computeMaxContinuousKw(225, 120, 3),
+      maxContinuousKw: computeMaxContinuousKw(225, 120, 3, 80),
       voltageV: 120,
       phases: 3,
       breakerRatingAmps: 225,
@@ -1162,6 +1166,92 @@ describe('stationConnectedKw', () => {
     phases: 3,
     maxPowerKw: null,
   }));
+
+  it('lists the parts its total is made of (the CSMS Max Power calculation)', () => {
+    const rows = [
+      { evseDbId: 'e1', evseNumber: 1, unitId: 'u1', maxPowerKw: '22' },
+      { evseDbId: 'e1', evseNumber: 1, unitId: 'u1', maxPowerKw: '11' },
+      { evseDbId: 'e2', evseNumber: 2, unitId: 'u1', maxPowerKw: '22' },
+      { evseDbId: 'e3', evseNumber: 3, unitId: null, maxPowerKw: '11' },
+    ];
+    const budgets = [
+      { unitId: 'u1', kind: 'ac' as const, maxCurrentA: 32, phases: 3, maxPowerKw: null },
+    ];
+    const parts = stationConnectedParts(rows, budgets, 230, 3);
+    expect(parts.evses.map((e) => [e.evseNumber, e.kw])).toEqual([
+      [1, 22],
+      [2, 22],
+      [3, 11],
+    ]);
+    expect(parts.units).toHaveLength(1);
+    expect(parts.units[0]).toMatchObject({
+      unitId: 'u1',
+      evseKw: 44,
+      kind: 'ac',
+      ratingA: 32,
+      ratingKw: null,
+      continuousFactor: 0.8,
+      voltageV: 230,
+      phaseFactor: 3,
+    });
+    expect(parts.units[0]?.capKw).toBeCloseTo(17.664, 6);
+    const u = parts.units[0];
+    expect(
+      ((u?.ratingA ?? 0) *
+        (u?.continuousFactor ?? 0) *
+        (u?.voltageV ?? 0) *
+        (u?.phaseFactor ?? 0)) /
+        1000,
+    ).toBeCloseTo(u?.capKw ?? -1, 9);
+    expect(parts.totalKw).toBeCloseTo(11 + 17.664, 6);
+    expect(parts.totalKw).toBe(stationConnectedKw(rows, budgets, 230, 3));
+  });
+
+  it('gives the inputs of a DC box cap and of a box rated for continuous load', () => {
+    const rows = [{ evseDbId: 'e1', evseNumber: 1, unitId: 'u1', maxPowerKw: '150' }];
+    const dc = stationConnectedParts(
+      rows,
+      [{ unitId: 'u1', kind: 'dc', maxCurrentA: null, phases: null, maxPowerKw: 100 }],
+      400,
+      3,
+    );
+    expect(dc.units[0]).toMatchObject({
+      kind: 'dc',
+      ratingKw: 100,
+      ratingA: null,
+      continuousFactor: 0.8,
+      voltageV: null,
+      phaseFactor: null,
+      capKw: 80,
+    });
+    const rated = stationConnectedParts(
+      rows,
+      [
+        {
+          unitId: 'u1',
+          kind: 'ac',
+          maxCurrentA: 32,
+          phases: 1,
+          maxPowerKw: null,
+          continuousLoad: { percent: 100, source: 'set' },
+        },
+      ],
+      230,
+      3,
+    );
+    expect(rated.units[0]).toMatchObject({ continuousFactor: 1, phaseFactor: 1 });
+    expect(rated.units[0]?.capKw).toBeCloseTo(7.36, 9);
+  });
+
+  it('gives a total of 0 while an EVSE is unrated, keeping the parts', () => {
+    const rows = [
+      { evseDbId: 'e1', evseNumber: 1, maxPowerKw: '22' },
+      { evseDbId: 'e2', evseNumber: 2, maxPowerKw: null },
+    ];
+    const parts = stationConnectedParts(rows, [], 230, 3);
+    expect(parts.totalKw).toBe(0);
+    expect(parts.evses.map((e) => e.kw)).toEqual([22, null]);
+  });
 
   it('counts every EVSE at its rating without unit budgets (issue 72)', () => {
     expect(stationConnectedKw(em4Rows, [], 230, 3)).toBe(352);

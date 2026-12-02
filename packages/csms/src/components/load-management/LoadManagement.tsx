@@ -50,6 +50,14 @@ import { stationMaxProfileName } from './limit-method-label';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
+import { FormulaFigure, FormulaHint, FormulaLabel } from './FormulaLabel';
+import {
+  historyAvailableFormula,
+  historyDrawFormula,
+  historyLimitFormula,
+  historySiteLimitFormula,
+  historyStationTotalFormula,
+} from './allocation-history-formulas';
 
 // ApexCharts stays out of the site page chunk until the chart shows.
 const AllocationChart = lazy(() =>
@@ -617,6 +625,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
               canWrite={canWrite}
               strategy={savedStrategy}
               onRefresh={handleRefresh}
+              onSelect={setSelection}
             />
           </div>
         </div>
@@ -682,21 +691,24 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                     </Badge>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    <span>
-                      {t('loadManagement.historyDraw', {
-                        kw: formatNumber(entry.totalDrawKw, 1),
-                      })}
-                    </span>
-                    <span>
-                      {t('loadManagement.historyAvailable', {
-                        kw: formatNumber(entry.availableKw, 1),
-                      })}
-                    </span>
-                    <span>
-                      {t('loadManagement.historyLimit', {
-                        kw: formatNumber(entry.siteLimitKw, 1),
-                      })}
-                    </span>
+                    <FormulaFigure
+                      label={t('loadManagement.barDraw')}
+                      tip={historyDrawFormula(t, entry)}
+                    >
+                      {formatNumber(entry.totalDrawKw, 1)} kW
+                    </FormulaFigure>
+                    <FormulaFigure
+                      label={t('loadManagement.historyAvailableLabel')}
+                      tip={historyAvailableFormula(t, entry)}
+                    >
+                      {formatNumber(entry.availableKw, 1)} kW
+                    </FormulaFigure>
+                    <FormulaFigure
+                      label={t('loadManagement.historySiteLimitLabel')}
+                      tip={historySiteLimitFormula(t, entry)}
+                    >
+                      {formatNumber(entry.siteLimitKw, 1)} kW
+                    </FormulaFigure>
                   </div>
                   <div className="space-y-1.5 pt-1">
                     {groupAllocationRows(entry.rows).map((group) => {
@@ -713,33 +725,41 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                       const name = (
                         <span className="min-w-0 truncate font-medium">{group.stationId}</span>
                       );
+                      const groupTip =
+                        group.station != null
+                          ? historyLimitFormula(t, group.station)
+                          : historyStationTotalFormula(
+                              t,
+                              group.evses.map((row) => row.allocatedKw),
+                            );
                       return (
                         <div key={key} className="rounded-sm border">
                           <div className="flex min-w-0 items-center justify-between gap-2 pr-2">
-                            {collapsible ? (
-                              <Button
-                                variant="ghost"
-                                size="row-sm"
-                                className="min-w-0 flex-1"
-                                onClick={() => {
-                                  toggleStation(entry.id, group.stationId);
-                                }}
-                                aria-expanded={!collapsed}
-                              >
-                                <span className="flex min-w-0 items-center gap-1">
-                                  {collapsed ? (
-                                    <ChevronRight className="h-4 w-4 shrink-0" />
-                                  ) : (
-                                    <ChevronDown className="h-4 w-4 shrink-0" />
-                                  )}
-                                  {name}
-                                </span>
-                              </Button>
-                            ) : (
-                              <span className="flex min-w-0 flex-1 items-center px-2 py-1">
-                                {name}
-                              </span>
-                            )}
+                            <span className="flex min-w-0 flex-1 items-center gap-1">
+                              {collapsible ? (
+                                <Button
+                                  variant="ghost"
+                                  size="row-sm"
+                                  className="min-w-0"
+                                  onClick={() => {
+                                    toggleStation(entry.id, group.stationId);
+                                  }}
+                                  aria-expanded={!collapsed}
+                                >
+                                  <span className="flex min-w-0 items-center gap-1">
+                                    {collapsed ? (
+                                      <ChevronRight className="h-4 w-4 shrink-0" />
+                                    ) : (
+                                      <ChevronDown className="h-4 w-4 shrink-0" />
+                                    )}
+                                    {name}
+                                  </span>
+                                </Button>
+                              ) : (
+                                <span className="flex min-w-0 items-center px-2 py-1">{name}</span>
+                              )}
+                              <FormulaHint name={group.stationId} tip={groupTip} />
+                            </span>
                             <span className="flex shrink-0 items-center gap-1 tabular-nums">
                               {formatNumber(total, 1)} kW
                               {collapsed && group.station != null
@@ -751,10 +771,14 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                             <div className="space-y-1 border-t px-2 py-1.5">
                               {group.station != null && (
                                 <div className="flex min-w-0 items-center justify-between gap-2 px-2 py-1">
-                                  <span className="min-w-0 wrap-anywhere text-muted-foreground">
-                                    {historyProfileLabel(t, group.station, ocpp16) ??
-                                      t('loadManagement.stationLimit')}
-                                  </span>
+                                  <FormulaLabel
+                                    className="min-w-0 wrap-anywhere text-muted-foreground"
+                                    label={
+                                      historyProfileLabel(t, group.station, ocpp16) ??
+                                      t('loadManagement.stationLimit')
+                                    }
+                                    tip={historyLimitFormula(t, group.station)}
+                                  />
                                   <span className="flex shrink-0 items-center gap-1 tabular-nums">
                                     {formatNumber(group.station.allocatedKw, 1)} kW
                                     {allocationProfileButton(group.station, group.stationId)}
@@ -775,15 +799,22 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                                       </p>
                                     )}
                                     <div className="ml-4 flex min-w-0 items-center justify-between gap-2 rounded-sm px-2 py-1 hover:bg-muted">
-                                      <span className="min-w-0 wrap-anywhere">
-                                        <span>{evseName}</span>
-                                        {profile != null && (
-                                          <span className="text-muted-foreground">
-                                            {' '}
-                                            · {profile}
+                                      <FormulaLabel
+                                        className="min-w-0 wrap-anywhere"
+                                        name={evseName}
+                                        label={
+                                          <span>
+                                            <span>{evseName}</span>
+                                            {profile != null && (
+                                              <span className="text-muted-foreground">
+                                                {' '}
+                                                · {profile}
+                                              </span>
+                                            )}
                                           </span>
-                                        )}
-                                      </span>
+                                        }
+                                        tip={historyLimitFormula(t, row)}
+                                      />
                                       <span className="flex shrink-0 items-center gap-1 tabular-nums">
                                         {row.limitA != null
                                           ? `${formatNumber(row.limitA, 1)} A`

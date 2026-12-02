@@ -40,6 +40,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@evtivity/database', async () => ({
+  readSiteCountry: vi.fn(async () => 'US'),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: { select: vi.fn(() => h.chain()), update: vi.fn(() => h.chain()) },
   panels: {},
@@ -181,7 +182,7 @@ describe('POST circuits', () => {
         voltageV: 120,
         phaseConnections: 'L1',
         sortOrder: 2,
-        maxContinuousKw: '1.92',
+        continuousLoadPercent: null,
       }),
       expect.anything(),
     );
@@ -328,13 +329,9 @@ describe('PATCH circuits', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ maxContinuousKw: 2.88, stationCount: 2 });
     const arg = h.updateCircuit.mock.calls[0]?.[0] as { set: Record<string, unknown> };
-    // 30 A at the stored 120 V: 2.88 kW.
-    expect(arg.set).toMatchObject({
-      name: 'New',
-      breakerRatingAmps: 30,
-      sortOrder: 1,
-      maxContinuousKw: '2.88',
-    });
+    // The tree writer computes the capacity from the stored row and the change.
+    expect(arg.set).toMatchObject({ name: 'New', breakerRatingAmps: 30, sortOrder: 1 });
+    expect(arg.set).not.toHaveProperty('maxContinuousKw');
     expect(arg.set).not.toHaveProperty('voltageV');
     expect(arg.set).not.toHaveProperty('phaseConnections');
   });
@@ -350,8 +347,8 @@ describe('PATCH circuits', () => {
     expect(arg.set).toMatchObject({
       voltageV: null,
       phaseConnections: null,
-      maxContinuousKw: '7.68',
     });
+    expect(arg.set).not.toHaveProperty('maxContinuousKw');
   });
 
   it('writes no capacity for a rename and answers 404 when no row changed', async () => {

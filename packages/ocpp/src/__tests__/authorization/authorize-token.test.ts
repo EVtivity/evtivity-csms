@@ -152,7 +152,11 @@ const selectFn = vi.fn(() => ({
   }),
 }));
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  // The real station token rule, on this file's mocked driverTokens.
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../../database/src/lib/station-token-match.js',
+  )),
   // The pool and member spend left, as the database rule reads it.
   spendLeftCents: (c: UsageRead): number | null => {
     const spend = c.states.filter((x) => x.kind === 'pool_spend' || x.kind === 'member_spend');

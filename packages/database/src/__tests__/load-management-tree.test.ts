@@ -20,7 +20,15 @@ function chainFor(op: string, table: unknown): Record<string, unknown> {
   const entry = { op, table, calls: [] as Array<[string, unknown[]]> };
   state.ops.push(entry);
   const chain: Record<string, unknown> = {};
-  for (const m of ['from', 'where', 'set', 'values', 'returning', 'onConflictDoNothing']) {
+  for (const m of [
+    'from',
+    'innerJoin',
+    'where',
+    'set',
+    'values',
+    'returning',
+    'onConflictDoNothing',
+  ]) {
     chain[m] = vi.fn((...args: unknown[]) => {
       entry.calls.push([m, args]);
       if (m === 'from') entry.table = args[0];
@@ -54,12 +62,13 @@ import {
   deletePanel,
   deleteTransformer,
   LoadTreeValidationError,
+  recomputeSiteContinuousCapacity,
   updateCircuit,
   updatePanel,
   updateTransformer,
 } from '../lib/load-management-tree.js';
 import { circuits, panels, transformers } from '../schema/load-management.js';
-import { chargingStations } from '../schema/assets.js';
+import { chargingStations, sites } from '../schema/assets.js';
 import { siteAuditLog } from '../schema/audit.js';
 import { db } from '../config.js';
 
@@ -76,6 +85,7 @@ const PANEL = {
   phases: 1,
   phaseConnections: null,
   maxContinuousKw: '38.4',
+  continuousLoadPercent: null as number | null,
   safetyMarginKw: '0',
   oversubscriptionRatio: '1.0',
   transformerId: null,
@@ -90,6 +100,7 @@ const CIRCUIT = {
   name: 'C1',
   breakerRatingAmps: 40,
   maxContinuousKw: '7.68',
+  continuousLoadPercent: null as number | null,
   phaseConnections: null,
   voltageV: null as number | null,
   phaseRotation: null as string | null,
@@ -97,6 +108,11 @@ const CIRCUIT = {
   createdAt: new Date('2026-01-01T00:00:00Z'),
   updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
+
+// The site country the writer reads for the Continuous Load (%) default, and the
+// panel (with its site country) a circuit write reads.
+const COUNTRY = [{ country: 'US' }];
+const CIRCUIT_PANEL = [{ voltageV: 240, phases: 1, siteId: SITE, country: 'US' }];
 
 function results(...r: unknown[][]): void {
   state.results = r;
@@ -117,11 +133,11 @@ beforeEach(() => {
 
 describe('panels', () => {
   it('creates a panel and audits it in the caller name', async () => {
-    results([PANEL]);
+    results(COUNTRY, [PANEL]);
     const created = await createPanel({ siteId: SITE, name: 'Main' } as never, CTX);
     expect(created).toEqual(PANEL);
-    expect(state.ops[0]?.table).toBe(panels);
-    expect(state.ops[0]?.calls.some(([m]) => m === 'onConflictDoNothing')).toBe(false);
+    expect(state.ops[1]?.table).toBe(panels);
+    expect(state.ops[1]?.calls.some(([m]) => m === 'onConflictDoNothing')).toBe(false);
     expect(auditArgs()).toMatchObject({
       entityId: SITE,
       entityIdSnapshot: SITE,
@@ -135,22 +151,22 @@ describe('panels', () => {
   });
 
   it('writes nothing and audits nothing when ifMissing finds the id taken', async () => {
-    results([]);
+    results(COUNTRY, []);
     const created = await createPanel(PANEL, { actor: 'system' }, { ifMissing: true });
     expect(created).toBeNull();
-    expect(state.ops[0]?.calls.some(([m]) => m === 'onConflictDoNothing')).toBe(true);
+    expect(state.ops[1]?.calls.some(([m]) => m === 'onConflictDoNothing')).toBe(true);
     expect(writeAuditMock).not.toHaveBeenCalled();
   });
 
   it('updates a panel and audits only the changed fields', async () => {
     const updated = { ...PANEL, name: 'Main 2', updatedAt: new Date() };
-    results([updated]);
+    results(COUNTRY, [updated]);
     const row = await updatePanel(
       { siteId: SITE, panelId: PANEL.id, existing: PANEL, set: { name: 'Main 2' } },
       CTX,
     );
     expect(row).toEqual(updated);
-    expect(state.ops).toHaveLength(1);
+    expect(state.ops).toHaveLength(2);
     expect(auditArgs()).toMatchObject({
       before: { panelId: PANEL.id, name: 'Main' },
       after: { panelId: PANEL.id, name: 'Main 2' },
@@ -160,7 +176,7 @@ describe('panels', () => {
 
   it('recomputes the circuits and clears sub-panel phases when asked', async () => {
     const updated = { ...PANEL, voltageV: 208, phases: 1 };
-    results([updated], [{ ...CIRCUIT, voltageV: 240 }], [], []);
+    results(COUNTRY, [updated], [{ ...CIRCUIT, voltageV: 240 }], [], []);
     await updatePanel(
       {
         siteId: SITE,
@@ -187,7 +203,7 @@ describe('panels', () => {
       return update?.calls.find(([m]) => m === 'set')?.[1][0] as Record<string, unknown>;
     };
     const rotated = { ...CIRCUIT, phaseRotation: 'TRS' };
-    results([{ ...PANEL, voltageV: 230, phases: 1 }], [rotated], []);
+    results(COUNTRY, [{ ...PANEL, voltageV: 230, phases: 1 }], [rotated], []);
     await updatePanel(
       {
         siteId: SITE,
@@ -201,7 +217,7 @@ describe('panels', () => {
     expect(circuitSet()).toMatchObject({ phaseRotation: null });
 
     state.ops = [];
-    results([{ ...PANEL, voltageV: 230, phases: 3 }], [rotated], []);
+    results(COUNTRY, [{ ...PANEL, voltageV: 230, phases: 3 }], [rotated], []);
     await updatePanel(
       {
         siteId: SITE,
@@ -216,18 +232,18 @@ describe('panels', () => {
   });
 
   it('reads the row, applies onlyIf and audits nothing when no row changed', async () => {
-    results([PANEL], []);
+    results([PANEL], COUNTRY, []);
     const row = await updatePanel(
       { siteId: SITE, panelId: PANEL.id, set: { name: 'X' }, onlyIf: undefined },
       { actor: 'system', notes: 'seed' },
     );
     expect(row).toBeNull();
-    expect(state.ops.map((o) => o.op)).toEqual(['select', 'update']);
+    expect(state.ops.map((o) => o.op)).toEqual(['select', 'select', 'update']);
     expect(writeAuditMock).not.toHaveBeenCalled();
   });
 
   it('uses the notes override', async () => {
-    results([PANEL], [{ ...PANEL, name: 'Y' }]);
+    results([PANEL], COUNTRY, [{ ...PANEL, name: 'Y' }]);
     await updatePanel(
       { siteId: SITE, panelId: PANEL.id, set: { name: 'Y' } },
       { actor: 'system', notes: 'Site layout demo: moved' },
@@ -254,9 +270,156 @@ describe('panels', () => {
   });
 });
 
+describe('Continuous Load (%) (R11)', () => {
+  function insertedCapacity(table: unknown): unknown {
+    const op = state.ops.find((o) => o.op === 'insert' && o.table === table);
+    const values = op?.calls.find(([m]) => m === 'values')?.[1][0] as Record<string, unknown>;
+    return values['maxContinuousKw'];
+  }
+
+  it('computes a new panel at the site country default: 80 in the US, 100 in Germany', async () => {
+    const values = {
+      siteId: SITE,
+      name: 'Board',
+      breakerRatingAmps: 125,
+      voltageV: 230,
+      phases: 3,
+    } as never;
+    results(COUNTRY, [PANEL]);
+    await createPanel(values, CTX);
+    expect(Number(insertedCapacity(panels))).toBeCloseTo(69);
+    state.ops = [];
+    results([{ country: 'DE' }], [PANEL]);
+    await createPanel(values, CTX);
+    expect(Number(insertedCapacity(panels))).toBeCloseTo(86.25);
+    state.ops = [];
+    // An unknown country counts at 80 percent (fail closed).
+    results([{ country: null }], [PANEL]);
+    await createPanel(values, CTX);
+    expect(Number(insertedCapacity(panels))).toBeCloseTo(69);
+  });
+
+  it('takes a set percent over the country default', async () => {
+    results([{ country: 'DE' }], [PANEL]);
+    await createPanel(
+      {
+        siteId: SITE,
+        name: 'Board',
+        breakerRatingAmps: 125,
+        voltageV: 230,
+        phases: 3,
+        continuousLoadPercent: 70,
+      },
+      CTX,
+    );
+    expect(Number(insertedCapacity(panels))).toBeCloseTo(60.375);
+  });
+
+  it('computes a new circuit at its panel and the site country', async () => {
+    results([{ voltageV: 230, phases: 3, siteId: SITE, country: 'Germany' }], [CIRCUIT]);
+    await createCircuit(SITE, { panelId: 'pnl_1', name: 'C', breakerRatingAmps: 115 }, CTX);
+    // Discussion 64: the 115 A circuit is usable at 115 A in Germany.
+    expect(Number(insertedCapacity(circuits))).toBeCloseTo(79.35);
+  });
+
+  it('refuses 49 and 101 and a fraction before any write', async () => {
+    for (const percent of [49, 101, 80.5]) {
+      state.ops = [];
+      const err = await refusal(
+        createPanel(
+          {
+            siteId: SITE,
+            name: 'Board',
+            breakerRatingAmps: 125,
+            continuousLoadPercent: percent,
+          },
+          CTX,
+        ),
+      );
+      expect(err.field).toBe('continuousLoadPercent');
+      expect(state.ops).toHaveLength(0);
+      const circuitErr = await refusal(
+        updateCircuit(
+          {
+            siteId: SITE,
+            circuitId: 'cir_1',
+            existing: CIRCUIT,
+            set: { continuousLoadPercent: percent },
+          },
+          CTX,
+        ),
+      );
+      expect(circuitErr.field).toBe('continuousLoadPercent');
+    }
+    expect(writeAuditMock).not.toHaveBeenCalled();
+  });
+
+  it('audits a changed percent with the new capacity', async () => {
+    const updated = { ...PANEL, continuousLoadPercent: 100, maxContinuousKw: '48' };
+    results(COUNTRY, [updated]);
+    await updatePanel(
+      {
+        siteId: SITE,
+        panelId: PANEL.id,
+        existing: PANEL,
+        set: { continuousLoadPercent: 100 },
+      },
+      CTX,
+    );
+    const update = state.ops.find((o) => o.op === 'update' && o.table === panels);
+    const set = update?.calls.find(([m]) => m === 'set')?.[1][0] as Record<string, unknown>;
+    // 200 A x 240 V at 100 percent.
+    expect(Number(set['maxContinuousKw'])).toBeCloseTo(48);
+    expect(auditArgs()).toMatchObject({
+      before: { continuousLoadPercent: null, maxContinuousKw: '38.4' },
+      after: { continuousLoadPercent: 100, maxContinuousKw: '48' },
+    });
+  });
+
+  it('recomputes the tree of a site whose country changed and audits the changed rows', async () => {
+    // A US site moved to Germany: the panel and circuit without their own percent
+    // rise to 100 percent; a circuit set to 80 keeps its capacity.
+    results(
+      [{ country: 'DE' }],
+      [PANEL],
+      [],
+      [CIRCUIT, { ...CIRCUIT, id: 'cir_2', continuousLoadPercent: 80 }],
+      [],
+      [{ unitId: 'unt_1' }],
+    );
+    const changed = await recomputeSiteContinuousCapacity(db, SITE, CTX, {
+      countryBefore: 'US',
+    });
+    expect(changed).toEqual({ panelIds: ['pnl_1'], circuitIds: ['cir_1'], unitIds: ['unt_1'] });
+    const sets = state.ops
+      .filter((o) => o.op === 'update')
+      .map((o) => [o.table, o.calls.find(([m]) => m === 'set')?.[1][0]]);
+    expect(sets).toHaveLength(2);
+    expect(Number((sets[0]?.[1] as Record<string, unknown>)['maxContinuousKw'])).toBeCloseTo(48);
+    expect(Number((sets[1]?.[1] as Record<string, unknown>)['maxContinuousKw'])).toBeCloseTo(9.6);
+    expect(auditArgs()).toMatchObject({
+      action: 'load_management_changed',
+      before: {
+        country: 'US',
+        continuousLoadDefaultPercent: 80,
+        maxContinuousKw: { pnl_1: '38.4', cir_1: '7.68' },
+      },
+      after: { country: 'DE', continuousLoadDefaultPercent: 100, unitBudgetsAtDefault: ['unt_1'] },
+    });
+  });
+
+  it('writes and audits nothing when the country leaves every capacity as it is', async () => {
+    results(COUNTRY, [PANEL], [CIRCUIT]);
+    const changed = await recomputeSiteContinuousCapacity(db, SITE, CTX);
+    expect(changed).toEqual({ panelIds: [], circuitIds: [], unitIds: [] });
+    expect(state.ops.some((o) => o.op === 'update')).toBe(false);
+    expect(writeAuditMock).not.toHaveBeenCalled();
+  });
+});
+
 describe('circuits', () => {
   it('creates a circuit and audits it on the site', async () => {
-    results([CIRCUIT]);
+    results(CIRCUIT_PANEL, [CIRCUIT]);
     const created = await createCircuit(SITE, { panelId: 'pnl_1', name: 'C1' } as never, CTX);
     expect(created).toEqual(CIRCUIT);
     expect(auditArgs()).toMatchObject({
@@ -267,13 +430,13 @@ describe('circuits', () => {
   });
 
   it('skips the audit when ifMissing finds the id taken', async () => {
-    results([]);
+    results(CIRCUIT_PANEL, []);
     expect(await createCircuit(SITE, CIRCUIT, CTX, { ifMissing: true })).toBeNull();
     expect(writeAuditMock).not.toHaveBeenCalled();
   });
 
   it('updates a circuit and audits the changed fields', async () => {
-    results([{ ...CIRCUIT, breakerRatingAmps: 50 }]);
+    results(CIRCUIT_PANEL, [{ ...CIRCUIT, breakerRatingAmps: 50 }]);
     await updateCircuit(
       { siteId: SITE, circuitId: 'cir_1', existing: CIRCUIT, set: { breakerRatingAmps: 50 } },
       CTX,
@@ -502,13 +665,14 @@ describe('transformers', () => {
 describe('panel transformer links', () => {
   it('links a top-level panel to a rated service transformer of the site', async () => {
     const updated = { ...PANEL, transformerId: SERVICE.id };
-    results([SERVICE], [updated]);
+    results([SERVICE], COUNTRY, [updated]);
     await updatePanel(
       { siteId: SITE, panelId: PANEL.id, existing: PANEL, set: { transformerId: SERVICE.id } },
       CTX,
     );
     expect(state.ops.map((o) => [o.op, o.table])).toEqual([
       ['select', transformers],
+      ['select', sites],
       ['update', panels],
     ]);
     expect(auditArgs()).toMatchObject({
@@ -518,7 +682,7 @@ describe('panel transformer links', () => {
   });
 
   it('links a sub-panel to the step-down unit fed from its parent', async () => {
-    results([STEP_DOWN], [{ ...SUB_PANEL, transformerId: STEP_DOWN.id }]);
+    results([STEP_DOWN], COUNTRY, [{ ...SUB_PANEL, transformerId: STEP_DOWN.id }]);
     const row = await updatePanel(
       {
         siteId: SITE,
@@ -533,12 +697,16 @@ describe('panel transformer links', () => {
 
   it('clears a link without a lookup', async () => {
     const linked = { ...PANEL, transformerId: SERVICE.id };
-    results([{ ...PANEL, transformerId: null }]);
+    results(COUNTRY, [{ ...PANEL, transformerId: null }]);
     await updatePanel(
       { siteId: SITE, panelId: PANEL.id, existing: linked, set: { transformerId: null } },
       CTX,
     );
-    expect(state.ops.map((o) => o.op)).toEqual(['update']);
+    // No transformer lookup: only the site country for the capacity.
+    expect(state.ops.map((o) => [o.op, o.table])).toEqual([
+      ['select', sites],
+      ['update', panels],
+    ]);
   });
 
   it('refuses a transformer of another site, an unrated one and a wrong kind', async () => {

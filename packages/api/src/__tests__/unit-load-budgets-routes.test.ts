@@ -43,6 +43,7 @@ function makeChain(): Record<string, unknown> {
 }
 
 vi.mock('@evtivity/database', () => ({
+  readSiteCountry: vi.fn(async () => 'US'),
   db: { select: vi.fn(() => makeChain()) },
   chargingStations: {},
   stationUnits: {},
@@ -92,7 +93,7 @@ const acBudget = {
   maxCurrentA: 32,
   phases: 3,
   maxPowerKw: null,
-  ratedContinuous: false,
+  continuousLoadPercent: null,
 };
 
 describe('Station Unit budget routes', () => {
@@ -127,7 +128,9 @@ describe('Station Unit budget routes', () => {
       { id: UNIT, name: 'Box 1', evseNumbers: [1, 2] },
       { id: 'unt_000000000002', name: 'Box 2', evseNumbers: [3, 4] },
     ]);
-    tree.readUnitLoadBudgets.mockResolvedValue([acBudget]);
+    tree.readUnitLoadBudgets.mockResolvedValue([
+      { ...acBudget, continuousLoad: { percent: 80, source: 'country' } },
+    ]);
     tree.circuitPhaseDefault.mockResolvedValue(3);
     tree.unitChargingKind.mockResolvedValueOnce('ac').mockResolvedValueOnce('mixed');
     const res = await app.inject({
@@ -152,7 +155,8 @@ describe('Station Unit budget routes', () => {
             maxCurrentA: 32,
             phases: 3,
             maxPowerKw: null,
-            ratedContinuous: false,
+            continuousLoadPercent: null,
+            continuousLoad: { percent: 80, source: 'country' },
           },
         },
         {
@@ -202,7 +206,7 @@ describe('Station Unit budget routes', () => {
         siteId: SITE,
         stationId: STATION,
         unitId: UNIT,
-        budget: { kind: 'ac', maxCurrentA: 32, ratedContinuous: false },
+        budget: { kind: 'ac', maxCurrentA: 32, continuousLoadPercent: null },
       },
       expect.objectContaining({ actor: 'operator', actorUserId: USER }),
     );
@@ -220,18 +224,20 @@ describe('Station Unit budget routes', () => {
     tree.setUnitLoadBudget.mockResolvedValue({
       ok: true,
       changed: true,
-      budget: { ...acBudget, ratedContinuous: true },
+      budget: { ...acBudget, continuousLoadPercent: 100 },
     });
     const res = await app.inject({
       method: 'PUT',
       url: BUDGET_URL,
       headers: auth,
-      payload: { kind: 'dc', maxPowerKw: 50, ratedContinuous: true },
+      payload: { kind: 'dc', maxPowerKw: 50, continuousLoadPercent: 100 },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ ratedContinuous: true });
+    expect(res.json()).toMatchObject({ continuousLoadPercent: 100 });
     expect(tree.setUnitLoadBudget).toHaveBeenCalledWith(
-      expect.objectContaining({ budget: { kind: 'dc', maxPowerKw: 50, ratedContinuous: true } }),
+      expect.objectContaining({
+        budget: { kind: 'dc', maxPowerKw: 50, continuousLoadPercent: 100 },
+      }),
       expect.anything(),
     );
   });

@@ -29,12 +29,15 @@ import { PanelFacts } from './PanelFacts';
 import { StationBody } from './StationBody';
 import { TransformerFacts } from './TransformerFacts';
 import { UnitCard } from './UnitCard';
+import { SiblingNavButtons } from './SiblingNavButtons';
+import { infrastructureSiblings } from './infrastructure-siblings';
 import {
   type DetailNode,
   type DetailUnmanaged,
   findCircuit,
   findCircuitPanel,
   findNode,
+  findStationPath,
   findUnmanaged,
 } from './infrastructure-detail-tree';
 import { type PaneBadge, stationBadges } from './station-badges';
@@ -55,6 +58,7 @@ export function InfrastructureDetail({
   canWrite,
   strategy,
   onRefresh,
+  onSelect,
 }: {
   siteId: string;
   selection: InfrastructureSelection | null;
@@ -64,6 +68,8 @@ export function InfrastructureDetail({
   canWrite: boolean;
   strategy: LoadAllocationStrategy | undefined;
   onRefresh: () => void;
+  /** The tree's selection setter: the previous and next arrows move the selection through it. */
+  onSelect: (selection: InfrastructureSelection) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -171,8 +177,10 @@ export function InfrastructureDetail({
     stationId = station.id;
     body = (
       <StationBody
+        key={station.id}
         siteId={siteId}
         station={station}
+        path={findStationPath(hierarchy, station.id)}
         strategy={strategy}
         canWrite={canWrite}
         initialCheckOpen={
@@ -271,7 +279,7 @@ export function InfrastructureDetail({
     title = circuit.name;
     panelId = panel?.id ?? null;
     circuitId = circuit.id;
-    body = <CircuitFacts circuit={circuit} />;
+    body = <CircuitFacts circuit={circuit} panel={panel} />;
     if (canWrite) {
       actions = (
         <>
@@ -307,7 +315,15 @@ export function InfrastructureDetail({
   } else if (selection.kind === 'unit') {
     const station = stations.find((s) => s.id === selection.stationId);
     if (station == null) return notFound;
-    return <UnitCard siteId={siteId} station={station} unitId={selection.id} canWrite={canWrite} />;
+    return (
+      <UnitCard
+        siteId={siteId}
+        station={station}
+        unitId={selection.id}
+        canWrite={canWrite}
+        onSelect={onSelect}
+      />
+    );
   } else {
     const load = findUnmanaged(hierarchy, selection.id);
     if (load == null) return notFound;
@@ -342,6 +358,15 @@ export function InfrastructureDetail({
     }
   }
 
+  // The arrows on every transformer, panel, circuit and station header; an unmanaged load has none.
+  const siblingNav =
+    selection.kind === 'unmanaged' ? null : (
+      <SiblingNavButtons
+        siblings={infrastructureSiblings(selection, hierarchy, stations, transformers)}
+        current={selection}
+        onSelect={onSelect}
+      />
+    );
   const panelNode = panelId != null ? findNode(hierarchy, panelId) : null;
   const circuit = circuitId != null ? findCircuit(hierarchy, circuitId) : null;
   const selectedStation = stationId != null ? stations.find((s) => s.id === stationId) : null;
@@ -353,6 +378,7 @@ export function InfrastructureDetail({
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CardTitle className="min-w-0 truncate">{title}</CardTitle>
+          {siblingNav}
           {badges.map((b) => (
             <Badge
               key={b.testId}
@@ -365,7 +391,7 @@ export function InfrastructureDetail({
             </Badge>
           ))}
         </div>
-        {actions != null && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">{actions}</div>
       </CardHeader>
       <CardContent className="space-y-3">{body}</CardContent>
 

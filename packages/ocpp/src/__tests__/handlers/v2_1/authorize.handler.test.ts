@@ -40,7 +40,11 @@ const selectFn = vi.fn(() => ({ from: fromFn }));
 const isRoamingEnabledMock = vi.fn().mockResolvedValue(false);
 const isSiteFreeVendEnabledByStationMock = vi.fn().mockResolvedValue(false);
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  // The real station token rule, on this file's mocked driverTokens.
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../../../database/src/lib/station-token-match.js',
+  )),
   db: {
     select: selectFn,
     insert: vi.fn(() => ({ values: insertValuesFn })),

@@ -50,6 +50,9 @@ export const panels = pgTable(
     // sub-panel (L1, L2, L3, L1L2, L1L3, L2L3). Null: unknown, its load counts
     // in full on every phase of the parent.
     phaseConnections: varchar('phase_connections', { length: 10 }),
+    // Continuous Load (%): the share of the rating a continuous load may use,
+    // 50 to 100. Null: the default of the site's country.
+    continuousLoadPercent: smallint('continuous_load_percent'),
     maxContinuousKw: numeric('max_continuous_kw').notNull(),
     safetyMarginKw: numeric('safety_margin_kw').notNull().default('0'),
     oversubscriptionRatio: numeric('oversubscription_ratio').notNull().default('1.0'),
@@ -71,6 +74,10 @@ export const panels = pgTable(
     check(
       'panels_phase_connections_check',
       sql`${table.phaseConnections} IS NULL OR ${table.phaseConnections} IN ('L1', 'L2', 'L3', 'L1L2', 'L1L3', 'L2L3')`,
+    ),
+    check(
+      'panels_continuous_load_percent_check',
+      sql`${table.continuousLoadPercent} IS NULL OR ${table.continuousLoadPercent} BETWEEN 50 AND 100`,
     ),
   ],
 );
@@ -142,6 +149,9 @@ export const circuits = pgTable(
       .references(() => panels.id, { onDelete: 'cascade' }),
     name: varchar('name', { length: 255 }).notNull(),
     breakerRatingAmps: integer('breaker_rating_amps').notNull(),
+    // Continuous Load (%): the share of the rating a continuous load may use,
+    // 50 to 100. Null: the default of the site's country.
+    continuousLoadPercent: smallint('continuous_load_percent'),
     maxContinuousKw: numeric('max_continuous_kw').notNull(),
     phaseConnections: varchar('phase_connections', { length: 10 }),
     // Voltage of the circuit when it differs from its single-phase panel (a
@@ -161,6 +171,10 @@ export const circuits = pgTable(
     check(
       'circuits_phase_rotation_check',
       sql`${table.phaseRotation} IS NULL OR ${table.phaseRotation} IN ('RST', 'RTS', 'SRT', 'STR', 'TRS', 'TSR')`,
+    ),
+    check(
+      'circuits_continuous_load_percent_check',
+      sql`${table.continuousLoadPercent} IS NULL OR ${table.continuousLoadPercent} BETWEEN 50 AND 100`,
     ),
   ],
 );
@@ -409,8 +423,8 @@ export const stationUnitLoadBudgets = pgTable(
     maxCurrentA: numeric('max_current_a', { precision: 5, scale: 1 }),
     phases: smallint('phases'),
     maxPowerKw: numeric('max_power_kw', { precision: 8, scale: 2 }),
-    /** The box's device is rated for continuous load: it counts at 100 percent, else 80. */
-    ratedContinuous: boolean('rated_continuous').notNull().default(false),
+    /** Continuous Load (%) of the box's fuse or breaker, 50 to 100. Null: the site country default. */
+    continuousLoadPercent: smallint('continuous_load_percent'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -424,6 +438,10 @@ export const stationUnitLoadBudgets = pgTable(
     check(
       'station_unit_load_budgets_shape_check',
       sql`(${table.kind} = 'ac' AND ${table.maxCurrentA} IS NOT NULL AND ${table.phases} IS NOT NULL AND ${table.maxCurrentA} BETWEEN 6 AND 1000 AND ${table.phases} IN (1, 3) AND ${table.maxPowerKw} IS NULL) OR (${table.kind} = 'dc' AND ${table.maxPowerKw} IS NOT NULL AND ${table.maxPowerKw} > 0 AND ${table.maxPowerKw} <= 5000 AND ${table.maxCurrentA} IS NULL AND ${table.phases} IS NULL)`,
+    ),
+    check(
+      'station_unit_load_budgets_continuous_load_percent_check',
+      sql`${table.continuousLoadPercent} IS NULL OR ${table.continuousLoadPercent} BETWEEN 50 AND 100`,
     ),
   ],
 );

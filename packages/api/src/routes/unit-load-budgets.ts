@@ -11,6 +11,7 @@ import {
   circuitPhaseDefault,
   clearUnitLoadBudget,
   readStationUnits,
+  readSiteCountry,
   readUnitLoadBudgets,
   setUnitLoadBudget,
   unitChargingKind,
@@ -29,6 +30,12 @@ import { replanSiteAfterWrite } from '../lib/site-plan-stale.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { loadTreeContext } from '../lib/load-management-audit.js';
 import { sendFieldError, withTreeValidation } from '../lib/load-tree-validation.js';
+import {
+  continuousLoadFields,
+  continuousLoadItem,
+  continuousLoadPercentField,
+  continuousLoadPercentItem,
+} from '../lib/continuous-load-schema.js';
 
 // Station Unit budgets: the most one physical charger box of a station takes,
 // shared by its EVSEs. Written only through the load management tree writer.
@@ -46,7 +53,7 @@ const putBudgetBody = z.object({
   kind: z
     .enum(['ac', 'dc'])
     .describe(
-      'ac: a fuse rating per phase (maxCurrentA, phases); dc: a power rating (maxPowerKw). Load management holds the unit to 80 percent of the rating, or 100 percent when ratedContinuous is true',
+      'ac: a fuse rating per phase (maxCurrentA, phases); dc: a power rating (maxPowerKw). Load management holds the unit to its Continuous Load (%) of the rating (continuousLoadPercent, else the site country default)',
     ),
   maxCurrentA: z
     .number()
@@ -54,7 +61,7 @@ const putBudgetBody = z.object({
     .max(1000)
     .optional()
     .describe(
-      'AC only: the fuse or breaker rating of the unit, A per phase (7.5 to 1000, 0.1 A steps); the unit draws at most 80 percent of it, which must reach the 6 A an AC session needs',
+      'AC only: the fuse or breaker rating of the unit, A per phase (7.5 to 1000, 0.1 A steps); the unit draws at most its Continuous Load (%) of it, which must reach the 6 A an AC session needs',
     ),
   phases: z
     .union([z.literal(1), z.literal(3)])
@@ -68,14 +75,9 @@ const putBudgetBody = z.object({
     .max(5000)
     .optional()
     .describe(
-      'DC only: the power rating of the unit in kW (0.01 to 5000, 0.01 kW steps); the unit draws at most 80 percent of it',
+      'DC only: the power rating of the unit in kW (0.01 to 5000, 0.01 kW steps); the unit draws at most its Continuous Load (%) of it',
     ),
-  ratedContinuous: z
-    .boolean()
-    .optional()
-    .describe(
-      'The fuse, breaker or device of the unit is rated for continuous load at 100 percent of its rating: load management then holds the unit to 100 percent instead of 80 percent. Left out: false',
-    ),
+  continuousLoadPercent: continuousLoadPercentField,
 });
 
 const budgetItem = z
@@ -86,18 +88,17 @@ const budgetItem = z
       .number()
       .nullable()
       .describe(
-        'AC: the fuse rating of the unit, A per phase; the unit draws at most 80 percent of it',
+        'AC: the fuse rating of the unit, A per phase; the unit draws at most its Continuous Load (%) of it',
       ),
     phases: z.number().int().nullable().describe('AC: the phases the budget counts (1 or 3)'),
     maxPowerKw: z
       .number()
       .nullable()
-      .describe('DC: the power rating of the unit in kW; the unit draws at most 80 percent of it'),
-    ratedContinuous: z
-      .boolean()
       .describe(
-        'The unit is rated for continuous load: it draws at most 100 percent of its rating, not 80 percent',
+        'DC: the power rating of the unit in kW; the unit draws at most its Continuous Load (%) of it',
       ),
+    continuousLoadPercent: continuousLoadPercentItem,
+    continuousLoad: continuousLoadItem,
   })
   .loose();
 
@@ -203,7 +204,7 @@ function budgetFromBody(
         kind: 'ac',
         maxCurrentA: body.maxCurrentA,
         ...(body.phases != null ? { phases: body.phases } : {}),
-        ratedContinuous: body.ratedContinuous === true,
+        continuousLoadPercent: body.continuousLoadPercent ?? null,
       },
     };
   }
@@ -219,7 +220,7 @@ function budgetFromBody(
     budget: {
       kind: 'dc',
       maxPowerKw: body.maxPowerKw,
-      ratedContinuous: body.ratedContinuous === true,
+      continuousLoadPercent: body.continuousLoadPercent ?? null,
     },
   };
 }
@@ -286,7 +287,8 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
                     maxCurrentA: budget.maxCurrentA,
                     phases: budget.phases,
                     maxPowerKw: budget.maxPowerKw,
-                    ratedContinuous: budget.ratedContinuous,
+                    continuousLoadPercent: budget.continuousLoadPercent,
+                    continuousLoad: budget.continuousLoad,
                   },
           };
         }),
@@ -353,7 +355,7 @@ export function unitLoadBudgetRoutes(app: FastifyInstance): void {
         maxCurrentA: budget.maxCurrentA,
         phases: budget.phases,
         maxPowerKw: budget.maxPowerKw,
-        ratedContinuous: budget.ratedContinuous,
+        ...continuousLoadFields(budget.continuousLoadPercent, await readSiteCountry(id)),
         changed: result.value.changed,
       };
     },

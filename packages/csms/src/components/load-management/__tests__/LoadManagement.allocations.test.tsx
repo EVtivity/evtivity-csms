@@ -222,9 +222,10 @@ describe('LoadManagement allocations history', () => {
     await openHistory();
 
     expect(await screen.findByText('loadManagement.priorityBased')).toBeTruthy();
-    expect(screen.getByText(/loadManagement\.historyDraw/).textContent).toContain('12.5');
-    expect(screen.getByText(/loadManagement\.historyAvailable/).textContent).toContain('7.5');
-    expect(screen.getByText(/loadManagement\.historyLimit/).textContent).toContain('20');
+    const text = document.body.textContent;
+    expect(text).toContain('loadManagement.barDraw12.5 kW');
+    expect(text).toContain('loadManagement.historyAvailableLabel7.5 kW');
+    expect(text).toContain('loadManagement.historySiteLimitLabel20.0 kW');
   });
 
   it('shows loading, then an error with Retry, never the empty text', async () => {

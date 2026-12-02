@@ -187,6 +187,7 @@ vi.mock('@evtivity/services/load-limit-records', async (importOriginal) => ({
 
 vi.mock('@evtivity/services/load-management-site-status', () => ({
   stationConnectedKw: vi.fn(() => 0),
+  stationConnectedParts: vi.fn(() => ({ totalKw: 0, evses: [], units: [] })),
   getSitePowerStatus: vi.fn().mockResolvedValue({
     totalDrawKw: 50,
     stations: [

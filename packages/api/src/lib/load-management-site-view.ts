@@ -15,14 +15,19 @@ import {
   parseUnboundBreach,
 } from '@evtivity/database';
 import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
+import { LOAD_ALLOCATION_REASONS } from '@evtivity/lib/load-allocation-reasons';
 import { loadManagementDefaultProfileId } from '@evtivity/lib/charging-profile-ids';
-import { nodeCapacityKw } from '@evtivity/services/load-management-rules';
+import { nodeCapacityKw, ownFixedKw } from '@evtivity/services/load-management-rules';
 import { evseDefaultViews } from '@evtivity/services/load-limit-views';
 import { type AppliedAllocation } from '@evtivity/services/load-limit-records';
 import { buildEvseDefaultProfile } from '@evtivity/services/evse-limit-profiles';
 import { stationChargingKind } from '@evtivity/lib/connector-power';
-import { stationConnectedKw } from '@evtivity/services/load-management-site-status';
+import {
+  stationConnectedParts,
+  type StationConnectedParts,
+} from '@evtivity/services/load-management-site-status';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
+import { continuousLoadItem } from './continuous-load-schema.js';
 
 // The site load management view of GET /v1/sites/:id/load-management: the reply
 // schemas, the hierarchy annotations and the station items.
@@ -44,6 +49,10 @@ const hierarchyCircuitSchema = z
     id: z.string().describe('Circuit ID'),
     name: z.string().describe('Circuit name'),
     maxContinuousKw: z.number().describe('Maximum continuous power capacity in kW'),
+    totalConnectedKw: z
+      .number()
+      .describe('Sum of the connected station capacity on this circuit in kW'),
+    continuousLoad: continuousLoadItem.nullable(),
     currentDrawKw: z.number().describe('Current power draw in kW'),
     availableKw: z.number().describe('Available power capacity in kW'),
     voltageV: z
@@ -79,10 +88,23 @@ const hierarchyNodeSchema = z
     id: z.string().describe('Node ID'),
     name: z.string().describe('Node name'),
     maxContinuousKw: z.number().describe('Maximum continuous power capacity in kW'),
+    continuousLoad: continuousLoadItem
+      .nullable()
+      .describe('Panels: the Continuous Load (%) of the capacity; null for a transformer'),
     safetyMarginKw: z.number().describe('Safety margin reserved from capacity in kW'),
     unmanagedLoadKw: z.number().describe('Unmanaged load drawing from this node in kW'),
     currentDrawKw: z.number().describe('Current power draw in kW'),
     availableKw: z.number().describe('Available power capacity in kW'),
+    capacityKw: z
+      .number()
+      .describe(
+        'Usable capacity in kW as the allocation counts it: maxContinuousKw less safetyMarginKw, plus supplyCreditKw up to what the circuits and sub-panels below can carry',
+      ),
+    ownFixedKw: z
+      .number()
+      .describe(
+        'Fixed load of the node itself in kW (its unmanaged loads, battery grid charging and reserved local generation); currentDrawKw is this plus the draw of every circuit and sub-panel below',
+      ),
     utilization: z.number().describe('Utilization ratio (0 to 1)'),
     totalConnectedKw: z.number().describe('Sum of connected station capacity in kW'),
     phaseConnections: z
@@ -191,10 +213,35 @@ const loadStationItem = z
         profileId: z.number().int().describe('Charging profile id of the station limit'),
         profile: z.record(z.string(), z.unknown()).describe('The SetChargingProfile sent'),
         limitAt: z.string().nullable().describe('When the limit was last sent (ISO 8601)'),
+        voltageV: z.number().describe('Circuit voltage the limit in A is converted with, V'),
+        phases: z.number().int().describe('Phases the limit in A is converted with'),
       })
       .nullable()
       .describe(
         'The station limit load management holds the station to; null on EVSE Default Limits or while unmanaged',
+      ),
+    limitRecords: z
+      .object({
+        kind: z
+          .enum(['station_limit', 'evse_defaults'])
+          .describe('How the records hold the station: one station limit, or one default per EVSE'),
+        records: z
+          .array(
+            z.object({
+              evseNumber: z
+                .number()
+                .int()
+                .describe('EVSE number of the record; 0 for the station limit'),
+              status: z
+                .enum(['accepted', 'awaiting', 'refused', 'lost', 'unknown'])
+                .describe('In force, waiting for the reply, refused, unanswered or unknown'),
+            }),
+          )
+          .describe('The state of each limit record load management holds for the station'),
+      })
+      .nullable()
+      .describe(
+        'The limit records of the station and the state of each reply; null while load management sends the station nothing',
       ),
     currentDrawKw: z.number().describe('Current power draw in kW'),
     maxPowerKw: z
@@ -205,6 +252,71 @@ const loadStationItem = z
       .describe(
         'The most the station can draw as load management counts it, in kW: the highest connector rating of each EVSE, the EVSEs of a unit with a load budget held to 80 percent of it (100 percent when rated for continuous load); 0 while an EVSE has no rating',
       ),
+    maxPowerParts: z
+      .object({
+        evses: z
+          .array(
+            z
+              .object({
+                evseNumber: z.number().int().nullable().describe('OCPP EVSE number'),
+                unitId: z.string().nullable().describe('Station unit of the EVSE, or null'),
+                kw: z
+                  .number()
+                  .nullable()
+                  .describe('Highest connector rating of the EVSE in kW; null when unrated'),
+              })
+              .loose(),
+          )
+          .describe('Each EVSE at its highest connector rating'),
+        units: z
+          .array(
+            z
+              .object({
+                unitId: z.string().describe('Station unit with a load budget'),
+                evseKw: z.number().describe('Summed ratings of its EVSEs in kW'),
+                capKw: z
+                  .number()
+                  .nullable()
+                  .describe('Continuous limit of its budget in kW; null when it cannot be told'),
+                unitName: z.string().nullable().describe('Name of the unit'),
+                kind: z.enum(['ac', 'dc']).describe('Kind of the budget'),
+                ratingA: z
+                  .number()
+                  .nullable()
+                  .describe('Fuse rating of an AC budget, A per phase; null for DC'),
+                ratingKw: z.number().nullable().describe('Power rating of a DC budget, kW'),
+                continuousFactor: z
+                  .number()
+                  .describe(
+                    'Share of the rating a continuous load may use: the Continuous Load (%) as a factor',
+                  ),
+                continuousPercent: z
+                  .number()
+                  .int()
+                  .describe('Continuous Load (%) of the box, 50 to 100'),
+                continuousSource: z
+                  .enum(['set', 'country'])
+                  .describe(
+                    'set: the value set on the box; country: the default of the site country',
+                  ),
+                voltageV: z
+                  .number()
+                  .nullable()
+                  .describe('Circuit voltage of an AC cap, V; null for DC'),
+                phaseFactor: z
+                  .number()
+                  .nullable()
+                  .describe('Phase factor of an AC cap (1, √3 or 3); null for DC'),
+              })
+              .loose(),
+          )
+          .describe('Each unit with a load budget, its EVSEs held to the lower of the two'),
+      })
+      .loose()
+      .nullable()
+      .describe(
+        'The parts stationMaxKw adds up, for the calculation the CSMS shows; null when the station has no connector rows',
+      ),
     allocatedLimitKw: z
       .number()
       .nullable()
@@ -213,6 +325,12 @@ const loadStationItem = z
       .boolean()
       .describe(
         'True when allocatedLimitKw is power load management keeps for the station (offline with an active session, or its last limit not confirmed) as a fixed load, not a limit sent to it',
+      ),
+    allocationLimitedBy: z
+      .enum(LOAD_ALLOCATION_REASONS)
+      .nullable()
+      .describe(
+        'What held allocatedLimitKw (circuit_limit, panel_limit, transformer_limit, station_share, station_max, unit_budget, tariff_limit, reserved, idle and so on); null when unmanaged or not known',
       ),
     loadPriority: z.number().describe('Load priority from 1 (lowest) to 10 (highest)'),
     loadMinPowerKw: z
@@ -463,17 +581,21 @@ function hierarchyStations(nodes: readonly HierarchyNode[]): HierarchyStation[] 
 }
 
 /** Connected kW of each station of the tree, its Station Units held to their budgets. */
-export async function connectedKwByStation(
-  nodes: readonly HierarchyNode[],
-): Promise<{ connected: Map<string, number>; kinds: Map<string, 'ac' | 'dc'> }> {
+export async function connectedKwByStation(nodes: readonly HierarchyNode[]): Promise<{
+  connected: Map<string, number>;
+  parts: Map<string, StationConnectedParts>;
+  kinds: Map<string, 'ac' | 'dc'>;
+}> {
   const stations = new Map(hierarchyStations(nodes).map((s) => [s.id, s]));
   const connected = new Map<string, number>();
+  const parts = new Map<string, StationConnectedParts>();
   const kinds = new Map<string, 'ac' | 'dc'>();
-  if (stations.size === 0) return { connected, kinds };
+  if (stations.size === 0) return { connected, parts, kinds };
   const rows = await db
     .select({
       stationId: evses.stationId,
       evseDbId: evses.id,
+      evseNumber: evses.evseId,
       unitId: evses.unitId,
       connectorType: connectors.connectorType,
       maxPowerKw: connectors.maxPowerKw,
@@ -484,18 +606,17 @@ export async function connectedKwByStation(
   for (const [id, station] of stations) {
     const stationRows = rows.filter((r) => r.stationId === id);
     if (stationRows.length === 0) continue;
-    connected.set(
-      id,
-      stationConnectedKw(
-        stationRows,
-        station.unitBudgets ?? [],
-        station.circuitVoltageV,
-        station.circuitPhases ?? 1,
-      ),
+    const stationParts = stationConnectedParts(
+      stationRows,
+      station.unitBudgets ?? [],
+      station.circuitVoltageV,
+      station.circuitPhases ?? 1,
     );
+    connected.set(id, stationParts.totalKw);
+    parts.set(id, stationParts);
     kinds.set(id, stationChargingKind(stationRows));
   }
-  return { connected, kinds };
+  return { connected, parts, kinds };
 }
 
 /**
@@ -596,10 +717,13 @@ export function annotateHierarchy(
       id: node.id,
       name: node.name,
       maxContinuousKw: node.maxContinuousKw,
+      continuousLoad: node.continuousLoad ?? null,
       safetyMarginKw: node.safetyMarginKw,
       unmanagedLoadKw: node.unmanagedLoadKw,
       currentDrawKw: node.currentDrawKw,
       availableKw,
+      capacityKw: effectiveCapacity,
+      ownFixedKw: ownFixedKw(node),
       utilization,
       totalConnectedKw,
       phases: node.phases,
@@ -632,6 +756,11 @@ export function annotateHierarchy(
           name: circuit.name,
           breakerRatingAmps: circuit.breakerRatingAmps,
           maxContinuousKw: circuit.maxContinuousKw,
+          continuousLoad: circuit.continuousLoad ?? null,
+          totalConnectedKw: circuit.stations.reduce(
+            (sum, s) => sum + (connectedKw.get(s.id) ?? s.maxPowerKw),
+            0,
+          ),
           currentDrawKw: circuit.currentDrawKw,
           availableKw: Math.max(0, circuit.maxContinuousKw - circuit.currentDrawKw),
           phaseConnections: circuit.phaseConnections,

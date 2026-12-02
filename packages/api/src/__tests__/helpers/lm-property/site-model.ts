@@ -30,7 +30,8 @@ import {
   type StationPowerInfo,
 } from '@evtivity/services/load-management-model';
 import {
-  CONTINUOUS_LOAD_FACTOR,
+  continuousRating,
+  NEC_CONTINUOUS_LOAD_PERCENT,
   circuitConductorPhases,
   effectiveCircuitVoltageV,
 } from '@evtivity/lib/load-allocation';
@@ -59,12 +60,12 @@ export interface SolarState {
 export const SITE_ID = 'sit_prop';
 
 export function circuitKw(breakerA: number, phases: number): number {
-  return (breakerA * PHASE_VOLTAGE_V * phases * CONTINUOUS_LOAD_FACTOR) / 1000;
+  return continuousRating(breakerA * PHASE_VOLTAGE_V * phases, NEC_CONTINUOUS_LOAD_PERCENT) / 1000;
 }
 
 export function panelPhaseKw(spec: SiteSpec): number {
   return Math.min(
-    (spec.panelBreakerA * PHASE_VOLTAGE_V * CONTINUOUS_LOAD_FACTOR) / 1000,
+    continuousRating(spec.panelBreakerA * PHASE_VOLTAGE_V, NEC_CONTINUOUS_LOAD_PERCENT) / 1000,
     spec.panelKw / 3,
   );
 }
@@ -163,7 +164,9 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
       maxCurrentA: u.budgetA,
       phases: u.phases,
       maxPowerKw: null,
-      ...(u.ratedContinuous === true ? { ratedContinuous: true } : {}),
+      ...(u.continuousLoadPercent != null
+        ? { continuousLoad: { percent: u.continuousLoadPercent, source: 'set' as const } }
+        : {}),
     })),
     usesUnits: model.units.length > 0,
     stationEvses,

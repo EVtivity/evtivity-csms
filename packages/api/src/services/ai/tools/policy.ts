@@ -115,6 +115,7 @@ export const PANEL_RATING_FIELDS = [
   'phaseConnections',
   'safetyMarginKw',
   'oversubscriptionRatio',
+  'continuousLoadPercent',
 ] as const;
 /**
  * The fields of an unmanaged load update that change the headroom of the
@@ -122,7 +123,12 @@ export const PANEL_RATING_FIELDS = [
  */
 export const UNMANAGED_LOAD_HEADROOM_FIELDS = ['estimatedDrawKw', 'panelId', 'circuitId'] as const;
 /** The same fields of a circuit update (security case 356). */
-export const CIRCUIT_RATING_FIELDS = ['breakerRatingAmps', 'voltageV', 'phaseConnections'] as const;
+export const CIRCUIT_RATING_FIELDS = [
+  'breakerRatingAmps',
+  'voltageV',
+  'phaseConnections',
+  'continuousLoadPercent',
+] as const;
 
 /** Keyed by OpenAPI operationId, grouped by tag. */
 export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {

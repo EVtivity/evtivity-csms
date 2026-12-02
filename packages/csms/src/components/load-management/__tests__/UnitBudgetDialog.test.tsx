@@ -101,7 +101,7 @@ describe('UnitBudgetDialog', () => {
       expect(apiMock.put).toHaveBeenCalledWith(URL, {
         kind: 'ac',
         maxCurrentA: 32,
-        ratedContinuous: false,
+        continuousLoadPercent: null,
       });
     });
     await waitFor(() => {
@@ -124,7 +124,7 @@ describe('UnitBudgetDialog', () => {
         kind: 'ac',
         maxCurrentA: 16,
         phases: 1,
-        ratedContinuous: false,
+        continuousLoadPercent: null,
       });
     });
   });
@@ -161,29 +161,76 @@ describe('UnitBudgetDialog', () => {
       expect(apiMock.put).toHaveBeenCalledWith(URL, {
         kind: 'dc',
         maxPowerKw: 150,
-        ratedContinuous: false,
+        continuousLoadPercent: null,
       });
     });
   });
 
-  it('sends a budget rated for continuous load and shows a stored one checked', async () => {
+  it('shows a stored Continuous Load (%) with its help text and sends it', async () => {
     apiMock.put.mockResolvedValue({});
     renderDialog({
       ...AC_UNIT,
-      budget: { kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null, ratedContinuous: true },
+      budget: {
+        kind: 'ac',
+        maxCurrentA: 32,
+        phases: 3,
+        maxPowerKw: null,
+        continuousLoadPercent: 100,
+      },
     });
-    const box = screen.getByLabelText<HTMLInputElement>('loadManagement.unitBudgetRatedContinuous');
-    expect(box.checked).toBe(true);
-    expect(screen.getByText('loadManagement.unitBudgetRatedContinuousHint')).toBeTruthy();
-    fireEvent.click(box);
-    fireEvent.click(box);
+    const field = screen.getByLabelText<HTMLInputElement>('loadManagement.continuousLoad');
+    expect(field.value).toBe('100');
+    expect(field.getAttribute('aria-describedby')).toContain('unit-budget-continuous-load-help');
+    expect(screen.getByText('loadManagement.continuousLoadHelp')).toBeTruthy();
     save();
     await waitFor(() => {
       expect(apiMock.put).toHaveBeenCalledWith(URL, {
         kind: 'ac',
         maxCurrentA: 32,
         phases: 3,
-        ratedContinuous: true,
+        continuousLoadPercent: 100,
+      });
+    });
+  });
+
+  it.each(['49', '101', '80.5'])(
+    'refuses a Continuous Load (%%) of %s before any request',
+    (value) => {
+      renderDialog(AC_UNIT);
+      fireEvent.change(screen.getByLabelText('loadManagement.unitBudgetMaxCurrent'), {
+        target: { value: '32' },
+      });
+      fireEvent.change(screen.getByLabelText('loadManagement.continuousLoad'), {
+        target: { value },
+      });
+      save();
+      expect(screen.getByText('loadManagement.continuousLoadInvalid')).toBeTruthy();
+      expect(apiMock.put).not.toHaveBeenCalled();
+    },
+  );
+
+  it('sends an emptied field as null, the site country default', async () => {
+    apiMock.put.mockResolvedValue({});
+    renderDialog({
+      ...AC_UNIT,
+      budget: {
+        kind: 'ac',
+        maxCurrentA: 32,
+        phases: 3,
+        maxPowerKw: null,
+        continuousLoadPercent: 90,
+      },
+    });
+    fireEvent.change(screen.getByLabelText('loadManagement.continuousLoad'), {
+      target: { value: '' },
+    });
+    save();
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith(URL, {
+        kind: 'ac',
+        maxCurrentA: 32,
+        phases: 3,
+        continuousLoadPercent: null,
       });
     });
   });

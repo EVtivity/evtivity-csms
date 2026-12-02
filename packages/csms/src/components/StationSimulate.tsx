@@ -141,14 +141,12 @@ export function StationSimulate({
           />
         </div>
         <div className="grid gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="sim-token" className="whitespace-nowrap">
-              {t('simulate.idToken')}
-            </Label>
-            <span className="text-xs text-muted-foreground">{t('simulate.tokenUsedBy')}</span>
-          </div>
+          <Label htmlFor="sim-token" className="whitespace-nowrap">
+            {t('simulate.idToken')}
+          </Label>
           <ClearableInput
             id="sim-token"
+            aria-describedby="sim-token-help"
             value={idToken}
             onChange={(v) => {
               setIdToken(v);
@@ -166,6 +164,9 @@ export function StationSimulate({
               {tokenError}
             </p>
           )}
+          <p id="sim-token-help" className="text-xs text-muted-foreground">
+            {t('simulate.tokenUsedBy')}
+          </p>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="sim-fault-mode">{t('simulate.faultMode')}</Label>

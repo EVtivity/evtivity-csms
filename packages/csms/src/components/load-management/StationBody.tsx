@@ -11,9 +11,15 @@ import { getErrorMessage } from '@/lib/error-message';
 import { type CircuitStationStatus } from './CircuitStationTable';
 import { StationLimitSettingsForm } from './StationLimitSettingsForm';
 import { AllocationBar } from './AllocationBar';
+import { PowerBar } from './PowerBar';
+import { FactPair } from './FactPair';
 import { FactRow } from './FactRow';
 import { StationLimitProfiles } from './StationLimitProfiles';
-import { capacityValue } from './infrastructure-detail-format';
+import { CapacityValue } from './CapacityValue';
+import { type StationPath } from './infrastructure-detail-tree';
+import { allocatedFormula, maxPowerFormula } from './station-formulas';
+import { useStationUnits } from './use-station-units';
+import { useLimitSendWait } from './use-limit-send-wait';
 import { formatNumber } from '@/lib/formatting';
 
 const PRIORITIES = Array.from({ length: 10 }, (_, i) => i + 1);
@@ -28,12 +34,15 @@ const DEFAULT_PRIORITY = 5;
 export function StationBody({
   siteId,
   station,
+  path,
   strategy,
   canWrite,
   initialCheckOpen,
 }: {
   siteId: string;
   station: CircuitStationStatus;
+  /** The station's circuit and the panels and transformers above it, for the Allocated calculation. */
+  path: StationPath | null;
   strategy: LoadAllocationStrategy | undefined;
   canWrite: boolean;
   initialCheckOpen: boolean;
@@ -56,29 +65,53 @@ export function StationBody({
   const barLimitKw = allocatedKw ?? maxKw;
   const priorityEditable = canWrite && strategy === 'priority_based';
   const writeError = priorityMutation.error;
+  const unitsQuery = useStationUnits(siteId, station);
+  const unitNames = new Map((unitsQuery.data?.units ?? []).map((u) => [u.unitId, u.name]));
+  const maxTip = maxPowerFormula(t, station.maxPowerParts, unitNames);
+  const allocatedTip = allocatedFormula(t, station, path, unitNames);
+  const limitSend = useLimitSendWait(siteId, station);
 
   return (
     <div className="space-y-4">
-      <FactRow label={t('loadManagement.type')}>
-        {station.chargingKind === 'dc'
-          ? t('sites.levelDcFast')
-          : station.chargingKind === 'ac'
-            ? t('sites.levelL2')
-            : t('common.na')}
-      </FactRow>
-      <FactRow label={t('loadManagement.stationMaxPower')}>
-        {maxKw > 0
-          ? allocatedKw == null
-            ? capacityValue(t, { currentDrawKw: station.currentDrawKw, maxContinuousKw: maxKw })
-            : `${formatNumber(maxKw, 1)} kW`
-          : t('stations.maxPowerUnknown')}
-      </FactRow>
+      <div
+        className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2"
+        data-testid="station-type-row"
+      >
+        <FactPair label={t('loadManagement.type')}>
+          {station.chargingKind === 'dc'
+            ? t('sites.levelDcFast')
+            : station.chargingKind === 'ac'
+              ? t('sites.levelL2')
+              : t('common.na')}
+        </FactPair>
+        <FactPair label={t('loadManagement.stationMaxPower')} tip={maxTip}>
+          {maxKw > 0 ? (
+            allocatedKw == null ? (
+              <CapacityValue capacityKw={maxKw} drawKw={station.currentDrawKw} drawTip={null} />
+            ) : (
+              `${formatNumber(maxKw, 1)} kW`
+            )
+          ) : (
+            t('stations.maxPowerUnknown')
+          )}
+        </FactPair>
+      </div>
       {allocatedKw != null && (
-        <FactRow label={t('loadManagement.allocated')}>
-          {capacityValue(t, { currentDrawKw: station.currentDrawKw, maxContinuousKw: allocatedKw })}
+        <FactRow label={t('loadManagement.allocated')} tip={allocatedTip}>
+          <span className="tabular-nums" data-testid="station-allocated-value">
+            {`${formatNumber(allocatedKw, 1)} kW`}
+          </span>
         </FactRow>
       )}
-      {barLimitKw > 0 && <AllocationBar currentKw={station.currentDrawKw} limitKw={barLimitKw} />}
+      {allocatedKw != null ? (
+        <div className="w-full" data-testid="station-allocation-row">
+          <PowerBar currentKw={station.currentDrawKw} limitKw={allocatedKw} maxKw={maxKw} />
+        </div>
+      ) : (
+        barLimitKw > 0 && (
+          <AllocationBar value={station.currentDrawKw} limit={barLimitKw} limitTip={maxTip} />
+        )
+      )}
       {strategy === 'priority_based' && (
         <div className="grid gap-2">
           <HintedLabel
@@ -115,8 +148,9 @@ export function StationBody({
         station={station}
         canWrite={canWrite}
         initialCheckOpen={initialCheckOpen}
+        onLimitsSaved={limitSend.start}
       />
-      <StationLimitProfiles siteId={siteId} station={station} />
+      <StationLimitProfiles siteId={siteId} station={station} sendState={limitSend.state} />
     </div>
   );
 }

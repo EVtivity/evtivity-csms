@@ -68,7 +68,11 @@ import {
   isFleetEnabled,
   DEPARTURE_READINESS_STATES,
   DEPARTURE_READINESS_REASONS,
+  recomputeSiteContinuousCapacity,
+  siteHasLoadManagementTree,
 } from '@evtivity/database';
+import { countryContinuousLoadPercent } from '@evtivity/lib/load-allocation';
+import { loadTreeContext } from '../lib/load-management-audit.js';
 import type { SiteTypeChange } from '@evtivity/database';
 import type { SiteInsightSuppressionSource } from '@evtivity/database';
 import {
@@ -2203,6 +2207,7 @@ export function siteRoutes(app: FastifyInstance): void {
         body: zodSchema(updateSiteBody),
         response: {
           200: itemResponse(siteBase),
+          403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
           409: errorResponse,
         },
@@ -2227,6 +2232,23 @@ export function siteRoutes(app: FastifyInstance): void {
       }
       const [before] = await db.select().from(sites).where(eq(sites.id, id));
 
+      // A country change that moves the Continuous Load (%) default raises or
+      // lowers the capacity of the site's load management equipment, so it
+      // needs loadManagement:write too.
+      if (
+        body.country !== undefined &&
+        before != null &&
+        countryContinuousLoadPercent(body.country) !==
+          countryContinuousLoadPercent(before.country) &&
+        (await siteHasLoadManagementTree(id)) &&
+        !(await requestHasPermission(request, 'loadManagement:write'))
+      ) {
+        await reply
+          .status(403)
+          .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
+        return;
+      }
+
       // If the name is actually changing, pre-check the unique constraint
       // (case-insensitive) so duplicates return a clean 409 instead of a
       // Postgres unique-violation 500.
@@ -2249,8 +2271,12 @@ export function siteRoutes(app: FastifyInstance): void {
       // The stored positions before a site type change moves stations.
       const layoutChange = siteType !== undefined || chargerPlacement !== undefined;
       const positionsBefore = layoutChange ? await readSiteLayoutPositions(id) : ([] as const);
+      // A country change moves the Continuous Load (%) default of the site's
+      // panels and circuits: the tree writer recomputes their capacity in the
+      // transaction of the update.
+      const countryChange = body.country !== undefined;
       try {
-        if (!layoutChange) {
+        if (!layoutChange && !countryChange) {
           [site] = await db
             .update(sites)
             .set({ ...body, updatedAt: new Date() })
@@ -2266,6 +2292,12 @@ export function siteRoutes(app: FastifyInstance): void {
               .where(eq(sites.id, id))
               .returning();
             if (updated == null) return updated;
+            if (countryChange && updated.country !== (before?.country ?? null)) {
+              await recomputeSiteContinuousCapacity(tx, id, loadTreeContext(request), {
+                countryBefore: before?.country ?? null,
+              });
+            }
+            if (!layoutChange) return updated;
             typeChange = await setSiteLayoutType(tx, id, siteType, { chargerPlacement });
             if (!typeChange.changed) return updated;
             const [withType] = await tx.select().from(sites).where(eq(sites.id, id));

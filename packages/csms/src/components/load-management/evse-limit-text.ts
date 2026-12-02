@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import { CONTINUOUS_LOAD_FACTOR } from '@evtivity/lib/load-allocation';
+import { continuousRating, type ContinuousLoad } from '@evtivity/lib/load-allocation';
+import { continuousLoadOrDefault } from './continuous-load';
 import { formatNumberUpTo } from '@/lib/formatting';
 
 /** One charging EVSE limit of the load management reply. */
@@ -41,6 +42,10 @@ export interface StationLimitView {
   profileId: number;
   profile: Record<string, unknown>;
   limitAt: string | null;
+  /** Circuit voltage the limit in A was converted with, V. */
+  voltageV?: number;
+  /** Phases the limit in A was converted with. */
+  phases?: number;
 }
 
 /** The fuse or power rating of a unit, as the unit budgets reply holds it. */
@@ -48,8 +53,8 @@ interface UnitBudgetRating {
   kind: 'ac' | 'dc';
   maxCurrentA: number | null;
   maxPowerKw: number | null;
-  /** Rated for continuous load: the continuous limit is the whole rating. */
-  ratedContinuous?: boolean;
+  /** The Continuous Load (%) of the box: set on it, else the site country default. */
+  continuousLoad?: ContinuousLoad | null;
 }
 
 /** The limit of one EVSE without its number: "16 A" or "16 A, on phase 3". */
@@ -100,25 +105,6 @@ export interface EvseLimitsSummaryValue {
   total: number;
   max: number;
   unit: EvseLimitsSummaryUnit;
-  /** The i18n key of the tooltip that explains how the Max is calculated. */
-  maxHint:
-    | 'loadManagement.evseLimitsMaxUnitHint'
-    | 'loadManagement.evseLimitsMaxUnitRatedHint'
-    | 'loadManagement.evseLimitsMaxStationHint';
-}
-
-/** "Total 13.6 / Max 25.6 A", the one-line form of the summary. */
-export function evseLimitsSummaryText(
-  total: number,
-  max: number,
-  unit: EvseLimitsSummaryUnit,
-  t: TFunction,
-): string {
-  return t('loadManagement.evseLimitsSummary', {
-    total: formatNumberUpTo(total, 1),
-    max: formatNumberUpTo(max, 1),
-    unit,
-  });
 }
 
 /** The EVSE defaults of a unit against the continuous limit of its budget; null without a rating or EVSEs. */
@@ -131,13 +117,10 @@ export function unitDefaultsSummary(
   if (rating == null) return null;
   const ac = budget.kind === 'ac';
   const total = limits.reduce((sum, l) => sum + (ac ? (l.limitA ?? 0) : l.limitKw), 0);
-  const rated = budget.ratedContinuous === true;
+  const continuousLoad = continuousLoadOrDefault(budget.continuousLoad);
   return {
     total,
-    max: rated ? rating : rating * CONTINUOUS_LOAD_FACTOR,
+    max: continuousRating(rating, continuousLoad.percent),
     unit: ac ? 'A' : 'kW',
-    maxHint: rated
-      ? 'loadManagement.evseLimitsMaxUnitRatedHint'
-      : 'loadManagement.evseLimitsMaxUnitHint',
   };
 }

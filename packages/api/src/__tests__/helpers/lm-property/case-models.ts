@@ -4,7 +4,7 @@
 import { type StoredProfileRow } from './harness.js';
 import { type ModelProfile, type ModelStation } from './station-physics.js';
 import { LM_ID, START, type StationSpec } from './case-spec.js';
-import { CONTINUOUS_LOAD_FACTOR } from '@evtivity/lib/load-allocation';
+import { continuousRating, NEC_CONTINUOUS_LOAD_PERCENT } from '@evtivity/lib/load-allocation';
 import { type SiteSpec } from './site-model.js';
 
 // The station models and stored rows of a property test case, built from its specs.
@@ -72,7 +72,9 @@ export function modelOf(spec: StationSpec, index: number, site: SiteSpec): Model
             id: `unt_${String(index)}`,
             budgetA: spec.unit.budgetA,
             phases: spec.single ? (1 as const) : spec.unit.phases,
-            ...(spec.unit.ratedContinuous === true ? { ratedContinuous: true } : {}),
+            ...(spec.unit.continuousLoadPercent != null
+              ? { continuousLoadPercent: spec.unit.continuousLoadPercent }
+              : {}),
           },
         ]
       : [];
@@ -121,9 +123,10 @@ export function modelOf(spec: StationSpec, index: number, site: SiteSpec): Model
     // rated at most its circuit's continuous capacity, which the CSMS counts it at.
     ...(spec.evses.some((e) => !e.rated)
       ? {
-          installedMaxA:
-            (spec.single ? site.singlePhaseBreakerA : site.threePhaseBreakerA) *
-            CONTINUOUS_LOAD_FACTOR,
+          installedMaxA: continuousRating(
+            spec.single ? site.singlePhaseBreakerA : site.threePhaseBreakerA,
+            NEC_CONTINUOUS_LOAD_PERCENT,
+          ),
         }
       : {}),
   };

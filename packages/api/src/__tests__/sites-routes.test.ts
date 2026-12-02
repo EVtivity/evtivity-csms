@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
@@ -196,6 +196,10 @@ const { mockSetSiteLayoutType, mockReadSiteLayoutPositions } = vi.hoisted(() => 
   ),
 }));
 
+const { mockSiteHasTree, mockRecomputeCapacity } = vi.hoisted(() => ({
+  mockSiteHasTree: vi.fn(async () => false),
+  mockRecomputeCapacity: vi.fn(async () => ({ panelIds: [], circuitIds: [], unitIds: [] })),
+}));
 const mockReadStationDataPlans = vi.hoisted(() =>
   vi.fn((): Promise<Map<string, unknown>> => Promise.resolve(new Map())),
 );
@@ -206,6 +210,8 @@ vi.mock('@evtivity/database', async () => ({
   ...(await import('@evtivity/database/src/lib/ai-insight-suppression.js')),
   ...(await import('./helpers/departure-schema-mocks.js')).departureSchemaMocks(),
   isFleetEnabled: mockIsFleetEnabled,
+  siteHasLoadManagementTree: mockSiteHasTree,
+  recomputeSiteContinuousCapacity: mockRecomputeCapacity,
   readStationDataPlans: mockReadStationDataPlans,
   boardOf: (r: { boardX?: number | null; boardY?: number | null }) =>
     r.boardX != null && r.boardY != null ? { x: r.boardX, y: r.boardY } : null,
@@ -902,6 +908,96 @@ describe('Site routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json().name).toBe('Updated Site');
+    });
+
+    describe('Continuous Load (%) country change (security case 590)', () => {
+      const usSite = {
+        id: VALID_SITE_ID,
+        name: 'Depot',
+        address: null,
+        city: null,
+        state: null,
+        postalCode: null,
+        country: 'US',
+        latitude: null,
+        longitude: null,
+        timezone: null,
+        hoursOfOperation: null,
+        metadata: null,
+        stationMessageLanguage: null,
+        autochargeEnabled: null,
+        aiInsightsEnabled: true,
+        dataPlan: null,
+        layoutSettings: null,
+        aiMonthlyTokenBudget: null,
+        aiInsightsSuppressed: false,
+        aiInsightsSuppressedSources: [],
+        aiInsightsSuppressedAt: null,
+        aiInsightsSuppressedUntil: null,
+        aiInsightsSuppressedBy: null,
+        aiInsightsSuppressedByName: null,
+        aiInsightsSuppressedReason: null,
+        createdAt: '2024-01-01T00:00:00.000Z',
+        updatedAt: '2024-01-01T00:00:00.000Z',
+      };
+      const patchCountry = (country: string) =>
+        app.inject({
+          method: 'PATCH',
+          url: `/sites/${VALID_SITE_ID}`,
+          headers: { authorization: 'Bearer ' + token },
+          payload: { country },
+        });
+      const lacksLoadManagementWrite = (): void => {
+        vi.mocked(requestHasPermission).mockImplementation(
+          async (_request, permission) => permission !== 'loadManagement:write',
+        );
+      };
+
+      afterEach(() => {
+        vi.mocked(requestHasPermission).mockResolvedValue(true);
+        mockSiteHasTree.mockResolvedValue(false);
+        mockRecomputeCapacity.mockClear();
+      });
+
+      it('refuses a default-moving country change without loadManagement:write and writes nothing', async () => {
+        lacksLoadManagementWrite();
+        mockSiteHasTree.mockResolvedValue(true);
+        setupDbResults([usSite]);
+        const response = await patchCountry('DE');
+        expect(response.statusCode).toBe(403);
+        expect(response.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(vi.mocked(databaseModule.db.update)).not.toHaveBeenCalled();
+        expect(mockRecomputeCapacity).not.toHaveBeenCalled();
+      });
+
+      it('recomputes the tree in the update transaction with loadManagement:write', async () => {
+        mockSiteHasTree.mockResolvedValue(true);
+        setupDbResults([usSite], [{ ...usSite, country: 'DE' }]);
+        const response = await patchCountry('DE');
+        expect(response.statusCode, response.body).toBe(200);
+        expect(mockRecomputeCapacity).toHaveBeenCalledWith(
+          expect.anything(),
+          VALID_SITE_ID,
+          expect.anything(),
+          { countryBefore: 'US' },
+        );
+      });
+
+      it('lets a site without load management equipment change its country with sites:write', async () => {
+        lacksLoadManagementWrite();
+        setupDbResults([usSite], [{ ...usSite, country: 'DE' }]);
+        const response = await patchCountry('DE');
+        expect(response.statusCode).toBe(200);
+      });
+
+      it('lets a country change that keeps the default pass with sites:write', async () => {
+        lacksLoadManagementWrite();
+        mockSiteHasTree.mockResolvedValue(true);
+        setupDbResults([usSite], [{ ...usSite, country: 'CA' }]);
+        const response = await patchCountry('CA');
+        expect(response.statusCode).toBe(200);
+        expect(mockSiteHasTree).not.toHaveBeenCalledWith(VALID_SITE_ID, expect.anything());
+      });
     });
 
     it('returns 404 when site not found', async () => {

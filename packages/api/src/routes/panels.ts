@@ -13,6 +13,7 @@ import {
   createPanel,
   updatePanel,
   deletePanel,
+  readSiteCountry,
 } from '@evtivity/database';
 import type { PanelChanges } from '@evtivity/database';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
@@ -26,9 +27,14 @@ import { siteExists } from '../lib/site-exists.js';
 import { loadTreeContext } from '../lib/load-management-audit.js';
 import { withTreeValidation } from '../lib/load-tree-validation.js';
 import {
+  continuousLoadFields,
+  continuousLoadItem,
+  continuousLoadPercentField,
+  continuousLoadPercentItem,
+} from '../lib/continuous-load-schema.js';
+import {
   PANEL_VOLTAGES,
   SUB_PANEL_PHASE_CONNECTIONS,
-  computeMaxContinuousKw,
   isPanelVoltageAllowed,
   isSubPanelPhaseConnectionAllowed,
 } from '@evtivity/lib';
@@ -73,6 +79,7 @@ const createPanelBody = z.object({
     .describe(
       'Transformer that feeds this panel: a service transformer for a top-level panel, a step-down transformer fed from the parent panel for a sub-panel. Only a rated transformer of the site; null or omitted for none',
     ),
+  continuousLoadPercent: continuousLoadPercentField,
   sortOrder: z.number().int().min(0).max(10000).optional(),
 });
 
@@ -107,6 +114,7 @@ const updatePanelBody = z.object({
     .describe(
       'Transformer that feeds this panel (service for a top-level panel, step-down fed from the parent for a sub-panel); null clears the link',
     ),
+  continuousLoadPercent: continuousLoadPercentField,
   sortOrder: z.number().int().min(0).max(10000).optional(),
 });
 
@@ -125,7 +133,9 @@ const panelItem = z
     maxContinuousKw: z
       .number()
       .min(0)
-      .describe('Maximum continuous load in kW (NEC 80% derating applied)'),
+      .describe('Maximum continuous load in kW: the breaker at its Continuous Load (%)'),
+    continuousLoadPercent: continuousLoadPercentItem,
+    continuousLoad: continuousLoadItem,
     safetyMarginKw: z.number().min(0).describe('Safety margin reserved from capacity in kW'),
     oversubscriptionRatio: z
       .number()
@@ -160,7 +170,12 @@ const panelCircuitItem = z
       .min(1)
       .max(10000)
       .describe('Circuit breaker rating in amps'),
-    maxContinuousKw: z.number().min(0).describe('Computed max continuous power in kW'),
+    maxContinuousKw: z
+      .number()
+      .min(0)
+      .describe('Maximum continuous power in kW: the breaker at its Continuous Load (%)'),
+    continuousLoadPercent: continuousLoadPercentItem,
+    continuousLoad: continuousLoadItem,
     phaseConnections: z.string().max(20).nullable().describe('Phase connection assignment'),
     voltageV: z
       .number()
@@ -202,7 +217,9 @@ const panelDetailItem = z
     maxContinuousKw: z
       .number()
       .min(0)
-      .describe('Maximum continuous load in kW (NEC 80% derating applied)'),
+      .describe('Maximum continuous load in kW: the breaker at its Continuous Load (%)'),
+    continuousLoadPercent: continuousLoadPercentItem,
+    continuousLoad: continuousLoadItem,
     safetyMarginKw: z.number().min(0).describe('Safety margin reserved from capacity in kW'),
     oversubscriptionRatio: z
       .number()
@@ -313,12 +330,6 @@ export function panelRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const maxContinuousKw = computeMaxContinuousKw(
-        body.breakerRatingAmps,
-        body.voltageV,
-        body.phases,
-      );
-
       const result = await withTreeValidation(reply, () =>
         createPanel(
           {
@@ -328,7 +339,7 @@ export function panelRoutes(app: FastifyInstance): void {
             breakerRatingAmps: body.breakerRatingAmps,
             voltageV: body.voltageV,
             phases: body.phases,
-            maxContinuousKw: String(maxContinuousKw),
+            continuousLoadPercent: body.continuousLoadPercent ?? null,
             safetyMarginKw: String(body.safetyMarginKw),
             oversubscriptionRatio: String(body.oversubscriptionRatio),
             phaseConnections: body.phaseConnections ?? null,
@@ -351,6 +362,7 @@ export function panelRoutes(app: FastifyInstance): void {
         voltageV: created.voltageV,
         phases: created.phases,
         maxContinuousKw: Number(created.maxContinuousKw),
+        ...continuousLoadFields(created.continuousLoadPercent, await readSiteCountry(siteId)),
         safetyMarginKw: Number(created.safetyMarginKw),
         oversubscriptionRatio: Number(created.oversubscriptionRatio),
         circuitCount: 0,
@@ -395,6 +407,7 @@ export function panelRoutes(app: FastifyInstance): void {
           voltageV: panels.voltageV,
           phases: panels.phases,
           maxContinuousKw: panels.maxContinuousKw,
+          continuousLoadPercent: panels.continuousLoadPercent,
           safetyMarginKw: panels.safetyMarginKw,
           oversubscriptionRatio: panels.oversubscriptionRatio,
           phaseConnections: panels.phaseConnections,
@@ -410,9 +423,11 @@ export function panelRoutes(app: FastifyInstance): void {
         .where(eq(panels.siteId, siteId))
         .orderBy(panels.sortOrder);
 
+      const country = await readSiteCountry(siteId);
       return rows.map((row) => ({
         ...row,
         maxContinuousKw: Number(row.maxContinuousKw),
+        ...continuousLoadFields(row.continuousLoadPercent, country),
         safetyMarginKw: Number(row.safetyMarginKw),
         oversubscriptionRatio: Number(row.oversubscriptionRatio),
       }));
@@ -463,6 +478,7 @@ export function panelRoutes(app: FastifyInstance): void {
           name: circuits.name,
           breakerRatingAmps: circuits.breakerRatingAmps,
           maxContinuousKw: circuits.maxContinuousKw,
+          continuousLoadPercent: circuits.continuousLoadPercent,
           phaseConnections: circuits.phaseConnections,
           voltageV: circuits.voltageV,
           sortOrder: circuits.sortOrder,
@@ -482,14 +498,17 @@ export function panelRoutes(app: FastifyInstance): void {
         .from(unmanagedLoads)
         .where(eq(unmanagedLoads.panelId, panelId));
 
+      const country = await readSiteCountry(siteId);
       return {
         ...panel,
         maxContinuousKw: Number(panel.maxContinuousKw),
+        ...continuousLoadFields(panel.continuousLoadPercent, country),
         safetyMarginKw: Number(panel.safetyMarginKw),
         oversubscriptionRatio: Number(panel.oversubscriptionRatio),
         circuits: panelCircuits.map((c) => ({
           ...c,
           maxContinuousKw: Number(c.maxContinuousKw),
+          ...continuousLoadFields(c.continuousLoadPercent, country),
         })),
         unmanagedLoads: panelLoads.map((l) => ({
           ...l,
@@ -540,7 +559,6 @@ export function panelRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const newBreaker = body.breakerRatingAmps ?? existing.breakerRatingAmps;
       const newVoltage = body.voltageV ?? existing.voltageV;
       const newPhases = body.phases ?? existing.phases;
 
@@ -566,10 +584,6 @@ export function panelRoutes(app: FastifyInstance): void {
         }
       }
 
-      const voltageOrPhasesChanged =
-        body.voltageV != null || body.phases != null || body.breakerRatingAmps != null;
-      const maxContinuousKw = computeMaxContinuousKw(newBreaker, newVoltage, newPhases);
-
       const updateData: PanelChanges = { updatedAt: new Date() };
       if (body.name != null) updateData.name = body.name;
       if (body.breakerRatingAmps != null) updateData.breakerRatingAmps = body.breakerRatingAmps;
@@ -585,10 +599,12 @@ export function panelRoutes(app: FastifyInstance): void {
       } else if (newPhases === 3 && existing.phaseConnections != null) {
         updateData.phaseConnections = null;
       }
-      if (voltageOrPhasesChanged) updateData.maxContinuousKw = String(maxContinuousKw);
+      if (body.continuousLoadPercent !== undefined) {
+        updateData.continuousLoadPercent = body.continuousLoadPercent;
+      }
 
-      // If voltage or phases change, the writer recomputes the capacity of the
-      // panel's circuits; a panel that is no longer three-phase clears its
+      // The writer computes the panel capacity; if voltage or phases change it
+      // recomputes the capacity of the panel's circuits; a panel that is no longer three-phase clears its
       // sub-panels' phase connections.
       const result = await withTreeValidation(reply, () =>
         updatePanel(
@@ -618,6 +634,7 @@ export function panelRoutes(app: FastifyInstance): void {
       return {
         ...updated,
         maxContinuousKw: Number(updated.maxContinuousKw),
+        ...continuousLoadFields(updated.continuousLoadPercent, await readSiteCountry(siteId)),
         safetyMarginKw: Number(updated.safetyMarginKw),
         oversubscriptionRatio: Number(updated.oversubscriptionRatio),
         circuitCount: circuitCount[0]?.count ?? 0,

@@ -77,6 +77,7 @@ import {
   type ReportedStationField,
 } from '../lib/station-reported-fields.js';
 import { auditStationChange } from '../lib/station-audit.js';
+import { tokenHasActiveSession } from '../lib/token-active-session.js';
 import {
   initialStationPassword,
   changeStationPassword,
@@ -1108,6 +1109,9 @@ function actionRoute(
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
+          409: errorWith('The RFID card already has an active charging session', [
+            ERROR_CODES.TOKEN_ALREADY_CHARGING,
+          ]),
           504: errorWith('Css action timeout', [ERROR_CODES.CSS_ACTION_TIMEOUT]),
         },
       },
@@ -1169,6 +1173,21 @@ function actionRoute(
             error: `Security event ${type} is not an event of ${station.ocppProtocol ?? 'unknown'}`,
             code: 'VALIDATION_ERROR',
           });
+        }
+      }
+
+      // A card already charging somewhere is refused before anything is sent,
+      // as the station would get ConcurrentTx for it.
+      if (actionName === 'startCharging' || actionName === 'authorize') {
+        const { idToken, tokenType } = params as { idToken?: string; tokenType?: string };
+        if (typeof idToken === 'string' && idToken !== '') {
+          const type = isOcpp2x(station.ocppProtocol) ? (tokenType ?? 'ISO14443') : null;
+          if (await tokenHasActiveSession(idToken, type)) {
+            return reply.status(409).send({
+              error: 'This RFID card already has an active charging session',
+              code: 'TOKEN_ALREADY_CHARGING',
+            });
+          }
         }
       }
 

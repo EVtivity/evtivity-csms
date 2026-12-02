@@ -87,11 +87,14 @@ export function StationLimitSettingsForm({
   station,
   canWrite,
   initialCheckOpen,
+  onLimitsSaved,
 }: {
   siteId: string;
   station: CircuitStationStatus;
   canWrite: boolean;
   initialCheckOpen: boolean;
+  /** Called after a saved Balancing and Limit Method pick with the records the new limits go out as. */
+  onLimitsSaved?: (kind: 'station_limit' | 'evse_defaults') => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -110,6 +113,7 @@ export function StationLimitSettingsForm({
         method: methodToSave,
       }),
     onSuccess: () => {
+      onLimitsSaved?.(isEvseDefaultsMethod(methodToSave) ? 'evse_defaults' : 'station_limit');
       invalidate();
     },
   });
@@ -177,7 +181,7 @@ export function StationLimitSettingsForm({
           balancingMethodMutation.mutate();
         }}
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
           {station.minPowerApplies === true && (
             <div className="grid gap-2" data-testid="min-power-field">
               <div className="flex items-center gap-2">
@@ -215,7 +219,12 @@ export function StationLimitSettingsForm({
               {station.rateUnit ?? t('common.na')}
             </span>
           </div>
-          <div className="grid gap-2" data-testid="circuit-station-balancing">
+        </div>
+        <div
+          className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2"
+          data-testid="balancing-method-row"
+        >
+          <div className="grid content-start gap-2" data-testid="circuit-station-balancing">
             <HintedLabel
               label={t('loadManagement.balancingMode')}
               hint={t('loadManagement.balancingModeHint')}
@@ -245,7 +254,7 @@ export function StationLimitSettingsForm({
               </span>
             )}
           </div>
-          <div className="grid gap-2" data-testid="circuit-station-limit-method">
+          <div className="grid content-start gap-2" data-testid="circuit-station-limit-method">
             <div className="flex items-center gap-2">
               <HintedLabel
                 label={t('loadManagement.limitMethod')}

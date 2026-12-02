@@ -10,8 +10,8 @@ import { FactPair } from './FactPair';
 import { FactRow } from './FactRow';
 import { NodeAssets } from './NodeAssets';
 import { NodeLoadBars } from './NodeLoadBars';
-import { capacityValue } from './infrastructure-detail-format';
 import { type DetailNode } from './infrastructure-detail-tree';
+import { transformerCapacityFormula } from './infrastructure-formulas';
 
 /** The facts of a transformer in two columns, plus its load bars and assets. */
 export function TransformerFacts({
@@ -22,6 +22,7 @@ export function TransformerFacts({
   node: DetailNode | null;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const capacityTip = transformerCapacityFormula(t, transformer);
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -51,8 +52,10 @@ export function TransformerFacts({
       </div>
       {node != null && (
         <>
-          <FactRow label={t('loadManagement.capacity')}>{capacityValue(t, node)}</FactRow>
-          <AllocationBar currentKw={node.currentDrawKw} limitKw={node.maxContinuousKw} />
+          <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
+            <span className="tabular-nums">{`${formatNumber(node.maxContinuousKw, 1)} kW`}</span>
+          </FactRow>
+          <AllocationBar value={node.currentDrawKw} limit={node.maxContinuousKw} />
           <NodeLoadBars node={node} />
           <NodeAssets assets={node.energyAssets ?? []} />
         </>

@@ -35,6 +35,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { InfrastructureDetail, type InfrastructureSelection } from '../InfrastructureDetail';
 import type { DetailNode } from '../infrastructure-detail-tree';
+import { TransformerFacts } from '../TransformerFacts';
 import type { CircuitStationStatus } from '../CircuitStationTable';
 import type { TransformerItem } from '../load-management-types';
 
@@ -144,6 +145,7 @@ function renderDetail(
           canWrite={options.canWrite ?? true}
           strategy="priority_based"
           onRefresh={() => undefined}
+          onSelect={() => undefined}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -169,6 +171,7 @@ describe('InfrastructureDetail station', () => {
             canWrite
             strategy="priority_based"
             onRefresh={() => undefined}
+            onSelect={() => undefined}
           />
         </QueryClientProvider>
       </MemoryRouter>,
@@ -247,7 +250,7 @@ describe('InfrastructureDetail station', () => {
     delete unknown.chargingKind;
     delete unknown.rateUnit;
     renderDetail({ kind: 'station', id: 'sta_on' }, { station: unknown });
-    expect(screen.getByText('loadManagement.type').parentElement?.textContent).toContain(
+    expect(screen.getByText('loadManagement.type').closest('div')?.textContent).toContain(
       'common.na',
     );
     expect(screen.queryByText('sites.levelL2')).toBeNull();
@@ -370,6 +373,7 @@ describe('InfrastructureDetail nodes', () => {
             canWrite={false}
             strategy="priority_based"
             onRefresh={() => undefined}
+            onSelect={() => undefined}
           />
         </QueryClientProvider>
       </MemoryRouter>,
@@ -383,7 +387,7 @@ describe('InfrastructureDetail nodes', () => {
     expect(screen.getByText('L1')).toBeTruthy();
     expect(screen.getByText('L3')).toBeTruthy();
     expect(screen.getAllByTestId('power-bar-credit').length).toBe(1);
-    expect(screen.getByText('loadManagement.powerBarLocalSupply:{"kw":"50.0"}')).toBeTruthy();
+    expect(document.body.textContent).toContain('loadManagement.barLocalSupply50.0 kW');
     // No actions without loadManagement:write.
     expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
   });
@@ -399,6 +403,55 @@ describe('InfrastructureDetail nodes', () => {
     await waitFor(() => {
       expect(apiMock.delete).toHaveBeenCalledWith('/v1/sites/site1/transformers/tfm_service');
     });
+  });
+
+  it('shows a panel capacity without the draw text and its bars without help icons', () => {
+    renderDetail({ kind: 'panel', id: 'pnl_main' });
+    const detail = screen.getByTestId('infrastructure-detail');
+    expect(within(detail).queryByText(/loadManagement\.drawValue/)).toBeNull();
+    // Only the Capacity row keeps its calculation help; the bars and the badge carry none.
+    expect(
+      within(detail).getAllByRole('img', { name: /loadManagement\.formulaHelp/ }),
+    ).toHaveLength(1);
+  });
+
+  it('shows a circuit capacity without the draw text and its bar without help icons', () => {
+    renderDetail({ kind: 'circuit', id: 'cir_1' });
+    const detail = screen.getByTestId('infrastructure-detail');
+    expect(within(detail).queryByText(/loadManagement\.drawValue/)).toBeNull();
+    // Only the Capacity row keeps its calculation help; the bar carries none.
+    expect(
+      within(detail).getAllByRole('img', { name: /loadManagement\.formulaHelp/ }),
+    ).toHaveLength(1);
+  });
+
+  it('shows a transformer capacity without the draw text and its bars without help icons', () => {
+    // Per-phase bars and a local supply credit, so every load bar is drawn.
+    render(
+      <div data-testid="transformer-facts">
+        <TransformerFacts
+          transformer={SERVICE}
+          node={{
+            ...PANEL,
+            type: 'transformer',
+            id: 'tfm_service',
+            maxContinuousKw: 475,
+            supplyCreditKw: 20,
+            capacityKw: 495,
+            phaseLoad: { L1: 30, L2: 40, L3: 30 },
+            perPhaseCapacityKw: 158.3,
+          }}
+        />
+      </div>,
+    );
+    const detail = screen.getByTestId('transformer-facts');
+    expect(within(detail).getAllByText(/^loadManagement\.barLocalSupply$/)).toHaveLength(1);
+    expect(within(detail).getByText('L1')).toBeTruthy();
+    expect(within(detail).queryByText(/loadManagement\.drawValue/)).toBeNull();
+    // Only the Capacity row keeps its calculation help; the load bars carry none.
+    expect(
+      within(detail).getAllByRole('img', { name: /loadManagement\.formulaHelp/ }),
+    ).toHaveLength(1);
   });
 
   it('links a switchboard to a service transformer through Fed by Transformer', async () => {

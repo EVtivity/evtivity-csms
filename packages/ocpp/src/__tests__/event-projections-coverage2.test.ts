@@ -792,6 +792,7 @@ describe('Event projections - coverage round 2', () => {
         [{ onboarding_status: 'accepted', firmware_version: '1.0' }], // SELECT onboarding_status
         [], // UPDATE charging_stations (accepted)
         [], // reset the status report timestamps (new ordering epoch)
+        [], // UPDATE charging_sessions: mark the active sessions for the boot check
         [], // UPDATE firmware_state (a reboot ends an install)
         [], // SELECT charging_stations FOR UPDATE (availability lock)
         [], // availability recompute (unchanged)
@@ -804,6 +805,8 @@ describe('Event projections - coverage round 2', () => {
         vendorName: 'Acme',
       });
       expect(mockMarkLimitChecksOutOfDate).not.toHaveBeenCalled();
+      // A reboot marks the station's active sessions for the boot check.
+      expect(findSql(/SET boot_check_at = now\(\) - make_interval/)?.values).toContain('sta_0001');
       // Boot never sets availability directly: it only recomputes it from its
       // inputs, so a disable or fault survives a reboot.
       expect(findSql(/availability = 'available'/)).toBeUndefined();
@@ -2636,6 +2639,7 @@ describe('Event projections - coverage round 2', () => {
         [], // SELECT charging_stations FOR UPDATE (availability lock)
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
+        [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
         [{ id: 'ses_1', transaction_id: 'tx_1' }], // SELECT the active session with an open idle period
         // dispatchDueIdlingNotification: the claim (period open for 60 s or more)
         [

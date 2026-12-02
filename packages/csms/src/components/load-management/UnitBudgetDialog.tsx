@@ -17,7 +17,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -27,6 +26,13 @@ import { api } from '@/lib/api';
 import { FieldLabel } from './FieldHint';
 import { getErrorMessage } from '@/lib/error-message';
 import type { UnitBudgetUnit } from './StationUnitBudgetRows';
+import { ContinuousLoadField } from './ContinuousLoadField';
+import {
+  continuousLoadError,
+  continuousLoadInput,
+  continuousLoadValue,
+  useSiteContinuousLoadDefault,
+} from './continuous-load';
 
 const CURRENT_MIN_A = UNIT_BUDGET_MIN_AC_A;
 const CURRENT_MAX_A = 1000;
@@ -67,13 +73,16 @@ export function UnitBudgetDialog({
   const [power, setPower] = useState(
     unit.budget?.maxPowerKw != null ? String(unit.budget.maxPowerKw) : '',
   );
-  const [ratedContinuous, setRatedContinuous] = useState(unit.budget?.ratedContinuous === true);
+  const [continuousPercent, setContinuousPercent] = useState(continuousLoadInput(unit.budget));
+  const defaultPercent = useSiteContinuousLoadDefault(siteId);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [percentError, setPercentError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setKind(initialKind);
-    setRatedContinuous(unit.budget?.ratedContinuous === true);
+    setContinuousPercent(continuousLoadInput(unit.budget));
+    setPercentError(null);
     setCurrent(unit.budget?.maxCurrentA != null ? String(unit.budget.maxCurrentA) : '');
     setPhases(unit.budget?.phases != null ? String(unit.budget.phases) : '');
     setPower(unit.budget?.maxPowerKw != null ? String(unit.budget.maxPowerKw) : '');
@@ -99,6 +108,10 @@ export function UnitBudgetDialog({
 
   function submit(): void {
     setFieldError(null);
+    const percentProblem = continuousLoadError(continuousPercent, t);
+    setPercentError(percentProblem);
+    if (percentProblem != null) return;
+    const continuousLoadPercent = continuousLoadValue(continuousPercent);
     if (kind === 'ac') {
       const amps = Number(current);
       if (
@@ -119,7 +132,7 @@ export function UnitBudgetDialog({
         kind: 'ac',
         maxCurrentA: amps,
         ...(phases !== '' ? { phases: Number(phases) } : {}),
-        ratedContinuous,
+        continuousLoadPercent,
       });
       return;
     }
@@ -134,7 +147,7 @@ export function UnitBudgetDialog({
       setFieldError(t('loadManagement.unitBudgetPowerRange'));
       return;
     }
-    save.mutate({ kind: 'dc', maxPowerKw: kw, ratedContinuous });
+    save.mutate({ kind: 'dc', maxPowerKw: kw, continuousLoadPercent });
   }
 
   const serverError = save.error ?? remove.error;
@@ -236,22 +249,16 @@ export function UnitBudgetDialog({
                 </p>
               </div>
             )}
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-2" htmlFor="unit-budget-rated-continuous">
-                <Checkbox
-                  id="unit-budget-rated-continuous"
-                  checked={ratedContinuous}
-                  aria-describedby="unit-budget-rated-continuous-hint"
-                  onChange={(e) => {
-                    setRatedContinuous(e.target.checked);
-                  }}
-                />
-                <span className="text-sm">{t('loadManagement.unitBudgetRatedContinuous')}</span>
-              </label>
-              <p id="unit-budget-rated-continuous-hint" className="text-xs text-muted-foreground">
-                {t('loadManagement.unitBudgetRatedContinuousHint')}
-              </p>
-            </div>
+            <ContinuousLoadField
+              id="unit-budget-continuous-load"
+              value={continuousPercent}
+              onChange={(value) => {
+                setContinuousPercent(value);
+                setPercentError(null);
+              }}
+              defaultPercent={defaultPercent}
+              error={percentError}
+            />
             {(fieldError != null || serverError != null) && (
               <p role="alert" className="text-sm text-destructive">
                 {fieldError ?? getErrorMessage(serverError, t, 'loadManagement.saveFailed')}

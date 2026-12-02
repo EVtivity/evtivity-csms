@@ -90,7 +90,7 @@ export interface StationSpec {
   /** Follows a lowered default this long, then climbs back to the one before (I13); null: never. */
   climbsAfterMs?: number | null;
   evses: Array<{ dc: boolean; ratingA: number; ratingKw: number; rated: boolean; wiring: Phase[] }>;
-  unit: { budgetA: number; phases: 1 | 3; ratedContinuous?: boolean } | null;
+  unit: { budgetA: number; phases: 1 | 3; continuousLoadPercent?: number } | null;
   startLimitKw: number | null;
   /** A credit profile (stack level 2) the station holds at the start, above its limit until `validInMs`. */
   startCredit: { extraKw: number; validInMs: number } | null;
@@ -165,8 +165,9 @@ export const stationArb: fc.Arbitrary<StationSpec> = fc
       fc.record({
         budgetA: fc.integer({ min: 16, max: 40 }),
         phases: fc.constantFrom<1 | 3>(1, 3),
-        // M1: some boxes are rated for continuous load (100 percent of the fuse).
-        ratedContinuous: fc.boolean(),
+        // R11: some boxes carry their whole fuse (Continuous Load 100 percent), the
+        // others the NEC default of 80 percent.
+        continuousLoadPercent: fc.boolean().map((full) => (full ? 100 : 80)),
       }),
       { nil: null },
     ),

@@ -22,6 +22,7 @@ import {
 import { stationRetryInBackoff } from '@evtivity/services/load-limit-backoff';
 import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
 import { zodSchema } from '../lib/zod-schema.js';
 import { config as apiConfig } from '../lib/config.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
@@ -154,6 +155,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
 
       // Compute current allocations for the UI
       let allocationMap = new Map<string, number>();
+      const limitedBy = new Map<string, LoadAllocationReason>();
       const reservedIds = new Set<string>();
       if (config != null && config.isEnabled && hierarchy.length > 0) {
         allocationMap = new Map([
@@ -161,8 +163,14 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           ...allocations.map((a): [string, number] => [a.stationDbId, a.allocatedKw]),
         ]);
         const allocated = new Set(allocations.map((a) => a.stationDbId));
+        for (const a of allocations) {
+          if (a.limitedBy != null) limitedBy.set(a.stationDbId, a.limitedBy);
+        }
         for (const stationDbId of reservedKw.keys()) {
-          if (!allocated.has(stationDbId)) reservedIds.add(stationDbId);
+          if (!allocated.has(stationDbId)) {
+            reservedIds.add(stationDbId);
+            limitedBy.set(stationDbId, 'reserved');
+          }
         }
       }
 
@@ -183,7 +191,11 @@ export function loadManagementRoutes(app: FastifyInstance): void {
       );
       const nowMs = Date.now();
       const nowDate = new Date(nowMs);
-      const { connected, kinds: stationKinds } = await connectedKwByStation(hierarchy);
+      const {
+        connected,
+        parts: connectedParts,
+        kinds: stationKinds,
+      } = await connectedKwByStation(hierarchy);
       const stationCircuits = new Map<string, { voltageV: number; phases: number }>();
       const walkCircuits = (nodes: readonly HierarchyNode[]): void => {
         for (const node of nodes) {
@@ -254,8 +266,11 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                     profileId: s.profileId,
                   }),
                   limitAt: limitAppliedAt,
+                  voltageV: circuit.voltageV,
+                  phases: circuit.phases,
                 }
               : null;
+          const parts = connectedParts.get(s.id);
           return {
             id: s.id,
             stationId: s.stationId,
@@ -264,8 +279,24 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             currentDrawKw: s.currentDrawKw,
             maxPowerKw: s.maxPowerKw,
             stationMaxKw: connected.get(s.id) ?? s.maxPowerKw,
+            maxPowerParts:
+              parts == null
+                ? null
+                : {
+                    evses: parts.evses.map((e) => ({
+                      evseNumber: e.evseNumber,
+                      unitId: e.unitId,
+                      kw: e.kw,
+                    })),
+                    units: parts.units,
+                  },
             allocatedLimitKw,
+            allocationLimitedBy: allocatedLimitKw != null ? (limitedBy.get(s.id) ?? null) : null,
             stationLimit,
+            limitRecords:
+              enabled && stationLimitView != null
+                ? { kind: stationLimitView.kind, records: stationLimitView.records }
+                : null,
             limitReserved: reservedIds.has(s.id),
             loadPriority: s.loadPriority,
             loadMinPowerKw:

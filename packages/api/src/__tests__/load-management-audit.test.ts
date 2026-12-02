@@ -61,6 +61,7 @@ function makeChain(): Record<string, unknown> {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  readSiteCountry: vi.fn(async () => 'US'),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: {
     select: vi.fn(() => makeChain()),
@@ -314,10 +315,7 @@ describe('load management audit', () => {
         siteId: SITE,
         circuitId: 'cir_a',
         existing: circuitRow,
-        set: expect.objectContaining({
-          breakerRatingAmps: 50,
-          maxContinuousKw: expect.any(String),
-        }),
+        set: expect.objectContaining({ breakerRatingAmps: 50 }),
       },
       caller,
     );

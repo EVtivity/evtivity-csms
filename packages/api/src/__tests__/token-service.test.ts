@@ -101,6 +101,7 @@ vi.mock('@evtivity/database', async () => ({
   driverTokenChargeSites: { tokenId: 'dtcs.tokenId', siteId: 'dtcs.siteId' },
   sites: { id: 'sites.id', name: 'sites.name' },
   fleets: { id: 'fleets.id', name: 'fleets.name' },
+  chargingSessions: { tokenId: 'cs.tokenId', status: 'cs.status' },
   fleetDrivers: { id: 'fd.id', fleetId: 'fd.fleetId', driverId: 'fd.driverId' },
   driverTokenTombstones: { idToken: 'idToken', tokenType: 'tokenType' },
   tokenAuditLog: {
@@ -247,6 +248,15 @@ describe('listTokens', () => {
 
     expect(result.data).toEqual(tokenRows);
     expect(result.total).toBe(1);
+  });
+
+  it('selects whether each token has an active charging session', async () => {
+    const { db } = await import('@evtivity/database');
+    setupDbResults([], [{ count: 0 }]);
+    await listTokens({ page: 1, limit: 10 });
+    const fields = vi.mocked(db.select).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(fields).toHaveProperty('hasActiveSession');
+    expect(fields).toHaveProperty('idToken');
   });
 
   it('returns data and total with search', async () => {

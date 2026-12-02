@@ -14,6 +14,7 @@ import {
   stationPhaseWeights,
   stationProfileWatts,
   unitContinuousA,
+  unitContinuousFactor,
   unitContinuousKw,
 } from '../load-management-rules.js';
 import type { EvseSessionInfo, StationPowerInfo } from '../load-management-model.js';
@@ -639,8 +640,20 @@ describe('unit box continuous limit (M1, owner decision 2026-11-30)', () => {
     expect(unitContinuousKw(dc)).toBeCloseTo(80);
   });
 
-  it('holds a box rated for continuous load to its whole rating', () => {
-    expect(unitContinuousA({ ...ac, ratedContinuous: true })).toBe(32);
-    expect(unitContinuousKw({ ...dc, ratedContinuous: true })).toBe(100);
+  it('holds a box set to 100 percent to its whole rating', () => {
+    expect(unitContinuousA({ ...ac, continuousLoad: { percent: 100, source: 'set' } })).toBe(32);
+    expect(unitContinuousKw({ ...dc, continuousLoad: { percent: 100, source: 'set' } })).toBe(100);
+  });
+
+  it('holds a box to its Continuous Load (%): a set 70, or an IEC country default of 100', () => {
+    expect(unitContinuousA({ ...ac, continuousLoad: { percent: 70, source: 'set' } })).toBeCloseTo(
+      22.4,
+    );
+    expect(unitContinuousA({ ...ac, continuousLoad: { percent: 100, source: 'country' } })).toBe(
+      32,
+    );
+    expect(unitContinuousFactor({ ...dc, continuousLoad: { percent: 70, source: 'set' } })).toBe(
+      0.7,
+    );
   });
 });

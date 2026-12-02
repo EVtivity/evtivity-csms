@@ -82,8 +82,8 @@ export interface ModelUnit {
   /** The box fuse, A per phase. */
   budgetA: number;
   phases: 1 | 3;
-  /** The box is rated for continuous load: it carries its whole fuse rating (M1). */
-  ratedContinuous?: boolean;
+  /** Continuous Load (%) set on the box; absent: the NEC default of 80 (R11). */
+  continuousLoadPercent?: number;
 }
 
 export interface ModelStation {

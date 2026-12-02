@@ -325,6 +325,27 @@ describe('Check-status endpoint', () => {
       'ocpp1.6',
     );
   });
+
+  it('checks the EVSE in the path, not EVSE 1', async () => {
+    mockTriggerAndWaitForStatus.mockResolvedValue({ status: 'preparing' });
+    setupDbResults(
+      [{ id: VALID_STATION_ID, stationId: 'CS-16-E3', isOnline: true, ocppProtocol: 'ocpp1.6' }],
+      [{ connector_id: 3 }],
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/portal/chargers/CS-16-E3/evse/3/check-status',
+      headers: { authorization: `Bearer ${driverToken}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(mockTriggerAndWaitForStatus).toHaveBeenCalledWith(
+      'CS-16-E3',
+      3,
+      3,
+      VALID_STATION_ID,
+      'ocpp1.6',
+    );
+  });
 });
 
 describe('isStationCheckRateLimited', () => {

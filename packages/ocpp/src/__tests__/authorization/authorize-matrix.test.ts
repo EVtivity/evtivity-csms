@@ -116,7 +116,11 @@ function setting(name: string, value: boolean | Error): Promise<boolean> {
   return value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
 }
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  // The real station token rule, on this file's mocked driverTokens.
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../../database/src/lib/station-token-match.js',
+  )),
   db: {
     select: () => ({
       from: (t: Record<string | symbol, unknown>) => {

@@ -3,7 +3,7 @@
 
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.hoisted(() => {
@@ -91,6 +91,7 @@ function renderTable(station: CircuitStationStatus): void {
           canWrite={false}
           strategy="equal_share"
           onRefresh={() => undefined}
+          onSelect={() => undefined}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -195,12 +196,10 @@ describe('the EVSE limits table of a station without units', () => {
     expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
   });
 
-  it('shows the Total / Max card above the table', () => {
+  it('shows no Total / Max card beside the EVSE Limit Profiles heading', () => {
     renderTable(STATION);
-    expect(screen.getByTestId('evse-limits-summary').textContent).toBe(
-      'loadManagement.evseLimitsSummary:{"total":"64.7","max":"22","unit":"kW"}' +
-        'loadManagement.evseLimitsSummaryUsed:{"percent":294}',
-    );
+    // Removed everywhere (owner request 2026-12-02): only unit box rows keep a summary line.
+    expect(screen.queryByTestId('evse-limits-summary')).toBeNull();
   });
 
   it('shows the no-limits note instead of a table without EVSE limits', () => {
@@ -253,11 +252,94 @@ describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
     expect(screen.getByText('6 A').className).toContain('text-muted-foreground');
   });
 
-  it('shows the station Max Power and the Allocated row with its draw', () => {
+  it('shows Allocated on its own row with the bar below it: Draw, Limit and Max', () => {
     renderTable(onDefaults);
-    expect(screen.getByText('loadManagement.stationMaxPower')).toBeTruthy();
-    expect(screen.getByText('61.4 kW')).toBeTruthy();
-    expect(screen.getByText('loadManagement.allocated')).toBeTruthy();
+    expect(screen.queryByTestId('station-power-row')).toBeNull();
+    // Type and Max Power share one row, stacked on phones (owner request 2026-12-02).
+    const typeRow = screen.getByTestId('station-type-row');
+    expect(typeRow.className).toContain('sm:grid-cols-2');
+    expect(typeRow.className).toContain('items-start');
+    expect(typeRow.children).toHaveLength(2);
+    expect(typeRow.children[0]?.textContent).toContain('loadManagement.type');
+    expect(typeRow.children[1]?.textContent).toContain('loadManagement.stationMaxPower');
+    const allocated = screen.getByTestId('station-allocated-value');
+    expect(allocated.textContent).toMatch(/kW$/);
+    // Like Capacity (owner request 2026-12-02): the value row, then the full-width bar.
+    const barRow = screen.getByTestId('station-allocation-row');
+    expect(barRow.className).toContain('w-full');
+    const figures = within(barRow).getByTestId('power-bar-figures');
+    expect(figures.children[0]?.textContent).toMatch(/^loadManagement\.barDraw/);
+    expect(figures.children[1]?.textContent).toMatch(/^loadManagement\.barLimit/);
+    expect(figures.children[2]?.textContent).toBe('loadManagement.barMax61.4 kW');
+  });
+
+  it('shows the Max Power and Allocated calculations beside their labels only', () => {
+    renderTable({
+      ...onDefaults,
+      stationMaxKw: 44,
+      allocationLimitedBy: 'station_max',
+      maxPowerParts: {
+        evses: [
+          { evseNumber: 1, unitId: null, kw: 22 },
+          { evseNumber: 2, unitId: null, kw: 22 },
+        ],
+        units: [],
+      },
+    });
+    // The calculation sits behind the help icon beside the Max Power label.
+    for (const value of screen.getAllByText('44.0 kW')) {
+      expect(value.closest('[tabindex]')).toBeNull();
+    }
+    const maxPower = screen.getByRole('img', {
+      name: 'loadManagement.formulaHelp:{"label":"loadManagement.stationMaxPower"}',
+    });
+    fireEvent.focus(maxPower);
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'loadManagement.formula.evseCount:{"count":2} x 22.0 kW = 44.0 kW',
+    );
+    fireEvent.blur(maxPower);
+    // Allocated shows its value, its calculation beside its label, then the shared
+    // bar on its own row: the draw, then Limit and Max at the allocation.
+    const allocated = screen.getByTestId('station-allocated-value').parentElement
+      ?.parentElement as HTMLElement;
+    expect(allocated.querySelector('button')).toBeNull();
+    expect(allocated.textContent).toBe('loadManagement.allocated18.4 kW');
+    const allocatedIcon = within(allocated).getByRole('img', {
+      name: 'loadManagement.formulaHelp:{"label":"loadManagement.allocated"}',
+    });
+    fireEvent.focus(allocatedIcon);
+    expect(screen.getByRole('tooltip').textContent).toContain('loadManagement.formula.allocated');
+    fireEvent.blur(allocatedIcon);
+    const bar = screen.getByTestId('station-allocation-row');
+    // Limit is the allocation, Max the station's Max Power (owner request 2026-12-02).
+    expect(bar.textContent).toContain('loadManagement.barLimit18.4 kW');
+    expect(bar.textContent).toContain('loadManagement.barMax44.0 kW');
+    // The Allocated bar carries no calculations on Draw, Limit or Max.
+    expect(within(bar).queryAllByRole('img', { name: /loadManagement\.formulaHelp/ })).toHaveLength(
+      0,
+    );
+  });
+
+  it('shows no summary card beside the Station Limit Profiles heading', () => {
+    renderTable({
+      ...STATION,
+      allocatedLimitKw: 17.7,
+      evseLimits: [],
+      stationLimit: {
+        allocatedKw: 17.7,
+        limitA: 25.6,
+        rateUnit: 'A',
+        status: 'accepted',
+        profileId: 1,
+        profile: {},
+        limitAt: null,
+      },
+    });
+    const heading = screen.getByRole('heading', { name: 'loadManagement.stationLimitProfiles' });
+    expect(heading.parentElement?.querySelector('[data-testid="evse-limits-summary"]')).toBeNull();
+    expect(
+      heading.parentElement?.querySelector('[data-testid="evse-limits-summary-row"]'),
+    ).toBeNull();
   });
 
   it('shows Max Power with the draw and no Allocated row while nothing is allocated', () => {

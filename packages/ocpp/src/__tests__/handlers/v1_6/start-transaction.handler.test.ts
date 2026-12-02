@@ -12,10 +12,14 @@ const { selectFn, executeFn, insertFn, valuesFn } = vi.hoisted(() => ({
   valuesFn: vi.fn(),
 }));
 
-vi.mock('@evtivity/database', () => {
+vi.mock('@evtivity/database', async () => {
   insertFn.mockReturnValue({ values: valuesFn });
   valuesFn.mockResolvedValue(undefined);
   return {
+    // The real station token rule, on this file's mocked driverTokens.
+    ...(await vi.importActual<Record<string, unknown>>(
+      '../../../../../database/src/lib/station-token-match.js',
+    )),
     db: { select: selectFn, execute: executeFn, insert: insertFn },
     driverTokens: { id: 'id', driverId: 'driver_id', idToken: 'id_token', isActive: 'is_active' },
     drivers: { id: 'id', isActive: 'is_active' },

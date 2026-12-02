@@ -17,8 +17,15 @@ export const SESSION_END_REQUEST_CHANNEL = 'session_end_requests';
  * - `GhostRecovered`: the station answered a stop with `TxNotFound`.
  * - `OperatorEnded`: an operator ended the session of an offline station in
  *   the CSMS (`POST /v1/sessions/:id/end`).
+ * - `PowerLoss`: the station booted and then reported the session's EVSE
+ *   Available without reporting the transaction since the boot.
  */
-export const CSMS_SESSION_END_REASONS = ['Superseded', 'GhostRecovered', 'OperatorEnded'] as const;
+export const CSMS_SESSION_END_REASONS = [
+  'Superseded',
+  'GhostRecovered',
+  'OperatorEnded',
+  'PowerLoss',
+] as const;
 
 /**
  * The stopped reason of a session whose CSMS end failed too often: the OCPP

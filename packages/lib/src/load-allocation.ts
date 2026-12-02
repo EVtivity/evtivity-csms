@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha3 } from './country.js';
+
 // Load management allocation strategies: the single list for the database enum
 // (`load_allocation_strategy`), the API validation, the allocation service and the
 // CSMS. Browser-safe, because the CSMS imports it. `departure_aware` plans charging
@@ -26,15 +28,123 @@ export function isPanelVoltageAllowed(voltageV: number, phases: number): boolean
   return phases !== 3 || !LINE_TO_LINE_ONLY_VOLTAGES.includes(voltageV);
 }
 
-// NEC continuous load rule: a breaker carries at most 80% of its rating.
-export const CONTINUOUS_LOAD_FACTOR = 0.8;
+/**
+ * The share of a breaker or fuse rating a continuous load such as EV charging
+ * may use, in percent: North America (NEC 210.20(A), 215.2, 625.41; CEC 8-104)
+ * 80, or 100 only for a breaker and panel listed for 100 percent continuous
+ * load.
+ */
+export const NEC_CONTINUOUS_LOAD_PERCENT = 80;
+
+/** IEC 60364-4-43 433.1 (Ib <= In <= Iz): a circuit may carry its rated current continuously. */
+export const IEC_CONTINUOUS_LOAD_PERCENT = 100;
+
+/** The whole-number range an operator may set as Continuous Load (%). */
+export const CONTINUOUS_LOAD_PERCENT_RANGE = { min: 50, max: 100 } as const;
 
 /**
- * The lowest AC unit budget (fuse rating, A per phase): 80 percent of it must
- * reach the 6 A an AC session needs (IEC 61851-1 and SAE J1772 lowest duty
+ * Countries whose wiring rules follow IEC 60364-4-43 (ISO 3166-1 alpha-2):
+ * the CENELEC members, which adopt it as HD 60364-4-43 (BS 7671 433.1,
+ * DIN VDE 0100-430), and Australia and New Zealand (AS/NZS 3000). Every other
+ * country, and a site without a known country, takes the NEC default.
+ */
+export const IEC_CONTINUOUS_LOAD_COUNTRIES: readonly string[] = [
+  'AT',
+  'BE',
+  'BG',
+  'CH',
+  'CY',
+  'CZ',
+  'DE',
+  'DK',
+  'EE',
+  'ES',
+  'FI',
+  'FR',
+  'GB',
+  'GR',
+  'HR',
+  'HU',
+  'IE',
+  'IS',
+  'IT',
+  'LT',
+  'LU',
+  'LV',
+  'MK',
+  'MT',
+  'NL',
+  'NO',
+  'PL',
+  'PT',
+  'RO',
+  'RS',
+  'SE',
+  'SI',
+  'SK',
+  'TR',
+  'AU',
+  'NZ',
+];
+
+const IEC_ALPHA3: ReadonlySet<string> = new Set(
+  IEC_CONTINUOUS_LOAD_COUNTRIES.map((a2) => ISO3166_ALPHA2_TO_ALPHA3.get(a2) ?? a2),
+);
+
+/** Where a Continuous Load (%) in force comes from: set on the node, or the site country default. */
+export type ContinuousLoadSource = 'set' | 'country';
+
+export interface ContinuousLoad {
+  percent: number;
+  source: ContinuousLoadSource;
+}
+
+/** True for a whole number from 50 to 100. */
+export function isContinuousLoadPercentAllowed(percent: number): boolean {
+  return (
+    Number.isInteger(percent) &&
+    percent >= CONTINUOUS_LOAD_PERCENT_RANGE.min &&
+    percent <= CONTINUOUS_LOAD_PERCENT_RANGE.max
+  );
+}
+
+/** The default Continuous Load (%) of a site country (a code or an English name; null: unknown). */
+export function countryContinuousLoadPercent(country: string | null | undefined): number {
+  const a3 = toIso3166Alpha3(country);
+  return a3 != null && IEC_ALPHA3.has(a3)
+    ? IEC_CONTINUOUS_LOAD_PERCENT
+    : NEC_CONTINUOUS_LOAD_PERCENT;
+}
+
+/**
+ * The Continuous Load (%) in force on a panel, circuit or unit box: the
+ * percent set on it, else its site country default. A stored value outside
+ * the range counts as not set.
+ */
+export function continuousLoad(
+  setPercent: number | null | undefined,
+  country: string | null | undefined,
+): ContinuousLoad {
+  if (setPercent != null && isContinuousLoadPercentAllowed(setPercent)) {
+    return { percent: setPercent, source: 'set' };
+  }
+  return { percent: countryContinuousLoadPercent(country), source: 'country' };
+}
+
+/** The usable continuous part of a rating (A or kW) at `percent`. */
+export function continuousRating(rating: number, percent: number): number {
+  return (rating * percent) / 100;
+}
+
+/**
+ * The lowest AC unit budget (fuse rating, A per phase): at the NEC default of
+ * 80 percent it must reach the 6 A an AC session needs (IEC 61851-1 and SAE J1772 lowest duty
  * cycle current), or every session of the unit would be paused.
  */
 export const UNIT_BUDGET_MIN_AC_A = 7.5;
+
+/** The continuous current an AC unit budget must leave: the 6 A an AC session needs. */
+export const UNIT_BUDGET_MIN_CONTINUOUS_AC_A = 6;
 
 /**
  * Number of phase conductors a circuit uses: every panel phase when it names
@@ -56,10 +166,15 @@ export function circuitConductorPhases(
  * phases. `voltageV` is the voltage of a single-phase panel, or the phase to
  * neutral voltage of a three-phase one. One phase: V x A. Two phases of a
  * three-phase supply: the line to line voltage (sqrt(3) x V) x A. Three phases:
- * 3 x V x A. Then 80% for continuous load.
+ * 3 x V x A. Then the Continuous Load (%) in force (`continuousLoad`).
  */
-export function computeMaxContinuousKw(amps: number, voltageV: number, phases: number): number {
-  return (amps * voltageV * conductorFactor(phases) * CONTINUOUS_LOAD_FACTOR) / 1000;
+export function computeMaxContinuousKw(
+  amps: number,
+  voltageV: number,
+  phases: number,
+  percent: number,
+): number {
+  return continuousRating(amps * voltageV * conductorFactor(phases), percent) / 1000;
 }
 
 /** W per A of phase current on `phases` conductor phases, as a multiple of V. */

@@ -437,6 +437,9 @@ export {
   deletePanel,
   deleteTransformer,
   LoadTreeValidationError,
+  readSiteCountry,
+  recomputeSiteContinuousCapacity,
+  siteHasLoadManagementTree,
   updateCircuit,
   updatePanel,
   updateTransformer,
@@ -468,6 +471,7 @@ export type {
   UnitLoadBudgetInput,
   UnitLoadBudgetRow,
   UnitLoadBudgetView,
+  UnitLoadBudgetReading,
 } from './lib/load-management-unit-budgets.js';
 export { parseUnboundBreach, recordUnboundBreach } from './lib/load-management-held-stations.js';
 export type { UnboundBreach, UnboundBreachRecord } from './lib/load-management-held-stations.js';
@@ -538,6 +542,8 @@ export {
   isAutochargeOffered,
   type AutochargeVehicleMatch,
 } from './lib/autocharge.js';
+export { stationTokenMatch, pickStationTokenRows } from './lib/station-token-match.js';
+export type { StationTokenColumns } from './lib/station-token-match.js';
 export {
   COMPANY_PORTAL_URL_KEY,
   clearCompanyPortalUrlCache,

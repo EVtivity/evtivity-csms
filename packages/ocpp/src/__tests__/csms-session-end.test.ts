@@ -29,6 +29,12 @@ vi.mock('../server/session-end-alert.js', () => ({
   notifySessionEndFailed: mockNotifySessionEndFailed,
 }));
 vi.mock('../lib/payments.js', () => ({ paymentContext: () => ({ registry: 'registry' }) }));
+const mockClaimSessionsLostAtBoot = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ claimed: [], kept: [] }),
+);
+vi.mock('../server/session-lifecycle/boot-lost-sessions.js', () => ({
+  claimSessionsLostAtBoot: mockClaimSessionsLostAtBoot,
+}));
 
 import {
   giveUpSessionEnd,
@@ -204,6 +210,49 @@ describe('sweepSessionEndRequests', () => {
     expect(await sweepSessionEndRequests(sql, bus, log as unknown as Logger)).toBe(0);
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(bus.publish).not.toHaveBeenCalled();
+  });
+
+  it('claims the sessions lost at boot before it reads the pending requests', async () => {
+    const order: string[] = [];
+    mockClaimSessionsLostAtBoot.mockImplementationOnce(() => {
+      order.push('claim');
+      return Promise.resolve({ claimed: ['ses_lost'], kept: ['ses_kept'] });
+    });
+    const fn = (strings: TemplateStringsArray) => {
+      const text = strings.join('?');
+      if (text.includes('SELECT id, end_request_reason')) {
+        order.push('pending');
+        return Promise.resolve([{ id: 'ses_lost', end_request_reason: 'PowerLoss' }]);
+      }
+      order.push('end');
+      return Promise.resolve([claimedRow]);
+    };
+    const bus = makeBus();
+    const log = makeLogger();
+    expect(
+      await sweepSessionEndRequests(fn as unknown as postgres.Sql, bus, log as unknown as Logger),
+    ).toBe(1);
+    expect(order).toEqual(['claim', 'pending', 'end']);
+    expect(bus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: SESSION_ENDED_BY_CSMS,
+        payload: expect.objectContaining({ stoppedReason: 'PowerLoss' }),
+      }),
+    );
+    expect(log.info).toHaveBeenCalledWith({ sessionId: 'ses_lost' }, expect.any(String));
+    expect(log.info).toHaveBeenCalledWith({ sessionId: 'ses_kept' }, expect.any(String));
+  });
+
+  it('still ends pending requests when the lost-at-boot claim fails', async () => {
+    mockClaimSessionsLostAtBoot.mockRejectedValueOnce(new Error('db down'));
+    const { sql } = sweepSql([{ id: 'ses_1', end_request_reason: 'GhostRecovered' }], [claimedRow]);
+    const bus = makeBus();
+    const log = makeLogger();
+    expect(await sweepSessionEndRequests(sql, bus, log as unknown as Logger)).toBe(1);
+    expect(log.error).toHaveBeenCalledWith(
+      { err: expect.any(Error) },
+      'Claiming sessions lost at boot failed; the next sweep tries again',
+    );
   });
 
   it('runs on an interval until stopped', async () => {

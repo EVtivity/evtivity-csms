@@ -107,6 +107,12 @@ const tokenItem = z
       .describe('Assigned driver first name, null if unassigned'),
     driverLastName: z.string().nullable().describe('Assigned driver last name, null if unassigned'),
     driverEmail: z.string().nullable().describe('Assigned driver email, null if unassigned'),
+    hasActiveSession: z
+      .boolean()
+      .optional()
+      .describe(
+        'Whether a charging session with this token is active on any station; returned by the token list',
+      ),
   })
   .loose();
 

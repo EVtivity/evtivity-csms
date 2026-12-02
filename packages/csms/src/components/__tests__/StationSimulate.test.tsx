@@ -9,10 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { postMock } = vi.hoisted(() => ({
+const { postMock, getMock } = vi.hoisted(() => ({
   postMock: vi.fn<(path: string, body: unknown) => Promise<unknown>>(() =>
     Promise.resolve({ commandId: 'c1' }),
   ),
+  getMock: vi.fn<(path: string) => Promise<unknown>>(() => Promise.resolve({ data: [], total: 0 })),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -21,19 +22,19 @@ vi.mock('react-i18next', () => ({
       opts != null && 'type' in opts ? `${key}:${String(opts['type'])}` : key,
   }),
 }));
-vi.mock('@/lib/api', () => ({ api: { post: postMock, get: vi.fn() } }));
+vi.mock('@/lib/api', () => ({ api: { post: postMock, get: getMock } }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 import { StationSimulate } from '../StationSimulate';
 
-function renderTab(ocppProtocol: string, isOnline = true): void {
+function renderTab(ocppProtocol: string, isOnline = true, status = 'available'): void {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <StationSimulate
         stationId="CS-1"
         evseIds={[1]}
-        evses={[{ evseId: 1, connectors: [{ status: 'available' }] }]}
+        evses={[{ evseId: 1, connectors: [{ status }] }]}
         isOnline={isOnline}
         ocppProtocol={ocppProtocol}
       />
@@ -50,9 +51,77 @@ afterEach(() => {
   cleanup();
   postMock.mockClear();
   postMock.mockImplementation(() => Promise.resolve({ commandId: 'c1' }));
+  getMock.mockReset();
+  getMock.mockImplementation(() => Promise.resolve({ data: [], total: 0 }));
 });
 
+function tokenRows(hasActiveSession: boolean): void {
+  getMock.mockImplementation(() =>
+    Promise.resolve({ data: [{ idToken: 'CARD-1', hasActiveSession }], total: 1 }),
+  );
+}
+
+function enterToken(value: string): void {
+  fireEvent.change(screen.getByLabelText('simulate.idToken'), { target: { value } });
+}
+
 describe('StationSimulate', () => {
+  it.each([
+    ['authorize', 'available'],
+    ['startCharging', 'occupied'],
+  ])(
+    'refuses %s with an RFID card that is already charging and sends nothing',
+    async (action, status) => {
+      tokenRows(true);
+      renderTab('ocpp2.1', true, status);
+      enterToken('CARD-1');
+      fireEvent.click(screen.getByRole('button', { name: `simulate.${action}` }));
+      expect(await screen.findByText('simulate.tokenAlreadyCharging')).toBeDefined();
+      expect(getMock).toHaveBeenCalledWith('/v1/tokens?search=CARD-1&limit=10');
+      expect(postMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('sends Start Charging with an RFID card that has no active session', async () => {
+    tokenRows(false);
+    renderTab('ocpp2.1', true, 'occupied');
+    enterToken('CARD-1');
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.startCharging' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/css/actions/startCharging', {
+        stationId: 'CS-1',
+        evseId: 1,
+        idToken: 'CARD-1',
+        tokenType: 'ISO14443',
+      });
+    });
+    expect(screen.queryByText('simulate.tokenAlreadyCharging')).toBeNull();
+  });
+
+  it('still sends Plug In while the entered RFID card is charging elsewhere', async () => {
+    tokenRows(true);
+    renderTab('ocpp2.1');
+    enterToken('CARD-1');
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.plugIn' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/css/actions/plugIn', {
+        stationId: 'CS-1',
+        evseId: 1,
+      });
+    });
+    expect(getMock).not.toHaveBeenCalled();
+  });
+
+  it('shows the ID token help under the field and tops the field row', () => {
+    renderTab('ocpp2.1');
+    const input = screen.getByLabelText('simulate.idToken');
+    const help = screen.getByText('simulate.tokenUsedBy');
+    expect(input.getAttribute('aria-describedby')).toBe(help.id);
+    expect(input.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const row = help.parentElement?.parentElement;
+    expect(row?.className).toContain('items-start');
+  });
+
   it('sends the High Temperature fault', async () => {
     renderTab('ocpp2.1');
     fireEvent.change(screen.getByLabelText('simulate.faultType'), {

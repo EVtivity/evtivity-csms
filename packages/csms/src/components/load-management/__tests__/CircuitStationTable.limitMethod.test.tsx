@@ -59,6 +59,7 @@ function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
           canWrite={canWrite}
           strategy="equal_share"
           onRefresh={() => undefined}
+          onSelect={() => undefined}
         />
       </QueryClientProvider>
     </MemoryRouter>,

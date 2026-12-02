@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, sql, asc, inArray } from 'drizzle-orm';
-import { db, panels, circuits, unmanagedLoads, transformers } from '@evtivity/database';
+import { db, panels, circuits, unmanagedLoads, transformers, sites } from '@evtivity/database';
 import {
   circuitConductorPhases,
   computeMaxContinuousKw,
+  continuousLoad,
   effectiveCircuitVoltageV,
 } from '@evtivity/lib';
 import type {
@@ -79,8 +80,11 @@ export async function buildSiteHierarchyWithAssets(
       oversubscriptionRatio: panels.oversubscriptionRatio,
       phaseConnections: panels.phaseConnections,
       transformerId: panels.transformerId,
+      continuousLoadPercent: panels.continuousLoadPercent,
+      siteCountry: sites.country,
     })
     .from(panels)
+    .innerJoin(sites, eq(sites.id, panels.siteId))
     .where(eq(panels.siteId, siteId))
     // A stable sibling order (the Load Management tab order), so the tree and the
     // charging plan built on it do not change shape after an update.
@@ -102,6 +106,7 @@ export async function buildSiteHierarchyWithAssets(
       maxContinuousKw: circuits.maxContinuousKw,
       phaseConnections: circuits.phaseConnections,
       voltageV: circuits.voltageV,
+      continuousLoadPercent: circuits.continuousLoadPercent,
     })
     .from(circuits)
     .where(inArray(circuits.panelId, panelIds))
@@ -193,6 +198,7 @@ export async function buildSiteHierarchyWithAssets(
       id: circuit.id,
       name: circuit.name,
       maxContinuousKw: Number(circuit.maxContinuousKw),
+      continuousLoad: continuousLoad(circuit.continuousLoadPercent, parentPanel?.siteCountry),
       safetyMarginKw: 0,
       unmanagedLoadKw: unmanagedKw,
       currentDrawKw,
@@ -224,11 +230,17 @@ export async function buildSiteHierarchyWithAssets(
     const unmanagedKw = panelLoads.reduce((sum, l) => sum + Number(l.estimatedDrawKw), 0);
     const circuitChildren = circuitNodesByPanel.get(panel.id) ?? [];
     const isThreePhase = panel.phases === 3;
-    // The lower of the breaker per phase and a third of the stored continuous
-    // limit: a row whose limit is set below its breaker never gets more per phase.
+    // The lower of the breaker per phase at its Continuous Load (%) and a third
+    // of the stored continuous limit: a row whose limit is set below its breaker
+    // never gets more per phase.
     const perPhaseCapacityKw = isThreePhase
       ? Math.min(
-          computeMaxContinuousKw(panel.breakerRatingAmps, panel.voltageV, 1),
+          computeMaxContinuousKw(
+            panel.breakerRatingAmps,
+            panel.voltageV,
+            1,
+            continuousLoad(panel.continuousLoadPercent, panel.siteCountry).percent,
+          ),
           Number(panel.maxContinuousKw) / 3,
         )
       : null;
@@ -238,6 +250,7 @@ export async function buildSiteHierarchyWithAssets(
       id: panel.id,
       name: panel.name,
       maxContinuousKw: Number(panel.maxContinuousKw),
+      continuousLoad: continuousLoad(panel.continuousLoadPercent, panel.siteCountry),
       safetyMarginKw: Number(panel.safetyMarginKw),
       unmanagedLoadKw: unmanagedKw,
       currentDrawKw: 0, // computed below

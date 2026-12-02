@@ -43,6 +43,17 @@ describe('command-translation', () => {
           payload: { connectorId: 1, idTag: 'TAG001' },
         });
       });
+
+      it('maps the EVSE to the same 1.6 connector', () => {
+        const result = translateCommand('RequestStartTransaction', 'ocpp1.6', {
+          evseId: 3,
+          idToken: { idToken: 'TAG001', type: 'ISO14443' },
+        });
+        expect(result).toEqual({
+          action: 'RemoteStartTransaction',
+          payload: { connectorId: 3, idTag: 'TAG001' },
+        });
+      });
     });
 
     describe('RequestStopTransaction', () => {

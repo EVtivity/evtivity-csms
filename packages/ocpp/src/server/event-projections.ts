@@ -89,6 +89,12 @@ import {
 } from './session-lifecycle/segment-payment-gate.js';
 import type { SessionLifecycleState } from './session-lifecycle/state.js';
 import { TransactionProjector } from './session-lifecycle/transaction-projector.js';
+import {
+  BOOT_TRANSACTION_RUNNING_STATUSES,
+  clearBootCheck,
+  markSessionsForBootCheck,
+  startBootLostWait,
+} from './session-lifecycle/boot-lost-sessions.js';
 import { getString } from './projection-support/payload.js';
 import { SESSION_ENDED_BY_CSMS } from './csms-session-end.js';
 import {
@@ -813,6 +819,16 @@ export function registerProjections(
       // A reboot starts a new status ordering epoch: the station's clock may
       // have moved back, and its post-boot reports carry the current state.
       await startStatusOrderingEpoch(sql, stationUuid);
+      // The station may have lost its transactions in the reboot: an Available
+      // report of a session's connector after it starts the wait to end it.
+      try {
+        await markSessionsForBootCheck(sql, stationUuid, event.occurredAt);
+      } catch (err: unknown) {
+        logger.warn(
+          { err, stationId: event.aggregateId },
+          'Boot check of active sessions not recorded; stale session cleanup ends a lost one',
+        );
+      }
       // Availability comes from its inputs, so a disable or fault survives the
       // reboot. A reboot ends a firmware install, so one still marked
       // installing is cleared; a failed install stays until the operator enables.
@@ -1193,6 +1209,28 @@ export function registerProjections(
             );
           }
         });
+      }
+
+      // After a boot, Available of a session's own connector with no word of
+      // the transaction since starts the wait the session end sweep ends it
+      // after; a 1.6 running status says the transaction goes on.
+      const bootCheckTarget = {
+        stationUuid,
+        evseUuid: resolvedEvseUuid,
+        connectorId: connectorIdNum,
+      };
+      if (dbStatus === 'available') {
+        const waiting = await attempt.memo('boot-lost-wait', () =>
+          startBootLostWait(sql, bootCheckTarget),
+        );
+        for (const sessionId of waiting) {
+          logger.info(
+            { sessionId, stationId: event.aggregateId, connectorId: connectorIdNum },
+            'Connector available after a boot without the transaction; ending the session after the wait',
+          );
+        }
+      } else if (BOOT_TRANSACTION_RUNNING_STATUSES.has(dbStatus)) {
+        await attempt.memo('boot-check-clear', () => clearBootCheck(sql, bootCheckTarget));
       }
 
       // StatusNotification idle detection. Idle fees accrue only while the EV

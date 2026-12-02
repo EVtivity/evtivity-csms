@@ -26,10 +26,22 @@ import {
   circuitConductorPhases,
   computeMaxContinuousKw,
   effectiveCircuitVoltageV,
+  type ContinuousLoad as ContinuousLoadValue,
 } from '@evtivity/lib/load-allocation';
+import { ContinuousLoadField } from './ContinuousLoadField';
+import {
+  continuousLoadError,
+  continuousLoadInput,
+  continuousLoadOfInput,
+  continuousLoadSourceText,
+  continuousLoadValue,
+  useSiteContinuousLoadDefault,
+} from './continuous-load';
 import { PHASE_ROTATIONS } from '@evtivity/lib/phase-rotation';
 import { useSavedToast } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
+import { FormulaLabel } from './FormulaLabel';
+import { circuitCapacityFormula } from './infrastructure-formulas';
 
 interface CircuitStatus {
   id: string;
@@ -41,6 +53,8 @@ interface CircuitStatus {
   phaseConnections?: string | null;
   voltageV?: number | null;
   phaseRotation?: string | null;
+  continuousLoadPercent?: number | null;
+  continuousLoad?: ContinuousLoadValue | null;
   stations: unknown[];
   unmanagedLoads: unknown[];
 }
@@ -107,6 +121,9 @@ export function CircuitForm({
   const [phaseConnections, setPhaseConnections] = useState<string | null>(null);
   const [voltageV, setVoltageV] = useState<number | null>(null);
   const [phaseRotation, setPhaseRotation] = useState<string | null>(null);
+  const [continuousPercent, setContinuousPercent] = useState('');
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const defaultPercent = useSiteContinuousLoadDefault(siteId);
 
   useEffect(() => {
     if (open) {
@@ -116,13 +133,16 @@ export function CircuitForm({
         setPhaseConnections(circuit.phaseConnections ?? null);
         setVoltageV(circuit.voltageV ?? null);
         setPhaseRotation(circuit.phaseRotation ?? null);
+        setContinuousPercent(continuousLoadInput(circuit));
       } else {
         setName('');
         setBreakerRatingAmps(40);
         setPhaseConnections(null);
         setVoltageV(null);
         setPhaseRotation(null);
+        setContinuousPercent('');
       }
+      setHasSubmitted(false);
     }
   }, [open, circuit]);
 
@@ -133,14 +153,25 @@ export function CircuitForm({
   const usedVoltageV = effectiveCircuitVoltageV(voltageV, panelVoltageV, panelPhases);
 
   const conductorPhases = circuitConductorPhases(phaseConnections, panelPhases);
-  const maxContinuousKw = computeMaxContinuousKw(breakerRatingAmps, usedVoltageV, conductorPhases);
+  const continuousLoad = continuousLoadOfInput(continuousPercent, defaultPercent);
+  const maxContinuousKw = computeMaxContinuousKw(
+    breakerRatingAmps,
+    usedVoltageV,
+    conductorPhases,
+    continuousLoad.percent,
+  );
+  const percentError = continuousLoadError(continuousPercent, t);
   const supply = circuitSupplyLabel(usedVoltageV, conductorPhases);
   // A rotation names three phases, so a circuit on fewer has none.
   const sentPhaseRotation = conductorPhases === 3 ? phaseRotation : null;
 
   const mutation = useMutation({
     mutationFn: async () => {
-      const body: Record<string, unknown> = { name, breakerRatingAmps };
+      const body: Record<string, unknown> = {
+        name,
+        breakerRatingAmps,
+        continuousLoadPercent: continuousLoadValue(continuousPercent),
+      };
       // On edit, Auto (null) puts the circuit back on every panel phase.
       if (phaseConnections != null || isEdit) body.phaseConnections = phaseConnections;
       // On edit, null puts the circuit back on the panel voltage.
@@ -161,6 +192,8 @@ export function CircuitForm({
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
+    setHasSubmitted(true);
+    if (percentError != null) return;
     mutation.mutate();
   }
 
@@ -204,6 +237,14 @@ export function CircuitForm({
                 required
               />
             </div>
+
+            <ContinuousLoadField
+              id="circuit-continuous-load"
+              value={continuousPercent}
+              onChange={setContinuousPercent}
+              defaultPercent={defaultPercent}
+              error={hasSubmitted ? percentError : null}
+            />
 
             {circuitVoltages.length > 0 && (
               <div className="grid gap-2">
@@ -284,15 +325,26 @@ export function CircuitForm({
 
             <div className="rounded-md bg-muted p-3">
               <p className="text-sm text-muted-foreground">
-                {t('loadManagement.maxContinuousPower')}
+                <FormulaLabel
+                  label={t('loadManagement.maxContinuousPower')}
+                  tip={circuitCapacityFormula(
+                    t,
+                    { breakerRatingAmps, voltageV, phaseConnections, continuousLoad },
+                    { voltageV: panelVoltageV, phases: panelPhases },
+                  )}
+                />
               </p>
               <p className="text-lg font-semibold">{formatNumber(maxContinuousKw, 1)} kW</p>
               <p className="text-xs text-muted-foreground">
                 {t(
                   supply.threePhase
-                    ? 'loadManagement.necRuleThreePhases'
-                    : 'loadManagement.necRuleOnePhase',
-                  { voltage: supply.voltage },
+                    ? 'loadManagement.continuousLoadAppliedThreePhases'
+                    : 'loadManagement.continuousLoadAppliedOnePhase',
+                  {
+                    voltage: supply.voltage,
+                    percent: continuousLoad.percent,
+                    source: continuousLoadSourceText(t, continuousLoad),
+                  },
                 )}
               </p>
             </div>

@@ -5,6 +5,7 @@ export { OcppServer } from './server/ocpp-server.js';
 export type { OcppServerOptions } from './server/ocpp-server.js';
 export { CommandDispatcher } from './server/command-dispatcher.js';
 export { CommandListener } from './server/command-listener.js';
+export { registerProjections } from './server/event-projections.js';
 export { ConnectionManager } from './server/connection-manager.js';
 export {
   CommandQueueTimeoutError,

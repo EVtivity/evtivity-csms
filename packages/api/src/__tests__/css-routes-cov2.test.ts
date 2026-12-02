@@ -65,6 +65,15 @@ const { mockAuditStationChange } = vi.hoisted(() => ({
 }));
 vi.mock('../lib/station-audit.js', () => ({ auditStationChange: mockAuditStationChange }));
 
+const { mockTokenHasActiveSession } = vi.hoisted(() => ({
+  mockTokenHasActiveSession: vi.fn((_value: string, _type: string | null) =>
+    Promise.resolve(false),
+  ),
+}));
+vi.mock('../lib/token-active-session.js', () => ({
+  tokenHasActiveSession: mockTokenHasActiveSession,
+}));
+
 vi.mock('@evtivity/database', async () => {
   const dbMock: Record<string, unknown> = {
     select: vi.fn(() => makeChain()),
@@ -755,6 +764,73 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
       });
       expect(res.statusCode).toBe(404);
       expect(res.json()).toEqual({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+    });
+
+    it.each(['startCharging', 'authorize'])(
+      '%s refuses an RFID card that already has an active session, nothing sent',
+      async (action) => {
+        mockTokenHasActiveSession.mockResolvedValueOnce(true);
+        setupDbResults([SIM], [{ id: 'evs_1' }], [{ status: 'occupied' }]);
+        const res = await app.inject({
+          method: 'POST',
+          url: `/css/actions/${action}`,
+          headers: headers(),
+          payload: { stationId: 'SIM-1', evseId: 1, idToken: 'TAG' },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toEqual({
+          error: 'This RFID card already has an active charging session',
+          code: 'TOKEN_ALREADY_CHARGING',
+        });
+        expect(mockTokenHasActiveSession).toHaveBeenCalledWith('TAG', 'ISO14443');
+        expect(pubsubState.publishCalls).toEqual([]);
+      },
+    );
+
+    it('checks a 1.6 idTag without a type and the sent type on 2.x', async () => {
+      setupDbResults([{ ...SIM, ocppProtocol: 'ocpp1.6' }]);
+      await app.inject({
+        method: 'POST',
+        url: '/css/actions/authorize',
+        headers: headers(),
+        payload: { stationId: 'SIM-1', evseId: 1, idToken: 'TAG' },
+      });
+      expect(mockTokenHasActiveSession).toHaveBeenLastCalledWith('TAG', null);
+      setupDbResults([SIM]);
+      await app.inject({
+        method: 'POST',
+        url: '/css/actions/authorize',
+        headers: headers(),
+        payload: { stationId: 'SIM-1', evseId: 1, idToken: 'TAG', tokenType: 'ISO15693' },
+      });
+      expect(mockTokenHasActiveSession).toHaveBeenLastCalledWith('TAG', 'ISO15693');
+    });
+
+    it('authorize dispatches a card without an active session', async () => {
+      setupDbResults([SIM]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/css/actions/authorize',
+        headers: headers(),
+        payload: { stationId: 'SIM-1', evseId: 1, idToken: 'TAG' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(pubsubState.publishCalls).toHaveLength(1);
+    });
+
+    it('plugIn carries no card and is never checked', async () => {
+      mockTokenHasActiveSession.mockResolvedValue(true);
+      setupDbResults([SIM]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/css/actions/plugIn',
+        headers: headers(),
+        payload: { stationId: 'SIM-1', evseId: 1 },
+      });
+      mockTokenHasActiveSession.mockResolvedValue(false);
+      expect(res.statusCode).toBe(200);
+      expect(mockTokenHasActiveSession).not.toHaveBeenCalled();
+      expect(pubsubState.publishCalls).toHaveLength(1);
     });
 
     it('reports unknown protocol in the version mismatch message', async () => {

@@ -44,6 +44,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@evtivity/database', async () => ({
+  readSiteCountry: vi.fn(async () => 'US'),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: { select: vi.fn(() => h.chain()) },
   panels: {},
@@ -212,7 +213,7 @@ describe('POST /sites/:siteId/panels', () => {
         phaseConnections: 'L2',
         transformerId: 'tfm_1',
         sortOrder: 3,
-        maxContinuousKw: '9.6',
+        continuousLoadPercent: null,
         safetyMarginKw: '0',
         oversubscriptionRatio: '1',
       }),
@@ -401,8 +402,9 @@ describe('PATCH /sites/:siteId/panels/:panelId', () => {
       sortOrder: 4,
       transformerId: null,
       phaseConnections: 'L3',
-      maxContinuousKw: '9.6',
     });
+    // The tree writer computes the capacity.
+    expect(args.set).not.toHaveProperty('maxContinuousKw');
     expect(args.recomputeCircuits).toBe(true);
     expect(args.clearSubPanelPhases).toBe(true);
   });

@@ -24,6 +24,8 @@ import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/lib/energy-supply';
 import { EnergyAssetForm } from './EnergyAssetForm';
+import { FormulaFigure } from './FormulaLabel';
+import { assetCreditFormula, assetLoadFormula } from './energy-asset-formulas';
 import {
   flattenPanelNodes,
   supplyStateKey,
@@ -199,12 +201,22 @@ export function EnergyAssetsCard({
                   </TableCell>
                   <TableCell>
                     <div className="space-y-0.5">
-                      <p>{formatNumber(asset.supply.creditKw, 1)} kW</p>
+                      <p>
+                        <FormulaFigure
+                          label={t('loadManagement.columns.credit')}
+                          tip={assetCreditFormula(t, asset)}
+                        >
+                          {formatNumber(asset.supply.creditKw, 1)} kW
+                        </FormulaFigure>
+                      </p>
                       {asset.supply.loadKw > 0 && (
                         <p className="text-xs text-muted-foreground">
-                          {t('loadManagement.assetLoadValue', {
-                            kw: formatNumber(asset.supply.loadKw, 1),
-                          })}
+                          <FormulaFigure
+                            label={t('loadManagement.assetLoadLabel')}
+                            tip={assetLoadFormula(t, asset)}
+                          >
+                            {formatNumber(asset.supply.loadKw, 1)} kW
+                          </FormulaFigure>
                         </p>
                       )}
                     </div>

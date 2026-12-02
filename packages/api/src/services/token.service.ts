@@ -24,6 +24,7 @@ import {
   isFleetEnabled,
 } from '@evtivity/database';
 import {
+  chargingSessions,
   chargingStations,
   driverTokens,
   driverTokenTombstones,
@@ -204,10 +205,12 @@ function tokenWhere(filters: TokenFilters) {
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
-export async function listTokens(
-  params: TokenListParams,
-): Promise<
-  PaginatedResponse<typeof tokenSelect extends infer S ? { [K in keyof S]: unknown } : never>
+export async function listTokens(params: TokenListParams): Promise<
+  PaginatedResponse<
+    (typeof tokenSelect extends infer S ? { [K in keyof S]: unknown } : never) & {
+      hasActiveSession: unknown;
+    }
+  >
 > {
   const { page, limit } = params;
   const offset = (page - 1) * limit;
@@ -215,7 +218,10 @@ export async function listTokens(
 
   const [data, countRows] = await Promise.all([
     db
-      .select(tokenSelect)
+      .select({
+        ...tokenSelect,
+        hasActiveSession: sql<boolean>`EXISTS (SELECT 1 FROM ${chargingSessions} WHERE ${chargingSessions.tokenId} = ${driverTokens.id} AND ${chargingSessions.status} = 'active')`,
+      })
       .from(driverTokens)
       .leftJoin(drivers, eq(driverTokens.driverId, drivers.id))
       .leftJoin(fleets, eq(driverTokens.fleetId, fleets.id))

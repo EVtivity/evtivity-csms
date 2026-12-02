@@ -221,6 +221,8 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
         maxCurrentA: '32.0',
         phases: 3,
         maxPowerKw: null,
+        continuousLoadPercent: null,
+        siteCountry: 'DE',
       },
       {
         stationId: 'sta_1',
@@ -230,6 +232,8 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
         maxCurrentA: null,
         phases: null,
         maxPowerKw: '50.00',
+        continuousLoadPercent: 90,
+        siteCountry: 'US',
       },
     ]);
     const result = await getSitePowerStatus('site-units');
@@ -243,6 +247,8 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
         maxCurrentA: 32,
         phases: 3,
         maxPowerKw: null,
+        // No percent on the box: the site country default (Germany, IEC: 100).
+        continuousLoad: { percent: 100, source: 'country' },
       },
       {
         unitId: 'unt_2',
@@ -251,6 +257,7 @@ describe('getSitePowerStatus per-EVSE session facts', () => {
         maxCurrentA: null,
         phases: null,
         maxPowerKw: 50,
+        continuousLoad: { percent: 90, source: 'set' },
       },
     ]);
     expect(two?.usesUnits).toBe(false);

@@ -1024,6 +1024,7 @@
     "CHARGING_PROFILE_LOAD_MANAGED": "負載管理設定此充電樁的限值。請使用堆疊層級為 0 且 ID 不同於負載管理設定檔 ID 的 ChargingStationMaxProfile。",
     "STATION_SECURITY_ROUTE_REQUIRED": "充電樁安全設定檔與網路設定檔須透過 PATCH /v1/stations/:id 變更，不能使用設定範本",
     "DATA_PLAN_SETTING_IN_TEMPLATE": "心跳與電表值設定來自 設定 > 整合與功能 > OCPP 和充電樁的數據方案，不能來自設定範本",
+    "TOKEN_ALREADY_CHARGING": "此 RFID 卡已有進行中的充電工作階段",
     "TOKEN_BLOCKED_BY_OPERATOR": "此卡已被營運商停用。請聯絡營運商重新啟用。",
     "SESSION_NO_VEHICLE_ID": "充電樁未為此工作階段傳送車輛識別碼。",
     "VEHICLE_BLOCKED_BY_OPERATOR": "營運商已封鎖此車輛的 Autocharge。請聯絡營運商解除封鎖。",

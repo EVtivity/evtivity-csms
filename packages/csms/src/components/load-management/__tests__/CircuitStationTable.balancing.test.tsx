@@ -64,6 +64,7 @@ function renderTable(station: CircuitStationStatus, canWrite: boolean): void {
           canWrite={canWrite}
           strategy="equal_share"
           onRefresh={() => undefined}
+          onSelect={() => undefined}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -116,6 +117,22 @@ describe('CircuitStationTable balancing mode', () => {
     expect(screen.getByTestId('circuit-station-balancing')).toBeDefined();
     expect(screen.getByTestId('circuit-station-limit-method')).toBeDefined();
     expect(screen.getByRole('button', { name: 'common.save' })).toBeDefined();
+  });
+
+  it('puts Balancing and Limit Method side by side, top aligned, with the buttons below', () => {
+    renderTable({ ...STATION, loadMinPowerKw: 50, minPowerApplies: true }, true);
+    const row = screen.getByTestId('balancing-method-row');
+    expect(row.className).toContain('grid-cols-1');
+    expect(row.className).toContain('sm:grid-cols-2');
+    expect(row.className).toContain('items-start');
+    expect(Array.from(row.children).map((c) => c.getAttribute('data-testid'))).toEqual([
+      'circuit-station-balancing',
+      'circuit-station-limit-method',
+    ]);
+    const save = screen.getByRole('button', { name: 'common.save' });
+    expect(row.contains(save)).toBe(false);
+    expect(row.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.contains(screen.getByTestId('min-power-field'))).toBe(false);
   });
 
   it('always shows Save for a writer and never for a viewer', () => {

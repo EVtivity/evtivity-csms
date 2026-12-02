@@ -37,16 +37,25 @@ export interface SimulateRunOptions {
   onFailed?: (message: string) => void;
 }
 
-/** Whether a driver token with exactly this ID exists (the simulator's Authorize needs one). */
-export async function simulatorTokenIsKnown(token: string): Promise<boolean> {
+/**
+ * What the simulator may do with an ID token: `unknown` when no driver token
+ * has exactly this ID (the simulator's Authorize needs one), `charging` when
+ * such a token already has an active charging session on any station.
+ */
+export type SimulatorTokenState = 'unknown' | 'charging' | 'usable';
+
+export async function simulatorTokenState(token: string): Promise<SimulatorTokenState> {
   try {
-    const res = await api.get<{ data: Array<{ idToken: string }>; total: number }>(
-      `/v1/tokens?search=${encodeURIComponent(token)}&limit=10`,
-    );
-    return res.data.some((row) => row.idToken === token);
+    const res = await api.get<{
+      data: Array<{ idToken: string; hasActiveSession?: boolean }>;
+      total: number;
+    }>(`/v1/tokens?search=${encodeURIComponent(token)}&limit=10`);
+    const matches = res.data.filter((row) => row.idToken === token);
+    if (matches.length === 0) return 'unknown';
+    return matches.some((row) => row.hasActiveSession === true) ? 'charging' : 'usable';
   } catch (err) {
     console.warn('Token lookup failed, treating the token as unknown', err);
-    return false;
+    return 'unknown';
   }
 }
 
@@ -123,8 +132,13 @@ export function useSimulateAction(stationId: string): {
         setTokenError(t('simulate.tokenRequired'));
         return;
       }
-      if (!(await simulatorTokenIsKnown(token))) {
+      const tokenState = await simulatorTokenState(token);
+      if (tokenState === 'unknown') {
         setTokenError(t('simulate.tokenNotFound'));
+        return;
+      }
+      if (tokenState === 'charging') {
+        setTokenError(t('simulate.tokenAlreadyCharging'));
         return;
       }
     }

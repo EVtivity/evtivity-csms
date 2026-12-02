@@ -17,8 +17,15 @@ import {
   updateCircuit,
   deleteCircuit,
   readUnitLoadBudgets,
+  readSiteCountry,
 } from '@evtivity/database';
 import type { CircuitChanges } from '@evtivity/database';
+import {
+  continuousLoadFields,
+  continuousLoadItem,
+  continuousLoadPercentField,
+  continuousLoadPercentItem,
+} from '../lib/continuous-load-schema.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, arrayResponse, errorWith, badRequestWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -32,7 +39,6 @@ import { PHASE_ROTATIONS } from '@evtivity/lib/phase-rotation';
 import {
   PANEL_VOLTAGES,
   circuitConductorPhases,
-  computeMaxContinuousKw,
   effectiveCircuitVoltageV,
   isCircuitVoltageAllowed,
 } from '@evtivity/lib';
@@ -85,6 +91,7 @@ const createCircuitBody = z.object({
     .enum(PHASE_ROTATIONS)
     .optional()
     .describe(`${phaseRotationDescription}. Omit to use the rotation the stations report`),
+  continuousLoadPercent: continuousLoadPercentField,
   sortOrder: z.number().int().min(0).max(10000).optional(),
 });
 
@@ -107,6 +114,7 @@ const updateCircuitBody = z.object({
     .nullable()
     .optional()
     .describe(`${phaseRotationDescription}. Null uses the rotation the stations report`),
+  continuousLoadPercent: continuousLoadPercentField,
   sortOrder: z.number().int().min(0).max(10000).optional(),
 });
 
@@ -123,7 +131,9 @@ const circuitItem = z
     maxContinuousKw: z
       .number()
       .min(0)
-      .describe('Maximum continuous load in kW (NEC 80% derating applied)'),
+      .describe('Maximum continuous load in kW: the breaker at its Continuous Load (%)'),
+    continuousLoadPercent: continuousLoadPercentItem,
+    continuousLoad: continuousLoadItem,
     phaseConnections: z
       .enum(phaseConnectionValues)
       .nullable()
@@ -250,19 +260,13 @@ export function circuitRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const maxContinuousKw = computeMaxContinuousKw(
-        body.breakerRatingAmps,
-        effectiveCircuitVoltageV(body.voltageV, panel.voltageV, panel.phases),
-        circuitConductorPhases(body.phaseConnections, panel.phases),
-      );
-
       const created = await createCircuit(
         siteId,
         {
           panelId,
           name: body.name,
           breakerRatingAmps: body.breakerRatingAmps,
-          maxContinuousKw: String(maxContinuousKw),
+          continuousLoadPercent: body.continuousLoadPercent ?? null,
           phaseConnections: body.phaseConnections ?? null,
           voltageV: body.voltageV ?? null,
           phaseRotation: body.phaseRotation ?? null,
@@ -278,6 +282,7 @@ export function circuitRoutes(app: FastifyInstance): void {
       return reply.status(201).send({
         ...created,
         maxContinuousKw: Number(created.maxContinuousKw),
+        ...continuousLoadFields(created.continuousLoadPercent, await readSiteCountry(siteId)),
         stationCount: 0,
       });
     },
@@ -317,6 +322,7 @@ export function circuitRoutes(app: FastifyInstance): void {
           name: circuits.name,
           breakerRatingAmps: circuits.breakerRatingAmps,
           maxContinuousKw: circuits.maxContinuousKw,
+          continuousLoadPercent: circuits.continuousLoadPercent,
           phaseConnections: circuits.phaseConnections,
           voltageV: circuits.voltageV,
           phaseRotation: circuits.phaseRotation,
@@ -333,9 +339,11 @@ export function circuitRoutes(app: FastifyInstance): void {
         .where(and(eq(circuits.panelId, panelId), eq(panels.siteId, siteId)))
         .orderBy(circuits.sortOrder);
 
+      const country = await readSiteCountry(siteId);
       return rows.map((row) => ({
         ...row,
         maxContinuousKw: Number(row.maxContinuousKw),
+        ...continuousLoadFields(row.continuousLoadPercent, country),
       }));
     },
   );
@@ -418,28 +426,11 @@ export function circuitRoutes(app: FastifyInstance): void {
       if (body.phaseConnections !== undefined) updateData.phaseConnections = body.phaseConnections;
       if (body.voltageV !== undefined) updateData.voltageV = body.voltageV;
       if (body.sortOrder != null) updateData.sortOrder = body.sortOrder;
-
-      // The capacity depends on the breaker, the voltage and the phases the
-      // circuit uses.
-      if (
-        body.breakerRatingAmps != null ||
-        body.phaseConnections !== undefined ||
-        body.voltageV !== undefined
-      ) {
-        const maxContinuousKw = computeMaxContinuousKw(
-          body.breakerRatingAmps ?? existing.breakerRatingAmps,
-          effectiveCircuitVoltageV(
-            body.voltageV !== undefined ? body.voltageV : existing.voltageV,
-            panel.voltageV,
-            panel.phases,
-          ),
-          circuitConductorPhases(
-            body.phaseConnections !== undefined ? body.phaseConnections : existing.phaseConnections,
-            panel.phases,
-          ),
-        );
-        updateData.maxContinuousKw = String(maxContinuousKw);
+      if (body.continuousLoadPercent !== undefined) {
+        updateData.continuousLoadPercent = body.continuousLoadPercent;
       }
+      // The writer computes the capacity from the breaker, the voltage, the
+      // phases and the Continuous Load (%).
 
       const updated = await updateCircuit(
         { siteId, circuitId, existing, set: updateData },
@@ -464,6 +455,7 @@ export function circuitRoutes(app: FastifyInstance): void {
       return {
         ...updated,
         maxContinuousKw: Number(updated.maxContinuousKw),
+        ...continuousLoadFields(updated.continuousLoadPercent, await readSiteCountry(siteId)),
         stationCount: stationCount[0]?.count ?? 0,
       };
     },

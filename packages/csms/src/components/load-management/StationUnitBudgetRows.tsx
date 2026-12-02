@@ -10,12 +10,9 @@ import { EditIconButton } from '@/components/edit-icon-button';
 import { api } from '@/lib/api';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
-import {
-  evseLimitText,
-  evseLimitsSummaryText,
-  unitDefaultsSummary,
-  type EvseLimitView,
-} from './evse-limit-text';
+import type { ContinuousLoad } from '@evtivity/lib/load-allocation';
+import { evseLimitText, unitDefaultsSummary, type EvseLimitView } from './evse-limit-text';
+import { EvseLimitsSummary } from './EvseLimitsSummary';
 
 export type { EvseLimitView } from './evse-limit-text';
 
@@ -24,8 +21,10 @@ interface UnitBudgetValue {
   maxCurrentA: number | null;
   phases: number | null;
   maxPowerKw: number | null;
-  /** Rated for continuous load: the unit draws up to its whole rating, not 80 percent. */
-  ratedContinuous?: boolean;
+  /** Continuous Load (%) set on the box; null uses the site country default. */
+  continuousLoadPercent?: number | null;
+  /** The Continuous Load (%) in force: set on the box, else the site country default. */
+  continuousLoad?: ContinuousLoad | null;
 }
 
 /** A unit of `GET /v1/sites/:id/stations/:stationId/unit-budgets`. */
@@ -163,8 +162,8 @@ export function StationUnitBudgetRows({
                 </div>
               ))}
               {summary != null && (
-                <div className="mt-0.5 text-muted-foreground" data-testid="unit-budget-total">
-                  {evseLimitsSummaryText(summary.total, summary.max, summary.unit, t)}
+                <div className="mt-0.5" data-testid="unit-budget-total">
+                  <EvseLimitsSummary summary={summary} />
                 </div>
               )}
               {editing?.unitId === unit.unitId && (

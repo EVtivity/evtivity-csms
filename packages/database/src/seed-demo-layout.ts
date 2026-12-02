@@ -260,7 +260,6 @@ async function seedSite(
         breakerRatingAmps: panel.breakerRatingAmps,
         voltageV: panel.voltageV,
         phases: panel.phases,
-        maxContinuousKw: String(panel.maxContinuousKw),
         safetyMarginKw: '0',
         ...(panel.oversubscriptionRatio != null
           ? { oversubscriptionRatio: String(panel.oversubscriptionRatio) }
@@ -283,7 +282,6 @@ async function seedSite(
             voltageV: panel.voltageV,
             phases: panel.phases,
             parentPanelId: panel.parentPanelId,
-            maxContinuousKw: String(panel.maxContinuousKw),
           },
           onlyIf: and(
             eq(panels.siteId, site.id),
@@ -325,7 +323,6 @@ async function seedSite(
           panelId: panel.id,
           name: circuit.name,
           breakerRatingAmps: circuit.breakerRatingAmps,
-          maxContinuousKw: String(circuit.maxContinuousKw),
           phaseConnections: circuit.phaseConnections,
           sortOrder: circuitOrder,
         },
@@ -344,7 +341,6 @@ async function seedSite(
               panelId: panel.id,
               breakerRatingAmps: circuit.breakerRatingAmps,
               phaseConnections: circuit.phaseConnections,
-              maxContinuousKw: String(circuit.maxContinuousKw),
               sortOrder: circuitOrder,
             },
             onlyIf: and(

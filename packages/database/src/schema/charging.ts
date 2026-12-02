@@ -178,14 +178,21 @@ export const chargingSessions = pgTable(
     completedNotifiedAt: timestamp('completed_notified_at', { withTimezone: true }),
     receiptNotifiedAt: timestamp('receipt_notified_at', { withTimezone: true }),
     // A durable request to end the session the normal way (completed and
-    // billed) because the station will not: 'GhostRecovered', 'Superseded' or
-    // 'OperatorEnded'.
+    // billed) because the station will not: 'GhostRecovered', 'Superseded',
+    // 'OperatorEnded' or 'PowerLoss'.
     // end_claimed_at is the lease of the OCPP pod processing it (retried by the
     // OCPP sweep). See packages/ocpp/src/server/csms-session-end.ts.
     endRequestReason: varchar('end_request_reason', { length: 32 }),
     endClaimedAt: timestamp('end_claimed_at', { withTimezone: true }),
     // Claims taken for the end request; the sweep gives up after a cap.
     endAttempts: integer('end_attempts').notNull().default(0),
+    // When the station booted while this session was active (database time).
+    // Cleared by a report that the transaction goes on and by every session end.
+    bootCheckAt: timestamp('boot_check_at', { withTimezone: true }),
+    // When the station reported the session's connector Available after that
+    // boot without the transaction: the session end sweep ends it as PowerLoss
+    // once the wait has passed and the station still reported nothing of it.
+    bootAvailableAt: timestamp('boot_available_at', { withTimezone: true }),
     // Operator re-bill of a session the CSMS gave up ending (stopped reason
     // EndRequestFailed): 'in_progress' while a request holds the claim
     // (rebill_claimed_at is its lease), then 'billed' (charged, debited or

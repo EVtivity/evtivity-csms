@@ -91,7 +91,7 @@ function expectWithinRatings(groups: readonly PlannedGroup[], name: string): voi
     expect(group.transformerKva, at).toBeGreaterThanOrEqual(group.loadKw);
     // The switchboard carries it at 80 percent of its main.
     expect(group.loadKw, at).toBeLessThanOrEqual(
-      computeMaxContinuousKw(group.switchboardAmps, V480, 3) + 1e-6,
+      computeMaxContinuousKw(group.switchboardAmps, V480, 3, 80) + 1e-6,
     );
     expect(group.loadKw, at).toBeLessThanOrEqual(GROUP_MAX_KW);
     for (const c of group.dc) {
@@ -110,7 +110,7 @@ function expectWithinRatings(groups: readonly PlannedGroup[], name: string): voi
         at,
       ).toBeGreaterThanOrEqual(p.amps);
       expect(p.stepDownKva, at).toBe(stepDownTransformerKva(p.loadKw, p.amps));
-      expect(p.loadKw, at).toBeLessThanOrEqual(computeMaxContinuousKw(p.amps, V208, 3) + 1e-6);
+      expect(p.loadKw, at).toBeLessThanOrEqual(computeMaxContinuousKw(p.amps, V208, 3, 80) + 1e-6);
       expect(p.spaces, at).toBeLessThanOrEqual(PANELBOARD_SPACES);
       expect(p.spaces, at).toBe(2 * p.circuits.length);
     }

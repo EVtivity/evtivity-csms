@@ -91,6 +91,7 @@ function renderUnit(unitId: string, station: CircuitStationStatus, canWrite = tr
           canWrite={canWrite}
           strategy="equal_share"
           onRefresh={() => undefined}
+          onSelect={() => undefined}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -111,6 +112,7 @@ function renderStation(station: CircuitStationStatus): void {
           canWrite
           strategy="equal_share"
           onRefresh={() => undefined}
+          onSelect={() => undefined}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -198,6 +200,48 @@ describe('CircuitStationTable unit budgets', () => {
     expect(screen.getByTestId('evse-limit-row-1').textContent).toContain('16 A');
     // A paused EVSE shows its limit, never a paused label.
     expect(screen.getByTestId('evse-limit-row-2').textContent).toContain('0 A');
+  });
+
+  it('shows no Max Power on a box row, and the station Max Power built from its boxes', async () => {
+    apiMock.get.mockResolvedValue(REPLY);
+    const capKw = (32 * 0.8 * 230 * 3) / 1000;
+    renderStation({
+      ...STATION,
+      stationMaxKw: capKw,
+      maxPowerParts: {
+        evses: [
+          { evseNumber: 1, unitId: 'unt_box1', kw: 22 },
+          { evseNumber: 2, unitId: 'unt_box1', kw: 22 },
+        ],
+        units: [
+          {
+            unitId: 'unt_box1',
+            unitName: 'Box 1',
+            evseKw: 44,
+            capKw,
+            kind: 'ac',
+            ratingA: 32,
+            ratingKw: null,
+            continuousFactor: 0.8,
+            voltageV: 230,
+            phaseFactor: 3,
+          },
+        ],
+      },
+    });
+    const box1 = await screen.findByTestId('evse-limit-unit-unt_box1');
+    expect(box1.textContent).not.toContain('loadManagement.stationMaxPower');
+    expect(box1.textContent).not.toContain('17.66');
+    // The station Max Power is the box's usable power: "Box 1 17.66 kW = 17.7 kW".
+    const powerRow = screen.getByTestId('station-allocation-row').parentElement as HTMLElement;
+    fireEvent.focus(
+      within(powerRow).getByRole('img', {
+        name: 'loadManagement.formulaHelp:{"label":"loadManagement.stationMaxPower"}',
+      }),
+    );
+    const tooltip = screen.getByRole('tooltip').textContent;
+    expect(tooltip).toContain('loadManagement.formula.maxPowerBoxes');
+    expect(tooltip).toContain('Box 1 17.66 kW = 17.7 kW');
   });
 
   it('shows the station limit profile on the station pane of a station with units', async () => {
@@ -292,6 +336,15 @@ describe('CircuitStationTable unit budgets', () => {
     expect(box1.textContent).toContain(
       'loadManagement.evseLimitsSummary:{"total":"25.6","max":"25.6","unit":"A"}',
     );
+    // The same shared summary as the station card: the Used line, in A.
+    const summary = within(box1).getByTestId('evse-limits-summary-row');
+    expect(summary.textContent).toContain('loadManagement.evseLimitsSummaryUsed:{"percent":100}');
+    // A unit box row shows no bar (owner request 2026-12-02).
+    expect(within(summary).queryByTestId('allocation-bar')).toBeNull();
+    // The unit row, its figures and its bar carry no calculation help icons.
+    expect(
+      within(box1).queryAllByRole('img', { name: /loadManagement\.formulaHelp/ }),
+    ).toHaveLength(0);
     // Box 2 has no budget, so its group shows no Total / Max.
     const box2 = screen.getByTestId('evse-limit-unit-unt_box2');
     expect(box2.textContent).not.toContain('loadManagement.evseLimitsSummary');

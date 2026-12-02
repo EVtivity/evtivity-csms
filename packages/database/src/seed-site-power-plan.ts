@@ -37,7 +37,11 @@
 //   (`stepDownTransformerKva`): 75 kVA for a 225 A panelboard, 112.5 or 150
 //   kVA for a 400 A one.
 
-import { circuitConductorPhases, computeMaxContinuousKw } from '@evtivity/lib/load-allocation';
+import {
+  circuitConductorPhases,
+  computeMaxContinuousKw,
+  NEC_CONTINUOUS_LOAD_PERCENT,
+} from '@evtivity/lib/load-allocation';
 import {
   KEMPOWER_C502P200_FUSE_AMPS,
   KEMPOWER_C502P200_INPUT_AMPS,
@@ -76,7 +80,7 @@ const SQRT3 = Math.sqrt(3);
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** The most a group carries: the continuous capacity of a 4000 A 480Y/277 V switchboard, in kW. */
-export const GROUP_MAX_KW = computeMaxContinuousKw(4000, V480, 3);
+export const GROUP_MAX_KW = computeMaxContinuousKw(4000, V480, 3, NEC_CONTINUOUS_LOAD_PERCENT);
 
 /** The most transformers (groups) a site layout holds. */
 export const MAX_GROUPS = 10;
@@ -222,7 +226,9 @@ export function plannedDcCircuit(station: PowerStation): PlannedCircuit {
   return {
     stationId: station.id,
     breakerAmps,
-    maxContinuousKw: round2(computeMaxContinuousKw(breakerAmps, V480, 3)),
+    maxContinuousKw: round2(
+      computeMaxContinuousKw(breakerAmps, V480, 3, NEC_CONTINUOUS_LOAD_PERCENT),
+    ),
     loadKw: round2((SQRT3 * 480 * inputAmps) / 1000),
     phaseConnections: null,
     nameplateKw: stationNameplateKw(station),
@@ -242,7 +248,12 @@ export function plannedAcCircuit(station: PowerStation, index: number): PlannedC
     stationId: station.id,
     breakerAmps,
     maxContinuousKw: round2(
-      computeMaxContinuousKw(breakerAmps, V208, circuitConductorPhases(phaseConnections, 3)),
+      computeMaxContinuousKw(
+        breakerAmps,
+        V208,
+        circuitConductorPhases(phaseConnections, 3),
+        NEC_CONTINUOUS_LOAD_PERCENT,
+      ),
     ),
     loadKw: round2((208 * amps) / 1000),
     phaseConnections,
@@ -259,7 +270,7 @@ export function stationLoadKw(station: PowerStation): number {
 
 /** The AC panelboards of a group: filled in order, a new one when the load or the spaces run out. */
 function panelboardsOf(stations: readonly PowerStation[]): PlannedPanelboard[] {
-  const max400 = computeMaxContinuousKw(400, V208, 3);
+  const max400 = computeMaxContinuousKw(400, V208, 3, NEC_CONTINUOUS_LOAD_PERCENT);
   const out: Array<{ circuits: PlannedCircuit[]; loadKw: number; spaces: number }> = [];
   let index = 0;
   for (const station of stations) {
@@ -282,8 +293,12 @@ function panelboardsOf(stations: readonly PowerStation[]): PlannedPanelboard[] {
   }
   return out.map((p) => {
     const amps =
-      PANELBOARD_AMPS.find((a) => computeMaxContinuousKw(a, V208, 3) >= p.loadKw - 1e-9) ?? 400;
-    const maxContinuousKw = round2(computeMaxContinuousKw(amps, V208, 3));
+      PANELBOARD_AMPS.find(
+        (a) => computeMaxContinuousKw(a, V208, 3, NEC_CONTINUOUS_LOAD_PERCENT) >= p.loadKw - 1e-9,
+      ) ?? 400;
+    const maxContinuousKw = round2(
+      computeMaxContinuousKw(amps, V208, 3, NEC_CONTINUOUS_LOAD_PERCENT),
+    );
     return {
       amps,
       maxContinuousKw,
@@ -304,12 +319,14 @@ export function plannedGroup(stations: readonly PowerStation[]): PlannedGroup {
     dc.reduce((n, c) => n + c.loadKw, 0) + panelboards.reduce((n, p) => n + p.loadKw, 0),
   );
   const switchboardAmps = SWITCHBOARD_MAIN_AMPS.find(
-    (a) => computeMaxContinuousKw(a, V480, 3) >= loadKw - 1e-9,
+    (a) => computeMaxContinuousKw(a, V480, 3, NEC_CONTINUOUS_LOAD_PERCENT) >= loadKw - 1e-9,
   );
   // A group never holds more than the largest main carries (`planSitePower` splits).
   if (switchboardAmps == null) throw new Error(`Group load ${String(loadKw)} kW past 4000 A`);
   const transformerKva = serviceTransformerKva(loadKw);
-  const switchboardMaxContinuousKw = round2(computeMaxContinuousKw(switchboardAmps, V480, 3));
+  const switchboardMaxContinuousKw = round2(
+    computeMaxContinuousKw(switchboardAmps, V480, 3, NEC_CONTINUOUS_LOAD_PERCENT),
+  );
   return {
     transformerKva,
     switchboardAmps,

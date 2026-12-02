@@ -1284,13 +1284,13 @@
           "transformerId": "tfm_fc68c23245fe",
           "name": "Main Distribution Board",
           "breakerRatingAmps": 400,
-          "maxContinuousKw": 220.8,
+          "maxContinuousKw": 276,
           "circuits": [
             {
               "id": "cir_demogarage01",
               "name": "EM4-MASTER-01",
               "breakerRatingAmps": 350,
-              "maxContinuousKw": 193.2
+              "maxContinuousKw": 241.5
             }
           ]
         }
@@ -1330,13 +1330,13 @@
           "transformerId": null,
           "name": "Main Distribution Board",
           "breakerRatingAmps": 125,
-          "maxContinuousKw": 69,
+          "maxContinuousKw": 86.25,
           "circuits": [
             {
               "id": "cir_demoem4cir01",
               "name": "EM4-MASTER-02",
               "breakerRatingAmps": 115,
-              "maxContinuousKw": 63.48
+              "maxContinuousKw": 79.35
             }
           ]
         }

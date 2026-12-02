@@ -3,6 +3,7 @@
 
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { continuousRating, countryContinuousLoadPercent } from '@evtivity/lib/load-allocation';
 import { layoutEquipmentRowId } from '../lib/layout-equipment-id.js';
 import {
   CHARGER_PORT_LIMITS,
@@ -803,14 +804,15 @@ describe('site layout demo plan', () => {
       // The API refuses a circuit assignment when the stations on the panel's
       // circuits, the highest connector of each EVSE, pass the panel
       // capacity times its oversubscription ratio (issue 72).
-      // The check holds each Station Unit with a load budget to 80 percent of it, as
-      // the allocation counts it (`stationConnectedKw`).
-      const connectedKw = (st: LayoutDemoSite['stations'][number]): number => {
+      // The check holds each Station Unit with a load budget to its Continuous Load
+      // (%), the site country default, as the allocation counts it (`stationConnectedKw`).
+      const connectedKw = (st: LayoutDemoSite['stations'][number], percent: number): number => {
         const evseKw = demoStationConnectorKw(st);
         const budget = st.unitLoadBudget;
         if (st.units == null || budget == null) return demoStationEvseCount(st) * evseKw;
         const voltageV = st.acSupply?.voltage ?? 230;
-        const boxKw = (0.8 * budget.maxCurrentA * voltageV * budget.phases) / 1000;
+        const boxKw =
+          (continuousRating(budget.maxCurrentA, percent) * voltageV * budget.phases) / 1000;
         const inUnits = st.units.reduce((n, u) => n + u.evseIds.length, 0);
         return (
           st.units.reduce((sum, u) => sum + Math.min(u.evseIds.length * evseKw, boxKw), 0) +
@@ -826,7 +828,9 @@ describe('site layout demo plan', () => {
           }, 0);
           const assignedKw = panel.circuits.reduce((sum, c) => {
             const st = site.stations.find((s) => s.circuitId === c.id);
-            return st == null ? sum : sum + connectedKw(st);
+            return st == null
+              ? sum
+              : sum + connectedKw(st, countryContinuousLoadPercent(site.country));
           }, 0);
           const ratio = panel.oversubscriptionRatio ?? 1;
           // Within the API's 1 to 3 range, on a quarter step.
@@ -845,10 +849,10 @@ describe('site layout demo plan', () => {
         }
       }
       expect(over).toEqual([]);
-      // Parkhaus Lindenhof: 16 x 22 kW on the 220.8 kW board.
+      // Parkhaus Lindenhof (Germany, 100 percent): 16 x 22 kW on the 276 kW board.
       const board = LAYOUT_DEMO.sites.find((s) => s.id === 'sit_demogarage01')?.panels[0];
-      expect(board?.maxContinuousKw).toBe(220.8);
-      expect(board?.oversubscriptionRatio).toBe(1.75);
+      expect(board?.maxContinuousKw).toBe(276);
+      expect(board?.oversubscriptionRatio).toBe(1.5);
       expect(DEMO_AC_KW).toBe(6.66);
     });
 

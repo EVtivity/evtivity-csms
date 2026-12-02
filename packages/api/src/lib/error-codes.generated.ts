@@ -425,6 +425,7 @@ export const ERROR_CODES = {
   TEMPLATE_NOT_FOUND: 'TEMPLATE_NOT_FOUND',
   TERMINAL_TRANSACTION_NOT_FOUND: 'TERMINAL_TRANSACTION_NOT_FOUND',
   TERMINAL_TRANSACTION_STATE: 'TERMINAL_TRANSACTION_STATE',
+  TOKEN_ALREADY_CHARGING: 'TOKEN_ALREADY_CHARGING',
   TOKEN_BLOCKED_BY_OPERATOR: 'TOKEN_BLOCKED_BY_OPERATOR',
   TOKEN_DUPLICATE: 'TOKEN_DUPLICATE',
   TOKEN_IN_USE: 'TOKEN_IN_USE',
@@ -875,6 +876,7 @@ export type ErrorCode =
   | 'TEMPLATE_NOT_FOUND'
   | 'TERMINAL_TRANSACTION_NOT_FOUND'
   | 'TERMINAL_TRANSACTION_STATE'
+  | 'TOKEN_ALREADY_CHARGING'
   | 'TOKEN_BLOCKED_BY_OPERATOR'
   | 'TOKEN_DUPLICATE'
   | 'TOKEN_IN_USE'
@@ -1406,6 +1408,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   TEMPLATE_NOT_FOUND: 'Template not found',
   TERMINAL_TRANSACTION_NOT_FOUND: 'Terminal payment not found',
   TERMINAL_TRANSACTION_STATE: 'The terminal payment cannot do this in its current state',
+  TOKEN_ALREADY_CHARGING: 'This RFID card already has an active charging session',
   TOKEN_BLOCKED_BY_OPERATOR:
     'This card was deactivated by the operator. Contact the operator to reactivate it.',
   TOKEN_DUPLICATE: 'Token already registered',

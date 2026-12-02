@@ -21,16 +21,18 @@ import {
 
 describe('computeMaxContinuousKw', () => {
   it('uses V x A for one phase', () => {
-    expect(computeMaxContinuousKw(40, 240, 1)).toBeCloseTo(7.68);
+    expect(computeMaxContinuousKw(40, 240, 1, 80)).toBeCloseTo(7.68);
   });
 
   it('uses 3 x V x A for three phases', () => {
-    expect(computeMaxContinuousKw(32, 230, 3)).toBeCloseTo(17.664);
+    expect(computeMaxContinuousKw(32, 230, 3, 80)).toBeCloseTo(17.664);
   });
 
   it('uses the line to line voltage for a two-pole circuit of a three-phase supply', () => {
     // 208Y/120: a two-pole 40 A circuit is 208 V x 40 A, not 2 x 120 V x 40 A.
-    expect(computeMaxContinuousKw(40, 120, 2)).toBeCloseTo((Math.sqrt(3) * 120 * 40 * 0.8) / 1000);
+    expect(computeMaxContinuousKw(40, 120, 2, 80)).toBeCloseTo(
+      (Math.sqrt(3) * 120 * 40 * 0.8) / 1000,
+    );
   });
 });
 
@@ -90,7 +92,9 @@ describe('circuit voltage', () => {
   });
 
   it('gives a 20 A 120 V branch 1.92 kW', () => {
-    expect(computeMaxContinuousKw(20, effectiveCircuitVoltageV(120, 240, 1), 1)).toBeCloseTo(1.92);
+    expect(computeMaxContinuousKw(20, effectiveCircuitVoltageV(120, 240, 1), 1, 80)).toBeCloseTo(
+      1.92,
+    );
   });
 });
 

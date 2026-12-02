@@ -58,7 +58,7 @@ describe('European demo site', () => {
     const connectedKva = acKva + EU_DC.inputKva;
     const boardRatingKva = (500 * 230 * 3) / 1000;
     expect(connectedKva / boardRatingKva).toBeLessThanOrEqual(0.8);
-    expect(europeBoardKw()).toBe(Math.round(computeMaxContinuousKw(500, 230, 3) * 100) / 100);
+    expect(europeBoardKw()).toBe(Math.round(computeMaxContinuousKw(500, 230, 3, 100) * 100) / 100);
     expect(EU_TRANSFORMER_KVA).toBeGreaterThanOrEqual(connectedKva);
     // The next smaller rated power of Regulation (EU) 548/2014 would not carry it.
     expect(160).toBeLessThan(connectedKva);

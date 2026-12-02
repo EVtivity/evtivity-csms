@@ -3,6 +3,7 @@
 
 import { currentLoadManagementFence } from '@evtivity/database/src/lib/load-management-fence.js';
 import { type ModelProfile, type ModelStation, type ModelUnit } from './station-physics.js';
+import { continuousRating, NEC_CONTINUOUS_LOAD_PERCENT } from '@evtivity/lib/load-allocation';
 import { SITE_ID } from './site-model.js';
 import type { FloorWindowState } from './floor-window.js';
 
@@ -18,12 +19,9 @@ import type { FloorWindowState } from './floor-window.js';
 /** The OCPP server answers a CALL the station never answers after this long (MessageCorrelator). */
 export const OCPP_CALL_TIMEOUT_MS = 30_000;
 
-/** Unit boxes carry at most this share of their fuse rating (R1). */
-const UNIT_BOX_SHARE = 0.8;
-
-/** The continuous limit of a box, A per phase: 80 percent of its fuse, or all of it when rated for it (M1). */
+/** The continuous limit of a box, A per phase: its Continuous Load (%) of its fuse (R11). */
 export function boxCapA(unit: ModelUnit): number {
-  return unit.budgetA * (unit.ratedContinuous === true ? 1 : UNIT_BOX_SHARE);
+  return continuousRating(unit.budgetA, unit.continuousLoadPercent ?? NEC_CONTINUOUS_LOAD_PERCENT);
 }
 
 /**
@@ -274,7 +272,7 @@ export function describeStation(m: ModelStation): string {
         `e${String(n)}:${c.transactionId} ${String(c.phases)}ph p${String(c.evsePhase)} ${String(c.maxA)}A`,
     )
     .join(', ');
-  return `{${m.ocppId} ${m.protocol} ${m.circuit} ${m.balancing} prio${String(m.loadPriority)} min${String(m.minPowerKw)} ${m.online ? 'on' : 'off'} units[${m.units.map((u) => `${u.id} ${String(u.budgetA)}A ${String(u.phases)}ph${u.ratedContinuous === true ? ' rated' : ''}`).join(',')}] evses[${m.evses.map((e) => `${String(e.number)}:${e.kind} ${String(e.ratingA)}A ${e.unitId ?? '-'} ${e.wiring.join('')}`).join(',')}] profiles[${profiles}] cars[${cars}]}`;
+  return `{${m.ocppId} ${m.protocol} ${m.circuit} ${m.balancing} prio${String(m.loadPriority)} min${String(m.minPowerKw)} ${m.online ? 'on' : 'off'} units[${m.units.map((u) => `${u.id} ${String(u.budgetA)}A ${String(u.phases)}ph${u.continuousLoadPercent != null ? ` ${String(u.continuousLoadPercent)}%` : ''}`).join(',')}] evses[${m.evses.map((e) => `${String(e.number)}:${e.kind} ${String(e.ratingA)}A ${e.unitId ?? '-'} ${e.wiring.join('')}`).join(',')}] profiles[${profiles}] cars[${cars}]}`;
 }
 
 export function describePending(h: Harness): string {

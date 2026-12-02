@@ -960,6 +960,22 @@ describe('Portal charger routes - remaining branches', () => {
       );
     });
 
+    it('sends the start for the EVSE in the path, not EVSE 1', async () => {
+      setupStartRows([{ id: SESSION_ID }]);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/chargers/CS-001/evse/3/start',
+        headers: auth(),
+        payload: {},
+      });
+      expect(response.statusCode).toBe(200);
+      expect(sendOcppCommandAndWait).toHaveBeenCalledWith(
+        'CS-001',
+        'RequestStartTransaction',
+        expect.objectContaining({ evseId: 3 }),
+      );
+    });
+
     it('returns 400 SESSION_ALREADY_ACTIVE when the driver is already charging', async () => {
       setupDbResults(
         [START_STATION],

@@ -223,6 +223,7 @@ vi.mock('@evtivity/services/load-limit-records', async (importOriginal) => ({
 
 vi.mock('@evtivity/services/load-management-site-status', () => ({
   stationConnectedKw: vi.fn(() => 0),
+  stationConnectedParts: vi.fn(() => ({ totalKw: 0, evses: [], units: [] })),
   getSitePowerStatus: vi.fn().mockResolvedValue({
     totalDrawKw: 50,
     stations: [
@@ -472,7 +473,17 @@ describe('Load management routes', () => {
       reason: 'tariff_limit' as const,
       paused: false,
     };
-    function allocation(enabledStations: boolean) {
+    function allocation(
+      enabledStations: boolean,
+      allocations: Array<{
+        stationId: string;
+        stationDbId: string;
+        allocatedKw: number;
+        currentDrawKw: number;
+        limitedBy?: 'circuit_limit';
+      }> = [],
+      reservedKw = new Map<string, number>(),
+    ) {
       vi.mocked(computeSiteAllocation).mockResolvedValueOnce({
         status: { totalDrawKw: 4, stations: [cappedStation] },
         hierarchy: [
@@ -496,8 +507,8 @@ describe('Load management routes', () => {
           },
         ],
         managed: enabledStations ? [cappedStation] : [],
-        reservedKw: new Map(),
-        allocations: [],
+        reservedKw,
+        allocations,
         baseKw: new Map(),
         creditValidToMs: null,
         evseLimits: new Map([[VALID_STATION_ID, [limit]]]),
@@ -553,7 +564,85 @@ describe('Load management routes', () => {
       ]);
     });
 
+    it('GET names what held the allocation and the inputs of the limit in A', async () => {
+      setupDbResults([
+        {
+          siteId: VALID_SITE_ID,
+          strategy: 'equal_share',
+          isEnabled: true,
+          departureBufferMinutes: 30,
+        },
+      ]);
+      allocation(true, [
+        {
+          stationId: 'STATION-001',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 11.04,
+          currentDrawKw: 4,
+          limitedBy: 'circuit_limit',
+        },
+      ]);
+      const res = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}/load-management`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body);
+      const station = body.stations[0];
+      expect(station.allocatedLimitKw).toBe(11.04);
+      expect(station.allocationLimitedBy).toBe('circuit_limit');
+      expect(station.stationLimit).toMatchObject({ limitA: 16, voltageV: 230, phases: 3 });
+      expect(body.hierarchy[0]).toMatchObject({ capacityKw: 22, ownFixedKw: 0 });
+    });
+
+    it('GET names a reserved station as reserved, and nothing without an allocation', async () => {
+      setupDbResults([
+        {
+          siteId: VALID_SITE_ID,
+          strategy: 'equal_share',
+          isEnabled: true,
+          departureBufferMinutes: 30,
+        },
+      ]);
+      allocation(true, [], new Map([[VALID_STATION_ID, 22]]));
+      const res = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}/load-management`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(JSON.parse(res.body).stations[0]).toMatchObject({
+        allocatedLimitKw: 22,
+        limitReserved: true,
+        allocationLimitedBy: 'reserved',
+      });
+
+      setupDbResults([
+        {
+          siteId: VALID_SITE_ID,
+          strategy: 'equal_share',
+          isEnabled: false,
+          departureBufferMinutes: 30,
+        },
+      ]);
+      allocation(false);
+      const off = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}/load-management`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(JSON.parse(off.body).stations[0]).toMatchObject({
+        allocatedLimitKw: null,
+        allocationLimitedBy: null,
+      });
+    });
+
     async function getWithApplied(entries: unknown[]): Promise<Array<Record<string, unknown>>> {
+      const station = await getStationWithApplied(entries);
+      return station['evseLimits'] as Array<Record<string, unknown>>;
+    }
+
+    async function getStationWithApplied(entries: unknown[]): Promise<Record<string, unknown>> {
       const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
         '@evtivity/services/load-limit-records',
       );
@@ -575,7 +664,7 @@ describe('Load management routes', () => {
           headers: { authorization: `Bearer ${token}` },
         });
         expect(res.statusCode).toBe(200);
-        return JSON.parse(res.body).stations[0].evseLimits as Array<Record<string, unknown>>;
+        return JSON.parse(res.body).stations[0] as Record<string, unknown>;
       } finally {
         vi.mocked(parseAppliedAllocations).mockImplementation(() => null);
       }
@@ -787,6 +876,32 @@ describe('Load management routes', () => {
           },
         },
       });
+    });
+
+    it('GET reports the state of each limit record, so the CSMS waits for the replies', async () => {
+      const awaiting = await getStationWithApplied([
+        {
+          stationId: 'STATION-001',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 11.04,
+          limit: { state: 'awaiting', commandId: 'cmd-1', sentKw: 11.04, mightKw: 11.04 },
+        },
+      ]);
+      expect(awaiting['limitRecords']).toEqual({
+        kind: 'station_limit',
+        records: [{ evseNumber: 0, status: 'awaiting' }],
+      });
+      const defaults = await getStationWithApplied(evseDefaultsEntry('evse_defaults'));
+      expect(defaults['limitRecords']).toEqual({
+        kind: 'evse_defaults',
+        records: [
+          { evseNumber: 1, status: 'unknown' },
+          { evseNumber: 4, status: 'unknown' },
+          { evseNumber: 3, status: 'unknown' },
+        ],
+      });
+      // No entry: load management sends the station nothing yet.
+      expect((await getStationWithApplied([]))['limitRecords']).toBeNull();
     });
 
     it('GET adds no idle EVSE to a station on the whole-station limit', async () => {

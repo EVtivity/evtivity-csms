@@ -2,15 +2,24 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { Badge } from '@/components/ui/badge';
+import { formatNumber } from '@/lib/formatting';
 import { AllocationBar } from './AllocationBar';
 import { FactPair } from './FactPair';
 import { FactRow } from './FactRow';
-import { capacityValue } from './infrastructure-detail-format';
-import { type DetailCircuit } from './infrastructure-detail-tree';
+import { type DetailCircuit, type DetailNode } from './infrastructure-detail-tree';
+import { circuitCapacityFormula } from './infrastructure-formulas';
 
-/** The facts of a circuit. */
-export function CircuitFacts({ circuit }: { circuit: DetailCircuit }): React.JSX.Element {
+/** The facts of a circuit; `panel` is the panel it is on, for its capacity calculation. */
+export function CircuitFacts({
+  circuit,
+  panel,
+}: {
+  circuit: DetailCircuit;
+  panel: DetailNode | null;
+}): React.JSX.Element {
   const { t } = useTranslation();
+  const capacityTip = panel == null ? null : circuitCapacityFormula(t, circuit, panel);
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -20,8 +29,16 @@ export function CircuitFacts({ circuit }: { circuit: DetailCircuit }): React.JSX
           <FactPair label={t('loadManagement.voltage')}>{circuit.voltageV}V</FactPair>
         )}
       </div>
-      <FactRow label={t('loadManagement.capacity')}>{capacityValue(t, circuit)}</FactRow>
-      <AllocationBar currentKw={circuit.currentDrawKw} limitKw={circuit.maxContinuousKw} />
+      <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
+        <span className="tabular-nums">{`${formatNumber(circuit.maxContinuousKw, 1)} kW`}</span>
+        {(circuit.totalConnectedKw ?? 0) > circuit.maxContinuousKw &&
+          circuit.maxContinuousKw > 0 && (
+            <Badge variant="warning" className="ml-2" data-testid="circuit-oversubscribed">
+              {`${t('loadManagement.oversubscribed')} ${formatNumber((circuit.totalConnectedKw ?? 0) / circuit.maxContinuousKw, 2)}x`}
+            </Badge>
+          )}
+      </FactRow>
+      <AllocationBar value={circuit.currentDrawKw} limit={circuit.maxContinuousKw} />
     </>
   );
 }

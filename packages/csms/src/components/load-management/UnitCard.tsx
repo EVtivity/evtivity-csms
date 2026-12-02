@@ -10,6 +10,9 @@ import { type CircuitStationStatus } from './CircuitStationTable';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
 import { UnitBody } from './UnitBody';
 import { useStationUnits } from './use-station-units';
+import { SiblingNavButtons } from './SiblingNavButtons';
+import { infrastructureSiblings } from './infrastructure-siblings';
+import { type InfrastructureSelection } from './load-management-types';
 
 /** The card of one unit: its name, its Edit action and its budget facts. */
 export function UnitCard({
@@ -17,11 +20,14 @@ export function UnitCard({
   station,
   unitId,
   canWrite,
+  onSelect,
 }: {
   siteId: string;
   station: CircuitStationStatus;
   unitId: string;
   canWrite: boolean;
+  /** The tree's selection setter, for the previous and next unit arrows. */
+  onSelect: (selection: InfrastructureSelection) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const [editOpen, setEditOpen] = useState(false);
@@ -44,6 +50,7 @@ export function UnitCard({
     );
   }
   const unit = unitsQuery.data?.units.find((u) => u.unitId === unitId);
+  const current: InfrastructureSelection = { kind: 'unit', id: unitId, stationId: station.id };
   if (unit == null) {
     return (
       <Card>
@@ -56,14 +63,29 @@ export function UnitCard({
   return (
     <Card data-testid="infrastructure-detail">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle className="min-w-0 truncate">{unit.name}</CardTitle>
-        {canWrite && unit.chargingKind !== 'mixed' && (
-          <EditButton
-            label={t('common.edit')}
-            onClick={() => {
-              setEditOpen(true);
-            }}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CardTitle className="min-w-0 truncate">{unit.name}</CardTitle>
+          <SiblingNavButtons
+            siblings={infrastructureSiblings(
+              current,
+              [],
+              [],
+              [],
+              (unitsQuery.data?.units ?? []).map((u) => u.unitId),
+            )}
+            current={current}
+            onSelect={onSelect}
           />
+        </div>
+        {canWrite && unit.chargingKind !== 'mixed' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <EditButton
+              label={t('common.edit')}
+              onClick={() => {
+                setEditOpen(true);
+              }}
+            />
+          </div>
         )}
       </CardHeader>
       <CardContent className="space-y-3">

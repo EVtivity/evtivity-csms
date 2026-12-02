@@ -381,6 +381,33 @@ describe('charging session OCPP 1.6', () => {
     });
   });
 
+  it('TriggerMessage StatusNotification on 1.6 reports the connector it names', async () => {
+    const evse = { connectorType: 'ac_type2', maxPowerW: 22000, phases: 3, voltage: 230 } as const;
+    const h = await makeHarness({
+      protocol: 'ocpp1.6',
+      sql: stubSql(() => undefined),
+      boot: true,
+      config: {
+        evses: [
+          { evseId: 1, connectorId: 1, ...evse },
+          { evseId: 2, connectorId: 2, ...evse },
+        ],
+      },
+    });
+    h.sendCall.mockClear();
+    await h.sim.plugIn(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(
+      await h.invoke('TriggerMessage', { requestedMessage: 'StatusNotification', connectorId: 2 }),
+    ).toEqual({ status: 'Accepted' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.sent('StatusNotification').at(-1)).toEqual({
+      connectorId: 2,
+      errorCode: 'NoError',
+      status: 'Available',
+    });
+  });
+
   it('TriggerMessage validates the requested message and connector', async () => {
     const h = await liveHarness('ocpp1.6');
     expect(await h.invoke('TriggerMessage', { requestedMessage: 'LogStatusNotification' })).toEqual(

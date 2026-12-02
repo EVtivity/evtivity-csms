@@ -271,4 +271,38 @@ describe('triggerAndWaitForStatus', () => {
     const result = await promise;
     expect(result).toEqual({ status: 'Available' });
   });
+
+  it.each([
+    ['ocpp1.6', { requestedMessage: 'StatusNotification', connectorId: 3 }],
+    ['ocpp2.1', { requestedMessage: 'StatusNotification', evse: { id: 3, connectorId: 1 } }],
+  ])('names EVSE 3 in the %s trigger', async (version, payload) => {
+    executeMock.mockResolvedValueOnce([makeRow('Preparing', '2026-06-04T00:00:00Z')]);
+    executeMock.mockResolvedValue([]);
+    const ref: { handler: ((raw: string) => void) | null } = { handler: null };
+    subscribeMock.mockImplementation(async (_c: string, cb: (raw: string) => void) => {
+      ref.handler = cb;
+      return { unsubscribe: unsubscribeMock };
+    });
+
+    const promise = triggerAndWaitForStatus(
+      'CS-1',
+      3,
+      version === 'ocpp1.6' ? 3 : 1,
+      'sta_1',
+      version,
+    );
+    await vi.waitFor(() => {
+      expect(publishMock).toHaveBeenCalled();
+    });
+    const sent = JSON.parse((publishMock.mock.calls[0] as [string, string])[1]) as {
+      commandId: string;
+      payload: Record<string, unknown>;
+    };
+    expect(sent.payload).toEqual(payload);
+
+    ref.handler?.(
+      JSON.stringify({ commandId: sent.commandId, response: { status: 'NotImplemented' } }),
+    );
+    expect(await promise).toEqual({ status: 'Preparing' });
+  });
 });

@@ -5,7 +5,8 @@ import { conductorFactor, type LoadAllocationStrategy } from '@evtivity/lib';
 import { type EvPhases, phaseCountOf } from '@evtivity/lib/ev-phases';
 import {
   circuitConductorPhases,
-  CONTINUOUS_LOAD_FACTOR,
+  continuousLoad,
+  continuousRating,
   evseDefaultsStackLevel,
   isEvseDefaultsMethod,
   type LoadLimitMethod,
@@ -341,22 +342,30 @@ export function unitPhaseFactor(unitPhases: number | null, circuitPhases: number
 
 /**
  * A unit budget is the rating of the box's fuse or breaker: load management
- * holds a continuous load to 80 percent of it, like a circuit (NEC 625.41,
- * 210.19 and 210.20; owner decision 2026-11-24), or to 100 percent when the
- * operator marked the budget rated for continuous load (a device listed for
- * 100 percent continuous operation; owner decision 2026-11-30).
+ * holds a continuous load to its Continuous Load (%) of it, like a circuit
+ * (R11): the percent set on the box, else the site country default (80 in
+ * North America and for an unknown country, 100 in IEC countries).
  */
+export function unitContinuousPercent(budget: UnitBudgetInfo): number {
+  return budget.continuousLoad?.percent ?? continuousLoad(null, null).percent;
+}
+
+/** The share of its rating a unit budget carries continuously, as a factor. */
 export function unitContinuousFactor(budget: UnitBudgetInfo): number {
-  return budget.ratedContinuous === true ? 1 : CONTINUOUS_LOAD_FACTOR;
+  return continuousRating(1, unitContinuousPercent(budget));
 }
 
 export function unitContinuousA(budget: UnitBudgetInfo): number | null {
-  return budget.maxCurrentA == null ? null : budget.maxCurrentA * unitContinuousFactor(budget);
+  return budget.maxCurrentA == null
+    ? null
+    : continuousRating(budget.maxCurrentA, unitContinuousPercent(budget));
 }
 
-/** The continuous kW of a DC unit budget (80 percent of its rating, or 100 when rated for it). */
+/** The continuous kW of a DC unit budget, at its Continuous Load (%). */
 export function unitContinuousKw(budget: UnitBudgetInfo): number | null {
-  return budget.maxPowerKw == null ? null : budget.maxPowerKw * unitContinuousFactor(budget);
+  return budget.maxPowerKw == null
+    ? null
+    : continuousRating(budget.maxPowerKw, unitContinuousPercent(budget));
 }
 
 /** The most a unit budget lets its EVSEs draw together in kW; null when it cannot be told. */
