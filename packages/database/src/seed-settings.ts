@@ -62,7 +62,21 @@ export const REMOVED_SEED_SETTING_KEYS: Readonly<Record<string, string>> = {
   ...REMOVED_AI_SETTING_KEYS,
   'chatbotAi.apiKey': 'ai.<provider>.apiKey',
   'supportAi.apiKey': 'ai.<provider>.apiKey',
+  // v0.1.53: the QR code icon follows the domain.preference naming, and the seller tax ID
+  // became a VAT ID or a tax number, each with its label.
+  qr_code_icon: 'company.qrCodeIcon',
+  'company.taxId': 'company.vatId or company.taxNumber',
+  'company.taxIdLabel': 'company.vatIdLabel or company.taxNumberLabel',
 };
+
+/** Settings removed in v0.1.53 because nothing read them; no replacement. */
+export const REMOVED_UNUSED_SEED_SETTING_KEYS: ReadonlySet<string> = new Set([
+  'system.name',
+  'notifications.emailEnabled',
+  'ocpp.commandRetryMaxAttempts',
+  'ocpp.commandRetryBaseDelayMs',
+  'ocpp.commandRetryMaxDelayMs',
+]);
 
 // The last segment of a key that names a credential. Publishable values
 // (`stripe.publishableKey`, `adyen.clientKey`, `security.recaptcha.siteKey`)
@@ -101,6 +115,10 @@ export function mapSeedSettings(overrides: Record<string, unknown>): MappedSeedS
     const replacement = REMOVED_SEED_SETTING_KEYS[key] ?? REMOVED_SEED_SETTING_KEYS[dbKey];
     if (replacement !== undefined) {
       warnings.push(`seed.config.json: ${key} was removed, use ${replacement}. Skipped.`);
+      continue;
+    }
+    if (REMOVED_UNUSED_SEED_SETTING_KEYS.has(key)) {
+      warnings.push(`seed.config.json: ${key} was removed in v0.1.53: nothing read it. Skipped.`);
       continue;
     }
     if (isPlaintextSecretSettingKey(dbKey)) {

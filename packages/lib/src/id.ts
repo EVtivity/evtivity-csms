@@ -31,6 +31,8 @@ export const ID_PREFIXES = {
   reservation: 'rsv',
   supportCase: 'cas',
   invoice: 'inv',
+  invoiceTemplate: 'ivt',
+  invoiceTemplateRevision: 'ivr',
   ocpiPartner: 'opr',
   report: 'rpt',
   firmwareCampaign: 'fwc',

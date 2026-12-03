@@ -134,9 +134,12 @@ describe('PowerBar', () => {
     const { container } = render(
       <PowerBar currentKw={120} limitKw={100} maxKw={100} creditKw={50} />,
     );
-    // 120 of 150 usable kW is 80 percent: yellow, where 120 of 100 would be red.
-    expect(container.querySelector('.bg-warning')).not.toBeNull();
+    // 120 of 150 usable kW is within the limit plus the credit: green, where 120 of 100 would be red.
+    expect(container.querySelector('.bg-success')).not.toBeNull();
     expect(container.querySelector('.bg-destructive')).toBeNull();
+    cleanup();
+    const over = render(<PowerBar currentKw={160} limitKw={100} maxKw={100} creditKw={50} />);
+    expect(over.container.querySelector('.bg-destructive')).not.toBeNull();
   });
 });
 
@@ -146,25 +149,21 @@ describe('PowerBar colors', () => {
       (c) => container.querySelector(`.${c}`) != null,
     ) ?? 'none';
 
-  it('keeps the capacity scale red at the limit', () => {
-    const { container } = render(<PowerBar currentKw={22} limitKw={22} maxKw={44} />);
-    expect(fill(container)).toBe('bg-destructive');
-  });
-
-  it('shows green on the limit scale while the draw is at or below the limit as shown', () => {
-    for (const currentKw of [0, 10, 21.96, 22, 22.04]) {
+  it('shows green while the draw is at or below the limit as shown, never amber', () => {
+    for (const currentKw of [0, 10, 18, 21, 21.96, 22, 22.04]) {
       cleanup();
-      const { container } = render(
-        <PowerBar currentKw={currentKw} limitKw={22} maxKw={44} colorScale="limit" />,
-      );
+      const { container } = render(<PowerBar currentKw={currentKw} limitKw={22} maxKw={44} />);
       expect(fill(container)).toBe('bg-success');
     }
   });
 
-  it('turns red on the limit scale once the draw shows above the limit', () => {
-    const { container } = render(
-      <PowerBar currentKw={22.1} limitKw={22} maxKw={44} colorScale="limit" />,
-    );
+  it('turns red once the draw shows above the limit', () => {
+    const { container } = render(<PowerBar currentKw={22.1} limitKw={22} maxKw={44} />);
     expect(fill(container)).toBe('bg-destructive');
+  });
+
+  it('stays green without a limit (a bar against the maximum only)', () => {
+    const { container } = render(<PowerBar currentKw={40} limitKw={0} maxKw={44} />);
+    expect(fill(container)).toBe('bg-success');
   });
 });

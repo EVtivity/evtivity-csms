@@ -331,6 +331,37 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/services/vehicle.service.ts',
   },
   'PUT /settings/payment-terminals': { audited: 'setting' },
+  'POST /invoice-templates': {
+    audited: 'invoice_template',
+    service: 'services/src/invoice-template.service.ts',
+  },
+  'PUT /invoice-templates/:id': {
+    audited: 'invoice_template',
+    service: 'services/src/invoice-template.service.ts',
+  },
+  'PUT /invoice-templates/:id/default': {
+    audited: 'invoice_template',
+    service: 'services/src/invoice-template.service.ts',
+  },
+  'POST /invoice-templates/:id/archive': {
+    audited: 'invoice_template',
+    service: 'services/src/invoice-template.service.ts',
+  },
+  'POST /invoice-templates/:id/restore': {
+    audited: 'invoice_template',
+    service: 'services/src/invoice-template.service.ts',
+  },
+  'POST /invoice-templates/preview-pdf': {
+    allow: 'renders a preview PDF; stores nothing and changes no state',
+  },
+  'POST /invoice-templates/letterheads/upload-url': {
+    allow:
+      'a presigned upload into quarantine; the template save that attaches the letterhead is audited',
+  },
+  'POST /invoice-templates/letterheads/confirm': {
+    allow:
+      'stores the sanitized letterhead as an unreferenced asset; the template save that attaches it is audited',
+  },
   'POST /depot-systems': {
     audited: 'depot_system',
     service: 'api/src/services/depot-system.service.ts',

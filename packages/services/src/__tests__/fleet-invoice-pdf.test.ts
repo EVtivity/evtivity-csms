@@ -17,13 +17,13 @@ vi.mock('@evtivity/database', () => ({
   ),
 }));
 
-import {
-  formatPeriod,
-  generateInvoicePdf,
-  groupLinesByDriver,
-  readBillTo,
-} from '../invoice-pdf.service.js';
+import { formatPeriod, groupLinesByDriver, readBillTo } from '../invoice-pdf.service.js';
 import type { InvoiceDetail } from '../invoice.service.js';
+import { renderTestInvoice } from './helpers/render-invoice.js';
+
+async function generateInvoicePdf(d: InvoiceDetail): Promise<Buffer> {
+  return renderTestInvoice(d);
+}
 
 /** Uncompressed page content streams joined, decoded as WinAnsi (latin1) bytes. */
 function pdfText(pdf: Buffer): string {
@@ -73,6 +73,13 @@ function line(
       driverName,
       stationName: 'Depot CS-01',
     },
+    listNetCents: null,
+    listTaxCents: null,
+    discountCents: 0,
+    discountKind: null,
+    discountPercent: null,
+    discountFixedCents: null,
+    discountLabel: null,
     createdAt: now,
   };
 }
@@ -127,6 +134,7 @@ function fleetDetail(language: string | null = 'en'): InvoiceDetail {
     taxBreakdown: [{ taxRate: 0.19, netCents: 3500, taxCents: 665, grossCents: 4165 }],
     creditedInvoice: null,
     creditNote: null,
+    snapshot: null,
   };
 }
 

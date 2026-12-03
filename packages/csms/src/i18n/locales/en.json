@@ -2427,7 +2427,8 @@
         "stationConfig": "Station Configurations",
         "smartCharging": "Smart Charging",
         "ai": "AI",
-        "conformance": "Conformance"
+        "conformance": "Conformance",
+        "invoiceTemplates": "Invoice Templates"
       },
       "aiUsage": "AI Usage",
       "aiMcp": "MCP Access"
@@ -2657,7 +2658,24 @@
       "recipientTitleFleet": "Invoice the Fleet",
       "recipientConfirmFleet": "Sessions that start from now on go on the fleet invoice. Sessions already started stay on each driver's invoice. Each affected driver is notified.",
       "recipientChange": "Change",
-      "oldProcessRecent": "A process of an older version ran until recently. You can change this from {{time}}."
+      "oldProcessRecent": "A process of an older version ran until recently. You can change this from {{time}}.",
+      "discount": {
+        "title": "Invoice Discount",
+        "help": "A discount on every line of this fleet's and its members' account invoices, applied at issue. Issued invoices keep theirs.",
+        "kind": "Discount",
+        "none": "No Discount",
+        "percent": "Percent of Each Line",
+        "fixed": "Fixed Amount per Session",
+        "percentLabel": "Percent",
+        "amountLabel": "Amount per Session (Net)",
+        "labelLabel": "Discount Label",
+        "labelHelp": "Printed under each discounted line, 1 to 100 characters.",
+        "percentInvalid": "Enter a percent from 0.01 to 100 with at most two decimals.",
+        "amountInvalid": "Enter an amount above 0 with at most two decimals.",
+        "labelInvalid": "Enter a label of 1 to 100 characters.",
+        "examplePercent": "Example: a line of {{net}} net gets {{discount}} off and bills {{after}} net.",
+        "exampleFixed": "Example: each session gets up to {{discount}} net off, split over its lines, never more than its net."
+      }
     },
     "billingProfile": {
       "title": "Billing Profile",
@@ -2723,6 +2741,7 @@
       "total": "Total",
       "driver": "Driver",
       "noUnbilled": "No unbilled sessions with a cost in this month.",
+      "beforeDiscount": "Amounts before the fleet discount. The invoice applies the discount when it is issued.",
       "excludedTitle": "Left Off the Invoice ({{count}})",
       "excludedReasons": {
         "other_currency": "Other currency",
@@ -3501,7 +3520,18 @@
     "sitesCellular": "Sites Set to Cellular",
     "webhookSigning": "Webhook Signing Secret",
     "simHologramKey": "Hologram API Key",
-    "simOneNceSecret": "1NCE Client Secret"
+    "simOneNceSecret": "1NCE Client Secret",
+    "deploymentValues": {
+      "title": "Deployment Values",
+      "lastRun": "Last Applied",
+      "notRun": "The Helm or CDK settings job has not run yet.",
+      "applied": "Deployment Settings Set",
+      "appliedList_one": "{{count}} setting: {{keys}}",
+      "appliedList_other": "{{count}} settings: {{keys}}",
+      "ignoredSettings": "Ignored Settings",
+      "ignored": "Ignored; removed in v0.2.0",
+      "setIn": "Set it in {{place}}."
+    }
   },
   "settings": {
     "title": "Settings",
@@ -3607,10 +3637,15 @@
     "pdfBrandingSaveFailed": "Could not save the PDF settings.",
     "invoiceSeller": "Invoice Seller Details",
     "invoiceSellerDescription": "Printed in the From block of every invoice and credit note PDF, under the company name and address above. Leave a field empty to leave it off the invoice.",
-    "invoiceSellerTaxId": "Tax ID",
-    "invoiceSellerTaxIdHelp": "Your VAT ID or tax number.",
-    "invoiceSellerTaxIdLabel": "Tax ID label",
-    "invoiceSellerTaxIdLabelHelp": "Printed before the tax ID, for example \"VAT ID\". Leave empty to print \"Tax ID\" in the invoice language.",
+    "invoiceSellerVatId": "VAT ID",
+    "invoiceSellerVatIdHelp": "Your VAT identification number with its two-letter country prefix, for example DE123456789. Printed as \"VAT ID\" in the invoice language.",
+    "invoiceSellerTaxNumber": "Tax Number",
+    "invoiceSellerTaxNumberHelp": "The tax number your tax office gave you, or a tax ID without a country prefix. Printed on its own line under the VAT ID.",
+    "invoiceSellerVatIdLabel": "VAT ID Label",
+    "invoiceSellerVatIdLabelHelp": "The label printed before the VAT ID, exactly as you type it, in every invoice language. When the field is empty, the invoice prints the template label in the invoice language, for example \"VAT ID\" or \"USt-IdNr.\".",
+    "invoiceSellerTaxNumberLabel": "Tax Number Label",
+    "invoiceSellerTaxNumberLabelHelp": "The label printed before the tax number, exactly as you type it, in every invoice language, for example \"EIN\". When the field is empty, the invoice prints the template label in the invoice language, for example \"Tax ID\" or \"Steuernummer\".",
+    "invoiceSellerVatIdInvalid": "Enter the two-letter country prefix and then 2 to 14 letters or digits, for example DE123456789, or leave the field empty.",
     "invoiceSellerRegistrationNumber": "Company registration number",
     "invoiceSellerEmail": "Invoice contact email",
     "invoiceSellerPhone": "Invoice contact phone",
@@ -4547,6 +4582,39 @@
       "unitsEnabled": "Enable Station Units",
       "unitsEnabledDesc": "Lets a station group its EVSEs into physical units, such as a master box and its extenders under one OCPP connection. Each station then has a checkbox to say it has multiple physical units. While this setting is off, no station can use units. You can turn it off only while no station uses units.",
       "unitsOffEffect": "No station can use units, and the Uses Station Units switch and every unit control are hidden."
+    },
+    "invoicePaymentQrFallback": "Payment QR Code Without EPC",
+    "invoicePaymentQrFallbackHelp": "A text or an https:// link printed as a QR code on open invoices that get no EPC QR code (another currency, no IBAN, or the EPC code turned off). The variables {invoiceNumber}, {amount} and {currency} are filled in. Leave it empty for no QR code.",
+    "invoicePaymentQrFallbackInvalid": "Enter one line of text or an https:// link of at most 300 characters, using only the variables {invoiceNumber}, {amount} and {currency}.",
+    "invoiceAttachPdf": "Attach the PDF to Driver Invoice Emails",
+    "invoiceAttachPdfHelp": "Sends the invoice or credit note PDF with the driver's invoice email. While this setting is off, the email links to the invoice instead.",
+    "ocppOfflineCommandTtl": "Offline Command Expiry (hours)",
+    "ocppOfflineCommandTtlHelp": "How long a command for an offline station waits in the queue. The station gets the command when it reconnects within this time; after it, the command is dropped.",
+    "ocppOfflineCommandTtlRange": "Enter a whole number of hours from {{min}} to {{max}}.",
+    "maintenanceMessage": {
+      "title": "Maintenance Message",
+      "description": "The message station screens show during a site maintenance window that has no message of its own.",
+      "template": "Default Message",
+      "templateHelp": "You can use these placeholders: {{placeholders}}.",
+      "tooLong": "The message can have at most {{max}} characters."
+    },
+    "portalRegistration": {
+      "tab": "Driver Sign-Up",
+      "title": "Driver Sign-Up",
+      "description": "Choose whether drivers can create their own account.",
+      "enabled": "Allow Driver Sign-Up",
+      "enabledDesc": "Lets drivers create their own account in the driver portal and the mobile app. While this setting is off, drivers cannot sign up and operators create driver accounts.",
+      "offEffect": "Drivers can no longer create their own account. Existing drivers keep signing in."
+    },
+    "smartChargingDefaults": {
+      "title": "ISO 15118 Charging Profiles",
+      "description": "The charging profiles the CSMS sends when an ISO 15118 EV reports its charging needs.",
+      "iso15118": "Send Profiles from Charging Needs",
+      "iso15118Help": "Sends a charging profile built from the charging needs the EV reports, such as its energy request and departure time. While this setting is off, the CSMS sends no such profile.",
+      "iso15118OffEffect": "The CSMS stops sending charging profiles built from EV charging needs.",
+      "defaultMaxPower": "Default EV Maximum Power (W)",
+      "defaultMaxPowerHelp": "The EV power limit a profile assumes when the EV reports none. The maximum power of the connector still applies.",
+      "defaultMaxPowerRange": "Enter a whole number of watts from {{min}} to {{max}}."
     }
   },
   "pnc": {
@@ -5356,7 +5424,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW).",
     "SITE_SIMULATION_RUNNING": "A simulation already runs at this site.",
-    "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now."
+    "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now.",
+    "INVOICE_TEMPLATE_NOT_FOUND": "Invoice template not found",
+    "INVOICE_TEMPLATE_ARCHIVED": "The invoice template is archived. Restore it before you change it.",
+    "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
+    "INVOICE_LETTERHEAD_REJECTED": "The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB."
   },
   "logs": {
     "title": "Logs",
@@ -7047,7 +7120,11 @@
       "departures_imported": "Departures imported",
       "password_rotated": "New password set",
       "requests_applied": "Charging requests applied",
-      "auth_locked": "Sign-ins locked"
+      "auth_locked": "Sign-ins locked",
+      "archived": "Archived",
+      "default_changed": "Default changed",
+      "restored": "Restored",
+      "revision_created": "Revision saved"
     },
     "entities": {
       "site": "Site",
@@ -7087,7 +7164,8 @@
       "sim": "SIM",
       "payment_terminal": "Payment terminal",
       "vehicle_departure": "Vehicle departure",
-      "depot_system": "Bus depot system"
+      "depot_system": "Bus depot system",
+      "invoice_template": "Invoice Template"
     },
     "actors": {
       "operator": "Operator",
@@ -7311,7 +7389,22 @@
     "driver": "Driver",
     "viaFleet": "Via Fleet",
     "viaFleetBadge": "Via {{fleet}}",
-    "confirmResendMember": "Send this invoice with its PDF to the driver?"
+    "confirmResendMember": "Send this invoice with its PDF to the driver?",
+    "compliance": {
+      "invoiceTitle": "Missing Invoice Content",
+      "settingsTitle": "Missing Invoice Content",
+      "problems": {
+        "seller_name_missing": "The company name is missing.",
+        "seller_address_missing": "The company street or city is missing.",
+        "seller_tax_id_missing": "Neither a VAT ID nor a tax number is set.",
+        "recipient_address_missing": "The recipient's street or city is missing.",
+        "service_period_missing": "The service period is not known.",
+        "zero_rate_note_missing": "A line has a 0% tax rate and the invoice template has no exemption note."
+      }
+    },
+    "discountRow": "Discount: {{label}}",
+    "listSubtotal": "Subtotal before discounts",
+    "discountsTotal": "Discounts"
   },
   "authFooter": {
     "privacyPolicy": "Privacy Policy",
@@ -8640,6 +8733,239 @@
         "refused": "The station refused its limit.",
         "no_answer": "The station did not answer."
       }
+    }
+  },
+  "invoiceTemplates": {
+    "title": "Invoice Templates",
+    "description": "Templates shape the invoice and credit note PDFs: style, colors, font, number format, body blocks, table columns, labels and texts per language. Invoices already issued keep the template revision they were issued with.",
+    "newTemplate": "New Template",
+    "name": "Name",
+    "nameRequired": "Enter a name.",
+    "startFrom": "Start From",
+    "style": "Style",
+    "styles": {
+      "classic": "Classic",
+      "modern": "Modern"
+    },
+    "default": "Default",
+    "system": "System",
+    "archived": "Archived",
+    "live": "Active",
+    "showArchived": "Show Archived",
+    "showArchivedHelp": "Check this to list archived templates too.",
+    "revision": "Revision",
+    "revisionValue": "Revision {{revision}}",
+    "updatedAt": "Updated",
+    "statusColumn": "Status",
+    "noTemplates": "No invoice templates.",
+    "makeDefault": "Make Default",
+    "archive": "Archive",
+    "restore": "Restore",
+    "archiveTitle": "Archive Template",
+    "archiveConfirm": "New invoices can no longer be assigned this template. Issued invoices keep it.",
+    "assignedCount": "Used by {{fleets}} fleets and {{drivers}} drivers.",
+    "tabs": {
+      "editor": "Editor",
+      "history": "History",
+      "edit": "Edit",
+      "preview": "Preview"
+    },
+    "sections": {
+      "style": "Style",
+      "blocks": "Body Blocks",
+      "blocksHelp": "The order of the blocks under the header. Show or hide a block and move it up or down.",
+      "columns": "Line Table Columns",
+      "columnsHelp": "The columns of the line table, 4 to 10, in order. The description, quantity, tax rate and amount are always printed.",
+      "labels": "Labels",
+      "labelsHelp": "The wording printed on the invoice in each language. Reset to Default puts back the standard wording.",
+      "texts": "Texts"
+    },
+    "accentColor": "Accent Color",
+    "accentColorHelp": "The color of the Modern style title, table headers and the bar at the top.",
+    "font": "Font",
+    "fonts": {
+      "helvetica": "Helvetica",
+      "notoSans": "Noto Sans"
+    },
+    "fontHelp": "Noto Sans also prints Latin Extended, Greek and Cyrillic letters. Chinese invoices always use Noto Sans CJK.",
+    "numberFormat": "Number Format",
+    "numberFormats": {
+      "language": "As the Invoice Language",
+      "dotComma": "1.234,56",
+      "commaDot": "1,234.56",
+      "spaceComma": "1 234,56",
+      "apostropheDot": "1'234.56"
+    },
+    "numberFormatExample": "Example: {{amount}}",
+    "logoPosition": "Logo Position",
+    "logoPositions": {
+      "left": "Left",
+      "right": "Right"
+    },
+    "logoPositionHelp": "Where the Modern style draws the logo. The Classic style always draws it on the left.",
+    "addressPreset": "Address Window",
+    "addressPresets": {
+      "standard": "Standard",
+      "din5008A": "DIN 5008 Form A",
+      "din5008B": "DIN 5008 Form B"
+    },
+    "addressPresetUnverified": "The DIN 5008 positions are the commonly published values and are not yet verified against the standard. Check a printed invoice in a window envelope before you use them.",
+    "smallInvoiceProfile": "Small Invoices up to 250 EUR",
+    "smallInvoiceProfileHelp": "Check this to leave the recipient and the seller tax numbers off EUR invoices of at most 250 EUR gross, as § 33 UStDV allows.",
+    "sellerOnLetterhead": "Seller Details on the Letterhead",
+    "sellerOnLetterheadHelp": "Check this when the letterhead already prints the company name, address and tax numbers; the invoice then leaves its seller block out. It needs a letterhead.",
+    "letterhead": "Letterhead",
+    "letterheadHelp": "One PDF of one or two A4 pages, at most 2 MB. Page 1 lies under the first invoice page, page 2 (else page 1) under the following pages.",
+    "letterheadUpload": "Upload Letterhead",
+    "letterheadRemove": "Remove Letterhead",
+    "letterheadSet": "A letterhead is set.",
+    "letterheadNone": "No letterhead.",
+    "letterheadStorageMissing": "Configure file storage in Settings > Integrations to upload a letterhead.",
+    "letterheadRefused": "The letterhead was refused: {{reason}}",
+    "letterheadReasons": {
+      "not_uploaded": "the upload did not arrive.",
+      "not_a_pdf": "the file is not a PDF.",
+      "encrypted": "the PDF is encrypted.",
+      "too_many_pages": "it has more than two pages.",
+      "unreadable": "the PDF cannot be read.",
+      "not_a4": "a page is not A4.",
+      "active_content": "it holds forms, links, scripts or attachments.",
+      "not_own_upload": "the upload belongs to another user.",
+      "too_large": "the file is larger than 2 MB."
+    },
+    "letterheadTopMm": "Space Above the Content (mm)",
+    "letterheadBottomMm": "Space Below the Content (mm)",
+    "letterheadMarginHelp": "Keeps the letterhead's own header and footer free, 0 to 100 mm.",
+    "letterheadMarginInvalid": "Enter a whole number from 0 to 100.",
+    "blocks": {
+      "introText": "Intro Text",
+      "sessionTable": "Line Table",
+      "taxSummary": "Tax Summary",
+      "totals": "Totals",
+      "paymentDetails": "Payment Details",
+      "paymentQr": "Payment QR Code",
+      "closingText": "Closing Text",
+      "creditNoteReference": "Credit Note Reference"
+    },
+    "lockedBlock": "Required by § 14 UStG: this block is always printed.",
+    "lockedColumn": "Required by § 14 UStG: this column is always printed.",
+    "showBlock": "Show {{name}}",
+    "moveUp": "Move Up",
+    "moveDown": "Move Down",
+    "columnsMax": "At most 10 columns can be printed.",
+    "columns": {
+      "description": "Description",
+      "date": "Date",
+      "startTime": "Start Time",
+      "endTime": "End Time",
+      "duration": "Duration",
+      "site": "Site",
+      "station": "Station",
+      "unit": "Unit",
+      "evse": "EVSE",
+      "connector": "Connector",
+      "token": "RFID Card",
+      "driver": "Driver",
+      "energyKwh": "Energy (kWh)",
+      "pricePerKwh": "Price per kWh",
+      "quantity": "Quantity",
+      "unitPrice": "Unit Price",
+      "energyFee": "Energy Fee",
+      "timeFee": "Time Fee",
+      "sessionFee": "Session Fee",
+      "idleFee": "Idle Fee",
+      "net": "Amount",
+      "taxRate": "Tax Rate",
+      "tax": "Tax",
+      "gross": "Gross",
+      "transactionId": "Transaction",
+      "tariff": "Tariff"
+    },
+    "showColumn": "Print {{name}}",
+    "language": "Invoice Language",
+    "languages": {
+      "en": "English",
+      "de": "German",
+      "es": "Spanish",
+      "zh": "Chinese (Simplified)",
+      "zh-TW": "Chinese (Traditional)"
+    },
+    "resetLabel": "Reset to Default",
+    "textFields": {
+      "intro": "Intro Text",
+      "closing": "Closing Text",
+      "footer": "Footer Text"
+    },
+    "footerHelp": "Empty: the PDF footer of Settings > Company is printed.",
+    "zeroRateNote": "Exemption Note for 0% Tax",
+    "zeroRateNoteHelp": "Printed under the tax summary when a line has a 0% tax rate, for example the exemption that applies.",
+    "insertVariable": "Insert Variable",
+    "variables": {
+      "customerName": "Customer name",
+      "invoiceNumber": "Invoice number",
+      "issueDate": "Issue date",
+      "serviceDate": "Service period",
+      "periodLabel": "Billed month",
+      "dueDate": "Due date",
+      "total": "Total",
+      "companyName": "Company name",
+      "fleetName": "Fleet name"
+    },
+    "saveFailed": "Could not save the template.",
+    "problemsTitle": "Fix These Before Saving",
+    "warningsTitle": "Please Check",
+    "codes": {
+      "locked_block_hidden": "{{subject}} is always printed and cannot be hidden.",
+      "locked_column_missing": "The {{subject}} column is always printed and cannot be removed.",
+      "seller_details_need_letterhead": "The seller details can be left to a letterhead only when a letterhead is set.",
+      "unknown_variable": "{{subject}} uses a variable that does not exist.",
+      "raw_variable": "{{subject}} uses a variable with three braces. Use two braces.",
+      "template_not_allowed": "{{subject}} uses a template feature that is not allowed or is not closed.",
+      "document_too_large": "The template is larger than 64 KB.",
+      "letterhead_not_found": "The letterhead does not exist. Upload it again.",
+      "too_many_lines": "The preview renders invoices of at most 500 lines.",
+      "invalid_setting": "{{subject}} is not a value a save would store.",
+      "accent_low_contrast": "The accent color has less than 4.5:1 contrast on white. The Modern style prints the title, the table header and section titles in it, so choose a darker color.",
+      "label_empty": "{{subject}} is empty. Every label is printed and needs text.",
+      "zero_rate_note_empty": "Some active tariffs charge 0% tax, and the exemption note for 0% tax is empty in: {{subject}}.",
+      "din_preset_unverified": "The DIN 5008 positions are not yet verified against the standard.",
+      "seller_details_on_letterhead": "The seller details are left to the letterhead: check that it prints the name, address and tax numbers."
+    },
+    "preview": {
+      "title": "Live Preview",
+      "source": "Preview With",
+      "samples": {
+        "driver": "Sample Driver Invoice",
+        "fleet": "Sample Fleet Invoice",
+        "member": "Sample Member Invoice",
+        "creditNote": "Sample Credit Note",
+        "small": "Sample Small Invoice",
+        "long": "Sample Invoice of 40 Lines",
+        "invoice": "Real Invoice"
+      },
+      "invoiceNumber": "Invoice Number",
+      "invoiceNotFound": "No issued invoice has this number.",
+      "updating": "Updating",
+      "download": "Download Test PDF",
+      "morePages": "{{count}} more pages in the Test PDF",
+      "pageLabel": "Page {{page}}",
+      "drawFailed": "The preview could not be drawn.",
+      "failed": "The preview could not be rendered.",
+      "rateLimited": "Too many previews. The next one renders in a moment.",
+      "open": "Preview Invoice",
+      "dialogTitle": "Invoice Preview",
+      "dialogHelp": "The default invoice template on a sample driver invoice, with the values of this form even before you save them."
+    },
+    "settingsCard": {
+      "description": "Shape the invoice PDFs, assign templates to fleets and drivers, and see a live preview.",
+      "open": "Manage Templates"
+    },
+    "assignment": {
+      "label": "Invoice Template",
+      "default": "Default Template",
+      "fleetHelp": "The template of this fleet's invoices and its members' invoices. Issued invoices keep theirs.",
+      "driverHelp": "The template of this driver's invoices. Issued invoices keep theirs.",
+      "saveFailed": "Could not change the invoice template."
     }
   }
 }

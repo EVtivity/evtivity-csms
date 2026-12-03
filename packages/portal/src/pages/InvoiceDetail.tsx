@@ -17,7 +17,14 @@ import { api, ApiError } from '@/lib/api';
 import { formatCents, formatDay, formatEnergy, formatTaxPercent } from '@/lib/utils';
 import { useDriverTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
-import { billToLines, downloadInvoicePdf, invoiceStatusVariant } from '@/lib/invoices';
+import {
+  billToLines,
+  downloadInvoicePdf,
+  invoiceDiscountTotals,
+  invoiceStatusVariant,
+  isDiscountedLine,
+  lineListNet,
+} from '@/lib/invoices';
 import type { PortalInvoiceDetail } from '@/lib/invoices';
 
 function Row({ label, value }: { label: string; value: React.ReactNode }): React.JSX.Element {
@@ -71,6 +78,7 @@ export function InvoiceDetail(): React.JSX.Element {
   }
 
   const invoice = data;
+  const discountTotals = invoiceDiscountTotals(invoice.lineItems);
   const title = invoice.kind === 'credit_note' ? t('invoices.creditNote') : t('invoices.invoice');
   const billTo = billToLines(invoice.billTo);
 
@@ -168,7 +176,7 @@ export function InvoiceDetail(): React.JSX.Element {
             {invoice.lineItems.map((line) => (
               <div
                 key={line.id}
-                className="flex justify-between gap-4 rounded-md px-2 py-2 text-sm even:bg-muted/40"
+                className="flex flex-wrap justify-between gap-x-4 gap-y-1 rounded-md px-2 py-2 text-sm even:bg-muted/40"
                 data-testid={`invoice-line-${String(line.id)}`}
               >
                 <div className="min-w-0">
@@ -188,12 +196,37 @@ export function InvoiceDetail(): React.JSX.Element {
                   )}
                 </div>
                 <span className="shrink-0 font-medium">
-                  {formatCents(line.totalCents, invoice.currency)}
+                  {formatCents(lineListNet(line), invoice.currency)}
                 </span>
+                {isDiscountedLine(line) && (
+                  <div
+                    className="flex basis-full justify-between gap-4 pl-4 text-xs text-muted-foreground"
+                    data-testid={`invoice-line-discount-${String(line.id)}`}
+                  >
+                    <span className="min-w-0">
+                      {t('invoices.discountRow', { label: line.discountLabel ?? '' })}
+                    </span>
+                    <span className="shrink-0">
+                      {formatCents(-(line.discountCents ?? 0), invoice.currency)}
+                    </span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
           <div className="space-y-2 border-t border-border pt-3">
+            {discountTotals != null && (
+              <>
+                <Row
+                  label={t('invoices.listSubtotal')}
+                  value={formatCents(discountTotals.listSubtotalCents, invoice.currency)}
+                />
+                <Row
+                  label={t('invoices.discountsTotal')}
+                  value={formatCents(-discountTotals.discountsTotalCents, invoice.currency)}
+                />
+              </>
+            )}
             <Row
               label={t('invoices.net')}
               value={formatCents(invoice.subtotalCents, invoice.currency)}

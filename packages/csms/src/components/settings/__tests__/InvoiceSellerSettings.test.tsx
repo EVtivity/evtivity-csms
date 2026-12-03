@@ -5,7 +5,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { put, canWrite } = vi.hoisted(() => ({
+const { put, canWrite, previewAllowed } = vi.hoisted(() => ({
+  previewAllowed: { value: false },
   put: vi.fn(() => Promise.resolve({})),
   canWrite: { value: true },
 }));
@@ -18,6 +19,9 @@ vi.mock('@/lib/api', () => ({ api: { put } }));
 
 vi.mock('@/lib/auth', () => ({
   useHasCompanyWidePermission: () => canWrite.value,
+  // The invoice preview button: shown only with settings.invoiceTemplates:read.
+  useHasPermission: (perm: string) =>
+    perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
 }));
 
 import { InvoiceSellerSettings } from '../InvoiceSellerSettings';
@@ -47,19 +51,19 @@ function save(): void {
 describe('InvoiceSellerSettings', () => {
   it('shows the stored seller details', () => {
     renderWith({
-      'company.taxId': 'DE123456789',
-      'company.taxIdLabel': 'USt-IdNr.',
+      'company.vatId': 'DE123456789',
+      'company.taxNumber': '12/345/67890',
       'company.registrationNumber': 'HRB 12345',
       'company.invoiceEmail': 'billing@acme.example',
       'company.invoicePhone': '+49 30 1234567',
     });
-    expect(screen.getByLabelText('settings.invoiceSellerTaxId')).toHaveProperty(
+    expect(screen.getByLabelText('settings.invoiceSellerVatId')).toHaveProperty(
       'value',
       'DE123456789',
     );
-    expect(screen.getByLabelText('settings.invoiceSellerTaxIdLabel')).toHaveProperty(
+    expect(screen.getByLabelText('settings.invoiceSellerTaxNumber')).toHaveProperty(
       'value',
-      'USt-IdNr.',
+      '12/345/67890',
     );
     expect(screen.getByLabelText('settings.invoiceSellerRegistrationNumber')).toHaveProperty(
       'value',
@@ -75,17 +79,67 @@ describe('InvoiceSellerSettings', () => {
     );
   });
 
-  it('saves every field trimmed, empty ones included', async () => {
+  it('shows a label input beside the VAT ID and the tax number, and no old tax ID label', () => {
+    renderWith({ 'company.vatIdLabel': 'USt-IdNr.', 'company.taxNumberLabel': 'EIN' });
+    expect(screen.getByLabelText('settings.invoiceSellerVatId')).toBeTruthy();
+    expect(screen.getByLabelText('settings.invoiceSellerTaxNumber')).toBeTruthy();
+    expect(screen.getByLabelText('settings.invoiceSellerVatIdLabel')).toHaveProperty(
+      'value',
+      'USt-IdNr.',
+    );
+    expect(screen.getByLabelText('settings.invoiceSellerTaxNumberLabel')).toHaveProperty(
+      'value',
+      'EIN',
+    );
+    expect(screen.getByText('settings.invoiceSellerVatIdLabelHelp')).toBeTruthy();
+    expect(screen.getByText('settings.invoiceSellerTaxNumberLabelHelp')).toBeTruthy();
+    const ids = screen.getAllByRole('textbox').map((el) => el.id);
+    expect(ids).toEqual([
+      'invoice-seller-vat-id',
+      'invoice-seller-vat-id-label',
+      'invoice-seller-tax-number',
+      'invoice-seller-tax-number-label',
+      'invoice-seller-registration-number',
+      'invoice-seller-email',
+      'invoice-seller-phone',
+    ]);
+    expect(screen.queryByText(/TaxIdLabel/)).toBeNull();
+  });
+
+  it('saves the labels trimmed and refuses a label over 40 characters', async () => {
     renderWith({});
-    fireEvent.change(screen.getByLabelText('settings.invoiceSellerTaxId'), {
-      target: { value: '  DE123456789 ' },
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerTaxNumberLabel'), {
+      target: { value: 'x'.repeat(41) },
+    });
+    save();
+    expect(await screen.findByText('settings.invoiceSellerInvalid')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerTaxNumberLabel'), {
+      target: { value: '  EIN ' },
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(5);
+      expect(put).toHaveBeenCalledTimes(7);
     });
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.taxId', { value: 'DE123456789' });
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.taxIdLabel', { value: '' });
+    expect(put).toHaveBeenCalledWith('/v1/settings/company.taxNumberLabel', { value: 'EIN' });
+    expect(put).toHaveBeenCalledWith('/v1/settings/company.vatIdLabel', { value: '' });
+  });
+
+  it('saves every field normalized, empty ones included', async () => {
+    renderWith({});
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerVatId'), {
+      target: { value: ' de 123 456 789 ' },
+    });
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerTaxNumber'), {
+      target: { value: ' 12/345/67890 ' },
+    });
+    save();
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledTimes(7);
+    });
+    expect(put).toHaveBeenCalledWith('/v1/settings/company.vatId', { value: 'DE123456789' });
+    expect(put).toHaveBeenCalledWith('/v1/settings/company.taxNumber', { value: '12/345/67890' });
+    expect(put).not.toHaveBeenCalledWith('/v1/settings/company.taxId', expect.anything());
     expect(put).toHaveBeenCalledWith('/v1/settings/company.invoiceEmail', { value: '' });
     expect(await screen.findByText('settings.invoiceSellerSaved')).toBeTruthy();
   });
@@ -100,10 +154,38 @@ describe('InvoiceSellerSettings', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it('refuses a VAT ID without a country prefix and saves nothing', async () => {
+    renderWith({});
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerVatId'), {
+      target: { value: '123456789' },
+    });
+    save();
+    expect(await screen.findByText('settings.invoiceSellerVatIdInvalid')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it('disables the fields and hides Save without company-wide write access', () => {
     canWrite.value = false;
-    renderWith({ 'company.taxId': 'DE123456789' });
-    expect(screen.getByLabelText('settings.invoiceSellerTaxId')).toHaveProperty('disabled', true);
+    renderWith({ 'company.vatId': 'DE123456789' });
+    expect(screen.getByLabelText('settings.invoiceSellerVatId')).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+  });
+});
+
+describe('InvoiceSellerSettings compliance notice', () => {
+  it('names the missing address and tax ID, and hides once both are set', () => {
+    renderWith({ 'company.name': 'Acme' });
+    expect(screen.getByText('invoices.compliance.problems.seller_address_missing')).toBeTruthy();
+    expect(screen.getByText('invoices.compliance.problems.seller_tax_id_missing')).toBeTruthy();
+  });
+
+  it('shows no notice for complete seller details', () => {
+    renderWith({
+      'company.name': 'Acme',
+      'company.street': 'Main 1',
+      'company.city': 'Berlin',
+      'company.taxNumber': '12/345/67890',
+    });
+    expect(screen.queryByTestId('invoice-compliance-notice')).toBeNull();
   });
 });

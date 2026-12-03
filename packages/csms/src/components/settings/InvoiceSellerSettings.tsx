@@ -9,13 +9,16 @@ import {
   COMPANY_INVOICE_EMAIL_KEY,
   COMPANY_INVOICE_PHONE_KEY,
   COMPANY_REGISTRATION_NUMBER_KEY,
-  COMPANY_TAX_ID_KEY,
-  COMPANY_TAX_ID_LABEL_KEY,
+  COMPANY_TAX_NUMBER_KEY,
+  COMPANY_TAX_NUMBER_LABEL_KEY,
+  COMPANY_VAT_ID_KEY,
+  COMPANY_VAT_ID_LABEL_KEY,
   INVOICE_SELLER_MAX_LENGTHS,
   INVOICE_SELLER_SETTING_KEYS,
   normalizeInvoiceSellerSetting,
 } from '@evtivity/lib/invoice-seller';
 import type { InvoiceSellerSettingKey } from '@evtivity/lib/invoice-seller';
+import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -25,6 +28,7 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
 
 type SellerValues = Record<InvoiceSellerSettingKey, string>;
 
@@ -38,16 +42,28 @@ interface FieldSpec {
 
 const FIELDS: FieldSpec[] = [
   {
-    key: COMPANY_TAX_ID_KEY,
-    id: 'invoice-seller-tax-id',
-    label: 'settings.invoiceSellerTaxId',
-    help: 'settings.invoiceSellerTaxIdHelp',
+    key: COMPANY_VAT_ID_KEY,
+    id: 'invoice-seller-vat-id',
+    label: 'settings.invoiceSellerVatId',
+    help: 'settings.invoiceSellerVatIdHelp',
   },
   {
-    key: COMPANY_TAX_ID_LABEL_KEY,
-    id: 'invoice-seller-tax-id-label',
-    label: 'settings.invoiceSellerTaxIdLabel',
-    help: 'settings.invoiceSellerTaxIdLabelHelp',
+    key: COMPANY_VAT_ID_LABEL_KEY,
+    id: 'invoice-seller-vat-id-label',
+    label: 'settings.invoiceSellerVatIdLabel',
+    help: 'settings.invoiceSellerVatIdLabelHelp',
+  },
+  {
+    key: COMPANY_TAX_NUMBER_KEY,
+    id: 'invoice-seller-tax-number',
+    label: 'settings.invoiceSellerTaxNumber',
+    help: 'settings.invoiceSellerTaxNumberHelp',
+  },
+  {
+    key: COMPANY_TAX_NUMBER_LABEL_KEY,
+    id: 'invoice-seller-tax-number-label',
+    label: 'settings.invoiceSellerTaxNumberLabel',
+    help: 'settings.invoiceSellerTaxNumberLabelHelp',
   },
   {
     key: COMPANY_REGISTRATION_NUMBER_KEY,
@@ -81,9 +97,29 @@ interface Props {
   settings: Record<string, unknown> | undefined;
 }
 
+function filled(settings: Record<string, unknown> | undefined, key: string): boolean {
+  const value = settings?.[key];
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+/** What the stored seller settings lack of the content German VAT law asks for on an invoice. */
+export function sellerSettingsProblems(settings: Record<string, unknown> | undefined): string[] {
+  if (settings == null) return [];
+  const problems: string[] = [];
+  if (!filled(settings, 'company.name')) problems.push('seller_name_missing');
+  if (!filled(settings, 'company.street') || !filled(settings, 'company.city')) {
+    problems.push('seller_address_missing');
+  }
+  if (!filled(settings, COMPANY_VAT_ID_KEY) && !filled(settings, COMPANY_TAX_NUMBER_KEY)) {
+    problems.push('seller_tax_id_missing');
+  }
+  return problems;
+}
+
 /**
  * The seller details printed in the "From" block of invoice and credit note
- * PDFs under the company name and address: tax ID and its label, company
+ * PDFs under the company name and address: VAT ID and tax number, each with
+ * an optional label, company
  * registration number, invoice contact email and phone. Users without
  * `settings.system:write` or all-site access see the values but cannot
  * change them.
@@ -115,9 +151,15 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
     normalized[key] = normalizeInvoiceSellerSetting(key, values[key]);
   }
   const invalid = INVOICE_SELLER_SETTING_KEYS.some((key) => normalized[key] == null);
+  const sourcesOverride: Record<string, unknown> = {};
+  for (const key of INVOICE_SELLER_SETTING_KEYS) {
+    const value = normalized[key];
+    if (value != null) sourcesOverride[key] = value;
+  }
 
   function errorFor(key: InvoiceSellerSettingKey): string | null {
     if (!submitted || normalized[key] != null) return null;
+    if (key === COMPANY_VAT_ID_KEY) return t('settings.invoiceSellerVatIdInvalid');
     if (key === COMPANY_INVOICE_EMAIL_KEY) {
       const trimmed = values[key].trim();
       if (trimmed.length <= INVOICE_SELLER_MAX_LENGTHS[key]) {
@@ -151,6 +193,7 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
           className="space-y-4"
         >
           <p className="text-sm text-muted-foreground">{t('settings.invoiceSellerDescription')}</p>
+          <InvoiceComplianceNotice problems={sellerSettingsProblems(settings)} scope="settings" />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
             {FIELDS.map((field) => {
               const error = errorFor(field.key);
@@ -162,12 +205,6 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
                   <Input
                     id={field.id}
                     type={field.type ?? 'text'}
-                    maxLength={INVOICE_SELLER_MAX_LENGTHS[field.key]}
-                    placeholder={
-                      field.key === COMPANY_TAX_ID_LABEL_KEY
-                        ? t('settings.invoiceSellerTaxId')
-                        : undefined
-                    }
                     value={values[field.key]}
                     disabled={!canWrite}
                     aria-invalid={error != null}
@@ -184,7 +221,10 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
             })}
           </div>
 
-          {canWrite && <SaveButton isPending={mutation.isPending} />}
+          <div className="flex flex-wrap gap-2">
+            {canWrite && <SaveButton isPending={mutation.isPending} />}
+            <InvoicePreviewButton sourcesOverride={sourcesOverride} />
+          </div>
           {mutation.isSuccess && <SavedMessage>{t('settings.invoiceSellerSaved')}</SavedMessage>}
           {mutation.isError && (
             <p className="text-sm text-destructive">

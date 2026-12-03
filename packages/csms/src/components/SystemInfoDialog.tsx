@@ -28,6 +28,7 @@ import { SearchInput } from '@/components/search-input';
 import { api } from '@/lib/api';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { settingPlace } from '@/lib/setting-place';
 
 interface OcppProcessConfig {
   version: string;
@@ -125,6 +126,14 @@ interface SystemInfo {
     simHologramConfigured: boolean;
     simOneNceConfigured: boolean;
   };
+  /** The last Helm or CDK settings job run, key names only; null before the first run. */
+  deploymentValues?: DeploymentValues | null;
+}
+
+interface DeploymentValues {
+  appliedAt: string;
+  appliedKeys: string[];
+  ignoredKeys: string[];
 }
 
 interface Props {
@@ -177,6 +186,78 @@ function configuredRow(label: string, on: boolean, t: T): InfoRow {
 function onOffRow(label: string, on: boolean, t: T): InfoRow {
   const text = on ? t('systemInfo.enabled') : t('systemInfo.disabled');
   return { label, value: text, text };
+}
+
+/** A setting the deployment values set that the CSMS Settings own: where to set it instead. */
+function ignoredRow(key: string, t: T): InfoRow {
+  const status = t('systemInfo.deploymentValues.ignored');
+  const place = settingPlace(key)
+    .map((labelKey) => t(labelKey as never))
+    .join(' > ');
+  const where = t('systemInfo.deploymentValues.setIn', { place });
+  return {
+    label: key,
+    value: (
+      <div className="space-y-1">
+        <Badge variant="warning">{status}</Badge>
+        <p className="text-xs text-muted-foreground">{where}</p>
+      </div>
+    ),
+    text: `${status} ${where}`,
+  };
+}
+
+function deploymentValuesSection(
+  values: DeploymentValues | null | undefined,
+  t: T,
+  timezone: string,
+): InfoSection {
+  const title = t('systemInfo.deploymentValues.title');
+  if (values == null) {
+    return {
+      id: 'deploymentValues',
+      title,
+      groups: [
+        {
+          rows: [
+            textRow(
+              t('systemInfo.deploymentValues.lastRun'),
+              t('systemInfo.deploymentValues.notRun'),
+              t,
+            ),
+          ],
+        },
+      ],
+    };
+  }
+  const applied =
+    values.appliedKeys.length === 0
+      ? t('systemInfo.none')
+      : t('systemInfo.deploymentValues.appliedList', {
+          count: values.appliedKeys.length,
+          keys: values.appliedKeys.join(', '),
+        });
+  const ignored =
+    values.ignoredKeys.length === 0
+      ? [textRow(t('systemInfo.deploymentValues.ignoredSettings'), t('systemInfo.none'), t)]
+      : values.ignoredKeys.map((key) => ignoredRow(key, t));
+  return {
+    id: 'deploymentValues',
+    title,
+    groups: [
+      {
+        rows: [
+          textRow(
+            t('systemInfo.deploymentValues.lastRun'),
+            formatDateTime(values.appliedAt, timezone),
+            t,
+          ),
+          textRow(t('systemInfo.deploymentValues.applied'), applied, t),
+        ],
+      },
+      { heading: t('systemInfo.deploymentValues.ignoredSettings'), rows: ignored },
+    ],
+  };
 }
 
 function buildSections(data: SystemInfo, t: T, timezone: string): InfoSection[] {
@@ -379,6 +460,7 @@ function buildSections(data: SystemInfo, t: T, timezone: string): InfoSection[] 
         },
       ],
     },
+    deploymentValuesSection(data.deploymentValues, t, timezone),
   ];
 }
 

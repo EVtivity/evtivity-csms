@@ -69,6 +69,9 @@ const {
 }));
 
 vi.mock('../lib/provider-switch.js', () => ({ providerSwitchStore: () => 'watchStore' }));
+vi.mock('@evtivity/services/invoice-template.service', () => ({
+  assertAssignableTemplate: vi.fn(() => Promise.resolve()),
+}));
 
 vi.mock('@evtivity/services/fleet-billing-notice', () => ({
   notifyAccountBillingChange: mockNotifyChange,
@@ -207,6 +210,7 @@ import {
   notifyMemberJoined,
   notifyMemberLeft,
   FleetBillingUpgradePendingError,
+  fleetDiscountRule,
   fleetBillingMinVersion,
   updateFleetBillingProfile,
   mergeBillingProfile,
@@ -759,8 +763,102 @@ describe('fleet billing profile', () => {
     paymentTermsDays: null,
     autoInvoice: false,
     invoiceDateMode: 'run_date',
+    invoiceTemplateId: null,
+    invoiceDiscountKind: null,
+    invoiceDiscountPercent: null,
+    invoiceDiscountFixedCents: null,
+    invoiceDiscountLabel: null,
   };
   const fleetRow = { id: 'f1', name: 'Acme', accountBillingEnabled: true, ...profile };
+
+  it('merges a discount rule into its four columns, and null removes it', () => {
+    const percent = mergeBillingProfile(profile, {
+      invoiceDiscount: { kind: 'percent', percent: '12.5', label: ' Partner ' },
+    });
+    expect(percent).toMatchObject({
+      invoiceDiscountKind: 'percent',
+      invoiceDiscountPercent: '12.50',
+      invoiceDiscountFixedCents: null,
+      invoiceDiscountLabel: 'Partner',
+    });
+    const fixed = mergeBillingProfile(percent, {
+      invoiceDiscount: { kind: 'fixed', fixedCents: 250, label: 'Per session' },
+    });
+    expect(fixed).toMatchObject({
+      invoiceDiscountKind: 'fixed',
+      invoiceDiscountPercent: null,
+      invoiceDiscountFixedCents: 250,
+    });
+    expect(fleetDiscountRule(fixed)).toEqual({
+      kind: 'fixed',
+      fixedCents: 250,
+      label: 'Per session',
+    });
+    const none = mergeBillingProfile(fixed, { invoiceDiscount: null });
+    expect(fleetDiscountRule(none)).toBeNull();
+    expect(none.invoiceDiscountLabel).toBeNull();
+    expect(mergeBillingProfile(fixed, {}).invoiceDiscountKind).toBe('fixed');
+  });
+
+  it('refuses a discount rule that is not valid', () => {
+    for (const rule of [
+      { kind: 'percent', percent: '0', label: 'x' },
+      { kind: 'percent', percent: '100.01', label: 'x' },
+      { kind: 'fixed', fixedCents: 0, label: 'x' },
+      { kind: 'fixed', fixedCents: 10, label: '' },
+    ]) {
+      expect(() => mergeBillingProfile(profile, { invoiceDiscount: rule as never })).toThrow(
+        'The invoice discount is not valid',
+      );
+    }
+  });
+
+  it('refuses setting a discount while processes of an older release run, and audits nothing', async () => {
+    mockReleaseUpgradePending.mockResolvedValue({
+      reason: 'old_processes',
+      oldConnections: 1,
+      hosts: [],
+      lastOldSeenAt: null,
+      allowedFrom: null,
+      watchCheckedAt: null,
+    });
+    setupDbResults([fleetRow]);
+    await expect(
+      updateFleetBillingProfile(
+        'f1',
+        { invoiceDiscount: { kind: 'percent', percent: '10.00', label: 'Partner' } },
+        { actor, log },
+      ),
+    ).rejects.toBeInstanceOf(FleetBillingUpgradePendingError);
+    expect(mockReleaseUpgradePending).toHaveBeenCalledWith('0.1.53', 'watchStore');
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+
+  it('never runs the release guard to remove a discount', async () => {
+    mockReleaseUpgradePending.mockClear();
+    const withRule = {
+      ...fleetRow,
+      invoiceDiscountKind: 'percent' as const,
+      invoiceDiscountPercent: '10.00',
+      invoiceDiscountLabel: 'Partner',
+    };
+    setupDbResults([withRule], [{ ...fleetRow }]);
+    await updateFleetBillingProfile('f1', { invoiceDiscount: null }, { actor, log });
+    expect(mockReleaseUpgradePending).not.toHaveBeenCalled();
+    expect(mockWriteAudit).toHaveBeenCalledWith(
+      { table: 'fleetAuditLog', idColumn: 'fleet_id' },
+      expect.objectContaining({
+        action: 'billing_updated',
+        before: expect.objectContaining({
+          invoiceDiscountKind: 'percent',
+          invoiceDiscountPercent: '10.00',
+        }) as unknown,
+        after: expect.objectContaining({ invoiceDiscountKind: null }) as unknown,
+      }),
+      expect.anything(),
+      log,
+    );
+  });
 
   it('merges a patch: trims text, blank clears, emails lowercased without duplicates', () => {
     const next = mergeBillingProfile(

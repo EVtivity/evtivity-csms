@@ -265,6 +265,7 @@ describe('GET /fleets/:id/billing/unbilled', () => {
     ],
     excludedCount: 1,
     existingInvoice: null,
+    beforeDiscount: false,
     members: [
       {
         driverId: 'drv_000000000002',
@@ -354,7 +355,7 @@ describe('POST /fleets/:id/invoices', () => {
     expect(sendAccountInvoiceEmail).toHaveBeenCalledWith(
       INVOICE_ID,
       'once',
-      { templatesDirs: ['/t'] },
+      { templatesDirs: ['/t'], loadStorage: expect.any(Function) as unknown },
       {
         actor: expect.objectContaining({ actor: 'operator' }),
         log: expect.anything(),
@@ -455,7 +456,7 @@ describe('POST /fleets/:id/member-invoices', () => {
     expect(sendAccountInvoiceEmail).toHaveBeenCalledWith(
       INVOICE_ID,
       'once',
-      { templatesDirs: ['/t'] },
+      { templatesDirs: ['/t'], loadStorage: expect.any(Function) as unknown },
       expect.objectContaining({ actor: expect.objectContaining({ actor: 'operator' }) }),
     );
   });
@@ -870,6 +871,7 @@ describe('fleet users (access scope fleets)', () => {
       ],
       excludedCount: 1,
       existingInvoice: null,
+      beforeDiscount: false,
       members: [
         {
           driverId: 'drv_000000000002',

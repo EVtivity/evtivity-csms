@@ -75,8 +75,15 @@ import {
   resolvePdfLogo,
   type PdfBranding,
 } from '../pdf-branding.js';
-import { generateInvoicePdf } from '../invoice-pdf.service.js';
 import type { InvoiceDetail } from '../invoice.service.js';
+import { renderTestInvoice } from './helpers/render-invoice.js';
+
+/** Renders the invoice as issued with the settings rows of the test. */
+async function generateInvoicePdf(d: InvoiceDetail): Promise<Buffer> {
+  return renderTestInvoice(d, {
+    settings: Object.fromEntries(settingsRows.rows.map((row) => [row.key, row.value])),
+  });
+}
 import { PdfReportBuilder } from '../report-generators/pdf-builder.js';
 import { generateRevenueReport } from '../report-generators/revenue-report.js';
 import { generateEnergyReport } from '../report-generators/energy-report.js';
@@ -198,6 +205,13 @@ function detail(overrides: Partial<InvoiceDetail> = {}): InvoiceDetail {
     taxCents: 0,
     taxRate: '0',
     metadata: null,
+    listNetCents: null,
+    listTaxCents: null,
+    discountCents: 0,
+    discountKind: null,
+    discountPercent: null,
+    discountFixedCents: null,
+    discountLabel: null,
     createdAt: now,
   };
   const base: InvoiceDetail = {
@@ -236,6 +250,7 @@ function detail(overrides: Partial<InvoiceDetail> = {}): InvoiceDetail {
     creditNote: null,
     fleet: null,
     taxBreakdown: [{ taxRate: 0, netCents: 300, taxCents: 0, grossCents: 300 }],
+    snapshot: null,
   };
   return { ...base, ...overrides };
 }
@@ -399,7 +414,7 @@ describe('every PDF generator draws the logo and the centered footer on every pa
     };
     walk(root);
     expect(renderers.sort()).toEqual([
-      'invoice-pdf.service.ts',
+      'invoice-layout-renderer.ts',
       'report-generators/pdf-builder.ts',
     ]);
   });

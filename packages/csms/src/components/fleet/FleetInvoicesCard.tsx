@@ -72,6 +72,7 @@ export interface FleetUnbilledPreview {
   netCents: number;
   taxCents: number;
   totalCents: number;
+  beforeDiscount?: boolean;
   drivers: Array<{
     driverId: string | null;
     driverName: string;
@@ -295,6 +296,14 @@ function FleetUnbilledCard({
               <dd className="font-medium">{money(data.totalCents)}</dd>
             </div>
           </dl>
+          {data.beforeDiscount === true && (
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="fleet-unbilled-before-discount"
+            >
+              {t('fleets.invoices.beforeDiscount')}
+            </p>
+          )}
           {data.drivers.length === 0 ? (
             <p className="text-muted-foreground">{t('fleets.invoices.noUnbilled')}</p>
           ) : (

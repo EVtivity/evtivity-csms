@@ -33,9 +33,14 @@ import type {
   TaxBasis,
   TaxLine,
   TaxBreakdownLine,
+  InvoiceDiscountRule,
 } from '@evtivity/lib';
 import { claimFeeRecordsForInvoice, releaseInvoiceFeeRecords } from '@evtivity/payments';
 import { inCompanyCurrency, sessionCurrencySql } from './company-currency.js';
+import { loadInvoiceSnapshot, writeIssueSnapshot } from './invoice-snapshot.js';
+import { loadSessionDetails } from './invoice-line-sessions.js';
+import type { InvoiceLineSessionDetails } from './invoice-line-sessions.js';
+import type { StoredInvoiceSnapshot } from './invoice-snapshot.js';
 
 const logger = createLogger('invoice-service');
 
@@ -82,6 +87,8 @@ export interface InvoiceDetail extends InvoiceWithLineItems {
   creditedInvoice: InvoiceReference | null;
   /** On a credited invoice: the credit note that credited it. Null otherwise. */
   creditNote: InvoiceReference | null;
+  /** What the invoice was issued with; null on a draft or an invoice not rendered since the upgrade. */
+  snapshot: StoredInvoiceSnapshot | null;
 }
 
 const referenceColumns = {
@@ -123,6 +130,8 @@ export interface InvoiceLineMetadata {
    * cost breakdown. Absent when the breakdown does not record them.
    */
   idleMinutes?: number;
+  /** The session facts the line prints in its table columns, copied at issue. */
+  session?: InvoiceLineSessionDetails;
 }
 
 /** A line item before it is inserted. */
@@ -133,8 +142,20 @@ export interface LineDraft {
   description: string;
   metadata: InvoiceLineMetadata;
   taxRate: number;
+  /** The net after any discount. */
   netCents: number;
+  /** The tax of the net after any discount. */
   taxCents: number;
+  /** A discounted line (fleet and member invoices): the amounts before it and the frozen rule. */
+  discount?: LineDiscount | null;
+}
+
+/** A line's discount as applyInvoiceDiscount computed it, frozen on the line. */
+export interface LineDiscount {
+  listNetCents: number;
+  listTaxCents: number;
+  discountCents: number;
+  rule: InvoiceDiscountRule;
 }
 
 export interface SessionForInvoice extends SessionPayment {
@@ -427,8 +448,20 @@ export async function insertInvoice(input: InsertInvoiceInput): Promise<InvoiceW
   return db.transaction((tx) => insertInvoiceInTransaction(tx, input));
 }
 
+/**
+ * The undiscounted gross of the lines (each line's list net and tax, or its
+ * net and tax without a discount) must equal what the sessions and fees were
+ * charged, so a discount never hides a billing gap.
+ */
 function assertLinesMatchCharged(lines: LineDraft[], chargedCents: number): void {
-  const grossCents = taxTotals(lines).grossCents;
+  const grossCents = lines.reduce(
+    (sum, line) =>
+      sum +
+      (line.discount != null
+        ? line.discount.listNetCents + line.discount.listTaxCents
+        : line.netCents + line.taxCents),
+    0,
+  );
   if (grossCents !== chargedCents) {
     throw new Error(
       `Invoice lines total ${String(grossCents)} but the sessions were charged ${String(chargedCents)}`,
@@ -506,6 +539,7 @@ export async function insertInvoiceInTransaction(
   const claimedFees = await claimFeeRecordsForInvoice(tx, feeRecordIds, invoice.id);
   if (claimedFees.length !== feeRecordIds.length) throw feeAlreadyInvoicedError();
 
+  const sessionDetails = await loadSessionDetails(tx, sessionIds);
   const lineItems =
     lines.length > 0
       ? await tx
@@ -521,12 +555,66 @@ export async function insertInvoiceInTransaction(
               taxCents: line.taxCents,
               taxRate: String(line.taxRate),
               paymentRecordId: line.paymentRecordId ?? null,
-              metadata: line.metadata,
+              metadata: withSessionDetails(line, sessionDetails),
+              ...lineDiscountColumns(line.discount),
             })),
           )
           .returning()
       : [];
+
+  await writeIssueSnapshot(tx, {
+    invoiceId: invoice.id,
+    driverId,
+    fleet: input.fleet,
+    status,
+    paymentTermsDays: termsDays,
+    sessionIds,
+    feeDates: lines
+      .filter((line) => line.paymentRecordId != null)
+      .map((line) => new Date(`${line.metadata.chargeDate ?? ''}T00:00:00Z`)),
+  });
   return { invoice, lineItems };
+}
+
+function withSessionDetails(
+  line: LineDraft,
+  details: Map<string, InvoiceLineSessionDetails>,
+): InvoiceLineMetadata {
+  const session = line.sessionId != null ? details.get(line.sessionId) : undefined;
+  return session != null ? { ...line.metadata, session } : line.metadata;
+}
+
+/** The discount columns of a line: the frozen rule and list amounts, or none. */
+export function lineDiscountColumns(discount: LineDiscount | null | undefined): {
+  listNetCents: number | null;
+  listTaxCents: number | null;
+  discountCents: number;
+  discountKind: 'percent' | 'fixed' | null;
+  discountPercent: string | null;
+  discountFixedCents: number | null;
+  discountLabel: string | null;
+} {
+  if (discount == null) {
+    return {
+      listNetCents: null,
+      listTaxCents: null,
+      discountCents: 0,
+      discountKind: null,
+      discountPercent: null,
+      discountFixedCents: null,
+      discountLabel: null,
+    };
+  }
+  const { rule } = discount;
+  return {
+    listNetCents: discount.listNetCents,
+    listTaxCents: discount.listTaxCents,
+    discountCents: discount.discountCents,
+    discountKind: rule.kind,
+    discountPercent: rule.kind === 'percent' ? rule.percent : null,
+    discountFixedCents: rule.kind === 'fixed' ? rule.fixedCents : null,
+    discountLabel: rule.label,
+  };
 }
 
 export async function createSessionInvoice(sessionId: string): Promise<InvoiceWithLineItems> {
@@ -734,7 +822,9 @@ export async function getInvoice(invoiceId: string): Promise<InvoiceDetail | nul
     creditNote = row ?? null;
   }
 
-  return { invoice, lineItems, driver, fleet, taxBreakdown, creditedInvoice, creditNote };
+  const snapshot = await loadInvoiceSnapshot(invoice.id);
+
+  return { invoice, lineItems, driver, fleet, taxBreakdown, creditedInvoice, creditNote, snapshot };
 }
 
 export interface InvoiceChange {

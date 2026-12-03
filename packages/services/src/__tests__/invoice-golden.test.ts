@@ -1,0 +1,74 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+// Golden text of the invoice renderer: the ordered text drawings per page of
+// a set of invoices, rendered with the Standard (classic) and Modern system
+// documents. The classic files are the contract that the Standard template
+// prints what invoices printed before templates (with the planned additions:
+// the recipient address, the service period, page numbers, the header row on
+// every page, no "credited by" row). A planned change of the printed content
+// updates the fixtures with `vitest -u` and is named in the commit.
+
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../pdf-fonts.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/pdf-fonts')>()),
+  CJK_FONT_FILES: {
+    regular: fileURLToPath(
+      new URL('./fixtures/noto-sans-cjk/NotoSansCJK-Regular-subset.ttc', import.meta.url),
+    ),
+    bold: fileURLToPath(
+      new URL('./fixtures/noto-sans-cjk/NotoSansCJK-Bold-subset.ttc', import.meta.url),
+    ),
+  },
+}));
+
+import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
+import { renderInvoicePdf } from '../invoice-render.js';
+import {
+  buildInvoiceSnapshot,
+  logoSourceFromSetting,
+  readSnapshotSourcesFromSettings,
+} from '../invoice-snapshot.js';
+import { pdfContent } from './helpers/pdf-text.js';
+import { GOLDEN_SETTINGS, goldenCases } from './fixtures/invoice-golden/cases.js';
+import type { GoldenCase } from './fixtures/invoice-golden/cases.js';
+
+async function render(c: GoldenCase, style: 'classic' | 'modern'): Promise<string[][]> {
+  const document = DEFAULT_INVOICE_DOCUMENTS[style];
+  const settings = { ...GOLDEN_SETTINGS, ...c.settings };
+  const snapshot = buildInvoiceSnapshot(readSnapshotSourcesFromSettings(settings), {
+    language: c.language,
+    numberFormat: document.numberFormat,
+    billTo: c.billTo,
+    servicePeriod: c.servicePeriod,
+    statusAtIssue: c.statusAtIssue,
+    paymentTermsDays: 14,
+    templateRevisionId: null,
+  });
+  const logo = logoSourceFromSetting(settings['pdf.logo']);
+  const pdf = await renderInvoicePdf({
+    detail: c.detail,
+    snapshot,
+    document,
+    logo,
+    letterhead: null,
+  });
+  const { pages, missingGlyphs } = pdfContent(pdf);
+  expect(missingGlyphs).toEqual([]);
+  return pages;
+}
+
+describe('invoice renderer golden text', () => {
+  for (const style of ['classic', 'modern'] as const) {
+    for (const c of goldenCases()) {
+      it(`${style} ${c.name}`, async () => {
+        const pages = await render(c, style);
+        await expect(`${JSON.stringify(pages, null, 1)}\n`).toMatchFileSnapshot(
+          `./fixtures/invoice-golden/${style}/${c.name}.json`,
+        );
+      });
+    }
+  }
+});

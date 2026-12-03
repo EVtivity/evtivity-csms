@@ -67,11 +67,12 @@ function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
            cs.site_id,
            cs.driver_id,
            coalesce(cs.tariff_tax_rate, 0)::text AS tax_rate,
-           greatest(cs.final_cost_cents - coalesce(pr.refunded_amount_cents, 0), 0) AS gross_cents,
+           greatest(cs.final_cost_cents - coalesce(pr.refunded_amount_cents, 0)
+                    - coalesce(disc.net_off + disc.tax_off, 0), 0) AS gross_cents,
            CASE WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
-                THEN cs.net_cents END AS net_cents,
+                THEN cs.net_cents - coalesce(disc.net_off, 0) END AS net_cents,
            CASE WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
-                THEN cs.tax_cents END AS tax_cents,
+                THEN cs.tax_cents - coalesce(disc.tax_off, 0) END AS tax_cents,
            CASE WHEN cs.billing_mode = 'account' AND pr.id IS NULL AND cs.final_cost_cents > 0
                      AND inv.status IS DISTINCT FROM 'paid'
                 THEN 'account' ELSE 'session' END AS source,
@@ -81,6 +82,16 @@ function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
     FROM charging_sessions cs
     LEFT JOIN payment_records pr ON pr.session_id = cs.id
     LEFT JOIN invoices inv ON inv.id = cs.invoice_id
+    -- A fleet discount frozen on the session's invoice lines lowers its revenue.
+    LEFT JOIN LATERAL (
+      SELECT sum(li.list_net_cents - li.total_cents)::integer AS net_off,
+             sum(li.list_tax_cents - li.tax_cents)::integer AS tax_off
+      FROM invoice_line_items li
+      WHERE cs.invoice_id IS NOT NULL
+        AND li.invoice_id = cs.invoice_id
+        AND li.session_id = cs.id
+        AND li.discount_cents > 0
+    ) disc ON true
     WHERE cs.final_cost_cents IS NOT NULL
       AND upper(cs.currency) = ${companyCurrency}
       AND ${sql.raw(operatorStationIdSql('cs.station_id'))}

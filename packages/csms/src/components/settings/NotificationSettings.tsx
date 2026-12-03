@@ -41,7 +41,8 @@ const DEFAULT_EMAIL_WRAPPER = `<!DOCTYPE html>
       <td align="center" style="padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="max-width:600px;width:100%;border-collapse:collapse;border-spacing:0;background-color:#ffffff;border-radius:8px;overflow:hidden;mso-table-lspace:0pt;mso-table-rspace:0pt;">
           <tr>
-            <td align="center" style="background-color:#2563eb;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+            <td align="center" style="background-color:{{#if invoiceAccentColor}}{{invoiceAccentColor}}{{else}}#2563eb{{/if}};padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+              {{#if invoiceLogo}}<img src="cid:invoice-logo" alt="" style="display:block;max-height:48px;max-width:200px;margin:0 auto 12px auto;border:0;">{{/if}}
               <h1 style="color:#ffffff;margin:0;font-size:24px;font-weight:700;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">{{companyName}}</h1>
             </td>
           </tr>

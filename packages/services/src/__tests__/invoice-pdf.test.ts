@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { inflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
@@ -45,114 +44,32 @@ vi.mock('../pdf-fonts.js', async (importOriginal) => ({
 
 import {
   INVOICE_ROW_BAND_COLOR,
-  generateInvoicePdf,
   readInvoiceSeller,
   resolveInvoicePdfLanguage,
   sellerDetailLines,
 } from '../invoice-pdf.service.js';
 import { INVOICE_LABELS, INVOICE_LANGUAGES, describeLineItem } from '../invoice-labels.js';
 import type { InvoiceDetail } from '../invoice.service.js';
+import { pdfContent, pdfObjects } from './helpers/pdf-text.js';
+import { renderTestInvoice } from './helpers/render-invoice.js';
+import { sellerFromSnapshot } from '../invoice-layout-renderer.js';
 
-interface PdfObject {
-  dict: string;
-  stream: Buffer | null;
-}
+const LINE_DEFAULTS = {
+  listNetCents: null,
+  listTaxCents: null,
+  discountCents: 0,
+  discountKind: null,
+  discountPercent: null,
+  discountFixedCents: null,
+  discountLabel: null,
+};
 
-function pdfObjects(pdf: Buffer): Map<number, PdfObject> {
-  const raw = pdf.toString('latin1');
-  const objects = new Map<number, PdfObject>();
-  const objectRe = /(\d+) 0 obj\s*([\s\S]*?)\nendobj/g;
-  for (let m = objectRe.exec(raw); m != null; m = objectRe.exec(raw)) {
-    const body = m[2] ?? '';
-    const s = /stream\r?\n([\s\S]*?)\r?\nendstream/.exec(body);
-    let stream: Buffer | null = null;
-    if (s != null) {
-      const data = Buffer.from(s[1] ?? '', 'latin1');
-      try {
-        stream = inflateSync(data);
-      } catch {
-        stream = data;
-      }
-    }
-    objects.set(Number(m[1]), { dict: s != null ? body.slice(0, s.index) : body, stream });
-  }
-  return objects;
-}
-
-/** Glyph code to text, from a pdfkit ToUnicode CMap (`<start> <end> [<utf16> ...]`). */
-function parseToUnicode(cmap: string): Map<number, string> {
-  const map = new Map<number, string>();
-  for (const range of cmap.matchAll(/<([0-9a-fA-F]{4})> <[0-9a-fA-F]{4}> \[([^\]]*)\]/g)) {
-    let code = parseInt(range[1] ?? '0', 16);
-    for (const entry of (range[2] ?? '').matchAll(/<([0-9a-fA-F ]+)>/g)) {
-      const units = (entry[1] ?? '').split(' ').map((hex) => parseInt(hex, 16));
-      map.set(code++, String.fromCharCode(...units));
-    }
-  }
-  return map;
-}
-
-interface PdfContent {
-  /** The text drawn on the pages, in drawing order. */
-  text: string;
-  /** BaseFont names of the fonts the pages use. */
-  fonts: string[];
-  /** Characters drawn with the .notdef glyph (code 0 of an embedded subset). */
-  missingGlyphs: string[];
-}
-
-/**
- * Text drawn on pdfkit pages. Embedded fonts (Identity-H) are decoded through
- * their ToUnicode CMap; the standard fonts are WinAnsi bytes, decoded as latin1.
- */
-function pdfContent(pdf: Buffer): PdfContent {
-  const objects = pdfObjects(pdf);
-  const fontRefs = new Map<string, number>();
-  for (const { dict } of objects.values()) {
-    for (const ref of dict.matchAll(/\/(F\d+) (\d+) 0 R/g)) {
-      fontRefs.set(ref[1] ?? '', Number(ref[2]));
-    }
-  }
-  const baseFonts = new Map<string, string>();
-  const toUnicode = new Map<string, Map<number, string>>();
-  for (const [id, objectId] of fontRefs) {
-    const dict = objects.get(objectId)?.dict ?? '';
-    baseFonts.set(id, /\/BaseFont \/(\S+)/.exec(dict)?.[1] ?? '');
-    const cmapRef = /\/ToUnicode (\d+) 0 R/.exec(dict)?.[1];
-    const cmap = cmapRef != null ? objects.get(Number(cmapRef))?.stream : null;
-    if (cmap != null) toUnicode.set(id, parseToUnicode(cmap.toString('latin1')));
-  }
-
-  const parts: string[] = [];
-  const missingGlyphs: string[] = [];
-  for (const { stream } of objects.values()) {
-    const content = stream?.toString('latin1') ?? '';
-    if (!content.includes(' Tf')) continue;
-    let font = '';
-    for (const token of content.matchAll(/\/(F\d+) [\d.]+ Tf|<([0-9a-fA-F]*)>/g)) {
-      if (token[1] != null) {
-        font = token[1];
-        continue;
-      }
-      const hex = token[2] ?? '';
-      const cmap = toUnicode.get(font);
-      if (cmap == null) {
-        parts.push(Buffer.from(hex, 'hex').toString('latin1'));
-      } else {
-        for (let i = 0; i < hex.length; i += 4) {
-          const code = parseInt(hex.slice(i, i + 4), 16);
-          const char = cmap.get(code) ?? '�';
-          if (code === 0) missingGlyphs.push(char);
-          parts.push(char);
-        }
-      }
-    }
-  }
-  return {
-    text: parts.join(''),
-    fonts: [...new Set(baseFonts.values())].sort(),
-    missingGlyphs,
-  };
+/** Renders the invoice as issued with the mocked settings rows and bank details. */
+async function generateInvoicePdf(d: InvoiceDetail): Promise<Buffer> {
+  return renderTestInvoice(d, {
+    settings: Object.fromEntries(settingsRows.rows.map((row) => [row.key, row.value])),
+    payment: paymentSettings.value,
+  });
 }
 
 function detail(language: string): InvoiceDetail {
@@ -200,6 +117,7 @@ function detail(language: string): InvoiceDetail {
         taxCents: 57,
         taxRate: '0.19',
         metadata: { kind: 'energy', segment: 1 },
+        ...LINE_DEFAULTS,
         createdAt: now,
       },
       {
@@ -214,6 +132,7 @@ function detail(language: string): InvoiceDetail {
         taxCents: 11,
         taxRate: '0.07',
         metadata: { kind: 'energy', segment: 2 },
+        ...LINE_DEFAULTS,
         createdAt: now,
       },
     ],
@@ -221,6 +140,7 @@ function detail(language: string): InvoiceDetail {
     fleet: null,
     creditedInvoice: null,
     creditNote: null,
+    snapshot: null,
     taxBreakdown: [
       { taxRate: 0.07, netCents: 150, taxCents: 11, grossCents: 161 },
       { taxRate: 0.19, netCents: 300, taxCents: 57, grossCents: 357 },
@@ -230,7 +150,7 @@ function detail(language: string): InvoiceDetail {
 
 const COMPANY_NAME_ROW = { key: 'company.name', value: 'Acme Charging' };
 
-/** Every seller field set: name, address, tax ID, registration number, contact. */
+/** Every seller field set: name, address, VAT ID, tax number, registration number, contact. */
 const FULL_SELLER_ROWS = [
   COMPANY_NAME_ROW,
   { key: 'company.street', value: 'Hauptstrasse 1' },
@@ -238,8 +158,8 @@ const FULL_SELLER_ROWS = [
   { key: 'company.city', value: 'Berlin' },
   { key: 'company.state', value: '' },
   { key: 'company.country', value: 'DE' },
-  { key: 'company.taxId', value: 'DE123456789' },
-  { key: 'company.taxIdLabel', value: '' },
+  { key: 'company.vatId', value: 'DE123456789' },
+  { key: 'company.taxNumber', value: '12/345/67890' },
   { key: 'company.registrationNumber', value: 'HRB 12345' },
   { key: 'company.invoiceEmail', value: 'billing@acme.example' },
   { key: 'company.invoicePhone', value: '+49 30 1234567' },
@@ -262,22 +182,85 @@ describe('invoice seller', () => {
       'Hauptstrasse 1',
       '10115 Berlin',
       'DE',
-      'Tax ID: DE123456789',
+      'VAT ID: DE123456789',
+      'Tax ID: 12/345/67890',
       'Registration no.: HRB 12345',
       'billing@acme.example',
       '+49 30 1234567',
     ]);
   });
 
-  it("uses the operator's tax ID label when set", () => {
-    const seller = readInvoiceSeller(
-      settingsOf([...FULL_SELLER_ROWS, { key: 'company.taxIdLabel', value: 'USt-IdNr.' }]),
+  it('prints a company tax label exactly as typed in every language, else the template label', () => {
+    const seller = readInvoiceSeller({
+      'company.vatId': 'DE123456789',
+      'company.vatIdLabel': '',
+      'company.taxNumber': '12-3456789',
+      'company.taxNumberLabel': ' EIN ',
+    });
+    expect(seller.vatIdLabel).toBeNull();
+    expect(seller.taxNumberLabel).toBe('EIN');
+    for (const language of INVOICE_LANGUAGES) {
+      const labels = INVOICE_LABELS[language];
+      expect(sellerDetailLines(seller, labels)).toEqual([
+        labels.sellerVatId.replace('{id}', 'DE123456789'),
+        'EIN: 12-3456789',
+      ]);
+    }
+    const both = readInvoiceSeller({
+      'company.vatId': 'DE123456789',
+      'company.vatIdLabel': 'USt-IdNr.',
+      'company.taxNumber': '12/345/67890',
+      'company.taxNumberLabel': 'St.-Nr.',
+    });
+    expect(sellerDetailLines(both, INVOICE_LABELS.zh)).toEqual([
+      'USt-IdNr.: DE123456789',
+      'St.-Nr.: 12/345/67890',
+    ]);
+    // A small invoice leaves out both lines, labelled or not.
+    expect(sellerDetailLines(both, INVOICE_LABELS.en, false)).toEqual([]);
+  });
+
+  it('prints the template label of a snapshot issued before the label settings', () => {
+    const seller = sellerFromSnapshot({
+      name: 'Acme',
+      street: null,
+      zip: null,
+      city: null,
+      state: null,
+      country: null,
+      vatId: null,
+      taxNumber: '12/345/67890',
+      registrationNumber: null,
+      email: null,
+      phone: null,
+    });
+    expect(seller.taxNumberLabel).toBeNull();
+    expect(sellerDetailLines(seller, INVOICE_LABELS.de)).toEqual(['Steuernummer: 12/345/67890']);
+  });
+
+  it('prints the VAT ID and the tax number on separate lines in the invoice language', () => {
+    const seller = readInvoiceSeller(settingsOf(FULL_SELLER_ROWS));
+    const lines = sellerDetailLines(seller, INVOICE_LABELS.de);
+    expect(lines).toContain('USt-IdNr.: DE123456789');
+    expect(lines).toContain('Steuernummer: 12/345/67890');
+    expect(lines.indexOf('Steuernummer: 12/345/67890')).toBe(
+      lines.indexOf('USt-IdNr.: DE123456789') + 1,
     );
-    expect(sellerDetailLines(seller, INVOICE_LABELS.de)).toContain('USt-IdNr.: DE123456789');
+  });
+
+  it('prints only the field that is set', () => {
+    const vatOnly = readInvoiceSeller({ 'company.vatId': 'DE123456789' });
+    expect(sellerDetailLines(vatOnly, INVOICE_LABELS.en)).toEqual(['VAT ID: DE123456789']);
+    const numberOnly = readInvoiceSeller({ 'company.taxNumber': '12/345/67890' });
+    expect(sellerDetailLines(numberOnly, INVOICE_LABELS.en)).toEqual(['Tax ID: 12/345/67890']);
   });
 
   it('leaves out fields that are not set and falls back to EVtivity without a name', () => {
-    const seller = readInvoiceSeller({ 'company.city': 'Berlin', 'company.taxId': '  ' });
+    const seller = readInvoiceSeller({
+      'company.city': 'Berlin',
+      'company.vatId': '  ',
+      'company.taxNumber': '',
+    });
     expect(seller.name).toBe('EVtivity');
     expect(sellerDetailLines(seller, INVOICE_LABELS.en)).toEqual(['Berlin']);
     expect(sellerDetailLines(readInvoiceSeller({}), INVOICE_LABELS.en)).toEqual([]);
@@ -291,7 +274,8 @@ describe('invoice seller', () => {
       'Acme Charging',
       'Hauptstrasse 1',
       '10115 Berlin',
-      'Tax ID: DE123456789',
+      'VAT ID: DE123456789',
+      'Tax ID: 12/345/67890',
       'Registration no.: HRB 12345',
       'billing@acme.example',
       '+49 30 1234567',
@@ -459,7 +443,7 @@ describe('generateInvoicePdf', () => {
     expect(bands(await generateInvoicePdf(fiveLines))).toBe(2);
   });
 
-  it('names the credit note on a credited invoice', async () => {
+  it('keeps the document as issued on a credited invoice: no credit note row', async () => {
     const base = detail('en');
     const credited: InvoiceDetail = {
       ...base,
@@ -475,8 +459,8 @@ describe('generateInvoicePdf', () => {
     const { text } = pdfContent(await generateInvoicePdf(credited));
 
     expect(text).toContain('INVOICE');
-    expect(text).toContain('StatusCredited');
-    expect(text).toContain('Credit noteCN-202606-0001');
+    expect(text).toContain('StatusIssued');
+    expect(text).not.toContain('CN-202606-0001');
     expect(text).not.toContain(INVOICE_LABELS.en.creditNotePaidNote);
   });
 
@@ -507,7 +491,8 @@ describe('generateInvoicePdf', () => {
         labels.title,
         labels.billedTo,
         labels.from,
-        labels.sellerTaxId.replace('{id}', 'DE123456789'),
+        labels.sellerVatId.replace('{id}', 'DE123456789'),
+        labels.sellerTaxNumber.replace('{id}', '12/345/67890'),
         labels.registrationNumber.replace('{id}', 'HRB 12345'),
         labels.statuses.issued,
         labels.taxSummary,
@@ -585,15 +570,16 @@ describe('generateInvoicePdf without the CJK fonts', () => {
       },
     }));
     const service = await import('../invoice-pdf.service.js');
+    const render = await import('./helpers/render-invoice.js');
 
     // Latin languages never read the CJK fonts.
-    const german = pdfContent(await service.generateInvoicePdf(detail('de')));
+    const german = pdfContent(await render.renderTestInvoice(detail('de')));
     expect(german.text).toContain('RECHNUNG');
     expect(warn).not.toHaveBeenCalled();
 
     expect(service.resolveInvoicePdfLanguage('zh')).toBe('en');
     for (const language of ['zh', 'zh-TW']) {
-      const { text, fonts } = pdfContent(await service.generateInvoicePdf(detail(language)));
+      const { text, fonts } = pdfContent(await render.renderTestInvoice(detail(language)));
       expect(fonts).toEqual(['Helvetica', 'Helvetica-Bold']);
       expect(text).toContain('INVOICE');
       expect(text).toContain('TAX SUMMARY');

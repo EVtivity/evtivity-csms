@@ -14,6 +14,7 @@ import {
   defaultPdfLogoDataUri,
   normalizePdfFooter,
 } from '@evtivity/lib/pdf-branding';
+import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -219,7 +220,16 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
             )}
           </div>
 
-          {canWrite && <SaveButton isPending={footerMutation.isPending} disabled={footerInvalid} />}
+          <div className="flex flex-wrap gap-2">
+            {canWrite && (
+              <SaveButton isPending={footerMutation.isPending} disabled={footerInvalid} />
+            )}
+            <InvoicePreviewButton
+              sourcesOverride={
+                normalizedFooter != null ? { [PDF_FOOTER_KEY]: normalizedFooter } : {}
+              }
+            />
+          </div>
           {footerMutation.isSuccess && <SavedMessage>{t('settings.pdfFooterSaved')}</SavedMessage>}
           {footerMutation.isError && (
             <p className="text-sm text-destructive">

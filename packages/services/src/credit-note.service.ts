@@ -12,6 +12,7 @@ import {
 import { AppError } from '@evtivity/lib';
 import { creditNoteError } from './invoice.service.js';
 import type { InvoiceWithLineItems } from './invoice.service.js';
+import { ensureInvoiceSnapshot, writeCreditNoteSnapshot } from './invoice-snapshot.js';
 
 type Invoice = typeof invoices.$inferSelect;
 
@@ -20,7 +21,7 @@ const CREDITABLE_STATUSES = ['issued', 'paid'] as const;
 
 /** Negates an amount without producing -0. */
 function negate(cents: number): number {
-  return 0 - cents;
+  return cents === 0 ? 0 : -cents;
 }
 
 export interface CreditResult {
@@ -142,10 +143,22 @@ export async function creditInvoice(
                 taxCents: negate(line.taxCents),
                 taxRate: line.taxRate,
                 metadata: line.metadata,
+                // The discount is negated exactly and its rule copied, so the
+                // invoice and its credit note sum to zero per line.
+                listNetCents: line.listNetCents == null ? null : negate(line.listNetCents),
+                listTaxCents: line.listTaxCents == null ? null : negate(line.listTaxCents),
+                discountCents: negate(line.discountCents),
+                discountKind: line.discountKind,
+                discountPercent: line.discountPercent,
+                discountFixedCents: line.discountFixedCents,
+                discountLabel: line.discountLabel,
               })),
             )
             .returning()
         : [];
+
+    const creditedSnapshot = await ensureInvoiceSnapshot(before, tx);
+    await writeCreditNoteSnapshot(tx, creditNote, creditedSnapshot);
 
     const [original] = await tx
       .update(invoices)

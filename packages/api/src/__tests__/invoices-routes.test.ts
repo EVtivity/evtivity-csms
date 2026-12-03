@@ -74,6 +74,11 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
     .mockResolvedValue({ delivered: [{ channel: 'email', recipient: 'driver@example.test' }] }),
 }));
 
+vi.mock('@evtivity/services/invoice-email-branding', () => ({
+  driverInvoiceEmailExtras: vi.fn(() =>
+    Promise.resolve({ variables: { invoiceLogo: false }, attachments: [] }),
+  ),
+}));
 vi.mock('@evtivity/services/invoice-audit', () => ({
   wasInvoiceSent: vi.fn().mockResolvedValue(false),
   writeInvoiceSentAudit: vi.fn().mockResolvedValue(undefined),
@@ -538,6 +543,7 @@ describe('POST /invoices/:id/credit-note', () => {
       }),
       expect.anything(),
       undefined,
+      undefined,
     );
     expect(writeInvoiceSentAudit).toHaveBeenCalledWith(
       {
@@ -572,7 +578,7 @@ describe('POST /invoices/:id/credit-note', () => {
     expect(sendAccountInvoiceEmail).toHaveBeenCalledWith(
       CREDIT_NOTE_ID,
       'once',
-      { templatesDirs: [] },
+      { templatesDirs: [], loadStorage: expect.any(Function) as unknown },
       { actor: expect.objectContaining({ actor: 'operator' }), log: expect.anything() },
     );
     expect(dispatchDriverNotification).not.toHaveBeenCalled();
@@ -599,7 +605,7 @@ describe('POST /invoices/:id/credit-note', () => {
     expect(sendAccountInvoiceEmail).toHaveBeenCalledWith(
       CREDIT_NOTE_ID,
       'once',
-      { templatesDirs: [] },
+      { templatesDirs: [], loadStorage: expect.any(Function) as unknown },
       expect.anything(),
     );
     expect(dispatchDriverNotification).not.toHaveBeenCalled();
@@ -687,6 +693,7 @@ describe('POST /invoices/:id/send', () => {
       expect.objectContaining({ creditNoteNumber: 'CN-202607-0001', wasPaid: false }),
       expect.anything(),
       undefined,
+      undefined,
     );
     expect(writeInvoiceSentAudit).toHaveBeenCalledWith(
       expect.objectContaining({ invoiceId: CREDIT_NOTE_ID, eventType: 'invoice.CreditNote' }),
@@ -709,6 +716,46 @@ describe('POST /invoices/:id/send', () => {
     };
   }
 
+  it('passes the logo, accent color and PDF of the email extras to the driver email', async () => {
+    vi.mocked(getInvoice).mockResolvedValue(driverInvoiceDetail() as never);
+    const { driverInvoiceEmailExtras } = await import('@evtivity/services/invoice-email-branding');
+    const logo = { filename: 'logo.png', content: Buffer.from('png'), cid: 'invoice-logo' };
+    const pdf = { filename: 'INV-202606-0042.pdf', content: Buffer.from('%PDF') };
+    vi.mocked(driverInvoiceEmailExtras).mockResolvedValueOnce({
+      variables: { invoiceLogo: true, invoiceAccentColor: '#112233' },
+      attachments: [logo, pdf],
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/invoices/${INVOICE_ID}/send`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(dispatchDriverNotification).toHaveBeenCalledWith(
+      expect.anything(),
+      'invoice.Sent',
+      'drv_000000000001',
+      expect.objectContaining({ invoiceLogo: true, invoiceAccentColor: '#112233' }),
+      expect.anything(),
+      undefined,
+      { attachments: [logo, pdf] },
+    );
+  });
+
+  it('sends nothing and audits nothing when the PDF the setting asks for cannot be rendered', async () => {
+    vi.mocked(getInvoice).mockResolvedValue(driverInvoiceDetail() as never);
+    const { driverInvoiceEmailExtras } = await import('@evtivity/services/invoice-email-branding');
+    vi.mocked(driverInvoiceEmailExtras).mockRejectedValueOnce(new Error('render failed'));
+    const res = await app.inject({
+      method: 'POST',
+      url: `/invoices/${INVOICE_ID}/send`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(dispatchDriverNotification).not.toHaveBeenCalled();
+    expect(writeInvoiceSentAudit).not.toHaveBeenCalled();
+  });
+
   it('sends a driver invoice and audits it as invoice_sent by the operator', async () => {
     vi.mocked(getInvoice).mockResolvedValue(driverInvoiceDetail() as never);
 
@@ -725,6 +772,7 @@ describe('POST /invoices/:id/send', () => {
       'drv_000000000001',
       expect.objectContaining({ invoiceNumber: 'INV-202606-0042', totalCents: 1190 }),
       expect.anything(),
+      undefined,
       undefined,
     );
     expect(wasInvoiceSent).toHaveBeenCalledWith(INVOICE_ID, expect.anything());
@@ -817,7 +865,7 @@ describe('POST /invoices/:id/send', () => {
     expect(sendAccountInvoiceEmail).toHaveBeenCalledWith(
       INVOICE_ID,
       'resend',
-      { templatesDirs: [] },
+      { templatesDirs: [], loadStorage: expect.any(Function) as unknown },
       {
         actor: expect.objectContaining({ actor: 'operator', actorUserId: 'usr_000000000001' }),
         log: expect.anything(),
@@ -1238,6 +1286,13 @@ describe('driver invoice creation audit', () => {
       taxCents: 19,
       taxRate: '0.19',
       metadata: null,
+      listNetCents: null,
+      listTaxCents: null,
+      discountCents: 0,
+      discountKind: null,
+      discountPercent: null,
+      discountFixedCents: null,
+      discountLabel: null,
       createdAt: '2026-06-30T10:00:00.000Z',
     };
   }

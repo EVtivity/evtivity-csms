@@ -566,4 +566,8 @@ describe('AI tool policy and catalog', () => {
       expect(Object.keys(tool.validation['properties'] as object)).not.toContain('password');
     }
   });
+
+  it('updateDriver never sends invoiceTemplateId (review L-2)', () => {
+    expect(toolPolicy('updateDriver').omit).toContain('invoiceTemplateId');
+  });
 });

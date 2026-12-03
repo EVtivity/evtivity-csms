@@ -117,6 +117,39 @@ function alertsOf(source: string): { index: number; variant: string; icon: strin
   return out;
 }
 
+/** The element names directly inside an `<Alert>` body, in order. */
+function alertChildTags(body: string): string[] {
+  const out: string[] = [];
+  const re = /<(\/?)([A-Za-z][\w.]*)/g;
+  let depth = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) != null) {
+    if (m[1] === '/') {
+      depth--;
+      continue;
+    }
+    const { end, selfClosing } = tagEnd(body, m.index);
+    if (depth === 0) out.push(m[2] ?? '');
+    if (!selfClosing) depth++;
+    re.lastIndex = end + 1;
+  }
+  return out;
+}
+
+/** Each `<Alert>` whose title and description sit side by side in its flex row. */
+function unwrappedAlertTitles(source: string): number[] {
+  const out: number[] = [];
+  const re = /<Alert\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) != null) {
+    const { end } = tagEnd(source, m.index);
+    const close = source.indexOf('</Alert>', end);
+    const tags = alertChildTags(source.slice(end + 1, close === -1 ? undefined : close));
+    if (tags.includes('AlertTitle') && tags.includes('AlertDescription')) out.push(m.index);
+  }
+  return out;
+}
+
 const STATUS = '(?:warning|info|destructive|success)';
 const BOX = new RegExp(
   `className="[^"]*\\bborder-${STATUS}\\b[^"]*\\bbg-${STATUS}\\/|className="[^"]*\\bbg-${STATUS}\\/[^"]*\\bborder-${STATUS}\\b|<Card className="[^"]*\\bborder-${STATUS}\\b`,
@@ -186,6 +219,31 @@ describe('notices and save feedback use the shared components', () => {
             `${at} ${variant} leads with ${String(VARIANT_ICON[variant])}, not ${icon}`,
           );
         }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('wraps an Alert title and its description in one element after the icon', () => {
+    expect(
+      unwrappedAlertTitles(
+        '<Alert variant="info"><Info /><AlertTitle>T</AlertTitle><AlertDescription>D</AlertDescription></Alert>',
+      ),
+    ).toHaveLength(1);
+    expect(
+      unwrappedAlertTitles(
+        '<Alert variant="info"><Info /><div><AlertTitle>T</AlertTitle><AlertDescription>D</AlertDescription></div></Alert>',
+      ),
+    ).toHaveLength(0);
+    const offenders: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(PACKAGES_DIR, file);
+      if (isShared(rel)) continue;
+      const source = withoutComments(readFileSync(file, 'utf8'));
+      for (const index of unwrappedAlertTitles(source)) {
+        offenders.push(
+          `${rel}:${String(lineOf(source, index))} wrap AlertTitle and AlertDescription in one div`,
+        );
       }
     }
     expect(offenders).toEqual([]);

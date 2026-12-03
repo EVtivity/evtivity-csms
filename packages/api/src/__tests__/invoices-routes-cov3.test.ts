@@ -99,6 +99,11 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/lib')>()),
   dispatchDriverNotification: vi.fn().mockResolvedValue({ delivered: [] }),
 }));
+vi.mock('@evtivity/services/invoice-email-branding', () => ({
+  driverInvoiceEmailExtras: vi.fn(() =>
+    Promise.resolve({ variables: { invoiceLogo: false }, attachments: [] }),
+  ),
+}));
 vi.mock('@evtivity/services/invoice-audit', () => ({
   wasInvoiceSent: vi.fn().mockResolvedValue(false),
   writeInvoiceSentAudit: vi.fn().mockResolvedValue(undefined),
@@ -167,6 +172,13 @@ function lineItem(id: number, sessionId: string | null): Record<string, unknown>
     taxCents: 95,
     taxRate: '0.19',
     metadata: null,
+    listNetCents: null,
+    listTaxCents: null,
+    discountCents: 0,
+    discountKind: null,
+    discountPercent: null,
+    discountFixedCents: null,
+    discountLabel: null,
     createdAt: '2026-06-30T10:00:00.000Z',
   };
 }
@@ -280,7 +292,7 @@ describe('invoice routes - cov3', () => {
     expect(res.headers['content-type']).toBe('application/pdf');
     expect(res.headers['content-disposition']).toBe('attachment; filename="INV-202606-0042.pdf"');
     expect(res.body).toBe('%PDF-1.7');
-    expect(generateInvoicePdf).toHaveBeenCalledWith(result);
+    expect(generateInvoicePdf).toHaveBeenCalledWith(result, { loadStorage: expect.any(Function) });
   });
 
   it('downloads the invoice as a JSON attachment', async () => {

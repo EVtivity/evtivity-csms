@@ -50,6 +50,8 @@ const NOT_DETAIL_TABS: Record<string, string> = {
   'components/certificates/StationCertificatesTab.tsx': 'certificates page tab',
   'components/certificates/CsrRequestsTab.tsx': 'certificates page tab',
   'components/certificates/CaCertificatesTab.tsx': 'certificates page tab',
+  'components/invoice-template/TemplateEditor.tsx':
+    'Edit and Preview panes of the template editor below lg',
   'components/depot-systems/DepotSystemDetail.tsx':
     'settings sub view (a depot system in Settings > Integrations)',
   'components/ui/tabs.tsx': 'the tabs primitive itself',

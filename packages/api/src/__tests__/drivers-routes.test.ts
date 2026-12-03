@@ -73,14 +73,10 @@ vi.mock('@evtivity/database', () => ({
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
+    // The transaction runs on the db mocks, so lastWrite sees writes made inside it.
     transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        select: vi.fn(() => makeChain()),
-        insert: vi.fn(() => makeChain()),
-        update: vi.fn(() => makeChain()),
-        delete: vi.fn(() => makeChain()),
-      };
-      return fn(tx);
+      const { db } = await import('@evtivity/database');
+      return fn(db);
     }),
   },
   client: {},
@@ -135,6 +131,9 @@ vi.mock('../lib/vehicle-response.js', async (importOriginal) => ({
   vehicleLastSeen: vi.fn(() => Promise.resolve(new Map())),
 }));
 
+vi.mock('@evtivity/services/invoice-template.service', () => ({
+  assertAssignableTemplate: vi.fn(() => Promise.resolve()),
+}));
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   ne: vi.fn(),

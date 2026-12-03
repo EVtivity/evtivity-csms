@@ -39,7 +39,14 @@ import {
 } from '../lib/session-charging-point.js';
 import { providerSwitchStore } from '../lib/provider-switch.js';
 import { notifyFleetTaxIdChanged } from '../lib/fleet-tax-id-notice.js';
-import { AppError, escapeLikePattern } from '@evtivity/lib';
+import {
+  AppError,
+  ValidationError,
+  escapeLikePattern,
+  parseInvoiceDiscountRule,
+} from '@evtivity/lib';
+import type { InvoiceDiscountRule } from '@evtivity/lib';
+import { assertAssignableTemplate } from '@evtivity/services/invoice-template.service';
 import {
   notifyAccountBillingChange,
   enqueueFleetBillingFanout,
@@ -414,11 +421,49 @@ export interface FleetBillingProfile {
   paymentTermsDays: number | null;
   autoInvoice: boolean;
   invoiceDateMode: InvoiceDateMode;
+  /** The invoice template of the fleet's and its members' invoices; null uses the default. */
+  invoiceTemplateId: string | null;
+  /** The line discount rule of the fleet's account invoices (all four null: none). */
+  invoiceDiscountKind: 'percent' | 'fixed' | null;
+  invoiceDiscountPercent: string | null;
+  invoiceDiscountFixedCents: number | null;
+  invoiceDiscountLabel: string | null;
 }
 
+type DiscountColumns =
+  | 'invoiceDiscountKind'
+  | 'invoiceDiscountPercent'
+  | 'invoiceDiscountFixedCents'
+  | 'invoiceDiscountLabel';
+
 export type FleetBillingProfilePatch = {
-  [K in keyof FleetBillingProfile]?: FleetBillingProfile[K] | undefined;
+  [K in Exclude<keyof FleetBillingProfile, DiscountColumns>]?: FleetBillingProfile[K] | undefined;
+} & {
+  /** The discount rule; null removes it. Checked with parseInvoiceDiscountRule. */
+  invoiceDiscount?: InvoiceDiscountRule | null | undefined;
 };
+
+/** The v0.1.53 release applies discounts at issue: older processes would bill full price. */
+export const INVOICE_DISCOUNT_MIN_VERSION = '0.1.53';
+
+/** The fleet's discount rule from its columns, or null. */
+export function fleetDiscountRule(fleet: FleetBillingProfile): InvoiceDiscountRule | null {
+  if (fleet.invoiceDiscountKind === 'percent' && fleet.invoiceDiscountPercent != null) {
+    return {
+      kind: 'percent',
+      percent: fleet.invoiceDiscountPercent,
+      label: fleet.invoiceDiscountLabel ?? '',
+    };
+  }
+  if (fleet.invoiceDiscountKind === 'fixed' && fleet.invoiceDiscountFixedCents != null) {
+    return {
+      kind: 'fixed',
+      fixedCents: fleet.invoiceDiscountFixedCents,
+      label: fleet.invoiceDiscountLabel ?? '',
+    };
+  }
+  return null;
+}
 
 const PROFILE_KEYS = [
   'billingContactEmails',
@@ -433,6 +478,11 @@ const PROFILE_KEYS = [
   'paymentTermsDays',
   'autoInvoice',
   'invoiceDateMode',
+  'invoiceTemplateId',
+  'invoiceDiscountKind',
+  'invoiceDiscountPercent',
+  'invoiceDiscountFixedCents',
+  'invoiceDiscountLabel',
 ] as const satisfies readonly (keyof FleetBillingProfile)[];
 
 const PROFILE_TEXT_KEYS = [
@@ -478,6 +528,18 @@ export function mergeBillingProfile(
   if (patch.paymentTermsDays !== undefined) next.paymentTermsDays = patch.paymentTermsDays;
   if (patch.autoInvoice !== undefined) next.autoInvoice = patch.autoInvoice;
   if (patch.invoiceDateMode !== undefined) next.invoiceDateMode = patch.invoiceDateMode;
+  if (patch.invoiceTemplateId !== undefined) next.invoiceTemplateId = patch.invoiceTemplateId;
+  if (patch.invoiceDiscount !== undefined) {
+    const rule =
+      patch.invoiceDiscount == null ? null : parseInvoiceDiscountRule(patch.invoiceDiscount);
+    if (patch.invoiceDiscount != null && rule == null) {
+      throw new ValidationError('The invoice discount is not valid', { field: 'invoiceDiscount' });
+    }
+    next.invoiceDiscountKind = rule?.kind ?? null;
+    next.invoiceDiscountPercent = rule?.kind === 'percent' ? rule.percent : null;
+    next.invoiceDiscountFixedCents = rule?.kind === 'fixed' ? rule.fixedCents : null;
+    next.invoiceDiscountLabel = rule?.label ?? null;
+  }
   return next;
 }
 
@@ -554,6 +616,25 @@ export async function updateFleetBillingProfile(
     }
     const diff = diffBillingProfile(pickBillingProfile(current), next);
     if (diff == null) return { fleet: current, diff };
+    if (diff.after.invoiceTemplateId != null) {
+      await assertAssignableTemplate(diff.after.invoiceTemplateId, tx);
+    }
+    // Rollout rule: a process of an older release ignores the rule and bills
+    // full price, so a rule is set only once every process runs this release.
+    const discountChanged =
+      'invoiceDiscountKind' in diff.after ||
+      'invoiceDiscountPercent' in diff.after ||
+      'invoiceDiscountFixedCents' in diff.after ||
+      'invoiceDiscountLabel' in diff.after;
+    if (discountChanged && next.invoiceDiscountKind != null) {
+      const pending = await releaseUpgradePending(
+        guardVersion(INVOICE_DISCOUNT_MIN_VERSION),
+        providerSwitchStore(),
+      );
+      if (pending != null) {
+        throw new FleetBillingUpgradePendingError(pending, INVOICE_DISCOUNT_MIN_VERSION);
+      }
+    }
     const [updated] = await tx
       .update(fleets)
       .set({ ...diff.after, updatedAt: new Date() })

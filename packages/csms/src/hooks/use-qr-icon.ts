@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 /**
- * The SVG drawn in the center of station QR codes (`qr_code_icon`). Read from
+ * The SVG drawn in the center of station QR codes (`company.qrCodeIcon`). Read from
  * the public branding endpoint, so it works without settings permissions.
  */
 export function useQrIcon(): { svgDataUri: string | null } {

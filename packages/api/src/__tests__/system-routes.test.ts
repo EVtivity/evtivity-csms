@@ -484,4 +484,46 @@ describe('System routes', () => {
     await shared.close();
     expect(body.security.sharedRateLimit).toBe(true);
   });
+
+  it('returns no deployment values before the first settings job run', async () => {
+    setupDbResults([]);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/system/info',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().deploymentValues).toBeNull();
+  });
+
+  it('returns the last deployment values run with its key names', async () => {
+    const record = {
+      appliedAt: '2026-12-03T10:00:00.000Z',
+      appliedKeys: ['s3.bucket', 'stripe.secretKeyEnc'],
+      ignoredKeys: ['company.name', 'security.mfa.required'],
+    };
+    setupDbResults([{ key: 'system.deploymentValues', value: record }]);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/system/info',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().deploymentValues).toEqual(record);
+  });
+
+  it('returns no deployment values for a stored row of another shape', async () => {
+    setupDbResults([
+      {
+        key: 'system.deploymentValues',
+        value: { appliedAt: 'soon', appliedKeys: [], ignoredKeys: [] },
+      },
+    ]);
+    const response = await app.inject({
+      method: 'GET',
+      url: '/system/info',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.json().deploymentValues).toBeNull();
+  });
 });

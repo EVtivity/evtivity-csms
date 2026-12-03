@@ -2427,7 +2427,8 @@
         "stationConfig": "Stationskonfigurationen",
         "smartCharging": "Smart Charging",
         "ai": "KI",
-        "conformance": "Konformität"
+        "conformance": "Konformität",
+        "invoiceTemplates": "Rechnungsvorlagen"
       },
       "aiUsage": "KI-Nutzung",
       "aiMcp": "MCP-Zugriff"
@@ -2657,7 +2658,24 @@
       "recipientTitleFleet": "Der Flotte Rechnung Stellen",
       "recipientConfirmFleet": "Ab jetzt gestartete Ladevorgänge kommen auf die Flottenrechnung. Bereits gestartete Ladevorgänge bleiben auf der Rechnung des jeweiligen Fahrers. Jeder betroffene Fahrer wird benachrichtigt.",
       "recipientChange": "Ändern",
-      "oldProcessRecent": "Ein Prozess einer älteren Version lief bis vor Kurzem. Sie können dies ab {{time}} ändern."
+      "oldProcessRecent": "Ein Prozess einer älteren Version lief bis vor Kurzem. Sie können dies ab {{time}} ändern.",
+      "discount": {
+        "title": "Rechnungsrabatt",
+        "help": "Ein Rabatt auf jede Position der Kontorechnungen dieser Flotte und ihrer Mitglieder, angewendet bei der Ausstellung. Ausgestellte Rechnungen behalten ihren.",
+        "kind": "Rabatt",
+        "none": "Kein Rabatt",
+        "percent": "Prozent je Position",
+        "fixed": "Fester Betrag je Ladevorgang",
+        "percentLabel": "Prozent",
+        "amountLabel": "Betrag je Ladevorgang (netto)",
+        "labelLabel": "Rabattbezeichnung",
+        "labelHelp": "Wird unter jeder rabattierten Position gedruckt, 1 bis 100 Zeichen.",
+        "percentInvalid": "Geben Sie einen Prozentsatz von 0,01 bis 100 mit höchstens zwei Nachkommastellen ein.",
+        "amountInvalid": "Geben Sie einen Betrag über 0 mit höchstens zwei Nachkommastellen ein.",
+        "labelInvalid": "Geben Sie eine Bezeichnung mit 1 bis 100 Zeichen ein.",
+        "examplePercent": "Beispiel: eine Position von {{net}} netto erhält {{discount}} Rabatt und wird mit {{after}} netto berechnet.",
+        "exampleFixed": "Beispiel: jeder Ladevorgang erhält bis zu {{discount}} netto Rabatt, aufgeteilt auf seine Positionen, nie mehr als sein Nettobetrag."
+      }
     },
     "billingProfile": {
       "title": "Rechnungsprofil",
@@ -2723,6 +2741,7 @@
       "total": "Gesamt",
       "driver": "Fahrer",
       "noUnbilled": "Keine nicht abgerechneten Ladevorgänge mit Kosten in diesem Monat.",
+      "beforeDiscount": "Beträge vor dem Flottenrabatt. Die Rechnung wendet den Rabatt bei der Ausstellung an.",
       "excludedTitle": "Nicht in der Rechnung ({{count}})",
       "excludedReasons": {
         "other_currency": "Andere Währung",
@@ -3501,7 +3520,18 @@
     "sitesCellular": "Standorte mit Mobilfunk",
     "webhookSigning": "Webhook-Signaturschlüssel",
     "simHologramKey": "Hologram-API-Schlüssel",
-    "simOneNceSecret": "1NCE-Client-Secret"
+    "simOneNceSecret": "1NCE-Client-Secret",
+    "deploymentValues": {
+      "title": "Bereitstellungswerte",
+      "lastRun": "Zuletzt Angewendet",
+      "notRun": "Der Einstellungsjob von Helm oder CDK ist noch nicht gelaufen.",
+      "applied": "Gesetzte Bereitstellungseinstellungen",
+      "appliedList_one": "{{count}} Einstellung: {{keys}}",
+      "appliedList_other": "{{count}} Einstellungen: {{keys}}",
+      "ignoredSettings": "Ignorierte Einstellungen",
+      "ignored": "Ignoriert; entfällt in v0.2.0",
+      "setIn": "Legen Sie sie unter {{place}} fest."
+    }
   },
   "settings": {
     "title": "Einstellungen",
@@ -3607,10 +3637,15 @@
     "pdfBrandingSaveFailed": "Die PDF-Einstellungen konnten nicht gespeichert werden.",
     "invoiceSeller": "Rechnungssteller",
     "invoiceSellerDescription": "Erscheint im Absenderblock jeder Rechnung und Stornorechnung als PDF, unter dem Firmennamen und der Adresse oben. Leere Felder erscheinen nicht auf der Rechnung.",
-    "invoiceSellerTaxId": "Steuernummer",
-    "invoiceSellerTaxIdHelp": "Ihre USt-IdNr. oder Steuernummer.",
-    "invoiceSellerTaxIdLabel": "Bezeichnung der Steuernummer",
-    "invoiceSellerTaxIdLabelHelp": "Steht vor der Steuernummer, zum Beispiel „USt-IdNr.“. Leer lassen, um „Steuernummer“ in der Sprache der Rechnung zu drucken.",
+    "invoiceSellerVatId": "USt-IdNr.",
+    "invoiceSellerVatIdHelp": "Ihre Umsatzsteuer-Identifikationsnummer mit dem zweistelligen Länderkürzel, zum Beispiel DE123456789. Erscheint als „USt-IdNr.“ in der Sprache der Rechnung.",
+    "invoiceSellerTaxNumber": "Steuernummer",
+    "invoiceSellerTaxNumberHelp": "Die Steuernummer Ihres Finanzamts oder eine Steuer-ID ohne Länderkürzel. Erscheint in einer eigenen Zeile unter der USt-IdNr.",
+    "invoiceSellerVatIdLabel": "Bezeichnung der USt-IdNr.",
+    "invoiceSellerVatIdLabelHelp": "Die Bezeichnung vor der USt-IdNr., genau wie Sie sie eingeben, in jeder Rechnungssprache. Ist das Feld leer, druckt die Rechnung die Bezeichnung der Vorlage in der Rechnungssprache, zum Beispiel „USt-IdNr.“ oder „VAT ID“.",
+    "invoiceSellerTaxNumberLabel": "Bezeichnung der Steuernummer",
+    "invoiceSellerTaxNumberLabelHelp": "Die Bezeichnung vor der Steuernummer, genau wie Sie sie eingeben, in jeder Rechnungssprache, zum Beispiel „EIN“. Ist das Feld leer, druckt die Rechnung die Bezeichnung der Vorlage in der Rechnungssprache, zum Beispiel „Steuernummer“ oder „Tax ID“.",
+    "invoiceSellerVatIdInvalid": "Geben Sie das zweistellige Länderkürzel und danach 2 bis 14 Buchstaben oder Ziffern ein, zum Beispiel DE123456789, oder lassen Sie das Feld leer.",
     "invoiceSellerRegistrationNumber": "Handelsregisternummer",
     "invoiceSellerEmail": "Kontakt-E-Mail für Rechnungen",
     "invoiceSellerPhone": "Kontakttelefon für Rechnungen",
@@ -4547,6 +4582,39 @@
       "unitsEnabled": "Stationseinheiten aktivieren",
       "unitsEnabledDesc": "Damit kann eine Ladestation ihre EVSEs in physische Einheiten gruppieren, zum Beispiel eine Master-Box und ihre Erweiterungen an einer OCPP-Verbindung. Jede Ladestation hat dann ein Kontrollkästchen, mit dem Sie angeben, dass sie mehrere physische Einheiten hat. Solange diese Einstellung aus ist, kann keine Ladestation Einheiten verwenden. Ausschalten lässt sie sich nur, solange keine Ladestation Einheiten verwendet.",
       "unitsOffEffect": "Keine Ladestation kann Einheiten verwenden, und der Schalter Verwendet Stationseinheiten sowie alle Einheiten-Steuerelemente werden ausgeblendet."
+    },
+    "invoicePaymentQrFallback": "Zahlungs-QR-Code ohne EPC",
+    "invoicePaymentQrFallbackHelp": "Ein Text oder ein https://-Link, der auf offenen Rechnungen ohne EPC-QR-Code (andere Währung, keine IBAN oder EPC-Code aus) als QR-Code gedruckt wird. Die Variablen {invoiceNumber}, {amount} und {currency} werden eingesetzt. Leer lassen für keinen QR-Code.",
+    "invoicePaymentQrFallbackInvalid": "Geben Sie eine Textzeile oder einen https://-Link mit höchstens 300 Zeichen ein und verwenden Sie nur die Variablen {invoiceNumber}, {amount} und {currency}.",
+    "invoiceAttachPdf": "PDF an Fahrer-Rechnungs-E-Mails anhängen",
+    "invoiceAttachPdfHelp": "Sendet das PDF der Rechnung oder Gutschrift mit der Rechnungs-E-Mail an den Fahrer. Solange diese Einstellung aus ist, verlinkt die E-Mail stattdessen auf die Rechnung.",
+    "ocppOfflineCommandTtl": "Ablauf von Offline-Befehlen (Stunden)",
+    "ocppOfflineCommandTtlHelp": "Wie lange ein Befehl für eine Offline-Station in der Warteschlange wartet. Verbindet sich die Station in dieser Zeit wieder, erhält sie den Befehl; danach wird er verworfen.",
+    "ocppOfflineCommandTtlRange": "Geben Sie eine ganze Zahl an Stunden von {{min}} bis {{max}} ein.",
+    "maintenanceMessage": {
+      "title": "Wartungsnachricht",
+      "description": "Die Nachricht, die Stationsdisplays während eines Wartungsfensters eines Standorts ohne eigene Nachricht zeigen.",
+      "template": "Standardnachricht",
+      "templateHelp": "Sie können diese Platzhalter verwenden: {{placeholders}}.",
+      "tooLong": "Die Nachricht darf höchstens {{max}} Zeichen haben."
+    },
+    "portalRegistration": {
+      "tab": "Fahrerregistrierung",
+      "title": "Fahrerregistrierung",
+      "description": "Legen Sie fest, ob Fahrer selbst ein Konto anlegen können.",
+      "enabled": "Fahrerregistrierung Erlauben",
+      "enabledDesc": "Erlaubt Fahrern, im Fahrerportal und in der mobilen App selbst ein Konto anzulegen. Solange diese Einstellung aus ist, können sich Fahrer nicht registrieren und Betreiber legen die Fahrerkonten an.",
+      "offEffect": "Fahrer können kein eigenes Konto mehr anlegen. Bestehende Fahrer melden sich weiter an."
+    },
+    "smartChargingDefaults": {
+      "title": "ISO 15118 Ladeprofile",
+      "description": "Die Ladeprofile, die das CSMS sendet, wenn ein ISO 15118 Fahrzeug seinen Ladebedarf meldet.",
+      "iso15118": "Profile aus dem Ladebedarf Senden",
+      "iso15118Help": "Sendet ein Ladeprofil, das aus dem gemeldeten Ladebedarf des Fahrzeugs erstellt wird, etwa aus der Energieanforderung und der Abfahrtszeit. Solange diese Einstellung aus ist, sendet das CSMS kein solches Profil.",
+      "iso15118OffEffect": "Das CSMS sendet keine Ladeprofile mehr, die aus dem Ladebedarf von Fahrzeugen erstellt werden.",
+      "defaultMaxPower": "Standardmäßige Maximalleistung des Fahrzeugs (W)",
+      "defaultMaxPowerHelp": "Die Leistungsgrenze des Fahrzeugs, die ein Profil annimmt, wenn das Fahrzeug keine meldet. Die Maximalleistung des Steckers gilt weiterhin.",
+      "defaultMaxPowerRange": "Geben Sie eine ganze Zahl an Watt von {{min}} bis {{max}} ein."
     }
   },
   "pnc": {
@@ -5356,7 +5424,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW).",
     "SITE_SIMULATION_RUNNING": "An diesem Standort läuft bereits eine Simulation.",
-    "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen."
+    "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen.",
+    "INVOICE_TEMPLATE_NOT_FOUND": "Rechnungsvorlage nicht gefunden",
+    "INVOICE_TEMPLATE_ARCHIVED": "Die Rechnungsvorlage ist archiviert. Stellen Sie sie wieder her, bevor Sie sie ändern.",
+    "INVOICE_TEMPLATE_IN_USE": "Die Rechnungsvorlage ist die Standardvorlage, eine Systemvorlage oder einer Flotte oder einem Fahrer zugewiesen und kann nicht archiviert werden.",
+    "INVOICE_LETTERHEAD_REJECTED": "Das Briefpapier wurde abgelehnt. Laden Sie ein PDF mit einer oder zwei A4-Seiten ohne Formulare, Links, Skripte, Anhänge oder Verschlüsselung hoch.",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB."
   },
   "logs": {
     "title": "Protokolle",
@@ -7047,7 +7120,11 @@
       "departures_imported": "Abfahrten importiert",
       "password_rotated": "Neues Passwort festgelegt",
       "requests_applied": "Ladeanfragen übernommen",
-      "auth_locked": "Anmeldungen gesperrt"
+      "auth_locked": "Anmeldungen gesperrt",
+      "archived": "Archiviert",
+      "default_changed": "Standard geändert",
+      "restored": "Wiederhergestellt",
+      "revision_created": "Version gespeichert"
     },
     "entities": {
       "site": "Standort",
@@ -7087,7 +7164,8 @@
       "sim": "SIM",
       "payment_terminal": "Zahlungsterminal",
       "vehicle_departure": "Fahrzeugabfahrt",
-      "depot_system": "Busdepotsystem"
+      "depot_system": "Busdepotsystem",
+      "invoice_template": "Rechnungsvorlage"
     },
     "actors": {
       "operator": "Betreiber",
@@ -7311,7 +7389,22 @@
     "driver": "Fahrer",
     "viaFleet": "Über Flotte",
     "viaFleetBadge": "Über {{fleet}}",
-    "confirmResendMember": "Diese Rechnung mit PDF an den Fahrer senden?"
+    "confirmResendMember": "Diese Rechnung mit PDF an den Fahrer senden?",
+    "compliance": {
+      "invoiceTitle": "Fehlende Rechnungsangaben",
+      "settingsTitle": "Fehlende Rechnungsangaben",
+      "problems": {
+        "seller_name_missing": "Der Firmenname fehlt.",
+        "seller_address_missing": "Straße oder Ort des Unternehmens fehlen.",
+        "seller_tax_id_missing": "Weder eine USt-IdNr. noch eine Steuernummer ist eingetragen.",
+        "recipient_address_missing": "Straße oder Ort des Rechnungsempfängers fehlen.",
+        "service_period_missing": "Der Leistungszeitraum ist nicht bekannt.",
+        "zero_rate_note_missing": "Eine Position hat 0 % Steuer und die Rechnungsvorlage hat keinen Hinweis auf die Steuerbefreiung."
+      }
+    },
+    "discountRow": "Rabatt: {{label}}",
+    "listSubtotal": "Zwischensumme vor Rabatten",
+    "discountsTotal": "Rabatte"
   },
   "authFooter": {
     "privacyPolicy": "Datenschutzerklärung",
@@ -8640,6 +8733,239 @@
         "refused": "Die Station hat ihr Limit abgelehnt.",
         "no_answer": "Die Station hat nicht geantwortet."
       }
+    }
+  },
+  "invoiceTemplates": {
+    "title": "Rechnungsvorlagen",
+    "description": "Vorlagen gestalten die PDF-Rechnungen und -Gutschriften: Stil, Farben, Schrift, Zahlenformat, Blöcke, Tabellenspalten, Beschriftungen und Texte je Sprache. Bereits ausgestellte Rechnungen behalten die Version der Vorlage, mit der sie ausgestellt wurden.",
+    "newTemplate": "Neue Vorlage",
+    "name": "Name",
+    "nameRequired": "Geben Sie einen Namen ein.",
+    "startFrom": "Ausgangsvorlage",
+    "style": "Stil",
+    "styles": {
+      "classic": "Klassisch",
+      "modern": "Modern"
+    },
+    "default": "Standard",
+    "system": "System",
+    "archived": "Archiviert",
+    "live": "Aktiv",
+    "showArchived": "Archivierte anzeigen",
+    "showArchivedHelp": "Aktivieren Sie dies, um auch archivierte Vorlagen anzuzeigen.",
+    "revision": "Version",
+    "revisionValue": "Version {{revision}}",
+    "updatedAt": "Aktualisiert",
+    "statusColumn": "Status",
+    "noTemplates": "Keine Rechnungsvorlagen.",
+    "makeDefault": "Als Standard festlegen",
+    "archive": "Archivieren",
+    "restore": "Wiederherstellen",
+    "archiveTitle": "Vorlage archivieren",
+    "archiveConfirm": "Neue Rechnungen können dieser Vorlage nicht mehr zugewiesen werden. Ausgestellte Rechnungen behalten sie.",
+    "assignedCount": "Verwendet von {{fleets}} Flotten und {{drivers}} Fahrern.",
+    "tabs": {
+      "editor": "Editor",
+      "history": "Verlauf",
+      "edit": "Bearbeiten",
+      "preview": "Vorschau"
+    },
+    "sections": {
+      "style": "Stil",
+      "blocks": "Blöcke",
+      "blocksHelp": "Die Reihenfolge der Blöcke unter dem Kopf. Blenden Sie einen Block ein oder aus und verschieben Sie ihn nach oben oder unten.",
+      "columns": "Spalten der Positionstabelle",
+      "columnsHelp": "Die Spalten der Positionstabelle, 4 bis 10, in Reihenfolge. Beschreibung, Menge, Steuersatz und Betrag werden immer gedruckt.",
+      "labels": "Beschriftungen",
+      "labelsHelp": "Der auf der Rechnung gedruckte Wortlaut in jeder Sprache. Auf Standard zurücksetzen stellt den Standardwortlaut wieder her.",
+      "texts": "Texte"
+    },
+    "accentColor": "Akzentfarbe",
+    "accentColorHelp": "Die Farbe des Titels, der Tabellenköpfe und des Balkens oben im modernen Stil.",
+    "font": "Schrift",
+    "fonts": {
+      "helvetica": "Helvetica",
+      "notoSans": "Noto Sans"
+    },
+    "fontHelp": "Noto Sans druckt auch erweiterte lateinische, griechische und kyrillische Buchstaben. Chinesische Rechnungen verwenden immer Noto Sans CJK.",
+    "numberFormat": "Zahlenformat",
+    "numberFormats": {
+      "language": "Wie die Rechnungssprache",
+      "dotComma": "1.234,56",
+      "commaDot": "1,234.56",
+      "spaceComma": "1 234,56",
+      "apostropheDot": "1'234.56"
+    },
+    "numberFormatExample": "Beispiel: {{amount}}",
+    "logoPosition": "Logoposition",
+    "logoPositions": {
+      "left": "Links",
+      "right": "Rechts"
+    },
+    "logoPositionHelp": "Wo der moderne Stil das Logo zeichnet. Der klassische Stil zeichnet es immer links.",
+    "addressPreset": "Anschriftfeld",
+    "addressPresets": {
+      "standard": "Standard",
+      "din5008A": "DIN 5008 Form A",
+      "din5008B": "DIN 5008 Form B"
+    },
+    "addressPresetUnverified": "Die DIN-5008-Positionen sind die üblich veröffentlichten Werte und noch nicht anhand der Norm geprüft. Prüfen Sie eine gedruckte Rechnung in einem Fensterumschlag, bevor Sie sie verwenden.",
+    "smallInvoiceProfile": "Kleinbetragsrechnungen bis 250 EUR",
+    "smallInvoiceProfileHelp": "Aktivieren Sie dies, um bei EUR-Rechnungen bis 250 EUR brutto den Empfänger und die Steuernummern des Rechnungsstellers wegzulassen, wie § 33 UStDV es erlaubt.",
+    "sellerOnLetterhead": "Absenderangaben auf dem Briefpapier",
+    "sellerOnLetterheadHelp": "Aktivieren Sie dies, wenn das Briefpapier Firmenname, Anschrift und Steuernummern bereits druckt; die Rechnung lässt ihren Absenderblock dann weg. Es setzt ein Briefpapier voraus.",
+    "letterhead": "Briefpapier",
+    "letterheadHelp": "Ein PDF mit einer oder zwei A4-Seiten, höchstens 2 MB. Seite 1 liegt unter der ersten Rechnungsseite, Seite 2 (sonst Seite 1) unter den folgenden Seiten.",
+    "letterheadUpload": "Briefpapier hochladen",
+    "letterheadRemove": "Briefpapier entfernen",
+    "letterheadSet": "Ein Briefpapier ist hinterlegt.",
+    "letterheadNone": "Kein Briefpapier.",
+    "letterheadStorageMissing": "Richten Sie unter Einstellungen > Integrationen einen Dateispeicher ein, um ein Briefpapier hochzuladen.",
+    "letterheadRefused": "Das Briefpapier wurde abgelehnt: {{reason}}",
+    "letterheadReasons": {
+      "not_uploaded": "der Upload ist nicht angekommen.",
+      "not_a_pdf": "die Datei ist kein PDF.",
+      "encrypted": "das PDF ist verschlüsselt.",
+      "too_many_pages": "es hat mehr als zwei Seiten.",
+      "unreadable": "das PDF kann nicht gelesen werden.",
+      "not_a4": "eine Seite ist nicht A4.",
+      "active_content": "es enthält Formulare, Links, Skripte oder Anhänge.",
+      "not_own_upload": "der Upload gehört einem anderen Benutzer.",
+      "too_large": "die Datei ist größer als 2 MB."
+    },
+    "letterheadTopMm": "Abstand oberhalb des Inhalts (mm)",
+    "letterheadBottomMm": "Abstand unterhalb des Inhalts (mm)",
+    "letterheadMarginHelp": "Hält Kopf- und Fußzeile des Briefpapiers frei, 0 bis 100 mm.",
+    "letterheadMarginInvalid": "Geben Sie eine ganze Zahl von 0 bis 100 ein.",
+    "blocks": {
+      "introText": "Einleitungstext",
+      "sessionTable": "Positionstabelle",
+      "taxSummary": "Steueraufstellung",
+      "totals": "Summen",
+      "paymentDetails": "Zahlungsinformationen",
+      "paymentQr": "Zahlungs-QR-Code",
+      "closingText": "Schlusstext",
+      "creditNoteReference": "Gutschriftshinweis"
+    },
+    "lockedBlock": "Nach § 14 UStG erforderlich: dieser Block wird immer gedruckt.",
+    "lockedColumn": "Nach § 14 UStG erforderlich: diese Spalte wird immer gedruckt.",
+    "showBlock": "{{name}} anzeigen",
+    "moveUp": "Nach oben",
+    "moveDown": "Nach unten",
+    "columnsMax": "Höchstens 10 Spalten können gedruckt werden.",
+    "columns": {
+      "description": "Beschreibung",
+      "date": "Datum",
+      "startTime": "Beginn",
+      "endTime": "Ende",
+      "duration": "Dauer",
+      "site": "Standort",
+      "station": "Ladestation",
+      "unit": "Einheit",
+      "evse": "EVSE",
+      "connector": "Anschluss",
+      "token": "RFID-Karte",
+      "driver": "Fahrer",
+      "energyKwh": "Energie (kWh)",
+      "pricePerKwh": "Preis pro kWh",
+      "quantity": "Menge",
+      "unitPrice": "Einzelpreis",
+      "energyFee": "Energiegebühr",
+      "timeFee": "Zeitgebühr",
+      "sessionFee": "Startgebühr",
+      "idleFee": "Blockiergebühr",
+      "net": "Betrag",
+      "taxRate": "Steuersatz",
+      "tax": "Steuer",
+      "gross": "Brutto",
+      "transactionId": "Transaktion",
+      "tariff": "Tarif"
+    },
+    "showColumn": "{{name}} drucken",
+    "language": "Rechnungssprache",
+    "languages": {
+      "en": "Englisch",
+      "de": "Deutsch",
+      "es": "Spanisch",
+      "zh": "Chinesisch (vereinfacht)",
+      "zh-TW": "Chinesisch (traditionell)"
+    },
+    "resetLabel": "Auf Standard zurücksetzen",
+    "textFields": {
+      "intro": "Einleitungstext",
+      "closing": "Schlusstext",
+      "footer": "Fußzeilentext"
+    },
+    "footerHelp": "Leer: die PDF-Fußzeile aus Einstellungen > Unternehmen wird gedruckt.",
+    "zeroRateNote": "Hinweis zur Steuerbefreiung (0 %)",
+    "zeroRateNoteHelp": "Wird unter der Steueraufstellung gedruckt, wenn eine Position 0 % Steuer hat, zum Beispiel die geltende Steuerbefreiung.",
+    "insertVariable": "Variable einfügen",
+    "variables": {
+      "customerName": "Kundenname",
+      "invoiceNumber": "Rechnungsnummer",
+      "issueDate": "Rechnungsdatum",
+      "serviceDate": "Leistungszeitraum",
+      "periodLabel": "Abrechnungsmonat",
+      "dueDate": "Fälligkeitsdatum",
+      "total": "Gesamtbetrag",
+      "companyName": "Firmenname",
+      "fleetName": "Flottenname"
+    },
+    "saveFailed": "Die Vorlage konnte nicht gespeichert werden.",
+    "problemsTitle": "Vor dem Speichern beheben",
+    "warningsTitle": "Bitte prüfen",
+    "codes": {
+      "locked_block_hidden": "{{subject}} wird immer gedruckt und kann nicht ausgeblendet werden.",
+      "locked_column_missing": "Die Spalte {{subject}} wird immer gedruckt und kann nicht entfernt werden.",
+      "seller_details_need_letterhead": "Die Absenderangaben können nur dem Briefpapier überlassen werden, wenn ein Briefpapier hinterlegt ist.",
+      "unknown_variable": "{{subject}} verwendet eine Variable, die es nicht gibt.",
+      "raw_variable": "{{subject}} verwendet eine Variable mit drei Klammern. Verwenden Sie zwei Klammern.",
+      "template_not_allowed": "{{subject}} verwendet eine nicht erlaubte oder nicht geschlossene Vorlagenfunktion.",
+      "document_too_large": "Die Vorlage ist größer als 64 KB.",
+      "letterhead_not_found": "Das Briefpapier existiert nicht. Laden Sie es erneut hoch.",
+      "too_many_lines": "Die Vorschau zeigt Rechnungen mit höchstens 500 Positionen.",
+      "invalid_setting": "{{subject}} ist kein Wert, den ein Speichern übernehmen würde.",
+      "accent_low_contrast": "Die Akzentfarbe hat auf Weiß weniger als 4,5:1 Kontrast. Der Stil Modern druckt den Titel, den Tabellenkopf und die Abschnittstitel darin, wählen Sie eine dunklere Farbe.",
+      "label_empty": "{{subject}} ist leer. Jede Beschriftung wird gedruckt und braucht einen Text.",
+      "zero_rate_note_empty": "Einige aktive Tarife berechnen 0 % Steuer, und der Hinweis zur Steuerbefreiung ist leer in: {{subject}}.",
+      "din_preset_unverified": "Die DIN-5008-Positionen sind noch nicht anhand der Norm geprüft.",
+      "seller_details_on_letterhead": "Die Absenderangaben stehen auf dem Briefpapier: prüfen Sie, dass es Name, Anschrift und Steuernummern druckt."
+    },
+    "preview": {
+      "title": "Live-Vorschau",
+      "source": "Vorschau mit",
+      "samples": {
+        "driver": "Beispiel Fahrerrechnung",
+        "fleet": "Beispiel Flottenrechnung",
+        "member": "Beispiel Mitgliederrechnung",
+        "creditNote": "Beispiel Gutschrift",
+        "small": "Beispiel Kleinbetragsrechnung",
+        "long": "Beispielrechnung mit 40 Positionen",
+        "invoice": "Echte Rechnung"
+      },
+      "invoiceNumber": "Rechnungsnummer",
+      "invoiceNotFound": "Keine ausgestellte Rechnung hat diese Nummer.",
+      "updating": "Wird aktualisiert",
+      "download": "Test-PDF herunterladen",
+      "morePages": "{{count}} weitere Seiten im Test-PDF",
+      "pageLabel": "Seite {{page}}",
+      "drawFailed": "Die Vorschau konnte nicht gezeichnet werden.",
+      "failed": "Die Vorschau konnte nicht erstellt werden.",
+      "rateLimited": "Zu viele Vorschauen. Die nächste wird gleich erstellt.",
+      "open": "Rechnungsvorschau",
+      "dialogTitle": "Rechnungsvorschau",
+      "dialogHelp": "Die Standardvorlage auf einer Beispiel-Fahrerrechnung, mit den Werten dieses Formulars, auch bevor Sie sie speichern."
+    },
+    "settingsCard": {
+      "description": "Gestalten Sie die Rechnungs-PDFs, weisen Sie Flotten und Fahrern Vorlagen zu und sehen Sie eine Live-Vorschau.",
+      "open": "Vorlagen verwalten"
+    },
+    "assignment": {
+      "label": "Rechnungsvorlage",
+      "default": "Standardvorlage",
+      "fleetHelp": "Die Vorlage der Rechnungen dieser Flotte und ihrer Mitglieder. Ausgestellte Rechnungen behalten ihre.",
+      "driverHelp": "Die Vorlage der Rechnungen dieses Fahrers. Ausgestellte Rechnungen behalten ihre.",
+      "saveFailed": "Die Rechnungsvorlage konnte nicht geändert werden."
     }
   }
 }

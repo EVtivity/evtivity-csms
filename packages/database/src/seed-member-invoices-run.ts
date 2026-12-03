@@ -7,6 +7,7 @@
 // ON CONFLICT DO NOTHING behind fixed ids, so a rerun adds nothing and nothing
 // is deleted.
 
+import { backfillInvoiceSnapshots } from './lib/invoice-snapshot-backfill.js';
 import { client } from './config.js';
 import { getCompanyCurrency } from './lib/system-settings.js';
 import { seedMemberInvoiceDemo } from './seed-member-invoices.js';
@@ -27,6 +28,7 @@ try {
     currency: await getCompanyCurrency(),
     now: new Date(),
   });
+  await backfillInvoiceSnapshots(client);
   console.log(`${String(created)} member sessions created.`);
 } finally {
   await client.end();

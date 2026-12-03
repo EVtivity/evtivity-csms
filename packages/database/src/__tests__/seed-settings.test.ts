@@ -111,6 +111,34 @@ describe('mapSeedSettings', () => {
     expect(warnings[0]).toContain('ai.<provider>.apiKey');
   });
 
+  it('skips the settings removed in v0.1.53, naming the key and never the value', () => {
+    const { settings, warnings } = mapSeedSettings({
+      'system.name': 'Old Name Value',
+      'notifications.emailEnabled': true,
+      'ocpp.commandRetryMaxAttempts': 3,
+      'ocpp.commandRetryBaseDelayMs': 1000,
+      'ocpp.commandRetryMaxDelayMs': 30000,
+      qr_code_icon: '<svg id="old-icon"/>',
+      'company.taxId': 'DE123456789',
+      'company.taxIdLabel': 'USt-IdNr.',
+      'company.name': 'Acme',
+    });
+    expect(settings).toEqual({ 'company.name': 'Acme' });
+    expect(warnings).toEqual([
+      'seed.config.json: system.name was removed in v0.1.53: nothing read it. Skipped.',
+      'seed.config.json: notifications.emailEnabled was removed in v0.1.53: nothing read it. Skipped.',
+      'seed.config.json: ocpp.commandRetryMaxAttempts was removed in v0.1.53: nothing read it. Skipped.',
+      'seed.config.json: ocpp.commandRetryBaseDelayMs was removed in v0.1.53: nothing read it. Skipped.',
+      'seed.config.json: ocpp.commandRetryMaxDelayMs was removed in v0.1.53: nothing read it. Skipped.',
+      'seed.config.json: qr_code_icon was removed, use company.qrCodeIcon. Skipped.',
+      'seed.config.json: company.taxId was removed, use company.vatId or company.taxNumber. Skipped.',
+      'seed.config.json: company.taxIdLabel was removed, use company.vatIdLabel or company.taxNumberLabel. Skipped.',
+    ]);
+    for (const value of ['Old Name Value', 'old-icon', 'DE123456789', 'USt-IdNr.']) {
+      expect(warnings.join('\n')).not.toContain(value);
+    }
+  });
+
   it('keeps an Enc key given by its database name', () => {
     expect(mapSeedSettings({ 'ai.gemini.apiKeyEnc': 'g-key' }).settings).toEqual({
       'ai.gemini.apiKeyEnc': 'g-key',

@@ -35,6 +35,7 @@ import { getInvoice } from './invoice.service.js';
 import { generateInvoicePdf } from './invoice-pdf.service.js';
 import { systemInvoiceAuditActor, writeInvoiceSentAudit } from './invoice-audit.js';
 import type { InvoiceAuditActor } from './invoice-audit.js';
+import type { ObjectStorage } from './storage/object-storage.js';
 
 /** Operators hear which fleets the scheduled run could not invoice for a month (system event, one digest per month). */
 export const FLEET_INVOICE_RUN_FAILED_EVENT = 'fleet.InvoiceRunFailed';
@@ -56,6 +57,8 @@ const MAX_ERROR_LENGTH = 300;
 export interface FleetInvoiceRunDeps {
   /** Notification template directories of the calling process. */
   templatesDirs: string[];
+  /** The object storage the invoice PDF is stored in once; none when omitted. */
+  loadStorage?: (() => Promise<ObjectStorage | null>) | undefined;
 }
 
 /**
@@ -767,7 +770,7 @@ export async function sendFleetInvoiceOverdueNotice(
   const contacts = await loadFleetBillingContacts(client, invoice.fleetId);
   if (contacts.emails.length === 0) return 'no_contacts';
 
-  const pdf = await generateInvoicePdf(detail);
+  const pdf = await generateInvoicePdf(detail, deps);
   if (!(await claimOverdueNotice(invoice.id))) return 'already_sent';
 
   const attachment: EmailAttachment = {
@@ -848,7 +851,7 @@ export async function sendMemberInvoiceOverdueNotice(
   // Fleets off: no member invoice notice, and the reminder stays unclaimed.
   if (!(await isFleetEnabled({ failClosed: true }))) return 'fleets_off';
 
-  const pdf = await generateInvoicePdf(detail);
+  const pdf = await generateInvoicePdf(detail, deps);
   if (!(await claimOverdueNotice(invoice.id))) return 'already_sent';
 
   const delivered = await dispatchMemberInvoiceNotice(

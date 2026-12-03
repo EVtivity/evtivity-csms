@@ -154,6 +154,36 @@
     "./fleet-reservation-status": {
       "import": "./src/fleet-reservation-status.ts"
     },
+    "./pdf-inspect": {
+      "import": "./src/pdf-inspect.ts"
+    },
+    "./invoice-snapshot": {
+      "import": "./src/invoice-snapshot.ts"
+    },
+    "./invoice-template.service": {
+      "import": "./src/invoice-template.service.ts"
+    },
+    "./invoice-render": {
+      "import": "./src/invoice-render.ts"
+    },
+    "./invoice-pdf-store": {
+      "import": "./src/invoice-pdf-store.ts"
+    },
+    "./invoice-email-branding": {
+      "import": "./src/invoice-email-branding.ts"
+    },
+    "./invoice-compliance": {
+      "import": "./src/invoice-compliance.ts"
+    },
+    "./invoice-letterhead": {
+      "import": "./src/invoice-letterhead.ts"
+    },
+    "./invoice-sample": {
+      "import": "./src/invoice-sample.ts"
+    },
+    "./invoice-template-preview": {
+      "import": "./src/invoice-template-preview.ts"
+    },
     "./invoice-audit": {
       "import": "./src/invoice-audit.ts"
     },
@@ -283,6 +313,7 @@
     "@aws-sdk/client-s3": "^3.1149.0",
     "@aws-sdk/s3-presigned-post": "^3.1149.0",
     "@aws-sdk/s3-request-presigner": "^3.1149.0",
+    "@cantoo/pdf-lib": "2.11.1",
     "@evtivity/ai": "*",
     "@evtivity/database": "*",
     "@evtivity/lib": "*",

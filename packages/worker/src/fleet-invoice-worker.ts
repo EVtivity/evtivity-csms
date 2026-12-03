@@ -10,6 +10,7 @@ import {
   runScheduledFleetInvoice,
 } from '@evtivity/services/fleet-invoice-run';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
+import { loadInvoiceStorage } from './lib/invoice-storage.js';
 import { QUEUE_NAMES } from './queues.js';
 import { logJobStarted, logJobCompleted, logJobFailed } from './job-logger.js';
 
@@ -51,7 +52,7 @@ export async function processFleetInvoiceJob(
   const result = await runScheduledFleetInvoice(
     data.fleetId,
     data.period,
-    { templatesDirs: ALL_TEMPLATES_DIRS },
+    { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: loadInvoiceStorage },
     logger,
   );
   logger.info({ ...data, ...result }, 'Scheduled fleet invoice done');

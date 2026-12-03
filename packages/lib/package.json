@@ -113,6 +113,27 @@
     "./price-display": {
       "import": "./src/price-display.ts"
     },
+    "./invoice-discount": {
+      "import": "./src/invoice-discount.ts"
+    },
+    "./invoice-labels": {
+      "import": "./src/invoice-labels.ts"
+    },
+    "./invoice-template-document": {
+      "import": "./src/invoice-template-document.ts"
+    },
+    "./invoice-number-format": {
+      "import": "./src/invoice-number-format.ts"
+    },
+    "./invoice-rich-text": {
+      "import": "./src/invoice-rich-text.ts"
+    },
+    "./invoice-template-rules": {
+      "import": "./src/invoice-template-rules.ts"
+    },
+    "./invoice-din5008": {
+      "import": "./src/invoice-din5008.ts"
+    },
     "./reservation-holding": {
       "import": "./src/reservation-holding.ts"
     },

@@ -161,6 +161,16 @@ vi.mock('@evtivity/payments', () => ({
   releaseInvoiceFeeRecords: vi.fn(() => Promise.resolve(h.state.releasedFees)),
 }));
 
+const snapshotMocks = vi.hoisted(() => ({
+  writeIssueSnapshot: vi.fn(() => Promise.resolve({})),
+  loadInvoiceSnapshot: vi.fn(() => Promise.resolve(null)),
+}));
+vi.mock('../invoice-snapshot.js', () => snapshotMocks);
+const sessionDetailMocks = vi.hoisted(() => ({
+  loadSessionDetails: vi.fn(() => Promise.resolve(new Map())),
+}));
+vi.mock('../invoice-line-sessions.js', () => sessionDetailMocks);
+
 vi.mock('../company-currency.js', () => ({
   inCompanyCurrency: vi.fn(),
   sessionCurrencySql: vi.fn(),
@@ -327,6 +337,45 @@ describe('createSessionInvoice', () => {
       currency: 'EUR',
       driverId: 'drv_1',
     });
+  });
+
+  it('writes the snapshot in the issue transaction and copies the session details onto the lines', async () => {
+    const details = {
+      siteName: 'Depot',
+      stationName: 'CS-1',
+      unitName: null,
+      evseId: 1,
+      connectorId: 1,
+      tokenLabel: 'Fleet card 7',
+      driverName: 'Jana Weber',
+      startedAt: '2026-06-01T08:00:00.000Z',
+      endedAt: '2026-06-01T09:00:00.000Z',
+      durationSeconds: 3600,
+      energyWh: 10000,
+      pricePerKwh: '0.30',
+      transactionId: 'tx-1',
+      tariffId: 'trf_1',
+      tariffName: 'Standard',
+      components: { energy: 300, idleFee: 40 },
+    };
+    sessionDetailMocks.loadSessionDetails.mockResolvedValueOnce(new Map([['ses_1', details]]));
+    queue('chargingSessions', [session()]);
+
+    await createSessionInvoice('ses_1');
+
+    expect(insertedLines()[0]?.metadata['session']).toEqual(details);
+    expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledTimes(1);
+    expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ driverId: 'drv_1', sessionIds: ['ses_1'], status: 'issued' }),
+    );
+  });
+
+  it('fails the invoice when the snapshot cannot be written', async () => {
+    snapshotMocks.writeIssueSnapshot.mockRejectedValueOnce(new Error('settings read failed'));
+    queue('chargingSessions', [session()]);
+
+    await expect(createSessionInvoice('ses_1')).rejects.toThrow('settings read failed');
   });
 
   it('no longer adds a separate tax line item', async () => {

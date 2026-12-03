@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { AppError } from '@evtivity/lib';
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../lib/site-access.js', async () =>
@@ -70,6 +71,11 @@ vi.mock('@evtivity/database', async () => ({
     insert: vi.fn(() => makeChain('insert')),
     update: vi.fn(() => makeChain('update')),
     delete: vi.fn(() => makeChain('delete')),
+    // The driver PATCH runs its update in a transaction: the same chain mocks serve the tx.
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { db } = await import('@evtivity/database');
+      return fn(db);
+    }),
   },
   pgErrorCode: (err: unknown) => {
     const e = err as { cause?: { code?: string }; code?: string } | null;
@@ -111,6 +117,9 @@ vi.mock('../lib/vehicle-response.js', async (importOriginal) => ({
   vehicleLastSeen: vi.fn(() => Promise.resolve(new Map())),
 }));
 
+vi.mock('@evtivity/services/invoice-template.service', () => ({
+  assertAssignableTemplate: vi.fn(() => Promise.resolve()),
+}));
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   ne: vi.fn(),
@@ -126,11 +135,14 @@ vi.mock('@evtivity/services/company-currency', () => ({
   sessionCurrencySql: vi.fn(() => 'currency'),
 }));
 
-const fleetCardsPerm = vi.hoisted(() => ({ granted: true }));
+const fleetCardsPerm = vi.hoisted(() => ({ granted: true, denied: new Set<string>() }));
 
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: (_request: unknown, permission: string) =>
-    Promise.resolve(permission !== 'fleetCards:write' || fleetCardsPerm.granted),
+    Promise.resolve(
+      !fleetCardsPerm.denied.has(permission) &&
+        (permission !== 'fleetCards:write' || fleetCardsPerm.granted),
+    ),
   authorize:
     () =>
     async (
@@ -354,6 +366,60 @@ describe('Driver routes (operator), uncovered paths', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toEqual({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
       expect(chains).toHaveLength(0);
+    });
+
+    it.each(['payments:write', 'settings.invoiceTemplates:read'])(
+      'refuses an invoice template choice without %s, before any read',
+      async (missing) => {
+        fleetCardsPerm.denied = new Set([missing]);
+        try {
+          const res = await app.inject({
+            method: 'PATCH',
+            url: `/drivers/${DRIVER_ID}`,
+            headers: auth,
+            payload: { invoiceTemplateId: 'ivt_000000000002' },
+          });
+          expect(res.statusCode).toBe(403);
+          expect(res.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+          expect(chains).toHaveLength(0);
+        } finally {
+          fleetCardsPerm.denied = new Set();
+        }
+      },
+    );
+
+    it('refuses an invoice template choice by a site-restricted operator, before any read', async () => {
+      setMockUserSiteIds(['sit_000000000001']);
+      try {
+        const res = await app.inject({
+          method: 'PATCH',
+          url: `/drivers/${DRIVER_ID}`,
+          headers: auth,
+          payload: { invoiceTemplateId: 'ivt_000000000002' },
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(chains).toHaveLength(0);
+      } finally {
+        setMockUserSiteIds(null);
+      }
+    });
+
+    it('answers 404 for an archived or unknown invoice template, before any write', async () => {
+      const { assertAssignableTemplate } =
+        await import('@evtivity/services/invoice-template.service');
+      vi.mocked(assertAssignableTemplate).mockRejectedValueOnce(
+        new AppError('Invoice template not found', 404, 'INVOICE_TEMPLATE_NOT_FOUND'),
+      );
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/drivers/${DRIVER_ID}`,
+        headers: auth,
+        payload: { invoiceTemplateId: 'ivt_unknown00000' },
+      });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().code).toBe('INVOICE_TEMPLATE_NOT_FOUND');
+      expect(chains.filter((c) => c.kind === 'update')).toHaveLength(0);
     });
 
     it('returns 404 before any write when the driver does not exist', async () => {

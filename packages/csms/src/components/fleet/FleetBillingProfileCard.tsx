@@ -4,6 +4,7 @@
 import { Textarea } from '@/components/ui/textarea';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -19,6 +20,16 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { formatCents } from '@/lib/formatting';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
+import { discountFormFrom, discountRuleFromForm, storedDiscountRule } from '@/lib/invoice-discount';
+import type { DiscountForm, StoredDiscount } from '@/lib/invoice-discount';
+import { TemplateSelect } from '@/components/invoice-template/TemplateSelect';
+import {
+  templateName,
+  useTemplateOptions,
+} from '@/components/invoice-template/use-template-options';
+import { FleetDiscountFields } from './FleetDiscountFields';
 
 /** The fleet billing profile as the API returns it on the fleet. */
 export interface FleetBillingProfile {
@@ -34,6 +45,11 @@ export interface FleetBillingProfile {
   paymentTermsDays: number | null;
   autoInvoice: boolean;
   invoiceDateMode: InvoiceDateMode;
+  invoiceTemplateId: string | null;
+  invoiceDiscountKind: 'percent' | 'fixed' | null;
+  invoiceDiscountPercent: string | null;
+  invoiceDiscountFixedCents: number | null;
+  invoiceDiscountLabel: string | null;
 }
 
 /** The date of the fleet's account invoices: the issue day or the last day of the billed month. */
@@ -66,6 +82,8 @@ interface FormState {
   paymentTerms: string;
   autoInvoice: boolean;
   invoiceDateMode: InvoiceDateMode;
+  templateId: string;
+  discount: DiscountForm;
 }
 
 /** Splits the contacts field (one per line, or comma or semicolon separated). */
@@ -90,6 +108,8 @@ function toForm(fleet: FleetBillingProfileCardProps['fleet']): FormState {
     paymentTerms: fleet.paymentTermsDays == null ? '' : String(fleet.paymentTermsDays),
     autoInvoice: fleet.autoInvoice === true,
     invoiceDateMode: fleet.invoiceDateMode === 'period_end' ? 'period_end' : 'run_date',
+    templateId: fleet.invoiceTemplateId ?? '',
+    discount: discountFormFrom(fleet),
   };
 }
 
@@ -111,6 +131,8 @@ export function FleetBillingProfileCard({
   const [editing, setEditing] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [form, setForm] = useState<FormState>(() => toForm(fleet));
+  const { canAssign, templates } = useTemplateOptions();
+  const { currency = 'EUR' } = useCompanyCurrency();
 
   const mutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -139,6 +161,7 @@ export function FleetBillingProfileCard({
   } else if (form.autoInvoice && contacts.length === 0) {
     errors.contacts = t('errors.FLEET_BILLING_CONTACT_REQUIRED');
   }
+  const discount = discountRuleFromForm(form.discount);
   const terms = form.paymentTerms.trim();
   if (
     !managerMode &&
@@ -149,6 +172,8 @@ export function FleetBillingProfileCard({
       max: MAX_PAYMENT_TERMS_DAYS,
     });
   }
+
+  const discountInvalid = !managerMode && Object.keys(discount.errors).length > 0;
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]): void {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -163,7 +188,7 @@ export function FleetBillingProfileCard({
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0 || discountInvalid) return;
     const profile = {
       billingContactEmails: contacts,
       billingLegalName: textOrNull(form.legalName),
@@ -175,16 +200,25 @@ export function FleetBillingProfileCard({
       billingTaxId: textOrNull(form.taxId),
       invoiceLanguage: form.language,
     };
-    mutation.mutate(
-      managerMode
-        ? profile
-        : {
-            ...profile,
-            paymentTermsDays: terms === '' ? null : Number(terms),
-            autoInvoice: form.autoInvoice,
-            invoiceDateMode: form.invoiceDateMode,
-          },
-    );
+    if (managerMode) {
+      mutation.mutate(profile);
+      return;
+    }
+    const body: Record<string, unknown> = {
+      ...profile,
+      paymentTermsDays: terms === '' ? null : Number(terms),
+      autoInvoice: form.autoInvoice,
+      invoiceDateMode: form.invoiceDateMode,
+    };
+    // Sent only when changed: each needs its own permission or release check on the server.
+    const templateId = form.templateId === '' ? null : form.templateId;
+    if (canAssign && templateId !== (fleet.invoiceTemplateId ?? null)) {
+      body.invoiceTemplateId = templateId;
+    }
+    if (JSON.stringify(discount.rule) !== JSON.stringify(storedDiscountRule(fleet))) {
+      body.invoiceDiscount = discount.rule;
+    }
+    mutation.mutate(body);
   }
 
   const textField = (
@@ -351,6 +385,28 @@ export function FleetBillingProfileCard({
               </p>
             </div>
           )}
+          {!managerMode && canAssign && (
+            <TemplateSelect
+              id="billing-invoice-template"
+              value={form.templateId}
+              templates={templates}
+              help={t('invoiceTemplates.assignment.fleetHelp')}
+              onChange={(v) => {
+                set('templateId', v);
+              }}
+            />
+          )}
+          {!managerMode && (
+            <FleetDiscountFields
+              value={form.discount}
+              onChange={(v) => {
+                set('discount', v);
+              }}
+              errors={discount.errors}
+              showErrors={hasSubmitted}
+              currency={currency}
+            />
+          )}
           <div className="flex justify-end gap-2">
             <CancelButton
               onClick={() => {
@@ -413,10 +469,37 @@ export function FleetBillingProfileCard({
                   </Badge>
                 </dd>
               </div>
+              {canAssign && (
+                <div>
+                  <dt className="text-muted-foreground">
+                    {t('invoiceTemplates.assignment.label')}
+                  </dt>
+                  <dd className="font-medium">
+                    {templateName(templates, fleet.invoiceTemplateId) ??
+                      t('invoiceTemplates.assignment.default')}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-muted-foreground">{t('fleets.billing.discount.title')}</dt>
+                <dd className="font-medium" data-testid="fleet-discount-summary">
+                  {discountSummary(fleet, currency, t)}
+                </dd>
+              </div>
             </>
           )}
         </dl>
       )}
     </TabPanel>
   );
+}
+
+function discountSummary(stored: StoredDiscount, currency: string, t: TFunction): string {
+  const rule = storedDiscountRule(stored);
+  if (rule == null) return t('fleets.billing.discount.none');
+  const amount =
+    rule.kind === 'percent'
+      ? `${rule.percent} %`
+      : `${formatCents(rule.fixedCents, currency)} (${t('fleets.billing.discount.fixed')})`;
+  return `${amount}: ${rule.label}`;
 }

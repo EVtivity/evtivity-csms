@@ -1,0 +1,317 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
+import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
+import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
+import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
+import { templateSaveProblems, templateSaveWarnings } from '@evtivity/lib/invoice-template-rules';
+import { SaveButton } from '@/components/save-button';
+import { SavedMessage } from '@/components/saved-message';
+import { Alert } from '@/components/ui/alert';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
+import { TabPanel } from '@/components/ui/tab-panel';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
+import { LG_MEDIA_QUERY, useMediaQuery } from '@/hooks/use-media-query';
+import { ApiError, api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import {
+  INVOICE_TEMPLATES_KEY,
+  describeTemplateCode,
+  templateProblems,
+} from '@/lib/invoice-templates';
+import type { InvoiceTemplateDetail } from '@/lib/invoice-templates';
+import { BlockList } from './BlockList';
+import { ColumnList } from './ColumnList';
+import { LabelsFields, uiInvoiceLanguage } from './LabelsFields';
+import { LivePdfPreview } from './LivePdfPreview';
+import { PreviewSourcePicker, usePreviewSource } from './PreviewSourcePicker';
+import { StyleFields } from './StyleFields';
+import { TextsFields } from './TextsFields';
+
+interface Props {
+  template: InvoiceTemplateDetail;
+  canWrite: boolean;
+}
+
+interface Draft {
+  name: string;
+  document: InvoiceTemplateDocument;
+  letterheadSha256: string | null;
+}
+
+function CodeList({
+  codes,
+  title,
+  tone,
+}: {
+  codes: string[];
+  title: string;
+  tone: 'destructive' | 'warning';
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  const testId = tone === 'destructive' ? 'template-problems' : 'template-warnings';
+  const list = (
+    <div className="min-w-0 space-y-1">
+      <p className="font-medium">{title}</p>
+      <ul className="list-disc pl-4">
+        {codes.map((code) => (
+          <li key={code}>{describeTemplateCode(code, t)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+  return tone === 'destructive' ? (
+    <Alert variant="destructive" className="items-start" data-testid={testId}>
+      <AlertCircle className="mt-0.5 h-4 w-4" />
+      {list}
+    </Alert>
+  ) : (
+    <Alert variant="warning" className="items-start" data-testid={testId}>
+      <AlertTriangle className="mt-0.5 h-4 w-4" />
+      {list}
+    </Alert>
+  );
+}
+
+/**
+ * The template editor: the whole document as a draft, saved as a new
+ * revision. Problems the save rules find block Save; warnings do not. The live
+ * preview renders the draft beside the form from `lg`, behind a tab below it.
+ */
+export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element {
+  const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
+  const { currency } = useCompanyCurrency();
+  const wide = useMediaQuery(LG_MEDIA_QUERY);
+  const [pane, setPane] = useState('edit');
+  // The invoice language follows the UI language until the user picks one.
+  const [pickedLanguage, setLanguage] = useState<InvoiceLanguage | null>(null);
+  const language = pickedLanguage ?? uiInvoiceLanguage(i18n.language);
+  const baseline = useMemo<Draft>(
+    () => ({
+      name: template.name,
+      document: template.currentRevision.document,
+      letterheadSha256: template.currentRevision.letterheadSha256,
+    }),
+    [template],
+  );
+  const [draft, setDraft] = useState<Draft>(baseline);
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const preview = usePreviewSource();
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.put<InvoiceTemplateDetail>(`/v1/invoice-templates/${template.id}`, {
+        ...(template.isSystem ? {} : { name: draft.name.trim() }),
+        document: draft.document,
+        letterheadSha256: draft.letterheadSha256,
+      }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData([...INVOICE_TEMPLATES_KEY, template.id], saved);
+      void queryClient.invalidateQueries({ queryKey: INVOICE_TEMPLATES_KEY });
+    },
+  });
+
+  const update = (next: Partial<Draft>): void => {
+    setDraft((prev) => ({ ...prev, ...next }));
+    save.reset();
+  };
+  const setDocument = (document: InvoiceTemplateDocument): void => {
+    update({ document });
+  };
+
+  const nameError = template.isSystem
+    ? null
+    : draft.name.trim() === ''
+      ? t('invoiceTemplates.nameRequired')
+      : draft.name.trim().length > 100
+        ? t('validation.maxLength', { max: 100 })
+        : null;
+  const problems = templateSaveProblems(draft.document, draft.letterheadSha256 != null);
+  const warnings = templateSaveWarnings(draft.document, template.zeroRateInUse);
+  const serverProblems = save.error instanceof ApiError ? templateProblems(save.error.body) : null;
+  const disabled = !canWrite || template.archivedAt != null;
+
+  function handleSubmit(e: React.SyntheticEvent): void {
+    e.preventDefault();
+    setHasSubmitted(true);
+    if (nameError != null || problems.length > 0) return;
+    save.mutate();
+  }
+
+  const form = (
+    <form onSubmit={handleSubmit} noValidate className="min-w-0 space-y-6">
+      <fieldset disabled={disabled} className="min-w-0 space-y-6">
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.style')}</CardTitle>
+            <CardDescription>
+              {t('invoiceTemplates.revisionValue', { revision: template.currentRevision.revision })}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {!template.isSystem && (
+              <div className="space-y-2">
+                <Label htmlFor="invoice-template-name">{t('invoiceTemplates.name')}</Label>
+                <Input
+                  id="invoice-template-name"
+                  value={draft.name}
+                  className={hasSubmitted && nameError != null ? 'border-destructive' : ''}
+                  onChange={(e) => {
+                    update({ name: e.target.value });
+                  }}
+                />
+                {hasSubmitted && nameError != null && (
+                  <p className="text-sm text-destructive">{nameError}</p>
+                )}
+              </div>
+            )}
+            <StyleFields
+              document={draft.document}
+              onChange={setDocument}
+              letterheadSha256={draft.letterheadSha256}
+              onLetterheadChange={(sha) => {
+                update({ letterheadSha256: sha });
+              }}
+              language={language}
+              currency={currency ?? 'EUR'}
+              disabled={disabled}
+            />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.blocks')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.blocksHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <BlockList document={draft.document} onChange={setDocument} disabled={disabled} />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.columns')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.columnsHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ColumnList document={draft.document} onChange={setDocument} disabled={disabled} />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.texts')}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="space-y-2">
+              <Label htmlFor="invoice-template-language">{t('invoiceTemplates.language')}</Label>
+              <Select
+                id="invoice-template-language"
+                value={language}
+                onChange={(e) => {
+                  setLanguage(e.target.value as InvoiceLanguage);
+                }}
+              >
+                {INVOICE_LANGUAGES.map((l) => (
+                  <option key={l} value={l}>
+                    {t(`invoiceTemplates.languages.${l}`)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <TextsFields
+              document={draft.document}
+              onChange={setDocument}
+              language={language}
+              disabled={disabled}
+            />
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold">{t('invoiceTemplates.sections.labels')}</h3>
+              <p className="text-xs text-muted-foreground">
+                {t('invoiceTemplates.sections.labelsHelp')}
+              </p>
+              <LabelsFields
+                document={draft.document}
+                onChange={setDocument}
+                language={language}
+                disabled={disabled}
+              />
+            </div>
+          </CardContent>
+        </Card>
+      </fieldset>
+      {hasSubmitted && problems.length > 0 && (
+        <CodeList codes={problems} title={t('invoiceTemplates.problemsTitle')} tone="destructive" />
+      )}
+      {serverProblems != null && (
+        <CodeList
+          codes={serverProblems}
+          title={t('invoiceTemplates.problemsTitle')}
+          tone="destructive"
+        />
+      )}
+      {warnings.length > 0 && (
+        <CodeList codes={warnings} title={t('invoiceTemplates.warningsTitle')} tone="warning" />
+      )}
+      {save.isError && serverProblems == null && (
+        <p className="text-sm text-destructive">
+          {getErrorMessage(save.error, t, 'invoiceTemplates.saveFailed')}
+        </p>
+      )}
+      {!disabled && (
+        <div className="flex flex-wrap items-center gap-3">
+          <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
+          {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}
+          {save.isSuccess && !dirty && <SavedMessage />}
+        </div>
+      )}
+    </form>
+  );
+
+  const previewPane = (
+    <TabPanel title={t('invoiceTemplates.preview.title')} bodyClassName="space-y-4">
+      <PreviewSourcePicker state={preview} />
+      <LivePdfPreview
+        request={
+          preview.source == null
+            ? null
+            : {
+                document: draft.document,
+                language,
+                letterheadSha256: draft.letterheadSha256,
+                ...preview.source,
+              }
+        }
+      />
+    </TabPanel>
+  );
+
+  if (wide) {
+    return (
+      <div className="grid grid-cols-2 items-start gap-6">
+        {form}
+        <div className="sticky top-4">{previewPane}</div>
+      </div>
+    );
+  }
+  return (
+    <Tabs value={pane} onValueChange={setPane}>
+      <TabsList>
+        <TabsTrigger value="edit">{t('invoiceTemplates.tabs.edit')}</TabsTrigger>
+        <TabsTrigger value="preview">{t('invoiceTemplates.tabs.preview')}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="edit" keepMounted>
+        {form}
+      </TabsContent>
+      <TabsContent value="preview">{previewPane}</TabsContent>
+    </Tabs>
+  );
+}

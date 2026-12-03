@@ -63,6 +63,11 @@ vi.mock('../settings/PaymentTerminalSettings', () => ({
 vi.mock('../settings/PaymentProviderSettings', () => ({
   PaymentProviderSettings: () => <div>general-tab</div>,
 }));
+vi.mock('../settings/PrepaidSettings', () => ({ PrepaidSettings: () => <div>prepaid-card</div> }));
+vi.mock('../settings/InvoiceSettings', () => ({ InvoiceSettings: () => <div>invoice-card</div> }));
+vi.mock('../invoice-template/InvoiceTemplatesCard', () => ({
+  InvoiceTemplatesCard: () => <div>templates-card</div>,
+}));
 vi.mock('../settings/SitePayoutAccountCard', () => ({
   SitePayoutAccountCard: ({ siteId }: { siteId: string }) => <div>payout-card:{siteId}</div>,
 }));
@@ -223,11 +228,38 @@ describe('PaymentSettings sub-tabs', () => {
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
     expect(tabs).toEqual([
       'paymentProviders.general.tab',
+      'settings.prepaidSettings',
+      'settings.invoiceSettings',
       'settings.paymentSubTabStripe',
       'settings.paymentSubTabAdyen',
       'settings.paymentSubTabTerminals',
       'settings.paymentSubTabSiteConfigs',
     ]);
+  });
+
+  it('keeps the prepaid and invoice cards off the General tab', async () => {
+    mockGets();
+    renderSettings('/settings');
+    expect(await screen.findByText('general-tab')).toBeTruthy();
+    expect(screen.queryByText('prepaid-card')).toBeNull();
+    expect(screen.queryByText('invoice-card')).toBeNull();
+    expect(screen.queryByText('templates-card')).toBeNull();
+  });
+
+  it('shows the prepaid card alone on the Prepaid Cards tab', async () => {
+    mockGets();
+    renderSettings('/settings?sub=prepaid');
+    expect(await screen.findByText('prepaid-card')).toBeTruthy();
+    expect(screen.queryByText('invoice-card')).toBeNull();
+    expect(screen.queryByText('general-tab')).toBeNull();
+  });
+
+  it('shows the invoice settings and the templates together on the Invoices tab', async () => {
+    mockGets();
+    renderSettings('/settings?sub=invoices');
+    expect(await screen.findByText('invoice-card')).toBeTruthy();
+    expect(screen.getByText('templates-card')).toBeTruthy();
+    expect(screen.queryByText('prepaid-card')).toBeNull();
   });
 
   it('opens the Payment Terminals tab from its link', async () => {
@@ -242,8 +274,13 @@ describe('PaymentSettings sub-tabs', () => {
     renderSettings('/settings');
     expect(await screen.findByText('settings.paymentSubTabSiteConfigs')).toBeTruthy();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    // The general tab stays for the prepaid and invoice settings (settings.system:write).
-    expect(tabs).toEqual(['paymentProviders.general.tab', 'settings.paymentSubTabSiteConfigs']);
+    // The prepaid and invoice tabs stay, read-only, for a user who can read system settings.
+    expect(tabs).toEqual([
+      'settings.prepaidSettings',
+      'settings.invoiceSettings',
+      'settings.paymentSubTabSiteConfigs',
+    ]);
+    expect(screen.getByText('prepaid-card')).toBeTruthy();
     expect(screen.queryByText('general-tab')).toBeNull();
     expect(screen.queryByText('adyen-tab')).toBeNull();
     expect(screen.queryByText('terminals-tab')).toBeNull();

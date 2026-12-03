@@ -81,6 +81,32 @@ export const embedWasmPlugin = {
   },
 };
 
+// Invoice templates set to Noto Sans read the font files from the services
+// package in development. In the bundles they are embedded (binary loader).
+const NOTO_SANS_BYTES_MODULE = resolve(root, 'packages/services/src/noto-sans-font-bytes.ts');
+
+export const embedNotoSansFontsPlugin = {
+  name: 'embed-noto-sans-fonts',
+  setup(build) {
+    build.onLoad({ filter: /noto-sans-font-bytes\.ts$/ }, (args) => {
+      if (args.path !== NOTO_SANS_BYTES_MODULE) return undefined;
+      // Fail the build early when the committed fonts are missing.
+      readFileSync(resolve(root, 'packages/services/assets/fonts/NotoSans-Regular.ttf'));
+      readFileSync(resolve(root, 'packages/services/assets/fonts/NotoSans-Bold.ttf'));
+      return {
+        contents:
+          "import regular from '../assets/fonts/NotoSans-Regular.ttf';\n" +
+          "import bold from '../assets/fonts/NotoSans-Bold.ttf';\n" +
+          'export function getNotoSansFontBytes(): { regular: Buffer; bold: Buffer } {\n' +
+          '  return { regular: Buffer.from(regular), bold: Buffer.from(bold) };\n' +
+          '}\n',
+        loader: 'ts',
+        resolveDir: dirname(args.path),
+      };
+    });
+  },
+};
+
 // The API reads the OCPP request schemas (schemas/ocpp-2.1/ and ocpp-2.0.1/<Action>Request.json,
 // schemas/ocpp-1.6/<Action>.json) through packages/api/src/lib/ocpp-schema-files.ts.
 // In the bundles that module is replaced by one that embeds them, so the
@@ -239,8 +265,14 @@ async function main() {
       minify: true,
       treeShaking: true,
       external: EXTERNAL,
-      plugins: [workspacePlugin, embedWasmPlugin, embedOcppSchemasPlugin, embedOcttSchemasPlugin],
-      loader: { '.wasm': 'binary' },
+      plugins: [
+        workspacePlugin,
+        embedWasmPlugin,
+        embedOcppSchemasPlugin,
+        embedOcttSchemasPlugin,
+        embedNotoSansFontsPlugin,
+      ],
+      loader: { '.wasm': 'binary', '.ttf': 'binary' },
       banner: { js: BANNER },
     });
 

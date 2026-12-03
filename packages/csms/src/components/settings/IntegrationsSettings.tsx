@@ -25,6 +25,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import { ReservationSettings } from '@/components/settings/ReservationSettings';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { StationMessageSettings } from '@/components/settings/StationMessageSettings';
+import { MaintenanceMessageSettings } from '@/components/settings/MaintenanceMessageSettings';
+import { PortalRegistrationSettings } from '@/components/settings/PortalRegistrationSettings';
 import { PncLocalCaSection } from '@/components/settings/PncLocalCaSection';
 import { StationUnitsSettings } from '@/components/settings/StationUnitsSettings';
 import { FleetCreditReservationSettings } from '@/components/settings/FleetCreditReservationSettings';
@@ -38,6 +40,18 @@ import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
 
 // A bus depot system opened in place belongs to its sub tab; another sub tab drops it.
 const SUB_TAB_CLEARS = ['depotSystem', 'depotTab', STORAGE_TAB_PARAM];
+
+const OFFLINE_COMMAND_TTL_HOURS_MIN = 1;
+const OFFLINE_COMMAND_TTL_HOURS_MAX = 8760;
+
+/** Whole hours within the range the API accepts, else null. */
+function parseOfflineCommandTtlHours(text: string): number | null {
+  if (!/^\d+$/.test(text.trim())) return null;
+  const hours = Number(text);
+  return hours >= OFFLINE_COMMAND_TTL_HOURS_MIN && hours <= OFFLINE_COMMAND_TTL_HOURS_MAX
+    ? hours
+    : null;
+}
 
 /** A setter for one field of a card's values. */
 function field<T extends object, K extends keyof T>(
@@ -195,16 +209,22 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const [ocppDefaults, setOcppDefaults, takeOcppDefaultsLoad] = useLoadedValues({
     connectionTimeout: numberText('ocpp.connectionTimeout', '120'),
     resetRetries: numberText('ocpp.resetRetries', '3'),
+    offlineCommandTtlHours: numberText('ocpp.offlineCommandTtlHours', '24'),
     approvalRequired: settings?.['ocpp.registrationPolicy'] !== 'open',
   });
   const {
     connectionTimeout: ocppConnectionTimeout,
     resetRetries: ocppResetRetries,
+    offlineCommandTtlHours: ocppOfflineCommandTtlHours,
     approvalRequired: ocppApprovalRequired,
   } = ocppDefaults;
   const setOcppConnectionTimeout = field(setOcppDefaults, 'connectionTimeout');
   const setOcppResetRetries = field(setOcppDefaults, 'resetRetries');
+  const setOcppOfflineCommandTtlHours = field(setOcppDefaults, 'offlineCommandTtlHours');
   const setOcppApprovalRequired = field(setOcppDefaults, 'approvalRequired');
+  const [ocppDefaultsSubmitted, setOcppDefaultsSubmitted] = useState(false);
+  const ocppOfflineTtlInvalid =
+    ocppDefaultsSubmitted && parseOfflineCommandTtlHours(ocppOfflineCommandTtlHours) == null;
 
   // PnC
   const { data: pncSettings } = useQuery({
@@ -335,11 +355,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     mutationFn: (vals: {
       connectionTimeout: number;
       resetRetries: number;
+      offlineCommandTtlHours: number;
       approvalRequired: boolean;
     }) =>
       Promise.all([
         api.put('/v1/settings/ocpp.connectionTimeout', { value: vals.connectionTimeout }),
         api.put('/v1/settings/ocpp.resetRetries', { value: vals.resetRetries }),
+        api.put('/v1/settings/ocpp.offlineCommandTtlHours', {
+          value: vals.offlineCommandTtlHours,
+        }),
         api.put('/v1/settings/ocpp.registrationPolicy', {
           value: vals.approvalRequired ? 'approval-required' : 'open',
         }),
@@ -467,6 +491,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
         <TabsTrigger value="fleet">{t('settings.fleet')}</TabsTrigger>
         <TabsTrigger value="depot-systems">{t('depotSystems.tab')}</TabsTrigger>
         <TabsTrigger value="guest">{t('settings.guestCharging')}</TabsTrigger>
+        <TabsTrigger value="portalRegistration">{t('settings.portalRegistration.tab')}</TabsTrigger>
         <TabsTrigger value="idling">{t('settings.idling')}</TabsTrigger>
         <TabsTrigger value="session">{t('settings.session')}</TabsTrigger>
         <TabsTrigger value="pricing">{t('settings.pricingSettings')}</TabsTrigger>
@@ -523,6 +548,34 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   {t('settings.ocppResetRetriesHelp')}
                 </p>
               </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ocpp-offline-command-ttl">
+                  {t('settings.ocppOfflineCommandTtl')}
+                </Label>
+                <Input
+                  id="ocpp-offline-command-ttl"
+                  type="number"
+                  min={OFFLINE_COMMAND_TTL_HOURS_MIN}
+                  max={OFFLINE_COMMAND_TTL_HOURS_MAX}
+                  step={1}
+                  value={ocppOfflineCommandTtlHours}
+                  className={ocppOfflineTtlInvalid ? 'border-destructive' : ''}
+                  onChange={(e) => {
+                    setOcppOfflineCommandTtlHours(e.target.value);
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t('settings.ocppOfflineCommandTtlHelp')}
+                </p>
+                {ocppOfflineTtlInvalid && (
+                  <p className="text-sm text-destructive">
+                    {t('settings.ocppOfflineCommandTtlRange', {
+                      min: OFFLINE_COMMAND_TTL_HOURS_MIN,
+                      max: OFFLINE_COMMAND_TTL_HOURS_MAX,
+                    })}
+                  </p>
+                )}
+              </div>
               <div className="flex items-center justify-between">
                 <div className="grid gap-1">
                   <Label>{t('settings.ocppApprovalRequired')}</Label>
@@ -548,13 +601,16 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           isPending={ocppDefaultsMutation.isPending}
           type="button"
           onClick={() => {
+            setOcppDefaultsSubmitted(true);
             const ct = parseInt(ocppConnectionTimeout, 10);
             const rr = parseInt(ocppResetRetries, 10);
-            if (!isNaN(ct) && !isNaN(rr)) {
+            const ttl = parseOfflineCommandTtlHours(ocppOfflineCommandTtlHours);
+            if (!isNaN(ct) && !isNaN(rr) && ttl != null) {
               ocppDefaultsMutation.mutate(
                 {
                   connectionTimeout: ct,
                   resetRetries: rr,
+                  offlineCommandTtlHours: ttl,
                   approvalRequired: ocppApprovalRequired,
                 },
                 {
@@ -567,6 +623,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           }}
         />
         {ocppDefaultsMutation.isSuccess && <SavedMessage />}
+        {ocppDefaultsMutation.isError && (
+          <p className="text-sm text-destructive">
+            {getErrorMessage(ocppDefaultsMutation.error, t)}
+          </p>
+        )}
       </TabsContent>
       <TabsContent value="roaming" className="mt-4">
         <Card>
@@ -1198,8 +1259,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardContent>
         </Card>
       </TabsContent>
-      <TabsContent value="messages" className="mt-4">
+      <TabsContent value="messages" className="mt-4 space-y-6">
         <StationMessageSettings settings={settings} />
+        <MaintenanceMessageSettings settings={settings} />
+      </TabsContent>
+      <TabsContent value="portalRegistration" className="mt-4">
+        <PortalRegistrationSettings settings={settings} />
       </TabsContent>
       <TabsContent value="simProviders" className="mt-4">
         <SimProvidersSettings />

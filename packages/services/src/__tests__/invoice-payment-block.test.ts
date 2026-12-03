@@ -1,6 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import QRCode from 'qrcode';
+import { buildEpcQrPayload } from '@evtivity/lib';
 import { describe, it, expect } from 'vitest';
 import type { InvoicePaymentSettings } from '@evtivity/database';
 import { invoicePaymentBlock } from '../invoice-payment-block.js';
@@ -148,5 +150,22 @@ describe('invoicePaymentBlock', () => {
     expect(block({ status: 'credited' })).toBeNull();
     expect(block({ status: 'draft' })).toBeNull();
     expect(block({ totalCents: 0 })).toBeNull();
+  });
+});
+
+describe('EPC QR payload limits (EPC069-12)', () => {
+  it('stays within 331 bytes and QR version 13 at the field limits', () => {
+    const payload = buildEpcQrPayload({
+      name: 'N'.repeat(70),
+      iban: 'LC55HEMM000100010012001200023015',
+      bic: 'HEMMLCLCXXX',
+      amountCents: 99_999_999_999,
+      currency: 'EUR',
+      remittance: 'R'.repeat(140),
+    });
+    expect(payload).not.toBeNull();
+    expect(Buffer.byteLength(payload ?? '', 'utf8')).toBeLessThanOrEqual(331);
+    const qr = QRCode.create(payload ?? '', { errorCorrectionLevel: 'M' });
+    expect(qr.version).toBeLessThanOrEqual(13);
   });
 });

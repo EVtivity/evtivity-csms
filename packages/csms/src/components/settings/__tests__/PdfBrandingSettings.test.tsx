@@ -5,7 +5,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { put, canWrite } = vi.hoisted(() => ({
+const { put, canWrite, previewAllowed } = vi.hoisted(() => ({
+  previewAllowed: { value: false },
   put: vi.fn(() => Promise.resolve({})),
   canWrite: { value: true },
 }));
@@ -18,6 +19,9 @@ vi.mock('@/lib/api', () => ({ api: { put } }));
 
 vi.mock('@/lib/auth', () => ({
   useHasCompanyWidePermission: () => canWrite.value,
+  // The invoice preview button: shown only with settings.invoiceTemplates:read.
+  useHasPermission: (perm: string) =>
+    perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
 }));
 
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));

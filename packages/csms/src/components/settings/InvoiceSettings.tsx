@@ -4,7 +4,10 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY } from '@evtivity/lib/invoice-payment';
+import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
+import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,6 +28,7 @@ const MAX_RUN_DAY = 28;
 interface InvoiceSettingsValues {
   days: number;
   runDay: number;
+  attachPdf: boolean;
 }
 
 function parseWholeNumber(text: string, min: number, max: number): number | null {
@@ -54,13 +58,14 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
     return {
       days: String(typeof stored === 'number' ? stored : DEFAULT_PAYMENT_TERMS_DAYS),
       runDay: String(typeof storedRunDay === 'number' ? storedRunDay : DEFAULT_RUN_DAY),
+      attachPdf: settings?.[INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY] === true,
     };
   }, [settings]);
   const [form, setForm, takeNextLoad] = useLoadedValues(loaded, () => {
     setError(null);
     setRunDayError(null);
   });
-  const { days, runDay } = form;
+  const { days, runDay, attachPdf } = form;
   const setDays = (value: string): void => {
     setForm((prev) => ({ ...prev, days: value }));
   };
@@ -72,6 +77,9 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
     mutationFn: async (values: InvoiceSettingsValues) => {
       await api.put(`/v1/settings/${PAYMENT_TERMS_KEY}`, { value: values.days });
       await api.put(`/v1/settings/${RUN_DAY_KEY}`, { value: values.runDay });
+      await api.put(`/v1/settings/${INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY}`, {
+        value: values.attachPdf,
+      });
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -92,7 +100,7 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
     if (daysValue == null || runDayValue == null) return;
     const sent = form;
     mutation.mutate(
-      { days: daysValue, runDay: runDayValue },
+      { days: daysValue, runDay: runDayValue, attachPdf },
       {
         onSuccess: () => {
           takeNextLoad(sent);
@@ -159,12 +167,35 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
             <p className="text-xs text-muted-foreground">{t('settings.fleetInvoiceRunDayHelp')}</p>
           </div>
 
+          <div className="flex items-start gap-3">
+            <ConfirmToggle
+              id="invoice-attach-pdf"
+              label={t('settings.invoiceAttachPdf')}
+              checked={attachPdf}
+              disabled={readOnly}
+              aria-describedby="invoice-attach-pdf-help"
+              onCheckedChange={(checked) => {
+                setForm((prev) => ({ ...prev, attachPdf: checked }));
+              }}
+              className="mt-0.5"
+            />
+            <div className="space-y-1">
+              <Label htmlFor="invoice-attach-pdf">{t('settings.invoiceAttachPdf')}</Label>
+              <p id="invoice-attach-pdf-help" className="text-xs text-muted-foreground">
+                {t('settings.invoiceAttachPdfHelp')}
+              </p>
+            </div>
+          </div>
+
           {readOnly ? (
             <p className="text-sm text-muted-foreground">
               {t('settings.companyWideSettingsReadOnly')}
             </p>
           ) : (
-            <SaveButton isPending={mutation.isPending} />
+            <div className="flex flex-wrap gap-2">
+              <SaveButton isPending={mutation.isPending} />
+              <InvoicePreviewButton sourcesOverride={{}} />
+            </div>
           )}
 
           {mutation.isSuccess && <SavedMessage>{t('settings.invoiceSettingsSaved')}</SavedMessage>}

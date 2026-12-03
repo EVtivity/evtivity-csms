@@ -98,7 +98,9 @@ import {
   billToFromFleet,
   createFleetInvoice,
   createMemberInvoice,
+  discountedLines,
   driverHasBillingAddress,
+  driverTotalsOfLines,
   fleetInvoicePeriod,
   fleetSessionLines,
   planFleetInvoice,
@@ -992,5 +994,76 @@ describe('numeric columns read as numbers', () => {
     await createFleetInvoice('flt_1', '2026-09', new Date('2026-10-08T10:00:00Z'));
     const input = vi.mocked(insertInvoiceInTransaction).mock.calls[0]?.[1];
     expect(input?.lines[0]?.taxRate).toBe(0.19);
+  });
+});
+
+describe('fleet invoice discounts (review D-6)', () => {
+  const line = (sessionId: string, net: number, driverId: string | null, fleetCard = false) => ({
+    sessionId,
+    paymentRecordId: null,
+    description: 'Charging session',
+    quantity: '1',
+    unitPriceCents: net,
+    netCents: net,
+    taxCents: Math.round(net * 0.19),
+    taxRate: 0.19,
+    metadata: {
+      kind: 'session',
+      ...(driverId != null ? { driverId } : {}),
+      ...(fleetCard ? { fleetCard: true } : {}),
+    },
+  });
+
+  it('leaves the lines unchanged without a rule', () => {
+    const lines = [line('ses_1', 1000, 'drv_a')] as never[];
+    expect(discountedLines(lines, null)).toBe(lines);
+  });
+
+  it('applies a fixed rule per session and freezes it on each line', () => {
+    const lines = [line('ses_1', 600, 'drv_a'), line('ses_1', 400, 'drv_a')] as never[];
+    const out = discountedLines(lines, { kind: 'fixed', fixedCents: 100, label: 'Depot' });
+    expect(out.map((l) => [l.netCents, l.discount?.discountCents])).toEqual([
+      [540, 60],
+      [360, 40],
+    ]);
+    expect(out[0]?.discount).toMatchObject({
+      listNetCents: 600,
+      rule: { kind: 'fixed', fixedCents: 100, label: 'Depot' },
+    });
+  });
+
+  it('sums each driver from the discounted lines, fleet card sessions apart', () => {
+    const planned = [
+      {
+        driverId: 'drv_a',
+        driverName: 'Anna',
+        fleetCards: false,
+        sessionCount: 1,
+        energyWh: 1,
+        netCents: 1000,
+        taxCents: 190,
+        totalCents: 1190,
+      },
+      {
+        driverId: null,
+        driverName: '',
+        fleetCards: true,
+        sessionCount: 1,
+        energyWh: 1,
+        netCents: 500,
+        taxCents: 95,
+        totalCents: 595,
+      },
+    ];
+    const issued = discountedLines(
+      [line('ses_1', 1000, 'drv_a'), line('ses_2', 500, null, true)] as never[],
+      { kind: 'percent', percent: '10.00', label: 'Partner' },
+    );
+    expect(
+      driverTotalsOfLines(planned, issued).map((d) => [d.netCents, d.taxCents, d.totalCents]),
+    ).toEqual([
+      [900, 171, 1071],
+      [450, 86, 536],
+    ]);
   });
 });

@@ -144,6 +144,15 @@ const AiInsightDetail = lazy(() =>
   import('@/pages/AiInsightDetail').then((m) => ({ default: m.AiInsightDetail })),
 );
 const Settings = lazy(() => import('@/pages/Settings').then((m) => ({ default: m.Settings })));
+const InvoiceTemplates = lazy(() =>
+  import('@/pages/InvoiceTemplates').then((m) => ({ default: m.InvoiceTemplates })),
+);
+const InvoiceTemplateNew = lazy(() =>
+  import('@/pages/InvoiceTemplateNew').then((m) => ({ default: m.InvoiceTemplateNew })),
+);
+const InvoiceTemplateDetail = lazy(() =>
+  import('@/pages/InvoiceTemplateDetail').then((m) => ({ default: m.InvoiceTemplateDetail })),
+);
 const NotificationRules = lazy(() =>
   import('@/pages/NotificationRules').then((m) => ({ default: m.NotificationRules })),
 );
@@ -560,6 +569,36 @@ export function App(): React.JSX.Element {
                       <AdminRoute>
                         <Settings />
                       </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="settings/invoice-templates"
+                    element={
+                      <AllSiteRoute>
+                        <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                          <InvoiceTemplates />
+                        </AdminRoute>
+                      </AllSiteRoute>
+                    }
+                  />
+                  <Route
+                    path="settings/invoice-templates/new"
+                    element={
+                      <AllSiteRoute>
+                        <AdminRoute requiredPermission="settings.invoiceTemplates:write">
+                          <InvoiceTemplateNew />
+                        </AdminRoute>
+                      </AllSiteRoute>
+                    }
+                  />
+                  <Route
+                    path="settings/invoice-templates/:id"
+                    element={
+                      <AllSiteRoute>
+                        <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                          <InvoiceTemplateDetail />
+                        </AdminRoute>
+                      </AllSiteRoute>
                     }
                   />
 

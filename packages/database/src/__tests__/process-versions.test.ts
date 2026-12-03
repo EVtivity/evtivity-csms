@@ -77,7 +77,13 @@ describe('isOlderRelease', () => {
     expect(isOlderRelease('evtivity@0.1.40', null)).toBe(false);
     expect(isOlderRelease('evtivity@0.1.40', '0.1.41')).toBe(true);
     expect(isOlderRelease('evtivity@0.1.41', '0.1.41')).toBe(false);
-    expect(isOlderRelease('evtivity@0.1.41-alpha.3', '0.1.41')).toBe(false);
+    // A prerelease ranks below its release and below a later prerelease (review D-3).
+    expect(isOlderRelease('evtivity@0.1.41-alpha.3', '0.1.41')).toBe(true);
+    expect(isOlderRelease('evtivity@0.1.53-beta.8', '0.1.53-beta.9')).toBe(true);
+    expect(isOlderRelease('evtivity@0.1.53-beta.10', '0.1.53-beta.9')).toBe(false);
+    expect(isOlderRelease('evtivity@0.1.53-beta.9', '0.1.53-beta.9')).toBe(false);
+    expect(isOlderRelease('evtivity@0.1.53', '0.1.53-beta.9')).toBe(false);
+    expect(isOlderRelease('evtivity@0.1.53-beta.9+build.4', '0.1.53-beta.9')).toBe(false);
     expect(isOlderRelease('evtivity@0.2.0', '0.1.41')).toBe(false);
     expect(isOlderRelease('evtivity@unknown', '0.1.41')).toBe(true);
     expect(isOlderRelease('psql', '0.1.41')).toBe(false);
@@ -90,6 +96,9 @@ describe('guardVersion', () => {
     expect(guardVersion('0.1.41', 'evtivity@0.1.42')).toBe('0.1.41');
     expect(guardVersion('0.1.41', 'evtivity@0.1.19')).toBe('0.1.19');
     expect(guardVersion('0.1.41', 'evtivity@unknown')).toBe('0.1.41');
+    // A prerelease build of the release compares with its own version, so its
+    // own processes pass and an earlier prerelease does not.
+    expect(guardVersion('0.1.53', 'evtivity@0.1.53-beta.9')).toBe('0.1.53-beta.9');
   });
 });
 

@@ -156,11 +156,12 @@ describe('AiPanel', () => {
     const { onClose } = renderPanel();
     type('hello');
     fireEvent.click(screen.getByRole('button', { name: 'ai.send' }));
-    await screen.findByTestId('ai-stop');
+    // The stream starts and settles through the stream reader; on a busy runner (coverage,
+    // or integration files on the same machine) each step took longer than the default 1 s
+    // wait, so every wait here allows 5 s.
+    await screen.findByTestId('ai-stop', {}, { timeout: 5000 });
     const panel = screen.getByTestId('ai-panel');
     fireEvent.keyDown(panel, { key: 'Escape' });
-    // The abort settles through the stream reader; under coverage on a busy CI runner that
-    // took longer than the default 1 s wait, so both waits allow 5 s.
     await screen.findByText('ai.stopped', {}, { timeout: 5000 });
     expect(onClose).not.toHaveBeenCalled();
     // The stream has ended only when Stop is gone; before that, Esc still means stop.

@@ -59,6 +59,8 @@ const NAME_QUERIES: Partial<Record<AuditEntityType, (ids: SQL) => SQL>> = {
     FROM payment_terminals WHERE id::text IN (${ids})`,
   depot_system: (ids) =>
     sql`SELECT id::text AS id, name FROM depot_systems WHERE id::text IN (${ids})`,
+  invoice_template: (ids) =>
+    sql`SELECT id::text AS id, name FROM invoice_templates WHERE id::text IN (${ids})`,
   token: (ids) =>
     sql`SELECT id::text AS id, id_token AS name FROM driver_tokens WHERE id::text IN (${ids})`,
   reservation: (ids) =>

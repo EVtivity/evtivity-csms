@@ -2427,7 +2427,8 @@
         "stationConfig": "充电桩配置",
         "smartCharging": "智能充电",
         "ai": "AI",
-        "conformance": "合规测试"
+        "conformance": "合规测试",
+        "invoiceTemplates": "发票模板"
       },
       "aiUsage": "AI 用量",
       "aiMcp": "MCP 访问"
@@ -2657,7 +2658,24 @@
       "recipientTitleFleet": "向车队开票",
       "recipientConfirmFleet": "从现在开始的会话计入车队发票。已开始的会话仍在各驾驶员的发票上。每位受影响的驾驶员都会收到通知。",
       "recipientChange": "更改",
-      "oldProcessRecent": "旧版本的进程直到最近仍在运行。您可以从 {{time}} 起更改此设置。"
+      "oldProcessRecent": "旧版本的进程直到最近仍在运行。您可以从 {{time}} 起更改此设置。",
+      "discount": {
+        "title": "发票折扣",
+        "help": "对此车队及其成员的账户发票的每一行应用的折扣，在开具时生效。已开具的发票保留原折扣。",
+        "kind": "折扣",
+        "none": "无折扣",
+        "percent": "每行百分比",
+        "fixed": "每次会话固定金额",
+        "percentLabel": "百分比",
+        "amountLabel": "每次会话金额（未税）",
+        "labelLabel": "折扣名称",
+        "labelHelp": "打印在每一折扣行下方，1 到 100 个字符。",
+        "percentInvalid": "请输入 0.01 到 100 之间、最多两位小数的百分比。",
+        "amountInvalid": "请输入大于 0、最多两位小数的金额。",
+        "labelInvalid": "请输入 1 到 100 个字符的名称。",
+        "examplePercent": "示例：一行未税 {{net}} 折扣 {{discount}}，计费未税 {{after}}。",
+        "exampleFixed": "示例：每次会话最多减免未税 {{discount}}，分摊到各行，不超过其未税金额。"
+      }
     },
     "billingProfile": {
       "title": "账单资料",
@@ -2723,6 +2741,7 @@
       "total": "合计",
       "driver": "驾驶员",
       "noUnbilled": "本月没有有费用的未开票会话。",
+      "beforeDiscount": "金额为车队折扣前的金额。发票在开具时应用折扣。",
       "excludedTitle": "未计入发票（{{count}}）",
       "excludedReasons": {
         "other_currency": "其他币种",
@@ -3501,7 +3520,17 @@
     "sitesCellular": "设为蜂窝网络的充电站",
     "webhookSigning": "Webhook 签名密钥",
     "simHologramKey": "Hologram API 密钥",
-    "simOneNceSecret": "1NCE 客户端密钥"
+    "simOneNceSecret": "1NCE 客户端密钥",
+    "deploymentValues": {
+      "title": "部署值",
+      "lastRun": "上次应用",
+      "notRun": "Helm 或 CDK 设置任务尚未运行。",
+      "applied": "已设置的部署设置",
+      "appliedList_other": "{{count}} 项设置：{{keys}}",
+      "ignoredSettings": "已忽略的设置",
+      "ignored": "已忽略；将在 v0.2.0 中移除",
+      "setIn": "请在 {{place}} 中设置。"
+    }
   },
   "settings": {
     "title": "设置",
@@ -3607,10 +3636,15 @@
     "pdfBrandingSaveFailed": "无法保存 PDF 设置。",
     "invoiceSeller": "发票开票方信息",
     "invoiceSellerDescription": "打印在每张发票和贷项通知单 PDF 的开票方区域，位于上方的公司名称和地址之下。留空的字段不会出现在发票上。",
-    "invoiceSellerTaxId": "税号",
-    "invoiceSellerTaxIdHelp": "您的增值税号或纳税人识别号。",
-    "invoiceSellerTaxIdLabel": "税号标签",
-    "invoiceSellerTaxIdLabelHelp": "打印在税号之前，例如“VAT ID”。留空则以发票语言打印“税号”。",
+    "invoiceSellerVatId": "增值税号",
+    "invoiceSellerVatIdHelp": "您的增值税识别号，以两个字母的国家代码开头，例如 DE123456789。在发票上以发票语言打印为“增值税号”。",
+    "invoiceSellerTaxNumber": "税号",
+    "invoiceSellerTaxNumberHelp": "税务机关为您分配的税号，或不带国家代码的纳税人识别号。在增值税号下方单独一行打印。",
+    "invoiceSellerVatIdLabel": "增值税号标签",
+    "invoiceSellerVatIdLabelHelp": "打印在增值税号前面的标签，在所有发票语言中均按您输入的内容原样打印。此字段为空时，发票以发票语言打印模板标签，例如“增值税号”或“VAT ID”。",
+    "invoiceSellerTaxNumberLabel": "税号标签",
+    "invoiceSellerTaxNumberLabelHelp": "打印在税号前面的标签，在所有发票语言中均按您输入的内容原样打印，例如“EIN”。此字段为空时，发票以发票语言打印模板标签，例如“税号”或“Tax ID”。",
+    "invoiceSellerVatIdInvalid": "请输入两个字母的国家代码，后跟 2 到 14 个字母或数字，例如 DE123456789，或留空。",
     "invoiceSellerRegistrationNumber": "公司注册号",
     "invoiceSellerEmail": "发票联系邮箱",
     "invoiceSellerPhone": "发票联系电话",
@@ -4547,6 +4581,39 @@
       "unitsEnabled": "启用充电桩单元",
       "unitsEnabledDesc": "允许充电桩将其 EVSE 分组为物理单元，例如同一个 OCPP 连接下的主机和扩展箱。每个充电桩随后都有一个复选框，用于表示它有多个物理单元。此设置关闭时，任何充电桩都不能使用单元。只有在没有充电桩使用单元时才能关闭此设置。",
       "unitsOffEffect": "任何充电桩都不能使用单元，使用充电桩单元开关和所有单元控件都会隐藏。"
+    },
+    "invoicePaymentQrFallback": "非 EPC 付款二维码",
+    "invoicePaymentQrFallbackHelp": "一段文本或 https:// 链接，在无 EPC 二维码的未结发票上（其他币种、无 IBAN 或 EPC 已关闭）打印为二维码。变量 {invoiceNumber}、{amount} 和 {currency} 会被填入。留空则不打印二维码。",
+    "invoicePaymentQrFallbackInvalid": "请输入一行文本或不超过 300 个字符的 https:// 链接，只能使用变量 {invoiceNumber}、{amount} 和 {currency}。",
+    "invoiceAttachPdf": "在驾驶员发票邮件中附加 PDF",
+    "invoiceAttachPdfHelp": "随驾驶员发票邮件发送发票或贷项通知单 PDF。此设置关闭时，邮件改为链接到发票。",
+    "ocppOfflineCommandTtl": "离线命令过期时间（小时）",
+    "ocppOfflineCommandTtlHelp": "发给离线充电桩的命令在队列中等待的时长。充电桩在此时间内重新连接时会收到该命令；超过此时间后命令将被丢弃。",
+    "ocppOfflineCommandTtlRange": "请输入 {{min}} 到 {{max}} 之间的整数小时。",
+    "maintenanceMessage": {
+      "title": "维护消息",
+      "description": "充电站维护期间没有自定义消息时，充电桩屏幕显示的消息。",
+      "template": "默认消息",
+      "templateHelp": "可以使用以下占位符：{{placeholders}}。",
+      "tooLong": "消息最多 {{max}} 个字符。"
+    },
+    "portalRegistration": {
+      "tab": "司机注册",
+      "title": "司机注册",
+      "description": "选择司机是否可以自行创建账户。",
+      "enabled": "允许司机注册",
+      "enabledDesc": "允许司机在司机门户和移动应用中自行创建账户。此设置关闭时，司机无法注册，由运营人员创建司机账户。",
+      "offEffect": "司机将无法再自行创建账户。现有司机仍可登录。"
+    },
+    "smartChargingDefaults": {
+      "title": "ISO 15118 充电曲线",
+      "description": "ISO 15118 车辆报告其充电需求时，CSMS 发送的充电曲线。",
+      "iso15118": "根据充电需求发送曲线",
+      "iso15118Help": "根据车辆报告的充电需求（例如所需电量和出发时间）生成并发送充电曲线。此设置关闭时，CSMS 不会发送此类曲线。",
+      "iso15118OffEffect": "CSMS 将停止发送根据车辆充电需求生成的充电曲线。",
+      "defaultMaxPower": "默认车辆最大功率（W）",
+      "defaultMaxPowerHelp": "车辆未报告功率上限时，充电曲线假定的车辆功率上限。连接器的最大功率仍然适用。",
+      "defaultMaxPowerRange": "请输入 {{min}} 到 {{max}} 之间的整数瓦数。"
     }
   },
   "pnc": {
@@ -5356,7 +5423,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。",
     "SITE_SIMULATION_RUNNING": "此充电站已有模拟正在运行。",
-    "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。"
+    "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。",
+    "INVOICE_TEMPLATE_NOT_FOUND": "未找到发票模板",
+    "INVOICE_TEMPLATE_ARCHIVED": "发票模板已归档。请先恢复再修改。",
+    "INVOICE_TEMPLATE_IN_USE": "该发票模板是默认模板、系统模板或已分配给车队或驾驶员，无法归档。",
+    "INVOICE_LETTERHEAD_REJECTED": "信笺被拒绝。请上传一到两页 A4 的 PDF，不得包含表单、链接、脚本、附件或加密。",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "信笺 PDF 超过 2 MB。"
   },
   "logs": {
     "title": "日志",
@@ -7047,7 +7119,11 @@
       "departures_imported": "已导入出发",
       "password_rotated": "已设置新密码",
       "requests_applied": "已应用充电请求",
-      "auth_locked": "登录已锁定"
+      "auth_locked": "登录已锁定",
+      "archived": "已归档",
+      "default_changed": "默认已更改",
+      "restored": "已恢复",
+      "revision_created": "已保存版本"
     },
     "entities": {
       "site": "充电站",
@@ -7087,7 +7163,8 @@
       "sim": "SIM 卡",
       "payment_terminal": "支付终端",
       "vehicle_departure": "车辆出发",
-      "depot_system": "巴士车场系统"
+      "depot_system": "巴士车场系统",
+      "invoice_template": "发票模板"
     },
     "actors": {
       "operator": "运营商",
@@ -7311,7 +7388,22 @@
     "driver": "驾驶员",
     "viaFleet": "经由车队",
     "viaFleetBadge": "经由 {{fleet}}",
-    "confirmResendMember": "将此发票连同 PDF 发送给驾驶员？"
+    "confirmResendMember": "将此发票连同 PDF 发送给驾驶员？",
+    "compliance": {
+      "invoiceTitle": "发票内容缺失",
+      "settingsTitle": "发票内容缺失",
+      "problems": {
+        "seller_name_missing": "缺少公司名称。",
+        "seller_address_missing": "缺少公司的街道或城市。",
+        "seller_tax_id_missing": "未设置增值税号或税号。",
+        "recipient_address_missing": "缺少收件人的街道或城市。",
+        "service_period_missing": "服务期间未知。",
+        "zero_rate_note_missing": "有一行税率为 0%，但发票模板没有免税说明。"
+      }
+    },
+    "discountRow": "折扣：{{label}}",
+    "listSubtotal": "折扣前小计",
+    "discountsTotal": "折扣"
   },
   "authFooter": {
     "privacyPolicy": "隐私政策",
@@ -8640,6 +8732,239 @@
         "refused": "充电桩拒绝了其限值。",
         "no_answer": "充电桩未应答。"
       }
+    }
+  },
+  "invoiceTemplates": {
+    "title": "发票模板",
+    "description": "模板决定发票和贷项通知单 PDF 的样式、颜色、字体、数字格式、正文块、表格列以及各语言的标签和文本。已开具的发票保留开具时的模板版本。",
+    "newTemplate": "新建模板",
+    "name": "名称",
+    "nameRequired": "请输入名称。",
+    "startFrom": "起始模板",
+    "style": "样式",
+    "styles": {
+      "classic": "经典",
+      "modern": "现代"
+    },
+    "default": "默认",
+    "system": "系统",
+    "archived": "已归档",
+    "live": "启用",
+    "showArchived": "显示已归档",
+    "showArchivedHelp": "勾选此项以同时列出已归档的模板。",
+    "revision": "版本",
+    "revisionValue": "第 {{revision}} 版",
+    "updatedAt": "更新时间",
+    "statusColumn": "状态",
+    "noTemplates": "没有发票模板。",
+    "makeDefault": "设为默认",
+    "archive": "归档",
+    "restore": "恢复",
+    "archiveTitle": "归档模板",
+    "archiveConfirm": "新发票将无法再分配此模板。已开具的发票保留该模板。",
+    "assignedCount": "被 {{fleets}} 个车队和 {{drivers}} 位驾驶员使用。",
+    "tabs": {
+      "editor": "编辑器",
+      "history": "历史",
+      "edit": "编辑",
+      "preview": "预览"
+    },
+    "sections": {
+      "style": "样式",
+      "blocks": "正文块",
+      "blocksHelp": "页眉下方各块的顺序。显示或隐藏一个块，并上下移动它。",
+      "columns": "明细表列",
+      "columnsHelp": "明细表的列，4 到 10 列，按顺序排列。描述、数量、税率和金额始终打印。",
+      "labels": "标签",
+      "labelsHelp": "各语言在发票上打印的措辞。恢复默认可还原标准措辞。",
+      "texts": "文本"
+    },
+    "accentColor": "强调色",
+    "accentColorHelp": "现代样式中标题、表头和顶部色条的颜色。",
+    "font": "字体",
+    "fonts": {
+      "helvetica": "Helvetica",
+      "notoSans": "Noto Sans"
+    },
+    "fontHelp": "Noto Sans 还可打印扩展拉丁、希腊和西里尔字母。中文发票始终使用 Noto Sans CJK。",
+    "numberFormat": "数字格式",
+    "numberFormats": {
+      "language": "与发票语言一致",
+      "dotComma": "1.234,56",
+      "commaDot": "1,234.56",
+      "spaceComma": "1 234,56",
+      "apostropheDot": "1'234.56"
+    },
+    "numberFormatExample": "示例：{{amount}}",
+    "logoPosition": "徽标位置",
+    "logoPositions": {
+      "left": "左",
+      "right": "右"
+    },
+    "logoPositionHelp": "现代样式绘制徽标的位置。经典样式始终将其绘制在左侧。",
+    "addressPreset": "地址窗口",
+    "addressPresets": {
+      "standard": "标准",
+      "din5008A": "DIN 5008 A 型",
+      "din5008B": "DIN 5008 B 型"
+    },
+    "addressPresetUnverified": "DIN 5008 位置为常见公开值，尚未对照标准核实。使用前请用开窗信封检查一张打印的发票。",
+    "smallInvoiceProfile": "250 欧元以下的小额发票",
+    "smallInvoiceProfileHelp": "勾选此项后，毛额不超过 250 欧元的欧元发票将省略收件人和开票方税号，符合 § 33 UStDV 的规定。",
+    "sellerOnLetterhead": "开票方信息在信笺上",
+    "sellerOnLetterheadHelp": "当信笺已印有公司名称、地址和税号时勾选此项；发票将省略开票方区块。需要设置信笺。",
+    "letterhead": "信笺",
+    "letterheadHelp": "一个 PDF，一到两页 A4，最大 2 MB。第 1 页置于发票第一页之下，第 2 页（否则第 1 页）置于后续各页之下。",
+    "letterheadUpload": "上传信笺",
+    "letterheadRemove": "移除信笺",
+    "letterheadSet": "已设置信笺。",
+    "letterheadNone": "无信笺。",
+    "letterheadStorageMissing": "请在 设置 > 集成 中配置文件存储以上传信笺。",
+    "letterheadRefused": "信笺被拒绝：{{reason}}",
+    "letterheadReasons": {
+      "not_uploaded": "上传未到达。",
+      "not_a_pdf": "文件不是 PDF。",
+      "encrypted": "PDF 已加密。",
+      "too_many_pages": "超过两页。",
+      "unreadable": "无法读取 PDF。",
+      "not_a4": "有页面不是 A4。",
+      "active_content": "包含表单、链接、脚本或附件。",
+      "not_own_upload": "上传属于其他用户。",
+      "too_large": "文件超过 2 MB。"
+    },
+    "letterheadTopMm": "内容上方留白（毫米）",
+    "letterheadBottomMm": "内容下方留白（毫米）",
+    "letterheadMarginHelp": "为信笺自身的页眉和页脚留出空间，0 到 100 毫米。",
+    "letterheadMarginInvalid": "请输入 0 到 100 的整数。",
+    "blocks": {
+      "introText": "开头文本",
+      "sessionTable": "明细表",
+      "taxSummary": "税额明细",
+      "totals": "合计",
+      "paymentDetails": "付款信息",
+      "paymentQr": "付款二维码",
+      "closingText": "结尾文本",
+      "creditNoteReference": "贷项通知单说明"
+    },
+    "lockedBlock": "§ 14 UStG 要求：此块始终打印。",
+    "lockedColumn": "§ 14 UStG 要求：此列始终打印。",
+    "showBlock": "显示 {{name}}",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "columnsMax": "最多可打印 10 列。",
+    "columns": {
+      "description": "描述",
+      "date": "日期",
+      "startTime": "开始时间",
+      "endTime": "结束时间",
+      "duration": "时长",
+      "site": "充电站",
+      "station": "充电桩",
+      "unit": "单元",
+      "evse": "EVSE",
+      "connector": "接口",
+      "token": "RFID 卡",
+      "driver": "驾驶员",
+      "energyKwh": "电量（千瓦时）",
+      "pricePerKwh": "每千瓦时价格",
+      "quantity": "数量",
+      "unitPrice": "单价",
+      "energyFee": "电量费",
+      "timeFee": "时长费",
+      "sessionFee": "启动费",
+      "idleFee": "占位费",
+      "net": "金额",
+      "taxRate": "税率",
+      "tax": "税额",
+      "gross": "含税金额",
+      "transactionId": "交易",
+      "tariff": "资费"
+    },
+    "showColumn": "打印 {{name}}",
+    "language": "发票语言",
+    "languages": {
+      "en": "英语",
+      "de": "德语",
+      "es": "西班牙语",
+      "zh": "简体中文",
+      "zh-TW": "繁体中文"
+    },
+    "resetLabel": "恢复默认",
+    "textFields": {
+      "intro": "开头文本",
+      "closing": "结尾文本",
+      "footer": "页脚文本"
+    },
+    "footerHelp": "留空：打印 设置 > 公司 中的 PDF 页脚。",
+    "zeroRateNote": "0% 税率免税说明",
+    "zeroRateNoteHelp": "当某行税率为 0% 时打印在税额明细下方，例如适用的免税规定。",
+    "insertVariable": "插入变量",
+    "variables": {
+      "customerName": "客户名称",
+      "invoiceNumber": "发票编号",
+      "issueDate": "开具日期",
+      "serviceDate": "服务期间",
+      "periodLabel": "账单月份",
+      "dueDate": "到期日",
+      "total": "合计",
+      "companyName": "公司名称",
+      "fleetName": "车队名称"
+    },
+    "saveFailed": "无法保存模板。",
+    "problemsTitle": "保存前请修正",
+    "warningsTitle": "请检查",
+    "codes": {
+      "locked_block_hidden": "{{subject}} 始终打印，无法隐藏。",
+      "locked_column_missing": "{{subject}} 列始终打印，无法移除。",
+      "seller_details_need_letterhead": "只有设置了信笺，开票方信息才能交由信笺打印。",
+      "unknown_variable": "{{subject}} 使用了不存在的变量。",
+      "raw_variable": "{{subject}} 使用了三层花括号的变量，请使用两层。",
+      "template_not_allowed": "{{subject}} 使用了不允许或未闭合的模板功能。",
+      "document_too_large": "模板超过 64 KB。",
+      "letterhead_not_found": "信笺不存在，请重新上传。",
+      "too_many_lines": "预览最多显示 500 行的发票。",
+      "invalid_setting": "{{subject}} 不是可保存的值。",
+      "accent_low_contrast": "强调色在白色背景上的对比度低于 4.5:1。现代样式用它打印标题、表头和各部分标题，请选择更深的颜色。",
+      "label_empty": "{{subject}} 为空。每个标签都会打印，必须填写文字。",
+      "zero_rate_note_empty": "部分启用的资费按 0% 税率计费，以下语言的 0% 税率免税说明为空：{{subject}}。",
+      "din_preset_unverified": "DIN 5008 位置尚未对照标准核实。",
+      "seller_details_on_letterhead": "开票方信息由信笺打印：请确认信笺包含名称、地址和税号。"
+    },
+    "preview": {
+      "title": "实时预览",
+      "source": "预览数据",
+      "samples": {
+        "driver": "示例驾驶员发票",
+        "fleet": "示例车队发票",
+        "member": "示例成员发票",
+        "creditNote": "示例贷项通知单",
+        "small": "示例小额发票",
+        "long": "40 行示例发票",
+        "invoice": "真实发票"
+      },
+      "invoiceNumber": "发票编号",
+      "invoiceNotFound": "没有已开具的发票使用此编号。",
+      "updating": "正在更新",
+      "download": "下载测试 PDF",
+      "morePages": "测试 PDF 中还有 {{count}} 页",
+      "pageLabel": "第 {{page}} 页",
+      "drawFailed": "无法绘制预览。",
+      "failed": "无法生成预览。",
+      "rateLimited": "预览次数过多，稍后将生成下一个。",
+      "open": "预览发票",
+      "dialogTitle": "发票预览",
+      "dialogHelp": "默认发票模板应用于示例驾驶员发票，使用此表单的值，即使尚未保存。"
+    },
+    "settingsCard": {
+      "description": "设计发票 PDF，为车队和驾驶员分配模板，并查看实时预览。",
+      "open": "管理模板"
+    },
+    "assignment": {
+      "label": "发票模板",
+      "default": "默认模板",
+      "fleetHelp": "此车队及其成员发票使用的模板。已开具的发票保留原模板。",
+      "driverHelp": "此驾驶员发票使用的模板。已开具的发票保留原模板。",
+      "saveFailed": "无法更改发票模板。"
     }
   }
 }

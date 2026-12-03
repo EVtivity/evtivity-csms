@@ -312,7 +312,11 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // The driver's picture: setting or removing it is an operator decision only.
   removeDriverPricingGroup: N,
   revokePncContract: N,
-  updateDriver: { ...write({ omit: ['email', 'phone'] }), redactedFields: ['seed'] },
+  // The invoice template choice stays a person's decision in the CSMS (security case 605).
+  updateDriver: {
+    ...write({ omit: ['email', 'phone', 'invoiceTemplateId'] }),
+    redactedFields: ['seed'],
+  },
   updateDriverBillingAddress: N,
   unblockDriverVehicle: N,
   updateDriverVehicle: write({ omit: ['vin', 'evccid', 'autochargeEnabled'] }),
@@ -731,6 +735,18 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   listDepotSystems: N,
   rotateDepotSystemPassword: N,
   updateDepotSystem: N,
+  // Invoice templates (features/invoice-templates.md): the layout of every
+  // issued invoice; no route is a tool, reads and the preview included.
+  archiveInvoiceTemplate: N,
+  confirmInvoiceLetterhead: N,
+  createInvoiceLetterheadUploadUrl: N,
+  createInvoiceTemplate: N,
+  getInvoiceTemplate: N,
+  listInvoiceTemplates: N,
+  previewInvoiceTemplate: N,
+  restoreInvoiceTemplate: N,
+  saveInvoiceTemplate: N,
+  setDefaultInvoiceTemplate: N,
   submitDriverPaymentMethodSetup: N,
   testAdyenConnection: N,
   testStripeConnection: N,

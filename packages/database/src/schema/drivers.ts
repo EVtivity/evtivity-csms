@@ -22,11 +22,13 @@ import {
   primaryKey,
   foreignKey,
 } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
 import { createId } from '../lib/id.js';
 import { chargingStations, sites, stationUnits } from './assets.js';
 import { chargingSessions } from './charging.js';
+import { invoiceTemplates } from './invoice-templates.js';
 
 export const guestSessionStatusEnum = pgEnum('guest_session_status', [
   'pending_payment',
@@ -95,6 +97,11 @@ export const drivers = pgTable(
     // A test driver of the simulator: its cards are refused at every station that is
     // not a simulator station. Set only by the seed (owner decision 2026-12-03).
     simulatorOnly: boolean('simulator_only').notNull().default(false),
+    // The invoice template of the driver's invoices; null uses the default template.
+    invoiceTemplateId: text('invoice_template_id').references(
+      (): AnyPgColumn => invoiceTemplates.id,
+      { onDelete: 'restrict' },
+    ),
     // The driver's avatar, written only by the driver avatar service:
     // 'generated' with the DiceBear options (@evtivity/lib/account-avatar), or
     // 'image' with the clean S3 object of an uploaded picture. Null: initials.
@@ -108,6 +115,9 @@ export const drivers = pgTable(
   },
   (table) => [
     index('idx_drivers_email').on(table.email),
+    index('idx_drivers_invoice_template_id')
+      .on(table.invoiceTemplateId)
+      .where(sql`invoice_template_id IS NOT NULL`),
     check('drivers_ui_theme_check', sql`"ui_theme" IN ('default', 'soft', 'high-contrast')`),
     check(
       'drivers_avatar_check',
@@ -541,8 +551,32 @@ export const fleets = pgTable(
     monthlySpendLimitCents: integer('monthly_spend_limit_cents'),
     memberMonthlySpendLimitCents: integer('member_monthly_spend_limit_cents'),
     usageAlertPercent: smallint('usage_alert_percent').notNull().default(80),
+    // The invoice template of the fleet's invoices and its members' invoices;
+    // null uses the default template.
+    invoiceTemplateId: text('invoice_template_id').references(
+      (): AnyPgColumn => invoiceTemplates.id,
+      { onDelete: 'restrict' },
+    ),
+    // The line discount of the fleet's and its members' account invoices,
+    // applied at issue and frozen on the lines. Written only by
+    // updateFleetBillingProfile (fleet.service.ts).
+    invoiceDiscountKind: varchar('invoice_discount_kind', { length: 8 }).$type<
+      'percent' | 'fixed'
+    >(),
+    invoiceDiscountPercent: numeric('invoice_discount_percent', { precision: 5, scale: 2 }),
+    invoiceDiscountFixedCents: integer('invoice_discount_fixed_cents'),
+    invoiceDiscountLabel: varchar('invoice_discount_label', { length: 100 }),
   },
   (table) => [
+    index('idx_fleets_invoice_template_id')
+      .on(table.invoiceTemplateId)
+      .where(sql`invoice_template_id IS NOT NULL`),
+    check(
+      'fleets_invoice_discount_check',
+      sql`(${table.invoiceDiscountKind} IS NULL AND ${table.invoiceDiscountPercent} IS NULL AND ${table.invoiceDiscountFixedCents} IS NULL AND ${table.invoiceDiscountLabel} IS NULL)
+        OR (${table.invoiceDiscountKind} = 'percent' AND ${table.invoiceDiscountPercent} BETWEEN 0.01 AND 100 AND ${table.invoiceDiscountFixedCents} IS NULL AND ${table.invoiceDiscountLabel} IS NOT NULL AND length(btrim(${table.invoiceDiscountLabel})) BETWEEN 1 AND 100)
+        OR (${table.invoiceDiscountKind} = 'fixed' AND ${table.invoiceDiscountFixedCents} > 0 AND ${table.invoiceDiscountPercent} IS NULL AND ${table.invoiceDiscountLabel} IS NOT NULL AND length(btrim(${table.invoiceDiscountLabel})) BETWEEN 1 AND 100)`,
+    ),
     check(
       'fleets_payment_terms_days_check',
       sql`${table.paymentTermsDays} IS NULL OR ${table.paymentTermsDays} BETWEEN 0 AND 365`,

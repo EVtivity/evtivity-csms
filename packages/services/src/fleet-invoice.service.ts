@@ -18,7 +18,10 @@ import {
   isValidTimezone,
   taxTotals,
   zonedMidnight,
+  applyInvoiceDiscount,
+  parseInvoiceDiscountRule,
 } from '@evtivity/lib';
+import type { InvoiceDiscountRule } from '@evtivity/lib';
 import {
   insertInvoiceInTransaction,
   sessionCostBreakdown,
@@ -29,6 +32,15 @@ import {
   type SessionForInvoice,
 } from './invoice.service.js';
 import { isInvoiceLanguage } from './invoice-labels.js';
+import {
+  billToFromDriver,
+  blankToNull,
+  driverDisplayName,
+  driverHasBillingAddress,
+} from './invoice-bill-to.js';
+import type { DriverForInvoice, FleetBillTo } from './invoice-bill-to.js';
+export { billToFromDriver, driverHasBillingAddress } from './invoice-bill-to.js';
+export type { DriverForInvoice, FleetBillTo } from './invoice-bill-to.js';
 
 /** A billing period: a calendar month, `YYYY-MM`. */
 export const FLEET_INVOICE_PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -141,24 +153,6 @@ export function dateIn(at: Date, timeZone: string): string {
   return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
-/**
- * The bill-to block snapshotted onto an account invoice (GoBD): the fleet
- * billing profile on a fleet invoice, the driver's billing address on a
- * member invoice.
- */
-export interface FleetBillTo {
-  /** The legal name, else the fleet name; on a member invoice the driver's billing name. */
-  name: string;
-  street: string | null;
-  city: string | null;
-  state: string | null;
-  zip: string | null;
-  country: string | null;
-  taxId: string | null;
-  /** Member invoice: the driver's email at issue, printed after the address lines. */
-  email?: string | null;
-}
-
 /** The fleet fields a fleet invoice reads. */
 export interface FleetForInvoice {
   id: string;
@@ -173,6 +167,8 @@ export interface FleetForInvoice {
   invoiceLanguage: string;
   paymentTermsDays: number | null;
   invoiceDateMode: InvoiceDateMode;
+  /** The line discount of the fleet's account invoices, read under the fleet lock. */
+  discount?: InvoiceDiscountRule | null;
 }
 
 export function billToFromFleet(fleet: FleetForInvoice): FleetBillTo {
@@ -186,56 +182,6 @@ export function billToFromFleet(fleet: FleetForInvoice): FleetBillTo {
     country: fleet.billingCountry,
     taxId: fleet.billingTaxId,
   };
-}
-
-/** The driver fields a member invoice reads. */
-export interface DriverForInvoice {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string | null;
-  language: string;
-  billingName: string | null;
-  billingStreet: string | null;
-  billingCity: string | null;
-  billingState: string | null;
-  billingZip: string | null;
-  billingCountry: string | null;
-}
-
-function blankToNull(value: string | null): string | null {
-  const trimmed = value?.trim() ?? '';
-  return trimmed !== '' ? trimmed : null;
-}
-
-/** The driver's full name, else the email, else the driver id. */
-function driverDisplayName(driver: DriverForInvoice): string {
-  const full = `${driver.firstName} ${driver.lastName}`.trim();
-  return full !== '' ? full : (blankToNull(driver.email) ?? driver.id);
-}
-
-/**
- * The bill-to block of a member invoice: the billing name (else the driver's
- * name), the driver's billing address, no tax ID (private persons), and the
- * driver's email, so an invoice without an address still names its recipient
- * (owner decision: a missing address warns and does not block).
- */
-export function billToFromDriver(driver: DriverForInvoice): FleetBillTo {
-  return {
-    name: blankToNull(driver.billingName) ?? driverDisplayName(driver),
-    street: blankToNull(driver.billingStreet),
-    city: blankToNull(driver.billingCity),
-    state: blankToNull(driver.billingState),
-    zip: blankToNull(driver.billingZip),
-    country: blankToNull(driver.billingCountry),
-    taxId: null,
-    email: blankToNull(driver.email),
-  };
-}
-
-/** A postal address needs at least the street and the city. */
-export function driverHasBillingAddress(driver: DriverForInvoice): boolean {
-  return blankToNull(driver.billingStreet) != null && blankToNull(driver.billingCity) != null;
 }
 
 /** An ended account session of the fleet that no invoice billed yet. */
@@ -456,6 +402,85 @@ function fleetNotFound(): AppError {
 }
 
 /**
+ * The fleet's discount rule as stored (fleets_invoice_discount_check holds its
+ * shape), or null. A stored rule the parser refuses fails the invoice.
+ */
+function discountRuleOfRow(row: Record<string, unknown>): InvoiceDiscountRule | null {
+  const kind = row['invoice_discount_kind'];
+  if (kind == null) return null;
+  const rule = parseInvoiceDiscountRule({
+    kind,
+    percent: row['invoice_discount_percent'],
+    fixedCents:
+      row['invoice_discount_fixed_cents'] == null
+        ? undefined
+        : Number(row['invoice_discount_fixed_cents']),
+    label: row['invoice_discount_label'],
+  });
+  if (rule == null) throw new Error('The fleet invoice discount rule is not valid');
+  return rule;
+}
+
+/**
+ * The lines with the fleet's discount rule applied (applyInvoiceDiscount, the
+ * one function that computes discounts): the discounted net and tax, and the
+ * list amounts and rule frozen on each line. No rule leaves them unchanged.
+ */
+export function discountedLines(lines: LineDraft[], rule: InvoiceDiscountRule | null): LineDraft[] {
+  if (rule == null) return lines;
+  const discounted = applyInvoiceDiscount(
+    lines.map((line) => ({
+      sessionKey: line.sessionId,
+      netCents: line.netCents,
+      taxCents: line.taxCents,
+      taxRate: line.taxRate,
+    })),
+    rule,
+  );
+  return lines.map((line, i) => {
+    const result = discounted[i];
+    if (result == null) throw new Error('Discount result missing for an invoice line');
+    return {
+      ...line,
+      netCents: result.netCents,
+      taxCents: result.taxCents,
+      discount: {
+        listNetCents: result.listNetCents,
+        listTaxCents: result.listTaxCents,
+        discountCents: result.discountCents,
+        rule,
+      },
+    };
+  });
+}
+
+/**
+ * The per-driver totals of an issued invoice from its lines as issued (after
+ * the discount): the session and energy counts of the plan, the net, tax and
+ * gross summed from the discounted lines of each driver.
+ */
+export function driverTotalsOfLines(
+  planned: FleetInvoiceDriverTotal[],
+  lines: LineDraft[],
+): FleetInvoiceDriverTotal[] {
+  const byKey = new Map<string, LineDraft[]>();
+  for (const line of lines) {
+    const meta = line.metadata as { driverId?: string; fleetCard?: boolean };
+    const key = driverKey(meta.driverId ?? null, meta.fleetCard === true);
+    byKey.set(key, [...(byKey.get(key) ?? []), line]);
+  }
+  return planned.map((driver) => {
+    const sums = taxTotals(byKey.get(driverKey(driver.driverId, driver.fleetCards)) ?? []);
+    return {
+      ...driver,
+      netCents: sums.netCents,
+      taxCents: sums.taxCents,
+      totalCents: sums.grossCents,
+    };
+  });
+}
+
+/**
  * The fleet's billing profile. `lock` takes the fleet row (`FOR UPDATE`) in
  * the caller's transaction: generations of one fleet then run one after the
  * other, and the profile cannot change while the invoice snapshots it.
@@ -468,7 +493,8 @@ async function loadFleet(
   const rows = (await executor.execute(sql`
     SELECT id, name, billing_legal_name, billing_street, billing_city, billing_state,
            billing_zip, billing_country, billing_tax_id, invoice_language, payment_terms_days,
-           invoice_date_mode
+           invoice_date_mode, invoice_discount_kind, invoice_discount_percent::text AS invoice_discount_percent,
+           invoice_discount_fixed_cents, invoice_discount_label
     FROM fleets WHERE id = ${fleetId}
     ${lock ? sql`FOR UPDATE` : sql``}
   `)) as unknown as Array<Record<string, unknown>>;
@@ -491,6 +517,7 @@ async function loadFleet(
     invoiceLanguage: text('invoice_language') ?? 'en',
     paymentTermsDays: row['payment_terms_days'] == null ? null : Number(row['payment_terms_days']),
     invoiceDateMode: row['invoice_date_mode'] === 'period_end' ? 'period_end' : 'run_date',
+    discount: discountRuleOfRow(row),
   };
 }
 
@@ -799,6 +826,11 @@ export interface FleetInvoicePreview {
   /** The fleet's live invoice of the period; generating again is refused while it exists. */
   existingInvoice: FleetPeriodInvoice | null;
   /**
+   * True when the fleet has a line discount rule: the amounts above are list
+   * amounts before the discount, which the invoice applies when it is issued.
+   */
+  beforeDiscount: boolean;
+  /**
    * Member invoices of the period: each driver with unbilled member-billed
    * sessions with a cost or a live member invoice of the period, ordered by
    * name. The totals above cover the fleet's own sessions only.
@@ -847,6 +879,7 @@ export async function previewFleetInvoice(
     excluded: plan.excluded.slice(0, FLEET_INVOICE_EXCLUDED_LIMIT),
     excludedCount: plan.excluded.length,
     existingInvoice,
+    beforeDiscount: fleet.discount != null,
     members,
   };
 }
@@ -1111,11 +1144,13 @@ async function issueAccountInvoice(
       if (plan.sessions.length === 0) throw nothingToBillError(target);
 
       const billTo = driver != null ? billToFromDriver(driver) : billToFromFleet(fleet);
+      const issuedLines = discountedLines(plan.lines, fleet.discount ?? null);
       const language = driver != null ? driver.language : fleet.invoiceLanguage;
       const created: InvoiceWithLineItems = await insertInvoiceInTransaction(tx, {
         driverId: driver?.id ?? null,
         currency,
-        lines: plan.lines,
+        // The rule read under the fleet row lock above.
+        lines: issuedLines,
         chargedCents: plan.totalCents,
         status: 'issued',
         paymentTermsDays: fleet.paymentTermsDays,
@@ -1132,7 +1167,8 @@ async function issueAccountInvoice(
       });
       const result: FleetInvoiceResult = {
         ...created,
-        drivers: plan.drivers,
+        // What each driver is billed on this invoice, after the discount.
+        drivers: driverTotalsOfLines(plan.drivers, issuedLines),
         excluded: plan.excluded.slice(0, FLEET_INVOICE_EXCLUDED_LIMIT),
         excludedCount: plan.excluded.length,
       };

@@ -54,6 +54,7 @@ interface Driver {
   portalAccess?: PortalAccess;
   billing?: DriverBilling;
   avatar?: AvatarData | null;
+  invoiceTemplateId?: string | null;
 }
 
 interface DriverToken {

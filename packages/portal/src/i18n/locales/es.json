@@ -1114,7 +1114,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "La potencia mínima solo se aplica a los EVSE de CC y esta estación no tiene ninguno. Las sesiones de CA mantienen su mínimo de 6 A.",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Junto con las potencias mínimas de CC de todas las demás estaciones bajo {{nodeName}}, la potencia mínima ({{minPowerKw}} kW) supera su capacidad continua ({{capacityKw}} kW).",
     "SITE_SIMULATION_RUNNING": "Ya hay una simulación en curso en esta ubicación.",
-    "SITE_SIMULATION_UNAVAILABLE": "Esta ubicación no puede ejecutar una simulación ahora."
+    "SITE_SIMULATION_UNAVAILABLE": "Esta ubicación no puede ejecutar una simulación ahora.",
+    "INVOICE_TEMPLATE_NOT_FOUND": "Plantilla de factura no encontrada",
+    "INVOICE_TEMPLATE_ARCHIVED": "La plantilla de factura está archivada. Restáurela antes de modificarla.",
+    "INVOICE_TEMPLATE_IN_USE": "La plantilla de factura es la predeterminada, una plantilla del sistema o está asignada a una flota o conductor, por lo que no se puede archivar.",
+    "INVOICE_LETTERHEAD_REJECTED": "Se rechazó el membrete. Suba un PDF de una o dos páginas A4 sin formularios, enlaces, scripts, adjuntos ni cifrado.",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "El PDF del membrete supera los 2 MB."
   },
   "validation": {
     "required": "Este campo es obligatorio",
@@ -1553,7 +1558,10 @@
       "paid": "Pagada",
       "void": "Anulada",
       "credited": "Acreditada"
-    }
+    },
+    "discountRow": "Descuento: {{label}}",
+    "listSubtotal": "Subtotal antes de descuentos",
+    "discountsTotal": "Descuentos"
   },
   "factorProof": {
     "addFactorHint": "Confirme su identidad antes de añadir un segundo factor.",

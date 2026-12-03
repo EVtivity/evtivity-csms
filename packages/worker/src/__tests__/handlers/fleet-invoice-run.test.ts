@@ -201,16 +201,16 @@ describe('fleetInvoiceRunHandler', () => {
     defaults(0, 0, 0);
     await fleetInvoiceRunHandler(log);
     expect(services.sendFleetInvoiceRunFailureDigests).toHaveBeenCalledWith(
-      { templatesDirs: ['/templates'] },
+      { templatesDirs: ['/templates'], loadStorage: expect.any(Function) as unknown },
       log,
     );
     expect(services.sendFleetInvoiceOverdueNotices).toHaveBeenCalledWith(
-      { templatesDirs: ['/templates'] },
+      { templatesDirs: ['/templates'], loadStorage: expect.any(Function) as unknown },
       log,
       expect.any(Date),
     );
     expect(services.sendMemberInvoiceOverdueNotices).toHaveBeenCalledWith(
-      { templatesDirs: ['/templates'] },
+      { templatesDirs: ['/templates'], loadStorage: expect.any(Function) as unknown },
       log,
       expect.any(Date),
     );

@@ -2427,7 +2427,8 @@
         "stationConfig": "充電樁設定",
         "smartCharging": "智慧充電",
         "ai": "AI",
-        "conformance": "合規測試"
+        "conformance": "合規測試",
+        "invoiceTemplates": "發票範本"
       },
       "aiUsage": "AI 用量",
       "aiMcp": "MCP 存取"
@@ -2657,7 +2658,24 @@
       "recipientTitleFleet": "向車隊開票",
       "recipientConfirmFleet": "從現在開始的工作階段計入車隊發票。已開始的工作階段仍在各駕駛員的發票上。每位受影響的駕駛員都會收到通知。",
       "recipientChange": "變更",
-      "oldProcessRecent": "舊版本的程序直到最近仍在執行。您可以從 {{time}} 起變更此設定。"
+      "oldProcessRecent": "舊版本的程序直到最近仍在執行。您可以從 {{time}} 起變更此設定。",
+      "discount": {
+        "title": "發票折扣",
+        "help": "對此車隊及其成員的帳戶發票的每一行套用的折扣，在開立時生效。已開立的發票保留原折扣。",
+        "kind": "折扣",
+        "none": "無折扣",
+        "percent": "每行百分比",
+        "fixed": "每次工作階段固定金額",
+        "percentLabel": "百分比",
+        "amountLabel": "每次工作階段金額（未稅）",
+        "labelLabel": "折扣名稱",
+        "labelHelp": "列印在每一折扣行下方，1 到 100 個字元。",
+        "percentInvalid": "請輸入 0.01 到 100 之間、最多兩位小數的百分比。",
+        "amountInvalid": "請輸入大於 0、最多兩位小數的金額。",
+        "labelInvalid": "請輸入 1 到 100 個字元的名稱。",
+        "examplePercent": "範例：一行未稅 {{net}} 折扣 {{discount}}，計費未稅 {{after}}。",
+        "exampleFixed": "範例：每次工作階段最多減免未稅 {{discount}}，分攤到各行，不超過其未稅金額。"
+      }
     },
     "billingProfile": {
       "title": "帳單資料",
@@ -2723,6 +2741,7 @@
       "total": "合計",
       "driver": "駕駛員",
       "noUnbilled": "本月沒有有費用的未開立發票工作階段。",
+      "beforeDiscount": "金額為車隊折扣前的金額。發票在開立時套用折扣。",
       "excludedTitle": "未計入發票（{{count}}）",
       "excludedReasons": {
         "other_currency": "其他幣別",
@@ -3501,7 +3520,17 @@
     "sitesCellular": "設為行動網路的充電站",
     "webhookSigning": "Webhook 簽章密鑰",
     "simHologramKey": "Hologram API 金鑰",
-    "simOneNceSecret": "1NCE 用戶端密鑰"
+    "simOneNceSecret": "1NCE 用戶端密鑰",
+    "deploymentValues": {
+      "title": "部署值",
+      "lastRun": "上次套用",
+      "notRun": "Helm 或 CDK 設定作業尚未執行。",
+      "applied": "已設定的部署設定",
+      "appliedList_other": "{{count}} 項設定：{{keys}}",
+      "ignoredSettings": "已忽略的設定",
+      "ignored": "已忽略；將在 v0.2.0 中移除",
+      "setIn": "請在 {{place}} 中設定。"
+    }
   },
   "settings": {
     "title": "設定",
@@ -3607,10 +3636,15 @@
     "pdfBrandingSaveFailed": "無法儲存 PDF 設定。",
     "invoiceSeller": "發票開立方資訊",
     "invoiceSellerDescription": "列印在每張發票和貸項通知單 PDF 的開立方區塊，位於上方的公司名稱和地址之下。留空的欄位不會出現在發票上。",
-    "invoiceSellerTaxId": "統一編號",
-    "invoiceSellerTaxIdHelp": "您的營業稅籍編號或統一編號。",
-    "invoiceSellerTaxIdLabel": "統一編號標籤",
-    "invoiceSellerTaxIdLabelHelp": "列印在統一編號之前，例如「VAT ID」。留空則以發票語言列印「統一編號」。",
+    "invoiceSellerVatId": "加值稅號",
+    "invoiceSellerVatIdHelp": "您的加值稅識別號碼，以兩個字母的國家代碼開頭，例如 DE123456789。在發票上以發票語言列印為「加值稅號」。",
+    "invoiceSellerTaxNumber": "稅籍編號",
+    "invoiceSellerTaxNumberHelp": "稅務機關核發給您的稅籍編號，或不含國家代碼的統一編號。在加值稅號下方單獨一行列印。",
+    "invoiceSellerVatIdLabel": "加值稅號標籤",
+    "invoiceSellerVatIdLabelHelp": "列印在加值稅號前面的標籤，在所有發票語言中均依您輸入的內容原樣列印。此欄位為空白時，發票以發票語言列印範本標籤，例如「加值稅號」或「VAT ID」。",
+    "invoiceSellerTaxNumberLabel": "稅籍編號標籤",
+    "invoiceSellerTaxNumberLabelHelp": "列印在稅籍編號前面的標籤，在所有發票語言中均依您輸入的內容原樣列印，例如「EIN」。此欄位為空白時，發票以發票語言列印範本標籤，例如「稅號」或「Tax ID」。",
+    "invoiceSellerVatIdInvalid": "請輸入兩個字母的國家代碼，後接 2 到 14 個字母或數字，例如 DE123456789，或留空。",
     "invoiceSellerRegistrationNumber": "公司登記字號",
     "invoiceSellerEmail": "發票聯絡電子郵件",
     "invoiceSellerPhone": "發票聯絡電話",
@@ -4547,6 +4581,39 @@
       "unitsEnabled": "啟用充電樁單元",
       "unitsEnabledDesc": "允許充電樁將其 EVSE 分組為實體單元，例如同一個 OCPP 連線下的主機和擴充箱。每個充電樁隨後都有一個核取方塊，用於表示它有多個實體單元。此設定關閉時，任何充電樁都不能使用單元。只有在沒有充電樁使用單元時才能關閉此設定。",
       "unitsOffEffect": "任何充電樁都不能使用單元，使用充電樁單元開關和所有單元控制項都會隱藏。"
+    },
+    "invoicePaymentQrFallback": "非 EPC 付款 QR 碼",
+    "invoicePaymentQrFallbackHelp": "一段文字或 https:// 連結，在無 EPC QR 碼的未結發票上（其他幣別、無 IBAN 或 EPC 已關閉）列印為 QR 碼。變數 {invoiceNumber}、{amount} 和 {currency} 會被填入。留空則不列印 QR 碼。",
+    "invoicePaymentQrFallbackInvalid": "請輸入一行文字或不超過 300 個字元的 https:// 連結，只能使用變數 {invoiceNumber}、{amount} 和 {currency}。",
+    "invoiceAttachPdf": "在駕駛員發票郵件中附加 PDF",
+    "invoiceAttachPdfHelp": "隨駕駛員發票郵件寄送發票或貸項通知單 PDF。此設定關閉時，郵件改為連結到發票。",
+    "ocppOfflineCommandTtl": "離線命令過期時間（小時）",
+    "ocppOfflineCommandTtlHelp": "發給離線充電樁的命令在佇列中等待的時長。充電樁在此時間內重新連線時會收到該命令；超過此時間後命令將被捨棄。",
+    "ocppOfflineCommandTtlRange": "請輸入 {{min}} 到 {{max}} 之間的整數小時。",
+    "maintenanceMessage": {
+      "title": "維護訊息",
+      "description": "充電站維護期間沒有自訂訊息時，充電樁螢幕顯示的訊息。",
+      "template": "預設訊息",
+      "templateHelp": "可以使用以下預留位置：{{placeholders}}。",
+      "tooLong": "訊息最多 {{max}} 個字元。"
+    },
+    "portalRegistration": {
+      "tab": "駕駛註冊",
+      "title": "駕駛註冊",
+      "description": "選擇駕駛是否可以自行建立帳戶。",
+      "enabled": "允許駕駛註冊",
+      "enabledDesc": "允許駕駛在駕駛入口網站和行動應用程式中自行建立帳戶。此設定關閉時，駕駛無法註冊，由營運人員建立駕駛帳戶。",
+      "offEffect": "駕駛將無法再自行建立帳戶。現有駕駛仍可登入。"
+    },
+    "smartChargingDefaults": {
+      "title": "ISO 15118 充電曲線",
+      "description": "ISO 15118 車輛回報其充電需求時，CSMS 傳送的充電曲線。",
+      "iso15118": "根據充電需求傳送曲線",
+      "iso15118Help": "根據車輛回報的充電需求（例如所需電量和出發時間）產生並傳送充電曲線。此設定關閉時，CSMS 不會傳送此類曲線。",
+      "iso15118OffEffect": "CSMS 將停止傳送根據車輛充電需求產生的充電曲線。",
+      "defaultMaxPower": "預設車輛最大功率（W）",
+      "defaultMaxPowerHelp": "車輛未回報功率上限時，充電曲線假定的車輛功率上限。連接器的最大功率仍然適用。",
+      "defaultMaxPowerRange": "請輸入 {{min}} 到 {{max}} 之間的整數瓦數。"
     }
   },
   "pnc": {
@@ -5356,7 +5423,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "最低功率僅適用於直流 EVSE，此充電樁沒有直流 EVSE。交流工作階段保持 6 A 的下限。",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充電樁的直流最低功率，最低功率（{{minPowerKw}} kW）超過其持續容量（{{capacityKw}} kW）。",
     "SITE_SIMULATION_RUNNING": "此充電站已有模擬正在執行。",
-    "SITE_SIMULATION_UNAVAILABLE": "此充電站現在無法執行模擬。"
+    "SITE_SIMULATION_UNAVAILABLE": "此充電站現在無法執行模擬。",
+    "INVOICE_TEMPLATE_NOT_FOUND": "找不到發票範本",
+    "INVOICE_TEMPLATE_ARCHIVED": "發票範本已封存。請先還原再修改。",
+    "INVOICE_TEMPLATE_IN_USE": "該發票範本是預設範本、系統範本或已指派給車隊或駕駛員，無法封存。",
+    "INVOICE_LETTERHEAD_REJECTED": "信紙被拒絕。請上傳一到兩頁 A4 的 PDF，不得包含表單、連結、指令碼、附件或加密。",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "信紙 PDF 超過 2 MB。"
   },
   "logs": {
     "title": "日誌",
@@ -7047,7 +7119,11 @@
       "departures_imported": "已匯入出發",
       "password_rotated": "已設定新密碼",
       "requests_applied": "已套用充電請求",
-      "auth_locked": "登入已鎖定"
+      "auth_locked": "登入已鎖定",
+      "archived": "已封存",
+      "default_changed": "預設已變更",
+      "restored": "已還原",
+      "revision_created": "已儲存版本"
     },
     "entities": {
       "site": "充電站",
@@ -7087,7 +7163,8 @@
       "sim": "SIM 卡",
       "payment_terminal": "支付終端機",
       "vehicle_departure": "車輛出發",
-      "depot_system": "巴士車場系統"
+      "depot_system": "巴士車場系統",
+      "invoice_template": "發票範本"
     },
     "actors": {
       "operator": "營運商",
@@ -7311,7 +7388,22 @@
     "driver": "駕駛員",
     "viaFleet": "經由車隊",
     "viaFleetBadge": "經由 {{fleet}}",
-    "confirmResendMember": "將此發票連同 PDF 傳送給駕駛員？"
+    "confirmResendMember": "將此發票連同 PDF 傳送給駕駛員？",
+    "compliance": {
+      "invoiceTitle": "發票內容缺失",
+      "settingsTitle": "發票內容缺失",
+      "problems": {
+        "seller_name_missing": "缺少公司名稱。",
+        "seller_address_missing": "缺少公司的街道或城市。",
+        "seller_tax_id_missing": "未設定加值稅號或稅籍編號。",
+        "recipient_address_missing": "缺少收件人的街道或城市。",
+        "service_period_missing": "服務期間不明。",
+        "zero_rate_note_missing": "有一行稅率為 0%，但發票範本沒有免稅說明。"
+      }
+    },
+    "discountRow": "折扣：{{label}}",
+    "listSubtotal": "折扣前小計",
+    "discountsTotal": "折扣"
   },
   "authFooter": {
     "privacyPolicy": "隱私政策",
@@ -8640,6 +8732,239 @@
         "refused": "充電樁拒絕了其限值。",
         "no_answer": "充電樁未回應。"
       }
+    }
+  },
+  "invoiceTemplates": {
+    "title": "發票範本",
+    "description": "範本決定發票和貸項通知單 PDF 的樣式、顏色、字型、數字格式、內文區塊、表格欄位以及各語言的標籤和文字。已開立的發票保留開立時的範本版本。",
+    "newTemplate": "新增範本",
+    "name": "名稱",
+    "nameRequired": "請輸入名稱。",
+    "startFrom": "起始範本",
+    "style": "樣式",
+    "styles": {
+      "classic": "經典",
+      "modern": "現代"
+    },
+    "default": "預設",
+    "system": "系統",
+    "archived": "已封存",
+    "live": "啟用",
+    "showArchived": "顯示已封存",
+    "showArchivedHelp": "勾選此項以同時列出已封存的範本。",
+    "revision": "版本",
+    "revisionValue": "第 {{revision}} 版",
+    "updatedAt": "更新時間",
+    "statusColumn": "狀態",
+    "noTemplates": "沒有發票範本。",
+    "makeDefault": "設為預設",
+    "archive": "封存",
+    "restore": "還原",
+    "archiveTitle": "封存範本",
+    "archiveConfirm": "新發票將無法再指派此範本。已開立的發票保留該範本。",
+    "assignedCount": "被 {{fleets}} 個車隊和 {{drivers}} 位駕駛員使用。",
+    "tabs": {
+      "editor": "編輯器",
+      "history": "歷史",
+      "edit": "編輯",
+      "preview": "預覽"
+    },
+    "sections": {
+      "style": "樣式",
+      "blocks": "內文區塊",
+      "blocksHelp": "頁首下方各區塊的順序。顯示或隱藏一個區塊，並上下移動它。",
+      "columns": "明細表欄位",
+      "columnsHelp": "明細表的欄位，4 到 10 欄，依序排列。描述、數量、稅率和金額一律列印。",
+      "labels": "標籤",
+      "labelsHelp": "各語言在發票上列印的措辭。恢復預設可還原標準措辭。",
+      "texts": "文字"
+    },
+    "accentColor": "強調色",
+    "accentColorHelp": "現代樣式中標題、表頭和頂部色條的顏色。",
+    "font": "字型",
+    "fonts": {
+      "helvetica": "Helvetica",
+      "notoSans": "Noto Sans"
+    },
+    "fontHelp": "Noto Sans 也可列印擴充拉丁、希臘和西里爾字母。中文發票一律使用 Noto Sans CJK。",
+    "numberFormat": "數字格式",
+    "numberFormats": {
+      "language": "與發票語言一致",
+      "dotComma": "1.234,56",
+      "commaDot": "1,234.56",
+      "spaceComma": "1 234,56",
+      "apostropheDot": "1'234.56"
+    },
+    "numberFormatExample": "範例：{{amount}}",
+    "logoPosition": "標誌位置",
+    "logoPositions": {
+      "left": "左",
+      "right": "右"
+    },
+    "logoPositionHelp": "現代樣式繪製標誌的位置。經典樣式一律將其繪製在左側。",
+    "addressPreset": "地址視窗",
+    "addressPresets": {
+      "standard": "標準",
+      "din5008A": "DIN 5008 A 型",
+      "din5008B": "DIN 5008 B 型"
+    },
+    "addressPresetUnverified": "DIN 5008 位置為常見公開值，尚未對照標準核實。使用前請用開窗信封檢查一張列印的發票。",
+    "smallInvoiceProfile": "250 歐元以下的小額發票",
+    "smallInvoiceProfileHelp": "勾選此項後，毛額不超過 250 歐元的歐元發票將省略收件人和開立方稅號，符合 § 33 UStDV 的規定。",
+    "sellerOnLetterhead": "開立方資訊在信紙上",
+    "sellerOnLetterheadHelp": "當信紙已印有公司名稱、地址和稅號時勾選此項；發票將省略開立方區塊。需要設定信紙。",
+    "letterhead": "信紙",
+    "letterheadHelp": "一個 PDF，一到兩頁 A4，最大 2 MB。第 1 頁置於發票第一頁之下，第 2 頁（否則第 1 頁）置於後續各頁之下。",
+    "letterheadUpload": "上傳信紙",
+    "letterheadRemove": "移除信紙",
+    "letterheadSet": "已設定信紙。",
+    "letterheadNone": "無信紙。",
+    "letterheadStorageMissing": "請在 設定 > 整合 中設定檔案儲存以上傳信紙。",
+    "letterheadRefused": "信紙被拒絕：{{reason}}",
+    "letterheadReasons": {
+      "not_uploaded": "上傳未到達。",
+      "not_a_pdf": "檔案不是 PDF。",
+      "encrypted": "PDF 已加密。",
+      "too_many_pages": "超過兩頁。",
+      "unreadable": "無法讀取 PDF。",
+      "not_a4": "有頁面不是 A4。",
+      "active_content": "包含表單、連結、指令碼或附件。",
+      "not_own_upload": "上傳屬於其他使用者。",
+      "too_large": "檔案超過 2 MB。"
+    },
+    "letterheadTopMm": "內容上方留白（公釐）",
+    "letterheadBottomMm": "內容下方留白（公釐）",
+    "letterheadMarginHelp": "為信紙自身的頁首和頁尾留出空間，0 到 100 公釐。",
+    "letterheadMarginInvalid": "請輸入 0 到 100 的整數。",
+    "blocks": {
+      "introText": "開頭文字",
+      "sessionTable": "明細表",
+      "taxSummary": "稅額明細",
+      "totals": "合計",
+      "paymentDetails": "付款資訊",
+      "paymentQr": "付款 QR 碼",
+      "closingText": "結尾文字",
+      "creditNoteReference": "貸項通知單說明"
+    },
+    "lockedBlock": "§ 14 UStG 要求：此區塊一律列印。",
+    "lockedColumn": "§ 14 UStG 要求：此欄一律列印。",
+    "showBlock": "顯示 {{name}}",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "columnsMax": "最多可列印 10 欄。",
+    "columns": {
+      "description": "描述",
+      "date": "日期",
+      "startTime": "開始時間",
+      "endTime": "結束時間",
+      "duration": "時長",
+      "site": "充電站",
+      "station": "充電樁",
+      "unit": "單元",
+      "evse": "EVSE",
+      "connector": "插頭",
+      "token": "RFID 卡",
+      "driver": "駕駛員",
+      "energyKwh": "電量（千瓦時）",
+      "pricePerKwh": "每千瓦時價格",
+      "quantity": "數量",
+      "unitPrice": "單價",
+      "energyFee": "電量費",
+      "timeFee": "時長費",
+      "sessionFee": "啟動費",
+      "idleFee": "佔位費",
+      "net": "金額",
+      "taxRate": "稅率",
+      "tax": "稅額",
+      "gross": "含稅金額",
+      "transactionId": "交易",
+      "tariff": "費率"
+    },
+    "showColumn": "列印 {{name}}",
+    "language": "發票語言",
+    "languages": {
+      "en": "英語",
+      "de": "德語",
+      "es": "西班牙語",
+      "zh": "簡體中文",
+      "zh-TW": "繁體中文"
+    },
+    "resetLabel": "恢復預設",
+    "textFields": {
+      "intro": "開頭文字",
+      "closing": "結尾文字",
+      "footer": "頁尾文字"
+    },
+    "footerHelp": "留空：列印 設定 > 公司 中的 PDF 頁尾。",
+    "zeroRateNote": "0% 稅率免稅說明",
+    "zeroRateNoteHelp": "當某行稅率為 0% 時列印在稅額明細下方，例如適用的免稅規定。",
+    "insertVariable": "插入變數",
+    "variables": {
+      "customerName": "客戶名稱",
+      "invoiceNumber": "發票編號",
+      "issueDate": "開立日期",
+      "serviceDate": "服務期間",
+      "periodLabel": "帳單月份",
+      "dueDate": "到期日",
+      "total": "合計",
+      "companyName": "公司名稱",
+      "fleetName": "車隊名稱"
+    },
+    "saveFailed": "無法儲存範本。",
+    "problemsTitle": "儲存前請修正",
+    "warningsTitle": "請檢查",
+    "codes": {
+      "locked_block_hidden": "{{subject}} 一律列印，無法隱藏。",
+      "locked_column_missing": "{{subject}} 欄一律列印，無法移除。",
+      "seller_details_need_letterhead": "只有設定了信紙，開立方資訊才能交由信紙列印。",
+      "unknown_variable": "{{subject}} 使用了不存在的變數。",
+      "raw_variable": "{{subject}} 使用了三層大括號的變數，請使用兩層。",
+      "template_not_allowed": "{{subject}} 使用了不允許或未閉合的範本功能。",
+      "document_too_large": "範本超過 64 KB。",
+      "letterhead_not_found": "信紙不存在，請重新上傳。",
+      "too_many_lines": "預覽最多顯示 500 行的發票。",
+      "invalid_setting": "{{subject}} 不是可儲存的值。",
+      "accent_low_contrast": "強調色在白色背景上的對比度低於 4.5:1。現代樣式用它列印標題、表頭和各區段標題，請選擇更深的顏色。",
+      "label_empty": "{{subject}} 為空。每個標籤都會列印，必須填寫文字。",
+      "zero_rate_note_empty": "部分啟用的費率按 0% 稅率計費，以下語言的 0% 稅率免稅說明為空：{{subject}}。",
+      "din_preset_unverified": "DIN 5008 位置尚未對照標準核實。",
+      "seller_details_on_letterhead": "開立方資訊由信紙列印：請確認信紙包含名稱、地址和稅號。"
+    },
+    "preview": {
+      "title": "即時預覽",
+      "source": "預覽資料",
+      "samples": {
+        "driver": "範例駕駛員發票",
+        "fleet": "範例車隊發票",
+        "member": "範例成員發票",
+        "creditNote": "範例貸項通知單",
+        "small": "範例小額發票",
+        "long": "40 行範例發票",
+        "invoice": "真實發票"
+      },
+      "invoiceNumber": "發票編號",
+      "invoiceNotFound": "沒有已開立的發票使用此編號。",
+      "updating": "正在更新",
+      "download": "下載測試 PDF",
+      "morePages": "測試 PDF 中還有 {{count}} 頁",
+      "pageLabel": "第 {{page}} 頁",
+      "drawFailed": "無法繪製預覽。",
+      "failed": "無法產生預覽。",
+      "rateLimited": "預覽次數過多，稍後將產生下一個。",
+      "open": "預覽發票",
+      "dialogTitle": "發票預覽",
+      "dialogHelp": "預設發票範本套用於範例駕駛員發票，使用此表單的值，即使尚未儲存。"
+    },
+    "settingsCard": {
+      "description": "設計發票 PDF，為車隊和駕駛員指派範本，並查看即時預覽。",
+      "open": "管理範本"
+    },
+    "assignment": {
+      "label": "發票範本",
+      "default": "預設範本",
+      "fleetHelp": "此車隊及其成員發票使用的範本。已開立的發票保留原範本。",
+      "driverHelp": "此駕駛員發票使用的範本。已開立的發票保留原範本。",
+      "saveFailed": "無法變更發票範本。"
     }
   }
 }

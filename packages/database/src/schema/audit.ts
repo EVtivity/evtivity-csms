@@ -1276,6 +1276,40 @@ export const eventAlertRuleAuditLog = pgTable(
 // Report schedule audit (v0.1.46, 0475): schedule changes, and a generated,
 // downloaded or deleted report as 'report_generated', 'report_downloaded' or
 // 'report_deleted' (the report id in notes).
+// Invoice template audit (v0.1.53): template created, a revision saved (its id
+// and number, never the document), the default changed, archived or restored.
+export const invoiceTemplateAuditActionEnum = pgEnum('invoice_template_audit_action', [
+  'created',
+  'revision_created',
+  'default_changed',
+  'archived',
+  'restored',
+]);
+
+export const invoiceTemplateAuditLog = pgTable(
+  'invoice_template_audit_log',
+  {
+    id: serial('id').primaryKey(),
+    invoiceTemplateId: text('invoice_template_id'),
+    invoiceTemplateIdSnapshot: text('invoice_template_id_snapshot').notNull(),
+    action: invoiceTemplateAuditActionEnum('action').notNull(),
+    actor: auditActorEnum('actor').notNull(),
+    actorUserId: text('actor_user_id'),
+    actorDriverId: text('actor_driver_id'),
+    actorApiKeyId: text('actor_api_key_id'),
+    actorLabel: varchar('actor_label', { length: 100 }),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    notes: text('notes'),
+    viaAi: jsonb('via_ai'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_invoice_template_audit_entity_id').on(table.invoiceTemplateId),
+    index('idx_invoice_template_audit_created_at').on(table.createdAt),
+  ],
+);
+
 export const reportScheduleAuditActionEnum = pgEnum('report_schedule_audit_action', [
   'created',
   'updated',
@@ -1499,6 +1533,7 @@ export const AUDIT_TABLES = {
   payment_terminal: paymentTerminalAuditLog,
   vehicle_departure: vehicleDepartureAuditLog,
   depot_system: depotSystemAuditLog,
+  invoice_template: invoiceTemplateAuditLog,
 } as const;
 
 export type AuditEntityType = keyof typeof AUDIT_TABLES;

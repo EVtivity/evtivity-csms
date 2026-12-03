@@ -224,9 +224,15 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
     COMPANY_INVOICE_EMAIL_KEY: actual.COMPANY_INVOICE_EMAIL_KEY,
     isInvoiceSellerSettingKey: actual.isInvoiceSellerSettingKey,
     normalizeInvoiceSellerSetting: actual.normalizeInvoiceSellerSetting,
+    REMOVED_INVOICE_SELLER_SETTING_KEYS: actual.REMOVED_INVOICE_SELLER_SETTING_KEYS,
+    COMPANY_VAT_ID_KEY: actual.COMPANY_VAT_ID_KEY,
     COMPANY_BIC_KEY: actual.COMPANY_BIC_KEY,
     COMPANY_IBAN_KEY: actual.COMPANY_IBAN_KEY,
     INVOICE_EPC_QR_ENABLED_KEY: actual.INVOICE_EPC_QR_ENABLED_KEY,
+    INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY: actual.INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY,
+    INVOICE_PAYMENT_QR_FALLBACK_KEY: actual.INVOICE_PAYMENT_QR_FALLBACK_KEY,
+    PAYMENT_QR_FALLBACK_MAX_LENGTH: actual.PAYMENT_QR_FALLBACK_MAX_LENGTH,
+    normalizePaymentQrFallback: actual.normalizePaymentQrFallback,
     INVOICE_PAYMENT_MAX_LENGTHS: actual.INVOICE_PAYMENT_MAX_LENGTHS,
     isInvoicePaymentSettingKey: actual.isInvoicePaymentSettingKey,
     normalizeInvoicePaymentSetting: actual.normalizeInvoicePaymentSetting,
@@ -442,14 +448,14 @@ describe('Settings routes - full coverage', () => {
     it('returns the QR code icon as qrCodeIcon', async () => {
       setupDbResults([
         { key: 'company.name', value: 'Acme Charging' },
-        { key: 'qr_code_icon', value: '<svg/>' },
+        { key: 'company.qrCodeIcon', value: '<svg/>' },
       ]);
       const res = await app.inject({ method: 'GET', url: '/portal/branding' });
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.qrCodeIcon).toBe('<svg/>');
       expect(body.name).toBe('Acme Charging');
-      expect(body).not.toHaveProperty('qr_code_icon');
+      expect(body).not.toHaveProperty('company.qrCodeIcon');
     });
 
     it('converts non-string values to empty string', async () => {

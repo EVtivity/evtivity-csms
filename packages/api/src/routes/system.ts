@@ -27,6 +27,11 @@ import { APP_VERSION } from '../lib/app-version.js';
 import { activePaymentProvider } from '../lib/payments.js';
 import { config } from '../lib/config.js';
 import { storedSecretDecrypts } from '../lib/settings-crypto.js';
+import {
+  DEPLOYMENT_VALUES_SETTING_KEY,
+  deploymentValuesSchema,
+  parseDeploymentValues,
+} from '../lib/deployment-values.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -52,6 +57,7 @@ function envHasValue(key: string): boolean {
 }
 
 const INTEGRATION_SETTING_KEYS = [
+  DEPLOYMENT_VALUES_SETTING_KEY,
   'payments.provider',
   'stripe.secretKeyEnc',
   'adyen.apiKeyEnc',
@@ -341,6 +347,11 @@ const systemInfoResponse = z
       })
       .loose()
       .describe('Configured-status flags for secrets (no secret values are returned)'),
+    deploymentValues: deploymentValuesSchema
+      .nullable()
+      .describe(
+        'The last run of the Helm or CDK settings job: the deployment settings it wrote and the settings it ignored, key names only; null before the first run',
+      ),
   })
   .loose();
 
@@ -507,6 +518,7 @@ export function systemRoutes(app: FastifyInstance): void {
             integration.get('sim.1nce.clientSecretEnc'),
           ),
         },
+        deploymentValues: parseDeploymentValues(integration.get(DEPLOYMENT_VALUES_SETTING_KEY)),
       };
     },
   );

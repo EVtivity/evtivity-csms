@@ -128,7 +128,6 @@ export function LayoutLoadWindow({
                 currentKw={s.currentDrawKw}
                 limitKw={s.allocatedLimitKw ?? 0}
                 maxKw={s.stationMaxKw ?? 0}
-                colorScale="limit"
               />
             </div>
           ))

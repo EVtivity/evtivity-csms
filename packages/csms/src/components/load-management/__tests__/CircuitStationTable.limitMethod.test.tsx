@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -72,6 +72,12 @@ afterEach(() => {
 });
 
 describe('CircuitStationTable limit method', () => {
+  // The Charging Limit Check dialog loads lazily: import its module graph once here, so the
+  // click in the test only renders it (a first import under a busy run outlasted findBy's wait).
+  beforeAll(async () => {
+    await import('@/components/station/limit-check/LimitCheckDialog');
+  }, 30_000);
+
   function optionsOf(select: HTMLElement): Array<{
     value: string;
     label: string;

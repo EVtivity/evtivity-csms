@@ -38,6 +38,8 @@ export interface LiveStation {
   currentDrawKw: number;
   allocatedLimitKw: number | null;
   maxPowerKw: number;
+  /** The station maximum with each unit box held to its budget, as the station pane shows it. */
+  stationMaxKw?: number | null;
   loadPriority: number;
   allocationLimitedBy?: string | null;
   evseLimits?: ReadonlyArray<{
@@ -142,8 +144,7 @@ function StationLiveCard({
       <PowerBar
         currentKw={station.currentDrawKw}
         limitKw={station.allocatedLimitKw ?? 0}
-        maxKw={station.maxPowerKw}
-        colorScale="limit"
+        maxKw={station.stationMaxKw ?? station.maxPowerKw}
       />
       {sessions.length > 0 && (
         <div className="overflow-x-auto">

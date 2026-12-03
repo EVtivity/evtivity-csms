@@ -122,6 +122,13 @@ function memberDetail(): InvoiceDetail {
           driverId: DRIVER_ID,
           driverName: 'Erika Muster',
         },
+        listNetCents: null,
+        listTaxCents: null,
+        discountCents: 0,
+        discountKind: null,
+        discountPercent: null,
+        discountFixedCents: null,
+        discountLabel: null,
         createdAt: now,
       },
     ],
@@ -297,7 +304,7 @@ describe('portal invoice routes', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toBe('application/pdf');
     expect(res.headers['content-disposition']).toContain('INV-202611-0003.pdf');
-    expect(generateInvoicePdf).toHaveBeenCalledWith(detail);
+    expect(generateInvoicePdf).toHaveBeenCalledWith(detail, { loadStorage: expect.any(Function) });
   });
 });
 
@@ -317,6 +324,12 @@ describe('toPortalInvoiceDetail', () => {
       sessionDate: '2026-10-05',
       energyWh: 12000,
       stationName: 'Hof 1',
+      listNetCents: null,
+      discountCents: 0,
+      discountKind: null,
+      discountPercent: null,
+      discountFixedCents: null,
+      discountLabel: null,
     });
   });
 

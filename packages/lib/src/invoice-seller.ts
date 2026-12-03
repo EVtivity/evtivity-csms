@@ -10,10 +10,20 @@
  * via `@evtivity/lib/invoice-seller`.
  */
 
-/** The seller's tax or VAT number. */
-export const COMPANY_TAX_ID_KEY = 'company.taxId';
-/** The label printed before the tax ID. Empty: the localized "Tax ID" label. */
-export const COMPANY_TAX_ID_LABEL_KEY = 'company.taxIdLabel';
+/** The seller's VAT identification number (USt-IdNr.), country prefix first. */
+export const COMPANY_VAT_ID_KEY = 'company.vatId';
+/** The seller's tax number from the tax office (Steuernummer, EIN). */
+export const COMPANY_TAX_NUMBER_KEY = 'company.taxNumber';
+/**
+ * The label printed before the VAT ID. Empty prints the template label of the
+ * invoice language.
+ */
+export const COMPANY_VAT_ID_LABEL_KEY = 'company.vatIdLabel';
+/**
+ * The label printed before the tax number, for example "EIN". Empty prints the
+ * template label of the invoice language.
+ */
+export const COMPANY_TAX_NUMBER_LABEL_KEY = 'company.taxNumberLabel';
 /** The company registration number (trade register entry). */
 export const COMPANY_REGISTRATION_NUMBER_KEY = 'company.registrationNumber';
 /** The contact email printed on invoices. */
@@ -21,10 +31,22 @@ export const COMPANY_INVOICE_EMAIL_KEY = 'company.invoiceEmail';
 /** The contact phone printed on invoices. */
 export const COMPANY_INVOICE_PHONE_KEY = 'company.invoicePhone';
 
+/**
+ * Seller settings removed in v0.1.53, with their replacement. The release
+ * migration moves a stored value and deletes these rows; writes of them are
+ * refused.
+ */
+export const REMOVED_INVOICE_SELLER_SETTING_KEYS: Readonly<Record<string, string>> = {
+  'company.taxId': `${COMPANY_VAT_ID_KEY} or ${COMPANY_TAX_NUMBER_KEY}`,
+  'company.taxIdLabel': `${COMPANY_VAT_ID_LABEL_KEY} or ${COMPANY_TAX_NUMBER_LABEL_KEY}`,
+};
+
 /** Longest value accepted for each seller setting, in characters. */
 export const INVOICE_SELLER_MAX_LENGTHS = {
-  [COMPANY_TAX_ID_KEY]: 64,
-  [COMPANY_TAX_ID_LABEL_KEY]: 40,
+  [COMPANY_VAT_ID_KEY]: 16,
+  [COMPANY_VAT_ID_LABEL_KEY]: 40,
+  [COMPANY_TAX_NUMBER_KEY]: 32,
+  [COMPANY_TAX_NUMBER_LABEL_KEY]: 40,
   [COMPANY_REGISTRATION_NUMBER_KEY]: 100,
   [COMPANY_INVOICE_EMAIL_KEY]: 254,
   [COMPANY_INVOICE_PHONE_KEY]: 40,
@@ -40,25 +62,51 @@ export function isInvoiceSellerSettingKey(key: string): key is InvoiceSellerSett
   return Object.hasOwn(INVOICE_SELLER_MAX_LENGTHS, key);
 }
 
+/**
+ * EU VAT IDs (VIES formats): two letters, then 2 to 14 letters or digits
+ * (Greece uses EL). A tax ID without a country prefix belongs in
+ * `company.taxNumber`.
+ */
+export const VAT_ID_PATTERN = /^[A-Z]{2}[0-9A-Z+*]{2,14}$/;
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/;
 
 /**
- * The value as stored: trimmed, one line. Returns null when it is not a
- * string, holds a line break or another control character, is longer than
- * the key's limit, or (invoice email) is not empty and not an email address.
+ * The value as stored: trimmed, one line. A VAT ID loses all whitespace and is
+ * upper-cased. Returns null when it is not a string, holds a line break or
+ * another control character, is longer than the key's limit, (invoice email)
+ * is not empty and not an email address, or (VAT ID) is not empty and does not
+ * match `VAT_ID_PATTERN`.
  */
 export function normalizeInvoiceSellerSetting(
   key: InvoiceSellerSettingKey,
   value: unknown,
 ): string | null {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (CONTROL_CHARACTERS.test(trimmed)) return null;
+  if (CONTROL_CHARACTERS.test(value.trim())) return null;
+  const trimmed =
+    key === COMPANY_VAT_ID_KEY ? value.replace(/\s/g, '').toUpperCase() : value.trim();
   if (trimmed.length > INVOICE_SELLER_MAX_LENGTHS[key]) return null;
   if (key === COMPANY_INVOICE_EMAIL_KEY && trimmed !== '' && !EMAIL_PATTERN.test(trimmed)) {
     return null;
   }
+  if (key === COMPANY_VAT_ID_KEY && trimmed !== '' && !VAT_ID_PATTERN.test(trimmed)) return null;
   return trimmed;
+}
+
+/**
+ * The "From" line of the VAT ID or tax number. A company label, when set, wins
+ * and prints exactly as typed in every invoice language. Otherwise the
+ * template label of the invoice language prints, with "{id}" replaced.
+ */
+export function sellerTaxIdLine(
+  value: string,
+  companyLabel: string | null | undefined,
+  templateLabel: string,
+): string {
+  const label = companyLabel?.trim() ?? '';
+  if (label !== '') return `${label}: ${value}`;
+  return templateLabel.replace('{id}', value);
 }

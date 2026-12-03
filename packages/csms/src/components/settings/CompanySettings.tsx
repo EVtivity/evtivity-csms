@@ -296,7 +296,7 @@ export function CompanySettings({
   });
 
   const uploadMutation = useMutation({
-    mutationFn: (svg: string) => api.put('/v1/settings/qr_code_icon', { value: svg }),
+    mutationFn: (svg: string) => api.put('/v1/settings/company.qrCodeIcon', { value: svg }),
     onSuccess: () => {
       void invalidateSettings();
     },

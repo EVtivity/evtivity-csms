@@ -29,6 +29,7 @@ import { PRE_AUTH_AMOUNT_MAX_CENTS, PRE_AUTH_AMOUNT_MIN_CENTS } from '@evtivity/
 import { PrepaidSettings } from './PrepaidSettings';
 import { InvoiceSettings } from './InvoiceSettings';
 import { PaymentProviderSettings } from './PaymentProviderSettings';
+import { InvoiceTemplatesCard } from '@/components/invoice-template/InvoiceTemplatesCard';
 import { SitePayoutAccountCard } from './SitePayoutAccountCard';
 import { StripePaymentMethodDomainCard } from './StripePaymentMethodDomainCard';
 import { StripeWebhookCard } from './StripeWebhookCard';
@@ -120,13 +121,14 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   const canWriteSystemSettings = useHasPermission('settings.system:write');
   // The payment provider settings (provider, Stripe, Adyen) are company-wide:
   // their routes answer 404 to a site-restricted user. The prepaid and invoice
-  // settings are company-wide too: a restricted user reads them only.
+  // settings are company-wide too: a restricted user reads them only, on their own tabs.
   const hasAllSiteAccess = useHasAllSiteAccess();
-  const showGeneralTab = hasAllSiteAccess || canReadSystemSettings;
+  const canReadInvoiceTemplates = useHasPermission('settings.invoiceTemplates:read');
+  const showInvoicesTab = canReadSystemSettings || (canReadInvoiceTemplates && hasAllSiteAccess);
   const systemSettingsReadOnly = !(hasAllSiteAccess && canWriteSystemSettings);
 
   const [paymentSubTab, setPaymentSubTab] = useTab(
-    showGeneralTab ? 'general' : 'siteConfigs',
+    hasAllSiteAccess ? 'general' : canReadSystemSettings ? 'prepaid' : 'siteConfigs',
     'sub',
   );
 
@@ -399,8 +401,14 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   return (
     <Tabs value={paymentSubTab} onValueChange={setPaymentSubTab}>
       <TabsList>
-        {showGeneralTab && (
+        {hasAllSiteAccess && (
           <TabsTrigger value="general">{t('paymentProviders.general.tab')}</TabsTrigger>
+        )}
+        {canReadSystemSettings && (
+          <TabsTrigger value="prepaid">{t('settings.prepaidSettings')}</TabsTrigger>
+        )}
+        {showInvoicesTab && (
+          <TabsTrigger value="invoices">{t('settings.invoiceSettings')}</TabsTrigger>
         )}
         {hasAllSiteAccess && (
           <TabsTrigger value="stripe">{t('settings.paymentSubTabStripe')}</TabsTrigger>
@@ -413,15 +421,24 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
         )}
         <TabsTrigger value="siteConfigs">{t('settings.paymentSubTabSiteConfigs')}</TabsTrigger>
       </TabsList>
-      <TabsContent value="general" className="mt-4 space-y-6">
-        {hasAllSiteAccess && <PaymentProviderSettings />}
-        {canReadSystemSettings && (
+      {hasAllSiteAccess && (
+        <TabsContent value="general" className="mt-4 space-y-6">
+          <PaymentProviderSettings />
+        </TabsContent>
+      )}
+      {canReadSystemSettings && (
+        <TabsContent value="prepaid" className="mt-4 space-y-6">
           <PrepaidSettings settings={settings} readOnly={systemSettingsReadOnly} />
-        )}
-        {canReadSystemSettings && (
-          <InvoiceSettings settings={settings} readOnly={systemSettingsReadOnly} />
-        )}
-      </TabsContent>
+        </TabsContent>
+      )}
+      {showInvoicesTab && (
+        <TabsContent value="invoices" className="mt-4 space-y-6">
+          {canReadSystemSettings && (
+            <InvoiceSettings settings={settings} readOnly={systemSettingsReadOnly} />
+          )}
+          <InvoiceTemplatesCard />
+        </TabsContent>
+      )}
       {hasAllSiteAccess && (
         <TabsContent value="stripe" className="mt-4 space-y-6">
           <Card>

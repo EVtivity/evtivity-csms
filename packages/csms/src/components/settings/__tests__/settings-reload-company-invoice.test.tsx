@@ -29,6 +29,7 @@ vi.mock('@/lib/api', () => ({
 
 vi.mock('@/lib/auth', () => ({
   useHasCompanyWidePermission: () => true,
+  useHasPermission: () => false,
 }));
 
 vi.mock('@/components/ui/toast', () => ({
@@ -154,10 +155,18 @@ const CASES: Case[] = [
   {
     name: 'Invoice seller',
     Card: InvoiceSellerSettings,
-    key: 'company.taxId',
-    label: 'settings.invoiceSellerTaxId',
-    typed: ' DE123 ',
+    key: 'company.vatId',
+    label: 'settings.invoiceSellerVatId',
+    typed: ' de123 ',
     stored: 'DE123',
+  },
+  {
+    name: 'Invoice seller tax number label',
+    Card: InvoiceSellerSettings,
+    key: 'company.taxNumberLabel',
+    label: 'settings.invoiceSellerTaxNumberLabel',
+    typed: ' EIN ',
+    stored: 'EIN',
   },
   {
     name: 'Notifications SMTP',

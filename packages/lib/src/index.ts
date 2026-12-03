@@ -889,8 +889,12 @@ export {
 } from './pdf-branding.js';
 export { sanitizeSvg, decodePdfLogo, normalizePdfLogo } from './pdf-logo.js';
 export {
-  COMPANY_TAX_ID_KEY,
-  COMPANY_TAX_ID_LABEL_KEY,
+  COMPANY_VAT_ID_KEY,
+  COMPANY_TAX_NUMBER_KEY,
+  COMPANY_VAT_ID_LABEL_KEY,
+  COMPANY_TAX_NUMBER_LABEL_KEY,
+  VAT_ID_PATTERN,
+  REMOVED_INVOICE_SELLER_SETTING_KEYS,
   COMPANY_REGISTRATION_NUMBER_KEY,
   COMPANY_INVOICE_EMAIL_KEY,
   COMPANY_INVOICE_PHONE_KEY,
@@ -898,8 +902,17 @@ export {
   INVOICE_SELLER_SETTING_KEYS,
   isInvoiceSellerSettingKey,
   normalizeInvoiceSellerSetting,
+  sellerTaxIdLine,
 } from './invoice-seller.js';
 export type { InvoiceSellerSettingKey } from './invoice-seller.js';
+export {
+  INVOICE_DISCOUNT_LABEL_MAX_LENGTH,
+  INVOICE_DISCOUNT_MAX_FIXED_CENTS,
+  applyInvoiceDiscount,
+  negateDiscountedLines,
+  parseInvoiceDiscountRule,
+} from './invoice-discount.js';
+export type { DiscountableLine, DiscountedLine, InvoiceDiscountRule } from './invoice-discount.js';
 export {
   COMPANY_BANK_ACCOUNT_HOLDER_KEY,
   COMPANY_IBAN_KEY,
@@ -913,8 +926,15 @@ export {
   normalizeIban,
   normalizeBic,
   formatIban,
+  INVOICE_PAYMENT_QR_FALLBACK_KEY,
+  INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY,
+  PAYMENT_QR_FALLBACK_MAX_LENGTH,
+  PAYMENT_QR_FALLBACK_VARIABLES,
+  normalizePaymentQrFallback,
+  paymentQrFallbackPayload,
+  substitutePaymentQrFallback,
 } from './invoice-payment.js';
-export type { InvoicePaymentSettingKey } from './invoice-payment.js';
+export type { InvoicePaymentSettingKey, PaymentQrFallbackVariable } from './invoice-payment.js';
 export {
   EPC_MAX_NAME_LENGTH,
   EPC_MAX_REMITTANCE_LENGTH,
@@ -1064,3 +1084,4 @@ export type {
   UsageLimitScope,
   UsageLimitState,
 } from './fleet-usage-limits.js';
+export { SETTING_KEY_PATTERN, isWellFormedSettingKey } from './setting-key.js';

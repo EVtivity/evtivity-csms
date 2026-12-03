@@ -28,12 +28,6 @@ interface PowerBarProps {
   };
   /** False draws the bar alone, for a summary whose text already states the figures. */
   showFigures?: boolean;
-  /**
-   * How the bar is colored: `capacity` (default) warns from 80 percent of the limit and turns red
-   * from 95; `limit` stays green up to the limit and turns red only above it, for a station that
-   * load management holds at its limit.
-   */
-  colorScale?: 'capacity' | 'limit';
 }
 
 // Draw, Limit and Max share one row on every width: each "Label value" stays on one line and
@@ -44,13 +38,10 @@ const FIGURE_CELL = {
   end: 'flex min-w-0 flex-wrap items-center justify-end gap-x-1 text-right',
 } as const;
 
-function getBarColor(percentage: number): string {
-  if (percentage >= 95) return 'bg-destructive';
-  if (percentage >= 80) return 'bg-warning';
-  return 'bg-success';
-}
-
-/** Green while the draw is at or below the limit as shown (one decimal), red above it. */
+/**
+ * The one color rule of every load bar (owner request 2026-12-03): green while the draw is at
+ * or below the limit as shown (one decimal), red above it.
+ */
 function getLimitBarColor(currentKw: number, usableKw: number): string {
   if (usableKw <= 0) return 'bg-success';
   const shown = (value: number): number => Math.round(value * 10);
@@ -66,7 +57,6 @@ export function PowerBar({
   unit = 'kW',
   tips,
   showFigures = true,
-  colorScale = 'capacity',
 }: PowerBarProps): React.JSX.Element {
   const { t } = useTranslation();
   const figure = (value: number): string => `${formatNumber(value, 1)} ${unit}`;
@@ -77,7 +67,6 @@ export function PowerBar({
   const limitPercent = limitKw > 0 ? Math.min(100, (limitKw / total) * 100) : 0;
   const gridPercent = (effectiveMax / total) * 100;
   const usableKw = limitKw > 0 ? limitKw + credit : 0;
-  const usagePercent = usableKw > 0 ? (currentKw / usableKw) * 100 : 0;
 
   return (
     <div className="space-y-1">
@@ -93,9 +82,7 @@ export function PowerBar({
         <div
           className={cn(
             'relative h-full rounded-l-sm transition-all duration-500',
-            colorScale === 'limit'
-              ? getLimitBarColor(currentKw, usableKw)
-              : getBarColor(usagePercent),
+            getLimitBarColor(currentKw, usableKw),
           )}
           style={{ width: `${String(currentPercent)}%` }}
         />

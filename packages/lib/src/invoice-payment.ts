@@ -100,3 +100,79 @@ export function normalizeInvoicePaymentSetting(
 export function formatIban(iban: string): string {
   return iban.replace(/(.{4})(?=.)/g, '$1 ');
 }
+
+/**
+ * The payment QR code of invoices that print no EPC QR code (another currency,
+ * no IBAN, or the EPC code turned off): a plain text or an `https://` URL with
+ * the variables `{invoiceNumber}`, `{amount}` (decimal with a dot) and
+ * `{currency}`. Empty prints no QR code.
+ */
+export const INVOICE_PAYMENT_QR_FALLBACK_KEY = 'invoice.paymentQrFallback';
+/** Whether driver invoice and credit note emails carry the PDF (default false). */
+export const INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY = 'invoice.attachPdfToDriverEmail';
+
+/** The longest fallback QR text, after the variables are replaced. */
+export const PAYMENT_QR_FALLBACK_MAX_LENGTH = 300;
+export const PAYMENT_QR_FALLBACK_VARIABLES = ['invoiceNumber', 'amount', 'currency'] as const;
+export type PaymentQrFallbackVariable = (typeof PAYMENT_QR_FALLBACK_VARIABLES)[number];
+
+/** The longest value each variable can take: an invoice number, 999999999.99, an ISO code. */
+const LONGEST_VALUES: Record<PaymentQrFallbackVariable, string> = {
+  invoiceNumber: 'X'.repeat(50),
+  amount: '999999999.99',
+  currency: 'EUR',
+};
+
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+const UNSAFE_SCHEME = /^\s*(javascript|data|vbscript|file|blob):/i;
+
+/** The text with each `{variable}` replaced; unknown names stay as written. */
+export function substitutePaymentQrFallback(
+  template: string,
+  values: Record<PaymentQrFallbackVariable, string>,
+): string {
+  return template.replace(/\{([A-Za-z]+)\}/g, (match, name: string) =>
+    (PAYMENT_QR_FALLBACK_VARIABLES as readonly string[]).includes(name)
+      ? values[name as PaymentQrFallbackVariable]
+      : match,
+  );
+}
+
+/**
+ * The fallback QR template as stored: trimmed, one line, only the three
+ * variables, at most 300 characters with the longest values put in, and a
+ * URL only with `https://`. Null when it is not valid.
+ */
+export function normalizePaymentQrFallback(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '') return '';
+  if (CONTROL_CHARACTERS.test(trimmed)) return null;
+  for (const match of trimmed.matchAll(/\{([^{}]*)\}/g)) {
+    if (!(PAYMENT_QR_FALLBACK_VARIABLES as readonly string[]).includes(match[1] ?? '')) return null;
+  }
+  const longest = substitutePaymentQrFallback(trimmed, LONGEST_VALUES);
+  if (longest.length > PAYMENT_QR_FALLBACK_MAX_LENGTH) return null;
+  if (UNSAFE_SCHEME.test(trimmed)) return null;
+  if (URL_SCHEME.test(trimmed)) {
+    if (!trimmed.toLowerCase().startsWith('https://')) return null;
+    if (!URL.canParse(longest)) return null;
+  }
+  return trimmed;
+}
+
+/** The QR payload of an invoice, or null when the fallback is empty. */
+export function paymentQrFallbackPayload(
+  template: string,
+  invoice: { invoiceNumber: string; totalCents: number; currency: string },
+): string | null {
+  if (template === '') return null;
+  const cents = Math.abs(invoice.totalCents);
+  const amount = `${invoice.totalCents < 0 ? '-' : ''}${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, '0')}`;
+  const payload = substitutePaymentQrFallback(template, {
+    invoiceNumber: invoice.invoiceNumber,
+    amount,
+    currency: invoice.currency.toUpperCase(),
+  });
+  return payload.length <= PAYMENT_QR_FALLBACK_MAX_LENGTH ? payload : null;
+}

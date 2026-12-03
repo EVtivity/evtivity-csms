@@ -79,6 +79,7 @@ const BUILT_IN_GROUPS = [
   { resource: 'settings.system', kind: 'settings' },
   { resource: 'settings.notification', kind: 'settings' },
   { resource: 'settings.payment', kind: 'settings' },
+  { resource: 'settings.invoiceTemplates', kind: 'settings' },
   { resource: 'settings.integrations', kind: 'settings' },
   { resource: 'settings.security', kind: 'settings' },
   { resource: 'settings.apiKeys', kind: 'settings' },

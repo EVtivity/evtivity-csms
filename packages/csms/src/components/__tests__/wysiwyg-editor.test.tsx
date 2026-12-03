@@ -32,4 +32,21 @@ describe('WysiwygEditor', () => {
     );
     expect(duplicateWarnings).toEqual([]);
   });
+
+  it('offers only bold, italic, lists, undo and redo in the invoice text variant', () => {
+    const { container } = render(
+      <WysiwygEditor value="<p>Hi</p>" onChange={() => {}} variant="invoiceText" />,
+    );
+    const titles = Array.from(container.querySelectorAll('button[title]')).map((b) =>
+      b.getAttribute('title'),
+    );
+    expect(titles).toEqual([
+      'editor.bold',
+      'editor.italic',
+      'editor.bulletList',
+      'editor.orderedList',
+      'editor.undo',
+      'editor.redo',
+    ]);
+  });
 });

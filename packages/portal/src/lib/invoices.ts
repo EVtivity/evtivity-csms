@@ -40,6 +40,11 @@ export interface PortalInvoiceLine {
   sessionDate: string | null;
   energyWh: number | null;
   stationName: string | null;
+  /** Net before the fleet discount; null when the line has none. */
+  listNetCents?: number | null;
+  /** The line's discount in cents (negative on a credit note), 0 without one. */
+  discountCents?: number | null;
+  discountLabel?: string | null;
 }
 
 export interface PortalInvoiceDetail extends PortalInvoice {
@@ -98,4 +103,28 @@ export async function downloadInvoicePdf(invoice: {
   link.download = `${invoice.invoiceNumber}.pdf`;
   link.click();
   URL.revokeObjectURL(link.href);
+}
+
+/** A line with a fleet discount (negative on a credit note). */
+export function isDiscountedLine(line: PortalInvoiceLine): boolean {
+  return (line.discountCents ?? 0) !== 0 && line.listNetCents != null;
+}
+
+/** The line's net before its discount: the list net of a discounted line, else its net. */
+export function lineListNet(line: PortalInvoiceLine): number {
+  return isDiscountedLine(line) ? (line.listNetCents ?? line.totalCents) : line.totalCents;
+}
+
+/** Subtotal before discounts and the discounts total, or null when no line is discounted. */
+export function invoiceDiscountTotals(
+  lines: readonly PortalInvoiceLine[],
+): { listSubtotalCents: number; discountsTotalCents: number } | null {
+  if (!lines.some(isDiscountedLine)) return null;
+  return {
+    listSubtotalCents: lines.reduce((sum, l) => sum + lineListNet(l), 0),
+    discountsTotalCents: lines.reduce(
+      (sum, l) => sum + (isDiscountedLine(l) ? (l.discountCents ?? 0) : 0),
+      0,
+    ),
+  };
 }

@@ -370,6 +370,7 @@ const NO_PROVIDER = 'no payment provider is configured in the test database';
 const NO_PROVIDER_PAYMENT = 'the seeded payments have no provider payment';
 const NO_S3 = 'no S3 storage is configured in the test database';
 const NO_DEPOT_SYSTEM = 'the matrix fixtures hold no bus depot system';
+const NO_TEMPLATE = 'the matrix names an invoice template that does not exist';
 const NO_DEPOT_SITE = 'the matrix sites are not Depot sites';
 const NO_UNIT = 'the matrix fixtures hold no station unit';
 const NO_LIMIT_CHECK = 'the matrix fixtures hold no Charging Limit Check run';
@@ -4015,6 +4016,109 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     () => '/settings/payment-terminals/simulated/test',
     'SETTING_NOT_FOUND',
     { body: () => ({}) },
+  ),
+  // Invoice templates are company-wide configuration: all-site users only,
+  // refused with 403 INSUFFICIENT_PERMISSIONS. The writes of the all-site admin
+  // name a template that does not exist, so the matrix changes no template.
+  c(
+    'GET',
+    '/invoice-templates',
+    'settings.invoiceTemplates:read',
+    () => '/invoice-templates',
+    'INSUFFICIENT_PERMISSIONS',
+    { status: 403 },
+  ),
+  c(
+    'GET',
+    '/invoice-templates/:id',
+    'settings.invoiceTemplates:read',
+    () => '/invoice-templates/ivt_000000000001',
+    'INSUFFICIENT_PERMISSIONS',
+    { status: 403 },
+  ),
+  c(
+    'POST',
+    '/invoice-templates',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates',
+    'INSUFFICIENT_PERMISSIONS',
+    {
+      status: 403,
+      body: () => ({ name: 'Matrix template', fromTemplateId: 'ivt_matrix000001' }),
+      control: ctl(404, 'INVOICE_TEMPLATE_NOT_FOUND', NO_TEMPLATE),
+    },
+  ),
+  c(
+    'PUT',
+    '/invoice-templates/:id',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates/ivt_matrix000001',
+    'INSUFFICIENT_PERMISSIONS',
+    {
+      status: 403,
+      body: () => ({ document: {}, letterheadSha256: null }),
+      control: ctl(404, 'INVOICE_TEMPLATE_NOT_FOUND', NO_TEMPLATE),
+    },
+  ),
+  c(
+    'PUT',
+    '/invoice-templates/:id/default',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates/ivt_matrix000001/default',
+    'INSUFFICIENT_PERMISSIONS',
+    { status: 403, control: ctl(404, 'INVOICE_TEMPLATE_NOT_FOUND', NO_TEMPLATE) },
+  ),
+  c(
+    'POST',
+    '/invoice-templates/:id/archive',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates/ivt_matrix000001/archive',
+    'INSUFFICIENT_PERMISSIONS',
+    { status: 403, control: ctl(404, 'INVOICE_TEMPLATE_NOT_FOUND', NO_TEMPLATE) },
+  ),
+  c(
+    'POST',
+    '/invoice-templates/:id/restore',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates/ivt_matrix000001/restore',
+    'INSUFFICIENT_PERMISSIONS',
+    { status: 403, control: ctl(404, 'INVOICE_TEMPLATE_NOT_FOUND', NO_TEMPLATE) },
+  ),
+  c(
+    'POST',
+    '/invoice-templates/preview-pdf',
+    'settings.invoiceTemplates:read',
+    () => '/invoice-templates/preview-pdf',
+    'INSUFFICIENT_PERMISSIONS',
+    {
+      status: 403,
+      body: () => ({ document: {}, language: 'en' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the matrix sends an empty template document'),
+    },
+  ),
+  c(
+    'POST',
+    '/invoice-templates/letterheads/upload-url',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates/letterheads/upload-url',
+    'INSUFFICIENT_PERMISSIONS',
+    {
+      status: 403,
+      body: () => ({ contentType: 'application/pdf', fileSize: 1000 }),
+      control: ctl(400, 'STORAGE_NOT_CONFIGURED', NO_S3),
+    },
+  ),
+  c(
+    'POST',
+    '/invoice-templates/letterheads/confirm',
+    'settings.invoiceTemplates:write',
+    () => '/invoice-templates/letterheads/confirm',
+    'INSUFFICIENT_PERMISSIONS',
+    {
+      status: 403,
+      body: () => ({ s3Key: 'ai-uploads/quarantine/invoice-letterheads/other/x.pdf' }),
+      control: ctl(400, 'INVOICE_LETTERHEAD_REJECTED', "the key is not the caller's own upload"),
+    },
   ),
   // Bus depot systems (VDV 463) can serve several depots: all-site users only.
   // The matrix fixtures hold no depot system and no Depot site, so the all-site

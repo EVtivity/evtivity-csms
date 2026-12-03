@@ -240,3 +240,64 @@ describe('SystemInfoDialog search and section filter', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
+
+describe('SystemInfoDialog deployment values', () => {
+  it('lists each ignored setting as a warning row with where to set it', async () => {
+    getMock.mockResolvedValue({
+      ...info({ provider: 'none', configured: false }),
+      deploymentValues: {
+        appliedAt: '2026-12-03T10:00:00.000Z',
+        appliedKeys: ['s3.bucket', 'stripe.secretKeyEnc'],
+        ignoredKeys: ['company.name', 'security.mfa.required'],
+      },
+    });
+    renderDialog();
+    const section = await screen.findByTestId('system-info-section-deploymentValues');
+    expect(rowValue('systemInfo.deploymentValues.lastRun', section)).toBe(
+      '2026-12-03T10:00:00.000Z',
+    );
+    expect(rowValue('systemInfo.deploymentValues.applied', section)).toBe(
+      'systemInfo.deploymentValues.appliedList',
+    );
+    for (const key of ['company.name', 'security.mfa.required']) {
+      const value = within(section).getByText(key).nextElementSibling as HTMLElement;
+      expect(within(value).getByText('systemInfo.deploymentValues.ignored')).toBeTruthy();
+      expect(within(value).getByText('systemInfo.deploymentValues.setIn')).toBeTruthy();
+    }
+    expect(within(section).queryByText('s3.bucket')).toBeNull();
+  });
+
+  it('says the settings job has not run yet, and is a section of the filter', async () => {
+    getMock.mockResolvedValue({
+      ...info({ provider: 'none', configured: false }),
+      deploymentValues: null,
+    });
+    renderDialog();
+    await screen.findByTestId('system-info-section-network');
+    fireEvent.change(screen.getByLabelText('systemInfo.section'), {
+      target: { value: 'deploymentValues' },
+    });
+    const section = screen.getByTestId('system-info-section-deploymentValues');
+    expect(screen.queryByTestId('system-info-section-network')).toBeNull();
+    expect(rowValue('systemInfo.deploymentValues.lastRun', section)).toBe(
+      'systemInfo.deploymentValues.notRun',
+    );
+  });
+
+  it('finds an ignored setting by its name in the search', async () => {
+    getMock.mockResolvedValue({
+      ...info({ provider: 'none', configured: false }),
+      deploymentValues: {
+        appliedAt: '2026-12-03T10:00:00.000Z',
+        appliedKeys: [],
+        ignoredKeys: ['ocpp.heartbeatInterval'],
+      },
+    });
+    renderDialog();
+    await screen.findByTestId('system-info-section-network');
+    vi.useFakeTimers();
+    search('heartbeat');
+    expect(screen.getAllByTestId('system-info-row')).toHaveLength(1);
+    expect(screen.getByText('ocpp.heartbeatInterval')).toBeTruthy();
+  });
+});

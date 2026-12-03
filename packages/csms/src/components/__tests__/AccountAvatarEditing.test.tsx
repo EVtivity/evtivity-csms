@@ -27,6 +27,7 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/auth', () => ({
   useHasPermission: (perm: string) => auth.permissions.includes(perm),
   useHasAllSiteAccess: () => true,
+  useHasCompanyWidePermission: (perm: string) => auth.permissions.includes(perm),
   useAuth: (select: (s: Record<string, unknown>) => unknown) =>
     select({ user: { id: auth.userId } }),
 }));

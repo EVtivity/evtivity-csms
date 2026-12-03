@@ -15,6 +15,7 @@ import {
   notificationMoney,
 } from '@evtivity/lib';
 import type { EmailAttachment, NotificationDelivery, ServiceLogger } from '@evtivity/lib';
+import { createLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { getInvoice } from './invoice.service.js';
 import type { InvoiceDetail } from './invoice.service.js';
@@ -24,8 +25,12 @@ import {
   resolveInvoicePdfLanguage,
 } from './invoice-pdf.service.js';
 import { INVOICE_LABELS } from './invoice-labels.js';
+import { invoiceEmailBrandingOrDefault } from './invoice-email-branding.js';
 import { writeInvoiceSentAudit } from './invoice-audit.js';
 import type { InvoiceAuditActor, InvoiceAuditLogger } from './invoice-audit.js';
+import type { ObjectStorage } from './storage/object-storage.js';
+
+const logger = createLogger('fleet-invoice-notice');
 
 export const FLEET_INVOICE_EVENT = 'invoice.FleetInvoice';
 export const FLEET_CREDIT_NOTE_EVENT = 'invoice.FleetCreditNote';
@@ -67,6 +72,8 @@ export type AccountInvoiceSendResult =
 export interface AccountInvoiceSendDeps {
   /** Notification template directories of the calling process. */
   templatesDirs: string[];
+  /** The object storage the invoice PDF is stored in once; none when omitted. */
+  loadStorage?: (() => Promise<ObjectStorage | null>) | undefined;
 }
 
 /** Who the `invoice_sent` audit row names, and where a failed write is logged. */
@@ -157,14 +164,18 @@ export async function dispatchMemberInvoiceNotice(
   pdf: Buffer,
   deps: AccountInvoiceSendDeps,
 ): Promise<NotificationDelivery[]> {
+  const branding = await invoiceEmailBrandingOrDefault(detail, logger);
   const { delivered } = await dispatchDriverNotification(
     client,
     eventType,
     driverId,
-    fleetInvoiceVariables(detail),
+    { ...fleetInvoiceVariables(detail), ...branding.variables },
     deps.templatesDirs,
     getPubSub(),
-    { attachments: [pdfAttachment(detail.invoice.invoiceNumber, pdf)], sms: false },
+    {
+      attachments: [pdfAttachment(detail.invoice.invoiceNumber, pdf), ...branding.attachments],
+      sms: false,
+    },
   );
   return delivered;
 }
@@ -182,7 +193,7 @@ async function sendMemberInvoiceEmail(
   // Fleets off: no member invoice notice, and the invoice stays unsent.
   if (!(await isFleetEnabled({ failClosed: true }))) return { status: 'fleets_off' };
 
-  const pdf = await generateInvoicePdf(detail);
+  const pdf = await generateInvoicePdf(detail, deps);
   if (!(await markSent(invoice.id, mode))) return { status: 'already_sent' };
 
   const eventType =
@@ -298,12 +309,13 @@ export async function sendAccountInvoiceEmail(
   const contacts = await loadFleetBillingContacts(client, invoice.fleetId);
   if (contacts.emails.length === 0) return { status: 'no_contacts' };
 
-  const pdf = await generateInvoicePdf(detail);
+  const pdf = await generateInvoicePdf(detail, deps);
   if (!(await markSent(invoice.id, mode))) return { status: 'already_sent' };
 
   const attachment = pdfAttachment(invoice.invoiceNumber, pdf);
   const eventType = invoice.kind === 'credit_note' ? FLEET_CREDIT_NOTE_EVENT : FLEET_INVOICE_EVENT;
-  const variables = fleetInvoiceVariables(detail);
+  const branding = await invoiceEmailBrandingOrDefault(detail, logger);
+  const variables = { ...fleetInvoiceVariables(detail), ...branding.variables };
   const language = invoice.language ?? contacts.language ?? 'en';
   const timezone = await getSystemTimezone();
   const delivered: NotificationDelivery[] = [];
@@ -314,7 +326,7 @@ export async function sendAccountInvoiceEmail(
       { email, language, timezone },
       variables,
       deps.templatesDirs,
-      [attachment],
+      [attachment, ...branding.attachments],
     );
     delivered.push(...result.delivered);
   }

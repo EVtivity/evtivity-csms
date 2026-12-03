@@ -112,6 +112,19 @@ describe('notification-dispatch (full coverage)', () => {
       expect(result).toContain('<!DOCTYPE html>');
     });
 
+    it('shows the invoice logo and accent color in the default layout only when given', async () => {
+      const { wrapEmailHtml } = await freshImport();
+      const plain = wrapEmailHtml('<p>Body</p>', 'Acme', null, {});
+      expect(plain).not.toContain('cid:invoice-logo');
+      expect(plain).toContain('background-color:#2563eb;padding:24px');
+      const branded = wrapEmailHtml('<p>Body</p>', 'Acme', null, {
+        invoiceLogo: true,
+        invoiceAccentColor: '#0a7f5a',
+      });
+      expect(branded).toContain('<img src="cid:invoice-logo"');
+      expect(branded).toContain('background-color:#0a7f5a;padding:24px');
+    });
+
     it('passes extra variables to wrapper template', async () => {
       const { wrapEmailHtml } = await freshImport();
       const result = wrapEmailHtml(
@@ -814,6 +827,38 @@ describe('notification-dispatch (full coverage)', () => {
               filename: 'report.pdf',
               content: Buffer.from('pdf-content'),
               contentType: 'application/pdf',
+            },
+          ],
+        }),
+      );
+    });
+
+    it('sends an attachment with a content id inline, for the HTML to show by cid', async () => {
+      const { sendEmail } = await freshImport();
+      await sendEmail(
+        { host: 'smtp.test.com', port: 587, username: '', password: '', from: 'f@test.com' },
+        'to@test.com',
+        'Subject',
+        'Body',
+        '<img src="cid:invoice-logo">',
+        [
+          {
+            filename: 'logo.png',
+            content: Buffer.from('png'),
+            contentType: 'image/png',
+            cid: 'invoice-logo',
+          },
+        ],
+      );
+      expect(mockSendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attachments: [
+            {
+              filename: 'logo.png',
+              content: Buffer.from('png'),
+              contentType: 'image/png',
+              cid: 'invoice-logo',
+              contentDisposition: 'inline',
             },
           ],
         }),

@@ -17,6 +17,7 @@ import {
   bigint,
   boolean,
   date,
+  customType,
 } from 'drizzle-orm/pg-core';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
@@ -24,6 +25,7 @@ import { createId } from '../lib/id.js';
 import { drivers, fleets } from './drivers.js';
 import { chargingSessions } from './charging.js';
 import { paymentRecords } from './payments.js';
+import { invoiceTemplateRevisions } from './invoice-templates.js';
 
 // 'credited': an issued or paid invoice a credit note credited in full. Its
 // content never changes after issue (GoBD); only the status moves.
@@ -144,7 +146,8 @@ export const invoiceLineItems = pgTable(
     invoiceId: text('invoice_id')
       .notNull()
       .references(() => invoices.id, { onDelete: 'cascade' }),
-    sessionId: text('session_id').references(() => chargingSessions.id, { onDelete: 'cascade' }),
+    // A deleted session leaves the line of an issued invoice in place.
+    sessionId: text('session_id').references(() => chargingSessions.id, { onDelete: 'set null' }),
     // A reservation fee charge (cancellation or no-show) invoiced on this line.
     paymentRecordId: integer('payment_record_id').references(() => paymentRecords.id, {
       onDelete: 'cascade',
@@ -157,11 +160,90 @@ export const invoiceLineItems = pgTable(
     /** Tax rate of this line as a fraction (0.19 is 19%). totalCents is net of it. */
     taxRate: numeric('tax_rate').notNull(),
     metadata: jsonb('metadata'),
+    // Line discount (fleet and member invoices): the net before the discount
+    // and the frozen rule. Null list amounts and kind: no discount.
+    listNetCents: integer('list_net_cents'),
+    listTaxCents: integer('list_tax_cents'),
+    discountCents: integer('discount_cents').notNull().default(0),
+    discountKind: varchar('discount_kind', { length: 8 }).$type<'percent' | 'fixed'>(),
+    discountPercent: numeric('discount_percent', { precision: 5, scale: 2 }),
+    discountFixedCents: integer('discount_fixed_cents'),
+    discountLabel: varchar('discount_label', { length: 100 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('idx_invoice_line_items_invoice_id').on(table.invoiceId),
+    check(
+      'invoice_line_items_discount_check',
+      sql`(${table.discountKind} IS NULL AND ${table.discountCents} = 0 AND ${table.listNetCents} IS NULL AND ${table.listTaxCents} IS NULL AND ${table.discountPercent} IS NULL AND ${table.discountFixedCents} IS NULL AND ${table.discountLabel} IS NULL)
+        OR (((${table.discountKind} = 'percent' AND ${table.discountPercent} IS NOT NULL AND ${table.discountFixedCents} IS NULL) OR (${table.discountKind} = 'fixed' AND ${table.discountFixedCents} IS NOT NULL AND ${table.discountPercent} IS NULL)) AND ${table.listNetCents} IS NOT NULL AND ${table.listTaxCents} IS NOT NULL AND ${table.discountLabel} IS NOT NULL
+          AND ${table.totalCents} = ${table.listNetCents} - ${table.discountCents}
+          AND ((${table.discountCents} BETWEEN 0 AND greatest(${table.listNetCents}, 0)) OR (${table.discountCents} BETWEEN least(${table.listNetCents}, 0) AND 0)))`,
+    ),
     index('idx_invoice_line_items_session_id').on(table.sessionId),
     index('idx_invoice_line_items_payment_record_id').on(table.paymentRecordId),
+  ],
+);
+
+const bytea = customType<{ data: Buffer; driverParam: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
+
+export const INVOICE_ASSET_KINDS = ['logo', 'letterhead'] as const;
+export type InvoiceAssetKind = (typeof INVOICE_ASSET_KINDS)[number];
+
+/** Immutable bytes an issued invoice or a template revision points at (logo, letterhead). */
+export const invoiceAssets = pgTable(
+  'invoice_assets',
+  {
+    sha256: varchar('sha256', { length: 64 }).primaryKey(),
+    kind: varchar('kind', { length: 16, enum: INVOICE_ASSET_KINDS }).notNull(),
+    contentType: varchar('content_type', { length: 64 }).notNull(),
+    byteSize: integer('byte_size').notNull(),
+    bytes: bytea('bytes').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('invoice_assets_kind_check', sql`${t.kind} IN ('logo', 'letterhead')`)],
+);
+
+export const INVOICE_SNAPSHOT_SOURCES = ['issue', 'backfill', 'first_render'] as const;
+export type InvoiceSnapshotSource = (typeof INVOICE_SNAPSHOT_SOURCES)[number];
+
+/** What an invoice was issued with. Written once in the issue transaction, never updated. */
+export const invoiceSnapshots = pgTable(
+  'invoice_snapshots',
+  {
+    invoiceId: text('invoice_id')
+      .primaryKey()
+      .references(() => invoices.id, { onDelete: 'cascade' }),
+    schemaVersion: integer('schema_version').notNull(),
+    language: varchar('language', { length: 10 }).notNull(),
+    numberFormat: varchar('number_format', { length: 16 }).notNull(),
+    seller: jsonb('seller').notNull(),
+    billTo: jsonb('bill_to').notNull(),
+    payment: jsonb('payment').notNull(),
+    branding: jsonb('branding').notNull(),
+    logoSha256: varchar('logo_sha256', { length: 64 }).references(() => invoiceAssets.sha256, {
+      onDelete: 'restrict',
+    }),
+    servicePeriod: jsonb('service_period'),
+    statusAtIssue: invoiceStatusEnum('status_at_issue').notNull(),
+    templateRevisionId: text('template_revision_id').references(
+      (): AnyPgColumn => invoiceTemplateRevisions.id,
+      { onDelete: 'restrict' },
+    ),
+    source: varchar('source', { length: 16, enum: INVOICE_SNAPSHOT_SOURCES }).notNull(),
+    renderedPdfBucket: text('rendered_pdf_bucket'),
+    renderedPdfKey: text('rendered_pdf_key'),
+    renderedPdfSha256: varchar('rendered_pdf_sha256', { length: 64 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      'invoice_snapshots_source_check',
+      sql`${t.source} IN ('issue', 'backfill', 'first_render')`,
+    ),
   ],
 );

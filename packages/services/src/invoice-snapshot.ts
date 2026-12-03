@@ -1,0 +1,649 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { createHash } from 'node:crypto';
+import { eq, inArray, sql } from 'drizzle-orm';
+import {
+  db,
+  drivers,
+  invoiceAssets,
+  invoiceLineItems,
+  invoiceSnapshots,
+  invoices,
+  readInvoicePaymentSettings,
+  settings,
+  toIsoOrNull,
+} from '@evtivity/database';
+import {
+  COMPANY_BANK_ACCOUNT_HOLDER_KEY,
+  COMPANY_BANK_NAME_KEY,
+  COMPANY_BIC_KEY,
+  COMPANY_IBAN_KEY,
+  COMPANY_INVOICE_EMAIL_KEY,
+  COMPANY_INVOICE_PHONE_KEY,
+  COMPANY_REGISTRATION_NUMBER_KEY,
+  COMPANY_TAX_NUMBER_KEY,
+  COMPANY_TAX_NUMBER_LABEL_KEY,
+  COMPANY_VAT_ID_KEY,
+  COMPANY_VAT_ID_LABEL_KEY,
+  DEFAULT_PDF_FOOTER,
+  INVOICE_EPC_QR_ENABLED_KEY,
+  INVOICE_PAYMENT_QR_FALLBACK_KEY,
+  PDF_FOOTER_KEY,
+  PDF_LOGO_KEY,
+  createLogger,
+  normalizePaymentQrFallback,
+  normalizePdfFooter,
+} from '@evtivity/lib';
+import type { InvoiceNumberFormat } from '@evtivity/lib/invoice-template-document';
+import type { InvoiceLanguage } from './invoice-labels.js';
+import { billToFromDriver } from './invoice-bill-to.js';
+import type { FleetBillTo } from './invoice-bill-to.js';
+import { isInvoiceLanguage } from './invoice-labels.js';
+import { pdfCanRender } from './cjk-fonts.js';
+import { resolveTemplateRevision } from './invoice-template.service.js';
+import type { InvoiceTx } from './invoice.service.js';
+
+const logger = createLogger('invoice-snapshot');
+
+export const INVOICE_SNAPSHOT_SCHEMA_VERSION = 1;
+
+/** The seller as the invoice prints it. Empty values are null. */
+export interface InvoiceSnapshotSeller {
+  name: string;
+  street: string | null;
+  zip: string | null;
+  city: string | null;
+  state: string | null;
+  country: string | null;
+  vatId: string | null;
+  /**
+   * The company label of the VAT ID; null prints the template label. Absent
+   * in snapshots issued before the label settings existed.
+   */
+  vatIdLabel?: string | null;
+  taxNumber: string | null;
+  /** The company label of the tax number; null prints the template label. */
+  taxNumberLabel?: string | null;
+  registrationNumber: string | null;
+  email: string | null;
+  phone: string | null;
+}
+
+export interface InvoiceSnapshotPayment {
+  accountHolder: string | null;
+  iban: string | null;
+  bic: string | null;
+  bankName: string | null;
+  epcQrEnabled: boolean;
+  /** The QR text or URL template for invoices without an EPC QR code, '' for none. */
+  qrFallback: string;
+  paymentTermsDays: number;
+}
+
+export interface InvoiceSnapshotBranding {
+  footer: string;
+  /** Null prints the platform default logo. */
+  logoSha256: string | null;
+}
+
+export interface InvoiceServicePeriod {
+  /** ISO date-time of the first supply. */
+  start: string;
+  /** ISO date-time of the last supply. */
+  end: string;
+}
+
+/** Everything an issued invoice prints besides its own rows and lines. */
+export interface InvoiceSnapshotData {
+  schemaVersion: typeof INVOICE_SNAPSHOT_SCHEMA_VERSION;
+  language: InvoiceLanguage;
+  numberFormat: InvoiceNumberFormat;
+  seller: InvoiceSnapshotSeller;
+  billTo: FleetBillTo;
+  payment: InvoiceSnapshotPayment;
+  branding: InvoiceSnapshotBranding;
+  servicePeriod: InvoiceServicePeriod | null;
+  statusAtIssue: 'issued' | 'paid';
+  templateRevisionId: string | null;
+}
+
+/** A logo as stored in `pdf.logo`: the decoded file and its media type. */
+export interface LogoSource {
+  contentType: string;
+  bytes: Buffer;
+  sha256: string;
+}
+
+/** The settings an invoice is issued with, read in the issue transaction. */
+export interface SnapshotSources {
+  seller: InvoiceSnapshotSeller;
+  payment: Omit<InvoiceSnapshotPayment, 'paymentTermsDays'>;
+  footer: string;
+  logo: LogoSource | null;
+}
+
+/** The per-invoice facts the issuing code knows. */
+export interface SnapshotContext {
+  language: InvoiceLanguage;
+  numberFormat: InvoiceNumberFormat;
+  billTo: FleetBillTo;
+  servicePeriod: InvoiceServicePeriod | null;
+  statusAtIssue: 'issued' | 'paid';
+  paymentTermsDays: number;
+  templateRevisionId: string | null;
+}
+
+const SELLER_KEYS = {
+  name: 'company.name',
+  street: 'company.street',
+  zip: 'company.zip',
+  city: 'company.city',
+  state: 'company.state',
+  country: 'company.country',
+  vatId: COMPANY_VAT_ID_KEY,
+  vatIdLabel: COMPANY_VAT_ID_LABEL_KEY,
+  taxNumber: COMPANY_TAX_NUMBER_KEY,
+  taxNumberLabel: COMPANY_TAX_NUMBER_LABEL_KEY,
+  registrationNumber: COMPANY_REGISTRATION_NUMBER_KEY,
+  email: COMPANY_INVOICE_EMAIL_KEY,
+  phone: COMPANY_INVOICE_PHONE_KEY,
+} as const;
+
+/** Every settings key a snapshot reads. */
+export const SNAPSHOT_SETTING_KEYS: readonly string[] = [
+  ...Object.values(SELLER_KEYS),
+  COMPANY_BANK_ACCOUNT_HOLDER_KEY,
+  COMPANY_IBAN_KEY,
+  COMPANY_BIC_KEY,
+  COMPANY_BANK_NAME_KEY,
+  INVOICE_EPC_QR_ENABLED_KEY,
+  INVOICE_PAYMENT_QR_FALLBACK_KEY,
+  PDF_LOGO_KEY,
+  PDF_FOOTER_KEY,
+];
+
+function text(values: Record<string, unknown>, key: string): string | null {
+  const value = values[key];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/**
+ * The decoded `pdf.logo` data URI (base64 or percent-encoded), or null when it
+ * is unset. A value that is not a data URI is logged and left out: the
+ * invoice prints the default logo. The renderer checks the bytes again.
+ */
+export function logoSourceFromSetting(value: unknown): LogoSource | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const match = /^data:([a-z0-9.+/-]+)(;base64)?,(.*)$/is.exec(value.trim());
+  let bytes: Buffer | null = null;
+  if (match != null) {
+    const data = match[3] ?? '';
+    if (match[2] != null) {
+      bytes = Buffer.from(data, 'base64');
+    } else {
+      try {
+        bytes = Buffer.from(decodeURIComponent(data), 'utf8');
+      } catch {
+        // fail-open: a malformed percent-encoding is treated like any value that is not a logo
+        bytes = null;
+      }
+    }
+  }
+  if (match == null || bytes == null || bytes.length === 0) {
+    logger.warn('pdf.logo is not a valid PNG, JPEG or SVG data URI, using the default logo');
+    return null;
+  }
+  return {
+    contentType: (match[1] ?? '').toLowerCase(),
+    bytes,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+/** The data URI the logo renderer reads back from a stored asset. */
+export function logoDataUri(asset: { contentType: string; bytes: Buffer }): string {
+  return `data:${asset.contentType};base64,${asset.bytes.toString('base64')}`;
+}
+
+/** The snapshot sources from settings rows (key to value). */
+export function readSnapshotSourcesFromSettings(values: Record<string, unknown>): SnapshotSources {
+  const bank = readInvoicePaymentSettings(values);
+  const footer = Object.hasOwn(values, PDF_FOOTER_KEY)
+    ? normalizePdfFooter(values[PDF_FOOTER_KEY])
+    : DEFAULT_PDF_FOOTER;
+  if (footer == null) logger.warn('pdf.footer is not a valid footer, leaving the footer out');
+  return {
+    seller: {
+      name: text(values, SELLER_KEYS.name) ?? 'EVtivity',
+      street: text(values, SELLER_KEYS.street),
+      zip: text(values, SELLER_KEYS.zip),
+      city: text(values, SELLER_KEYS.city),
+      state: text(values, SELLER_KEYS.state),
+      country: text(values, SELLER_KEYS.country),
+      vatId: text(values, SELLER_KEYS.vatId),
+      vatIdLabel: text(values, SELLER_KEYS.vatIdLabel),
+      taxNumber: text(values, SELLER_KEYS.taxNumber),
+      taxNumberLabel: text(values, SELLER_KEYS.taxNumberLabel),
+      registrationNumber: text(values, SELLER_KEYS.registrationNumber),
+      email: text(values, SELLER_KEYS.email),
+      phone: text(values, SELLER_KEYS.phone),
+    },
+    payment: {
+      accountHolder: bank.accountHolder,
+      iban: bank.iban,
+      bic: bank.bic,
+      bankName: bank.bankName,
+      epcQrEnabled: bank.epcQrEnabled,
+      qrFallback: normalizePaymentQrFallback(values[INVOICE_PAYMENT_QR_FALLBACK_KEY] ?? '') ?? '',
+    },
+    footer: footer ?? '',
+    logo: logoSourceFromSetting(values[PDF_LOGO_KEY]),
+  };
+}
+
+/**
+ * The seller, bank, payment QR and branding settings, read in the given
+ * transaction and never from a cache, so the snapshot holds exactly what the
+ * settings were when the invoice was issued.
+ */
+export async function readSnapshotSources(tx: InvoiceTx | typeof db): Promise<SnapshotSources> {
+  const rows = await tx
+    .select({ key: settings.key, value: settings.value })
+    .from(settings)
+    .where(inArray(settings.key, [...SNAPSHOT_SETTING_KEYS]));
+  const values: Record<string, unknown> = {};
+  for (const row of rows) values[row.key] = row.value;
+  return readSnapshotSourcesFromSettings(values);
+}
+
+export function buildInvoiceSnapshot(
+  sources: SnapshotSources,
+  ctx: SnapshotContext,
+): InvoiceSnapshotData {
+  return {
+    schemaVersion: INVOICE_SNAPSHOT_SCHEMA_VERSION,
+    language: ctx.language,
+    numberFormat: ctx.numberFormat,
+    seller: { ...sources.seller },
+    billTo: { ...ctx.billTo },
+    payment: { ...sources.payment, paymentTermsDays: ctx.paymentTermsDays },
+    branding: { footer: sources.footer, logoSha256: sources.logo?.sha256 ?? null },
+    servicePeriod: ctx.servicePeriod,
+    statusAtIssue: ctx.statusAtIssue,
+    templateRevisionId: ctx.templateRevisionId,
+  };
+}
+
+/**
+ * Writes the snapshot of an invoice and its logo asset (shared by hash).
+ * Returns false when the invoice already had one (a first render that lost a
+ * race keeps the snapshot that won).
+ */
+export async function writeInvoiceSnapshot(
+  tx: InvoiceTx,
+  invoiceId: string,
+  data: InvoiceSnapshotData,
+  logo: LogoSource | null,
+  source: 'issue' | 'backfill' | 'first_render',
+): Promise<boolean> {
+  if (logo != null && data.branding.logoSha256 === logo.sha256) {
+    await tx
+      .insert(invoiceAssets)
+      .values({
+        sha256: logo.sha256,
+        kind: 'logo',
+        contentType: logo.contentType,
+        byteSize: logo.bytes.length,
+        bytes: logo.bytes,
+      })
+      .onConflictDoNothing();
+  }
+  const inserted = await tx
+    .insert(invoiceSnapshots)
+    .values({
+      invoiceId,
+      schemaVersion: data.schemaVersion,
+      language: data.language,
+      numberFormat: data.numberFormat,
+      seller: data.seller,
+      billTo: data.billTo,
+      payment: data.payment,
+      branding: data.branding,
+      logoSha256: data.branding.logoSha256,
+      servicePeriod: data.servicePeriod,
+      statusAtIssue: data.statusAtIssue,
+      templateRevisionId: data.templateRevisionId,
+      source,
+    })
+    .onConflictDoNothing()
+    .returning({ invoiceId: invoiceSnapshots.invoiceId });
+  return inserted.length > 0;
+}
+
+/** The stored snapshot of an invoice as the renderer reads it. */
+export interface StoredInvoiceSnapshot extends InvoiceSnapshotData {
+  invoiceId: string;
+  source: 'issue' | 'backfill' | 'first_render';
+  renderedPdfBucket: string | null;
+  renderedPdfKey: string | null;
+  renderedPdfSha256: string | null;
+}
+
+type SnapshotRow = typeof invoiceSnapshots.$inferSelect;
+
+export function storedSnapshotFromRow(row: SnapshotRow): StoredInvoiceSnapshot {
+  return {
+    invoiceId: row.invoiceId,
+    schemaVersion: INVOICE_SNAPSHOT_SCHEMA_VERSION,
+    language: row.language as InvoiceLanguage,
+    numberFormat: row.numberFormat as InvoiceNumberFormat,
+    seller: row.seller as InvoiceSnapshotSeller,
+    billTo: row.billTo as FleetBillTo,
+    payment: row.payment as InvoiceSnapshotPayment,
+    branding: row.branding as InvoiceSnapshotBranding,
+    servicePeriod: (row.servicePeriod as InvoiceServicePeriod | null) ?? null,
+    statusAtIssue: row.statusAtIssue === 'paid' ? 'paid' : 'issued',
+    templateRevisionId: row.templateRevisionId,
+    source: row.source,
+    renderedPdfBucket: row.renderedPdfBucket,
+    renderedPdfKey: row.renderedPdfKey,
+    renderedPdfSha256: row.renderedPdfSha256,
+  };
+}
+
+export async function loadInvoiceSnapshot(
+  invoiceId: string,
+  tx: InvoiceTx | typeof db = db,
+): Promise<StoredInvoiceSnapshot | null> {
+  const [row] = await tx
+    .select()
+    .from(invoiceSnapshots)
+    .where(eq(invoiceSnapshots.invoiceId, invoiceId));
+  return row != null ? storedSnapshotFromRow(row) : null;
+}
+
+/** The service period of the given sessions: first start to last end. Null without sessions. */
+export async function sessionServicePeriod(
+  tx: InvoiceTx | typeof db,
+  sessionIds: readonly string[],
+): Promise<InvoiceServicePeriod | null> {
+  if (sessionIds.length === 0) return null;
+  const rows = await tx.execute<{ start: string | Date | null; end: string | Date | null }>(sql`
+    SELECT min(coalesce(started_at, ended_at)) AS start, max(coalesce(ended_at, started_at)) AS "end"
+    FROM charging_sessions WHERE id IN (${sql.join(
+      sessionIds.map((id) => sql`${id}`),
+      sql`, `,
+    )})
+  `);
+  const start = toIsoOrNull(rows[0]?.start ?? null);
+  const end = toIsoOrNull(rows[0]?.end ?? null);
+  if (start == null || end == null) return null;
+  return { start, end };
+}
+
+/** Widens a period by the given dates (fee charge dates). */
+export function widenServicePeriod(
+  period: InvoiceServicePeriod | null,
+  dates: readonly Date[],
+): InvoiceServicePeriod | null {
+  let start = period != null ? new Date(period.start).getTime() : Infinity;
+  let end = period != null ? new Date(period.end).getTime() : -Infinity;
+  for (const date of dates) {
+    const time = date.getTime();
+    if (Number.isNaN(time)) continue;
+    start = Math.min(start, time);
+    end = Math.max(end, time);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+}
+
+/**
+ * The language an invoice prints in: the given language when the PDF can
+ * render it (Chinese needs the Noto Sans CJK fonts), else English.
+ */
+export function invoiceLanguageAtIssue(language: string | null | undefined): InvoiceLanguage {
+  if (!isInvoiceLanguage(language)) return 'en';
+  return pdfCanRender(language) ? language : 'en';
+}
+
+export interface IssueSnapshotInput {
+  invoiceId: string;
+  driverId: string | null;
+  /** A fleet or member invoice: its fleet, stored bill-to and language. */
+  fleet?: { fleetId: string; billTo: Record<string, unknown>; language: string } | undefined;
+  status: 'issued' | 'paid';
+  paymentTermsDays: number;
+  sessionIds: readonly string[];
+  /** Charge dates of the fee lines. */
+  feeDates: readonly Date[];
+}
+
+/**
+ * Writes the snapshot of a new invoice in its issue transaction: the settings
+ * read in the transaction, the template revision of the fleet or driver, the
+ * language, bill-to and service period. A failure fails the invoice.
+ */
+export async function writeIssueSnapshot(
+  tx: InvoiceTx,
+  input: IssueSnapshotInput,
+): Promise<InvoiceSnapshotData> {
+  const sources = await readSnapshotSources(tx);
+  const revision = await resolveTemplateRevision(
+    tx,
+    input.fleet != null
+      ? { kind: 'fleet', fleetId: input.fleet.fleetId }
+      : { kind: 'driver', driverId: input.driverId },
+  );
+  let language: InvoiceLanguage;
+  let billTo: FleetBillTo;
+  if (input.fleet != null) {
+    language = invoiceLanguageAtIssue(input.fleet.language);
+    billTo = input.fleet.billTo as unknown as FleetBillTo;
+  } else {
+    const [driver] =
+      input.driverId != null
+        ? await tx
+            .select({
+              id: drivers.id,
+              firstName: drivers.firstName,
+              lastName: drivers.lastName,
+              email: drivers.email,
+              language: drivers.language,
+              billingName: drivers.billingName,
+              billingStreet: drivers.billingStreet,
+              billingCity: drivers.billingCity,
+              billingState: drivers.billingState,
+              billingZip: drivers.billingZip,
+              billingCountry: drivers.billingCountry,
+            })
+            .from(drivers)
+            .where(eq(drivers.id, input.driverId))
+        : [];
+    language = invoiceLanguageAtIssue(driver?.language);
+    billTo =
+      driver != null
+        ? billToFromDriver(driver)
+        : {
+            name: '',
+            street: null,
+            city: null,
+            state: null,
+            zip: null,
+            country: null,
+            taxId: null,
+          };
+  }
+  const servicePeriod = widenServicePeriod(
+    await sessionServicePeriod(tx, input.sessionIds),
+    input.feeDates,
+  );
+  const data = buildInvoiceSnapshot(sources, {
+    language,
+    numberFormat: revision.document.numberFormat,
+    billTo,
+    servicePeriod,
+    statusAtIssue: input.status,
+    paymentTermsDays: input.paymentTermsDays,
+    templateRevisionId: revision.id,
+  });
+  await writeInvoiceSnapshot(tx, input.invoiceId, data, sources.logo, 'issue');
+  return data;
+}
+
+/**
+ * The snapshot of a credit note at its issue: the current seller, bank and
+ * branding settings, the credited invoice's recipient, language and service
+ * period, and the template of the credited invoice's fleet or driver.
+ */
+export async function writeCreditNoteSnapshot(
+  tx: InvoiceTx,
+  creditNote: { id: string; fleetId: string | null; driverId: string | null },
+  credited: StoredInvoiceSnapshot | null,
+): Promise<InvoiceSnapshotData> {
+  const sources = await readSnapshotSources(tx);
+  const revision = await resolveTemplateRevision(
+    tx,
+    creditNote.fleetId != null
+      ? { kind: 'fleet', fleetId: creditNote.fleetId }
+      : { kind: 'driver', driverId: creditNote.driverId },
+  );
+  const data = buildInvoiceSnapshot(sources, {
+    language: credited?.language ?? 'en',
+    numberFormat: revision.document.numberFormat,
+    billTo: credited?.billTo ?? {
+      name: '',
+      street: null,
+      city: null,
+      state: null,
+      zip: null,
+      country: null,
+      taxId: null,
+    },
+    servicePeriod: credited?.servicePeriod ?? null,
+    statusAtIssue: 'issued',
+    paymentTermsDays: 0,
+    templateRevisionId: revision.id,
+  });
+  await writeInvoiceSnapshot(tx, creditNote.id, data, sources.logo, 'issue');
+  return data;
+}
+
+type InvoiceRow = typeof invoices.$inferSelect;
+
+/**
+ * The snapshot of an invoice, written on first render when it has none (a
+ * row a pod of the previous release inserted during a rolling upgrade, or a
+ * raw insert): built from the current settings with source 'first_render'.
+ * A concurrent first render keeps the snapshot that won. This is the
+ * permanent rule for an invoice without a snapshot, not a second read path.
+ */
+/**
+ * The snapshot an invoice without one gets from the current settings, built
+ * in memory: the template of its fleet or driver, its stored or the driver's
+ * bill-to and language, and the period of its sessions.
+ */
+export async function buildFirstRenderSnapshot(
+  t: InvoiceTx | typeof db,
+  invoice: InvoiceRow,
+): Promise<{ data: InvoiceSnapshotData; logo: LogoSource | null }> {
+  const lines = await t
+    .select({ sessionId: invoiceLineItems.sessionId })
+    .from(invoiceLineItems)
+    .where(eq(invoiceLineItems.invoiceId, invoice.id));
+  const sessionIds = [
+    ...new Set(lines.map((l) => l.sessionId).filter((id): id is string => id != null)),
+  ];
+  const termsDays =
+    invoice.dueAt != null && invoice.issuedAt != null
+      ? Math.max(0, Math.round((invoice.dueAt.getTime() - invoice.issuedAt.getTime()) / 86_400_000))
+      : 0;
+  const status: 'issued' | 'paid' =
+    invoice.kind === 'invoice' &&
+    invoice.paidAt != null &&
+    invoice.issuedAt != null &&
+    invoice.paidAt.getTime() === invoice.issuedAt.getTime()
+      ? 'paid'
+      : 'issued';
+  const sources = await readSnapshotSources(t);
+  const revision = await resolveTemplateRevision(
+    t,
+    invoice.fleetId != null
+      ? { kind: 'fleet', fleetId: invoice.fleetId }
+      : { kind: 'driver', driverId: invoice.driverId },
+  );
+  let billTo = invoice.billTo as FleetBillTo | null;
+  let driverLanguage: string | null = null;
+  if (invoice.driverId != null) {
+    const [driver] = await t
+      .select({
+        id: drivers.id,
+        firstName: drivers.firstName,
+        lastName: drivers.lastName,
+        email: drivers.email,
+        language: drivers.language,
+        billingName: drivers.billingName,
+        billingStreet: drivers.billingStreet,
+        billingCity: drivers.billingCity,
+        billingState: drivers.billingState,
+        billingZip: drivers.billingZip,
+        billingCountry: drivers.billingCountry,
+      })
+      .from(drivers)
+      .where(eq(drivers.id, invoice.driverId));
+    if (driver != null) {
+      driverLanguage = driver.language;
+      billTo ??= billToFromDriver(driver);
+    }
+  }
+  const data = buildInvoiceSnapshot(sources, {
+    language: invoiceLanguageAtIssue(invoice.language ?? driverLanguage),
+    numberFormat: revision.document.numberFormat,
+    billTo: billTo ?? {
+      name: '',
+      street: null,
+      city: null,
+      state: null,
+      zip: null,
+      country: null,
+      taxId: null,
+    },
+    servicePeriod: await sessionServicePeriod(t, sessionIds),
+    statusAtIssue: status,
+    paymentTermsDays: termsDays,
+    templateRevisionId: revision.id,
+  });
+  return { data, logo: sources.logo };
+}
+
+/**
+ * The snapshot of an invoice, written on first render when it has none (a
+ * row a pod of the previous release inserted during a rolling upgrade, or a
+ * raw insert): built from the current settings with source 'first_render'.
+ * A concurrent first render keeps the snapshot that won. This is the
+ * permanent rule for an invoice without a snapshot, not a second read path.
+ */
+export async function ensureInvoiceSnapshot(
+  invoice: InvoiceRow,
+  tx?: InvoiceTx,
+): Promise<StoredInvoiceSnapshot> {
+  const existing = await loadInvoiceSnapshot(invoice.id, tx ?? db);
+  if (existing != null) return existing;
+  const write = async (t: InvoiceTx): Promise<void> => {
+    const { data, logo } = await buildFirstRenderSnapshot(t, invoice);
+    const inserted = await writeInvoiceSnapshot(t, invoice.id, data, logo, 'first_render');
+    if (inserted) {
+      logger.warn(
+        { invoiceId: invoice.id },
+        'Invoice had no snapshot, recorded one from the current settings',
+      );
+    }
+  };
+  if (tx != null) await write(tx);
+  else await db.transaction(write);
+  const stored = await loadInvoiceSnapshot(invoice.id, tx ?? db);
+  if (stored == null)
+    throw new Error(`Invoice ${invoice.id} has no snapshot after the first render`);
+  return stored;
+}

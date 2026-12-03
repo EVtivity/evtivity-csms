@@ -16,6 +16,7 @@ import {
 import { getInvoice } from '@evtivity/services/invoice.service';
 import type { InvoiceDetail } from '@evtivity/services/invoice.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
+import { getObjectStorage } from '../../services/storage.service.js';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { ID_PARAMS } from '../../lib/id-validation.js';
 import { paginationQuery } from '../../lib/pagination.js';
@@ -124,6 +125,30 @@ const portalInvoiceLine = z
       .describe('On session lines: the session end date (YYYY-MM-DD)'),
     energyWh: z.number().nullable().describe('On session lines: energy delivered in Wh'),
     stationName: z.string().nullable().describe('On member invoice session lines: the station'),
+    listNetCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'A discounted line: the net before the discount, in cents; null without a discount',
+      ),
+    discountCents: z
+      .number()
+      .int()
+      .describe('The discount of the line in cents, 0 without one (negative on a credit note)'),
+    discountKind: z
+      .enum(['percent', 'fixed'])
+      .nullable()
+      .describe(
+        'The fleet discount rule frozen on the line at issue: percent or fixed per session, null for none',
+      ),
+    discountPercent: z.string().nullable().describe('Kind percent: the share, "12.50"'),
+    discountFixedCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Kind fixed: net cents per session the rule takes off'),
+    discountLabel: z.string().nullable().describe('The label printed under the discounted line'),
   })
   .loose();
 
@@ -220,6 +245,12 @@ export function toPortalInvoiceDetail(
         sessionDate: metaString(meta, 'sessionDate'),
         energyWh: metaNumber(meta, 'energyWh'),
         stationName: metaString(meta, 'stationName'),
+        listNetCents: line.listNetCents,
+        discountCents: line.discountCents,
+        discountKind: line.discountKind,
+        discountPercent: line.discountPercent,
+        discountFixedCents: line.discountFixedCents,
+        discountLabel: line.discountLabel,
       };
     }),
     taxBreakdown: detail.taxBreakdown.map((line) => ({
@@ -362,7 +393,7 @@ export function portalInvoiceRoutes(app: FastifyInstance): void {
         await reply.status(404).send(invoiceNotFound);
         return;
       }
-      const pdf = await generateInvoicePdf(detail);
+      const pdf = await generateInvoicePdf(detail, { loadStorage: getObjectStorage });
       await reply
         .header('Content-Type', 'application/pdf')
         .header('Content-Disposition', `attachment; filename="${detail.invoice.invoiceNumber}.pdf"`)

@@ -44,6 +44,7 @@ export const AUDIT_ENTITY_TYPES = [
   'payment_terminal',
   'vehicle_departure',
   'depot_system',
+  'invoice_template',
 ] as const;
 
 export const AUDIT_ACTORS = ['operator', 'driver', 'api_key', 'system', 'ocpp'] as const;
@@ -61,6 +62,7 @@ export const AUDIT_ACTIONS = [
   'ai_consent_granted',
   'ai_failed',
   'alert_acknowledged',
+  'archived',
   'assigned',
   'attached',
   'attachment_added',
@@ -95,6 +97,7 @@ export const AUDIT_ACTIONS = [
   'csr_signed',
   'data_plan_changed',
   'deactivated',
+  'default_changed',
   'deleted',
   'departure_cancelled',
   'departure_created',
@@ -193,7 +196,9 @@ export const AUDIT_ACTIONS = [
   'reset',
   'reset_triggered',
   'resolved_by_ai',
+  'restored',
   'resumed',
+  'revision_created',
   'revoked',
   'roaming_session_started',
   'erased',

@@ -135,10 +135,16 @@ interface WysiwygEditorProps {
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
+  /**
+   * `full` (default): every tool. `invoiceText`: bold, italic, bullet and
+   * numbered lists, undo and redo only, the set invoice template texts store.
+   */
+  variant?: 'full' | 'invoiceText';
 }
 
 export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
-  function WysiwygEditor({ value, onChange, placeholder }, ref) {
+  function WysiwygEditor({ value, onChange, placeholder, variant = 'full' }, ref) {
+    const full = variant === 'full';
     const { t } = useTranslation();
     const [showSource, setShowSource] = useState(false);
     const [sourceValue, setSourceValue] = useState('');
@@ -153,7 +159,22 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
     const editor = useEditor({
       extensions: [
         // StarterKit includes the Link extension; configure it here instead of adding it twice.
-        StarterKit.configure({ link: { openOnClick: false } }),
+        StarterKit.configure({
+          link: { openOnClick: false },
+          // Invoice texts store paragraphs, lists, bold and italic only.
+          ...(full
+            ? {}
+            : {
+                heading: false,
+                blockquote: false,
+                codeBlock: false,
+                code: false,
+                horizontalRule: false,
+                strike: false,
+                underline: false,
+                link: false,
+              }),
+        }),
         TextAlign.configure({ types: ['heading', 'paragraph'] }),
         Color,
         TextStyle,
@@ -317,46 +338,51 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
           >
             <Italic className="h-4 w-4" />
           </ToolbarButton>
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().toggleStrike().run();
-            }}
-            active={editor.isActive('strike')}
-            title={t('editor.strikethrough')}
-          >
-            <Strikethrough className="h-4 w-4" />
-          </ToolbarButton>
+          {full && (
+            <ToolbarButton
+              onClick={() => {
+                editor.chain().focus().toggleStrike().run();
+              }}
+              active={editor.isActive('strike')}
+              title={t('editor.strikethrough')}
+            >
+              <Strikethrough className="h-4 w-4" />
+            </ToolbarButton>
+          )}
 
-          <div className="w-px bg-border mx-1" />
+          {full && (
+            <>
+              <div className="w-px bg-border mx-1" />
 
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().toggleHeading({ level: 1 }).run();
-            }}
-            active={editor.isActive('heading', { level: 1 })}
-            title={t('editor.heading1')}
-          >
-            <Heading1 className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().toggleHeading({ level: 2 }).run();
-            }}
-            active={editor.isActive('heading', { level: 2 })}
-            title={t('editor.heading2')}
-          >
-            <Heading2 className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().toggleHeading({ level: 3 }).run();
-            }}
-            active={editor.isActive('heading', { level: 3 })}
-            title={t('editor.heading3')}
-          >
-            <Heading3 className="h-4 w-4" />
-          </ToolbarButton>
-
+              <ToolbarButton
+                onClick={() => {
+                  editor.chain().focus().toggleHeading({ level: 1 }).run();
+                }}
+                active={editor.isActive('heading', { level: 1 })}
+                title={t('editor.heading1')}
+              >
+                <Heading1 className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton
+                onClick={() => {
+                  editor.chain().focus().toggleHeading({ level: 2 }).run();
+                }}
+                active={editor.isActive('heading', { level: 2 })}
+                title={t('editor.heading2')}
+              >
+                <Heading2 className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton
+                onClick={() => {
+                  editor.chain().focus().toggleHeading({ level: 3 }).run();
+                }}
+                active={editor.isActive('heading', { level: 3 })}
+                title={t('editor.heading3')}
+              >
+                <Heading3 className="h-4 w-4" />
+              </ToolbarButton>
+            </>
+          )}
           <div className="w-px bg-border mx-1" />
 
           <ToolbarButton
@@ -378,58 +404,61 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
             <ListOrdered className="h-4 w-4" />
           </ToolbarButton>
 
-          <div className="w-px bg-border mx-1" />
+          {full && (
+            <>
+              <div className="w-px bg-border mx-1" />
 
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().setTextAlign('left').run();
-            }}
-            active={editor.isActive({ textAlign: 'left' })}
-            title={t('editor.alignLeft')}
-          >
-            <AlignLeft className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().setTextAlign('center').run();
-            }}
-            active={editor.isActive({ textAlign: 'center' })}
-            title={t('editor.alignCenter')}
-          >
-            <AlignCenter className="h-4 w-4" />
-          </ToolbarButton>
-          <ToolbarButton
-            onClick={() => {
-              editor.chain().focus().setTextAlign('right').run();
-            }}
-            active={editor.isActive({ textAlign: 'right' })}
-            title={t('editor.alignRight')}
-          >
-            <AlignRight className="h-4 w-4" />
-          </ToolbarButton>
+              <ToolbarButton
+                onClick={() => {
+                  editor.chain().focus().setTextAlign('left').run();
+                }}
+                active={editor.isActive({ textAlign: 'left' })}
+                title={t('editor.alignLeft')}
+              >
+                <AlignLeft className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton
+                onClick={() => {
+                  editor.chain().focus().setTextAlign('center').run();
+                }}
+                active={editor.isActive({ textAlign: 'center' })}
+                title={t('editor.alignCenter')}
+              >
+                <AlignCenter className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton
+                onClick={() => {
+                  editor.chain().focus().setTextAlign('right').run();
+                }}
+                active={editor.isActive({ textAlign: 'right' })}
+                title={t('editor.alignRight')}
+              >
+                <AlignRight className="h-4 w-4" />
+              </ToolbarButton>
 
-          <div className="w-px bg-border mx-1" />
+              <div className="w-px bg-border mx-1" />
 
-          <ToolbarButton
-            onClick={addLink}
-            active={editor.isActive('link')}
-            title={t('editor.insertLink')}
-          >
-            <LinkIcon className="h-4 w-4" />
-          </ToolbarButton>
+              <ToolbarButton
+                onClick={addLink}
+                active={editor.isActive('link')}
+                title={t('editor.insertLink')}
+              >
+                <LinkIcon className="h-4 w-4" />
+              </ToolbarButton>
 
-          <div className="w-px bg-border mx-1" />
+              <div className="w-px bg-border mx-1" />
 
-          <input
-            type="color"
-            aria-label={t('editor.textColor')}
-            className="w-8 h-8 rounded-sm cursor-pointer border-0 p-0.5"
-            onChange={(e) => {
-              editor.chain().focus().setColor(e.target.value).run();
-            }}
-            title={t('editor.textColor')}
-          />
-
+              <input
+                type="color"
+                aria-label={t('editor.textColor')}
+                className="w-8 h-8 rounded-sm cursor-pointer border-0 p-0.5"
+                onChange={(e) => {
+                  editor.chain().focus().setColor(e.target.value).run();
+                }}
+                title={t('editor.textColor')}
+              />
+            </>
+          )}
           <div className="w-px bg-border mx-1" />
 
           <ToolbarButton
@@ -453,9 +482,15 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
 
           <div className="flex-1" />
 
-          <ToolbarButton onClick={toggleSource} active={showSource} title={t('editor.htmlSource')}>
-            <Code className="h-4 w-4" />
-          </ToolbarButton>
+          {full && (
+            <ToolbarButton
+              onClick={toggleSource}
+              active={showSource}
+              title={t('editor.htmlSource')}
+            >
+              <Code className="h-4 w-4" />
+            </ToolbarButton>
+          )}
         </div>
 
         {showSource ? (

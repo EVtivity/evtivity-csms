@@ -150,6 +150,17 @@ describe('FleetInvoicesCard', () => {
     expect(screen.getByText(/fleets\.invoices\.excludedReasons\.zero_cost/)).toBeTruthy();
   });
 
+  it('marks the month totals as before the discount only for a fleet with a rule', async () => {
+    mockGet(preview({ beforeDiscount: true }));
+    wrap();
+    expect(await screen.findByTestId('fleet-unbilled-before-discount')).toBeTruthy();
+    cleanup();
+    mockGet(preview());
+    wrap();
+    expect(await screen.findByText('Anna Berg')).toBeTruthy();
+    expect(screen.queryByTestId('fleet-unbilled-before-discount')).toBeNull();
+  });
+
   it('pages the drivers and excluded sessions in the browser and keeps the month totals', async () => {
     const drivers = Array.from({ length: 12 }, (_, i) => ({
       driverId: `drv_${String(i + 1)}`,

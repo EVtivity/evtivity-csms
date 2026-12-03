@@ -171,12 +171,17 @@ export const ERROR_CODES = {
   INVOICE_ALREADY_PAID: 'INVOICE_ALREADY_PAID',
   INVOICE_CREATION_FAILED: 'INVOICE_CREATION_FAILED',
   INVOICE_IS_CREDIT_NOTE: 'INVOICE_IS_CREDIT_NOTE',
+  INVOICE_LETTERHEAD_REJECTED: 'INVOICE_LETTERHEAD_REJECTED',
+  INVOICE_LETTERHEAD_TOO_LARGE: 'INVOICE_LETTERHEAD_TOO_LARGE',
   INVOICE_NO_DRIVER: 'INVOICE_NO_DRIVER',
   INVOICE_NO_DRIVER_EMAIL: 'INVOICE_NO_DRIVER_EMAIL',
   INVOICE_NO_SESSIONS: 'INVOICE_NO_SESSIONS',
   INVOICE_NOT_FOUND: 'INVOICE_NOT_FOUND',
   INVOICE_NOT_ISSUED: 'INVOICE_NOT_ISSUED',
   INVOICE_NOT_VOIDABLE: 'INVOICE_NOT_VOIDABLE',
+  INVOICE_TEMPLATE_ARCHIVED: 'INVOICE_TEMPLATE_ARCHIVED',
+  INVOICE_TEMPLATE_IN_USE: 'INVOICE_TEMPLATE_IN_USE',
+  INVOICE_TEMPLATE_NOT_FOUND: 'INVOICE_TEMPLATE_NOT_FOUND',
   LIMIT_CHECK_CONFIRMATION_REQUIRED: 'LIMIT_CHECK_CONFIRMATION_REQUIRED',
   LIMIT_CHECK_METHOD_NOT_PASSED: 'LIMIT_CHECK_METHOD_NOT_PASSED',
   LIMIT_CHECK_NO_PROFILE_ID: 'LIMIT_CHECK_NO_PROFILE_ID',
@@ -624,12 +629,17 @@ export type ErrorCode =
   | 'INVOICE_ALREADY_PAID'
   | 'INVOICE_CREATION_FAILED'
   | 'INVOICE_IS_CREDIT_NOTE'
+  | 'INVOICE_LETTERHEAD_REJECTED'
+  | 'INVOICE_LETTERHEAD_TOO_LARGE'
   | 'INVOICE_NO_DRIVER'
   | 'INVOICE_NO_DRIVER_EMAIL'
   | 'INVOICE_NO_SESSIONS'
   | 'INVOICE_NOT_FOUND'
   | 'INVOICE_NOT_ISSUED'
   | 'INVOICE_NOT_VOIDABLE'
+  | 'INVOICE_TEMPLATE_ARCHIVED'
+  | 'INVOICE_TEMPLATE_IN_USE'
+  | 'INVOICE_TEMPLATE_NOT_FOUND'
   | 'LIMIT_CHECK_CONFIRMATION_REQUIRED'
   | 'LIMIT_CHECK_METHOD_NOT_PASSED'
   | 'LIMIT_CHECK_NO_PROFILE_ID'
@@ -1112,6 +1122,9 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_ALREADY_PAID: 'The invoice is already paid',
   INVOICE_CREATION_FAILED: 'Failed to create invoice',
   INVOICE_IS_CREDIT_NOTE: 'A credit note cannot be marked paid or credited',
+  INVOICE_LETTERHEAD_REJECTED:
+    'The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.',
+  INVOICE_LETTERHEAD_TOO_LARGE: 'The letterhead PDF is larger than 2 MB.',
   INVOICE_NO_DRIVER: 'This invoice has no driver to send to',
   INVOICE_NO_DRIVER_EMAIL: 'The driver of this invoice has no email address',
   INVOICE_NO_SESSIONS: 'No uninvoiced sessions found for this driver in the selected date range',
@@ -1119,6 +1132,10 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_NOT_ISSUED: 'The invoice must be issued for this action',
   INVOICE_NOT_VOIDABLE:
     'Only a draft invoice can be voided. Correct an issued invoice with a credit note',
+  INVOICE_TEMPLATE_ARCHIVED: 'The invoice template is archived. Restore it before you change it.',
+  INVOICE_TEMPLATE_IN_USE:
+    'The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.',
+  INVOICE_TEMPLATE_NOT_FOUND: 'Invoice template not found',
   LIMIT_CHECK_CONFIRMATION_REQUIRED: 'Confirm sending without a full profile check.',
   LIMIT_CHECK_METHOD_NOT_PASSED: 'This Charging Limit Check did not pass that method.',
   LIMIT_CHECK_NO_PROFILE_ID: 'The station leaves no free profile ID for the test limits.',

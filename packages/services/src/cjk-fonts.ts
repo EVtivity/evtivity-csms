@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { createLogger } from '@evtivity/lib';
 import { CJK_FONT_FACES, CJK_FONT_FILES } from './pdf-fonts.js';
+import { getNotoSansFontBytes } from './noto-sans-font-bytes.js';
 
 const logger = createLogger('pdf-fonts');
 
@@ -89,12 +90,29 @@ export function registerPdfFooterFont(doc: PDFKit.PDFDocument, text: string): st
   return 'Cjk-Footer';
 }
 
+// Han, kana and Hangul: text with any of them needs the CJK face.
+const CJK_TEXT = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+/** undefined: not read yet. null: the files are missing. */
+let notoSansData: { regular: Buffer; bold: Buffer } | null | undefined;
+
+function loadNotoSans(): { regular: Buffer; bold: Buffer } | null {
+  if (notoSansData !== undefined) return notoSansData;
+  try {
+    notoSansData = getNotoSansFontBytes();
+  } catch (err) {
+    logger.warn({ err }, 'Noto Sans fonts not found, Latin Extended text uses the CJK face');
+    notoSansData = null;
+  }
+  return notoSansData;
+}
+
 /**
  * The fonts for operator text (such as the invoice seller block) drawn in a
  * document that uses `fonts`. A CJK document font covers it; a Latin one
- * covers WinAnsi text only, so other text gets the Simplified Chinese Noto
- * Sans CJK face (Latin, Hangul, kana and Han), or Helvetica without the CJK
- * fonts.
+ * covers WinAnsi text only, so other Latin, Greek or Cyrillic text gets Noto
+ * Sans and text with Han, kana or Hangul the Simplified Chinese Noto Sans CJK
+ * face; Helvetica when the font files are missing.
  */
 export function registerPdfTextFonts(
   doc: PDFKit.PDFDocument,
@@ -102,6 +120,14 @@ export function registerPdfTextFonts(
   text: string,
 ): PdfFonts {
   if (fonts !== LATIN_FONTS || WIN_ANSI_TEXT.test(text)) return fonts;
+  if (!CJK_TEXT.test(text)) {
+    const noto = loadNotoSans();
+    if (noto != null) {
+      doc.registerFont('NotoSans-Text', noto.regular);
+      doc.registerFont('NotoSans-Text-Bold', noto.bold);
+      return { regular: 'NotoSans-Text', bold: 'NotoSans-Text-Bold' };
+    }
+  }
   const data = loadCjkFonts();
   if (data == null) return fonts;
   doc.registerFont('Cjk-Text', data.regular, CJK_FONT_FACES.zh.regular);

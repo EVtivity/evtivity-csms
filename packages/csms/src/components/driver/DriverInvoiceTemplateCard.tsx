@@ -1,0 +1,89 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { TemplateSelect } from '@/components/invoice-template/TemplateSelect';
+import {
+  templateName,
+  useTemplateOptions,
+} from '@/components/invoice-template/use-template-options';
+import { SaveButton } from '@/components/save-button';
+import { SavedMessage } from '@/components/saved-message';
+import { TabPanel } from '@/components/ui/tab-panel';
+import { api } from '@/lib/api';
+import { useHasCompanyWidePermission } from '@/lib/auth';
+import { getErrorMessage } from '@/lib/error-message';
+
+interface Props {
+  driver: { id: string; invoiceTemplateId?: string | null; erasedAt?: string | null };
+}
+
+/**
+ * The invoice template of the driver's invoices. Shown with
+ * `settings.invoiceTemplates:read`; changed with `payments:write` too, as the API.
+ */
+export function DriverInvoiceTemplateCard({ driver }: Props): React.JSX.Element | null {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const { canAssign, templates } = useTemplateOptions();
+  const canWrite = useHasCompanyWidePermission('payments:write') && driver.erasedAt == null;
+  const stored = driver.invoiceTemplateId ?? '';
+  const [value, setValue] = useState(stored);
+
+  const save = useMutation({
+    mutationFn: (invoiceTemplateId: string | null) =>
+      api.patch(`/v1/drivers/${driver.id}`, { invoiceTemplateId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['drivers', driver.id] });
+    },
+  });
+
+  if (!canAssign) return null;
+  const dirty = value !== stored;
+
+  return (
+    <TabPanel
+      data-testid="driver-invoice-template"
+      title={t('invoiceTemplates.assignment.label')}
+      bodyClassName="text-sm"
+    >
+      {canWrite ? (
+        <form
+          noValidate
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate(value === '' ? null : value);
+          }}
+        >
+          <TemplateSelect
+            id="driver-invoice-template-select"
+            value={value}
+            templates={templates}
+            help={t('invoiceTemplates.assignment.driverHelp')}
+            onChange={(v) => {
+              setValue(v);
+              save.reset();
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
+            {save.isSuccess && !dirty && <SavedMessage />}
+          </div>
+          {save.isError && (
+            <p className="text-sm text-destructive">
+              {getErrorMessage(save.error, t, 'invoiceTemplates.assignment.saveFailed')}
+            </p>
+          )}
+        </form>
+      ) : (
+        <p className="font-medium">
+          {templateName(templates, driver.invoiceTemplateId) ??
+            t('invoiceTemplates.assignment.default')}
+        </p>
+      )}
+    </TabPanel>
+  );
+}

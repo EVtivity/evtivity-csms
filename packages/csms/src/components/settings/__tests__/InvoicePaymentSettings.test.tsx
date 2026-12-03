@@ -5,7 +5,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { put, canWrite } = vi.hoisted(() => ({
+const { put, canWrite, previewAllowed } = vi.hoisted(() => ({
+  previewAllowed: { value: false },
   put: vi.fn(() => Promise.resolve({})),
   canWrite: { value: true },
 }));
@@ -18,6 +19,9 @@ vi.mock('@/lib/api', () => ({ api: { put } }));
 
 vi.mock('@/lib/auth', () => ({
   useHasCompanyWidePermission: () => canWrite.value,
+  // The invoice preview button: shown only with settings.invoiceTemplates:read.
+  useHasPermission: (perm: string) =>
+    perm === 'settings.invoiceTemplates:read' ? previewAllowed.value : false,
 }));
 
 import { InvoicePaymentSettings } from '../InvoicePaymentSettings';
@@ -75,8 +79,9 @@ describe('InvoicePaymentSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(5);
+      expect(put).toHaveBeenCalledTimes(6);
     });
+    expect(put).toHaveBeenCalledWith('/v1/settings/invoice.paymentQrFallback', { value: '' });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.iban', {
       value: 'DE89370400440532013000',
     });
@@ -100,5 +105,41 @@ describe('InvoicePaymentSettings', () => {
     renderWith({ 'company.iban': 'DE89370400440532013000' });
     expect(screen.getByLabelText('settings.invoicePaymentIban')).toHaveProperty('disabled', true);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+  });
+
+  it('saves the payment QR code text without EPC, trimmed', async () => {
+    renderWith({});
+    fireEvent.change(screen.getByLabelText('settings.invoicePaymentQrFallback'), {
+      target: { value: '  https://pay.example.com/{invoiceNumber}?a={amount}  ' },
+    });
+    save();
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith('/v1/settings/invoice.paymentQrFallback', {
+        value: 'https://pay.example.com/{invoiceNumber}?a={amount}',
+      });
+    });
+  });
+
+  it('refuses an http link or an unknown variable and saves nothing', () => {
+    renderWith({});
+    for (const value of ['http://pay.example.com', 'Pay {iban}']) {
+      fireEvent.change(screen.getByLabelText('settings.invoicePaymentQrFallback'), {
+        target: { value },
+      });
+      save();
+      expect(screen.getByText('settings.invoicePaymentQrFallbackInvalid')).toBeTruthy();
+    }
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('offers the invoice preview only with the template read permission', () => {
+    previewAllowed.value = false;
+    renderWith({});
+    expect(screen.queryByRole('button', { name: /invoiceTemplates.preview.open/ })).toBeNull();
+    cleanup();
+    previewAllowed.value = true;
+    renderWith({});
+    expect(screen.getByRole('button', { name: /invoiceTemplates.preview.open/ })).toBeTruthy();
+    previewAllowed.value = false;
   });
 });

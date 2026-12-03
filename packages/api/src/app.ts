@@ -139,6 +139,7 @@ import { localAuthListRoutes } from './routes/local-auth-list.js';
 import { firmwareCampaignRoutes } from './routes/firmware-campaigns.js';
 import { configTemplateRoutes } from './routes/config-templates.js';
 import { eventAlertRuleRoutes } from './routes/event-alert-rules.js';
+import { invoiceTemplateRoutes } from './routes/invoice-templates.js';
 import { workerLogRoutes } from './routes/worker-logs.js';
 import { apiKeyRoutes } from './routes/api-keys.js';
 import { stationImageRoutes } from './routes/station-images.js';
@@ -362,6 +363,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(firmwareCampaignRoutes);
       await v1.register(configTemplateRoutes);
       await v1.register(eventAlertRuleRoutes);
+      await v1.register(invoiceTemplateRoutes);
       await v1.register(workerLogRoutes);
       await v1.register(apiKeyRoutes);
       await v1.register(stationImageRoutes);

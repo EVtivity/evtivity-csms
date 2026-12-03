@@ -585,7 +585,9 @@ export {
   parseFleetInvoiceRunDay,
   getFleetInvoiceRunDay,
   clearInvoiceSettingsCache,
+  getInvoiceAttachPdfToDriverEmail,
 } from './lib/invoice-settings.js';
+export { isZeroTaxRateInUse } from './lib/zero-tax-rate.js';
 export {
   getStaleSessionTimeoutHours,
   STALE_CLEANUP_IN_TRANSACTION_STATUSES,
@@ -1039,3 +1041,11 @@ export {
   getUserDashboardLayout,
   saveUserDashboardLayout,
 } from './lib/dashboard-layout.js';
+export {
+  INVOICE_SNAPSHOT_BACKFILL_STATEMENTS,
+  backfillInvoiceSnapshots,
+} from './lib/invoice-snapshot-backfill.js';
+export {
+  LETTERHEAD_PRUNE_AGE_HOURS,
+  pruneUnreferencedLetterheads,
+} from './lib/invoice-letterhead-prune.js';

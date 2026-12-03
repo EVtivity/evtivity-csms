@@ -152,6 +152,59 @@ describe('InvoiceDetail', () => {
     }
   });
 
+  it('shows a discounted line at its list net with the discount under it, and the discount totals', async () => {
+    const line = (id: number, extra: Record<string, unknown>): Record<string, unknown> => ({
+      id,
+      invoiceId: 'inv_1',
+      sessionId: null,
+      description: 'Charging session',
+      quantity: '1',
+      unitPriceCents: 1000,
+      taxCents: 0,
+      taxRate: '0.19',
+      metadata: null,
+      createdAt: '2026-06-01T10:00:00.000Z',
+      ...extra,
+    });
+    mockInvoice(
+      detail(
+        { subtotalCents: 1400 },
+        {
+          lineItems: [
+            line(1, {
+              totalCents: 900,
+              listNetCents: 1000,
+              discountCents: 100,
+              discountKind: 'percent',
+              discountLabel: 'Fleet rate',
+            }),
+            line(2, { totalCents: 500, listNetCents: null, discountCents: 0 }),
+          ],
+        },
+      ),
+    );
+    renderPage();
+
+    const discountRows = await screen.findAllByTestId('invoice-line-discount');
+    expect(discountRows).toHaveLength(1);
+    expect(discountRows[0]?.textContent).toContain('invoices.discountRow');
+    expect(discountRows[0]?.textContent).toMatch(/-.*1\.00/);
+    const lines = screen.getAllByTestId('invoice-line');
+    expect(lines[0]?.textContent).toMatch(/10\.00/);
+    const totals = screen.getByTestId('invoice-totals-mobile');
+    expect(totals.textContent).toContain('invoices.listSubtotal');
+    expect(totals.textContent).toMatch(/15\.00/);
+    expect(totals.textContent).toContain('invoices.discountsTotal');
+  });
+
+  it('shows no discount rows on an invoice without discounts', async () => {
+    mockInvoice(detail());
+    renderPage();
+    const totals = await screen.findByTestId('invoice-totals-mobile');
+    expect(totals.textContent).not.toContain('invoices.listSubtotal');
+    expect(screen.queryByTestId('invoice-line-discount')).toBeNull();
+  });
+
   it('repeats the totals under the line items table for small screens', async () => {
     mockInvoice(detail());
     renderPage();

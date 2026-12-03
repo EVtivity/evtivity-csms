@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, inArray } from 'drizzle-orm';
+import { eq, and, count, inArray, ilike } from 'drizzle-orm';
 import {
   db,
   client,
@@ -16,7 +16,9 @@ import {
   chargingSessions,
   chargingStations,
 } from '@evtivity/database';
-import { dispatchDriverNotification, notificationMoney } from '@evtivity/lib';
+import { dispatchDriverNotification, escapeLikePattern, notificationMoney } from '@evtivity/lib';
+import type { ServiceLogger } from '@evtivity/lib';
+import { driverInvoiceEmailExtras } from '@evtivity/services/invoice-email-branding';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -30,6 +32,7 @@ import {
 } from '../lib/response-schemas.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
+import { getObjectStorage } from '../services/storage.service.js';
 
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -226,6 +229,30 @@ const invoiceLineItem = z
       .describe(
         'Line item metadata. kind (energy, time, sessionFee, idleFee, reservationFee, session, cancellationFee, noShowFee) says what the line bills; segment is the 1-based tariff segment of a split session; sessionDate and energyWh describe session lines; chargeDate is the charge date of a reservation fee line; on fleet invoices driverId, driverName and stationName describe session and idleFee lines, and idleMinutes is the idle time billed on an idleFee line (a session idle fee shown as its own line).',
       ),
+    listNetCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'A discounted line: the net before the discount, in cents; null without a discount',
+      ),
+    discountCents: z
+      .number()
+      .int()
+      .describe('The discount of the line in cents, 0 without one (negative on a credit note)'),
+    discountKind: z
+      .enum(['percent', 'fixed'])
+      .nullable()
+      .describe(
+        'The fleet discount rule frozen on the line at issue: percent or fixed per session, null for none',
+      ),
+    discountPercent: z.string().nullable().describe('Kind percent: the share, "12.50"'),
+    discountFixedCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Kind fixed: net cents per session the rule takes off'),
+    discountLabel: z.string().nullable().describe('The label printed under the discounted line'),
     createdAt: z.string().describe('Timestamp when the line item was created'),
     sessionStationOcppId: z
       .string()
@@ -312,6 +339,12 @@ export const invoiceDetailItem = z
       .describe(
         'On a credited invoice: the credit note that credited it. Null otherwise. Present on the detail response.',
       ),
+    complianceProblems: z
+      .array(z.enum(INVOICE_COMPLIANCE_PROBLEMS))
+      .optional()
+      .describe(
+        'What the issued invoice lacks of the content German VAT law (§ 14 UStG) asks for: seller name, address or tax ID, the recipient address (fleet invoices and above 250 EUR), the service period, or an exemption note for a 0 % line. A warning only; the invoice stays valid. Present on the detail response.',
+      ),
   })
   .loose();
 import { authorize } from '../middleware/rbac.js';
@@ -327,6 +360,13 @@ import type { InvoiceDetail, InvoiceWithLineItems } from '@evtivity/services/inv
 import { creditInvoice } from '@evtivity/services/credit-note.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
 import { loadPdfBranding } from '@evtivity/services/pdf-branding';
+import {
+  INVOICE_COMPLIANCE_PROBLEMS,
+  invoiceComplianceProblems,
+} from '@evtivity/services/invoice-compliance';
+import type { InvoiceComplianceProblem } from '@evtivity/services/invoice-compliance';
+import type { StoredInvoiceSnapshot } from '@evtivity/services/invoice-snapshot';
+import { loadTemplateRevision } from '@evtivity/services/invoice-template.service';
 import { wasInvoiceSent, writeInvoiceSentAudit } from '@evtivity/services/invoice-audit';
 import type { InvoiceAuditActor, InvoiceAuditLogger } from '@evtivity/services/invoice-audit';
 
@@ -336,6 +376,11 @@ const sessionIdParams = z.object({
 });
 
 const invoiceListQuery = paginationQuery.extend({
+  search: z
+    .string()
+    .max(64)
+    .optional()
+    .describe('Start of an invoice or credit note number, ignoring case (at most 64 characters)'),
   driverId: ID_PARAMS.driverId.optional().describe('Filter by driver ID'),
   fleetId: ID_PARAMS.fleetId.optional().describe('Filter by fleet ID (fleet invoices)'),
   status: z.enum(invoiceStatusEnum.enumValues).optional().describe('Filter by invoice status'),
@@ -445,20 +490,25 @@ async function auditDriverInvoiceGenerated(
  * The dispatcher is fail-open (warn and continue).
  */
 async function sendToDriver(
-  invoice: InvoiceDetail['invoice'] & { driverId: string },
+  detail: InvoiceDetail,
+  driverId: string,
   eventType: 'invoice.Sent' | 'invoice.CreditNote',
   variables: Record<string, unknown>,
   actor: InvoiceAuditActor,
-  log: InvoiceAuditLogger,
+  log: InvoiceAuditLogger & ServiceLogger,
 ): Promise<void> {
+  const { invoice } = detail;
+  // The logo, accent color and (when the setting is on) the PDF; a PDF that fails fails the send.
+  const extras = await driverInvoiceEmailExtras(detail, { loadStorage: getObjectStorage }, log);
   const resend = await wasInvoiceSent(invoice.id, log);
   const { delivered } = await dispatchDriverNotification(
     client,
     eventType,
-    invoice.driverId,
-    variables,
+    driverId,
+    { ...variables, ...extras.variables },
     ALL_TEMPLATES_DIRS,
     getPubSub(),
+    extras.attachments.length > 0 ? { attachments: extras.attachments } : undefined,
   );
   await writeInvoiceSentAudit(
     {
@@ -481,7 +531,7 @@ async function sendToDriver(
 async function notifyCreditNote(
   detail: InvoiceDetail,
   actor: InvoiceAuditActor,
-  log: InvoiceAuditLogger,
+  log: InvoiceAuditLogger & ServiceLogger,
 ): Promise<void> {
   const { invoice, creditedInvoice } = detail;
   const { driverId } = invoice;
@@ -490,7 +540,8 @@ async function notifyCreditNote(
   if (invoice.fleetId != null) return;
   const creditedCents = Math.abs(invoice.totalCents);
   await sendToDriver(
-    { ...invoice, driverId },
+    detail,
+    driverId,
     'invoice.CreditNote',
     {
       creditNoteNumber: invoice.invoiceNumber,
@@ -551,7 +602,7 @@ async function notifyAccountCreditNote(
     const result = await sendAccountInvoiceEmail(
       invoice.id,
       'once',
-      { templatesDirs: ALL_TEMPLATES_DIRS },
+      { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
       { actor, log },
     );
     if (result.status !== 'sent' && result.status !== 'already_sent') {
@@ -644,6 +695,20 @@ const invoiceNotFound = errorWith('Invoice not found, or the user is restricted 
   ERROR_CODES.INVOICE_NOT_FOUND,
 ]);
 
+/** The § 14 UStG content an issued invoice lacks; none for an invoice without a snapshot yet. */
+async function complianceOf(
+  invoice: InvoiceDetail['invoice'],
+  lineItems: InvoiceDetail['lineItems'],
+  snapshot: StoredInvoiceSnapshot | null,
+): Promise<InvoiceComplianceProblem[]> {
+  if (snapshot == null) return [];
+  const revision =
+    snapshot.templateRevisionId != null
+      ? await loadTemplateRevision(snapshot.templateRevisionId)
+      : null;
+  return invoiceComplianceProblems(snapshot, invoice, lineItems, revision?.document ?? null);
+}
+
 export function invoiceRoutes(app: FastifyInstance): void {
   // List invoices
   app.get(
@@ -655,7 +720,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         summary: 'List invoices',
         operationId: 'listInvoices',
         description:
-          'Invoices and credit notes, newest first. Invoices span sites, so a user restricted to some sites gets 404 INVOICE_NOT_FOUND.',
+          'Invoices and credit notes, newest first. search matches the start of the invoice or credit note number, ignoring case. Invoices span sites, so a user restricted to some sites gets 404 INVOICE_NOT_FOUND.',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(invoiceListQuery),
         response: {
@@ -667,10 +732,14 @@ export function invoiceRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, invoiceAccessDenied))) return;
       const query = request.query as z.infer<typeof invoiceListQuery>;
-      const { page, limit, driverId, fleetId, status, kind } = query;
+      const { page, limit, driverId, fleetId, status, kind, search } = query;
       const offset = (page - 1) * limit;
 
       const conditions = [];
+      const term = search?.trim() ?? '';
+      if (term !== '') {
+        conditions.push(ilike(invoices.invoiceNumber, `${escapeLikePattern(term)}%`));
+      }
       if (driverId != null) {
         conditions.push(eq(invoices.driverId, driverId));
       }
@@ -733,9 +802,11 @@ export function invoiceRoutes(app: FastifyInstance): void {
         return;
       }
 
+      const { snapshot, ...detail } = withoutDriverContact(access, result);
       return {
-        ...withoutDriverContact(access, result),
+        ...detail,
         lineItems: await withSessionLabels(result.lineItems),
+        complianceProblems: await complianceOf(result.invoice, result.lineItems, snapshot),
       };
     },
   );
@@ -1088,7 +1159,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         const sent = await sendAccountInvoiceEmail(
           invoice.id,
           'resend',
-          { templatesDirs: ALL_TEMPLATES_DIRS },
+          { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
           { actor, log: request.log },
         );
         if (
@@ -1119,7 +1190,8 @@ export function invoiceRoutes(app: FastifyInstance): void {
       }
 
       await sendToDriver(
-        { ...invoice, driverId },
+        result,
+        driverId,
         'invoice.Sent',
         {
           invoiceNumber: invoice.invoiceNumber,
@@ -1190,7 +1262,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const pdf = await generateInvoicePdf(result);
+      const pdf = await generateInvoicePdf(result, { loadStorage: getObjectStorage });
 
       await reply
         .header('Content-Type', 'application/pdf')

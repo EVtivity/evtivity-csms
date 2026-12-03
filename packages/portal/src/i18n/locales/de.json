@@ -1114,7 +1114,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "Eine Mindestleistung gilt nur für DC-EVSEs, und diese Station hat keine. AC-Sitzungen behalten ihr Minimum von 6 A.",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Zusammen mit den DC-Mindestleistungen aller anderen Stationen unter {{nodeName}} überschreitet die Mindestleistung ({{minPowerKw}} kW) dessen Dauerleistung ({{capacityKw}} kW).",
     "SITE_SIMULATION_RUNNING": "An diesem Standort läuft bereits eine Simulation.",
-    "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen."
+    "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen.",
+    "INVOICE_TEMPLATE_NOT_FOUND": "Rechnungsvorlage nicht gefunden",
+    "INVOICE_TEMPLATE_ARCHIVED": "Die Rechnungsvorlage ist archiviert. Stellen Sie sie wieder her, bevor Sie sie ändern.",
+    "INVOICE_TEMPLATE_IN_USE": "Die Rechnungsvorlage ist die Standardvorlage, eine Systemvorlage oder einer Flotte oder einem Fahrer zugewiesen und kann nicht archiviert werden.",
+    "INVOICE_LETTERHEAD_REJECTED": "Das Briefpapier wurde abgelehnt. Laden Sie ein PDF mit einer oder zwei A4-Seiten ohne Formulare, Links, Skripte, Anhänge oder Verschlüsselung hoch.",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",
@@ -1553,7 +1558,10 @@
       "paid": "Bezahlt",
       "void": "Storniert",
       "credited": "Storniert (Stornorechnung)"
-    }
+    },
+    "discountRow": "Rabatt: {{label}}",
+    "listSubtotal": "Zwischensumme vor Rabatten",
+    "discountsTotal": "Rabatte"
   },
   "factorProof": {
     "addFactorHint": "Bestätige deine Identität, bevor du einen zweiten Faktor hinzufügst.",

@@ -103,7 +103,7 @@ describe('createFleetInvoiceWorker', () => {
     expect(mockRun).toHaveBeenCalledWith(
       'flt_1',
       '2026-09',
-      { templatesDirs: ['/templates'] },
+      { templatesDirs: ['/templates'], loadStorage: expect.any(Function) as unknown },
       mockLog,
     );
   });

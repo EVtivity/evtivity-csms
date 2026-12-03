@@ -141,9 +141,15 @@ import {
   COMPANY_INVOICE_EMAIL_KEY,
   isInvoiceSellerSettingKey,
   normalizeInvoiceSellerSetting,
+  REMOVED_INVOICE_SELLER_SETTING_KEYS,
+  COMPANY_VAT_ID_KEY,
   COMPANY_BIC_KEY,
   COMPANY_IBAN_KEY,
   INVOICE_EPC_QR_ENABLED_KEY,
+  INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY,
+  INVOICE_PAYMENT_QR_FALLBACK_KEY,
+  PAYMENT_QR_FALLBACK_MAX_LENGTH,
+  normalizePaymentQrFallback,
   INVOICE_PAYMENT_MAX_LENGTHS,
   isInvoicePaymentSettingKey,
   normalizeInvoicePaymentSetting,
@@ -172,7 +178,7 @@ import {
 } from '../lib/session-proof.js';
 
 /** The SVG drawn in the center of station QR codes. */
-const QR_CODE_ICON_KEY = 'qr_code_icon';
+const QR_CODE_ICON_KEY = 'company.qrCodeIcon';
 
 const NOTIFICATION_SETTINGS_KEY_PREFIXES = ['smtp.', 'twilio.', 'email.', 'company.'];
 const NOTIFICATION_SETTINGS_EXACT_KEYS = new Set(['system.timezone']);
@@ -267,6 +273,11 @@ import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { clearObjectStorageCache, getObjectStorage } from '../services/storage.service.js';
 import { DEFAULT_CONTENT } from './default-content.js';
 import { authorize } from '../middleware/rbac.js';
+import {
+  isOperationalSettingKey,
+  normalizeOperationalSetting,
+  operationalSettingError,
+} from '../lib/operational-settings.js';
 import { isAllSiteUser, requireAllSiteAccess } from '../lib/site-access.js';
 import { config as apiConfig } from '../lib/config.js';
 import { storedSystemPrompt } from '../services/ai/engine/prompt-defaults.js';
@@ -316,6 +327,14 @@ function isCachedSystemSetting(key: string): boolean {
  * Validates and normalizes values for keys with a constrained format. Returns
  * null when the value is invalid.
  */
+/**
+ * A setting value as a save would store it, or null when a save would refuse
+ * it. The invoice preview applies unsaved form values through it.
+ */
+export function normalizeSettingForPreview(key: string, value: unknown): { value: unknown } | null {
+  return normalizeSettingValue(key, value);
+}
+
 function normalizeSettingValue(key: string, value: unknown): { value: unknown } | null {
   if (isServerManagedSetting(key) || isDedicatedRouteSetting(key)) return null;
   if (isStorageSettingKey(key)) return null;
@@ -407,6 +426,7 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     const footer = normalizePdfFooter(value);
     return footer != null ? { value: footer } : null;
   }
+  if (Object.hasOwn(REMOVED_INVOICE_SELLER_SETTING_KEYS, key)) return null;
   if (isInvoiceSellerSettingKey(key)) {
     const seller = normalizeInvoiceSellerSetting(key, value);
     return seller != null ? { value: seller } : null;
@@ -415,7 +435,15 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     const bank = normalizeInvoicePaymentSetting(key, value);
     return bank != null ? { value: bank } : null;
   }
+  if (isOperationalSettingKey(key)) return normalizeOperationalSetting(key, value);
   if (key === INVOICE_EPC_QR_ENABLED_KEY) return typeof value === 'boolean' ? { value } : null;
+  if (key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY) {
+    return typeof value === 'boolean' ? { value } : null;
+  }
+  if (key === INVOICE_PAYMENT_QR_FALLBACK_KEY) {
+    const fallback = normalizePaymentQrFallback(value);
+    return fallback != null ? { value: fallback } : null;
+  }
   // A security control: a stored string would read as off, so only a boolean saves.
   if (key === RFID_SELF_SERVICE_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
   // Off is refused while stations use units, so only a boolean saves.
@@ -574,6 +602,12 @@ function invalidInvoiceSellerError(key: keyof typeof INVOICE_SELLER_MAX_LENGTHS)
   code: string;
 } {
   const max = String(INVOICE_SELLER_MAX_LENGTHS[key]);
+  if (key === COMPANY_VAT_ID_KEY) {
+    return {
+      error: `${key} must be empty or a VAT ID: two letters of the country, then 2 to 14 letters or digits`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   const email = key === COMPANY_INVOICE_EMAIL_KEY ? ', empty or an email address' : '';
   return {
     error: `${key} must be one line of text of at most ${max} characters${email}`,
@@ -715,15 +749,31 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (key === FLEET_INVOICE_RUN_DAY_KEY) return invalidFleetInvoiceRunDayError;
   if (key === PDF_LOGO_KEY) return invalidPdfLogoError;
   if (key === PDF_FOOTER_KEY) return invalidPdfFooterError;
+  if (Object.hasOwn(REMOVED_INVOICE_SELLER_SETTING_KEYS, key)) {
+    return {
+      error: `${key} was removed, use ${String(REMOVED_INVOICE_SELLER_SETTING_KEYS[key])}`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (isInvoiceSellerSettingKey(key)) return invalidInvoiceSellerError(key);
   if (isInvoicePaymentSettingKey(key)) return invalidInvoicePaymentError(key);
+  if (key === INVOICE_PAYMENT_QR_FALLBACK_KEY) {
+    return {
+      error: `${key} must be one line of text or an https:// URL of at most ${String(PAYMENT_QR_FALLBACK_MAX_LENGTH)} characters with the variables {invoiceNumber}, {amount} and {currency} only`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (
     key === INVOICE_EPC_QR_ENABLED_KEY ||
+    key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY ||
     key === RFID_SELF_SERVICE_SETTING_KEY ||
     key === STATION_UNITS_SETTING_KEY ||
     key === UPDATE_CHECK_SETTING_KEY
   ) {
     return { error: `${key} must be true or false`, code: 'VALIDATION_ERROR' };
+  }
+  if (isOperationalSettingKey(key)) {
+    return { error: operationalSettingError(key), code: 'VALIDATION_ERROR' };
   }
   if (key === MOBILE_APP_URL_SCHEMES_KEY) return invalidMobileAppSchemesError;
   if (key === MOBILE_APP_ANDROID_PACKAGES_KEY) return invalidMobileAppPackagesError;
@@ -802,7 +852,11 @@ function clearCachesForKey(key: string): void {
   if (isMobileAppSettingKey(key)) clearMobileAppConfigCache();
   if (key === WEBHOOK_ALLOWED_PRIVATE_HOSTS_KEY) clearWebhookSettingsCache();
   if (key === PREPAID_LOW_CREDIT_THRESHOLD_KEY) clearPrepaidSettingsCache();
-  if (key === INVOICE_PAYMENT_TERMS_DAYS_KEY || key === FLEET_INVOICE_RUN_DAY_KEY) {
+  if (
+    key === INVOICE_PAYMENT_TERMS_DAYS_KEY ||
+    key === FLEET_INVOICE_RUN_DAY_KEY ||
+    key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY
+  ) {
     clearInvoiceSettingsCache();
   }
   if (key === FLEET_CREDIT_RESERVATION_KEY) clearFleetCreditSettingsCache();

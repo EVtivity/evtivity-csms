@@ -73,6 +73,10 @@ export const AUDIT_ENTITY_ROUTES: Record<AuditEntityType, AuditEntityRoute | nul
       `/settings?tab=integrations&sub=depot-systems&depotSystem=${encodeURIComponent(id)}`,
     permission: 'settings.integrations:read',
   },
+  invoice_template: {
+    path: byId('/settings/invoice-templates'),
+    permission: 'settings.invoiceTemplates:read',
+  },
 };
 
 export function auditEntityRoute(entityType: string): AuditEntityRoute | null {

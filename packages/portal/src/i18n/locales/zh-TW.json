@@ -1114,7 +1114,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "最低功率僅適用於直流 EVSE，此充電樁沒有直流 EVSE。交流工作階段保持 6 A 的下限。",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充電樁的直流最低功率，最低功率（{{minPowerKw}} kW）超過其持續容量（{{capacityKw}} kW）。",
     "SITE_SIMULATION_RUNNING": "此充電站已有模擬正在執行。",
-    "SITE_SIMULATION_UNAVAILABLE": "此充電站現在無法執行模擬。"
+    "SITE_SIMULATION_UNAVAILABLE": "此充電站現在無法執行模擬。",
+    "INVOICE_TEMPLATE_NOT_FOUND": "找不到發票範本",
+    "INVOICE_TEMPLATE_ARCHIVED": "發票範本已封存。請先還原再修改。",
+    "INVOICE_TEMPLATE_IN_USE": "該發票範本是預設範本、系統範本或已指派給車隊或駕駛員，無法封存。",
+    "INVOICE_LETTERHEAD_REJECTED": "信紙被拒絕。請上傳一到兩頁 A4 的 PDF，不得包含表單、連結、指令碼、附件或加密。",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "信紙 PDF 超過 2 MB。"
   },
   "validation": {
     "required": "此欄位為必填項",
@@ -1552,7 +1557,10 @@
       "paid": "已付款",
       "void": "已作廢",
       "credited": "已貸記"
-    }
+    },
+    "discountRow": "折扣：{{label}}",
+    "listSubtotal": "折扣前小計",
+    "discountsTotal": "折扣"
   },
   "factorProof": {
     "addFactorHint": "新增第二驗證因素前，請先確認身分。",

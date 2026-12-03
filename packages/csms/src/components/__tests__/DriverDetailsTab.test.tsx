@@ -17,6 +17,7 @@ vi.mock('@/lib/auth', () => ({
   useAuth: () => null,
   useHasPermission: () => true,
   useHasAllSiteAccess: () => true,
+  useHasCompanyWidePermission: () => true,
 }));
 vi.mock('@/components/ui/tabs', () => ({
   TabsContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,

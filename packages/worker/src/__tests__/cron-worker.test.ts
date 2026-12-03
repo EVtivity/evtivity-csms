@@ -112,6 +112,7 @@ const handlerMocks = {
   aiProposalSweepHandler: vi.fn().mockResolvedValue(undefined),
   aiProposalDigestHandler: vi.fn().mockResolvedValue(undefined),
   fleetInvitationExpiryHandler: vi.fn().mockResolvedValue(undefined),
+  invoiceLetterheadPruneHandler: vi.fn().mockResolvedValue(undefined),
   aiInsightScanHandler: vi.fn().mockResolvedValue(undefined),
   driverAiSweepHandler: vi.fn().mockResolvedValue(undefined),
   paymentTerminalReconcileHandler: vi.fn().mockResolvedValue(undefined),
@@ -256,6 +257,10 @@ vi.mock('../handlers/driver-ai-sweep.js', () => ({
 }));
 vi.mock('../handlers/ai-proposal-digest.js', () => ({
   aiProposalDigestHandler: (...a: unknown[]) => handlerMocks.aiProposalDigestHandler(...a),
+}));
+vi.mock('../handlers/invoice-letterhead-prune.js', () => ({
+  invoiceLetterheadPruneHandler: (...a: unknown[]) =>
+    handlerMocks.invoiceLetterheadPruneHandler(...a),
 }));
 vi.mock('../handlers/fleet-invitation-expiry.js', () => ({
   fleetInvitationExpiryHandler: (...a: unknown[]) =>
@@ -410,6 +415,7 @@ describe('cron-worker processor dispatch', () => {
       ['charging-profile-push-sweep', 'chargingProfilePushSweepHandler'],
       ['ai-proposal-digest', 'aiProposalDigestHandler'],
       ['fleet-invitation-expiry', 'fleetInvitationExpiryHandler'],
+      ['invoice-letterhead-prune', 'invoiceLetterheadPruneHandler'],
       ['ai-insight-scan', 'aiInsightScanHandler'],
       ['driver-ai-sweep', 'driverAiSweepHandler'],
       ['payment-terminal-reconcile', 'paymentTerminalReconcileHandler'],

@@ -1114,7 +1114,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "最低功率仅适用于直流 EVSE，此充电桩没有直流 EVSE。交流会话保持 6 A 的下限。",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "加上 {{nodeName}} 下所有其他充电桩的直流最低功率，最低功率（{{minPowerKw}} kW）超过其持续容量（{{capacityKw}} kW）。",
     "SITE_SIMULATION_RUNNING": "此充电站已有模拟正在运行。",
-    "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。"
+    "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。",
+    "INVOICE_TEMPLATE_NOT_FOUND": "未找到发票模板",
+    "INVOICE_TEMPLATE_ARCHIVED": "发票模板已归档。请先恢复再修改。",
+    "INVOICE_TEMPLATE_IN_USE": "该发票模板是默认模板、系统模板或已分配给车队或驾驶员，无法归档。",
+    "INVOICE_LETTERHEAD_REJECTED": "信笺被拒绝。请上传一到两页 A4 的 PDF，不得包含表单、链接、脚本、附件或加密。",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "信笺 PDF 超过 2 MB。"
   },
   "validation": {
     "required": "此字段为必填项",
@@ -1552,7 +1557,10 @@
       "paid": "已支付",
       "void": "已作废",
       "credited": "已贷记"
-    }
+    },
+    "discountRow": "折扣：{{label}}",
+    "listSubtotal": "折扣前小计",
+    "discountsTotal": "折扣"
   },
   "factorProof": {
     "addFactorHint": "添加第二验证因素前，请先确认身份。",

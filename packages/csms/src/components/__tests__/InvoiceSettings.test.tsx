@@ -10,6 +10,10 @@ const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
+// The preview dialog loads pdf.js and the app shell: this test covers the settings form only.
+vi.mock('@/components/invoice-template/InvoicePreviewButton', () => ({
+  InvoicePreviewButton: () => null,
+}));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { put: putMock },

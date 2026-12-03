@@ -14,6 +14,7 @@ import {
   type MemberPeriodToInvoice,
 } from '@evtivity/services/fleet-invoice-run';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
+import { loadInvoiceStorage } from '../lib/invoice-storage.js';
 import { enqueueFleetInvoice } from '../fleet-invoice-worker.js';
 import { enqueueMemberInvoice } from '../member-invoice-worker.js';
 
@@ -52,11 +53,22 @@ const defaultDeps: FleetInvoiceRunDeps = {
   loadMembers: loadMembersToInvoice,
   enqueueMember: enqueueMemberInvoice,
   sendFailureDigests: (log) =>
-    sendFleetInvoiceRunFailureDigests({ templatesDirs: ALL_TEMPLATES_DIRS }, log),
+    sendFleetInvoiceRunFailureDigests(
+      { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: loadInvoiceStorage },
+      log,
+    ),
   sendOverdue: (log, now) =>
-    sendFleetInvoiceOverdueNotices({ templatesDirs: ALL_TEMPLATES_DIRS }, log, now),
+    sendFleetInvoiceOverdueNotices(
+      { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: loadInvoiceStorage },
+      log,
+      now,
+    ),
   sendMemberOverdue: (log, now) =>
-    sendMemberInvoiceOverdueNotices({ templatesDirs: ALL_TEMPLATES_DIRS }, log, now),
+    sendMemberInvoiceOverdueNotices(
+      { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: loadInvoiceStorage },
+      log,
+      now,
+    ),
 };
 
 /** What one cron run did. */

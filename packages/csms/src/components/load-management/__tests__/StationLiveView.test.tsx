@@ -96,6 +96,17 @@ describe('StationLiveView', () => {
     expect(above.container.querySelector('.bg-destructive')).not.toBeNull();
   });
 
+  it('shows the station maximum the station pane shows: unit boxes held to their budgets', () => {
+    renderView([{ ...charging, maxPowerKw: 352, stationMaxKw: 176.64 }], 'equal_share');
+    const figures = screen.getByTestId('power-bar-figures').textContent;
+    expect(figures).toContain('176.6 kW');
+    expect(figures).not.toContain('352.0 kW');
+    cleanup();
+    // A reply without it (an older API) falls back to the EVSE ratings summed.
+    renderView([{ ...charging, maxPowerKw: 77 }], 'equal_share');
+    expect(screen.getByTestId('power-bar-figures').textContent).toContain('77.0 kW');
+  });
+
   it('shows only the stations with a charging session', () => {
     renderView([idle, charging], 'equal_share');
     expect(screen.getByTestId('live-station-EM4-MASTER-02')).toBeTruthy();

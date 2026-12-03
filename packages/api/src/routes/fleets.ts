@@ -19,7 +19,8 @@ import {
 } from '@evtivity/database';
 import type { AccountInvoiceRecipient } from '@evtivity/database';
 import { eq } from 'drizzle-orm';
-import { AppError, OCPP_PROTOCOLS } from '@evtivity/lib';
+import { AppError, OCPP_PROTOCOLS, parseInvoiceDiscountRule } from '@evtivity/lib';
+import type { InvoiceDiscountRule } from '@evtivity/lib';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { userLanguage } from '../lib/user-language.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -110,6 +111,26 @@ const billingProfileFields = {
     .describe(
       'Date of the fleet and member invoices: run_date (the day they are issued) or period_end (the last day of the billed month, system timezone; an invoice of the current month is dated today). The number prefix follows the date',
     ),
+  invoiceTemplateId: z
+    .string()
+    .nullable()
+    .describe('Invoice template of the fleet and member invoices; null uses the default template'),
+  invoiceDiscountKind: z
+    .enum(['percent', 'fixed'])
+    .nullable()
+    .describe(
+      'Line discount of the fleet and member invoices: percent, fixed per session, or null for none',
+    ),
+  invoiceDiscountPercent: z
+    .string()
+    .nullable()
+    .describe('Kind percent: the share of each line, 0.01 to 100'),
+  invoiceDiscountFixedCents: z
+    .number()
+    .int()
+    .nullable()
+    .describe('Kind fixed: net cents per session, capped at the session net'),
+  invoiceDiscountLabel: z.string().nullable().describe('Printed under each discounted line'),
 };
 const optionalBillingProfileFields = Object.fromEntries(
   Object.entries(billingProfileFields).map(([key, schema]) => [key, schema.optional()]),
@@ -531,6 +552,43 @@ const fleetBillingProfileBody = z.object({
     .optional()
     .describe(
       'Date of the fleet and member invoices: run_date (the issue day) or period_end (the last day of the billed month)',
+    ),
+  invoiceTemplateId: z
+    .string()
+    .min(1)
+    .max(64)
+    .nullable()
+    .optional()
+    .describe(
+      'Invoice template of the fleet invoices and its member invoices; null uses the default template. Needs settings.invoiceTemplates:read; an archived or unknown template answers 404 INVOICE_TEMPLATE_NOT_FOUND',
+    ),
+  invoiceDiscount: z
+    .object({
+      kind: z
+        .enum(['percent', 'fixed'])
+        .describe(
+          'percent: a share of each line; fixed: a net amount per session, split over its lines',
+        ),
+      percent: z
+        .string()
+        .regex(/^\d{1,3}(\.\d{1,2})?$/)
+        .optional()
+        .describe('kind percent: 0.01 to 100 with up to two decimals, as a string ("12.50")'),
+      fixedCents: z
+        .number()
+        .int()
+        .min(1)
+        .max(100_000_000)
+        .optional()
+        .describe(
+          'kind fixed: net cents per session in the company currency, capped at the session net',
+        ),
+      label: z.string().min(1).max(100).describe('Printed under each discounted line'),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      'Line discount of the fleet and member invoices, applied at issue and frozen on the lines; null removes it. A rule that is not valid answers 400 VALIDATION_ERROR (field invoiceDiscount). Setting one while processes of an older release run answers 409 FLEET_BILLING_OLD_PODS_CONNECTED. Never a fleet user field',
     ),
 });
 
@@ -1016,11 +1074,22 @@ export function fleetRoutes(app: FastifyInstance): void {
         body: zodSchema(fleetBillingProfileBody),
         response: {
           200: itemResponse(fleetItem),
-          400: errorWith('Automatic invoicing needs a billing contact', [
+          400: errorWith('Automatic invoicing needs a billing contact, or a field is not valid', [
             ERROR_CODES.FLEET_BILLING_CONTACT_REQUIRED,
+            ERROR_CODES.VALIDATION_ERROR,
           ]),
           403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
-          404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
+          404: errorWith('Fleet or invoice template not found', [
+            ERROR_CODES.FLEET_NOT_FOUND,
+            ERROR_CODES.INVOICE_TEMPLATE_NOT_FOUND,
+          ]),
+          409: errorWith(
+            'Processes of an older release are connected, or the version check is stale',
+            [
+              ERROR_CODES.FLEET_BILLING_OLD_PODS_CONNECTED,
+              ERROR_CODES.FLEET_BILLING_VERSION_CHECK_STALE,
+            ],
+          ),
         },
       },
     },
@@ -1060,18 +1129,62 @@ export function fleetRoutes(app: FastifyInstance): void {
         });
         return;
       }
+      if (
+        body.invoiceTemplateId !== undefined &&
+        !(await requestHasPermission(request, 'settings.invoiceTemplates:read'))
+      ) {
+        await reply.status(403).send({
+          error: 'Choosing an invoice template needs settings.invoiceTemplates:read',
+          code: 'INSUFFICIENT_PERMISSIONS',
+        });
+        return;
+      }
       let fleet;
       try {
-        fleet = await fleetService.updateFleetBillingProfile(id, body, {
-          actor: getAuditActor(request),
-          log: request.log,
-          fleetUserId: byFleetUser ? userId : undefined,
-        });
+        const { invoiceDiscount, ...profile } = body;
+        let discount: InvoiceDiscountRule | null | undefined;
+        if (invoiceDiscount !== undefined) {
+          // A rule carries only its own kind's amount: percent and fixedCents together are refused.
+          const mixed =
+            invoiceDiscount != null &&
+            invoiceDiscount.percent !== undefined &&
+            invoiceDiscount.fixedCents !== undefined;
+          discount =
+            invoiceDiscount == null || mixed ? null : parseInvoiceDiscountRule(invoiceDiscount);
+          if (invoiceDiscount != null && discount == null) {
+            await reply.status(400).send({
+              error: 'The invoice discount is not valid',
+              code: 'VALIDATION_ERROR',
+              field: 'invoiceDiscount',
+            });
+            return;
+          }
+        }
+        fleet = await fleetService.updateFleetBillingProfile(
+          id,
+          { ...profile, ...(discount !== undefined ? { invoiceDiscount: discount } : {}) },
+          {
+            actor: getAuditActor(request),
+            log: request.log,
+            fleetUserId: byFleetUser ? userId : undefined,
+          },
+        );
       } catch (err) {
         if (err instanceof AppError && err.code === 'FLEET_BILLING_CONTACT_REQUIRED') {
           await reply
             .status(400)
             .send({ error: err.message, code: 'FLEET_BILLING_CONTACT_REQUIRED' });
+          return;
+        }
+        if (err instanceof fleetService.FleetBillingUpgradePendingError) {
+          await reply.status(409).send({
+            error: err.message,
+            code:
+              err.details.reason === 'version_check_stale'
+                ? 'FLEET_BILLING_VERSION_CHECK_STALE'
+                : 'FLEET_BILLING_OLD_PODS_CONNECTED',
+            details: err.details,
+          });
           return;
         }
         throw err;

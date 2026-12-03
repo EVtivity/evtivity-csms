@@ -89,33 +89,64 @@ export interface ReleaseUpgradePending {
   watchCheckedAt: string | null;
 }
 
-/** `x.y.z` of a version, prerelease and build dropped; null when it does not parse. */
-function baseVersion(version: string): [number, number, number] | null {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
+/** `x.y.z` and the prerelease identifiers of a version (build dropped); null when it does not parse. */
+function parseVersion(version: string): { base: [number, number, number]; pre: string[] } | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(version);
   if (match == null) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  return {
+    base: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] != null ? match[4].split('.') : [],
+  };
+}
+
+/** Semantic version precedence: negative when a is lower, 0 when equal. */
+function compareVersions(
+  a: NonNullable<ReturnType<typeof parseVersion>>,
+  b: NonNullable<ReturnType<typeof parseVersion>>,
+): number {
+  for (let i = 0; i < 3; i++) {
+    const d = (a.base[i] as number) - (b.base[i] as number);
+    if (d !== 0) return d;
+  }
+  // A release ranks above its prereleases (0.1.53-beta.8 < 0.1.53).
+  if (a.pre.length === 0 || b.pre.length === 0) return b.pre.length - a.pre.length;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x == null) return -1;
+    if (y == null) return 1;
+    const xn = /^\d+$/.test(x);
+    const yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d;
+    } else if (xn !== yn) {
+      return xn ? -1 : 1;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 /**
  * Whether a connection's application name belongs to a release before
- * `minVersion` (`x.y.z`). `postgres.js` (before v0.1.38) always does; an
- * `evtivity@` name compares its base version, so a prerelease of
- * `minVersion` counts as that release; a version that does not parse counts
- * as older (fail closed). Other names (psql, pgAdmin) are not EVtivity
- * processes. `minVersion` null asks only for releases before v0.1.38.
+ * `minVersion`. `postgres.js` (before v0.1.38) always does; an `evtivity@`
+ * name compares by semantic version precedence, prerelease included, so
+ * 0.1.53-beta.8 is older than 0.1.53 and than 0.1.53-beta.9 (a beta without a
+ * guarded feature never passes for the release that adds it); a version that
+ * does not parse counts as older (fail closed). Other names (psql, pgAdmin)
+ * are not EVtivity processes. `minVersion` null asks only for releases before
+ * v0.1.38.
  */
 export function isOlderRelease(applicationName: string, minVersion: string | null): boolean {
   if (applicationName === LEGACY_CONNECTION_NAME) return true;
   if (minVersion == null || !applicationName.startsWith(CONNECTION_NAME_PREFIX)) return false;
-  const have = baseVersion(applicationName.slice(CONNECTION_NAME_PREFIX.length));
-  const want = baseVersion(minVersion);
+  const have = parseVersion(applicationName.slice(CONNECTION_NAME_PREFIX.length));
+  const want = parseVersion(minVersion);
   if (want == null) throw new Error(`Invalid minimum version ${minVersion}`);
   if (have == null) return true;
-  for (let i = 0; i < 3; i++) {
-    if ((have[i] as number) !== (want[i] as number))
-      return (have[i] as number) < (want[i] as number);
-  }
-  return false;
+  return compareVersions(have, want) < 0;
 }
 
 /**
@@ -130,7 +161,7 @@ export function guardVersion(minVersion: string, ownName: string = connectionNam
   const own = ownName.startsWith(CONNECTION_NAME_PREFIX)
     ? ownName.slice(CONNECTION_NAME_PREFIX.length)
     : '';
-  return baseVersion(own) != null && isOlderRelease(ownName, minVersion) ? own : minVersion;
+  return parseVersion(own) != null && isOlderRelease(ownName, minVersion) ? own : minVersion;
 }
 
 interface NamedConnections {

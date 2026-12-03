@@ -167,6 +167,31 @@ describe('InvoiceDetail', () => {
     expect(getMock).toHaveBeenCalledWith('/v1/portal/invoices/1');
   });
 
+  it('shows a discounted line at its list net with its discount, and the discount totals', async () => {
+    const [line] = detail.lineItems;
+    getMock.mockResolvedValue({
+      ...detail,
+      lineItems: [
+        {
+          ...line,
+          totalCents: 900,
+          listNetCents: 1000,
+          discountCents: 100,
+          discountLabel: 'Fleet rate',
+        },
+        { ...line, id: 8, totalCents: 500, listNetCents: null, discountCents: 0 },
+      ],
+    });
+    renderAt('/account/invoices/1');
+    const first = await screen.findByTestId('invoice-line-7');
+    expect(first.textContent).toMatch(/10\.00/);
+    const discount = screen.getByTestId('invoice-line-discount-7');
+    expect(discount.textContent).toContain('invoices.discountRow');
+    expect(screen.queryByTestId('invoice-line-discount-8')).toBeNull();
+    expect(screen.getByText('invoices.listSubtotal')).toBeDefined();
+    expect(screen.getByText('invoices.discountsTotal')).toBeDefined();
+  });
+
   it('bands every second line item', async () => {
     const [line] = detail.lineItems;
     getMock.mockResolvedValue({ ...detail, lineItems: [line, { ...line, id: 8 }] });

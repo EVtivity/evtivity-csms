@@ -60,7 +60,7 @@ import { paginationQuery } from '../lib/pagination.js';
 import { driverListSort } from '../lib/sorts/driver-list-sort.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
-import { getUserSiteIds, requireAllSiteAccess } from '../lib/site-access.js';
+import { getUserSiteIds, isAllSiteUser, requireAllSiteAccess } from '../lib/site-access.js';
 import { reservationsAtSites, sessionsAtSites } from '../lib/session-site-scope.js';
 import * as tokenService from '../services/token.service.js';
 import { getPortalAccess, inviteDriverToPortal } from '../services/driver-portal-access.service.js';
@@ -74,7 +74,14 @@ import {
 } from '../lib/driver-billing-address-schema.js';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import type { JwtPayload } from '../plugins/auth.js';
-import { DISTANCE_UNITS, isValidTimezone, newDriverPreferences, UI_LANGUAGES } from '@evtivity/lib';
+import {
+  AppError,
+  DISTANCE_UNITS,
+  isValidTimezone,
+  newDriverPreferences,
+  UI_LANGUAGES,
+} from '@evtivity/lib';
+import { assertAssignableTemplate } from '@evtivity/services/invoice-template.service';
 import {
   paginatedResponse,
   itemResponse,
@@ -147,6 +154,11 @@ const driverItem = z
       ),
     createdAt: z.coerce.date().describe('Timestamp when the driver was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the driver was last updated'),
+    invoiceTemplateId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("Invoice template of the driver's invoices; null uses the default template"),
     avatar: avatarItem
       .optional()
       .describe('The avatar the driver set in the portal or app. Read-only for operators'),
@@ -392,6 +404,15 @@ const updateDriverBody = z.object({
     ),
   timezone: z.string().max(50).optional().describe('IANA timezone (e.g. America/New_York)'),
   distanceUnit: driverDistanceUnit.optional(),
+  invoiceTemplateId: z
+    .string()
+    .min(1)
+    .max(64)
+    .nullable()
+    .optional()
+    .describe(
+      "Invoice template of the driver's invoices; null uses the default template. Needs payments:write, settings.invoiceTemplates:read and access to every site (else 403 INSUFFICIENT_PERMISSIONS); an archived or unknown template answers 404 INVOICE_TEMPLATE_NOT_FOUND",
+    ),
 });
 
 const createTokenBody = z.object({
@@ -579,6 +600,7 @@ const driverSafeSelect = {
   lastNotificationReadAt: drivers.lastNotificationReadAt,
   erasedAt: drivers.erasedAt,
   simulatorOnly: drivers.simulatorOnly,
+  invoiceTemplateId: drivers.invoiceTemplateId,
   createdAt: drivers.createdAt,
   updatedAt: drivers.updatedAt,
 } as const;
@@ -594,6 +616,7 @@ const DRIVER_AUDIT_KEYS = [
   'distanceUnit',
   'isActive',
   'emailVerified',
+  'invoiceTemplateId',
 ] as const;
 
 function pickPublic(row: Record<string, unknown>): Record<string, unknown> {
@@ -924,7 +947,13 @@ export function driverRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(driverItem),
           400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
-          404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
+          403: errorWith('Choosing an invoice template needs more permissions', [
+            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
+          ]),
+          404: errorWith('Driver or invoice template not found', [
+            ERROR_CODES.DRIVER_NOT_FOUND,
+            ERROR_CODES.INVOICE_TEMPLATE_NOT_FOUND,
+          ]),
           409: errorWith('Email already in use or driver erased', [
             ERROR_CODES.DUPLICATE_EMAIL,
             ERROR_CODES.DRIVER_ERASED,
@@ -939,6 +968,35 @@ export function driverRoutes(app: FastifyInstance): void {
       if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
         await reply.status(400).send({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
         return;
+      }
+      if (body.invoiceTemplateId !== undefined) {
+        // Templates print on every site's invoices: only an all-site user picks one.
+        const { userId } = request.user as { userId: string };
+        const allowed =
+          (await requestHasPermission(request, 'payments:write')) &&
+          (await requestHasPermission(request, 'settings.invoiceTemplates:read')) &&
+          (await isAllSiteUser(userId));
+        if (!allowed) {
+          await reply.status(403).send({
+            error:
+              'Choosing an invoice template needs payments:write and settings.invoiceTemplates:read',
+            code: 'INSUFFICIENT_PERMISSIONS',
+          });
+          return;
+        }
+        if (body.invoiceTemplateId != null) {
+          try {
+            await assertAssignableTemplate(body.invoiceTemplateId);
+          } catch (err) {
+            if (err instanceof AppError && err.code === 'INVOICE_TEMPLATE_NOT_FOUND') {
+              await reply
+                .status(404)
+                .send({ error: 'Invoice template not found', code: 'INVOICE_TEMPLATE_NOT_FOUND' });
+              return;
+            }
+            throw err;
+          }
+        }
       }
 
       // The full row: the password and MFA columns decide the email and phone
@@ -1006,20 +1064,34 @@ export function driverRoutes(app: FastifyInstance): void {
       if (body.isActive !== undefined) fields['isActive'] = body.isActive;
       if (body.timezone !== undefined) fields['timezone'] = body.timezone;
       if (body.distanceUnit !== undefined) fields['distanceUnit'] = body.distanceUnit;
+      if (body.invoiceTemplateId !== undefined)
+        fields['invoiceTemplateId'] = body.invoiceTemplateId;
 
       let updated;
       try {
-        [updated] = await db
-          .update(drivers)
-          .set(fields)
-          .where(eq(drivers.id, id))
-          .returning(driverSafeSelect);
+        [updated] = await db.transaction(async (tx) => {
+          // Checked again under a share lock: an archive of the template waits for this update.
+          if (typeof body.invoiceTemplateId === 'string') {
+            await assertAssignableTemplate(body.invoiceTemplateId, tx);
+          }
+          return tx
+            .update(drivers)
+            .set(fields)
+            .where(eq(drivers.id, id))
+            .returning(driverSafeSelect);
+        });
       } catch (err) {
         // The collision pre-check is non-transactional, so a concurrent
         // INSERT/UPDATE with the same lowercased email can happen between the
         // check and this UPDATE (uq_drivers_email_lower).
         if (pgErrorCode(err) === PG_UNIQUE_VIOLATION) {
           await reply.status(409).send({ error: 'Email already in use', code: 'DUPLICATE_EMAIL' });
+          return;
+        }
+        if (err instanceof AppError && err.code === 'INVOICE_TEMPLATE_NOT_FOUND') {
+          await reply
+            .status(404)
+            .send({ error: 'Invoice template not found', code: 'INVOICE_TEMPLATE_NOT_FOUND' });
           return;
         }
         throw err;

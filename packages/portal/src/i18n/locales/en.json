@@ -1114,7 +1114,12 @@
     "LOAD_MIN_POWER_DC_ONLY": "A minimum power applies to DC EVSEs only, and this station has none. AC sessions keep their 6 A floor.",
     "LOAD_MIN_POWER_EXCEEDS_CAPACITY": "Together with the DC minimums of all other stations under {{nodeName}}, the minimum power ({{minPowerKw}} kW) exceeds its continuous capacity ({{capacityKw}} kW).",
     "SITE_SIMULATION_RUNNING": "A simulation already runs at this site.",
-    "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now."
+    "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now.",
+    "INVOICE_TEMPLATE_NOT_FOUND": "Invoice template not found",
+    "INVOICE_TEMPLATE_ARCHIVED": "The invoice template is archived. Restore it before you change it.",
+    "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
+    "INVOICE_LETTERHEAD_REJECTED": "The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.",
+    "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB."
   },
   "validation": {
     "required": "This field is required",
@@ -1553,7 +1558,10 @@
       "paid": "Paid",
       "void": "Void",
       "credited": "Credited"
-    }
+    },
+    "discountRow": "Discount: {{label}}",
+    "listSubtotal": "Subtotal before discounts",
+    "discountsTotal": "Discounts"
   },
   "factorProof": {
     "addFactorHint": "Confirm it's you before you add a second factor.",

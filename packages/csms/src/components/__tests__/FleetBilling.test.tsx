@@ -503,4 +503,105 @@ describe('FleetBillingProfileCard', () => {
     wrap(<FleetBillingProfileCard fleet={{ id: 'flt_1', name: 'Acme Fleet' }} managerMode />);
     expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
   });
+
+  it('saves a percent discount and a template, sending only what changed', async () => {
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === '/v1/invoice-templates'
+          ? [
+              { id: 'ivt_000000000001', name: 'Standard', isDefault: true },
+              { id: 'ivt_blue', name: 'Blue', isDefault: false },
+            ]
+          : {},
+      ),
+    );
+    patchMock.mockResolvedValue({});
+    wrap(<FleetBillingProfileCard fleet={fleet} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    await screen.findByText('Blue');
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.assignment.label'), {
+      target: { value: 'ivt_blue' },
+    });
+    fireEvent.change(screen.getByLabelText('fleets.billing.discount.kind'), {
+      target: { value: 'percent' },
+    });
+    fireEvent.change(screen.getByLabelText('fleets.billing.discount.percentLabel'), {
+      target: { value: '12.5' },
+    });
+    fireEvent.change(screen.getByLabelText('fleets.billing.discount.labelLabel'), {
+      target: { value: 'Fleet rate' },
+    });
+    expect(screen.getByTestId('discount-example')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledTimes(1);
+    });
+    const body = patchMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(body.invoiceTemplateId).toBe('ivt_blue');
+    expect(body.invoiceDiscount).toEqual({
+      kind: 'percent',
+      percent: '12.50',
+      label: 'Fleet rate',
+    });
+  });
+
+  it('leaves the template and discount out of an unrelated save', async () => {
+    patchMock.mockResolvedValue({});
+    wrap(
+      <FleetBillingProfileCard
+        fleet={{
+          ...fleet,
+          invoiceDiscountKind: 'fixed',
+          invoiceDiscountFixedCents: 150,
+          invoiceDiscountLabel: 'Promo',
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledTimes(1);
+    });
+    const body = patchMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect('invoiceTemplateId' in body).toBe(false);
+    expect('invoiceDiscount' in body).toBe(false);
+  });
+
+  it('removes the discount with No Discount and refuses an invalid percent', async () => {
+    patchMock.mockResolvedValue({});
+    wrap(
+      <FleetBillingProfileCard
+        fleet={{
+          ...fleet,
+          invoiceDiscountKind: 'percent',
+          invoiceDiscountPercent: '10.00',
+          invoiceDiscountLabel: 'Ten',
+        }}
+      />,
+    );
+    expect(screen.getByTestId('fleet-discount-summary').textContent).toContain('Ten');
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.change(screen.getByLabelText('fleets.billing.discount.percentLabel'), {
+      target: { value: '101' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    expect(screen.getByText('fleets.billing.discount.percentInvalid')).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('fleets.billing.discount.kind'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledTimes(1);
+    });
+    expect((patchMock.mock.calls[0]?.[1] as Record<string, unknown>).invoiceDiscount).toBeNull();
+  });
+
+  it('shows a fleet user no template or discount fields', () => {
+    wrap(<FleetBillingProfileCard fleet={fleet} managerMode />);
+    expect(screen.queryByTestId('fleet-discount-summary')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    expect(screen.queryByTestId('fleet-discount-fields')).toBeNull();
+    expect(screen.queryByLabelText('invoiceTemplates.assignment.label')).toBeNull();
+  });
 });

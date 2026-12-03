@@ -128,6 +128,8 @@ const BY_ID_ONLY = new Set([
   // The protocol of the planned stations, by their ids.
   'services/src/fleet-invoice.service.ts',
   // The unbound stations a breach alert names, by their ids.
+  // The station of each invoiced session, by the session's station id.
+  'services/src/invoice-line-sessions.ts',
   'services/src/load-management-held-alert.ts',
   // The configuration and unit EVSEs of the stations a cycle sends limits to, by their ids.
   'services/src/load-management-send.ts',

@@ -12,11 +12,14 @@ import {
   COMPANY_IBAN_KEY,
   INVOICE_EPC_QR_ENABLED_KEY,
   INVOICE_PAYMENT_MAX_LENGTHS,
+  INVOICE_PAYMENT_QR_FALLBACK_KEY,
   INVOICE_PAYMENT_SETTING_KEYS,
   formatIban,
   normalizeInvoicePaymentSetting,
+  normalizePaymentQrFallback,
 } from '@evtivity/lib/invoice-payment';
 import type { InvoicePaymentSettingKey } from '@evtivity/lib/invoice-payment';
+import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -96,13 +99,17 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
     () => ({
       values: storedValues(settings),
       epcQrEnabled: settings?.[INVOICE_EPC_QR_ENABLED_KEY] !== false,
+      qrFallback:
+        typeof settings?.[INVOICE_PAYMENT_QR_FALLBACK_KEY] === 'string'
+          ? settings[INVOICE_PAYMENT_QR_FALLBACK_KEY]
+          : '',
     }),
     [settings],
   );
   const [form, setForm, takeNextLoad] = useLoadedValues(loaded, () => {
     setSubmitted(false);
   });
-  const { values, epcQrEnabled } = form;
+  const { values, epcQrEnabled, qrFallback } = form;
   const setValues = (update: (prev: BankValues) => BankValues): void => {
     setForm((prev) => ({ ...prev, values: update(prev.values) }));
   };
@@ -111,11 +118,12 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
   };
 
   const mutation = useMutation({
-    mutationFn: async (next: { values: BankValues; epcQrEnabled: boolean }) => {
+    mutationFn: async (next: { values: BankValues; epcQrEnabled: boolean; qrFallback: string }) => {
       for (const key of INVOICE_PAYMENT_SETTING_KEYS) {
         await api.put(`/v1/settings/${key}`, { value: next.values[key] });
       }
       await api.put(`/v1/settings/${INVOICE_EPC_QR_ENABLED_KEY}`, { value: next.epcQrEnabled });
+      await api.put(`/v1/settings/${INVOICE_PAYMENT_QR_FALLBACK_KEY}`, { value: next.qrFallback });
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -127,7 +135,20 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
   for (const key of INVOICE_PAYMENT_SETTING_KEYS) {
     normalized[key] = normalizeInvoicePaymentSetting(key, values[key]);
   }
-  const invalid = INVOICE_PAYMENT_SETTING_KEYS.some((key) => normalized[key] == null);
+  const normalizedQrFallback = normalizePaymentQrFallback(qrFallback);
+  const invalid =
+    INVOICE_PAYMENT_SETTING_KEYS.some((key) => normalized[key] == null) ||
+    normalizedQrFallback == null;
+  const sourcesOverride: Record<string, unknown> = {
+    [INVOICE_EPC_QR_ENABLED_KEY]: epcQrEnabled,
+  };
+  for (const key of INVOICE_PAYMENT_SETTING_KEYS) {
+    const value = normalized[key];
+    if (value != null) sourcesOverride[key] = value;
+  }
+  if (normalizedQrFallback != null) {
+    sourcesOverride[INVOICE_PAYMENT_QR_FALLBACK_KEY] = normalizedQrFallback;
+  }
 
   return (
     <Card>
@@ -144,7 +165,7 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
             for (const key of INVOICE_PAYMENT_SETTING_KEYS) next[key] = normalized[key] ?? '';
             const sent = form;
             mutation.mutate(
-              { values: next, epcQrEnabled },
+              { values: next, epcQrEnabled, qrFallback: normalizedQrFallback },
               {
                 onSuccess: () => {
                   takeNextLoad(sent);
@@ -207,7 +228,35 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
             </div>
           </div>
 
-          {canWrite && <SaveButton isPending={mutation.isPending} />}
+          <div className="space-y-2">
+            <Label htmlFor="invoice-payment-qr-fallback" className="leading-6">
+              {t('settings.invoicePaymentQrFallback')}
+            </Label>
+            <Input
+              id="invoice-payment-qr-fallback"
+              autoComplete="off"
+              value={qrFallback}
+              disabled={!canWrite}
+              aria-invalid={submitted && normalizedQrFallback == null}
+              aria-describedby="invoice-payment-qr-fallback-help"
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, qrFallback: e.target.value }));
+              }}
+            />
+            {submitted && normalizedQrFallback == null && (
+              <p className="text-sm text-destructive">
+                {t('settings.invoicePaymentQrFallbackInvalid')}
+              </p>
+            )}
+            <p id="invoice-payment-qr-fallback-help" className="text-xs text-muted-foreground">
+              {t('settings.invoicePaymentQrFallbackHelp')}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {canWrite && <SaveButton isPending={mutation.isPending} />}
+            <InvoicePreviewButton sourcesOverride={sourcesOverride} />
+          </div>
           {mutation.isSuccess && <SavedMessage>{t('settings.invoicePaymentSaved')}</SavedMessage>}
           {mutation.isError && (
             <p className="text-sm text-destructive">

@@ -795,20 +795,59 @@ describe('Settings routes', () => {
     expect(db.insert).not.toHaveBeenCalled();
   });
 
-  it('PUT /v1/settings/company.taxId stores the trimmed tax ID', async () => {
+  it.each([
+    ['company.vatId', ' de 123 456 789 ', 'DE123456789'],
+    ['company.taxNumber', '  12/345/67890 ', '12/345/67890'],
+    ['company.taxNumberLabel', '  EIN ', 'EIN'],
+    ['company.vatIdLabel', ' USt-IdNr. ', 'USt-IdNr.'],
+    ['company.vatIdLabel', '', ''],
+  ])('PUT /v1/settings/%s stores the normalized value', async (key, value, stored) => {
     vi.mocked(db.insert).mockClear();
-    setupDbResults([], [{ key: 'company.taxId', value: 'DE123456789' }]);
+    setupDbResults([], [{ key, value: stored }]);
     const response = await app.inject({
       method: 'PUT',
-      url: '/settings/company.taxId',
+      url: `/settings/${key}`,
       headers: { authorization: `Bearer ${token}` },
-      payload: { value: '  DE123456789 ' },
+      payload: { value },
     });
     expect(response.statusCode).toBe(200);
     const insertChain = vi.mocked(db.insert).mock.results.at(-1)?.value as {
       values: ReturnType<typeof vi.fn>;
     };
-    expect(insertChain.values).toHaveBeenCalledWith({ key: 'company.taxId', value: 'DE123456789' });
+    expect(insertChain.values).toHaveBeenCalledWith({ key, value: stored });
+  });
+
+  it('PUT /v1/settings/company.vatId refuses a value without a country prefix', async () => {
+    vi.mocked(db.insert).mockClear();
+    for (const value of ['de1', '123456789']) {
+      const response = await app.inject({
+        method: 'PUT',
+        url: '/settings/company.vatId',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe('VALIDATION_ERROR');
+      expect(response.json().error).toContain('VAT ID');
+    }
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['company.taxId', 'company.vatId or company.taxNumber'],
+    ['company.taxIdLabel', 'company.vatIdLabel or company.taxNumberLabel'],
+  ])('PUT /v1/settings/%s is refused: the key was removed', async (key, replacement) => {
+    vi.mocked(db.insert).mockClear();
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/settings/${key}`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value: 'DE123456789' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe('VALIDATION_ERROR');
+    expect(response.json().error).toBe(`${key} was removed, use ${replacement}`);
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
   it('PUT /v1/settings/company.invoiceEmail accepts an empty value', async () => {
@@ -824,12 +863,15 @@ describe('Settings routes', () => {
   });
 
   it.each([
-    ['company.taxId', 'x'.repeat(65)],
-    ['company.taxId', 'DE1\nDE2'],
-    ['company.taxIdLabel', 'x'.repeat(41)],
+    ['company.vatId', 'DE' + '1'.repeat(15)],
+    ['company.vatId', 'DE1\nDE2'],
+    ['company.taxNumber', 'x'.repeat(33)],
     ['company.registrationNumber', 42],
     ['company.invoiceEmail', 'billing'],
     ['company.invoicePhone', 'x'.repeat(41)],
+    ['company.vatIdLabel', 'x'.repeat(41)],
+    ['company.taxNumberLabel', 'E\nIN'],
+    ['company.taxNumberLabel', 7],
   ])('PUT /v1/settings/%s rejects an invalid value', async (key, value) => {
     vi.mocked(db.insert).mockClear();
     const response = await app.inject({

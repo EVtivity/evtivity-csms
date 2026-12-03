@@ -56,6 +56,21 @@ vi.mock('../invoice.service.js', () => ({
   getInvoice: vi.fn(() => Promise.resolve(h.detail)),
 }));
 
+const LOGO = vi.hoisted(() => ({
+  filename: 'logo.png',
+  content: Buffer.from('png'),
+  contentType: 'image/png',
+  cid: 'invoice-logo',
+}));
+vi.mock('../invoice-email-branding.js', () => ({
+  invoiceEmailBrandingOrDefault: vi.fn(() =>
+    Promise.resolve({
+      variables: { invoiceLogo: true, invoiceAccentColor: '#0a7f5a' },
+      attachments: [LOGO],
+    }),
+  ),
+}));
+
 vi.mock('../invoice-pdf.service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../invoice-pdf.service.js')>()),
   generateInvoicePdf: vi.fn(() => Promise.resolve(Buffer.from('%PDF-1.3'))),
@@ -184,7 +199,11 @@ describe('sendAccountInvoiceEmail', () => {
       expect.anything(),
       FLEET_INVOICE_EVENT,
       { email: 'ap@acme.test', language: 'de', timezone: 'Europe/Berlin' },
-      expect.objectContaining({ invoiceNumber: 'INV-202610-0007' }),
+      expect.objectContaining({
+        invoiceNumber: 'INV-202610-0007',
+        invoiceLogo: true,
+        invoiceAccentColor: '#0a7f5a',
+      }),
       ['/templates'],
       [
         {
@@ -192,6 +211,7 @@ describe('sendAccountInvoiceEmail', () => {
           content: Buffer.from('%PDF-1.3'),
           contentType: 'application/pdf',
         },
+        LOGO,
       ],
     );
     expect(h.statements[0]).toContain('sent_at IS NULL');
@@ -297,7 +317,11 @@ describe('sendAccountInvoiceEmail for a member invoice', () => {
       expect.anything(),
       MEMBER_INVOICE_EVENT,
       'drv_1',
-      expect.objectContaining({ invoiceId: 'inv_f1', invoiceNumber: 'INV-202610-0007' }),
+      expect.objectContaining({
+        invoiceId: 'inv_f1',
+        invoiceNumber: 'INV-202610-0007',
+        invoiceLogo: true,
+      }),
       ['/templates'],
       expect.anything(),
       {
@@ -307,6 +331,7 @@ describe('sendAccountInvoiceEmail for a member invoice', () => {
             content: Buffer.from('%PDF-1.3'),
             contentType: 'application/pdf',
           },
+          LOGO,
         ],
         sms: false,
       },

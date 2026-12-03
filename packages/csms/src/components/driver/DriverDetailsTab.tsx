@@ -23,6 +23,7 @@ import { DriverPortalAccessCard, type PortalAccess } from './DriverPortalAccessC
 import { DriverPncContractsCard } from './DriverPncContractsCard';
 import { DriverBillingCard, type DriverBilling } from './DriverBillingCard';
 import { DriverBillingAddressCard } from './DriverBillingAddressCard';
+import { DriverInvoiceTemplateCard } from './DriverInvoiceTemplateCard';
 import { DriverEraseCard } from './DriverEraseCard';
 import { AvatarField } from '@/components/avatar/AvatarField';
 import type { AvatarData } from '@/components/AccountAvatar';
@@ -46,6 +47,7 @@ interface Driver {
   portalAccess?: PortalAccess;
   billing?: DriverBilling;
   avatar?: AvatarData | null;
+  invoiceTemplateId?: string | null;
 }
 
 export interface DriverDetailsTabProps {
@@ -357,6 +359,7 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
       </TabPanel>
       <DriverBillingCard billing={driver.billing} />
       <DriverBillingAddressCard driver={driver} />
+      <DriverInvoiceTemplateCard driver={driver} />
       <DriverPortalAccessCard driver={driver} timezone={timezone} />
       <DriverPncContractsCard driverId={driver.id} timezone={timezone} />
       <DriverEraseCard driver={driver} timezone={timezone} />

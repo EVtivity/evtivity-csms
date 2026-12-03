@@ -102,9 +102,9 @@ describe('hasAnySettingsPermission', () => {
 describe('built-in permission catalog', () => {
   const all = permissionCatalog.all();
 
-  it('holds 43 resources with read and write each', () => {
-    expect(permissionCatalog.groups()).toHaveLength(43);
-    expect(all).toHaveLength(86);
+  it('holds 44 resources with read and write each', () => {
+    expect(permissionCatalog.groups()).toHaveLength(44);
+    expect(all).toHaveLength(88);
     expect(new Set(all).size).toBe(all.length);
   });
 
@@ -200,7 +200,7 @@ describe('built-in permission catalog', () => {
     permissionCatalog.defaultsFor('operator').push('x:read');
     const [first] = permissionCatalog.groups();
     if (first != null) first.resource = 'changed';
-    expect(permissionCatalog.all()).toHaveLength(86);
+    expect(permissionCatalog.all()).toHaveLength(88);
     expect(permissionCatalog.defaultsFor('operator')).toHaveLength(52);
     permissionCatalog.defaultsFor('fleet_manager').push('x:read');
     expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(9);

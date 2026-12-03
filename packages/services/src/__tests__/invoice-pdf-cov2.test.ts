@@ -27,8 +27,15 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   createLogger: () => ({ warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { generateInvoicePdf } from '../invoice-pdf.service.js';
 import type { InvoiceDetail } from '../invoice.service.js';
+import { renderTestInvoice } from './helpers/render-invoice.js';
+
+/** Renders the invoice as issued with the mocked settings rows. */
+async function generateInvoicePdf(d: InvoiceDetail): Promise<Buffer> {
+  return renderTestInvoice(d, {
+    settings: Object.fromEntries(settingsRows.rows.map((row) => [row.key, row.value])),
+  });
+}
 
 // 1x1 transparent PNG.
 const PNG_B64 =
@@ -131,6 +138,13 @@ function detail(overrides: Partial<InvoiceDetail> = {}): InvoiceDetail {
         taxCents: 0,
         taxRate: '0',
         metadata: null,
+        listNetCents: null,
+        listTaxCents: null,
+        discountCents: 0,
+        discountKind: null,
+        discountPercent: null,
+        discountFixedCents: null,
+        discountLabel: null,
         createdAt: now,
       },
     ],
@@ -145,6 +159,7 @@ function detail(overrides: Partial<InvoiceDetail> = {}): InvoiceDetail {
     creditNote: null,
     fleet: null,
     taxBreakdown: [{ taxRate: 0, netCents: 300, taxCents: 0, grossCents: 300 }],
+    snapshot: null,
   };
   return { ...base, ...overrides };
 }

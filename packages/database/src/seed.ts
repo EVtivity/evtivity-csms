@@ -13,6 +13,7 @@
 // db:migrate, then re-run this seed. For production initial setup see
 // seed-admin.ts; for the docker-build dev station fixture see seed-dev-stations.ts.
 
+import { backfillInvoiceSnapshots } from './lib/invoice-snapshot-backfill.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -506,7 +507,6 @@ async function seed(): Promise<void> {
   const envRegistrationPolicy = process.env['REGISTRATION_POLICY'];
 
   const defaultSettings: Record<string, unknown> = {
-    'system.name': 'EVtivity CSMS',
     'system.timezone': 'America/New_York',
     // Defaults of new drivers (Settings > Company), with system.timezone.
     'system.distanceUnit': 'miles',
@@ -549,7 +549,6 @@ async function seed(): Promise<void> {
     'stationMessage.language': DEFAULT_STATION_MESSAGE_LANGUAGE,
     'maintenance.defaultMessageTemplate':
       'This site is temporarily unavailable for maintenance. {{reason}}',
-    'notifications.emailEnabled': true,
     'notifications.webhookAllowedPrivateHosts': [],
     // Generated in the CSMS (Settings > Notifications > Webhooks); empty: unsigned.
     'notifications.webhookSigningSecretEnc': '',
@@ -628,8 +627,10 @@ async function seed(): Promise<void> {
     'company.state': 'CA',
     'company.zip': '94105',
     'company.country': 'US',
-    'company.taxId': '',
-    'company.taxIdLabel': '',
+    'company.vatId': '',
+    'company.vatIdLabel': '',
+    'company.taxNumber': '',
+    'company.taxNumberLabel': '',
     'company.registrationNumber': '',
     'company.invoiceEmail': '',
     'company.invoicePhone': '',
@@ -639,7 +640,7 @@ async function seed(): Promise<void> {
     'company.bankName': '',
     'company.logo': animatedLogoDataUri,
     'company.favicon': logoDataUri,
-    qr_code_icon: logoSvg,
+    'company.qrCodeIcon': logoSvg,
     'company.metaDescription': 'EV charging station management',
     'company.metaKeywords': 'EV, charging, OCPP',
     'company.ogImage': '',
@@ -655,6 +656,8 @@ async function seed(): Promise<void> {
     'prepaid.lowCreditThresholdCents': 500,
     'invoice.paymentTermsDays': 30,
     'invoice.epcQrEnabled': true,
+    'invoice.paymentQrFallback': '',
+    'invoice.attachPdfToDriverEmail': false,
     'fleet.invoiceRunDay': 1,
     // Every generated PDF: '' is the default EVtivity logo; '' as a footer prints none.
     'pdf.logo': '',
@@ -765,9 +768,6 @@ async function seed(): Promise<void> {
     'guest.startsPerIpPerHour': 30,
     'guest.declinesPerIpPerHour': 5,
     'autocharge.enabled': false,
-    'ocpp.commandRetryMaxAttempts': 3,
-    'ocpp.commandRetryBaseDelayMs': 1000,
-    'ocpp.commandRetryMaxDelayMs': 30000,
     'smartCharging.iso15118Enabled': true,
     'smartCharging.defaultMaxPowerW': 22000,
     'sentry.enabled': false,
@@ -1055,6 +1055,11 @@ async function seed(): Promise<void> {
     console.log(`  Accepted pending fixture stations: ${acceptedFixtures.join(', ')}.`);
   }
 
+  // Before the demo marker check, so a demo seeded earlier also gets it on a rerun, and before the
+  // demo invoices, which keep the seller details they were issued with.
+  const { seedDemoSellerTax } = await import('./seed-demo-seller-tax.js');
+  if ((await seedDemoSellerTax(client)) > 0) console.log('  Set the demo company tax ID.');
+
   // The demo rows have no natural keys (random sessions, generated IDs), so
   // a second demo run would duplicate them instead of converging. CS-0003 is
   // the first demo station id; its presence marks an already-seeded demo.
@@ -1078,6 +1083,8 @@ async function seed(): Promise<void> {
     console.log(
       `  Demo fleet history: ${String(fleetHistory.sessions)} account sessions added, ${String(fleetHistory.skippedBudget)} left out under the credit cap.`,
     );
+    // Seeded invoices get the snapshot an upgraded install's invoices get.
+    await backfillInvoiceSnapshots(client);
     console.log('Seed complete (demo data skipped).');
     await client.end();
     return;
@@ -3967,6 +3974,9 @@ async function seed(): Promise<void> {
   );
   console.log('  2 OCPI simulator partners (NL/SIM, DE/CPO; registration tokens printed above)');
   console.log('  Dashboard snapshots seeded for the last 14 days (see seedDashboardSnapshots).');
+
+  // Seeded invoices get the snapshot an upgraded install's invoices get.
+  await backfillInvoiceSnapshots(client);
 
   await client.end();
 }

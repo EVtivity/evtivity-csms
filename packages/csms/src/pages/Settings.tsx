@@ -16,6 +16,7 @@ import type { Permission } from '@evtivity/lib/permissions';
 import { useAuth, hasPermissionCheck, useHasAllSiteAccess, useIsFleetUser } from '@/lib/auth';
 import { CompanySettings } from '@/components/settings/CompanySettings';
 import { InvoiceSellerSettings } from '@/components/settings/InvoiceSellerSettings';
+import { SmartChargingDefaultsSettings } from '@/components/settings/SmartChargingDefaultsSettings';
 import { InvoicePaymentSettings } from '@/components/settings/InvoicePaymentSettings';
 import { PdfBrandingSettings } from '@/components/settings/PdfBrandingSettings';
 import { UpdateCheckSettings } from '@/components/settings/UpdateCheckSettings';
@@ -135,7 +136,7 @@ export function Settings(): React.JSX.Element {
 
   const { svgDataUri } = useQrIcon();
 
-  const hasIcon = settings != null && typeof settings['qr_code_icon'] === 'string';
+  const hasIcon = settings != null && typeof settings['company.qrCodeIcon'] === 'string';
 
   const visibleTabs = useMemo(() => {
     return Object.entries(TAB_PERMISSIONS)
@@ -333,7 +334,8 @@ export function Settings(): React.JSX.Element {
         )}
 
         {tabVisible('smart-charging') && (
-          <TabsContent value="smart-charging">
+          <TabsContent value="smart-charging" className="space-y-6">
+            <SmartChargingDefaultsSettings settings={settings} />
             <SmartChargingTemplates embedded />
           </TabsContent>
         )}

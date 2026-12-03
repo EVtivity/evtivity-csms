@@ -3,7 +3,14 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api';
-import { billToLines, downloadInvoicePdf, invoiceStatusVariant } from '../invoices';
+import {
+  billToLines,
+  downloadInvoicePdf,
+  invoiceDiscountTotals,
+  invoiceStatusVariant,
+  lineListNet,
+} from '../invoices';
+import type { PortalInvoiceLine } from '../invoices';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -93,5 +100,42 @@ describe('downloadInvoicePdf', () => {
     expect((err as ApiError).body).toEqual({ code: 'INVOICE_NOT_FOUND' });
     const bad = await downloadInvoicePdf({ id: 'x', invoiceNumber: 'X' }).catch((e: unknown) => e);
     expect((bad as ApiError).body).toBeNull();
+  });
+});
+
+describe('invoice discounts', () => {
+  const line = (extra: Partial<PortalInvoiceLine>): PortalInvoiceLine => ({
+    id: 1,
+    sessionId: null,
+    description: 'x',
+    quantity: '1',
+    unitPriceCents: 0,
+    totalCents: 0,
+    taxCents: 0,
+    taxRate: '0.19',
+    kind: null,
+    sessionDate: null,
+    energyWh: null,
+    stationName: null,
+    ...extra,
+  });
+
+  it('shows the list net of a discounted line and sums the discounts', () => {
+    const lines = [
+      line({ totalCents: 900, listNetCents: 1000, discountCents: 100 }),
+      line({ totalCents: 500 }),
+    ];
+    expect(lineListNet(lines[0]!)).toBe(1000);
+    expect(invoiceDiscountTotals(lines)).toEqual({
+      listSubtotalCents: 1500,
+      discountsTotalCents: 100,
+    });
+  });
+
+  it('keeps the sign on a credit note and is null without a discount', () => {
+    expect(
+      invoiceDiscountTotals([line({ totalCents: -900, listNetCents: -1000, discountCents: -100 })]),
+    ).toEqual({ listSubtotalCents: -1000, discountsTotalCents: -100 });
+    expect(invoiceDiscountTotals([line({ totalCents: 500 })])).toBeNull();
   });
 });

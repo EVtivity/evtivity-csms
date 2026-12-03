@@ -30,6 +30,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { ApiError } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
+import { invoiceDiscountTotals, isDiscountedLine, lineListNet } from '@/lib/invoice-discount';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents, formatTaxPercent } from '@/lib/formatting';
 import { describeInvoiceLine } from '@/lib/invoice-lines';
@@ -38,6 +39,7 @@ import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
+import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
 
 interface InvoiceRecord extends DriverInvoice {
   /** Fleet invoice (and its credit note): the billed fleet, period and bill-to snapshot. */
@@ -71,6 +73,11 @@ interface InvoiceLineItem {
   /** Tax rate as a decimal fraction string ("0.19" is 19%). */
   taxRate: string;
   metadata: Record<string, unknown> | null;
+  /** Net before the fleet discount; null when the line has none. */
+  listNetCents?: number | null;
+  discountCents?: number | null;
+  discountKind?: 'percent' | 'fixed' | null;
+  discountLabel?: string | null;
   createdAt: string;
 }
 
@@ -104,6 +111,8 @@ interface InvoiceDetailData {
   taxBreakdown: InvoiceTaxBreakdownLine[];
   creditedInvoice: InvoiceReference | null;
   creditNote: InvoiceReference | null;
+  /** What the issued invoice lacks of the content German VAT law asks for. */
+  complianceProblems?: string[];
 }
 
 /** A Date as a `DateTimeInput` value (`YYYY-MM-DDTHH:mm`) in the browser time zone. */
@@ -288,6 +297,7 @@ export function InvoiceDetail(): React.JSX.Element {
   }
 
   const { invoice, lineItems, taxBreakdown, creditedInvoice, creditNote } = data;
+  const discountTotals = invoiceDiscountTotals(lineItems);
   const isCreditNote = invoice.kind === 'credit_note';
   const fleetId = invoice.fleetId ?? null;
   const isFleetInvoice = fleetId != null;
@@ -322,7 +332,7 @@ export function InvoiceDetail(): React.JSX.Element {
   }
 
   function renderLine(item: InvoiceLineItem, index: number): React.JSX.Element {
-    return (
+    const row = (
       <TableRow
         key={item.id}
         data-testid="invoice-line"
@@ -358,9 +368,26 @@ export function InvoiceDetail(): React.JSX.Element {
           {t('invoices.taxRateValue', { rate: formatTaxPercent(item.taxRate) })}
         </TableCell>
         <TableCell className="text-right">
-          {formatCents(item.totalCents, invoice.currency)}
+          {formatCents(lineListNet(item), invoice.currency)}
         </TableCell>
       </TableRow>
+    );
+    if (!isDiscountedLine(item)) return row;
+    return (
+      <Fragment key={item.id}>
+        {row}
+        <TableRow
+          data-testid="invoice-line-discount"
+          className={index % 2 === 1 ? 'bg-muted/30' : undefined}
+        >
+          <TableCell colSpan={5} className="pl-8 text-muted-foreground">
+            {t('invoices.discountRow', { label: item.discountLabel ?? '' })}
+          </TableCell>
+          <TableCell className="text-right text-muted-foreground">
+            {formatCents(-(item.discountCents ?? 0), invoice.currency)}
+          </TableCell>
+        </TableRow>
+      </Fragment>
     );
   }
 
@@ -574,6 +601,8 @@ export function InvoiceDetail(): React.JSX.Element {
           return false;
         }}
       />
+
+      <InvoiceComplianceNotice problems={data.complianceProblems ?? []} scope="invoice" />
 
       <div className="invoice-print-area space-y-6">
         {printLogo != null && (
@@ -800,6 +829,26 @@ export function InvoiceDetail(): React.JSX.Element {
                         );
                       })
                     : lineItems.map((item, i) => renderLine(item, i))}
+                  {discountTotals != null && (
+                    <>
+                      <TableRow className="hidden sm:table-row">
+                        <TableCell colSpan={5} className="text-right text-muted-foreground">
+                          {t('invoices.listSubtotal')}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {formatCents(discountTotals.listSubtotalCents, invoice.currency)}
+                        </TableCell>
+                      </TableRow>
+                      <TableRow className="hidden sm:table-row">
+                        <TableCell colSpan={5} className="text-right text-muted-foreground">
+                          {t('invoices.discountsTotal')}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {formatCents(-discountTotals.discountsTotalCents, invoice.currency)}
+                        </TableCell>
+                      </TableRow>
+                    </>
+                  )}
                   <TableRow className="hidden sm:table-row">
                     <TableCell colSpan={5} className="text-right text-muted-foreground">
                       {t('invoices.subtotalNet')}
@@ -829,6 +878,18 @@ export function InvoiceDetail(): React.JSX.Element {
             </div>
             {/* Below sm the table scrolls sideways, so the totals sit under it in full view. */}
             <dl className="mt-4 space-y-1 text-sm sm:hidden" data-testid="invoice-totals-mobile">
+              {discountTotals != null && (
+                <>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-muted-foreground">{t('invoices.listSubtotal')}</dt>
+                    <dd>{formatCents(discountTotals.listSubtotalCents, invoice.currency)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-muted-foreground">{t('invoices.discountsTotal')}</dt>
+                    <dd>{formatCents(-discountTotals.discountsTotalCents, invoice.currency)}</dd>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">{t('invoices.subtotalNet')}</dt>
                 <dd>{formatCents(invoice.subtotalCents, invoice.currency)}</dd>

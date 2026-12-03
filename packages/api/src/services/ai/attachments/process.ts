@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { inflateSync } from 'node:zlib';
 import { fileTypeFromBuffer } from 'file-type';
 import sharp from 'sharp';
 import {
@@ -10,6 +9,7 @@ import {
   MAX_IMAGE_LONG_EDGE_PX,
   MAX_TEXT_BYTES,
 } from './allowlist.js';
+import { inspectPdf as inspectPdfFile } from '@evtivity/services/pdf-inspect';
 import type { AttachmentKind, AttachmentMime } from './allowlist.js';
 
 // The API process re-encodes uploads one at a time per request; libvips'
@@ -168,72 +168,22 @@ export function sanitizeText(bytes: Buffer, declaredType: AttachmentMime): Proce
   };
 }
 
-// Inflate budget for compressed object streams while counting pages.
-const PDF_INFLATE_BUDGET_BYTES = 64 * 1024 * 1024;
-const PAGE_OBJECT = /\/Type\s*\/Page(?![A-Za-z])/g;
-
-function countPages(text: string): number {
-  return text.match(PAGE_OBJECT)?.length ?? 0;
-}
-
 /**
- * Inspect a PDF without rendering it: `%PDF-` header and `%%EOF` trailer,
- * no encryption dictionary, and a page count between 1 and `maxPages`.
- * Pages inside compressed object streams (PDF 1.5) are counted by inflating
- * those streams within a fixed budget.
+ * Inspect a PDF without rendering it (`@evtivity/services/pdf-inspect`): the
+ * header, trailer, no encryption, and 1 to `maxPages` pages.
  */
 export function inspectPdf(bytes: Buffer, maxPages: number): ProcessResult {
-  const raw = bytes.toString('latin1');
-  if (!raw.startsWith('%PDF-')) return rejected('missing PDF header');
-  if (!raw.slice(-4096).includes('%%EOF')) return rejected('PDF is truncated');
-  if (/\/Encrypt\b/.test(raw)) return rejected('PDF is encrypted');
-
-  let pageCount = countPages(raw);
-  let budget = PDF_INFLATE_BUDGET_BYTES;
-  // Linear scan: each `stream` keyword, with the object header before it as
-  // its dictionary.
-  let pos = 0;
-  for (;;) {
-    const keyword = raw.indexOf('stream', pos);
-    if (keyword < 0) break;
-    pos = keyword + 6;
-    if (raw.slice(keyword - 3, keyword) === 'end') continue;
-    const objStart = raw.lastIndexOf(' obj', keyword);
-    const dict = raw.slice(Math.max(objStart, keyword - 4096, 0), keyword);
-    let start = keyword + 6;
-    if (raw[start] === '\r') start++;
-    if (raw[start] === '\n') start++;
-    const end = raw.indexOf('endstream', start);
-    if (end < 0) break;
-    pos = end + 9;
-    if (!/\/Type\s*\/ObjStm/.test(dict) || !/\/FlateDecode/.test(dict)) continue;
-    if (budget <= 0) return rejected('PDF object streams exceed the inspection budget');
-    try {
-      const inflated = inflateSync(bytes.subarray(start, end), { maxOutputLength: budget });
-      budget -= inflated.length;
-      const text = inflated.toString('latin1');
-      if (/\/Encrypt\b/.test(text)) return rejected('PDF is encrypted');
-      pageCount += countPages(text);
-    } catch (err) {
-      return rejected(
-        `PDF object stream could not be read: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
-
-  if (pageCount === 0) return rejected('PDF has no readable pages');
-  if (pageCount > maxPages) {
-    return {
-      ok: false,
-      code: 'AI_ATTACHMENT_TOO_LARGE',
-      reason: `PDF has ${String(pageCount)} pages, the limit is ${String(maxPages)}`,
-    };
+  const inspected = inspectPdfFile(bytes, maxPages);
+  if (!inspected.ok) {
+    return inspected.tooManyPages
+      ? { ok: false, code: 'AI_ATTACHMENT_TOO_LARGE', reason: inspected.reason }
+      : rejected(inspected.reason);
   }
   return {
     ok: true,
     bytes,
     contentType: 'application/pdf',
     kind: 'pdf',
-    pageCount,
+    pageCount: inspected.pageCount,
   };
 }

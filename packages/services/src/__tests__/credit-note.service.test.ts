@@ -107,6 +107,12 @@ vi.mock('drizzle-orm', () => ({
   inArray: vi.fn(),
 }));
 
+const snapshotMocks = vi.hoisted(() => ({
+  ensureInvoiceSnapshot: vi.fn(() => Promise.resolve({ language: 'de' })),
+  writeCreditNoteSnapshot: vi.fn(() => Promise.resolve({})),
+}));
+vi.mock('../invoice-snapshot.js', () => snapshotMocks);
+
 vi.mock('../invoice.service.js', async () => {
   const { AppError } = await import('@evtivity/lib');
   return {
@@ -219,6 +225,39 @@ describe('creditInvoice', () => {
       'credit_note',
       expect.any(Date),
     );
+  });
+
+  it('negates every amount of a discounted line and copies its frozen rule (review D-6)', async () => {
+    h.state.lines = [
+      {
+        ...LINES[0],
+        totalCents: 270,
+        taxCents: 51,
+        unitPriceCents: 300,
+        listNetCents: 300,
+        listTaxCents: 57,
+        discountCents: 30,
+        discountKind: 'percent',
+        discountPercent: '10.00',
+        discountFixedCents: null,
+        discountLabel: 'Partner',
+      },
+    ];
+    h.state.invoice = invoice({ subtotalCents: 270, taxCents: 51, totalCents: 321 });
+    await creditInvoice('inv_1', 'Wrong tariff');
+    expect(h.state.inserted['invoiceLineItems']).toEqual([
+      expect.objectContaining({
+        totalCents: -270,
+        taxCents: -51,
+        listNetCents: -300,
+        listTaxCents: -57,
+        discountCents: -30,
+        discountKind: 'percent',
+        discountPercent: '10.00',
+        discountFixedCents: null,
+        discountLabel: 'Partner',
+      }),
+    ]);
   });
 
   it('carries the fleet, period, bill-to block and language of a fleet invoice', async () => {

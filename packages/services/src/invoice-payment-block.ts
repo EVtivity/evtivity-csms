@@ -48,6 +48,8 @@ export interface InvoicePaymentBlockInput {
   sellerName: string;
   /** Formats a date in the invoice language. */
   formatDate: (value: Date | null) => string;
+  /** Formats an amount in the invoice language and number format; default the language's format. */
+  formatAmount?: (cents: number) => string;
 }
 
 /**
@@ -91,7 +93,10 @@ export function invoicePaymentBlock(input: InvoicePaymentBlockInput): InvoicePay
 
   if (invoice.status !== 'issued' || invoice.totalCents <= 0) return null;
 
-  const amount = formatCurrencyAmount(invoice.totalCents, invoice.currency, labels.locale);
+  const amount =
+    input.formatAmount != null
+      ? input.formatAmount(invoice.totalCents)
+      : formatCurrencyAmount(invoice.totalCents, invoice.currency, labels.locale);
   const text =
     invoice.dueAt != null
       ? labels.paymentTransfer

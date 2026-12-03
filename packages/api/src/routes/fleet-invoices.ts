@@ -35,6 +35,7 @@ import { config } from '../lib/config.js';
 import { enqueueMemberInvoiceBatch } from '@evtivity/services/fleet-invoice-run';
 import { getInvoice } from '@evtivity/services/invoice.service';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
+import { getObjectStorage } from '../services/storage.service.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { jobQueue } from '@evtivity/lib/job-queues';
 import {
@@ -257,6 +258,12 @@ const unbilledResponse = z
       .describe(
         'The live invoice of the fleet for the period; generating again is refused while it exists',
       ),
+    beforeDiscount: z
+      .boolean()
+      .optional()
+      .describe(
+        'True when the fleet has a line discount rule: the totals are before the discount, which the invoice applies when issued',
+      ),
     members: z
       .array(memberTotal)
       .optional()
@@ -322,6 +329,14 @@ async function auditGenerated(
     db,
     log,
   );
+}
+
+/** An invoice detail without its snapshot: it stays server side, as GET /v1/invoices/:id leaves it out. */
+function withoutSnapshot<T extends object>(detail: T): Omit<T, 'snapshot'> {
+  return Object.fromEntries(Object.entries(detail).filter(([key]) => key !== 'snapshot')) as Omit<
+    T,
+    'snapshot'
+  >;
 }
 
 export function fleetInvoiceRoutes(app: FastifyInstance): void {
@@ -404,7 +419,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         const sent = await sendAccountInvoiceEmail(
           invoice.id,
           'once',
-          { templatesDirs: ALL_TEMPLATES_DIRS },
+          { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
           { actor: getAuditActor(request), log: request.log },
         );
         emailed = sent.status === 'sent';
@@ -422,7 +437,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
 
       const detail = await getInvoice(invoice.id);
       await reply.status(201).send({
-        ...(detail ?? { invoice, lineItems: result.lineItems }),
+        ...withoutSnapshot(detail ?? { invoice, lineItems: result.lineItems }),
         drivers: result.drivers,
         excluded: result.excluded,
         excludedCount: result.excludedCount,
@@ -478,7 +493,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         const sent = await sendAccountInvoiceEmail(
           invoice.id,
           'once',
-          { templatesDirs: ALL_TEMPLATES_DIRS },
+          { templatesDirs: ALL_TEMPLATES_DIRS, loadStorage: getObjectStorage },
           { actor, log: request.log },
         );
         emailed = sent.status === 'sent';
@@ -494,7 +509,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
 
       const detail = await getInvoice(invoice.id);
       await reply.status(201).send({
-        ...(detail ?? { invoice, lineItems: result.lineItems }),
+        ...withoutSnapshot(detail ?? { invoice, lineItems: result.lineItems }),
         drivers: result.drivers,
         excluded: result.excluded,
         excludedCount: result.excludedCount,

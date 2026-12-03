@@ -108,4 +108,36 @@ export function clearInvoiceSettingsCache(): void {
   cachedAt = 0;
   cachedRunDay = undefined;
   cachedRunDayAt = 0;
+  cachedAttachPdf = undefined;
+  cachedAttachPdfAt = 0;
+}
+
+export const INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_SETTING = 'invoice.attachPdfToDriverEmail';
+
+let cachedAttachPdf: boolean | undefined;
+let cachedAttachPdfAt = 0;
+
+/**
+ * Whether driver invoice and credit note emails carry the PDF
+ * (`invoice.attachPdfToDriverEmail`, default false). 60 s cache; on a read
+ * error the last value, else false.
+ */
+export async function getInvoiceAttachPdfToDriverEmail(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedAttachPdf !== undefined && now - cachedAttachPdfAt < TTL_MS) return cachedAttachPdf;
+  try {
+    const [row] = await db
+      .select({ value: settings.value })
+      .from(settings)
+      .where(eq(settings.key, INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_SETTING));
+    cachedAttachPdf = row?.value === true;
+    cachedAttachPdfAt = now;
+    return cachedAttachPdf;
+  } catch (err) {
+    logger.warn(
+      { err, key: INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_SETTING },
+      'getInvoiceAttachPdfToDriverEmail failed, using the cached value or false',
+    );
+    return cachedAttachPdf ?? false;
+  }
 }

@@ -932,3 +932,655 @@ WHERE "status" = 'running' AND "driver_id" IS NULL;
 -- v0.1.53 simulator test driver (owner decision 2026-12-03): its cards charge at simulator stations only.
 ALTER TABLE "drivers" ADD COLUMN IF NOT EXISTS "simulator_only" boolean DEFAULT false NOT NULL;
 -- end of simulator test driver block
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block A: the seller's VAT ID and tax number, each
+-- with its own label, replace company.taxId and its label. A stored tax ID
+-- goes to company.vatId only when company.country is an EU member state (code
+-- or name), the value has a VAT ID format and the old label does not name
+-- another tax number (EIN, TIN, ABN, GST, Steuernummer, tax ID); else to
+-- company.taxNumber. The label follows its value. A field is free when its
+-- value (and, with a label to move, its label) is unset or blank; a field
+-- holding a value is never overwritten. When the chosen field is taken the
+-- value goes to the other one if it is free and takes that format; when
+-- neither is free the old keys stay and a notice says why. The old keys are
+-- deleted once their value was written or was empty, so a rerun changes
+-- nothing.
+DO $$
+DECLARE v text; raw text; lbl text; country text; wanted text; other text; target text; chosen text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM settings WHERE key = 'company.taxId') THEN
+    SELECT btrim(coalesce(value #>> '{}', '')) INTO raw
+      FROM settings WHERE key = 'company.taxId';
+    v := upper(regexp_replace(raw, '\s', '', 'g'));
+    SELECT btrim(coalesce(value #>> '{}', '')) INTO lbl
+      FROM settings WHERE key = 'company.taxIdLabel';
+    lbl := coalesce(lbl, '');
+    SELECT lower(btrim(coalesce(value #>> '{}', ''))) INTO country
+      FROM settings WHERE key = 'company.country';
+    IF raw <> '' THEN
+      IF coalesce(country, '') IN (
+          'at', 'be', 'bg', 'hr', 'cy', 'cz', 'dk', 'ee', 'fi', 'fr', 'de', 'gr', 'el', 'hu', 'ie',
+          'it', 'lv', 'lt', 'lu', 'mt', 'nl', 'pl', 'pt', 'ro', 'sk', 'si', 'es', 'se',
+          'austria', 'österreich', 'belgium', 'belgië', 'belgique', 'belgien', 'bulgaria', 'българия',
+          'bulgarien', 'croatia', 'hrvatska', 'kroatien', 'cyprus', 'κύπρος', 'zypern', 'czechia',
+          'czech republic', 'česko', 'česká republika', 'tschechien', 'denmark', 'danmark', 'dänemark',
+          'estonia', 'eesti', 'estland', 'finland', 'suomi', 'finnland', 'france', 'frankreich',
+          'germany', 'deutschland', 'greece', 'ελλάδα', 'ellada', 'griechenland', 'hungary',
+          'magyarország', 'ungarn', 'ireland', 'éire', 'irland', 'italy', 'italia', 'italien',
+          'latvia', 'latvija', 'lettland', 'lithuania', 'lietuva', 'litauen', 'luxembourg',
+          'luxemburg', 'malta', 'netherlands', 'the netherlands', 'nederland', 'niederlande',
+          'poland', 'polska', 'polen', 'portugal', 'romania', 'românia', 'rumänien', 'slovakia',
+          'slovensko', 'slowakei', 'slovenia', 'slovenija', 'slowenien', 'spain', 'españa',
+          'spanien', 'sweden', 'sverige', 'schweden'
+        )
+        AND v ~ '^[A-Z]{2}[0-9A-Z+*]{2,14}$'
+        AND lower(lbl) !~ '(\m(ein|tin|itin|ssn|abn|gst|hst|pan)\M|steuernummer|\mst\.?-?nr|tax ?(number|no|id|identification))' THEN
+        wanted := 'company.vatId';
+        other := 'company.taxNumber';
+      ELSE
+        wanted := 'company.taxNumber';
+        other := 'company.vatId';
+      END IF;
+      chosen := NULL;
+      FOREACH target IN ARRAY ARRAY[wanted, other] LOOP
+        -- The VAT ID field takes only a value in the VAT ID format.
+        CONTINUE WHEN target = 'company.vatId' AND v !~ '^[A-Z]{2}[0-9A-Z+*]{2,14}$';
+        CONTINUE WHEN EXISTS (
+          SELECT 1 FROM settings
+          WHERE key = target AND btrim(coalesce(value #>> '{}', '')) <> ''
+        );
+        CONTINUE WHEN lbl <> '' AND EXISTS (
+          SELECT 1 FROM settings
+          WHERE key = target || 'Label' AND btrim(coalesce(value #>> '{}', '')) NOT IN ('', lbl)
+        );
+        chosen := target;
+        EXIT;
+      END LOOP;
+      IF chosen IS NULL THEN
+        RAISE NOTICE 'company.taxId and company.taxIdLabel kept: company.vatId and company.taxNumber (or their labels) already hold values';
+        RETURN;
+      END IF;
+      target := chosen;
+      INSERT INTO settings (key, value)
+        VALUES (target, to_jsonb(CASE WHEN target = 'company.vatId' THEN v ELSE raw END))
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+      IF lbl <> '' THEN
+        INSERT INTO settings (key, value) VALUES (target || 'Label', to_jsonb(lbl))
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+      END IF;
+    END IF;
+  END IF;
+  DELETE FROM settings WHERE key IN ('company.taxId', 'company.taxIdLabel');
+END $$;
+--> statement-breakpoint
+INSERT INTO settings (key, value) VALUES ('company.vatId', '""'::jsonb), ('company.vatIdLabel', '""'::jsonb),
+  ('company.taxNumber', '""'::jsonb), ('company.taxNumberLabel', '""'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+-- end of invoice templates block A
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block B: the bytes an issued invoice points at
+-- (logo, letterhead) and the snapshot each invoice is issued with. Both are
+-- immutable: a snapshot only takes its stored PDF columns once.
+CREATE TABLE IF NOT EXISTS "invoice_assets" (
+  "sha256" varchar(64) PRIMARY KEY NOT NULL,
+  "kind" varchar(16) NOT NULL,
+  "content_type" varchar(64) NOT NULL,
+  "byte_size" integer NOT NULL,
+  "bytes" bytea NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "invoice_assets_kind_check" CHECK ("kind" IN ('logo', 'letterhead'))
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "invoice_snapshots" (
+  "invoice_id" text PRIMARY KEY NOT NULL REFERENCES "invoices"("id") ON DELETE CASCADE,
+  "schema_version" integer NOT NULL,
+  "language" varchar(10) NOT NULL,
+  "number_format" varchar(16) NOT NULL,
+  "seller" jsonb NOT NULL,
+  "bill_to" jsonb NOT NULL,
+  "payment" jsonb NOT NULL,
+  "branding" jsonb NOT NULL,
+  "logo_sha256" varchar(64) REFERENCES "invoice_assets"("sha256") ON DELETE RESTRICT,
+  "service_period" jsonb,
+  "status_at_issue" "invoice_status" NOT NULL,
+  "template_revision_id" text,
+  "source" varchar(16) NOT NULL,
+  "rendered_pdf_bucket" text,
+  "rendered_pdf_key" text,
+  "rendered_pdf_sha256" varchar(64),
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "invoice_snapshots_source_check" CHECK ("source" IN ('issue', 'backfill', 'first_render'))
+);
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_asset_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'invoice assets are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoice_assets_immutable ON invoice_assets;
+--> statement-breakpoint
+CREATE TRIGGER invoice_assets_immutable BEFORE UPDATE OR DELETE ON invoice_assets
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_asset_immutable();
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_snapshot_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE'
+     AND OLD.rendered_pdf_key IS NULL
+     AND (to_jsonb(NEW) - 'rendered_pdf_bucket' - 'rendered_pdf_key' - 'rendered_pdf_sha256')
+       = (to_jsonb(OLD) - 'rendered_pdf_bucket' - 'rendered_pdf_key' - 'rendered_pdf_sha256') THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'invoice snapshots are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoice_snapshots_immutable ON invoice_snapshots;
+--> statement-breakpoint
+CREATE TRIGGER invoice_snapshots_immutable BEFORE UPDATE ON invoice_snapshots
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_snapshot_immutable();
+--> statement-breakpoint
+-- A deleted session no longer deletes the lines of an issued invoice.
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'invoice_line_items_session_id_charging_sessions_id_fk' AND confdeltype = 'c'
+  ) THEN
+    ALTER TABLE "invoice_line_items" DROP CONSTRAINT "invoice_line_items_session_id_charging_sessions_id_fk";
+    ALTER TABLE "invoice_line_items" ADD CONSTRAINT "invoice_line_items_session_id_charging_sessions_id_fk"
+      FOREIGN KEY ("session_id") REFERENCES "public"."charging_sessions"("id") ON DELETE SET NULL;
+  END IF;
+END $$;
+-- end of invoice templates block B
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block D: templates and their append-only
+-- revisions, and the two system templates Standard and Modern.
+CREATE TABLE IF NOT EXISTS "invoice_templates" (
+  "id" text PRIMARY KEY NOT NULL,
+  "name" varchar(100) NOT NULL,
+  "is_system" boolean DEFAULT false NOT NULL,
+  "is_default" boolean DEFAULT false NOT NULL,
+  "current_revision_id" text,
+  "archived_at" timestamp with time zone,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "invoice_templates_default_live_check" CHECK (NOT "is_default" OR "archived_at" IS NULL)
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_invoice_templates_default" ON "invoice_templates" ("is_default") WHERE is_default;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_invoice_templates_name" ON "invoice_templates" (lower("name")) WHERE archived_at IS NULL;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "invoice_template_revisions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "template_id" text NOT NULL REFERENCES "invoice_templates"("id") ON DELETE RESTRICT,
+  "revision" integer NOT NULL,
+  "document" jsonb NOT NULL,
+  "letterhead_sha256" varchar(64) REFERENCES "invoice_assets"("sha256") ON DELETE RESTRICT,
+  "created_by_user_id" text,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "uq_invoice_template_revisions" UNIQUE ("template_id", "revision")
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "invoice_templates" ADD CONSTRAINT "invoice_templates_current_revision_id_invoice_template_revisions_id_fk"
+    FOREIGN KEY ("current_revision_id") REFERENCES "invoice_template_revisions"("id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "invoice_snapshots" ADD CONSTRAINT "invoice_snapshots_template_revision_id_invoice_template_revisions_id_fk"
+    FOREIGN KEY ("template_revision_id") REFERENCES "invoice_template_revisions"("id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_template_revision_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'invoice template revisions are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoice_template_revisions_immutable ON invoice_template_revisions;
+--> statement-breakpoint
+CREATE TRIGGER invoice_template_revisions_immutable BEFORE UPDATE OR DELETE ON invoice_template_revisions
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_template_revision_immutable();
+--> statement-breakpoint
+-- invoice-template-sql:begin
+INSERT INTO "invoice_templates" ("id", "name", "is_system", "is_default")
+VALUES ('ivt_000000000001', 'Standard', true, NOT EXISTS (SELECT 1 FROM "invoice_templates" WHERE "is_default")),
+       ('ivt_000000000002', 'Modern', true, false)
+ON CONFLICT ("id") DO NOTHING;
+--> statement-breakpoint
+INSERT INTO "invoice_template_revisions" ("id", "template_id", "revision", "document")
+VALUES ('ivr_000000000001', 'ivt_000000000001', 1, '{"version":1,"style":"classic","accentColor":"#0f172a","font":"helvetica","numberFormat":"language","logoPosition":"left","addressPreset":"standard","blocks":[{"type":"introText","visible":true},{"type":"sessionTable","visible":true},{"type":"taxSummary","visible":true},{"type":"totals","visible":true},{"type":"creditNoteReference","visible":true},{"type":"paymentDetails","visible":true},{"type":"paymentQr","visible":true},{"type":"closingText","visible":true}],"columns":["description","quantity","unitPrice","taxRate","net"],"labels":{"en":{"title":"INVOICE","creditNoteTitle":"CREDIT NOTE","billedTo":"BILLED TO","from":"FROM","status":"Status","issued":"Issued","due":"Due","statuses.draft":"Draft","statuses.issued":"Issued","statuses.paid":"Paid","statuses.void":"Void","statuses.credited":"Credited","creditsInvoice":"Credits invoice","creditedBy":"Credit note","reason":"Reason","creditNotePaidNote":"The credited invoice was paid. The amount is refunded separately.","period":"Period","taxId":"VAT ID: {id}","sellerVatId":"VAT ID: {id}","sellerTaxNumber":"Tax ID: {id}","registrationNumber":"Registration no.: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Unknown driver","fleetCards":"Fleet RFID Cards","viaFleet":"Charged on account of {fleet}","description":"DESCRIPTION","quantity":"QTY","unitPrice":"UNIT PRICE","taxRate":"TAX RATE","taxRateValue":"{rate}%","amount":"AMOUNT","taxSummary":"TAX SUMMARY","netAmount":"Net amount","tax":"Tax","grossAmount":"Gross amount","subtotal":"Subtotal (net)","totalTax":"Total tax","total":"Total","amountsNote":"Unit prices and amounts exclude tax.","kinds.energy":"Energy","kinds.time":"Charging time","kinds.sessionFee":"Session fee","kinds.idleFee":"Idle fee","kinds.reservationFee":"Reservation fee","kinds.cancellationFee":"Reservation cancellation fee","kinds.noShowFee":"Reservation no-show fee","session":"Charging session {date} ({kwh} kWh)","segment":"Segment {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"PAYMENT INFORMATION","paymentAccountHolder":"Account holder","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Payment reference","paymentTransfer":"Please transfer {amount} by {date}, quoting the payment reference {reference}.","paymentTransferNoDue":"Please transfer {amount}, quoting the payment reference {reference}.","paymentQrHint":"Scan with your banking app to pay by SEPA transfer.","paymentPaid":"Paid on {date}. No payment is due.","paymentPaidByCard":"Paid by card on {date}. No payment is due.","paymentCreditNote":"No payment is due. The amount is refunded or offset against open invoices.","servicePeriod":"Service period","discountRow":"Discount: {label}","discountsTotal":"Discounts","listSubtotal":"Subtotal before discounts","pageNumber":"Page {page} of {pages}","paymentQrFallbackHint":"Scan the QR code to pay.","columns.description":"DESCRIPTION","columns.date":"DATE","columns.startTime":"START","columns.endTime":"END","columns.duration":"DURATION","columns.site":"SITE","columns.station":"STATION","columns.unit":"UNIT","columns.evse":"EVSE","columns.connector":"CONNECTOR","columns.token":"RFID CARD","columns.driver":"DRIVER","columns.energyKwh":"KWH","columns.pricePerKwh":"PRICE/KWH","columns.quantity":"QTY","columns.unitPrice":"UNIT PRICE","columns.energyFee":"ENERGY","columns.timeFee":"TIME","columns.sessionFee":"SESSION FEE","columns.idleFee":"IDLE FEE","columns.net":"AMOUNT","columns.taxRate":"TAX RATE","columns.tax":"TAX","columns.gross":"GROSS","columns.transactionId":"TRANSACTION","columns.tariff":"TARIFF"},"de":{"title":"RECHNUNG","creditNoteTitle":"STORNORECHNUNG","billedTo":"RECHNUNGSEMPFÄNGER","from":"RECHNUNGSSTELLER","status":"Status","issued":"Rechnungsdatum","due":"Fällig am","statuses.draft":"Entwurf","statuses.issued":"Ausgestellt","statuses.paid":"Bezahlt","statuses.void":"Storniert","statuses.credited":"Storniert (Stornorechnung)","creditsInvoice":"Zu Rechnung","creditedBy":"Stornorechnung","reason":"Grund","creditNotePaidNote":"Die stornierte Rechnung wurde bezahlt. Der Betrag wird gesondert erstattet.","period":"Zeitraum","taxId":"USt-IdNr.: {id}","sellerVatId":"USt-IdNr.: {id}","sellerTaxNumber":"Steuernummer: {id}","registrationNumber":"Registernummer: {id}","driverSubtotal":"Zwischensumme {driver}","unknownDriver":"Unbekannter Fahrer","fleetCards":"RFID-Karten der Flotte","viaFleet":"Abgerechnet über das Konto von {fleet}","description":"BESCHREIBUNG","quantity":"MENGE","unitPrice":"EINZELPREIS","taxRate":"STEUERSATZ","taxRateValue":"{rate} %","amount":"BETRAG","taxSummary":"STEUERAUFSTELLUNG","netAmount":"Nettobetrag","tax":"Steuer","grossAmount":"Bruttobetrag","subtotal":"Zwischensumme (netto)","totalTax":"Steuer gesamt","total":"Gesamtbetrag","amountsNote":"Einzelpreise und Beträge ohne Steuer.","kinds.energy":"Energie","kinds.time":"Ladezeit","kinds.sessionFee":"Gebühr pro Vorgang","kinds.idleFee":"Standgebühr","kinds.reservationFee":"Reservierungsgebühr","kinds.cancellationFee":"Stornogebühr Reservierung","kinds.noShowFee":"Gebühr für nicht genutzte Reservierung","session":"Ladevorgang {date} ({kwh} kWh)","segment":"Abschnitt {n}: {label}","idleFeeMinutes":"{label}, {minutes} Min.","paymentInformation":"ZAHLUNGSINFORMATIONEN","paymentAccountHolder":"Kontoinhaber","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Verwendungszweck","paymentTransfer":"Bitte überweisen Sie {amount} bis zum {date} unter Angabe des Verwendungszwecks {reference}.","paymentTransferNoDue":"Bitte überweisen Sie {amount} unter Angabe des Verwendungszwecks {reference}.","paymentQrHint":"Mit der Banking-App scannen, um per SEPA-Überweisung zu bezahlen.","paymentPaid":"Bezahlt am {date}. Es ist keine Zahlung fällig.","paymentPaidByCard":"Am {date} per Karte bezahlt. Es ist keine Zahlung fällig.","paymentCreditNote":"Es ist keine Zahlung fällig. Der Betrag wird erstattet oder mit offenen Rechnungen verrechnet.","servicePeriod":"Leistungszeitraum","discountRow":"Rabatt: {label}","discountsTotal":"Rabatte","listSubtotal":"Zwischensumme vor Rabatten","pageNumber":"Seite {page} von {pages}","paymentQrFallbackHint":"QR-Code scannen, um zu bezahlen.","columns.description":"BESCHREIBUNG","columns.date":"DATUM","columns.startTime":"BEGINN","columns.endTime":"ENDE","columns.duration":"DAUER","columns.site":"STANDORT","columns.station":"LADESTATION","columns.unit":"EINHEIT","columns.evse":"EVSE","columns.connector":"ANSCHLUSS","columns.token":"RFID-KARTE","columns.driver":"FAHRER","columns.energyKwh":"KWH","columns.pricePerKwh":"PREIS/KWH","columns.quantity":"MENGE","columns.unitPrice":"EINZELPREIS","columns.energyFee":"ENERGIE","columns.timeFee":"ZEIT","columns.sessionFee":"STARTGEBÜHR","columns.idleFee":"BLOCKIERGEBÜHR","columns.net":"BETRAG","columns.taxRate":"STEUERSATZ","columns.tax":"STEUER","columns.gross":"BRUTTO","columns.transactionId":"TRANSAKTION","columns.tariff":"TARIF"},"es":{"title":"FACTURA","creditNoteTitle":"NOTA DE CRÉDITO","billedTo":"FACTURADO A","from":"EMISOR","status":"Estado","issued":"Emitida","due":"Vencimiento","statuses.draft":"Borrador","statuses.issued":"Emitida","statuses.paid":"Pagada","statuses.void":"Anulada","statuses.credited":"Acreditada","creditsInvoice":"Acredita la factura","creditedBy":"Nota de crédito","reason":"Motivo","creditNotePaidNote":"La factura acreditada fue pagada. El importe se reembolsa por separado.","period":"Periodo","taxId":"NIF/CIF: {id}","sellerVatId":"NIF-IVA: {id}","sellerTaxNumber":"Identificación fiscal: {id}","registrationNumber":"N.º de registro: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Conductor desconocido","fleetCards":"Tarjetas RFID de la flota","viaFleet":"Cargado a la cuenta de {fleet}","description":"DESCRIPCIÓN","quantity":"CANT.","unitPrice":"PRECIO UNITARIO","taxRate":"TIPO IMPOSITIVO","taxRateValue":"{rate} %","amount":"IMPORTE","taxSummary":"DESGLOSE DE IMPUESTOS","netAmount":"Base imponible","tax":"Impuesto","grossAmount":"Importe bruto","subtotal":"Subtotal (base imponible)","totalTax":"Total impuestos","total":"Total","amountsNote":"Los precios unitarios y los importes no incluyen impuestos.","kinds.energy":"Energía","kinds.time":"Tiempo de carga","kinds.sessionFee":"Tarifa por sesión","kinds.idleFee":"Tarifa de inactividad","kinds.reservationFee":"Tarifa de reserva","kinds.cancellationFee":"Tarifa de cancelación de reserva","kinds.noShowFee":"Tarifa por reserva no utilizada","session":"Sesión de carga {date} ({kwh} kWh)","segment":"Tramo {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"INFORMACIÓN DE PAGO","paymentAccountHolder":"Titular de la cuenta","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Banco","paymentReference":"Referencia de pago","paymentTransfer":"Transfiera {amount} antes del {date} indicando la referencia de pago {reference}.","paymentTransferNoDue":"Transfiera {amount} indicando la referencia de pago {reference}.","paymentQrHint":"Escanee el código con su app bancaria para pagar por transferencia SEPA.","paymentPaid":"Pagada el {date}. No hay ningún pago pendiente.","paymentPaidByCard":"Pagada con tarjeta el {date}. No hay ningún pago pendiente.","paymentCreditNote":"No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.","servicePeriod":"Período del servicio","discountRow":"Descuento: {label}","discountsTotal":"Descuentos","listSubtotal":"Subtotal antes de descuentos","pageNumber":"Página {page} de {pages}","paymentQrFallbackHint":"Escanee el código QR para pagar.","columns.description":"DESCRIPCIÓN","columns.date":"FECHA","columns.startTime":"INICIO","columns.endTime":"FIN","columns.duration":"DURACIÓN","columns.site":"UBICACIÓN","columns.station":"ESTACIÓN","columns.unit":"UNIDAD","columns.evse":"EVSE","columns.connector":"CONECTOR","columns.token":"TARJETA RFID","columns.driver":"CONDUCTOR","columns.energyKwh":"KWH","columns.pricePerKwh":"PRECIO/KWH","columns.quantity":"CANT.","columns.unitPrice":"PRECIO UNITARIO","columns.energyFee":"ENERGÍA","columns.timeFee":"TIEMPO","columns.sessionFee":"TARIFA DE SESIÓN","columns.idleFee":"TARIFA DE INACTIVIDAD","columns.net":"IMPORTE","columns.taxRate":"TIPO IMPOSITIVO","columns.tax":"IMPUESTO","columns.gross":"BRUTO","columns.transactionId":"TRANSACCIÓN","columns.tariff":"TARIFA"},"zh":{"title":"发票","creditNoteTitle":"贷项通知单","billedTo":"账单对象","from":"开票方","status":"状态","issued":"开具日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已开具","statuses.paid":"已支付","statuses.void":"已作废","statuses.credited":"已贷记","creditsInvoice":"对应发票","creditedBy":"贷项通知单","reason":"原因","creditNotePaidNote":"被贷记的发票已支付。款项将另行退还。","period":"账期","taxId":"税号：{id}","sellerVatId":"增值税号：{id}","sellerTaxNumber":"税号：{id}","registrationNumber":"注册号：{id}","driverSubtotal":"{driver} 小计","unknownDriver":"未知驾驶员","fleetCards":"车队 RFID 卡","viaFleet":"通过 {fleet} 账户计费","description":"描述","quantity":"数量","unitPrice":"单价","taxRate":"税率","taxRateValue":"{rate}%","amount":"金额","taxSummary":"税额明细","netAmount":"不含税金额","tax":"税额","grossAmount":"含税金额","subtotal":"小计（不含税）","totalTax":"税额合计","total":"合计","amountsNote":"单价和金额均不含税。","kinds.energy":"电量","kinds.time":"充电时长","kinds.sessionFee":"每次会话费用","kinds.idleFee":"闲置费","kinds.reservationFee":"预约保留费","kinds.cancellationFee":"预约取消费","kinds.noShowFee":"预约未到场费","session":"充电会话 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分钟","paymentInformation":"付款信息","paymentAccountHolder":"账户持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"银行","paymentReference":"付款备注","paymentTransfer":"请于 {date} 前转账 {amount}，并注明付款备注 {reference}。","paymentTransferNoDue":"请转账 {amount}，并注明付款备注 {reference}。","paymentQrHint":"使用银行应用扫描二维码，通过 SEPA 转账付款。","paymentPaid":"已于 {date} 付款，无需再付款。","paymentPaidByCard":"已于 {date} 通过银行卡付款，无需再付款。","paymentCreditNote":"无需付款。该金额将退还或与未结发票抵销。","servicePeriod":"服务期间","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小计","pageNumber":"第 {page} 页，共 {pages} 页","paymentQrFallbackHint":"扫描二维码付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"开始","columns.endTime":"结束","columns.duration":"时长","columns.site":"站点","columns.station":"充电桩","columns.unit":"单元","columns.evse":"EVSE","columns.connector":"接口","columns.token":"RFID 卡","columns.driver":"驾驶员","columns.energyKwh":"千瓦时","columns.pricePerKwh":"每千瓦时价格","columns.quantity":"数量","columns.unitPrice":"单价","columns.energyFee":"电量费","columns.timeFee":"时长费","columns.sessionFee":"启动费","columns.idleFee":"占位费","columns.net":"金额","columns.taxRate":"税率","columns.tax":"税额","columns.gross":"含税金额","columns.transactionId":"交易","columns.tariff":"资费"},"zh-TW":{"title":"發票","creditNoteTitle":"貸項通知單","billedTo":"帳單對象","from":"開立方","status":"狀態","issued":"開立日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已開立","statuses.paid":"已付款","statuses.void":"已作廢","statuses.credited":"已貸記","creditsInvoice":"對應發票","creditedBy":"貸項通知單","reason":"原因","creditNotePaidNote":"被貸記的發票已付款。款項將另行退還。","period":"帳期","taxId":"統一編號：{id}","sellerVatId":"加值稅號：{id}","sellerTaxNumber":"稅號：{id}","registrationNumber":"登記字號：{id}","driverSubtotal":"{driver} 小計","unknownDriver":"未知駕駛員","fleetCards":"車隊 RFID 卡","viaFleet":"透過 {fleet} 帳戶計費","description":"描述","quantity":"數量","unitPrice":"單價","taxRate":"稅率","taxRateValue":"{rate}%","amount":"金額","taxSummary":"稅額明細","netAmount":"未稅金額","tax":"稅額","grossAmount":"含稅金額","subtotal":"小計（未稅）","totalTax":"稅額合計","total":"合計","amountsNote":"單價與金額均未稅。","kinds.energy":"電量","kinds.time":"充電時長","kinds.sessionFee":"每次會話費用","kinds.idleFee":"閒置費","kinds.reservationFee":"預約保留費","kinds.cancellationFee":"預約取消費","kinds.noShowFee":"預約未到場費","session":"充電會話 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分鐘","paymentInformation":"付款資訊","paymentAccountHolder":"帳戶持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"銀行","paymentReference":"付款備註","paymentTransfer":"請於 {date} 前轉帳 {amount}，並註明付款備註 {reference}。","paymentTransferNoDue":"請轉帳 {amount}，並註明付款備註 {reference}。","paymentQrHint":"使用銀行應用程式掃描 QR 碼，以 SEPA 轉帳付款。","paymentPaid":"已於 {date} 付款，無需再付款。","paymentPaidByCard":"已於 {date} 以卡片付款，無需再付款。","paymentCreditNote":"無需付款。該金額將退還或與未結發票抵銷。","servicePeriod":"服務期間","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小計","pageNumber":"第 {page} 頁，共 {pages} 頁","paymentQrFallbackHint":"掃描 QR 碼付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"開始","columns.endTime":"結束","columns.duration":"時長","columns.site":"站點","columns.station":"充電樁","columns.unit":"單元","columns.evse":"EVSE","columns.connector":"插頭","columns.token":"RFID 卡","columns.driver":"駕駛員","columns.energyKwh":"千瓦時","columns.pricePerKwh":"每千瓦時價格","columns.quantity":"數量","columns.unitPrice":"單價","columns.energyFee":"電量費","columns.timeFee":"時長費","columns.sessionFee":"啟動費","columns.idleFee":"佔位費","columns.net":"金額","columns.taxRate":"稅率","columns.tax":"稅額","columns.gross":"含稅金額","columns.transactionId":"交易","columns.tariff":"費率"}},"texts":{"en":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"de":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"es":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh-TW":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""}},"smallInvoiceProfile":false,"letterheadCarriesSellerDetails":false,"letterheadTopMm":0,"letterheadBottomMm":0}'::jsonb),
+       ('ivr_000000000002', 'ivt_000000000002', 1, '{"version":1,"style":"modern","accentColor":"#2563eb","font":"helvetica","numberFormat":"language","logoPosition":"left","addressPreset":"standard","blocks":[{"type":"introText","visible":true},{"type":"sessionTable","visible":true},{"type":"taxSummary","visible":true},{"type":"totals","visible":true},{"type":"creditNoteReference","visible":true},{"type":"paymentDetails","visible":true},{"type":"paymentQr","visible":true},{"type":"closingText","visible":true}],"columns":["description","quantity","unitPrice","taxRate","net"],"labels":{"en":{"title":"INVOICE","creditNoteTitle":"CREDIT NOTE","billedTo":"BILLED TO","from":"FROM","status":"Status","issued":"Issued","due":"Due","statuses.draft":"Draft","statuses.issued":"Issued","statuses.paid":"Paid","statuses.void":"Void","statuses.credited":"Credited","creditsInvoice":"Credits invoice","creditedBy":"Credit note","reason":"Reason","creditNotePaidNote":"The credited invoice was paid. The amount is refunded separately.","period":"Period","taxId":"VAT ID: {id}","sellerVatId":"VAT ID: {id}","sellerTaxNumber":"Tax ID: {id}","registrationNumber":"Registration no.: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Unknown driver","fleetCards":"Fleet RFID Cards","viaFleet":"Charged on account of {fleet}","description":"DESCRIPTION","quantity":"QTY","unitPrice":"UNIT PRICE","taxRate":"TAX RATE","taxRateValue":"{rate}%","amount":"AMOUNT","taxSummary":"TAX SUMMARY","netAmount":"Net amount","tax":"Tax","grossAmount":"Gross amount","subtotal":"Subtotal (net)","totalTax":"Total tax","total":"Total","amountsNote":"Unit prices and amounts exclude tax.","kinds.energy":"Energy","kinds.time":"Charging time","kinds.sessionFee":"Session fee","kinds.idleFee":"Idle fee","kinds.reservationFee":"Reservation fee","kinds.cancellationFee":"Reservation cancellation fee","kinds.noShowFee":"Reservation no-show fee","session":"Charging session {date} ({kwh} kWh)","segment":"Segment {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"PAYMENT INFORMATION","paymentAccountHolder":"Account holder","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Payment reference","paymentTransfer":"Please transfer {amount} by {date}, quoting the payment reference {reference}.","paymentTransferNoDue":"Please transfer {amount}, quoting the payment reference {reference}.","paymentQrHint":"Scan with your banking app to pay by SEPA transfer.","paymentPaid":"Paid on {date}. No payment is due.","paymentPaidByCard":"Paid by card on {date}. No payment is due.","paymentCreditNote":"No payment is due. The amount is refunded or offset against open invoices.","servicePeriod":"Service period","discountRow":"Discount: {label}","discountsTotal":"Discounts","listSubtotal":"Subtotal before discounts","pageNumber":"Page {page} of {pages}","paymentQrFallbackHint":"Scan the QR code to pay.","columns.description":"DESCRIPTION","columns.date":"DATE","columns.startTime":"START","columns.endTime":"END","columns.duration":"DURATION","columns.site":"SITE","columns.station":"STATION","columns.unit":"UNIT","columns.evse":"EVSE","columns.connector":"CONNECTOR","columns.token":"RFID CARD","columns.driver":"DRIVER","columns.energyKwh":"KWH","columns.pricePerKwh":"PRICE/KWH","columns.quantity":"QTY","columns.unitPrice":"UNIT PRICE","columns.energyFee":"ENERGY","columns.timeFee":"TIME","columns.sessionFee":"SESSION FEE","columns.idleFee":"IDLE FEE","columns.net":"AMOUNT","columns.taxRate":"TAX RATE","columns.tax":"TAX","columns.gross":"GROSS","columns.transactionId":"TRANSACTION","columns.tariff":"TARIFF"},"de":{"title":"RECHNUNG","creditNoteTitle":"STORNORECHNUNG","billedTo":"RECHNUNGSEMPFÄNGER","from":"RECHNUNGSSTELLER","status":"Status","issued":"Rechnungsdatum","due":"Fällig am","statuses.draft":"Entwurf","statuses.issued":"Ausgestellt","statuses.paid":"Bezahlt","statuses.void":"Storniert","statuses.credited":"Storniert (Stornorechnung)","creditsInvoice":"Zu Rechnung","creditedBy":"Stornorechnung","reason":"Grund","creditNotePaidNote":"Die stornierte Rechnung wurde bezahlt. Der Betrag wird gesondert erstattet.","period":"Zeitraum","taxId":"USt-IdNr.: {id}","sellerVatId":"USt-IdNr.: {id}","sellerTaxNumber":"Steuernummer: {id}","registrationNumber":"Registernummer: {id}","driverSubtotal":"Zwischensumme {driver}","unknownDriver":"Unbekannter Fahrer","fleetCards":"RFID-Karten der Flotte","viaFleet":"Abgerechnet über das Konto von {fleet}","description":"BESCHREIBUNG","quantity":"MENGE","unitPrice":"EINZELPREIS","taxRate":"STEUERSATZ","taxRateValue":"{rate} %","amount":"BETRAG","taxSummary":"STEUERAUFSTELLUNG","netAmount":"Nettobetrag","tax":"Steuer","grossAmount":"Bruttobetrag","subtotal":"Zwischensumme (netto)","totalTax":"Steuer gesamt","total":"Gesamtbetrag","amountsNote":"Einzelpreise und Beträge ohne Steuer.","kinds.energy":"Energie","kinds.time":"Ladezeit","kinds.sessionFee":"Gebühr pro Vorgang","kinds.idleFee":"Standgebühr","kinds.reservationFee":"Reservierungsgebühr","kinds.cancellationFee":"Stornogebühr Reservierung","kinds.noShowFee":"Gebühr für nicht genutzte Reservierung","session":"Ladevorgang {date} ({kwh} kWh)","segment":"Abschnitt {n}: {label}","idleFeeMinutes":"{label}, {minutes} Min.","paymentInformation":"ZAHLUNGSINFORMATIONEN","paymentAccountHolder":"Kontoinhaber","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Verwendungszweck","paymentTransfer":"Bitte überweisen Sie {amount} bis zum {date} unter Angabe des Verwendungszwecks {reference}.","paymentTransferNoDue":"Bitte überweisen Sie {amount} unter Angabe des Verwendungszwecks {reference}.","paymentQrHint":"Mit der Banking-App scannen, um per SEPA-Überweisung zu bezahlen.","paymentPaid":"Bezahlt am {date}. Es ist keine Zahlung fällig.","paymentPaidByCard":"Am {date} per Karte bezahlt. Es ist keine Zahlung fällig.","paymentCreditNote":"Es ist keine Zahlung fällig. Der Betrag wird erstattet oder mit offenen Rechnungen verrechnet.","servicePeriod":"Leistungszeitraum","discountRow":"Rabatt: {label}","discountsTotal":"Rabatte","listSubtotal":"Zwischensumme vor Rabatten","pageNumber":"Seite {page} von {pages}","paymentQrFallbackHint":"QR-Code scannen, um zu bezahlen.","columns.description":"BESCHREIBUNG","columns.date":"DATUM","columns.startTime":"BEGINN","columns.endTime":"ENDE","columns.duration":"DAUER","columns.site":"STANDORT","columns.station":"LADESTATION","columns.unit":"EINHEIT","columns.evse":"EVSE","columns.connector":"ANSCHLUSS","columns.token":"RFID-KARTE","columns.driver":"FAHRER","columns.energyKwh":"KWH","columns.pricePerKwh":"PREIS/KWH","columns.quantity":"MENGE","columns.unitPrice":"EINZELPREIS","columns.energyFee":"ENERGIE","columns.timeFee":"ZEIT","columns.sessionFee":"STARTGEBÜHR","columns.idleFee":"BLOCKIERGEBÜHR","columns.net":"BETRAG","columns.taxRate":"STEUERSATZ","columns.tax":"STEUER","columns.gross":"BRUTTO","columns.transactionId":"TRANSAKTION","columns.tariff":"TARIF"},"es":{"title":"FACTURA","creditNoteTitle":"NOTA DE CRÉDITO","billedTo":"FACTURADO A","from":"EMISOR","status":"Estado","issued":"Emitida","due":"Vencimiento","statuses.draft":"Borrador","statuses.issued":"Emitida","statuses.paid":"Pagada","statuses.void":"Anulada","statuses.credited":"Acreditada","creditsInvoice":"Acredita la factura","creditedBy":"Nota de crédito","reason":"Motivo","creditNotePaidNote":"La factura acreditada fue pagada. El importe se reembolsa por separado.","period":"Periodo","taxId":"NIF/CIF: {id}","sellerVatId":"NIF-IVA: {id}","sellerTaxNumber":"Identificación fiscal: {id}","registrationNumber":"N.º de registro: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Conductor desconocido","fleetCards":"Tarjetas RFID de la flota","viaFleet":"Cargado a la cuenta de {fleet}","description":"DESCRIPCIÓN","quantity":"CANT.","unitPrice":"PRECIO UNITARIO","taxRate":"TIPO IMPOSITIVO","taxRateValue":"{rate} %","amount":"IMPORTE","taxSummary":"DESGLOSE DE IMPUESTOS","netAmount":"Base imponible","tax":"Impuesto","grossAmount":"Importe bruto","subtotal":"Subtotal (base imponible)","totalTax":"Total impuestos","total":"Total","amountsNote":"Los precios unitarios y los importes no incluyen impuestos.","kinds.energy":"Energía","kinds.time":"Tiempo de carga","kinds.sessionFee":"Tarifa por sesión","kinds.idleFee":"Tarifa de inactividad","kinds.reservationFee":"Tarifa de reserva","kinds.cancellationFee":"Tarifa de cancelación de reserva","kinds.noShowFee":"Tarifa por reserva no utilizada","session":"Sesión de carga {date} ({kwh} kWh)","segment":"Tramo {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"INFORMACIÓN DE PAGO","paymentAccountHolder":"Titular de la cuenta","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Banco","paymentReference":"Referencia de pago","paymentTransfer":"Transfiera {amount} antes del {date} indicando la referencia de pago {reference}.","paymentTransferNoDue":"Transfiera {amount} indicando la referencia de pago {reference}.","paymentQrHint":"Escanee el código con su app bancaria para pagar por transferencia SEPA.","paymentPaid":"Pagada el {date}. No hay ningún pago pendiente.","paymentPaidByCard":"Pagada con tarjeta el {date}. No hay ningún pago pendiente.","paymentCreditNote":"No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.","servicePeriod":"Período del servicio","discountRow":"Descuento: {label}","discountsTotal":"Descuentos","listSubtotal":"Subtotal antes de descuentos","pageNumber":"Página {page} de {pages}","paymentQrFallbackHint":"Escanee el código QR para pagar.","columns.description":"DESCRIPCIÓN","columns.date":"FECHA","columns.startTime":"INICIO","columns.endTime":"FIN","columns.duration":"DURACIÓN","columns.site":"UBICACIÓN","columns.station":"ESTACIÓN","columns.unit":"UNIDAD","columns.evse":"EVSE","columns.connector":"CONECTOR","columns.token":"TARJETA RFID","columns.driver":"CONDUCTOR","columns.energyKwh":"KWH","columns.pricePerKwh":"PRECIO/KWH","columns.quantity":"CANT.","columns.unitPrice":"PRECIO UNITARIO","columns.energyFee":"ENERGÍA","columns.timeFee":"TIEMPO","columns.sessionFee":"TARIFA DE SESIÓN","columns.idleFee":"TARIFA DE INACTIVIDAD","columns.net":"IMPORTE","columns.taxRate":"TIPO IMPOSITIVO","columns.tax":"IMPUESTO","columns.gross":"BRUTO","columns.transactionId":"TRANSACCIÓN","columns.tariff":"TARIFA"},"zh":{"title":"发票","creditNoteTitle":"贷项通知单","billedTo":"账单对象","from":"开票方","status":"状态","issued":"开具日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已开具","statuses.paid":"已支付","statuses.void":"已作废","statuses.credited":"已贷记","creditsInvoice":"对应发票","creditedBy":"贷项通知单","reason":"原因","creditNotePaidNote":"被贷记的发票已支付。款项将另行退还。","period":"账期","taxId":"税号：{id}","sellerVatId":"增值税号：{id}","sellerTaxNumber":"税号：{id}","registrationNumber":"注册号：{id}","driverSubtotal":"{driver} 小计","unknownDriver":"未知驾驶员","fleetCards":"车队 RFID 卡","viaFleet":"通过 {fleet} 账户计费","description":"描述","quantity":"数量","unitPrice":"单价","taxRate":"税率","taxRateValue":"{rate}%","amount":"金额","taxSummary":"税额明细","netAmount":"不含税金额","tax":"税额","grossAmount":"含税金额","subtotal":"小计（不含税）","totalTax":"税额合计","total":"合计","amountsNote":"单价和金额均不含税。","kinds.energy":"电量","kinds.time":"充电时长","kinds.sessionFee":"每次会话费用","kinds.idleFee":"闲置费","kinds.reservationFee":"预约保留费","kinds.cancellationFee":"预约取消费","kinds.noShowFee":"预约未到场费","session":"充电会话 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分钟","paymentInformation":"付款信息","paymentAccountHolder":"账户持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"银行","paymentReference":"付款备注","paymentTransfer":"请于 {date} 前转账 {amount}，并注明付款备注 {reference}。","paymentTransferNoDue":"请转账 {amount}，并注明付款备注 {reference}。","paymentQrHint":"使用银行应用扫描二维码，通过 SEPA 转账付款。","paymentPaid":"已于 {date} 付款，无需再付款。","paymentPaidByCard":"已于 {date} 通过银行卡付款，无需再付款。","paymentCreditNote":"无需付款。该金额将退还或与未结发票抵销。","servicePeriod":"服务期间","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小计","pageNumber":"第 {page} 页，共 {pages} 页","paymentQrFallbackHint":"扫描二维码付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"开始","columns.endTime":"结束","columns.duration":"时长","columns.site":"站点","columns.station":"充电桩","columns.unit":"单元","columns.evse":"EVSE","columns.connector":"接口","columns.token":"RFID 卡","columns.driver":"驾驶员","columns.energyKwh":"千瓦时","columns.pricePerKwh":"每千瓦时价格","columns.quantity":"数量","columns.unitPrice":"单价","columns.energyFee":"电量费","columns.timeFee":"时长费","columns.sessionFee":"启动费","columns.idleFee":"占位费","columns.net":"金额","columns.taxRate":"税率","columns.tax":"税额","columns.gross":"含税金额","columns.transactionId":"交易","columns.tariff":"资费"},"zh-TW":{"title":"發票","creditNoteTitle":"貸項通知單","billedTo":"帳單對象","from":"開立方","status":"狀態","issued":"開立日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已開立","statuses.paid":"已付款","statuses.void":"已作廢","statuses.credited":"已貸記","creditsInvoice":"對應發票","creditedBy":"貸項通知單","reason":"原因","creditNotePaidNote":"被貸記的發票已付款。款項將另行退還。","period":"帳期","taxId":"統一編號：{id}","sellerVatId":"加值稅號：{id}","sellerTaxNumber":"稅號：{id}","registrationNumber":"登記字號：{id}","driverSubtotal":"{driver} 小計","unknownDriver":"未知駕駛員","fleetCards":"車隊 RFID 卡","viaFleet":"透過 {fleet} 帳戶計費","description":"描述","quantity":"數量","unitPrice":"單價","taxRate":"稅率","taxRateValue":"{rate}%","amount":"金額","taxSummary":"稅額明細","netAmount":"未稅金額","tax":"稅額","grossAmount":"含稅金額","subtotal":"小計（未稅）","totalTax":"稅額合計","total":"合計","amountsNote":"單價與金額均未稅。","kinds.energy":"電量","kinds.time":"充電時長","kinds.sessionFee":"每次會話費用","kinds.idleFee":"閒置費","kinds.reservationFee":"預約保留費","kinds.cancellationFee":"預約取消費","kinds.noShowFee":"預約未到場費","session":"充電會話 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分鐘","paymentInformation":"付款資訊","paymentAccountHolder":"帳戶持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"銀行","paymentReference":"付款備註","paymentTransfer":"請於 {date} 前轉帳 {amount}，並註明付款備註 {reference}。","paymentTransferNoDue":"請轉帳 {amount}，並註明付款備註 {reference}。","paymentQrHint":"使用銀行應用程式掃描 QR 碼，以 SEPA 轉帳付款。","paymentPaid":"已於 {date} 付款，無需再付款。","paymentPaidByCard":"已於 {date} 以卡片付款，無需再付款。","paymentCreditNote":"無需付款。該金額將退還或與未結發票抵銷。","servicePeriod":"服務期間","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小計","pageNumber":"第 {page} 頁，共 {pages} 頁","paymentQrFallbackHint":"掃描 QR 碼付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"開始","columns.endTime":"結束","columns.duration":"時長","columns.site":"站點","columns.station":"充電樁","columns.unit":"單元","columns.evse":"EVSE","columns.connector":"插頭","columns.token":"RFID 卡","columns.driver":"駕駛員","columns.energyKwh":"千瓦時","columns.pricePerKwh":"每千瓦時價格","columns.quantity":"數量","columns.unitPrice":"單價","columns.energyFee":"電量費","columns.timeFee":"時長費","columns.sessionFee":"啟動費","columns.idleFee":"佔位費","columns.net":"金額","columns.taxRate":"稅率","columns.tax":"稅額","columns.gross":"含稅金額","columns.transactionId":"交易","columns.tariff":"費率"}},"texts":{"en":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"de":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"es":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh-TW":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""}},"smallInvoiceProfile":false,"letterheadCarriesSellerDetails":false,"letterheadTopMm":0,"letterheadBottomMm":0}'::jsonb)
+ON CONFLICT ("id") DO NOTHING;
+--> statement-breakpoint
+UPDATE "invoice_templates" SET "current_revision_id" = 'ivr_000000000001'
+WHERE "id" = 'ivt_000000000001' AND "current_revision_id" IS NULL;
+--> statement-breakpoint
+UPDATE "invoice_templates" SET "current_revision_id" = 'ivr_000000000002'
+WHERE "id" = 'ivt_000000000002' AND "current_revision_id" IS NULL;
+-- invoice-template-sql:end
+-- end of invoice templates block D
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block C: every issued invoice without a snapshot
+-- gets one from the current settings on the Standard template, once (source
+-- 'backfill'). Before this
+-- release an invoice PDF read the settings each time it was opened. Guarded by
+-- NOT EXISTS, so a rerun inserts nothing.
+INSERT INTO invoice_assets (sha256, kind, content_type, byte_size, bytes)
+SELECT encode(sha256(logo.bytes), 'hex'), 'logo', logo.content_type, length(logo.bytes), logo.bytes
+FROM (
+  SELECT decode(split_part(value #>> '{}', ',', 2), 'base64') AS bytes,
+         lower(split_part(split_part(value #>> '{}', ';', 1), ':', 2)) AS content_type
+  FROM settings
+  WHERE key = 'pdf.logo' AND value #>> '{}' ~* '^data:[a-z0-9.+/-]+;base64,[A-Za-z0-9+/=]+$'
+) logo
+WHERE length(logo.bytes) > 0
+  AND EXISTS (
+    SELECT 1 FROM invoices i
+    WHERE i.issued_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM invoice_snapshots s WHERE s.invoice_id = i.id)
+  )
+ON CONFLICT (sha256) DO NOTHING;
+--> statement-breakpoint
+WITH cfg AS (
+  SELECT
+    coalesce(max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.name'), 'EVtivity') AS name,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.street') AS street,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.zip') AS zip,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.city') AS city,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.state') AS state,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.country') AS country,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.vatId') AS vat_id,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.vatIdLabel') AS vat_id_label,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.taxNumber') AS tax_number,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.taxNumberLabel') AS tax_number_label,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.registrationNumber') AS registration_number,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.invoiceEmail') AS email,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.invoicePhone') AS phone,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.bankAccountHolder') AS account_holder,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.iban') AS iban,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.bic') AS bic,
+    max(nullif(btrim(value #>> '{}'), '')) FILTER (WHERE key = 'company.bankName') AS bank_name,
+    coalesce(bool_or(value = 'false'::jsonb) FILTER (WHERE key = 'invoice.epcQrEnabled'), false) AS epc_off,
+    coalesce(max(value #>> '{}') FILTER (WHERE key = 'pdf.footer'), 'www.evtivity.com') AS footer,
+    max(
+      CASE WHEN key = 'pdf.logo' AND value #>> '{}' ~* '^data:[a-z0-9.+/-]+;base64,[A-Za-z0-9+/=]+$'
+             AND length(decode(split_part(value #>> '{}', ',', 2), 'base64')) > 0
+        THEN encode(sha256(decode(split_part(value #>> '{}', ',', 2), 'base64')), 'hex') END
+    ) AS logo_sha256
+  FROM settings
+)
+INSERT INTO invoice_snapshots (
+  invoice_id, schema_version, language, number_format, seller, bill_to, payment, branding,
+  logo_sha256, service_period, status_at_issue, template_revision_id, source
+)
+SELECT
+  i.id,
+  1,
+  CASE
+    WHEN i.language IN ('en', 'de', 'es', 'zh', 'zh-TW') THEN i.language
+    WHEN d.language IN ('en', 'de', 'es', 'zh', 'zh-TW') THEN d.language
+    ELSE 'en'
+  END,
+  'language',
+  jsonb_build_object(
+    'name', cfg.name, 'street', cfg.street, 'zip', cfg.zip, 'city', cfg.city,
+    'state', cfg.state, 'country', cfg.country, 'vatId', cfg.vat_id, 'vatIdLabel', cfg.vat_id_label,
+    'taxNumber', cfg.tax_number, 'taxNumberLabel', cfg.tax_number_label,
+    'registrationNumber', cfg.registration_number, 'email', cfg.email, 'phone', cfg.phone
+  ),
+  coalesce(
+    CASE WHEN jsonb_typeof(i.bill_to) = 'object' THEN i.bill_to END,
+    jsonb_build_object(
+      'name', coalesce(
+        nullif(btrim(d.billing_name), ''),
+        nullif(btrim(coalesce(d.first_name, '') || ' ' || coalesce(d.last_name, '')), ''),
+        nullif(btrim(d.email), ''),
+        ''
+      ),
+      'street', nullif(btrim(d.billing_street), ''), 'city', nullif(btrim(d.billing_city), ''),
+      'state', nullif(btrim(d.billing_state), ''), 'zip', nullif(btrim(d.billing_zip), ''),
+      'country', nullif(btrim(d.billing_country), ''), 'taxId', NULL,
+      'email', nullif(btrim(d.email), '')
+    )
+  ),
+  jsonb_build_object(
+    'accountHolder', cfg.account_holder, 'iban', cfg.iban, 'bic', cfg.bic, 'bankName', cfg.bank_name,
+    'epcQrEnabled', NOT cfg.epc_off, 'qrFallback', '',
+    'paymentTermsDays', CASE
+      WHEN i.due_at IS NULL THEN 0
+      ELSE greatest(0, round(extract(epoch FROM (i.due_at - i.issued_at)) / 86400))::int
+    END
+  ),
+  jsonb_build_object('footer', cfg.footer, 'logoSha256', cfg.logo_sha256),
+  cfg.logo_sha256,
+  (
+    SELECT CASE WHEN min(coalesce(cs.started_at, cs.ended_at)) IS NULL THEN NULL ELSE jsonb_build_object(
+      'start', to_char(min(coalesce(cs.started_at, cs.ended_at)) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'end', to_char(max(coalesce(cs.ended_at, cs.started_at)) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    ) END
+    FROM invoice_line_items li JOIN charging_sessions cs ON cs.id = li.session_id
+    WHERE li.invoice_id = i.id
+  ),
+  CASE WHEN i.kind = 'invoice' AND i.paid_at IS NOT NULL AND i.paid_at = i.issued_at THEN 'paid' ELSE 'issued' END::invoice_status,
+  'ivr_000000000001',
+  'backfill'
+FROM invoices i
+CROSS JOIN cfg
+LEFT JOIN drivers d ON d.id = i.driver_id
+WHERE i.issued_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM invoice_snapshots s WHERE s.invoice_id = i.id);
+-- end of invoice templates block C
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block E: the invoice template permission. Granted
+-- once to the users who hold settings.system:write (they edited the invoice
+-- layout before), only while no user holds settings.invoiceTemplates:read, so
+-- a rerun never grants it back to them. Admin role users get both on every
+-- run, as sync-admin-permissions does.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "user_permissions" WHERE "permission" = 'settings.invoiceTemplates:read') THEN
+    INSERT INTO "user_permissions" ("user_id", "permission")
+    SELECT up."user_id", p."permission"
+    FROM "user_permissions" up
+    CROSS JOIN (VALUES ('settings.invoiceTemplates:read'), ('settings.invoiceTemplates:write')) AS p("permission")
+    WHERE up."permission" = 'settings.system:write'
+    ON CONFLICT ("user_id", "permission") DO NOTHING;
+  END IF;
+END $$;
+--> statement-breakpoint
+INSERT INTO "user_permissions" ("user_id", "permission")
+SELECT u."id", p."permission"
+FROM "users" u
+JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'admin'
+CROSS JOIN (VALUES ('settings.invoiceTemplates:read'), ('settings.invoiceTemplates:write')) AS p("permission")
+ON CONFLICT ("user_id", "permission") DO NOTHING;
+-- end of invoice templates block E
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block F: the invoice template audit log.
+DO $$ BEGIN
+  CREATE TYPE "invoice_template_audit_action" AS ENUM ('created', 'revision_created', 'default_changed', 'archived', 'restored');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "invoice_template_audit_log" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "invoice_template_id" text,
+  "invoice_template_id_snapshot" text NOT NULL,
+  "action" "invoice_template_audit_action" NOT NULL,
+  "actor" "audit_actor" NOT NULL,
+  "actor_user_id" text,
+  "actor_driver_id" text,
+  "actor_api_key_id" text,
+  "actor_label" varchar(100),
+  "before" jsonb,
+  "after" jsonb,
+  "notes" text,
+  "via_ai" jsonb,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_invoice_template_audit_entity_id" ON "invoice_template_audit_log" ("invoice_template_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_invoice_template_audit_created_at" ON "invoice_template_audit_log" ("created_at");
+-- end of invoice templates block F
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block G: the payment QR code of invoices without
+-- an EPC code (empty: none) and the PDF on driver invoice emails (off).
+INSERT INTO settings (key, value) VALUES
+  ('invoice.paymentQrFallback', '""'::jsonb),
+  ('invoice.attachPdfToDriverEmail', 'false'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+-- end of invoice templates block G
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block H: the template of a fleet's and a driver's
+-- invoices (null: the default template).
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "invoice_template_id" text;
+--> statement-breakpoint
+ALTER TABLE "drivers" ADD COLUMN IF NOT EXISTS "invoice_template_id" text;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "fleets" ADD CONSTRAINT "fleets_invoice_template_id_invoice_templates_id_fk"
+    FOREIGN KEY ("invoice_template_id") REFERENCES "invoice_templates"("id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "drivers" ADD CONSTRAINT "drivers_invoice_template_id_invoice_templates_id_fk"
+    FOREIGN KEY ("invoice_template_id") REFERENCES "invoice_templates"("id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_fleets_invoice_template_id" ON "fleets" ("invoice_template_id") WHERE invoice_template_id IS NOT NULL;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_drivers_invoice_template_id" ON "drivers" ("invoice_template_id") WHERE invoice_template_id IS NOT NULL;
+-- end of invoice templates block H
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block I: line discounts of fleet and member
+-- invoices. The fleet holds the rule; each line freezes it with its list net
+-- and tax, and the amounts of an issued line never change.
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "invoice_discount_kind" varchar(8);
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "invoice_discount_percent" numeric(5, 2);
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "invoice_discount_fixed_cents" integer;
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD COLUMN IF NOT EXISTS "invoice_discount_label" varchar(100);
+--> statement-breakpoint
+ALTER TABLE "fleets" DROP CONSTRAINT IF EXISTS "fleets_invoice_discount_check";
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD CONSTRAINT "fleets_invoice_discount_check" CHECK (
+  ("invoice_discount_kind" IS NULL AND "invoice_discount_percent" IS NULL AND "invoice_discount_fixed_cents" IS NULL AND "invoice_discount_label" IS NULL)
+  OR ("invoice_discount_kind" = 'percent' AND "invoice_discount_percent" BETWEEN 0.01 AND 100 AND "invoice_discount_fixed_cents" IS NULL AND "invoice_discount_label" IS NOT NULL)
+  OR ("invoice_discount_kind" = 'fixed' AND "invoice_discount_fixed_cents" > 0 AND "invoice_discount_percent" IS NULL AND "invoice_discount_label" IS NOT NULL)
+);
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "list_net_cents" integer;
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "list_tax_cents" integer;
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "discount_cents" integer DEFAULT 0 NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "discount_kind" varchar(8);
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "discount_percent" numeric(5, 2);
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "discount_fixed_cents" integer;
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD COLUMN IF NOT EXISTS "discount_label" varchar(100);
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" DROP CONSTRAINT IF EXISTS "invoice_line_items_discount_check";
+--> statement-breakpoint
+ALTER TABLE "invoice_line_items" ADD CONSTRAINT "invoice_line_items_discount_check" CHECK (
+  ("discount_kind" IS NULL AND "discount_cents" = 0 AND "list_net_cents" IS NULL AND "list_tax_cents" IS NULL AND "discount_percent" IS NULL AND "discount_fixed_cents" IS NULL AND "discount_label" IS NULL)
+  OR (
+    (("discount_kind" = 'percent' AND "discount_percent" IS NOT NULL AND "discount_fixed_cents" IS NULL)
+      OR ("discount_kind" = 'fixed' AND "discount_fixed_cents" IS NOT NULL AND "discount_percent" IS NULL))
+    AND "list_net_cents" IS NOT NULL AND "list_tax_cents" IS NOT NULL AND "discount_label" IS NOT NULL
+    AND "total_cents" = "list_net_cents" - "discount_cents"
+    AND (("discount_cents" BETWEEN 0 AND greatest("list_net_cents", 0)) OR ("discount_cents" BETWEEN least("list_net_cents", 0) AND 0))
+  )
+);
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_line_item_frozen() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.quantity, NEW.unit_price_cents, NEW.total_cents, NEW.tax_cents, NEW.tax_rate,
+      NEW.list_net_cents, NEW.list_tax_cents, NEW.discount_cents, NEW.discount_kind,
+      NEW.discount_percent, NEW.discount_fixed_cents, NEW.discount_label)
+     IS DISTINCT FROM
+     (OLD.quantity, OLD.unit_price_cents, OLD.total_cents, OLD.tax_cents, OLD.tax_rate,
+      OLD.list_net_cents, OLD.list_tax_cents, OLD.discount_cents, OLD.discount_kind,
+      OLD.discount_percent, OLD.discount_fixed_cents, OLD.discount_label) THEN
+    RAISE EXCEPTION 'invoice line amounts are frozen' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoice_line_items_frozen ON invoice_line_items;
+--> statement-breakpoint
+CREATE TRIGGER invoice_line_items_frozen BEFORE UPDATE ON invoice_line_items
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_line_item_frozen();
+-- end of invoice templates block I
+--> statement-breakpoint
+-- v0.1.53 invoice templates, block J (review fixes): a stored discount label
+-- holds 1 to 100 characters after trimming, as the rule parser requires.
+ALTER TABLE "fleets" DROP CONSTRAINT IF EXISTS "fleets_invoice_discount_check";
+--> statement-breakpoint
+ALTER TABLE "fleets" ADD CONSTRAINT "fleets_invoice_discount_check" CHECK (
+  ("invoice_discount_kind" IS NULL AND "invoice_discount_percent" IS NULL AND "invoice_discount_fixed_cents" IS NULL AND "invoice_discount_label" IS NULL)
+  OR ("invoice_discount_kind" = 'percent' AND "invoice_discount_percent" BETWEEN 0.01 AND 100 AND "invoice_discount_fixed_cents" IS NULL AND "invoice_discount_label" IS NOT NULL AND length(btrim("invoice_discount_label")) BETWEEN 1 AND 100)
+  OR ("invoice_discount_kind" = 'fixed' AND "invoice_discount_fixed_cents" > 0 AND "invoice_discount_percent" IS NULL AND "invoice_discount_label" IS NOT NULL AND length(btrim("invoice_discount_label")) BETWEEN 1 AND 100)
+);
+--> statement-breakpoint
+-- Whether an invoice's document is final: it exists, is not a draft, and was
+-- not inserted by the current transaction (the issue inserts the invoice, its
+-- lines and its snapshot together). The integration test cleanup sets
+-- evtivity.invoice_test_cleanup for its own transaction; product code never does.
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_is_final(p_invoice_id text) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF current_setting('evtivity.invoice_test_cleanup', true) = 'on' THEN
+    RETURN false;
+  END IF;
+  RETURN EXISTS (
+    SELECT 1 FROM invoices i
+    WHERE i.id = p_invoice_id
+      AND i.status <> 'draft'
+      AND i.xmin::text <> (pg_current_xact_id()::xid)::text
+  );
+END $$;
+--> statement-breakpoint
+-- Lines of a final invoice: no insert, no delete, and no change of what the
+-- document prints (amounts, discount, description, metadata, invoice). A
+-- delete that cascades from the invoice row passes: the invoice is gone.
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_line_item_frozen() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF public.evtivity_invoice_is_final(NEW.invoice_id) THEN
+      RAISE EXCEPTION 'lines of an issued invoice cannot be added' USING ERRCODE = 'P0001';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF public.evtivity_invoice_is_final(OLD.invoice_id) THEN
+      RAISE EXCEPTION 'lines of an issued invoice cannot be deleted' USING ERRCODE = 'P0001';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF (NEW.quantity, NEW.unit_price_cents, NEW.total_cents, NEW.tax_cents, NEW.tax_rate,
+      NEW.list_net_cents, NEW.list_tax_cents, NEW.discount_cents, NEW.discount_kind,
+      NEW.discount_percent, NEW.discount_fixed_cents, NEW.discount_label)
+     IS DISTINCT FROM
+     (OLD.quantity, OLD.unit_price_cents, OLD.total_cents, OLD.tax_cents, OLD.tax_rate,
+      OLD.list_net_cents, OLD.list_tax_cents, OLD.discount_cents, OLD.discount_kind,
+      OLD.discount_percent, OLD.discount_fixed_cents, OLD.discount_label) THEN
+    RAISE EXCEPTION 'invoice line amounts are frozen' USING ERRCODE = 'P0001';
+  END IF;
+  IF (NEW.description, NEW.metadata, NEW.invoice_id)
+       IS DISTINCT FROM (OLD.description, OLD.metadata, OLD.invoice_id)
+     AND public.evtivity_invoice_is_final(OLD.invoice_id) THEN
+    RAISE EXCEPTION 'lines of an issued invoice are frozen' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoice_line_items_frozen ON invoice_line_items;
+--> statement-breakpoint
+CREATE TRIGGER invoice_line_items_frozen BEFORE INSERT OR UPDATE OR DELETE ON invoice_line_items
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_line_item_frozen();
+--> statement-breakpoint
+-- A snapshot is deleted only with its invoice (the cascade) or for a draft.
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_snapshot_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF public.evtivity_invoice_is_final(OLD.invoice_id) THEN
+      RAISE EXCEPTION 'invoice snapshots are immutable' USING ERRCODE = 'P0001';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF OLD.rendered_pdf_key IS NULL
+     AND (to_jsonb(NEW) - 'rendered_pdf_bucket' - 'rendered_pdf_key' - 'rendered_pdf_sha256')
+       = (to_jsonb(OLD) - 'rendered_pdf_bucket' - 'rendered_pdf_key' - 'rendered_pdf_sha256') THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'invoice snapshots are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoice_snapshots_immutable ON invoice_snapshots;
+--> statement-breakpoint
+CREATE TRIGGER invoice_snapshots_immutable BEFORE UPDATE OR DELETE ON invoice_snapshots
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_snapshot_immutable();
+--> statement-breakpoint
+-- The header of a final invoice: its number, kind, currency, issue date and
+-- totals never change; status, payment and send markers still move.
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_header_frozen() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.invoice_number, NEW.kind, NEW.currency, NEW.issued_at,
+      NEW.subtotal_cents, NEW.tax_cents, NEW.total_cents)
+     IS DISTINCT FROM
+     (OLD.invoice_number, OLD.kind, OLD.currency, OLD.issued_at,
+      OLD.subtotal_cents, OLD.tax_cents, OLD.total_cents)
+     AND OLD.status <> 'draft'
+     AND OLD.xmin::text <> (pg_current_xact_id()::xid)::text
+     AND coalesce(current_setting('evtivity.invoice_test_cleanup', true), '') <> 'on' THEN
+    RAISE EXCEPTION 'the number and amounts of an issued invoice are frozen' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS invoices_header_frozen ON invoices;
+--> statement-breakpoint
+CREATE TRIGGER invoices_header_frozen BEFORE UPDATE ON invoices
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_header_frozen();
+--> statement-breakpoint
+-- Assets stay immutable; a letterhead nothing references may be deleted (the
+-- invoice-letterhead-prune cron removes uploads no template revision kept).
+CREATE OR REPLACE FUNCTION public.evtivity_invoice_asset_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE'
+     AND OLD.kind = 'letterhead'
+     AND NOT EXISTS (SELECT 1 FROM invoice_template_revisions r WHERE r.letterhead_sha256 = OLD.sha256)
+     AND NOT EXISTS (SELECT 1 FROM invoice_snapshots s WHERE s.logo_sha256 = OLD.sha256) THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'invoice assets are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+INSERT INTO "cronjobs" ("name", "schedule", "status", "next_run_at")
+SELECT 'invoice-letterhead-prune', '41 3 * * *', 'pending', now() + interval '1 hour'
+WHERE NOT EXISTS (SELECT 1 FROM "cronjobs" WHERE "name" = 'invoice-letterhead-prune');
+-- end of invoice templates block J
+--> statement-breakpoint
+-- v0.1.53 settings key naming block (Task 9, owner decision 2026-12-03): every key is
+-- domain.preference; qr_code_icon becomes company.qrCodeIcon. The value moves, a value
+-- already stored under the new key stays, and the audit history follows the new name.
+INSERT INTO "settings" ("key", "value", "updated_at")
+SELECT 'company.qrCodeIcon', "value", "updated_at" FROM "settings" WHERE "key" = 'qr_code_icon'
+ON CONFLICT ("key") DO NOTHING;
+--> statement-breakpoint
+UPDATE "setting_audit_log"
+SET "setting_key" = CASE WHEN "setting_key" = 'qr_code_icon' THEN 'company.qrCodeIcon' ELSE "setting_key" END,
+  "setting_key_snapshot" = CASE WHEN "setting_key_snapshot" = 'qr_code_icon' THEN 'company.qrCodeIcon' ELSE "setting_key_snapshot" END
+WHERE "setting_key" = 'qr_code_icon' OR "setting_key_snapshot" = 'qr_code_icon';
+--> statement-breakpoint
+DELETE FROM "settings"
+WHERE "key" = 'qr_code_icon'
+  AND EXISTS (SELECT 1 FROM "settings" WHERE "key" = 'company.qrCodeIcon');
+-- end of settings key naming block
+--> statement-breakpoint
+-- v0.1.53 unused settings block (owner decision 2026-12-04): nothing reads these five keys.
+DELETE FROM "settings" WHERE "key" IN (
+  'system.name',
+  'notifications.emailEnabled',
+  'ocpp.commandRetryMaxAttempts',
+  'ocpp.commandRetryBaseDelayMs',
+  'ocpp.commandRetryMaxDelayMs'
+);
+-- end of unused settings block
