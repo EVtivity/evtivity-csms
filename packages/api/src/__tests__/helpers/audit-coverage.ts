@@ -474,7 +474,8 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   },
   'POST /css/stations': { audited: 'station' },
   'POST /css/stations/:stationId/disable': { audited: 'station' },
-  'POST /css/stations/:stationId/enable': { audited: 'station' },
+  // enableCssStationRow in the same file writes the audit row, shared with Come Online.
+  'POST /css/stations/:stationId/enable': { audited: 'station', service: 'api/src/routes/css.ts' },
   'POST /departures/:id/cancel': {
     audited: 'vehicle_departure',
     service: 'services/src/departure.service.ts',
