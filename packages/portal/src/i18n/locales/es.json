@@ -1026,6 +1026,7 @@
     "STATION_SECURITY_ROUTE_REQUIRED": "Los perfiles de seguridad y de red de la estación se cambian con PATCH /v1/stations/:id, no con una plantilla de configuración",
     "DATA_PLAN_SETTING_IN_TEMPLATE": "Los ajustes de heartbeat y de valores del medidor vienen de Configuración > Integraciones y Funciones > OCPP y del plan de datos de la estación, no de una plantilla de configuración",
     "TOKEN_ALREADY_CHARGING": "Esta tarjeta RFID ya tiene una sesión de carga activa",
+    "SIMULATOR_CLIENT_CERTIFICATE_REQUIRED": "Este simulador usa el perfil de seguridad 3 y no tiene certificado de cliente, ni en su registro de estación ni en el despliegue del simulador, por lo que no puede conectarse",
     "TOKEN_BLOCKED_BY_OPERATOR": "El operador desactivó esta tarjeta. Contacte al operador para reactivarla.",
     "SESSION_NO_VEHICLE_ID": "El cargador no envió ningún identificador de vehículo para esta sesión.",
     "VEHICLE_BLOCKED_BY_OPERATOR": "El operador bloqueó Autocharge para este vehículo. Contacte al operador para desbloquearlo.",

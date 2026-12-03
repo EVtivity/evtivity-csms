@@ -6,6 +6,7 @@ import type postgres from 'postgres';
 import {
   CSS_RECONNECT_SPREAD_S,
   isAllowedSimulatorTarget,
+  SIMULATOR_CLIENT_CERTIFICATE_PROBE,
   tryParseJson,
   type PubSubClient,
 } from '@evtivity/lib';
@@ -57,6 +58,22 @@ function getEnvCertBundle(): { clientCert?: string; clientKey?: string; caCert?:
 
 const RESULTS_CHANNEL = 'css_command_results';
 
+const SIMULATOR_NOT_RUNNING = 'The simulator of this station is not running yet';
+
+// The result of one station start: started, or why it did not start.
+type StartOutcome = 'started' | 'target_refused' | 'tls_unreachable' | 'start_failed';
+
+const START_OUTCOME_ERRORS: Record<Exclude<StartOutcome, 'started'>, string> = {
+  target_refused: 'The simulator target is not the OCPP server, so the station is not started',
+  tls_unreachable: 'The TLS server of the OCPP server is not reachable, the simulator retries',
+  start_failed: 'The simulator could not connect to the OCPP server, it retries',
+};
+
+interface StationRows {
+  rows: postgres.Row[];
+  evsesByStation: Map<string, StationConfig['evses']>;
+}
+
 interface CssCommand {
   commandId?: string;
   stationId: string;
@@ -91,6 +108,10 @@ export class SimulatorManager {
   private readonly tlsProbeFailureCache = new Map<string, number>();
   /** Stations whose stored target is not the OCPP server (logged once). */
   private readonly refusedTargets = new Set<string>();
+  // Station starts in flight, so the sync and a Come Online never start one twice.
+  private readonly starting = new Map<string, Promise<StartOutcome>>();
+  // Stations a Come Online started since the current sync cycle read its rows.
+  private readonly startedOnCommand = new Set<string>();
   // Per-station self-heal restart counter, reset when a station becomes ready.
   private readonly healAttempts = new Map<string, number>();
   // The model and serial number each running simulator reports in its
@@ -153,14 +174,70 @@ export class SimulatorManager {
     }
     const cmd = parsed as CssCommand;
 
+    if (cmd.action === SIMULATOR_CLIENT_CERTIFICATE_PROBE) {
+      const bundle = getEnvCertBundle();
+      const available = bundle?.clientCert != null && bundle.clientKey != null;
+      await this.publishResult(cmd.commandId, true, undefined, { available });
+      return;
+    }
+
+    // Come Online brings up a simulator that is not running yet (the sync starts
+    // a fleet one station at a time), and never starts a station twice.
+    if (cmd.action === 'comeOnline') {
+      const pending = this.starting.get(cmd.stationId);
+      if (pending != null) {
+        await this.publishStartOutcome(cmd.commandId, await pending);
+        return;
+      }
+      if (!this.simulators.has(cmd.stationId)) {
+        await this.startOnCommand(cmd);
+        return;
+      }
+    }
+
     const sim = this.simulators.get(cmd.stationId);
     if (!sim) {
       console.log(`[simulator-manager] No simulator found for station: ${cmd.stationId}`);
-      await this.publishResult(cmd.commandId, false, 'Simulator not found for station');
+      await this.publishResult(cmd.commandId, false, SIMULATOR_NOT_RUNNING);
       return;
     }
 
     await this.dispatchAction(sim, cmd.action, cmd.params, cmd.commandId);
+  }
+
+  // Starts the station of a Come Online command from its enabled css_stations row.
+  private async startOnCommand(cmd: CssCommand): Promise<void> {
+    // Kept from the reap of a sync cycle that read its rows before the row was enabled.
+    this.startedOnCommand.add(cmd.stationId);
+    let read: StationRows;
+    try {
+      read = await this.readStationRows(cmd.stationId);
+    } catch (err: unknown) {
+      logger.warn(
+        { err, stationId: cmd.stationId },
+        'Simulator station read failed, Come Online is refused',
+      );
+      await this.publishResult(cmd.commandId, false, SIMULATOR_NOT_RUNNING);
+      return;
+    }
+    const row = read.rows.find((r) => r.station_id === cmd.stationId);
+    if (row == null) {
+      await this.publishResult(cmd.commandId, false, SIMULATOR_NOT_RUNNING);
+      return;
+    }
+    const outcome = await this.startStation(row, read.evsesByStation);
+    await this.publishStartOutcome(cmd.commandId, outcome);
+  }
+
+  private async publishStartOutcome(
+    commandId: string | undefined,
+    outcome: StartOutcome,
+  ): Promise<void> {
+    if (outcome === 'started') {
+      await this.publishResult(commandId, true);
+      return;
+    }
+    await this.publishResult(commandId, false, START_OUTCOME_ERRORS[outcome]);
   }
 
   /** Calls the listener with every command result; returns the unsubscribe. */
@@ -241,10 +318,13 @@ export class SimulatorManager {
     }
   }
 
-  private async syncStationsInner(): Promise<void> {
+  // The enabled css_stations rows (one station's when stationId is set) and their EVSEs.
+  private async readStationRows(stationId?: string): Promise<StationRows> {
     // The two queries are independent -- one reads css_stations, the other
     // reads css_evses. Running them sequentially adds one DB round-trip
     // per poll cycle for no reason.
+    const stationFilter =
+      stationId != null ? this.sql`AND s.station_id = ${stationId}` : this.sql``;
     const [rows, evseRows] = await Promise.all([
       this.sql`
         SELECT
@@ -265,7 +345,7 @@ export class SimulatorManager {
         FROM css_stations s
         INNER JOIN charging_stations cs ON cs.station_id = s.station_id
         LEFT JOIN vendors v ON v.id = cs.vendor_id
-        WHERE s.enabled = true
+        WHERE s.enabled = true ${stationFilter}
       `,
       this.sql`
         SELECT
@@ -278,23 +358,13 @@ export class SimulatorManager {
           e.voltage
         FROM css_evses e
         INNER JOIN css_stations s ON s.id = e.css_station_id
-        WHERE s.enabled = true
+        WHERE s.enabled = true ${stationFilter}
         ORDER BY e.evse_id, e.connector_id
       `,
     ]);
 
-    // Build a map of evses grouped by station PK
-    const evsesByStation = new Map<
-      string,
-      Array<{
-        evseId: number;
-        connectorId: number;
-        connectorType: 'ac_type2' | 'ac_type1' | 'dc_ccs2' | 'dc_ccs1' | 'dc_chademo';
-        maxPowerW: number;
-        phases: number;
-        voltage: number;
-      }>
-    >();
+    // Evses grouped by station PK
+    const evsesByStation: StationRows['evsesByStation'] = new Map();
 
     for (const e of evseRows) {
       const stationPk = e.css_station_id as string;
@@ -317,6 +387,13 @@ export class SimulatorManager {
         voltage: e.voltage as number,
       });
     }
+
+    return { rows, evsesByStation };
+  }
+
+  private async syncStationsInner(): Promise<void> {
+    this.startedOnCommand.clear();
+    const { rows, evsesByStation } = await this.readStationRows();
 
     // Track which station IDs are currently in the DB
     const currentStationIds = new Set<string>();
@@ -388,115 +465,12 @@ export class SimulatorManager {
         this.simulators.delete(stationId);
       }
 
-      const targetUrl = row.target_url as string;
-
-      // Only the OCPP server: a stored URL on another origin would get the
-      // station password or certificate.
-      if (!isAllowedSimulatorTarget(targetUrl, simulatorServerUrls())) {
-        if (!this.refusedTargets.has(stationId)) {
-          this.refusedTargets.add(stationId);
-          logger.warn(
-            { stationId, targetUrl },
-            'Simulator target is not the OCPP server; the station is not started',
-          );
-        }
-        continue;
-      }
-      this.refusedTargets.delete(stationId);
-
-      // Verify TLS reachability before attempting connection. Retry every
-      // cycle so a TLS server coming online is picked up without restarting
-      // CSS -- with a short negative-cache TTL so we don't open a 3s probe
-      // every 5s for every unreachable station while the TLS server is down.
-      // The probe does not verify the certificate; the station's OcppClient
-      // does (see tls-probe.ts).
-      if (targetUrl.startsWith('wss://')) {
-        const cachedFailureExpiresAt = this.tlsProbeFailureCache.get(targetUrl);
-        const isCachedFailure =
-          cachedFailureExpiresAt != null && cachedFailureExpiresAt > Date.now();
-        if (isCachedFailure) {
-          continue;
-        }
-        const reachable = await isTlsReachable(targetUrl);
-        if (!reachable) {
-          this.tlsProbeFailureCache.set(targetUrl, Date.now() + TLS_PROBE_FAILURE_TTL_MS);
-          console.log(
-            `[simulator-manager] TLS server ${targetUrl} not reachable, will retry in ${String(TLS_PROBE_FAILURE_TTL_MS / 1000)}s (${stationId})`,
-          );
-          continue;
-        }
-        // Reachable now: clear any stale negative-cache entry so future
-        // probes of the same URL don't get short-circuited.
-        this.tlsProbeFailureCache.delete(targetUrl);
-      }
-
-      // One cycle can run for minutes while thousands of stations start one by
-      // one, so the row read at its start may be stale by now: a model or serial
-      // number corrected since then would be reported old in the BootNotification
-      // and written back by the CSMS, leaving no change for the next poll to see.
-      const current = await this.readStationIdentityRow(stationId, row);
-      const identity = stationIdentity(current, stationId);
-      const stationPk = row.id as string;
-      const passwordVal = row.password as string | null;
-      const securityProfileVal = row.security_profile as number;
-      const rowClientCert = row.client_cert as string | null;
-      const rowClientKey = row.client_key as string | null;
-      const rowCaCert = row.ca_cert as string | null;
-      // SP3 stations need a client cert + key to connect. Helm and CDK
-      // deployments wire SP3 secrets in via env (CSS_CLIENT_CERT[_PEM] etc.)
-      // because storing each PEM in css_stations is awkward in templated
-      // infra. Fall back to the env-supplied bundle when the row's cert
-      // columns are NULL; the per-row PEMs still win when explicitly set.
-      const envBundle = securityProfileVal === 3 ? getEnvCertBundle() : null;
-      const clientCertVal = rowClientCert ?? envBundle?.clientCert ?? null;
-      const clientKeyVal = rowClientKey ?? envBundle?.clientKey ?? null;
-      const caCertVal = rowCaCert ?? envBundle?.caCert ?? null;
-      const rowProtocol = row.ocpp_protocol as string | null;
-      const ocppProtocol: OcppProtocol = isOcpp2x(rowProtocol) ? rowProtocol : 'ocpp1.6';
-      const config: StationConfig = {
-        id: stationPk,
-        stationId,
-        ocppProtocol,
-        securityProfile: securityProfileVal,
-        targetUrl: row.target_url as string,
-        vendorName: (current['vendor_name'] as string | null) ?? 'EVtivity',
-        model: identity.model,
-        serialNumber: identity.serialNumber,
-        firmwareVersion: (current['firmware_version'] as string | null) ?? '1.0.0',
-        evses: evsesByStation.get(stationPk) ?? [],
-        ...(deviceProfileOf(row) != null ? { deviceProfile: deviceProfileOf(row) as string } : {}),
-        ...(passwordVal != null ? { password: passwordVal } : {}),
-        ...(clientCertVal != null ? { clientCert: clientCertVal } : {}),
-        ...(clientKeyVal != null ? { clientKey: clientKeyVal } : {}),
-        ...(caCertVal != null ? { caCert: caCertVal } : {}),
-        reconnectSpreadMs: FLEET_RECONNECT_SPREAD_MS,
-      };
-
-      const sim = this.makeSimulator(config, this.sql);
-      try {
-        // Add to map BEFORE start() to prevent duplicate creation during async boot
-        this.simulators.set(stationId, sim);
-        this.startedIdentity.set(stationId, identity.key);
-        this.startedDeviceProfile.set(stationId, deviceProfileOf(row));
-        await sim.start();
-        this.clockAlignedScheduler.register(sim);
-        console.log(`[simulator-manager] Started simulator: ${stationId}`);
-      } catch (err: unknown) {
-        // Remove from map on failure so it can be retried next sync. Stop it
-        // first: its client keeps retrying the connection in the background,
-        // and the next sync starts a fresh simulator for the station.
-        this.simulators.delete(stationId);
-        this.startedIdentity.delete(stationId);
-        this.startedDeviceProfile.delete(stationId);
-        await sim.stop().catch(() => {});
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(`[simulator-manager] Failed to start simulator ${stationId}: ${msg}`);
-      }
+      await this.startStation(row, evsesByStation);
     }
 
     // Stop simulators for stations no longer in DB or disabled
     for (const [stationId, sim] of this.simulators) {
-      if (!currentStationIds.has(stationId)) {
+      if (!currentStationIds.has(stationId) && !this.startedOnCommand.has(stationId)) {
         try {
           await sim.stop();
         } catch (err: unknown) {
@@ -511,6 +485,134 @@ export class SimulatorManager {
         console.log(`[simulator-manager] Stopped simulator: ${stationId}`);
       }
     }
+  }
+
+  // Starts one station from its css_stations row, or joins the start already in
+  // flight. The sync and a Come Online both start stations here.
+  private startStation(
+    row: postgres.Row,
+    evsesByStation: StationRows['evsesByStation'],
+  ): Promise<StartOutcome> {
+    const stationId = row.station_id as string;
+    const pending = this.starting.get(stationId);
+    if (pending != null) return pending;
+    const run = this.startStationOnce(stationId, row, evsesByStation).finally(() => {
+      this.starting.delete(stationId);
+    });
+    this.starting.set(stationId, run);
+    return run;
+  }
+
+  private async startStationOnce(
+    stationId: string,
+    row: postgres.Row,
+    evsesByStation: StationRows['evsesByStation'],
+  ): Promise<StartOutcome> {
+    const targetUrl = row.target_url as string;
+
+    // Only the OCPP server: a stored URL on another origin would get the
+    // station password or certificate.
+    if (!isAllowedSimulatorTarget(targetUrl, simulatorServerUrls())) {
+      if (!this.refusedTargets.has(stationId)) {
+        this.refusedTargets.add(stationId);
+        logger.warn(
+          { stationId, targetUrl },
+          'Simulator target is not the OCPP server; the station is not started',
+        );
+      }
+      return 'target_refused';
+    }
+    this.refusedTargets.delete(stationId);
+
+    // Verify TLS reachability before attempting connection. Retry every
+    // cycle so a TLS server coming online is picked up without restarting
+    // CSS -- with a short negative-cache TTL so we don't open a 3s probe
+    // every 5s for every unreachable station while the TLS server is down.
+    // The probe does not verify the certificate; the station's OcppClient
+    // does (see tls-probe.ts).
+    if (targetUrl.startsWith('wss://')) {
+      const cachedFailureExpiresAt = this.tlsProbeFailureCache.get(targetUrl);
+      const isCachedFailure = cachedFailureExpiresAt != null && cachedFailureExpiresAt > Date.now();
+      if (isCachedFailure) {
+        return 'tls_unreachable';
+      }
+      const reachable = await isTlsReachable(targetUrl);
+      if (!reachable) {
+        this.tlsProbeFailureCache.set(targetUrl, Date.now() + TLS_PROBE_FAILURE_TTL_MS);
+        console.log(
+          `[simulator-manager] TLS server ${targetUrl} not reachable, will retry in ${String(TLS_PROBE_FAILURE_TTL_MS / 1000)}s (${stationId})`,
+        );
+        return 'tls_unreachable';
+      }
+      // Reachable now: clear any stale negative-cache entry so future
+      // probes of the same URL don't get short-circuited.
+      this.tlsProbeFailureCache.delete(targetUrl);
+    }
+
+    // One cycle can run for minutes while thousands of stations start one by
+    // one, so the row read at its start may be stale by now: a model or serial
+    // number corrected since then would be reported old in the BootNotification
+    // and written back by the CSMS, leaving no change for the next poll to see.
+    const current = await this.readStationIdentityRow(stationId, row);
+    const identity = stationIdentity(current, stationId);
+    const stationPk = row.id as string;
+    const passwordVal = row.password as string | null;
+    const securityProfileVal = row.security_profile as number;
+    const rowClientCert = row.client_cert as string | null;
+    const rowClientKey = row.client_key as string | null;
+    const rowCaCert = row.ca_cert as string | null;
+    // SP3 stations need a client cert + key to connect. Helm and CDK
+    // deployments wire SP3 secrets in via env (CSS_CLIENT_CERT[_PEM] etc.)
+    // because storing each PEM in css_stations is awkward in templated
+    // infra. Fall back to the env-supplied bundle when the row's cert
+    // columns are NULL; the per-row PEMs still win when explicitly set.
+    const envBundle = securityProfileVal === 3 ? getEnvCertBundle() : null;
+    const clientCertVal = rowClientCert ?? envBundle?.clientCert ?? null;
+    const clientKeyVal = rowClientKey ?? envBundle?.clientKey ?? null;
+    const caCertVal = rowCaCert ?? envBundle?.caCert ?? null;
+    const rowProtocol = row.ocpp_protocol as string | null;
+    const ocppProtocol: OcppProtocol = isOcpp2x(rowProtocol) ? rowProtocol : 'ocpp1.6';
+    const config: StationConfig = {
+      id: stationPk,
+      stationId,
+      ocppProtocol,
+      securityProfile: securityProfileVal,
+      targetUrl: row.target_url as string,
+      vendorName: (current['vendor_name'] as string | null) ?? 'EVtivity',
+      model: identity.model,
+      serialNumber: identity.serialNumber,
+      firmwareVersion: (current['firmware_version'] as string | null) ?? '1.0.0',
+      evses: evsesByStation.get(stationPk) ?? [],
+      ...(deviceProfileOf(row) != null ? { deviceProfile: deviceProfileOf(row) as string } : {}),
+      ...(passwordVal != null ? { password: passwordVal } : {}),
+      ...(clientCertVal != null ? { clientCert: clientCertVal } : {}),
+      ...(clientKeyVal != null ? { clientKey: clientKeyVal } : {}),
+      ...(caCertVal != null ? { caCert: caCertVal } : {}),
+      reconnectSpreadMs: FLEET_RECONNECT_SPREAD_MS,
+    };
+
+    const sim = this.makeSimulator(config, this.sql);
+    try {
+      // Add to map BEFORE start() to prevent duplicate creation during async boot
+      this.simulators.set(stationId, sim);
+      this.startedIdentity.set(stationId, identity.key);
+      this.startedDeviceProfile.set(stationId, deviceProfileOf(row));
+      await sim.start();
+      this.clockAlignedScheduler.register(sim);
+      console.log(`[simulator-manager] Started simulator: ${stationId}`);
+      return 'started';
+    } catch (err: unknown) {
+      // Remove from map on failure so it can be retried next sync. Stop it
+      // first: its client keeps retrying the connection in the background,
+      // and the next sync starts a fresh simulator for the station.
+      this.simulators.delete(stationId);
+      this.startedIdentity.delete(stationId);
+      this.startedDeviceProfile.delete(stationId);
+      await sim.stop().catch(() => {});
+      const msg = err instanceof Error ? err.message : String(err);
+      console.log(`[simulator-manager] Failed to start simulator ${stationId}: ${msg}`);
+    }
+    return 'start_failed';
   }
 
   private async dispatchAction(

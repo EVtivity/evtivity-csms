@@ -1026,6 +1026,7 @@
     "STATION_SECURITY_ROUTE_REQUIRED": "Sicherheitsprofile und Netzwerkprofile von Ladestationen werden mit PATCH /v1/stations/:id geaendert, nicht mit einer Konfigurationsvorlage",
     "DATA_PLAN_SETTING_IN_TEMPLATE": "Heartbeat- und Messwerteinstellungen kommen aus Einstellungen > Integrationen und Funktionen > OCPP und dem Datentarif der Station, nicht aus einer Konfigurationsvorlage",
     "TOKEN_ALREADY_CHARGING": "Diese RFID-Karte hat bereits einen aktiven Ladevorgang",
+    "SIMULATOR_CLIENT_CERTIFICATE_REQUIRED": "Dieser Simulator verwendet Sicherheitsprofil 3 und hat weder im Stationsdatensatz noch in der Simulator-Bereitstellung ein Client-Zertifikat, daher kann er sich nicht verbinden",
     "TOKEN_BLOCKED_BY_OPERATOR": "Der Betreiber hat diese Karte deaktiviert. Wende dich an den Betreiber, um sie wieder zu aktivieren.",
     "SESSION_NO_VEHICLE_ID": "Die Ladestation hat für diesen Ladevorgang keine Fahrzeugkennung gesendet.",
     "VEHICLE_BLOCKED_BY_OPERATOR": "Der Betreiber hat Autocharge für dieses Fahrzeug gesperrt. Wende dich an den Betreiber, um es zu entsperren.",

@@ -101,14 +101,19 @@ vi.mock('drizzle-orm', () => ({
 // when publish is called for css_commands.
 
 const { mockPublish, mockSubscribe, mockState } = vi.hoisted(() => {
-  const state: { handler: ((raw: string) => void) | null; publishCalls: Array<[string, string]> } =
-    { handler: null, publishCalls: [] };
+  const state: {
+    handler: ((raw: string) => void) | null;
+    publishCalls: Array<[string, string]>;
+    // The simulator's answer per command action (default: success).
+    reply: ((cmd: { action?: string }) => Record<string, unknown>) | null;
+  } = { handler: null, publishCalls: [], reply: null };
   const publish = async (channel: string, raw: string): Promise<void> => {
     state.publishCalls.push([channel, raw]);
     if (channel !== 'css_commands') return;
-    const cmd = JSON.parse(raw) as { commandId?: string };
+    const cmd = JSON.parse(raw) as { commandId?: string; action?: string };
     if (cmd.commandId != null && state.handler != null) {
-      state.handler(JSON.stringify({ commandId: cmd.commandId, success: true }));
+      const answer = state.reply?.(cmd) ?? { success: true };
+      state.handler(JSON.stringify({ commandId: cmd.commandId, ...answer }));
     }
   };
   const subscribe = async (channel: string, handler: (raw: string) => void) => {
@@ -245,6 +250,135 @@ describe('CSS routes', () => {
     vi.clearAllMocks();
     mockState.publishCalls = [];
     mockState.handler = null;
+    mockState.reply = null;
+  });
+
+  // ===================================================================
+  // POST /css/actions/comeOnline - a simulator that is turned off
+  // ===================================================================
+
+  describe('POST /css/actions/comeOnline', () => {
+    const station = {
+      id: 'css-1',
+      stationId: 'TEST-001',
+      ocppProtocol: 'ocpp2.1',
+      chargingStationId: 'sta-1',
+      enabled: false,
+      securityProfile: 1,
+      hasClientCertificate: false,
+    };
+
+    function commands(): Array<{ action: string; stationId: string }> {
+      return mockState.publishCalls
+        .filter(([channel]) => channel === 'css_commands')
+        .map(([, raw]) => JSON.parse(raw) as { action: string; stationId: string });
+    }
+
+    async function comeOnline(): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/css/actions/comeOnline',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { stationId: 'TEST-001' },
+      });
+      return { statusCode: response.statusCode, body: JSON.parse(response.payload) };
+    }
+
+    it('turns a disabled simulator on, audits it, then publishes comeOnline', async () => {
+      const { db } = await import('@evtivity/database');
+      setupDbResults([station], [{ ...station, enabled: true }], [{ id: 'sta-1' }]);
+      let updatesBeforePublish = -1;
+      mockState.reply = () => {
+        updatesBeforePublish = vi.mocked(db.update).mock.calls.length;
+        return { success: true };
+      };
+
+      const res = await comeOnline();
+
+      expect(res.statusCode).toBe(200);
+      expect(vi.mocked(db.update)).toHaveBeenCalledTimes(1);
+      expect(mockAuditStationChange).toHaveBeenCalledWith(
+        expect.anything(),
+        'sta-1',
+        'simulator_toggled',
+        { after: { simulatorEnabled: true }, notes: 'Simulator enabled by Come Online' },
+      );
+      expect(commands()).toEqual([expect.objectContaining({ action: 'comeOnline' })]);
+      // Turned on before the command goes out, so the simulator finds an enabled row.
+      expect(updatesBeforePublish).toBe(1);
+    });
+
+    it('leaves an enabled simulator unchanged and publishes comeOnline', async () => {
+      const { db } = await import('@evtivity/database');
+      setupDbResults([{ ...station, enabled: true }]);
+
+      const res = await comeOnline();
+
+      expect(res.statusCode).toBe(200);
+      expect(vi.mocked(db.update)).not.toHaveBeenCalled();
+      expect(mockAuditStationChange).not.toHaveBeenCalled();
+      expect(commands().map((c) => c.action)).toEqual(['comeOnline']);
+    });
+
+    it('refuses a profile 3 simulator without a certificate on its row or in the deployment', async () => {
+      const { db } = await import('@evtivity/database');
+      setupDbResults([{ ...station, securityProfile: 3 }]);
+      mockState.reply = (cmd) =>
+        cmd.action === 'clientCertificateStatus'
+          ? { success: true, data: { available: false } }
+          : { success: true };
+
+      const res = await comeOnline();
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body['code']).toBe('SIMULATOR_CLIENT_CERTIFICATE_REQUIRED');
+      expect(vi.mocked(db.update)).not.toHaveBeenCalled();
+      expect(mockAuditStationChange).not.toHaveBeenCalled();
+      // Only the certificate question went out, no comeOnline.
+      expect(commands().map((c) => c.action)).toEqual(['clientCertificateStatus']);
+    });
+
+    it('turns on a profile 3 simulator whose deployment holds a client certificate', async () => {
+      const { db } = await import('@evtivity/database');
+      setupDbResults(
+        [{ ...station, securityProfile: 3 }],
+        [{ ...station, enabled: true }],
+        [{ id: 'sta-1' }],
+      );
+      mockState.reply = (cmd) =>
+        cmd.action === 'clientCertificateStatus'
+          ? { success: true, data: { available: true } }
+          : { success: true };
+
+      const res = await comeOnline();
+
+      expect(res.statusCode).toBe(200);
+      expect(vi.mocked(db.update)).toHaveBeenCalledTimes(1);
+      expect(commands().map((c) => c.action)).toEqual(['clientCertificateStatus', 'comeOnline']);
+    });
+
+    it('asks nothing of a profile 3 simulator with a certificate on its row', async () => {
+      setupDbResults(
+        [{ ...station, securityProfile: 3, hasClientCertificate: true }],
+        [{ ...station, enabled: true }],
+        [{ id: 'sta-1' }],
+      );
+
+      const res = await comeOnline();
+
+      expect(res.statusCode).toBe(200);
+      expect(commands().map((c) => c.action)).toEqual(['comeOnline']);
+    });
+
+    it('keeps 404 for a station without a simulator row', async () => {
+      setupDbResults([]);
+
+      const res = await comeOnline();
+
+      expect(res.statusCode).toBe(404);
+      expect(res.body['code']).toBe('STATION_NOT_FOUND');
+      expect(commands()).toEqual([]);
+    });
   });
 
   // ===================================================================

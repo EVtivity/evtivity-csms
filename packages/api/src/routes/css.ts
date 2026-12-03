@@ -68,6 +68,7 @@ import {
   isOcpp2x,
   OCPP_PROTOCOLS,
   OCPP201_NETWORK_INTERFACES,
+  SIMULATOR_CLIENT_CERTIFICATE_PROBE,
   tryParseJson,
 } from '@evtivity/lib';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -125,6 +126,26 @@ async function auditCssStation(
     after: enabled == null ? { simulator: 'deleted' } : { simulatorEnabled: enabled },
     notes,
   });
+}
+
+/**
+ * Turns a simulator on (the enable route and Come Online) and audits it. The
+ * simulator manager starts an enabled row at its next poll, or at once on Come Online.
+ */
+async function enableCssStationRow(
+  request: FastifyRequest,
+  cssStationId: string,
+  stationId: string,
+  notes: string,
+): Promise<typeof cssStations.$inferSelect | undefined> {
+  const [updated] = await db
+    .update(cssStations)
+    .set({ enabled: true, updatedAt: new Date() })
+    .where(eq(cssStations.id, cssStationId))
+    .returning();
+  if (updated == null) return undefined;
+  await auditCssStation(request, stationId, true, notes);
+  return updated;
 }
 
 // ---------------------------------------------------------------------------
@@ -1125,7 +1146,8 @@ function actionRoute(
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
-          409: errorWith('The RFID card already has an active charging session', [
+          409: errorWith('The request conflicts with the card or the simulator', [
+            ERROR_CODES.SIMULATOR_CLIENT_CERTIFICATE_REQUIRED,
             ERROR_CODES.TOKEN_ALREADY_CHARGING,
           ]),
           504: errorWith('Css action timeout', [ERROR_CODES.CSS_ACTION_TIMEOUT]),
@@ -1149,6 +1171,9 @@ function actionRoute(
           stationId: cssStations.stationId,
           ocppProtocol: chargingStations.ocppProtocol,
           chargingStationId: chargingStations.id,
+          enabled: cssStations.enabled,
+          securityProfile: chargingStations.securityProfile,
+          hasClientCertificate: sql<boolean>`(${cssStations.clientCert} IS NOT NULL AND ${cssStations.clientKey} IS NOT NULL)`,
         })
         .from(cssStations)
         .innerJoin(chargingStations, eq(chargingStations.stationId, cssStations.stationId))
@@ -1164,6 +1189,48 @@ function actionRoute(
           error: `Action ${actionName} requires ${version}, station ${station.stationId} is ${station.ocppProtocol ?? 'unknown'}`,
           code: 'OCPP_VERSION_MISMATCH',
         });
+      }
+
+      // Come Online on a simulator that is turned off turns it on first. A
+      // profile 3 station needs a client certificate on its row or in the
+      // simulator deployment (env), which only the simulator can see.
+      if (actionName === 'comeOnline' && !station.enabled) {
+        if (station.securityProfile === 3 && !station.hasClientCertificate) {
+          const probeId = randomUUID();
+          const probe = await waitForCssCommandResult(probeId, async () => {
+            await getPubSub().publish(
+              'css_commands',
+              JSON.stringify({
+                commandId: probeId,
+                stationId: station.stationId,
+                action: SIMULATOR_CLIENT_CERTIFICATE_PROBE,
+                params: {},
+              }),
+            );
+          });
+          if (probe.timedOut) {
+            return reply.status(504).send({
+              error: 'Simulator did not respond within 5s',
+              code: 'CSS_ACTION_TIMEOUT',
+            });
+          }
+          if (probe.data?.['available'] !== true) {
+            return reply.status(409).send({
+              error:
+                'This simulator uses security profile 3 and has no client certificate, on its station record or in the simulator deployment, so it cannot connect',
+              code: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
+            });
+          }
+        }
+        const enabled = await enableCssStationRow(
+          request,
+          station.id,
+          station.stationId,
+          'Simulator enabled by Come Online',
+        );
+        if (enabled == null) {
+          return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        }
       }
 
       // A stop reason must belong to the station's OCPP version: the simulator would
@@ -2036,16 +2103,15 @@ export function cssRoutes(app: FastifyInstance): void {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
       }
 
-      const [updated] = await db
-        .update(cssStations)
-        .set({ enabled: true, updatedAt: new Date() })
-        .where(eq(cssStations.id, existing.id))
-        .returning();
-
+      const updated = await enableCssStationRow(
+        request,
+        existing.id,
+        stationId,
+        'Simulator enabled',
+      );
       if (updated == null) {
         return reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
       }
-      await auditCssStation(request, stationId, true, 'Simulator enabled');
       return publicCssStation(updated);
     },
   );
@@ -2139,7 +2205,7 @@ export function cssRoutes(app: FastifyInstance): void {
     app,
     'comeOnline',
     'all',
-    'Reconnect station to OCPP server without a reboot: reports connector statuses and replays queued transaction messages',
+    'Reconnect station to OCPP server without a reboot: reports connector statuses and replays queued transaction messages. A simulator that is turned off is turned on and started',
     comeOnlineBody,
   );
   actionRoute(

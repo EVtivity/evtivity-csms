@@ -88,27 +88,37 @@ function makeSql(state: {
 }): postgres.Sql {
   return ((strings: TemplateStringsArray, ...values: unknown[]) => {
     const q = strings.join(' ');
-    if (q.includes('FROM css_evses')) return Promise.resolve(state.evses);
+    // The station filter fragment of a one-station read (empty for the full sync).
+    if (!q.includes('SELECT')) return { stationFilter: values[0] as string | undefined };
+    const only = (values[0] as { stationFilter?: string } | undefined)?.stationFilter;
+    if (q.includes('FROM css_evses')) {
+      const pks = new Set(
+        state.rows.filter((r) => only == null || r.station_id === only).map((r) => r.id),
+      );
+      return Promise.resolve(state.evses.filter((e) => pks.has(e.css_station_id)));
+    }
     if (q.includes('FROM charging_stations cs')) {
       const current = state.identity?.[values[0] as string];
       return Promise.resolve(current != null ? [current] : []);
     }
     if (q.includes('FROM css_stations')) {
       return Promise.resolve(
-        state.rows.map((r) => ({
-          ocpp_protocol: 'ocpp2.1',
-          security_profile: 0,
-          target_url: 'ws://localhost:7103',
-          password: null,
-          model: null,
-          serial_number: null,
-          firmware_version: null,
-          client_cert: null,
-          client_key: null,
-          ca_cert: null,
-          vendor_name: null,
-          ...r,
-        })),
+        state.rows
+          .filter((r) => only == null || r.station_id === only)
+          .map((r) => ({
+            ocpp_protocol: 'ocpp2.1',
+            security_profile: 0,
+            target_url: 'ws://localhost:7103',
+            password: null,
+            model: null,
+            serial_number: null,
+            firmware_version: null,
+            client_cert: null,
+            client_key: null,
+            ca_cert: null,
+            vendor_name: null,
+            ...r,
+          })),
       );
     }
     return Promise.resolve([]);
@@ -209,7 +219,11 @@ describe('SimulatorManager.handleCommand', () => {
       JSON.stringify({ commandId: 'c1', stationId: 'NOPE', action: 'plugIn', params: {} }),
     );
     expect(results(pubsub)).toEqual([
-      { commandId: 'c1', success: false, error: 'Simulator not found for station' },
+      {
+        commandId: 'c1',
+        success: false,
+        error: 'The simulator of this station is not running yet',
+      },
     ]);
   });
 
@@ -224,7 +238,11 @@ describe('SimulatorManager.handleCommand', () => {
     const command = JSON.stringify({ commandId: 'c2', stationId: 'NOPE', action: 'x', params: {} });
     await manager.handleCommand(command);
     expect(seen).toEqual([
-      { commandId: 'c2', success: false, error: 'Simulator not found for station' },
+      {
+        commandId: 'c2',
+        success: false,
+        error: 'The simulator of this station is not running yet',
+      },
     ]);
     unsubscribe();
     failing();
@@ -940,18 +958,24 @@ describe('SimulatorManager station sync', () => {
     const gate = new Promise<unknown[]>((r) => {
       release = r;
     });
-    const sql = vi.fn(() => gate) as unknown as postgres.Sql;
+    const sql = vi.fn((_strings: TemplateStringsArray) => gate) as unknown as postgres.Sql;
     const manager = new SimulatorManager(sql);
+
+    // Queries only: the station filter fragment is a tagged call too.
+    const queries = (): number =>
+      (sql as unknown as Mock).mock.calls.filter((c: unknown[]) =>
+        (c[0] as TemplateStringsArray).join(' ').includes('SELECT'),
+      ).length;
 
     const first = sync(manager);
     await sync(manager);
     expect(logged('previous syncStations still running, skipping this tick')).toBe(true);
-    expect(sql).toHaveBeenCalledTimes(2); // only the first cycle's two queries
+    expect(queries()).toBe(2); // only the first cycle's two queries
 
     release([]);
     await first;
     await sync(manager);
-    expect(sql).toHaveBeenCalledTimes(4);
+    expect(queries()).toBe(4);
   });
 });
 
@@ -1031,7 +1055,8 @@ describe('SimulatorManager start and stop', () => {
     let failNext = false;
     const base = makeSql(state);
     const sql = ((strings: TemplateStringsArray, ...v: unknown[]) => {
-      if (failNext) return Promise.reject(new Error('db gone'));
+      if (failNext && strings.join(' ').includes('SELECT'))
+        return Promise.reject(new Error('db gone'));
       return (base as unknown as (s: TemplateStringsArray, ...v: unknown[]) => unknown)(
         strings,
         ...v,
@@ -1068,5 +1093,296 @@ describe('SimulatorManager start and stop', () => {
 
     // Stopping twice is safe.
     await expect(manager.stop()).resolves.toBeUndefined();
+  });
+});
+
+describe('SimulatorManager Come Online without a running simulator', () => {
+  function comeOnline(stationId: string, commandId = 'c1'): string {
+    return JSON.stringify({ commandId, stationId, action: 'comeOnline', params: {} });
+  }
+
+  function deferred(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  function plainFactory(): Mock<(config: StationConfig) => StationSimulator> {
+    return vi.fn((config: StationConfig) => makeSim(config) as unknown as StationSimulator);
+  }
+
+  it('starts the station at once from its enabled row and reports the result', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const pubsub = makePubsub();
+    const sql = makeSql({
+      rows: [
+        { id: 'pk1', station_id: 'CS-1' },
+        { id: 'pk2', station_id: 'CS-2' },
+      ],
+      evses: [
+        {
+          css_station_id: 'pk1',
+          evse_id: 1,
+          connector_id: 1,
+          connector_type: 'ac_type2',
+          max_power_w: 22000,
+          phases: 3,
+          voltage: 230,
+        },
+      ],
+    });
+    const sims: SimStub[] = [];
+    const factory = vi.fn((config: StationConfig) => {
+      const s = makeSim(config);
+      sims.push(s);
+      return s as unknown as StationSimulator;
+    });
+    const manager = new SimulatorManager(sql, pubsub, factory);
+
+    await manager.handleCommand(comeOnline('CS-1'));
+
+    expect(factory.mock.calls.map(([config]) => config.stationId)).toEqual(['CS-1']);
+    expect(factory.mock.calls[0]?.[0].evses).toHaveLength(1);
+    expect(sims[0]?.start).toHaveBeenCalledTimes(1);
+    // The start connects it: no comeOnline on a station that never booted (it would start again).
+    expect(sims[0]?.['comeOnline']).not.toHaveBeenCalled();
+    expect(manager.simulatorCount).toBe(1);
+    expect(results(pubsub)).toEqual([{ commandId: 'c1', success: true }]);
+  });
+
+  it('reports a failed start and keeps the station out of the map', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const pubsub = makePubsub();
+    const sql = makeSql({ rows: [{ id: 'pk1', station_id: 'CS-1' }], evses: [] });
+    const factory = vi.fn(
+      (config: StationConfig) =>
+        makeSim(config, {
+          start: vi.fn(async () => {
+            throw new Error('refused');
+          }),
+        }) as unknown as StationSimulator,
+    );
+    const manager = new SimulatorManager(sql, pubsub, factory);
+
+    await manager.handleCommand(comeOnline('CS-1'));
+
+    expect(manager.simulatorCount).toBe(0);
+    expect(results(pubsub)).toEqual([
+      {
+        commandId: 'c1',
+        success: false,
+        error: 'The simulator could not connect to the OCPP server, it retries',
+      },
+    ]);
+  });
+
+  it('keeps the target rule: a station whose target is not the OCPP server is not started', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const pubsub = makePubsub();
+    const sql = makeSql({
+      rows: [{ id: 'pk1', station_id: 'CS-1', target_url: 'ws://evil.example/' }],
+      evses: [],
+    });
+    const factory = plainFactory();
+    const manager = new SimulatorManager(sql, pubsub, factory);
+
+    await manager.handleCommand(comeOnline('CS-1'));
+
+    expect(factory).not.toHaveBeenCalled();
+    expect(results(pubsub)).toEqual([
+      {
+        commandId: 'c1',
+        success: false,
+        error: 'The simulator target is not the OCPP server, so the station is not started',
+      },
+    ]);
+  });
+
+  it('keeps the TLS probe: an unreachable TLS server starts nothing', async () => {
+    const SimulatorManager = await loadManagerClass();
+    mocks.isTlsReachable.mockResolvedValue(false);
+    const pubsub = makePubsub();
+    const sql = makeSql({
+      rows: [{ id: 'pk1', station_id: 'CS-1', target_url: 'wss://tls.example:8443' }],
+      evses: [],
+    });
+    const factory = plainFactory();
+    const manager = new SimulatorManager(sql, pubsub, factory);
+
+    await manager.handleCommand(comeOnline('CS-1'));
+
+    expect(mocks.isTlsReachable).toHaveBeenCalledWith('wss://tls.example:8443');
+    expect(factory).not.toHaveBeenCalled();
+    expect(results(pubsub)).toEqual([
+      {
+        commandId: 'c1',
+        success: false,
+        error: 'The TLS server of the OCPP server is not reachable, the simulator retries',
+      },
+    ]);
+  });
+
+  it('starts with the identity stored now', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const sql = makeSql({
+      rows: [{ id: 'pk1', station_id: 'CS-1', model: 'OLD' }],
+      evses: [],
+      identity: { 'CS-1': { model: 'NEW', serial_number: 'SN-NEW' } },
+    });
+    const factory = plainFactory();
+    const manager = new SimulatorManager(sql, makePubsub(), factory);
+
+    await manager.handleCommand(comeOnline('CS-1'));
+
+    expect(factory.mock.calls[0]?.[0]).toMatchObject({ model: 'NEW', serialNumber: 'SN-NEW' });
+  });
+
+  it('answers not running for a station without an enabled row and for every other action', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const pubsub = makePubsub();
+    const sql = makeSql({ rows: [{ id: 'pk1', station_id: 'CS-1' }], evses: [] });
+    const factory = plainFactory();
+    const manager = new SimulatorManager(sql, pubsub, factory);
+
+    await manager.handleCommand(comeOnline('CS-OFF', 'c1'));
+    await manager.handleCommand(
+      JSON.stringify({ commandId: 'c2', stationId: 'CS-1', action: 'plugIn', params: {} }),
+    );
+
+    expect(factory).not.toHaveBeenCalled();
+    expect(results(pubsub)).toEqual([
+      {
+        commandId: 'c1',
+        success: false,
+        error: 'The simulator of this station is not running yet',
+      },
+      {
+        commandId: 'c2',
+        success: false,
+        error: 'The simulator of this station is not running yet',
+      },
+    ]);
+  });
+
+  it('never starts a station twice while the sync is starting it', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const pubsub = makePubsub();
+    const sql = makeSql({ rows: [{ id: 'pk1', station_id: 'CS-1' }], evses: [] });
+    const boot = deferred();
+    const sims: SimStub[] = [];
+    const factory = vi.fn((config: StationConfig) => {
+      const s = makeSim(config, { start: vi.fn(async () => boot.promise) });
+      sims.push(s);
+      return s as unknown as StationSimulator;
+    });
+    const manager = new SimulatorManager(sql, pubsub, factory);
+
+    const syncing = sync(manager);
+    await vi.waitFor(() => {
+      expect(sims[0]?.start).toHaveBeenCalled();
+    });
+    const command = manager.handleCommand(comeOnline('CS-1'));
+    boot.resolve();
+    await Promise.all([syncing, command]);
+
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(sims[0]?.start).toHaveBeenCalledTimes(1);
+    expect(sims[0]?.['comeOnline']).not.toHaveBeenCalled();
+    expect(results(pubsub)).toEqual([{ commandId: 'c1', success: true }]);
+  });
+
+  it('never starts a station twice when the sync reaches it before a Come Online start sets it', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const base = makeSql({ rows: [{ id: 'pk1', station_id: 'CS-1' }], evses: [] });
+    const identityRead = deferred();
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      const result = (base as unknown as (s: TemplateStringsArray, ...v: unknown[]) => unknown)(
+        strings,
+        ...values,
+      );
+      // Hold the identity read (before the map entry is set) until the sync has run.
+      if (strings.join(' ').includes('FROM charging_stations cs')) {
+        return identityRead.promise.then(() => result);
+      }
+      return result;
+    }) as unknown as postgres.Sql;
+    const factory = plainFactory();
+    const manager = new SimulatorManager(sql, makePubsub(), factory);
+
+    const command = manager.handleCommand(comeOnline('CS-1'));
+    const syncing = sync(manager);
+    identityRead.resolve();
+    await Promise.all([command, syncing]);
+
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(manager.simulatorCount).toBe(1);
+  });
+
+  it('keeps a station a Come Online started from the reap of a cycle that read its rows before', async () => {
+    const SimulatorManager = await loadManagerClass();
+    const state = { rows: [] as Row[], evses: [] };
+    const base = makeSql(state);
+    const fullRead = deferred();
+    let held = false;
+    const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+      const q = strings.join(' ');
+      const only = (values[0] as { stationFilter?: string } | undefined)?.stationFilter;
+      const result = (base as unknown as (s: TemplateStringsArray, ...v: unknown[]) => unknown)(
+        strings,
+        ...values,
+      );
+      // The cycle's full read answers with no rows, then waits while the row is enabled.
+      if (q.includes('FROM css_stations s') && only == null && !held) {
+        held = true;
+        return Promise.resolve(result).then(async (rows) => {
+          await fullRead.promise;
+          return rows;
+        });
+      }
+      return result;
+    }) as unknown as postgres.Sql;
+    const factory = plainFactory();
+    const manager = new SimulatorManager(sql, makePubsub(), factory);
+
+    const syncing = sync(manager);
+    state.rows.push({ id: 'pk1', station_id: 'CS-1' });
+    await manager.handleCommand(comeOnline('CS-1'));
+    expect(manager.simulatorCount).toBe(1);
+    fullRead.resolve();
+    await syncing;
+
+    expect(manager.simulatorCount).toBe(1);
+
+    // The next cycle reads the row and keeps it; once the row is disabled, it is stopped.
+    await sync(manager);
+    expect(manager.simulatorCount).toBe(1);
+    state.rows.length = 0;
+    await sync(manager);
+    expect(manager.simulatorCount).toBe(0);
+  });
+});
+
+describe('SimulatorManager client certificate probe', () => {
+  async function probe(): Promise<unknown[]> {
+    const SimulatorManager = await loadManagerClass();
+    const pubsub = makePubsub();
+    const manager = new SimulatorManager(makeSql({ rows: [], evses: [] }), pubsub);
+    await manager.handleCommand(
+      JSON.stringify({ commandId: 'p1', stationId: 'CS-1', action: 'clientCertificateStatus' }),
+    );
+    return results(pubsub);
+  }
+
+  it('answers available when the simulator deployment holds a client certificate and key', async () => {
+    mocks.config.CSS_CLIENT_CERT_PEM = 'ENV-CERT';
+    mocks.config.CSS_CLIENT_KEY_PEM = 'ENV-KEY';
+    expect(await probe()).toEqual([{ commandId: 'p1', success: true, data: { available: true } }]);
+  });
+
+  it('answers not available without a key in env', async () => {
+    mocks.config.CSS_CLIENT_CERT_PEM = 'ENV-CERT';
+    expect(await probe()).toEqual([{ commandId: 'p1', success: true, data: { available: false } }]);
   });
 });

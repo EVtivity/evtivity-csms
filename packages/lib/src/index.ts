@@ -12,6 +12,7 @@ export {
 
 export { withLock } from './redis-lock.js';
 export { isAllowedSimulatorTarget } from './simulator-target.js';
+export { SIMULATOR_CLIENT_CERTIFICATE_PROBE } from './simulator-commands.js';
 export { aiArgsHash, canonicalJson } from './canonical-json.js';
 export type { WithLockOptions, WithLockResult } from './redis-lock.js';
 

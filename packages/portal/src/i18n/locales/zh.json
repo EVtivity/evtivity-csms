@@ -1026,6 +1026,7 @@
     "STATION_SECURITY_ROUTE_REQUIRED": "充电桩安全配置文件和网络配置文件须通过 PATCH /v1/stations/:id 更改，不能使用配置模板",
     "DATA_PLAN_SETTING_IN_TEMPLATE": "心跳和电表值设置来自 设置 > 集成与功能 > OCPP 和充电桩的数据套餐，不能来自配置模板",
     "TOKEN_ALREADY_CHARGING": "此 RFID 卡已有进行中的充电会话",
+    "SIMULATOR_CLIENT_CERTIFICATE_REQUIRED": "此模拟器使用安全配置文件 3，但其充电站记录和模拟器部署中都没有客户端证书，因此无法连接",
     "TOKEN_BLOCKED_BY_OPERATOR": "此卡已被运营商停用。请联系运营商重新启用。",
     "SESSION_NO_VEHICLE_ID": "充电桩未为此会话发送车辆标识。",
     "VEHICLE_BLOCKED_BY_OPERATOR": "运营商已阻止此车辆使用 Autocharge。请联系运营商解除阻止。",

@@ -5334,6 +5334,7 @@
     "CHARGING_PROFILE_LOAD_MANAGED": "Das Lastmanagement legt das Limit dieser Ladestation fest. Verwenden Sie ein ChargingStationMaxProfile mit Stack-Level 0 und einer anderen ID als der des Lastmanagement-Profils.",
     "STATION_SECURITY_ROUTE_REQUIRED": "Sicherheitsprofile und Netzwerkprofile von Ladestationen werden mit PATCH /v1/stations/:id geaendert, nicht mit einer Konfigurationsvorlage",
     "TOKEN_ALREADY_CHARGING": "Diese RFID-Karte hat bereits einen aktiven Ladevorgang",
+    "SIMULATOR_CLIENT_CERTIFICATE_REQUIRED": "Dieser Simulator verwendet Sicherheitsprofil 3 und hat weder im Stationsdatensatz noch in der Simulator-Bereitstellung ein Client-Zertifikat, daher kann er sich nicht verbinden",
     "TOKEN_BLOCKED_BY_OPERATOR": "Der Betreiber hat diese Karte deaktiviert. Wenden Sie sich an den Betreiber, um sie wieder zu aktivieren.",
     "SESSION_NO_VEHICLE_ID": "Die Ladestation hat für diesen Ladevorgang keine Fahrzeugkennung gesendet.",
     "VEHICLE_BLOCKED_BY_OPERATOR": "Der Betreiber hat Autocharge für dieses Fahrzeug gesperrt. Wenden Sie sich an den Betreiber, um es zu entsperren.",

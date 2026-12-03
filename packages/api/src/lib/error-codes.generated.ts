@@ -377,6 +377,7 @@ export const ERROR_CODES = {
   SIM_PROVIDER_RATE_LIMITED: 'SIM_PROVIDER_RATE_LIMITED',
   SIM_RESET_UNAVAILABLE: 'SIM_RESET_UNAVAILABLE',
   SIM_TEST_UNAVAILABLE: 'SIM_TEST_UNAVAILABLE',
+  SIMULATOR_CLIENT_CERTIFICATE_REQUIRED: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
   SITE_HAS_STATIONS: 'SITE_HAS_STATIONS',
   SITE_NOT_FOUND: 'SITE_NOT_FOUND',
   SITE_PAYMENT_CONFIG_IN_USE: 'SITE_PAYMENT_CONFIG_IN_USE',
@@ -835,6 +836,7 @@ export type ErrorCode =
   | 'SIM_PROVIDER_RATE_LIMITED'
   | 'SIM_RESET_UNAVAILABLE'
   | 'SIM_TEST_UNAVAILABLE'
+  | 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED'
   | 'SITE_HAS_STATIONS'
   | 'SITE_NOT_FOUND'
   | 'SITE_PAYMENT_CONFIG_IN_USE'
@@ -1360,6 +1362,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SIM_PROVIDER_RATE_LIMITED: 'Too many SIM requests, try again later',
   SIM_RESET_UNAVAILABLE: 'The network reset cannot be started right now. Try again in a minute',
   SIM_TEST_UNAVAILABLE: 'The connection test cannot run right now. Try again in a minute',
+  SIMULATOR_CLIENT_CERTIFICATE_REQUIRED:
+    'This simulator uses security profile 3 and has no client certificate, on its station record or in the simulator deployment, so it cannot connect',
   SITE_HAS_STATIONS: 'Cannot delete site with stations. Remove or reassign stations first.',
   SITE_NOT_FOUND: 'Site not found',
   SITE_PAYMENT_CONFIG_IN_USE:

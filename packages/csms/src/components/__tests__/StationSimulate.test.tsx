@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const { postMock, getMock } = vi.hoisted(() => ({
+const { postMock, getMock, toastMock } = vi.hoisted(() => ({
+  toastMock: vi.fn(),
   postMock: vi.fn<(path: string, body: unknown) => Promise<unknown>>(() =>
     Promise.resolve({ commandId: 'c1' }),
   ),
@@ -19,11 +20,19 @@ const { postMock, getMock } = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
+    // An error code key reads as translated text, as in a real locale.
     t: (key: string, opts?: Record<string, unknown>) =>
-      opts != null && 'type' in opts ? `${key}:${String(opts['type'])}` : key,
+      key.startsWith('errors.')
+        ? `translated ${key}`
+        : opts != null && 'type' in opts
+          ? `${key}:${String(opts['type'])}`
+          : key,
   }),
 }));
-vi.mock('@/lib/api', () => ({ api: { post: postMock, get: getMock } }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { post: postMock, get: getMock },
+}));
 vi.mock('@/components/SimulateTokenPicker', () => ({
   SimulateTokenPicker: ({ onPick }: { onPick: (v: string) => void }) => (
     <button
@@ -36,8 +45,9 @@ vi.mock('@/components/SimulateTokenPicker', () => ({
     </button>
   ),
 }));
-vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { ApiError } from '@/lib/api';
 import { StationSimulate } from '../StationSimulate';
 
 function renderTab(ocppProtocol: string, isOnline = true, status = 'available'): void {
@@ -63,6 +73,7 @@ function openEventDialog(): HTMLElement {
 afterEach(() => {
   cleanup();
   postMock.mockClear();
+  toastMock.mockClear();
   postMock.mockImplementation(() => Promise.resolve({ commandId: 'c1' }));
   getMock.mockReset();
   getMock.mockImplementation(() => Promise.resolve({ data: [], total: 0 }));
@@ -248,7 +259,9 @@ describe('StationSimulate', () => {
 
   it('keeps the dialog open and shows the error inside it when the send fails', async () => {
     postMock.mockImplementation(() =>
-      Promise.reject(Object.assign(new Error('x'), { body: { error: 'Station not running' } })),
+      Promise.reject(
+        new ApiError(400, { error: 'Station not running', code: 'CSS_ACTION_REJECTED' }),
+      ),
     );
     renderTab('ocpp2.1');
     const dialog = openEventDialog();
@@ -276,5 +289,27 @@ describe('StationSimulate', () => {
       screen.getByRole<HTMLButtonElement>('button', { name: 'simulate.sendSecurityEvent' })
         .disabled,
     ).toBe(true);
+  });
+
+  it('offers Come Online on an offline station and shows the translated refusal', async () => {
+    postMock.mockImplementation(() =>
+      Promise.reject(
+        new ApiError(409, {
+          error: 'This simulator uses security profile 3 and has no client certificate',
+          code: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
+        }),
+      ),
+    );
+    renderTab('ocpp2.1', false);
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'simulate.comeOnline' });
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'simulate.comeOnline: translated errors.SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
+        variant: 'destructive',
+      });
+    });
+    expect(postMock).toHaveBeenCalledWith('/v1/css/actions/comeOnline', { stationId: 'CS-1' });
   });
 });

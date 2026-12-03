@@ -4,7 +4,9 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { api } from '@/lib/api';
+import type { TFunction } from 'i18next';
+import { api, getApiErrorCode } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import {
   simulateRequest,
@@ -99,10 +101,7 @@ export function useSimulateAction(stationId: string): {
       variables.onSent?.();
     },
     onError: (err: unknown, variables) => {
-      const message =
-        err != null && typeof err === 'object' && 'body' in err
-          ? ((err as { body: { error?: string } }).body.error ?? t('simulate.actionFailed'))
-          : t('simulate.actionFailed');
+      const message = simulateErrorMessage(err, t);
       setActiveAction(null);
       if (variables.onFailed != null) {
         variables.onFailed(message);
@@ -176,4 +175,14 @@ export function useSimulateAction(stationId: string): {
       setTokenError(null);
     },
   };
+}
+
+// The simulator's own refusal ("Cable not plugged in") is shown as it is sent;
+// every other API error shows its translated code.
+export function simulateErrorMessage(err: unknown, t: TFunction): string {
+  if (getApiErrorCode(err) === 'CSS_ACTION_REJECTED') {
+    const body = (err as { body?: { error?: unknown } }).body;
+    if (typeof body?.error === 'string' && body.error !== '') return body.error;
+  }
+  return getErrorMessage(err, t, 'simulate.actionFailed');
 }
