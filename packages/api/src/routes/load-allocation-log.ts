@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import {
   db,
   chargingSessions,
@@ -53,6 +53,20 @@ const rangeFields = {
 };
 
 const rangeQuery = z.object(rangeFields);
+
+/** The session and tariff table pages by session, newest first. */
+const TIMELINE_PAGE_SIZE = 20;
+const timelineQuery = z.object({
+  ...rangeFields,
+  page: z.coerce.number().int().min(1).default(1).describe('Page number (1-based)'),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(TIMELINE_PAGE_SIZE)
+    .describe('Sessions per page (max 100)'),
+});
 
 const listQuery = z.object({
   ...rangeFields,
@@ -195,7 +209,8 @@ const timelineResponse = z
           })
           .loose(),
       )
-      .describe('Each session of the site in the range, split at its tariff segments'),
+      .describe('The sessions of this page, newest first, each split at its tariff segments'),
+    total: z.number().describe('Sessions of the site that overlap the range'),
   })
   .loose();
 
@@ -749,20 +764,27 @@ export function loadAllocationLogRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Load Management'],
         summary: 'Get the session and tariff timeline of the allocation chart',
-        description: `The sessions of this site (their own site) that overlap the range (at most ${String(LOAD_ALLOCATION_MAX_RANGE_DAYS)} days), split at their tariff segments. Needs sessions:read; tariffName needs pricing:read (null otherwise).`,
+        description: `The sessions of this site (their own site) that overlap the range (at most ${String(LOAD_ALLOCATION_MAX_RANGE_DAYS)} days), newest first and paged, each split at its tariff segments; total counts the sessions. Needs sessions:read; tariffName needs pricing:read (null otherwise).`,
         operationId: 'getSiteLoadAllocationSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteParams),
-        querystring: zodSchema(rangeQuery),
+        querystring: zodSchema(timelineQuery),
         response: { 200: itemResponse(timelineResponse), 400: RANGE_ERRORS, 404: SITE_NOT_FOUND },
       },
     },
     async (request, reply) => {
       const siteId = await siteOfRequest(request, reply);
       if (siteId == null) return;
-      const range = await readRange(request.query as z.infer<typeof rangeQuery>, reply);
+      const query = request.query as z.infer<typeof timelineQuery>;
+      const range = await readRange(query, reply);
       if (range == null) return;
-      const [masks, sessions] = await Promise.all([
+      const inRange = and(
+        eq(chargingSessions.siteId, siteId),
+        isOperatorStation(),
+        lt(chargingSessions.startedAt, range.to),
+        or(isNull(chargingSessions.endedAt), gte(chargingSessions.endedAt, range.from)),
+      );
+      const [masks, sessions, countRows] = await Promise.all([
         readMasks(request),
         db
           .select({
@@ -781,16 +803,15 @@ export function loadAllocationLogRoutes(app: FastifyInstance): void {
           .leftJoin(evses, eq(evses.id, chargingSessions.evseId))
           .leftJoin(stationUnits, eq(stationUnits.id, evses.unitId))
           .leftJoin(tariffs, eq(tariffs.id, chargingSessions.tariffId))
-          .where(
-            and(
-              eq(chargingSessions.siteId, siteId),
-              isOperatorStation(),
-              lt(chargingSessions.startedAt, range.to),
-              or(isNull(chargingSessions.endedAt), gte(chargingSessions.endedAt, range.from)),
-            ),
-          )
-          .orderBy(asc(chargingSessions.startedAt), asc(chargingSessions.id))
-          .limit(5000),
+          .where(inRange)
+          .orderBy(desc(chargingSessions.startedAt), desc(chargingSessions.id))
+          .limit(query.limit)
+          .offset((query.page - 1) * query.limit),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(chargingSessions)
+          .innerJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
+          .where(inRange),
       ]);
       const ids = sessions.map((s) => s.id);
       const segments =
@@ -809,6 +830,7 @@ export function loadAllocationLogRoutes(app: FastifyInstance): void {
               .where(inArray(sessionTariffSegments.sessionId, ids));
       return {
         parts: buildSessionTimeline(sessions, segments, masks.pricing),
+        total: countRows[0]?.count ?? 0,
       };
     },
   );

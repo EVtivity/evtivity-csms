@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import type { ApexOptions } from 'apexcharts';
@@ -155,6 +155,45 @@ describe('AllocationChart', () => {
     expect(get.mock.calls.some(([url]) => String(url).includes('/allocations/sessions?'))).toBe(
       true,
     );
+  });
+
+  it('pages the session table and starts at page 1 for another range', async () => {
+    const base = get.getMockImplementation();
+    get.mockImplementation((url: string) =>
+      url.includes('/allocations/sessions')
+        ? Promise.resolve({
+            parts: [
+              {
+                sessionId: 'ses_1',
+                stationId: 'sta_1',
+                stationOcppId: 'CS-1',
+                evseNumber: 2,
+                unitName: null,
+                from: new Date(T0).toISOString(),
+                to: null,
+                tariffName: null,
+                maxCurrentA: null,
+              },
+            ],
+            total: 45,
+          })
+        : ((base?.(url) as Promise<unknown> | undefined) ?? Promise.resolve({})),
+    );
+    const sessionUrls = () =>
+      get.mock.calls.map(([url]) => String(url)).filter((u) => u.includes('/allocations/sessions'));
+    renderChart();
+    expect(await screen.findByRole('button', { name: 'common.next' })).toBeTruthy();
+    expect(sessionUrls().at(-1)).toContain('page=1&limit=20');
+    fireEvent.click(screen.getByRole('button', { name: 'common.next' }));
+    await waitFor(() => {
+      expect(sessionUrls().at(-1)).toContain('page=2&limit=20');
+    });
+    fireEvent.change(screen.getByLabelText('loadManagement.chart.range'), {
+      target: { value: '6h' },
+    });
+    await waitFor(() => {
+      expect(sessionUrls().at(-1)).toContain('page=1&limit=20');
+    });
   });
 
   it('reads no timeline without sessions:read', async () => {

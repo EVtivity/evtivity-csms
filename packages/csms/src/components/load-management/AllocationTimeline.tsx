@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
+import { Pagination } from '@/components/ui/pagination';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
 
@@ -34,6 +35,9 @@ interface AllocationTimelineProps {
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
+  page: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
 }
 
 const COLUMNS = 5;
@@ -44,6 +48,9 @@ export function AllocationTimeline({
   isLoading,
   isError,
   onRetry,
+  page,
+  totalPages,
+  onPageChange,
 }: AllocationTimelineProps): React.JSX.Element {
   const { t } = useTranslation();
   const where = (p: TimelinePart): string =>
@@ -109,6 +116,7 @@ export function AllocationTimeline({
           </TableBody>
         </Table>
       </div>
+      <Pagination page={page} totalPages={totalPages} onPageChange={onPageChange} />
     </div>
   );
 }

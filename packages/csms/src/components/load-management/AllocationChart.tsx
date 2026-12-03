@@ -9,7 +9,7 @@
 import { useMemo, useState } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Select } from '@/components/ui/select';
@@ -40,6 +40,9 @@ import {
 } from './allocation-chart-data';
 import { AllocationTimeline, type TimelinePart } from './AllocationTimeline';
 
+/** Sessions per page of the session and tariff table. */
+const TIMELINE_PAGE_SIZE = 20;
+
 const RANGES = { '6h': 6, '24h': 24, '7d': 168 } as const;
 type RangeKey = keyof typeof RANGES;
 
@@ -64,8 +67,11 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
   const mode = isDark ? 'dark' : 'light';
   const canReadSessions = useHasPermission('sessions:read');
   const [rangeKey, setRangeKey] = useState<RangeKey>('24h');
+  // The session table page; another range starts at page 1 again.
+  const [timelinePage, setTimelinePage] = useState({ rangeKey, page: 1 });
   const range = rangeOf(rangeKey, Date.now());
   const params = new URLSearchParams(range).toString();
+  const requestedPage = timelinePage.rangeKey === rangeKey ? timelinePage.page : 1;
 
   const seriesQuery = useQuery({
     queryKey: ['sites', siteId, 'load-management', 'allocations', 'series', range.from, range.to],
@@ -76,14 +82,33 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
     staleTime: 10_000,
   });
   const timelineQuery = useQuery({
-    queryKey: ['sites', siteId, 'load-management', 'allocations', 'sessions', range.from, range.to],
+    queryKey: [
+      'sites',
+      siteId,
+      'load-management',
+      'allocations',
+      'sessions',
+      range.from,
+      range.to,
+      requestedPage,
+    ],
     queryFn: () =>
-      api.get<{ parts: TimelinePart[] }>(
-        `/v1/sites/${siteId}/load-management/allocations/sessions?${params}`,
+      api.get<{ parts: TimelinePart[]; total?: number }>(
+        `/v1/sites/${siteId}/load-management/allocations/sessions?${params}&page=${String(requestedPage)}&limit=${String(TIMELINE_PAGE_SIZE)}`,
       ),
     staleTime: 10_000,
     enabled: canReadSessions,
+    placeholderData: keepPreviousData,
   });
+  const timelineTotalPages = Math.max(
+    1,
+    Math.ceil((timelineQuery.data?.total ?? 0) / TIMELINE_PAGE_SIZE),
+  );
+  // A list that shrank past the page shows its last page.
+  const shownPage = Math.min(requestedPage, timelineTotalPages);
+  if (shownPage !== requestedPage && !timelineQuery.isPlaceholderData) {
+    setTimelinePage({ rangeKey, page: shownPage });
+  }
 
   const endMs = new Date(range.to).getTime();
   const chartSeries = useMemo(
@@ -250,6 +275,11 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
           isError={timelineQuery.isError}
           onRetry={() => {
             void timelineQuery.refetch();
+          }}
+          page={shownPage}
+          totalPages={timelineTotalPages}
+          onPageChange={(page) => {
+            setTimelinePage({ rangeKey, page });
           }}
         />
       )}
