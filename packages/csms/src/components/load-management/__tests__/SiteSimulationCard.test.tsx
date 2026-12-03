@@ -16,7 +16,7 @@ const { apiMock, permissions } = vi.hoisted(() => {
   }));
   return {
     apiMock: { get: vi.fn(), post: vi.fn() },
-    permissions: new Set<string>(['stations:write', 'loadManagement:write']),
+    permissions: new Set<string>(['stations:write', 'loadManagement:write', 'drivers:read']),
   };
 });
 
@@ -32,12 +32,39 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
 });
+vi.mock('@/components/driver-combobox', () => ({
+  DriverCombobox: ({
+    id,
+    value,
+    onSelect,
+  }: {
+    id: string;
+    value: { id: string; name: string } | null;
+    onSelect: (d: { id: string; name: string } | null) => void;
+  }) => (
+    <button
+      type="button"
+      id={id}
+      onClick={() => {
+        onSelect({ id: 'drv_1', name: 'Ana Lee' });
+      }}
+    >
+      {value?.name ?? 'pick'}
+    </button>
+  ),
+}));
 vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
   return { ...actual, useHasPermission: (perm: string) => permissions.has(perm) };
 });
 
-import { SiteSimulationCard, carsError, type SiteSimulationState } from '../SiteSimulationCard';
+import {
+  SiteSimulationCard,
+  carsError,
+  carsInput,
+  maxCars,
+  type SiteSimulationState,
+} from '../SiteSimulationCard';
 
 const available: SiteSimulationState = {
   available: true,
@@ -48,8 +75,10 @@ const available: SiteSimulationState = {
   run: null,
 };
 
-function renderCard(state: SiteSimulationState): void {
-  apiMock.get.mockResolvedValue(state);
+function renderCard(state: SiteSimulationState, driverCards = 3): void {
+  apiMock.get.mockImplementation((url: string) =>
+    Promise.resolve(url.includes('driverId=') ? { ...state, driverCards } : state),
+  );
   apiMock.post.mockResolvedValue({});
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -63,7 +92,14 @@ beforeEach(() => {
   permissions.clear();
   permissions.add('stations:write');
   permissions.add('loadManagement:write');
+  permissions.add('drivers:read');
 });
+
+async function pickDriver(): Promise<void> {
+  fireEvent.click(await screen.findByLabelText('loadManagement.simulation.driver'));
+  await screen.findByText('Ana Lee');
+  await screen.findByText(/loadManagement.simulation.carsHintDriver/);
+}
 
 afterEach(() => {
   cleanup();
@@ -78,7 +114,80 @@ describe('carsError', () => {
   });
 });
 
+describe('maxCars', () => {
+  it('caps the cars at the EVSEs and, once known, the driver cards', () => {
+    expect(maxCars(4, null)).toBe(4);
+    expect(maxCars(4, 2)).toBe(2);
+    expect(maxCars(2, 5)).toBe(2);
+  });
+});
+
 describe('SiteSimulationCard', () => {
+  it('shows nothing without the driver read permission', () => {
+    permissions.delete('drivers:read');
+    renderCard(available);
+    expect(screen.queryByTestId('site-simulation')).toBeNull();
+    expect(apiMock.get).not.toHaveBeenCalled();
+  });
+
+  it('names a site with real stations and one published to roaming partners', async () => {
+    renderCard({ ...available, available: false, reason: 'real_stations' });
+    await screen.findByText('loadManagement.simulation.reasonRealStations');
+    cleanup();
+    renderCard({ ...available, available: false, reason: 'roaming_published' });
+    await screen.findByText('loadManagement.simulation.reasonRoamingPublished');
+  });
+
+  it('starts with the simulator test driver by default, and a picked driver replaces it', async () => {
+    renderCard({ ...available, defaultDriver: { id: 'drv_sim', name: 'Simulator Test Driver' } });
+    expect(await screen.findByText('Simulator Test Driver')).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/sit_a/simulation?driverId=drv_sim');
+    });
+    await screen.findByText(/loadManagement.simulation.carsHintDriver/);
+    fireEvent.click(screen.getByRole('button', { name: /loadManagement.simulation.start/ }));
+    await vi.waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith('/v1/sites/sit_a/simulation', {
+        driverId: 'drv_sim',
+        cars: 1,
+        runMinutes: 120,
+      });
+    });
+    fireEvent.click(screen.getByLabelText('loadManagement.simulation.driver'));
+    expect(await screen.findByText('Ana Lee')).toBeTruthy();
+  });
+
+  it('refuses a start without a driver', async () => {
+    renderCard(available);
+    fireEvent.click(await screen.findByRole('button', { name: /loadManagement.simulation.start/ }));
+    expect(await screen.findByText('loadManagement.simulation.driverRequired')).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses a driver without an active RFID card', async () => {
+    renderCard(available, 0);
+    await pickDriver();
+    await vi.waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/sit_a/simulation?driverId=drv_1');
+    });
+    fireEvent.click(screen.getByRole('button', { name: /loadManagement.simulation.start/ }));
+    expect(await screen.findByText('loadManagement.simulation.noDriverCards')).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
+  it("caps the cars at the driver's cards", async () => {
+    renderCard(available, 2);
+    await pickDriver();
+    const cars = await screen.findByLabelText('loadManagement.simulation.cars');
+    await vi.waitFor(() => {
+      expect(cars.getAttribute('max')).toBe('2');
+    });
+    fireEvent.change(cars, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: /loadManagement.simulation.start/ }));
+    expect(await screen.findByText(/loadManagement.simulation.carsRange/)).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+  });
+
   it('shows nothing without both permissions and reads nothing', () => {
     permissions.delete('loadManagement:write');
     renderCard(available);
@@ -106,8 +215,9 @@ describe('SiteSimulationCard', () => {
     expect(start.hasAttribute('disabled')).toBe(true);
   });
 
-  it('starts a run with the car count and run length', async () => {
+  it('starts a run with the driver, car count and run length', async () => {
     renderCard(available);
+    await pickDriver();
     const cars = await screen.findByLabelText('loadManagement.simulation.cars');
     fireEvent.change(cars, { target: { value: '3' } });
     fireEvent.change(screen.getByLabelText('loadManagement.simulation.runLength'), {
@@ -116,14 +226,28 @@ describe('SiteSimulationCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /loadManagement.simulation.start/ }));
     await vi.waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith('/v1/sites/sit_a/simulation', {
+        driverId: 'drv_1',
         cars: 3,
         runMinutes: 30,
       });
     });
   });
 
-  it('refuses more cars than EVSEs without a request', async () => {
+  it('never holds a negative, decimal or signed car count', async () => {
+    expect(carsInput('-3')).toBe('3');
+    expect(carsInput('2.5')).toBe('25');
+    expect(carsInput('1e2')).toBe('12');
     renderCard(available);
+    const cars = await screen.findByLabelText('loadManagement.simulation.cars');
+    expect(cars.getAttribute('min')).toBe('1');
+    expect(cars.getAttribute('step')).toBe('1');
+    fireEvent.change(cars, { target: { value: '-2' } });
+    expect((cars as HTMLInputElement).value).toBe('2');
+  });
+
+  it('refuses more cars than EVSEs without a request', async () => {
+    renderCard(available, 10);
+    await pickDriver();
     const cars = await screen.findByLabelText('loadManagement.simulation.cars');
     fireEvent.change(cars, { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: /loadManagement.simulation.start/ }));

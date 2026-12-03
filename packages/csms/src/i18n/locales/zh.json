@@ -963,7 +963,14 @@
       "transformerLoad": "容量的 {{percent}}%",
       "supplyCredit": "供电 {{kw}} kW",
       "supplyNoReading": "无最新读数",
-      "evsePlateHover": "EVSE {{n}}，{{types}}"
+      "evsePlateHover": "EVSE {{n}}，{{types}}",
+      "loadView": {
+        "button": "负载管理",
+        "title": "负载管理",
+        "close": "关闭负载管理",
+        "noStations": "此充电站没有充电桩接入电路。",
+        "open": "打开负载管理"
+      }
     },
     "layoutState": {
       "faulted": "故障",
@@ -2172,7 +2179,9 @@
     "distanceUnitMiles": "英里",
     "distanceUnitKm": "公里",
     "distanceUnitHelp": "用于驾驶员门户和应用中的距离。",
-    "timezoneHelp": "用于驾驶员门户、应用和通知中的时间。"
+    "timezoneHelp": "用于驾驶员门户、应用和通知中的时间。",
+    "simulatorOnly": "仅限模拟器",
+    "simulatorOnlyHint": "模拟器测试驾驶员：其 RFID 卡只能在模拟充电桩充电，不能在真实充电桩或合作伙伴网络充电。"
   },
   "transactions": {
     "title": "交易记录",
@@ -5411,7 +5420,8 @@
       "sessions": "会话",
       "sustainability": "可持续性",
       "driverActivity": "驾驶员活动",
-      "nevi": "NEVI合规"
+      "nevi": "NEVI合规",
+      "tariffUsage": "费率使用"
     },
     "formats": {
       "csv": "CSV",
@@ -6061,7 +6071,15 @@
       "ResetOrReboot": "充电桩已重置或重启",
       "MaintenanceLoginAccepted": "维护登录成功",
       "FirmwareUpdated": "固件已更新"
-    }
+    },
+    "carAcLimit": "车辆交流限值 (A)",
+    "carAcLimitHelp": "模拟车辆在交流 EVSE 上每相取用的最大电流，随插入一起发送。无论充电桩允许多少，车辆都不会超过此值。留空表示不限制车辆。",
+    "carDcLimit": "车辆直流限值 (kW)",
+    "carDcLimitHelp": "模拟车辆在直流 EVSE 上取用的最大功率，随插入一起发送。电量超过 80% 后从此值开始降低。留空表示不限制车辆。",
+    "carLimitRange": "请输入 {{min}} 到 {{max}} 之间的数字，或留空。",
+    "pickDriverCard": "选择驾驶员的 RFID 卡",
+    "driver": "驾驶员",
+    "noDriverCards": "该驾驶员没有 RFID 卡。"
   },
   "loadManagement": {
     "allocationStrategy": "分配策略",
@@ -6434,7 +6452,8 @@
     "continuousLoadAppliedOnePhase": "已应用 {{percent}}% 持续负载（{{source}}），{{voltage}} V，单相",
     "continuousLoadAppliedThreePhases": "已应用 {{percent}}% 持续负载（{{source}}），{{voltage}} V，三相",
     "tabs": {
-      "live": "充电桩实时视图"
+      "live": "实时视图",
+      "allocation": "分配"
     },
     "live": {
       "description": "每个有充电会话的充电桩的实时情况：负载管理为其设定的限值、决定限值的原因，以及每个会话的费率和驾驶员。",
@@ -6454,7 +6473,7 @@
     },
     "simulation": {
       "title": "自动模拟",
-      "description": "模拟车辆在此充电站的模拟器充电桩充电：每辆车充电 5 到 30 分钟后离开，另一辆车接替，直到运行结束。不会使用充电站的真实充电桩。会话按充电站费率计费，充电站没有费率时免费。",
+      "description": "模拟车辆使用您选择的司机的 RFID 卡在本充电站的模拟充电桩充电：每辆车充电 5 到 30 分钟后离开，由另一辆车接替，直到运行结束。运行需要充电站只有模拟充电桩，且未发布给漫游合作伙伴。会话按充电站资费计费，充电站没有资费时免费。",
       "cars": "同时车辆数",
       "carsHint": "同时充电的模拟车辆数，最多 {{evses}} 辆，模拟器充电桩的每个 EVSE 一辆。",
       "carsRange": "请输入 1 到 {{evses}} 的整数。",
@@ -6470,7 +6489,14 @@
       "stopDescription": "不再启动新的模拟车辆，正在充电的模拟车辆将停止并拔出。",
       "reasonNoStations": "此充电站没有模拟器充电桩。",
       "reasonOffline": "此充电站没有在线的模拟器充电桩。请启动模拟器后重试。",
-      "reasonLivePayments": "支付提供商处理真实付款，因此无法运行模拟。请使用模拟提供商或测试账户。"
+      "reasonLivePayments": "支付提供商处理真实付款，因此无法运行模拟。请使用模拟提供商或测试账户。",
+      "driver": "司机",
+      "driverHint": "模拟车辆使用该司机的有效 RFID 卡充电，每张 RFID 卡同一时间只用于一辆车。这些会话计为该司机的会话。",
+      "driverRequired": "请选择一位司机。",
+      "noDriverCards": "该司机没有有效的 RFID 卡。请添加一张，或选择其他司机。",
+      "carsHintDriver": "同时充电的模拟车辆数量：最多为模拟充电桩的 {{evses}} 个 EVSE 和该司机的 {{cards}} 张有效 RFID 卡，因为每张 RFID 卡同一时间只给一辆车充电。",
+      "reasonRealStations": "该充电站有非模拟充电桩。模拟只能在只有模拟充电桩的充电站运行。",
+      "reasonRoamingPublished": "该充电站已发布给漫游合作伙伴。请在漫游位置页面取消发布后再运行模拟。"
     }
   },
   "ai": {

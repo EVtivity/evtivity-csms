@@ -1,0 +1,147 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useId } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { Gauge, X } from 'lucide-react';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/content-state';
+import { PowerBar } from '@/components/load-management/PowerBar';
+import { cn } from '@/lib/utils';
+import {
+  LAYOUT_CHIP_FRAME_CLASS,
+  LAYOUT_CHIP_ICON_CLASS,
+  LAYOUT_CHIP_ITEM_CLASS,
+} from './layout-chip';
+import type { HierarchyLinkNode } from './site-layout-links';
+import type { LoadManagementStation } from './site-layout-data';
+
+/** The chip that opens the load management window, styled like the Live OCPP button. */
+export function LayoutLoadButton({
+  open,
+  onToggle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  const label = t('sites.layoutView.loadView.button');
+  return (
+    <button
+      type="button"
+      className={cn(
+        LAYOUT_CHIP_FRAME_CLASS,
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      )}
+      aria-pressed={open}
+      title={label}
+      data-testid="layout-load-toggle"
+      onClick={onToggle}
+    >
+      <span className={cn(LAYOUT_CHIP_ITEM_CLASS, open && 'bg-accent')}>
+        <Gauge className={LAYOUT_CHIP_ICON_CLASS} aria-hidden="true" />
+        <span className="max-sm:sr-only">{label}</span>
+      </span>
+    </button>
+  );
+}
+
+/** The stations of the window: the selected one alone, else all of them by OCPP id. */
+export function loadWindowStations(
+  stations: readonly LoadManagementStation[],
+  focusId: string | null,
+): LoadManagementStation[] {
+  const focused = focusId == null ? [] : stations.filter((s) => s.id === focusId);
+  if (focused.length > 0) return focused;
+  return [...stations].sort((a, b) =>
+    a.stationId.localeCompare(b.stationId, undefined, { numeric: true }),
+  );
+}
+
+interface LayoutLoadWindowProps {
+  siteId: string;
+  stations: readonly LoadManagementStation[];
+  roots: readonly HierarchyLinkNode[];
+  /** The selected station's database id: the window shows it alone. */
+  focusId: string | null;
+  onClose: () => void;
+}
+
+/**
+ * A simplified load management view over the 3D layout: the draw of each top
+ * level transformer or panel against its capacity, then each station's draw,
+ * allocated limit and maximum. Read only; the Load Management tab has the rest.
+ */
+export function LayoutLoadWindow({
+  siteId,
+  stations,
+  roots,
+  focusId,
+  onClose,
+}: LayoutLoadWindowProps): React.JSX.Element {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const shown = loadWindowStations(stations, focusId);
+  const focused = shown.length === 1 && shown[0]?.id === focusId;
+  return (
+    <section
+      aria-labelledby={titleId}
+      data-testid="layout-load-window"
+      className="pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex max-h-[calc(100%-6.5rem)] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-lg sm:right-auto sm:w-[26rem] sm:max-w-[calc(100%-1.5rem)]"
+    >
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5">
+        <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
+          <Gauge className="h-4 w-4" aria-hidden="true" />
+          {t('sites.layoutView.loadView.title')}
+        </h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('sites.layoutView.loadView.close')}
+          title={t('sites.layoutView.loadView.close')}
+          onClick={onClose}
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3">
+        {!focused &&
+          roots.map((node) => (
+            <div key={node.id} data-testid={`layout-load-node-${node.id}`}>
+              <PowerBar
+                label={node.name}
+                currentKw={node.currentDrawKw ?? 0}
+                limitKw={node.maxContinuousKw}
+                maxKw={node.maxContinuousKw}
+              />
+            </div>
+          ))}
+        {shown.length === 0 ? (
+          <EmptyState>{t('sites.layoutView.loadView.noStations')}</EmptyState>
+        ) : (
+          shown.map((s) => (
+            <div key={s.id} data-testid={`layout-load-station-${s.stationId}`}>
+              <PowerBar
+                label={s.stationId}
+                currentKw={s.currentDrawKw}
+                limitKw={s.allocatedLimitKw ?? 0}
+                maxKw={s.stationMaxKw ?? 0}
+                colorScale="limit"
+              />
+            </div>
+          ))
+        )}
+      </div>
+      <div className="border-t px-3 py-2">
+        <Link
+          to={`/sites/${siteId}?tab=load-management`}
+          className={buttonVariants({ variant: 'link', size: 'xs' })}
+        >
+          {t('sites.layoutView.loadView.open')}
+        </Link>
+      </div>
+    </section>
+  );
+}

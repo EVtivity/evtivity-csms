@@ -134,7 +134,9 @@
       "paymentSource": "Payment Source",
       "reason": "Reason",
       "failedReason": "Failed Reason",
-      "resultTruncated": "Result truncated"
+      "resultTruncated": "Result truncated",
+      "pricingGroup": "Pricing Group",
+      "tariff": "Tariff"
     },
     "failedAnalysis": "Failed Session Analysis",
     "truncated": "Showing first {limit} sessions; narrow the date range to see the rest.",
@@ -219,5 +221,26 @@
       "kgCo2": "{value} kg CO₂",
       "gallons": "{value} gallons"
     }
+  },
+  "tariffUsage": {
+    "title": "Tariff Usage Report",
+    "sheets": {
+      "tariffUsage": "Tariff Usage"
+    },
+    "columns": {
+      "pricingGroup": "Pricing Group",
+      "tariff": "Tariff",
+      "chargingTimeH": "Charging Time (h)",
+      "chargingTime": "Charging Time (h)",
+      "charged": "Charged",
+      "currency": "Currency"
+    },
+    "summary": {
+      "tariffs": "Tariffs",
+      "totalSessions": "Total Sessions",
+      "totalEnergy": "Total Energy"
+    },
+    "noPricingGroup": "No Pricing Group",
+    "noTariff": "No Tariff"
   }
 }

@@ -101,6 +101,7 @@ const { generatorMocks, mockLogError, mockLogWarn } = vi.hoisted(() => ({
     stationHealth: vi.fn(),
     sustainability: vi.fn(),
     driverActivity: vi.fn(),
+    tariffUsage: vi.fn(),
   },
   mockLogError: vi.fn(),
   mockLogWarn: vi.fn(),
@@ -139,6 +140,9 @@ vi.mock('../report-generators/sustainability-report.js', () => ({
 }));
 vi.mock('../report-generators/driver-activity-report.js', () => ({
   generateDriverActivityReport: generatorMocks.driverActivity,
+}));
+vi.mock('../report-generators/tariff-usage-report.js', () => ({
+  generateTariffUsageReport: generatorMocks.tariffUsage,
 }));
 
 import {
@@ -181,6 +185,7 @@ describe('built-in report generators', () => {
       { type: 'sessions', formats: all, generateFromUi: true },
       { type: 'sustainability', formats: all, generateFromUi: true },
       { type: 'driverActivity', formats: all, generateFromUi: true },
+      { type: 'tariffUsage', formats: all, generateFromUi: true },
       { type: 'nevi', formats: ['xlsx'], generateFromUi: false },
     ]);
   });
@@ -241,6 +246,7 @@ describe('reportFiltersError', () => {
     expect(reportRequiredPermissions('revenue')).toEqual(['payments:read']);
     expect(reportRequiredPermissions('driverActivity')).toEqual(['drivers:read']);
     expect(reportRequiredPermissions('nevi')).toEqual(['payments:read']);
+    expect(reportRequiredPermissions('tariffUsage')).toEqual(['pricing:read']);
     expect(reportRequiredPermissions('energy')).toEqual([]);
     expect(reportRequiredPermissions('bogus')).toEqual([]);
   });

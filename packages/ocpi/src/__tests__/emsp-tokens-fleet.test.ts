@@ -47,8 +47,9 @@ function render(value: unknown): string {
   return dialect.sqlToQuery(chunk).sql.replace(/\s+/g, ' ');
 }
 
-const FLEET_INVALID =
-  '("driver_tokens"."is_active" AND NOT ("driver_tokens"."fleet_id" IS NOT NULL))';
+// A fleet card (any holder) or a card of the simulator test driver is never valid.
+const NOT_ROAMABLE =
+  '("driver_tokens"."is_active" AND NOT ("driver_tokens"."fleet_id" IS NOT NULL OR EXISTS ( SELECT 1 FROM drivers sim_d WHERE sim_d.id = "driver_tokens"."driver_id" AND sim_d.simulator_only)))';
 
 describe('eMSP tokens: fleet RFID cards are never valid at partners', () => {
   beforeEach(() => {
@@ -63,9 +64,9 @@ describe('eMSP tokens: fleet RFID cards are never valid at partners', () => {
     const [live, dead] = h.fields.filter((f) => 'tombstone' in f);
     expect(live).toBeDefined();
     expect(render(dead?.['isActive'])).toBe('false');
-    // The condition names fleet_id only: a card held by a member is invalid too.
-    expect(render(live?.['isActive'])).toContain(FLEET_INVALID);
-    expect(render(live?.['isActive'])).not.toContain('driver_id');
+    // fleet_id alone decides a fleet card, so a card held by a member is invalid too;
+    // the driver is read only for the simulator test driver.
+    expect(render(live?.['isActive'])).toContain(NOT_ROAMABLE);
   });
 
   it('a push loads every token as active only when it has no fleet', async () => {
@@ -80,7 +81,7 @@ describe('eMSP tokens: fleet RFID cards are never valid at partners', () => {
       },
     ]);
     const rows = await loadEmspTokens(['dtk_1']);
-    expect(render(h.fields[0]?.['isActive'])).toBe(FLEET_INVALID);
+    expect(render(h.fields[0]?.['isActive'])).toBe(NOT_ROAMABLE);
     expect(rows).toEqual([expect.objectContaining({ idToken: 'FLEET-1', isActive: false })]);
     expect(rows[0]?.tombstone).toBe(false);
   });

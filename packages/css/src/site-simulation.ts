@@ -23,6 +23,8 @@ export interface SiteRun {
   id: string;
   siteId: string;
   cars: number;
+  /** The driver whose cards the run's cars charge with; null starts no new car. */
+  driverId: string | null;
   /** The run's end, epoch ms (database clock at the read). */
   endsAtMs: number;
 }
@@ -107,13 +109,14 @@ const evseKey = (stationId: string, evseId: number): string => `${stationId}:${S
  * This tick's actions and the cars after them. Only EVSEs listed in `evses`
  * (simulator stations) are ever named; a car whose station is no longer at its
  * run's site is stopped like a car of an ended run; a card is used by one car
- * at a time.
+ * at a time, and a run's cars take only its driver's cards.
  */
 export function siteSimulationStep(input: {
   runs: readonly SiteRun[];
   evses: readonly SiteEvse[];
   cars: readonly SimulatedCar[];
-  tokens: readonly PoolToken[];
+  /** The usable cards of each run driver. */
+  tokensByDriver: ReadonlyMap<string, readonly PoolToken[]>;
   /** Cards charging elsewhere (chaos, a person): never taken. */
   busyTokens: ReadonlySet<string>;
   nowMs: number;
@@ -184,9 +187,11 @@ export function siteSimulationStep(input: {
     ...kept.map((c) => c.idToken),
     ...planned.flatMap((p) => (p.before != null ? [p.before.idToken] : [])),
   ]);
-  const tokens = input.tokens.filter((t) => !used.has(t.idToken));
   for (const run of input.allowStarts === false ? [] : input.runs) {
-    if (!siteSimulationLive(run, nowMs)) continue;
+    if (!siteSimulationLive(run, nowMs) || run.driverId == null) continue;
+    const tokens = (input.tokensByDriver.get(run.driverId) ?? []).filter(
+      (t) => !used.has(t.idToken),
+    );
     let count = kept.filter((c) => c.runId === run.id).length;
     const free = input.evses.filter(
       (e) => e.siteId === run.siteId && e.free && !occupied.has(evseKey(e.stationId, e.evseId)),
@@ -195,6 +200,7 @@ export function siteSimulationStep(input: {
       const evse = free.splice(Math.floor(random() * free.length), 1)[0] as SiteEvse;
       const token = tokens.splice(Math.floor(random() * tokens.length), 1)[0] as PoolToken;
       occupied.add(evseKey(evse.stationId, evse.evseId));
+      used.add(token.idToken);
       plan(
         {
           action: 'plugIn',

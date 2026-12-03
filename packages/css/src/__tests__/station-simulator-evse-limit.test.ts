@@ -377,3 +377,79 @@ describe('Single-phase EVs (1.6)', () => {
     expect(sampled[0]?.['phase']).toBe('L1');
   });
 });
+
+async function chargingCar(h: Harness, ev: Record<string, unknown>): Promise<string> {
+  await h.sim.plugIn(1, ev);
+  const txId = await h.sim.startCharging(1, 'CARD-1');
+  await vi.advanceTimersByTimeAsync(10_000);
+  return txId;
+}
+
+const DC_EVSE: Partial<StationConfig> = {
+  evses: [
+    {
+      evseId: 1,
+      connectorId: 1,
+      connectorType: 'dc_ccs2',
+      maxPowerW: 150000,
+      phases: 3,
+      voltage: 400,
+    },
+  ],
+};
+
+describe('Car charge limit', () => {
+  it('a 16 A car under a 32 A limit draws at most 16 A (2.1)', async () => {
+    const h = await liveHarness('ocpp2.1');
+    const txId = await chargingCar(h, { maxAcCurrentA: 16 });
+    await h.invoke('SetChargingProfile', txProfile21(txId, 32));
+    await vi.advanceTimersByTimeAsync(20_000);
+    // 16 A x 230 V on three phases; the station still allows 32 A.
+    expect(powerW(h)).toBeGreaterThan(0);
+    expect(powerW(h)).toBeLessThanOrEqual(16 * 230 * 3);
+    expect(limitFor(h)).toBe(32 * 230 * 3);
+  });
+
+  it('a 16 A car under a 32 A limit draws at most 16 A (1.6)', async () => {
+    const h = await liveHarness('ocpp1.6', (action) =>
+      action === 'SetChargingProfile' ? { status: 'Accepted' } : undefined,
+    );
+    await chargingCar(h, { maxAcCurrentA: 16 });
+    await h.invoke('SetChargingProfile', txProfile16(32));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(powerW(h)).toBeGreaterThan(0);
+    expect(powerW(h)).toBeLessThanOrEqual(16 * 230 * 3);
+  });
+
+  it('a lower station limit still wins over the car limit', async () => {
+    const h = await liveHarness('ocpp2.1');
+    const txId = await chargingCar(h, { maxAcCurrentA: 32 });
+    await h.invoke('SetChargingProfile', txProfile21(txId, 10));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(powerW(h)).toBeLessThanOrEqual(10 * 230 * 3);
+  });
+
+  it('a 50 kW DC car under a 150 kW EVSE draws at most 50 kW', async () => {
+    const h = await liveHarness('ocpp2.1', undefined, DC_EVSE);
+    await chargingCar(h, { maxDcPowerKw: 50, socPercent: 20 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(powerW(h)).toBeGreaterThan(40_000);
+    expect(powerW(h)).toBeLessThanOrEqual(50_000);
+  });
+
+  it('a DC car tapers below its own limit above 80 % state of charge', async () => {
+    const h = await liveHarness('ocpp2.1', undefined, DC_EVSE);
+    await chargingCar(h, { maxDcPowerKw: 50, socPercent: 95, batteryKwh: 2000 });
+    await vi.advanceTimersByTimeAsync(20_000);
+    // At 95 % the curve gives at most 0.4375 x 1.05 of the car's 50 kW.
+    expect(powerW(h)).toBeGreaterThan(0);
+    expect(powerW(h)).toBeLessThan(50_000 * 0.4375 * 1.05);
+  });
+
+  it('a limit out of range sets no car limit', async () => {
+    const h = await liveHarness('ocpp2.1');
+    await chargingCar(h, { maxAcCurrentA: 5 });
+    // 22 kW EVSE, no car limit: above what 5 A would allow.
+    expect(powerW(h)).toBeGreaterThan(5 * 230 * 3);
+  });
+});

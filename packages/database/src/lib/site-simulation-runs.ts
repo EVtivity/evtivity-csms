@@ -21,6 +21,8 @@ export interface SiteSimulationRun {
   siteId: string;
   status: SiteSimulationStatus;
   cars: number;
+  /** The driver whose RFID cards the run's cars charge with; null once that driver is deleted. */
+  driverId: string | null;
   startsAt: string;
   endsAt: string;
   startedByUserId: string | null;
@@ -33,6 +35,7 @@ interface RunRow {
   site_id: string;
   status: SiteSimulationStatus;
   cars: number;
+  driver_id: string | null;
   starts_at: RawTimestamp;
   ends_at: RawTimestamp;
   started_by_user_id: string | null;
@@ -46,6 +49,7 @@ function runOf(row: RunRow): SiteSimulationRun {
     siteId: row.site_id,
     status: row.status,
     cars: row.cars,
+    driverId: row.driver_id,
     startsAt: toIsoOrNull(row.starts_at) ?? '',
     endsAt: toIsoOrNull(row.ends_at) ?? '',
     startedByUserId: row.started_by_user_id,
@@ -74,7 +78,7 @@ export async function currentSiteSimulationRun(
 ): Promise<SiteSimulationRun | null> {
   await finishExpiredSiteSimulationRuns(sql, siteId);
   const [row] = await sql<RunRow[]>`
-    SELECT id, site_id, status, cars, starts_at, ends_at, started_by_user_id, stopped_at,
+    SELECT id, site_id, status, cars, starts_at, ends_at, driver_id, started_by_user_id, stopped_at,
       stopped_by_user_id
     FROM site_simulation_runs
     WHERE site_id = ${siteId} AND status = 'running'`;
@@ -86,13 +90,19 @@ export type StartSiteSimulationResult =
   | { started: false; reason: 'running'; run: SiteSimulationRun | null };
 
 /**
- * Starts a run of `cars` cars for `minutes` minutes. A site with a running run
+ * Starts a run of `cars` cars for `minutes` minutes, charging with the cards of `driverId`. A site with a running run
  * is refused (the partial unique index decides, so two starts at once never
  * both win).
  */
 export async function startSiteSimulationRun(
   sql: postgres.Sql,
-  input: { siteId: string; cars: number; minutes: number; userId: string | null },
+  input: {
+    siteId: string;
+    cars: number;
+    minutes: number;
+    driverId: string;
+    userId: string | null;
+  },
 ): Promise<StartSiteSimulationResult> {
   if (!Number.isInteger(input.cars) || input.cars < 1 || input.cars > SITE_SIMULATION_MAX_CARS) {
     throw new RangeError(`cars must be 1 to ${String(SITE_SIMULATION_MAX_CARS)}`);
@@ -107,10 +117,11 @@ export async function startSiteSimulationRun(
   await finishExpiredSiteSimulationRuns(sql, input.siteId);
   try {
     const [row] = await sql<RunRow[]>`
-      INSERT INTO site_simulation_runs (id, site_id, cars, starts_at, ends_at, started_by_user_id)
-      VALUES (${generateId('siteSimulationRun')}, ${input.siteId}, ${input.cars}, now(),
-        now() + make_interval(mins => ${input.minutes}), ${input.userId})
-      RETURNING id, site_id, status, cars, starts_at, ends_at, started_by_user_id, stopped_at,
+      INSERT INTO site_simulation_runs
+        (id, site_id, cars, driver_id, starts_at, ends_at, started_by_user_id)
+      VALUES (${generateId('siteSimulationRun')}, ${input.siteId}, ${input.cars}, ${input.driverId},
+        now(), now() + make_interval(mins => ${input.minutes}), ${input.userId})
+      RETURNING id, site_id, status, cars, starts_at, ends_at, driver_id, started_by_user_id, stopped_at,
         stopped_by_user_id`;
     if (row == null) throw new Error('site simulation run insert returned no row');
     return { started: true, run: runOf(row) };
@@ -134,7 +145,7 @@ export async function stopSiteSimulationRun(
     SET status = 'stopped', stopped_at = now(), stopped_by_user_id = ${input.userId},
       updated_at = now()
     WHERE site_id = ${input.siteId} AND status = 'running'
-    RETURNING id, site_id, status, cars, starts_at, ends_at, started_by_user_id, stopped_at,
+    RETURNING id, site_id, status, cars, starts_at, ends_at, driver_id, started_by_user_id, stopped_at,
       stopped_by_user_id`;
   return row != null ? runOf(row) : null;
 }
@@ -150,7 +161,7 @@ export async function stopAllRunningSiteSimulationRuns(
     UPDATE site_simulation_runs
     SET status = 'stopped', stopped_at = now(), stopped_by_user_id = NULL, updated_at = now()
     WHERE status = 'running'
-    RETURNING id, site_id, status, cars, starts_at, ends_at, started_by_user_id, stopped_at,
+    RETURNING id, site_id, status, cars, starts_at, ends_at, driver_id, started_by_user_id, stopped_at,
       stopped_by_user_id`;
   return rows.map(runOf);
 }

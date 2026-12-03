@@ -123,6 +123,7 @@ vi.mock('drizzle-orm', () => ({
   isNotNull: vi.fn(),
   inArray: vi.fn(),
   lt: vi.fn(),
+  not: vi.fn(),
 }));
 
 // -- PubSub mock --

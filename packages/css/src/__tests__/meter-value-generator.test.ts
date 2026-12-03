@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  AC_DRAW_MIN_SHARE,
   DEFAULT_BATTERY_KWH,
   MeterValueGenerator,
   batteryKwhFor,
@@ -329,5 +330,33 @@ describe('MeterValueGenerator', () => {
       expect(batteryKwhFor('sedan')).toBe(60);
       expect(batteryKwhFor(undefined)).toBe(60);
     });
+  });
+});
+
+describe('AC draw near the allowed power', () => {
+  const ac = { connectorType: 'ac_type2' as const, maxPowerW: 22000, phases: 3, voltage: 230 };
+
+  it('draws 97 to 100 percent of the EVSE maximum without a limit', () => {
+    const gen = new MeterValueGenerator(ac);
+    for (let i = 0; i < 50; i += 1) {
+      gen.tick(false, null);
+      expect(gen.currentPowerW).toBeGreaterThanOrEqual(Math.floor(22000 * AC_DRAW_MIN_SHARE));
+      expect(gen.currentPowerW).toBeLessThanOrEqual(22000);
+    }
+  });
+
+  it('draws 97 to 100 percent of a station limit and of a car limit, never above', () => {
+    const gen = new MeterValueGenerator(ac);
+    for (let i = 0; i < 50; i += 1) {
+      gen.tick(false, 11000);
+      expect(gen.currentPowerW).toBeGreaterThanOrEqual(Math.floor(11000 * AC_DRAW_MIN_SHARE));
+      expect(gen.currentPowerW).toBeLessThanOrEqual(11000);
+    }
+    gen.setCarLimitW(7360);
+    for (let i = 0; i < 50; i += 1) {
+      gen.tick(false, 11000);
+      expect(gen.currentPowerW).toBeGreaterThanOrEqual(Math.floor(7360 * AC_DRAW_MIN_SHARE));
+      expect(gen.currentPowerW).toBeLessThanOrEqual(7360);
+    }
   });
 });

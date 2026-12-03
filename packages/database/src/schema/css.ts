@@ -21,6 +21,7 @@ import { SIMULATOR_DEVICE_PROFILE_IDS } from '@evtivity/lib/simulator-device-pro
 import { createId } from '../lib/id.js';
 import { chargingStations, sites } from './assets.js';
 import { users } from './identity.js';
+import { drivers } from './drivers.js';
 
 export const cssStationStatusEnum = pgEnum('css_station_status', [
   'disconnected',
@@ -369,6 +370,8 @@ export const siteSimulationRuns = pgTable(
       .references(() => sites.id, { onDelete: 'cascade' }),
     status: varchar('status', { length: 16 }).notNull().default('running'),
     cars: integer('cars').notNull(),
+    // The driver whose RFID cards the run's cars use (owner decision 2026-12-02).
+    driverId: text('driver_id').references(() => drivers.id, { onDelete: 'set null' }),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
     startedByUserId: text('started_by_user_id').references(() => users.id, {

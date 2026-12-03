@@ -38,6 +38,8 @@ export interface LoadManagementStation {
   stationId: string;
   currentDrawKw: number;
   allocatedLimitKw: number | null;
+  /** The station maximum with each unit held to its budget; absent from older replies. */
+  stationMaxKw?: number | undefined;
   loadPriority: number;
   isOnline: boolean;
   hasActiveSession: boolean;

@@ -963,7 +963,14 @@
       "transformerLoad": "{{percent}}% of capacity",
       "supplyCredit": "Supply {{kw}} kW",
       "supplyNoReading": "No fresh reading",
-      "evsePlateHover": "EVSE {{n}}, {{types}}"
+      "evsePlateHover": "EVSE {{n}}, {{types}}",
+      "loadView": {
+        "button": "Load Management",
+        "title": "Load Management",
+        "close": "Close Load Management",
+        "noStations": "No station is on a circuit of this site.",
+        "open": "Open Load Management"
+      }
     },
     "layoutState": {
       "faulted": "Faulted",
@@ -2172,7 +2179,9 @@
     "distanceUnitMiles": "Miles",
     "distanceUnitKm": "Kilometers",
     "distanceUnitHelp": "Used for distances in the driver portal and app.",
-    "timezoneHelp": "Used for times in the driver portal, the app and notifications."
+    "timezoneHelp": "Used for times in the driver portal, the app and notifications.",
+    "simulatorOnly": "Simulator Only",
+    "simulatorOnlyHint": "A simulator test driver: its RFID cards charge only at simulator stations, never at real stations or on partner networks."
   },
   "transactions": {
     "title": "Transactions",
@@ -5411,7 +5420,8 @@
       "sessions": "Sessions",
       "sustainability": "Sustainability",
       "driverActivity": "Driver Activity",
-      "nevi": "NEVI Compliance"
+      "nevi": "NEVI Compliance",
+      "tariffUsage": "Tariff Usage"
     },
     "formats": {
       "csv": "CSV",
@@ -6061,7 +6071,15 @@
       "ResetOrReboot": "Station Reset or Rebooted",
       "MaintenanceLoginAccepted": "Maintenance Login Succeeded",
       "FirmwareUpdated": "Firmware Updated"
-    }
+    },
+    "carAcLimit": "Car AC Limit (A)",
+    "carAcLimitHelp": "The most current per phase the simulated car takes at an AC EVSE, sent with Plug In. The car never draws more, whatever the station allows. Leave it empty for no car limit.",
+    "carDcLimit": "Car DC Limit (kW)",
+    "carDcLimitHelp": "The most power the simulated car takes at a DC EVSE, sent with Plug In. It tapers from this value above 80 % state of charge. Leave it empty for no car limit.",
+    "carLimitRange": "Enter a number from {{min}} to {{max}}, or leave it empty.",
+    "pickDriverCard": "Pick a Driver RFID Card",
+    "driver": "Driver",
+    "noDriverCards": "This driver has no RFID card."
   },
   "loadManagement": {
     "allocationStrategy": "Allocation Strategy",
@@ -6434,7 +6452,8 @@
     "continuousLoadAppliedOnePhase": "{{percent}}% continuous load applied ({{source}}), {{voltage}} V, 1 phase",
     "continuousLoadAppliedThreePhases": "{{percent}}% continuous load applied ({{source}}), {{voltage}} V, 3 phases",
     "tabs": {
-      "live": "Station Live View"
+      "live": "Live View",
+      "allocation": "Allocation"
     },
     "live": {
       "description": "Every charging station with a charging session, live: the limit load management holds it to, what holds it, and each session with its tariff and driver.",
@@ -6454,7 +6473,7 @@
     },
     "simulation": {
       "title": "Automatic Simulation",
-      "description": "Simulated cars charge on the simulator stations of this site: each charges for 5 to 30 minutes, leaves, and another takes its place, until the run ends. Real stations at the site are never used. Sessions are priced with the site tariffs, and are free when the site has none.",
+      "description": "Simulated cars charge on the simulator stations of this site with the RFID cards of the driver you pick: each charges for 5 to 30 minutes, leaves, and another takes its place, until the run ends. A run needs a site with only simulator stations that is not published to roaming partners. Sessions are priced with the site tariffs, and are free when the site has none.",
       "cars": "Cars at Once",
       "carsHint": "How many simulated cars charge at the same time, at most {{evses}}, one per EVSE of the simulator stations.",
       "carsRange": "Enter a whole number from 1 to {{evses}}.",
@@ -6470,7 +6489,14 @@
       "stopDescription": "No new simulated car starts, and the simulated cars that charge now are stopped and unplugged.",
       "reasonNoStations": "This site has no simulator stations.",
       "reasonOffline": "No simulator station of this site is online. Start the simulator, then try again.",
-      "reasonLivePayments": "The payment provider takes real payments, so no simulation can run. Use the simulated provider or a test account."
+      "reasonLivePayments": "The payment provider takes real payments, so no simulation can run. Use the simulated provider or a test account.",
+      "driver": "Driver",
+      "driverHint": "The simulated cars charge with this driver's active RFID cards, one car per RFID card at a time. The sessions count as this driver's sessions.",
+      "driverRequired": "Select a driver.",
+      "noDriverCards": "This driver has no active RFID card. Add one, or pick another driver.",
+      "carsHintDriver": "How many simulated cars charge at the same time: at most {{evses}} EVSEs of the simulator stations and {{cards}} active RFID cards of the driver, since each RFID card charges one car at a time.",
+      "reasonRealStations": "This site has stations that are not simulator stations. A simulation runs only on a site with simulator stations only.",
+      "reasonRoamingPublished": "This site is published to roaming partners. Unpublish it on the Roaming Locations page to run a simulation."
     }
   },
   "ai": {

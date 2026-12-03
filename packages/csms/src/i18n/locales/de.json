@@ -963,7 +963,14 @@
       "transformerLoad": "{{percent}} % der Kapazität",
       "supplyCredit": "Einspeisung {{kw}} kW",
       "supplyNoReading": "Kein aktueller Messwert",
-      "evsePlateHover": "EVSE {{n}}, {{types}}"
+      "evsePlateHover": "EVSE {{n}}, {{types}}",
+      "loadView": {
+        "button": "Lastmanagement",
+        "title": "Lastmanagement",
+        "close": "Lastmanagement schließen",
+        "noStations": "Keine Ladestation dieses Standorts hängt an einem Stromkreis.",
+        "open": "Lastmanagement öffnen"
+      }
     },
     "layoutState": {
       "faulted": "Gestört",
@@ -2172,7 +2179,9 @@
     "distanceUnitMiles": "Meilen",
     "distanceUnitKm": "Kilometer",
     "distanceUnitHelp": "Gilt für Entfernungen im Fahrerportal und in der App.",
-    "timezoneHelp": "Gilt für Zeiten im Fahrerportal, in der App und in Benachrichtigungen."
+    "timezoneHelp": "Gilt für Zeiten im Fahrerportal, in der App und in Benachrichtigungen.",
+    "simulatorOnly": "Nur Simulator",
+    "simulatorOnlyHint": "Ein Testfahrer für den Simulator: Seine RFID-Karten laden nur an Simulator-Ladestationen, nie an echten Ladestationen oder in Partnernetzen."
   },
   "transactions": {
     "title": "Transaktionen",
@@ -5411,7 +5420,8 @@
       "sessions": "Ladevorgänge",
       "sustainability": "Nachhaltigkeit",
       "driverActivity": "Fahreraktivität",
-      "nevi": "NEVI-Konformität"
+      "nevi": "NEVI-Konformität",
+      "tariffUsage": "Tarifnutzung"
     },
     "formats": {
       "csv": "CSV",
@@ -6061,7 +6071,15 @@
       "ResetOrReboot": "Station zurückgesetzt oder neu gestartet",
       "MaintenanceLoginAccepted": "Wartungsanmeldung erfolgreich",
       "FirmwareUpdated": "Firmware aktualisiert"
-    }
+    },
+    "carAcLimit": "Fahrzeug-AC-Limit (A)",
+    "carAcLimitHelp": "Der höchste Strom pro Phase, den das simulierte Fahrzeug an einem AC-EVSE aufnimmt, gesendet mit Anschließen. Das Fahrzeug zieht nie mehr, egal was die Ladestation erlaubt. Lassen Sie das Feld leer für kein Fahrzeuglimit.",
+    "carDcLimit": "Fahrzeug-DC-Limit (kW)",
+    "carDcLimitHelp": "Die höchste Leistung, die das simulierte Fahrzeug an einem DC-EVSE aufnimmt, gesendet mit Anschließen. Über 80 % Ladezustand sinkt sie von diesem Wert ab. Lassen Sie das Feld leer für kein Fahrzeuglimit.",
+    "carLimitRange": "Geben Sie eine Zahl von {{min}} bis {{max}} ein oder lassen Sie das Feld leer.",
+    "pickDriverCard": "RFID-Karte eines Fahrers wählen",
+    "driver": "Fahrer",
+    "noDriverCards": "Dieser Fahrer hat keine RFID-Karte."
   },
   "loadManagement": {
     "allocationStrategy": "Zuteilungsstrategie",
@@ -6434,7 +6452,8 @@
     "continuousLoadAppliedOnePhase": "{{percent}} % Dauerlast angewendet ({{source}}), {{voltage}} V, 1 Phase",
     "continuousLoadAppliedThreePhases": "{{percent}} % Dauerlast angewendet ({{source}}), {{voltage}} V, 3 Phasen",
     "tabs": {
-      "live": "Stationen live"
+      "live": "Live-Ansicht",
+      "allocation": "Zuteilung"
     },
     "live": {
       "description": "Jede Ladestation mit einem Ladevorgang, live: das Limit, auf das das Lastmanagement sie hält, was es bestimmt, und jeder Ladevorgang mit Tarif und Fahrer.",
@@ -6454,7 +6473,7 @@
     },
     "simulation": {
       "title": "Automatische Simulation",
-      "description": "Simulierte Fahrzeuge laden an den Simulator-Stationen dieses Standorts: Jedes lädt 5 bis 30 Minuten, fährt weg, und ein anderes nimmt seinen Platz ein, bis der Lauf endet. Echte Stationen des Standorts werden nie verwendet. Ladevorgänge werden mit den Tarifen des Standorts berechnet und sind ohne Tarif kostenlos.",
+      "description": "Simulierte Fahrzeuge laden an den Simulator-Ladestationen dieses Standorts mit den RFID-Karten des gewählten Fahrers: Jedes lädt 5 bis 30 Minuten, fährt weg, und ein anderes nimmt seinen Platz ein, bis der Lauf endet. Ein Lauf braucht einen Standort nur mit Simulator-Ladestationen, der nicht für Roaming-Partner veröffentlicht ist. Sitzungen werden mit den Tarifen des Standorts berechnet und sind kostenlos, wenn der Standort keine hat.",
       "cars": "Gleichzeitige Fahrzeuge",
       "carsHint": "Wie viele simulierte Fahrzeuge gleichzeitig laden, höchstens {{evses}}, eines pro EVSE der Simulator-Stationen.",
       "carsRange": "Geben Sie eine ganze Zahl von 1 bis {{evses}} ein.",
@@ -6470,7 +6489,14 @@
       "stopDescription": "Kein neues simuliertes Fahrzeug startet, und die jetzt ladenden simulierten Fahrzeuge werden gestoppt und abgesteckt.",
       "reasonNoStations": "Dieser Standort hat keine Simulator-Stationen.",
       "reasonOffline": "Keine Simulator-Station dieses Standorts ist online. Starten Sie den Simulator und versuchen Sie es erneut.",
-      "reasonLivePayments": "Der Zahlungsanbieter nimmt echte Zahlungen an, daher kann keine Simulation laufen. Verwenden Sie den simulierten Anbieter oder ein Testkonto."
+      "reasonLivePayments": "Der Zahlungsanbieter nimmt echte Zahlungen an, daher kann keine Simulation laufen. Verwenden Sie den simulierten Anbieter oder ein Testkonto.",
+      "driver": "Fahrer",
+      "driverHint": "Die simulierten Fahrzeuge laden mit den aktiven RFID-Karten dieses Fahrers, ein Fahrzeug pro RFID-Karte gleichzeitig. Die Sitzungen zählen als Sitzungen dieses Fahrers.",
+      "driverRequired": "Wählen Sie einen Fahrer aus.",
+      "noDriverCards": "Dieser Fahrer hat keine aktive RFID-Karte. Fügen Sie eine hinzu oder wählen Sie einen anderen Fahrer.",
+      "carsHintDriver": "Wie viele simulierte Fahrzeuge gleichzeitig laden: höchstens {{evses}} EVSEs der Simulator-Ladestationen und {{cards}} aktive RFID-Karten des Fahrers, da jede RFID-Karte jeweils ein Fahrzeug lädt.",
+      "reasonRealStations": "Dieser Standort hat Ladestationen, die keine Simulator-Ladestationen sind. Eine Simulation läuft nur an einem Standort nur mit Simulator-Ladestationen.",
+      "reasonRoamingPublished": "Dieser Standort ist für Roaming-Partner veröffentlicht. Heben Sie die Veröffentlichung auf der Seite Roaming-Standorte auf, um eine Simulation zu starten."
     }
   },
   "ai": {

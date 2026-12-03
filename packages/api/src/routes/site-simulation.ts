@@ -24,7 +24,7 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { config as apiConfig } from '../lib/config.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { writeSiteLoadManagementAudit } from '../lib/load-management-audit.js';
@@ -35,12 +35,18 @@ export { paymentsAreTestOnly };
 export type SiteSimulationUnavailableReason =
   | 'no_simulator_stations'
   | 'simulator_offline'
+  | 'real_stations'
+  | 'roaming_published'
   | 'live_payments';
 
 interface SimulatorStationCounts {
   stations: number;
   online: number;
   evses: number;
+  /** Stations at the site that are not simulator stations (any state). */
+  realStations: number;
+  /** The site is published to roaming partners. */
+  published: boolean;
 }
 
 /** The site's simulator stations (enabled simulator pairing), how many are online, and their EVSEs. */
@@ -54,13 +60,52 @@ async function simulatorStationCounts(siteId: string): Promise<SimulatorStationC
     LEFT JOIN evses e ON e.station_id = cs.id AND e.retired_at IS NULL
     WHERE cs.site_id = ${siteId} AND cs.is_simulator = true
       AND ${client.unsafe(operatorStationSql('cs'))}`;
-  return { stations: row?.stations ?? 0, online: row?.online ?? 0, evses: row?.evses ?? 0 };
+  const [other] = await client<Array<{ real_stations: number; published: boolean }>>`
+    SELECT
+      (SELECT count(*)::int FROM charging_stations cs
+       WHERE cs.site_id = ${siteId} AND cs.is_simulator = false
+         AND ${client.unsafe(operatorStationSql('cs'))}) AS real_stations,
+      EXISTS (SELECT 1 FROM ocpi_location_publish p
+              WHERE p.site_id = ${siteId} AND p.is_published = true) AS published`;
+  return {
+    stations: row?.stations ?? 0,
+    online: row?.online ?? 0,
+    evses: row?.evses ?? 0,
+    realStations: other?.real_stations ?? 0,
+    published: other?.published ?? false,
+  };
+}
+
+/** The simulator test driver the card picks by default: the oldest active one, or null. */
+async function defaultSimulationDriver(): Promise<{ id: string; name: string } | null> {
+  const [row] = await client<Array<{ id: string; name: string }>>`
+    SELECT id, trim(first_name || ' ' || last_name) AS name FROM drivers
+    WHERE simulator_only AND is_active AND erased_at IS NULL
+    ORDER BY created_at, id LIMIT 1`;
+  return row ?? null;
+}
+
+/**
+ * The usable RFID cards of a driver for a run (active, not revoked or expired),
+ * or null when the driver cannot charge (unknown, inactive, erased).
+ */
+async function driverCardCount(driverId: string): Promise<number | null> {
+  const [row] = await client<Array<{ ok: boolean; cards: number }>>`
+    SELECT (d.is_active AND d.erased_at IS NULL) AS ok,
+      (SELECT count(*)::int FROM driver_tokens t
+       WHERE t.driver_id = d.id AND t.is_active = true AND t.revoked_at IS NULL
+         AND (t.expires_at IS NULL OR t.expires_at > now())) AS cards
+    FROM drivers d WHERE d.id = ${driverId}`;
+  if (row == null || !row.ok) return null;
+  return row.cards;
 }
 
 async function unavailableReason(
   counts: SimulatorStationCounts,
 ): Promise<SiteSimulationUnavailableReason | null> {
   if (counts.stations === 0) return 'no_simulator_stations';
+  if (counts.realStations > 0) return 'real_stations';
+  if (counts.published) return 'roaming_published';
   if (counts.online === 0) return 'simulator_offline';
   const settings = await getPaymentSettings(apiConfig.SETTINGS_ENCRYPTION_KEY);
   return paymentsAreTestOnly(settings) ? null : 'live_payments';
@@ -68,13 +113,20 @@ async function unavailableReason(
 
 const siteParams = z.object({ id: z.string().describe('Site ID') });
 
+const simulationQuery = z.object({
+  driverId: z.string().optional().describe('A driver whose usable RFID cards to count'),
+});
+
 const startBody = z.object({
+  driverId: z.string().describe('The driver whose RFID cards the simulated cars charge with'),
   cars: z
     .number()
     .int()
     .min(1)
     .max(SITE_SIMULATION_MAX_CARS)
-    .describe('Simulated cars charging at once, at most the EVSEs of the simulator stations'),
+    .describe(
+      "Simulated cars charging at once, at most the EVSEs of the simulator stations and the driver's usable RFID cards",
+    ),
   runMinutes: z
     .number()
     .int()
@@ -89,6 +141,10 @@ const runItem = z
     siteId: z.string().describe('Site id'),
     status: z.enum(['running', 'stopped', 'finished']).describe('Run state'),
     cars: z.number().int().describe('Simulated cars charging at once'),
+    driverId: z
+      .string()
+      .nullable()
+      .describe("The driver whose RFID cards the run's cars charge with"),
     startsAt: z.string().describe('When the run started, ISO 8601'),
     endsAt: z.string().describe('When the run ends, ISO 8601'),
     startedByUserId: z.string().nullable().describe('The user who started the run'),
@@ -101,10 +157,34 @@ const simulationItem = z
   .object({
     available: z.boolean().describe('A run can start now'),
     reason: z
-      .enum(['no_simulator_stations', 'simulator_offline', 'live_payments'])
+      .enum([
+        'no_simulator_stations',
+        'real_stations',
+        'roaming_published',
+        'simulator_offline',
+        'live_payments',
+      ])
       .nullable()
       .describe(
-        'Why no run can start: no simulator station at the site, none online, or a payment provider that moves real money',
+        'Why no run can start: no simulator station at the site, a station that is not a simulator station at the site, the site is published to roaming partners, no simulator station online, or a payment provider that moves real money',
+      ),
+    realStations: z.number().int().describe('Stations at the site that are not simulator stations'),
+    defaultDriver: z
+      .object({
+        id: z.string().describe('Driver id'),
+        name: z.string().describe('Driver name'),
+      })
+      .loose()
+      .nullable()
+      .describe(
+        'The simulator test driver the run uses unless another is picked (null without one, or without drivers:read)',
+      ),
+    driverCards: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'Usable RFID cards of the driver named in the query (null without one, for a driver who cannot charge, or without drivers:read)',
       ),
     simulatorStations: z.number().int().describe('Simulator stations at the site'),
     onlineSimulatorStations: z.number().int().describe('Simulator stations online'),
@@ -121,7 +201,13 @@ async function siteOrNotFound(request: { user: unknown }, siteId: string): Promi
 }
 
 function auditRun(run: SiteSimulationRun): Record<string, unknown> {
-  return { cars: run.cars, startsAt: run.startsAt, endsAt: run.endsAt, status: run.status };
+  return {
+    cars: run.cars,
+    driverId: run.driverId,
+    startsAt: run.startsAt,
+    endsAt: run.endsAt,
+    status: run.status,
+  };
 }
 
 export function siteSimulationRoutes(app: FastifyInstance): void {
@@ -135,6 +221,7 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         operationId: 'getSiteSimulation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteParams),
+        querystring: zodSchema(simulationQuery),
         response: {
           200: itemResponse(simulationItem),
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
@@ -147,6 +234,8 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
         return;
       }
+      const { driverId } = request.query as z.infer<typeof simulationQuery>;
+      const readsDrivers = await requestHasPermission(request, 'drivers:read');
       const counts = await simulatorStationCounts(id);
       const reason = await unavailableReason(counts);
       const run = await currentSiteSimulationRun(client, id);
@@ -156,6 +245,10 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         simulatorStations: counts.stations,
         onlineSimulatorStations: counts.online,
         evses: counts.evses,
+        realStations: counts.realStations,
+        // A driver's cards are driver data: counted only for readers of drivers.
+        driverCards: driverId != null && readsDrivers ? await driverCardCount(driverId) : null,
+        defaultDriver: readsDrivers ? await defaultSimulationDriver() : null,
         run,
       };
     },
@@ -164,7 +257,7 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
   app.post(
     '/sites/:id/simulation',
     {
-      onRequest: [authorize('stations:write', 'loadManagement:write')],
+      onRequest: [authorize('stations:write', 'loadManagement:write', 'drivers:read')],
       schema: {
         tags: ['Sites'],
         summary: 'Start the automatic simulation of a site',
@@ -174,7 +267,10 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         body: zodSchema(startBody),
         response: {
           201: itemResponse(runItem),
-          404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
+          404: errorWith('Site or driver not found', [
+            ERROR_CODES.SITE_NOT_FOUND,
+            ERROR_CODES.DRIVER_NOT_FOUND,
+          ]),
           409: errorWith(
             'A simulation already runs at the site, or the site cannot run one now',
             [ERROR_CODES.SITE_SIMULATION_RUNNING, ERROR_CODES.SITE_SIMULATION_UNAVAILABLE],
@@ -183,6 +279,7 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
                 .object({
                   reason: z.string().describe('Why the site cannot run a simulation now'),
                   evses: z.number().int().optional().describe('EVSEs of the simulator stations'),
+                  cards: z.number().int().optional().describe('Usable RFID cards of the driver'),
                 })
                 .loose()
                 .optional()
@@ -209,11 +306,25 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         });
         return;
       }
-      if (body.cars > counts.evses) {
+      const cards = await driverCardCount(body.driverId);
+      if (cards == null) {
+        await reply.status(404).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
+        return;
+      }
+      if (cards === 0) {
         await reply.status(409).send({
-          error: 'More cars than the EVSEs of the simulator stations',
+          error: 'The driver has no usable RFID card',
           code: 'SITE_SIMULATION_UNAVAILABLE',
-          details: { reason: 'too_many_cars', evses: counts.evses },
+          details: { reason: 'no_driver_cards', cards },
+        });
+        return;
+      }
+      // A card charges one car at a time, so the driver's cards also cap the cars.
+      if (body.cars > Math.min(counts.evses, cards)) {
+        await reply.status(409).send({
+          error: "More cars than the EVSEs of the simulator stations or the driver's cards",
+          code: 'SITE_SIMULATION_UNAVAILABLE',
+          details: { reason: 'too_many_cars', evses: counts.evses, cards },
         });
         return;
       }
@@ -222,6 +333,7 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         siteId: id,
         cars: body.cars,
         minutes: body.runMinutes,
+        driverId: body.driverId,
         userId,
       });
       if (!result.started) {

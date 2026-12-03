@@ -134,7 +134,9 @@
       "paymentSource": "Zahlungsquelle",
       "reason": "Grund",
       "failedReason": "Fehlergrund",
-      "resultTruncated": "Ergebnis gekürzt"
+      "resultTruncated": "Ergebnis gekürzt",
+      "pricingGroup": "Preisgruppe",
+      "tariff": "Tarif"
     },
     "failedAnalysis": "Analyse fehlgeschlagener Ladevorgänge",
     "truncated": "Die ersten {limit} Ladevorgänge werden angezeigt. Grenzen Sie den Zeitraum ein, um die übrigen zu sehen.",
@@ -219,5 +221,26 @@
       "kgCo2": "{value} kg CO₂",
       "gallons": "{value} Gallonen"
     }
+  },
+  "tariffUsage": {
+    "title": "Bericht Tarifnutzung",
+    "sheets": {
+      "tariffUsage": "Tarifnutzung"
+    },
+    "columns": {
+      "pricingGroup": "Preisgruppe",
+      "tariff": "Tarif",
+      "chargingTimeH": "Ladezeit (h)",
+      "chargingTime": "Ladezeit (h)",
+      "charged": "Berechnet",
+      "currency": "Währung"
+    },
+    "summary": {
+      "tariffs": "Tarife",
+      "totalSessions": "Sitzungen gesamt",
+      "totalEnergy": "Energie gesamt"
+    },
+    "noPricingGroup": "Keine Preisgruppe",
+    "noTariff": "Kein Tarif"
   }
 }

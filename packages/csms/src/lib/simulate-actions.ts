@@ -109,13 +109,50 @@ export function getValidActions(connectorStatus: string): Set<SimulateAction> {
   }
 }
 
+/** The car's own charge limit sent with Plug In; a field left empty sets no limit. */
+export interface CarLimits {
+  maxAcCurrentA?: number;
+  maxDcPowerKw?: number;
+}
+
+/** Ranges of the car limit fields, the simulator's own (6 to 80 A, 1 to 1000 kW). */
+export const CAR_AC_LIMIT_RANGE = [6, 80] as const;
+export const CAR_DC_LIMIT_RANGE = [1, 1000] as const;
+
+/**
+ * The car limits of the two Simulate fields, or the field that holds a value
+ * outside its range. An empty field sets no limit.
+ */
+export function carLimitsFrom(
+  ac: string,
+  dc: string,
+): { limits: CarLimits; invalid: 'ac' | 'dc' | null } {
+  const read = (text: string, [min, max]: readonly [number, number]): number | null | false => {
+    if (text.trim() === '') return null;
+    const n = Number(text);
+    return Number.isFinite(n) && n >= min && n <= max ? n : false;
+  };
+  const acValue = read(ac, CAR_AC_LIMIT_RANGE);
+  const dcValue = read(dc, CAR_DC_LIMIT_RANGE);
+  const limits: CarLimits = {
+    ...(typeof acValue === 'number' ? { maxAcCurrentA: acValue } : {}),
+    ...(typeof dcValue === 'number' ? { maxDcPowerKw: dcValue } : {}),
+  };
+  return { limits, invalid: acValue === false ? 'ac' : dcValue === false ? 'dc' : null };
+}
+
 /** The API action and body fields for a Simulate button. */
 export function simulateRequest(
   action: SimulateAction,
   faultMode: FaultMode,
   faultCode: FaultCode = 'InternalError',
+  carLimits: CarLimits = {},
 ): { apiAction: string; params: Record<string, unknown> } {
   switch (action) {
+    case 'plugIn':
+      return Object.keys(carLimits).length === 0
+        ? { apiAction: 'plugIn', params: {} }
+        : { apiAction: 'plugIn', params: { ev: { ...carLimits } } };
     case 'suspendEv':
       return { apiAction: 'suspendCharging', params: { by: 'EV' } };
     case 'suspendEvse':

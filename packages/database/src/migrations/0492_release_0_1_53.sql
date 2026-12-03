@@ -915,3 +915,20 @@ CREATE INDEX IF NOT EXISTS "idx_site_simulation_runs_site" ON "site_simulation_r
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_site_simulation_runs_running" ON "site_simulation_runs" ("site_id") WHERE "status" = 'running';
 -- end of site simulation runs block
+--> statement-breakpoint
+-- v0.1.53 site simulation driver (owner decision 2026-12-02): a run charges with the cards of one chosen driver.
+ALTER TABLE "site_simulation_runs" ADD COLUMN IF NOT EXISTS "driver_id" text;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "site_simulation_runs" ADD CONSTRAINT "site_simulation_runs_driver_id_drivers_id_fk"
+    FOREIGN KEY ("driver_id") REFERENCES "drivers"("id") ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+UPDATE "site_simulation_runs" SET "status" = 'stopped', "stopped_at" = now(), "updated_at" = now()
+WHERE "status" = 'running' AND "driver_id" IS NULL;
+-- end of site simulation driver block
+--> statement-breakpoint
+-- v0.1.53 simulator test driver (owner decision 2026-12-03): its cards charge at simulator stations only.
+ALTER TABLE "drivers" ADD COLUMN IF NOT EXISTS "simulator_only" boolean DEFAULT false NOT NULL;
+-- end of simulator test driver block

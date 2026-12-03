@@ -108,6 +108,10 @@ interface SessionRow {
   connectorId: number | null;
   connectorType: string;
   siteName: string;
+  /** The pricing groups of the session's tariffs, '' without a tariff. */
+  pricingGroupName: string;
+  /** The session's tariffs in the order it used them, '' without a tariff. */
+  tariffName: string;
   driverName: string;
   driverEmail: string;
   status: string;
@@ -162,6 +166,26 @@ async function querySessionLog(filters: Filters, tz: string): Promise<SessionLog
       driverFirstName: sql<string>`coalesce(${drivers.firstName}, '')`,
       driverLastName: sql<string>`coalesce(${drivers.lastName}, '')`,
       driverEmail: sql<string>`coalesce(${drivers.email}, '')`,
+      // A session that switched tariffs names each one, in the order it used them.
+      tariffName: sql<string>`coalesce((
+        SELECT string_agg(t.name, ', ' ORDER BY x.first_start)
+        FROM (
+          SELECT g.tariff_id, min(g.started_at) AS first_start
+          FROM session_tariff_segments g
+          WHERE g.session_id = ${chargingSessions.id}
+          GROUP BY g.tariff_id
+        ) x
+        JOIN tariffs t ON t.id = x.tariff_id
+      ), (SELECT t.name FROM tariffs t WHERE t.id = ${chargingSessions.tariffId}), '')`,
+      pricingGroupName: sql<string>`coalesce((
+        SELECT string_agg(DISTINCT pg.name, ', ' ORDER BY pg.name)
+        FROM tariffs t
+        JOIN pricing_groups pg ON pg.id = t.pricing_group_id
+        WHERE t.id = ${chargingSessions.tariffId}
+          OR t.id IN (
+            SELECT g.tariff_id FROM session_tariff_segments g
+            WHERE g.session_id = ${chargingSessions.id})
+      ), '')`,
       status: chargingSessions.status,
       startedAt: sql<string>`${chargingSessions.startedAt} AT TIME ZONE ${tz}`,
       endedAt: sql<string>`${chargingSessions.endedAt} AT TIME ZONE ${tz}`,
@@ -224,6 +248,8 @@ async function querySessionLog(filters: Filters, tz: string): Promise<SessionLog
       connectorId: r.connectorId,
       connectorType: r.connectorType ?? '',
       siteName: r.siteName,
+      pricingGroupName: r.pricingGroupName,
+      tariffName: r.tariffName,
       driverName: [r.driverFirstName, r.driverLastName].filter(Boolean).join(' '),
       driverEmail: r.driverEmail,
       status: r.status,
@@ -320,6 +346,8 @@ export async function generateSessionsReport(
       [l.columns.connector, (s) => s.connectorId ?? ''],
       [l.columns.connectorType, (s) => s.connectorType],
       [columns.site, (s) => s.siteName],
+      [l.columns.pricingGroup, (s) => s.pricingGroupName],
+      [l.columns.tariff, (s) => s.tariffName],
       [columns.driver, (s) => s.driverName, 'driver'],
       [columns.email, (s) => s.driverEmail, 'driver'],
       [columns.status, (s) => s.status],

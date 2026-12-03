@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import {
   simulateRequest,
+  type CarLimits,
   type FaultCode,
   type FaultMode,
   type SimulateAction,
@@ -29,6 +30,8 @@ export interface SimulateRunOptions {
   idToken?: string;
   faultMode?: FaultMode;
   faultCode?: FaultCode;
+  /** The car's own charge limit, sent with Plug In. */
+  carLimits?: CarLimits;
   /** The event of the securityEvent action: an OCPP or vendor type and optional tech info. */
   securityEvent?: { type: string; techInfo?: string };
   /** Called after the action was sent, next to the success toast. */
@@ -146,6 +149,7 @@ export function useSimulateAction(stationId: string): {
       action,
       options.faultMode ?? 'end',
       options.faultCode ?? 'InternalError',
+      options.carLimits,
     );
     const body: Record<string, unknown> = { stationId, ...params };
     if (!STATION_ACTIONS.has(action)) body.evseId = options.evseId;

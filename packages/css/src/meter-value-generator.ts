@@ -94,9 +94,13 @@ export interface SessionBattery {
 // Largest battery the simulator accepts (the vehicle battery limit of the CSMS).
 const MAX_BATTERY_KWH = 2000;
 
+/** The lowest share of its allowed power a simulated AC car draws (owner decision 2026-12-03). */
+export const AC_DRAW_MIN_SHARE = 0.97;
+
 export class MeterValueGenerator {
   private meterWh = 0;
   private fractionWh = 0;
+  private carLimitW: number | null = null;
   private powerW = 0;
   private voltage: number;
   private currentA = 0;
@@ -123,6 +127,14 @@ export class MeterValueGenerator {
   }
 
   /** Call once per meter interval to advance simulation state */
+  /**
+   * The plugged-in car's own limit (W), or null for none: an AC car never takes
+   * more, and a DC car tapers from it instead of the EVSE maximum.
+   */
+  setCarLimitW(limitW: number | null): void {
+    this.carLimitW = limitW != null && Number.isFinite(limitW) && limitW > 0 ? limitW : null;
+  }
+
   tick(idle: boolean, powerLimitW: number | null): void {
     this.tickCount++;
 
@@ -146,14 +158,16 @@ export class MeterValueGenerator {
   }
 
   private tickAc(powerLimitW: number | null): void {
-    // Flat power at ~95% of maxPowerW with +/- 5% random variation
-    const variation = 0.9 + Math.random() * 0.1; // 0.90 to 1.00, centered around 0.95
+    // The car draws 97 to 100 percent of what it may take: the lower of the EVSE
+    // maximum on its phases, the station's limit and its own limit.
     const phaseShare = this.phasesInUse / Math.max(1, this.profile.phases);
-    let power = Math.floor(this.profile.maxPowerW * phaseShare * 0.95 * variation);
-
-    if (powerLimitW != null) {
-      power = Math.min(power, powerLimitW);
-    }
+    let allowedW = this.profile.maxPowerW * phaseShare;
+    if (powerLimitW != null) allowedW = Math.min(allowedW, powerLimitW);
+    if (this.carLimitW != null) allowedW = Math.min(allowedW, this.carLimitW);
+    const power = Math.max(
+      0,
+      Math.floor(allowedW * (AC_DRAW_MIN_SHARE + Math.random() * (1 - AC_DRAW_MIN_SHARE))),
+    );
 
     this.powerW = this.soc >= 100 ? 0 : power;
     this.addEnergy();
@@ -195,7 +209,11 @@ export class MeterValueGenerator {
 
     // Apply small random variation (+/- 5%)
     const variation = 0.95 + Math.random() * 0.1;
-    let power = Math.floor(this.profile.maxPowerW * powerFraction * variation);
+    const maxW =
+      this.carLimitW == null
+        ? this.profile.maxPowerW
+        : Math.min(this.profile.maxPowerW, this.carLimitW);
+    let power = Math.floor(maxW * powerFraction * variation);
 
     if (powerLimitW != null) {
       power = Math.min(power, powerLimitW);

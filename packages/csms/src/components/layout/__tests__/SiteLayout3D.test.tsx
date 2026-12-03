@@ -105,7 +105,7 @@ import type { LayoutStation } from '../StationCard';
 import type { LayoutTerminal } from '../layout-terminals';
 import type { LinkPanel } from '../site-layout-links';
 import { FACADE_Z, depotStationPlacement, lotOf } from '../site-layout-grid';
-import type { LayoutInsight } from '../site-layout-data';
+import type { LayoutInsight, LoadManagementStation } from '../site-layout-data';
 
 const connector = (overrides: Record<string, unknown> = {}) => ({
   connectorId: 1,
@@ -187,6 +187,7 @@ function renderView(
     onFullScreenChange: (on: boolean) => void;
     california: boolean;
     liveOcppSiteId: string;
+    loadStations: LoadManagementStation[];
   }> = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -213,6 +214,7 @@ function renderView(
           fullScreenFooter={props.fullScreenFooter}
           onFullScreenChange={props.onFullScreenChange}
           liveOcppSiteId={props.liveOcppSiteId}
+          loadStations={props.loadStations}
           onMove={onMove}
           onTransformerMove={onTransformerMove}
           onFreeMove={props.onFreeMove}
@@ -1142,6 +1144,58 @@ describe('SiteLayout3D', () => {
     fireEvent.click(screen.getByTestId('live-ocpp-close'));
     expect(screen.queryByTestId('live-ocpp-window')).toBeNull();
     permissions.delete('stations:read');
+  });
+
+  it('opens the load management window with each station bar, the clicked station alone', () => {
+    const loadStations = [
+      {
+        id: 'sta_1',
+        stationId: 'CS-1',
+        currentDrawKw: 10,
+        allocatedLimitKw: 11,
+        stationMaxKw: 22,
+        loadPriority: 5,
+        isOnline: true,
+        hasActiveSession: true,
+      },
+      {
+        id: 'sta_2',
+        stationId: 'CS-2',
+        currentDrawKw: 0,
+        allocatedLimitKw: 0,
+        stationMaxKw: 22,
+        loadPriority: 5,
+        isOnline: true,
+        hasActiveSession: false,
+      },
+    ];
+    renderView([station(), station({ id: 'sta_2', stationId: 'CS-2' })], {
+      liveOcppSiteId: 'sit_aaaaaaaaaaaa',
+      loadStations,
+    });
+    fireEvent.click(screen.getByTestId('layout-load-toggle'));
+    const panel = screen.getByTestId('layout-load-window');
+    expect(within(panel).getByTestId('layout-load-station-CS-1')).toBeTruthy();
+    expect(within(panel).getByTestId('layout-load-station-CS-2')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('site-layout-3d-marker-sta_2'));
+    expect(within(panel).queryByTestId('layout-load-station-CS-1')).toBeNull();
+    expect(within(panel).getByTestId('layout-load-station-CS-2')).toBeTruthy();
+  });
+
+  it('shows no load management button while load management is off, editing or replaying', () => {
+    const loadStations: LoadManagementStation[] = [];
+    renderView([station()], {
+      liveOcppSiteId: 'sit_aaaaaaaaaaaa',
+      loadStations,
+      loadManaged: false,
+    });
+    expect(screen.queryByTestId('layout-load-toggle')).toBeNull();
+    cleanup();
+    renderView([station()], { liveOcppSiteId: 'sit_aaaaaaaaaaaa', loadStations, editing: true });
+    expect(screen.queryByTestId('layout-load-toggle')).toBeNull();
+    cleanup();
+    renderView([station()], { liveOcppSiteId: 'sit_aaaaaaaaaaaa' });
+    expect(screen.queryByTestId('layout-load-toggle')).toBeNull();
   });
 
   it('shows no Live OCPP Commands button without stations:read, while editing or without a site', () => {

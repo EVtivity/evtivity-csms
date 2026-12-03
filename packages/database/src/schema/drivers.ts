@@ -92,6 +92,9 @@ export const drivers = pgTable(
     // When the driver's personal data was erased (POST /v1/drivers/:id/erase).
     // The row stays as an anonymized stub for the sessions and invoices.
     erasedAt: timestamp('erased_at', { withTimezone: true }),
+    // A test driver of the simulator: its cards are refused at every station that is
+    // not a simulator station. Set only by the seed (owner decision 2026-12-03).
+    simulatorOnly: boolean('simulator_only').notNull().default(false),
     // The driver's avatar, written only by the driver avatar service:
     // 'generated' with the DiceBear options (@evtivity/lib/account-avatar), or
     // 'image' with the clean S3 object of an uploaded picture. Null: initials.

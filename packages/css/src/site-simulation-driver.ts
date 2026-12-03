@@ -11,7 +11,7 @@ import type postgres from 'postgres';
 import type { PubSubClient } from '@evtivity/lib';
 import { logger as log } from './lib/logger.js';
 import { paymentsTestOnly } from '@evtivity/lib/payment-test-mode';
-import { loadPublicPoolTokens, type PoolToken } from './chaos-tokens.js';
+import { loadDriverTokens, type PoolToken } from './chaos-tokens.js';
 import {
   SITE_SIMULATION_CHARGE_MS,
   SITE_SIMULATION_REFRESH_MS,
@@ -30,6 +30,7 @@ interface RunRow {
   id: string;
   site_id: string;
   cars: number;
+  driver_id: string | null;
   remaining_ms: number;
   live: boolean;
 }
@@ -46,7 +47,7 @@ export class SiteSimulationDriver {
   private runs: SiteRun[] = [];
   private evses: SiteEvse[] = [];
   private charging = new Set<string>();
-  private tokens: PoolToken[] = [];
+  private tokensByDriver = new Map<string, PoolToken[]>();
   private busyTokens = new Set<string>();
   private cars: SimulatedCar[] = [];
   private allowStarts = false;
@@ -86,15 +87,24 @@ export class SiteSimulationDriver {
 
   /**
    * Reads the live runs, the simulator EVSEs of their sites and of the cars it
-   * drives, and the public pool cards.
+   * drives, and the cards of each run's driver.
    */
   async refresh(): Promise<void> {
     try {
       // Runs that ended within a day are read too, so a restart still stops their cars.
       const runRows = await this.sql<RunRow[]>`
-        SELECT id, site_id, cars,
+        SELECT id, site_id, cars, driver_id,
           (extract(epoch FROM ends_at - now()) * 1000)::float8 AS remaining_ms,
-          (status = 'running' AND ends_at > now()) AS live
+          (status = 'running' AND ends_at > now()
+            -- A site that gained a real station or was published to roaming stops its run's cars.
+            AND NOT EXISTS (
+              SELECT 1 FROM charging_stations cs
+              WHERE cs.site_id = site_simulation_runs.site_id AND cs.is_simulator = false
+                AND cs.is_conformance = false)
+            AND NOT EXISTS (
+              SELECT 1 FROM ocpi_location_publish p
+              WHERE p.site_id = site_simulation_runs.site_id AND p.is_published = true)
+          ) AS live
         FROM site_simulation_runs
         WHERE (status = 'running' AND ends_at > now())
           OR coalesce(stopped_at, ends_at) > now() - make_interval(secs => ${ENDED_RUN_ADOPT_MS / 1000})`;
@@ -116,6 +126,7 @@ export class SiteSimulationDriver {
         id: r.id,
         siteId: r.site_id,
         cars: r.cars,
+        driverId: r.driver_id,
         endsAtMs: now + r.remaining_ms,
       }));
       const endedRuns = runRows
@@ -144,7 +155,8 @@ export class SiteSimulationDriver {
                 AND cs.is_conformance = false
               GROUP BY cs.site_id, cs.station_id, ce.evse_id`;
       const runSites = runs.map((r) => r.siteId);
-      const tokens = runSites.length === 0 ? [] : await loadPublicPoolTokens(this.sql);
+      const driverIds = [...new Set(runs.flatMap((r) => (r.driverId != null ? [r.driverId] : [])))];
+      const tokensByDriver = await loadDriverTokens(this.sql, driverIds);
       const busy =
         runSites.length === 0
           ? []
@@ -162,7 +174,7 @@ export class SiteSimulationDriver {
       this.charging = new Set(
         evseRows.filter((e) => e.charging).map((e) => `${e.station_id}:${String(e.evse_id)}`),
       );
-      this.tokens = tokens;
+      this.tokensByDriver = tokensByDriver;
       this.busyTokens = new Set(busy.map((b) => b.id_token));
       this.allowStarts = true;
       if (!this.adopted) this.adoptRunningCars(now, [...this.runs, ...endedRuns]);
@@ -214,7 +226,7 @@ export class SiteSimulationDriver {
         runs: this.runs,
         evses: this.evses,
         cars: this.cars,
-        tokens: this.tokens,
+        tokensByDriver: this.tokensByDriver,
         busyTokens: this.busyTokens,
         nowMs,
         random: this.random,

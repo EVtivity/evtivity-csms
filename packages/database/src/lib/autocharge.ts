@@ -95,6 +95,8 @@ export interface AutochargeVehicleMatch {
   vehicleId: string;
   driverId: string;
   driverIsActive: boolean;
+  /** The driver charges at simulator stations only. */
+  driverSimulatorOnly: boolean;
   blocked: boolean;
 }
 
@@ -113,6 +115,7 @@ export async function findAutochargeVehicle(capture: {
       vehicleId: vehicles.id,
       driverId: vehicles.driverId,
       driverIsActive: drivers.isActive,
+      driverSimulatorOnly: drivers.simulatorOnly,
       blockedAt: vehicles.autochargeBlockedAt,
     })
     .from(vehicles)
@@ -124,6 +127,7 @@ export async function findAutochargeVehicle(capture: {
     vehicleId: row.vehicleId,
     driverId: row.driverId,
     driverIsActive: row.driverIsActive,
+    driverSimulatorOnly: row.driverSimulatorOnly,
     blocked: row.blockedAt != null,
   };
 }

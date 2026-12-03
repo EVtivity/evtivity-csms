@@ -21,7 +21,11 @@ export const INTERNAL_TOKEN_TYPES = ['NoAuthorization', 'Central'];
  * invalidated there (OCPI cannot delete a Token).
  */
 function fleetCard(): SQL {
-  return sql`(${driverTokens.fleetId} IS NOT NULL)`;
+  // A simulator test driver's card charges at simulator stations only, never on
+  // a partner network: it is served and pushed as not valid like a fleet card.
+  return sql`(${driverTokens.fleetId} IS NOT NULL OR EXISTS (
+    SELECT 1 FROM drivers sim_d
+    WHERE sim_d.id = ${driverTokens.driverId} AND sim_d.simulator_only))`;
 }
 
 /** The OCPI Token type of a driver token type column, in SQL (same map as ocpiTokenTypeOf). */

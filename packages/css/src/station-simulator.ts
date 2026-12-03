@@ -298,6 +298,39 @@ export interface PluggedInEv {
   bodyType?: string | undefined;
   /** Phases the EV's onboard charger draws on an AC EVSE (default 3); a single-phase EV uses L1. */
   evPhases?: 1 | 3 | undefined;
+  /** The most current per phase the EV's onboard charger takes on an AC EVSE (6 to 80 A; none: no car limit). */
+  maxAcCurrentA?: number | undefined;
+  /** The most DC power the EV takes (1 to 1000 kW; none: no car limit). */
+  maxDcPowerKw?: number | undefined;
+}
+
+/** Ranges of the car charge limit of a plugged-in EV. */
+export const EV_MAX_AC_CURRENT_A_RANGE = [6, 80] as const;
+export const EV_MAX_DC_POWER_KW_RANGE = [1, 1000] as const;
+
+const inRange = (value: number | undefined, [min, max]: readonly [number, number]): boolean =>
+  value != null && Number.isFinite(value) && value >= min && value <= max;
+
+/**
+ * The most power (W) the plugged-in EV takes on its EVSE, or null when it sets
+ * no limit: AC its current per phase on the phases in use, DC its power. A
+ * value out of range sets none.
+ */
+export function carLimitW(
+  ev: PluggedInEv | undefined,
+  ac: boolean,
+  voltage: number,
+  phases: number,
+): number | null {
+  if (ev == null) return null;
+  if (ac) {
+    return inRange(ev.maxAcCurrentA, EV_MAX_AC_CURRENT_A_RANGE)
+      ? (ev.maxAcCurrentA as number) * voltage * phases
+      : null;
+  }
+  return inRange(ev.maxDcPowerKw, EV_MAX_DC_POWER_KW_RANGE)
+    ? (ev.maxDcPowerKw as number) * 1000
+    : null;
 }
 
 /** The outcome of an Autocharge plug-in: the authorize status and the transaction it started. */
@@ -10625,7 +10658,10 @@ export class StationSimulator {
     return this.evseLimit(evseId).phases;
   }
 
-  /** Advances the EVSE's meter one tick at its limit; an AC limit below 6 A draws nothing. */
+  /**
+   * Advances the EVSE's meter one tick at the lower of its limit and the car's
+   * own limit; an AC limit below 6 A draws nothing.
+   */
   private tickMeter(
     evseId: number,
     gen: MeterValueGenerator,
@@ -10633,6 +10669,18 @@ export class StationSimulator {
   ): { belowMinimum: boolean } {
     const { belowMinimum, phases, phaseToUse } = this.evseLimit(evseId);
     gen.setPhasesInUse(phases, phaseToUse);
+    // The car takes at most its own limit; the station limit and its pause rules are unchanged.
+    const evse = this.config.evses.find((e) => e.evseId === evseId);
+    const car =
+      evse == null
+        ? null
+        : carLimitW(
+            this.pluggedInEvs.get(evseId),
+            isAcConnector(evse.connectorType),
+            evse.voltage,
+            phases,
+          );
+    gen.setCarLimitW(car);
     gen.tick(idle, belowMinimum ? 0 : this.powerLimitFor(evseId));
     return { belowMinimum };
   }

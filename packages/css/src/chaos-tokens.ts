@@ -23,6 +23,40 @@ export interface PoolToken {
  * driver and without drivers whose every vehicle charges only at a depot.
  * Chaos mode and the site simulation start with these.
  */
+/**
+ * The usable RFID cards of the given drivers, by driver: active, not revoked or
+ * expired, of an active driver that is not erased.
+ */
+export async function loadDriverTokens(
+  sql: postgres.Sql,
+  driverIds: readonly string[],
+): Promise<Map<string, PoolToken[]>> {
+  const byDriver = new Map<string, PoolToken[]>();
+  if (driverIds.length === 0) return byDriver;
+  const rows = await sql<
+    Array<{ driver_id: string; id_token: string; token_type: string; ac_phases: number | null }>
+  >`
+    SELECT t.driver_id, t.id_token, t.token_type,
+      (SELECT v.ac_phases FROM vehicles v
+       WHERE v.id = t.vehicle_id OR (t.vehicle_id IS NULL AND v.driver_id = t.driver_id)
+       ORDER BY v.created_at, v.id LIMIT 1) AS ac_phases
+    FROM driver_tokens t
+    JOIN drivers d ON d.id = t.driver_id
+    WHERE t.driver_id = ANY(${[...driverIds]})
+      AND t.is_active = true
+      AND t.revoked_at IS NULL
+      AND (t.expires_at IS NULL OR t.expires_at > now())
+      AND d.is_active = true
+      AND d.erased_at IS NULL
+    ORDER BY t.created_at, t.id`;
+  for (const r of rows) {
+    const list = byDriver.get(r.driver_id) ?? [];
+    list.push({ idToken: r.id_token, tokenType: r.token_type, evPhases: evPhasesOf(r.ac_phases) });
+    byDriver.set(r.driver_id, list);
+  }
+  return byDriver;
+}
+
 export async function loadPublicPoolTokens(sql: postgres.Sql): Promise<PoolToken[]> {
   return (
     await sql<Array<{ id_token: string; token_type: string; ac_phases: number | null }>>`

@@ -27,6 +27,7 @@ function fakeSql(world: World): postgres.Sql {
           id: 'ssr_1',
           site_id: 'sit_a',
           cars: 1,
+          driver_id: 'drv_1',
           remaining_ms: world.ended === true ? -60_000 : 3_600_000,
           live: world.ended !== true,
         },
@@ -47,7 +48,9 @@ function fakeSql(world: World): postgres.Sql {
       ]);
     }
     if (text.includes('FROM driver_tokens t')) {
-      return Promise.resolve([{ id_token: 'RFID-1', token_type: 'ISO14443', ac_phases: null }]);
+      return Promise.resolve([
+        { driver_id: 'drv_1', id_token: 'RFID-1', token_type: 'ISO14443', ac_phases: null },
+      ]);
     }
     return Promise.resolve([]);
   }) as unknown as postgres.Sql;

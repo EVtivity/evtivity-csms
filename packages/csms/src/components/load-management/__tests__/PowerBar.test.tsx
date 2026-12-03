@@ -126,3 +126,32 @@ describe('PowerBar', () => {
     expect(container.querySelector('.bg-destructive')).toBeNull();
   });
 });
+
+describe('PowerBar colors', () => {
+  const fill = (container: HTMLElement): string =>
+    ['bg-success', 'bg-warning', 'bg-destructive'].find(
+      (c) => container.querySelector(`.${c}`) != null,
+    ) ?? 'none';
+
+  it('keeps the capacity scale red at the limit', () => {
+    const { container } = render(<PowerBar currentKw={22} limitKw={22} maxKw={44} />);
+    expect(fill(container)).toBe('bg-destructive');
+  });
+
+  it('shows green on the limit scale while the draw is at or below the limit as shown', () => {
+    for (const currentKw of [0, 10, 21.96, 22, 22.04]) {
+      cleanup();
+      const { container } = render(
+        <PowerBar currentKw={currentKw} limitKw={22} maxKw={44} colorScale="limit" />,
+      );
+      expect(fill(container)).toBe('bg-success');
+    }
+  });
+
+  it('turns red on the limit scale once the draw shows above the limit', () => {
+    const { container } = render(
+      <PowerBar currentKw={22.1} limitKw={22} maxKw={44} colorScale="limit" />,
+    );
+    expect(fill(container)).toBe('bg-destructive');
+  });
+});

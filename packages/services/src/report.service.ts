@@ -26,6 +26,7 @@ import { generateUtilizationReport } from './report-generators/utilization-repor
 import { generateStationHealthReport } from './report-generators/station-health-report.js';
 import { generateSustainabilityReport } from './report-generators/sustainability-report.js';
 import { generateDriverActivityReport } from './report-generators/driver-activity-report.js';
+import { generateTariffUsageReport } from './report-generators/tariff-usage-report.js';
 
 const log = createLogger('reports');
 
@@ -101,6 +102,7 @@ export const REPORT_TYPES = [
   'stationHealth',
   'sustainability',
   'driverActivity',
+  'tariffUsage',
 ] as const;
 
 export type ReportType = (typeof REPORT_TYPES)[number];
@@ -111,8 +113,8 @@ export type ReportType = (typeof REPORT_TYPES)[number];
 export const reportGenerators = new ReportGeneratorRegistry();
 
 // Registration order is the order the CSMS lists the types in.
-// Revenue needs payments:read and driver activity (names, emails, spend)
-// drivers:read on top of reports:*.
+// Revenue needs payments:read, driver activity (names, emails, spend)
+// drivers:read and tariff usage (the pricing setup) pricing:read on top of reports:*.
 for (const [type, generate, requiredPermissions] of [
   ['revenue', generateRevenueReport, ['payments:read']],
   ['utilization', generateUtilizationReport, []],
@@ -121,6 +123,7 @@ for (const [type, generate, requiredPermissions] of [
   ['sessions', generateSessionsReport, []],
   ['sustainability', generateSustainabilityReport, []],
   ['driverActivity', generateDriverActivityReport, ['drivers:read']],
+  ['tariffUsage', generateTariffUsageReport, ['pricing:read']],
 ] as const) {
   reportGenerators.register({
     type,

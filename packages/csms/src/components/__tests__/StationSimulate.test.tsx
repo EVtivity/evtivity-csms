@@ -17,12 +17,25 @@ const { postMock, getMock } = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts != null && 'type' in opts ? `${key}:${String(opts['type'])}` : key,
   }),
 }));
 vi.mock('@/lib/api', () => ({ api: { post: postMock, get: getMock } }));
+vi.mock('@/components/SimulateTokenPicker', () => ({
+  SimulateTokenPicker: ({ onPick }: { onPick: (v: string) => void }) => (
+    <button
+      type="button"
+      onClick={() => {
+        onPick('SIMTEST-0007');
+      }}
+    >
+      simulate.pickDriverCard
+    </button>
+  ),
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 import { StationSimulate } from '../StationSimulate';
@@ -110,6 +123,34 @@ describe('StationSimulate', () => {
       });
     });
     expect(getMock).not.toHaveBeenCalled();
+  });
+
+  it('sends the car charge limits with Plug In', async () => {
+    renderTab('ocpp2.1');
+    fireEvent.change(screen.getByLabelText('simulate.carAcLimit'), { target: { value: '16' } });
+    fireEvent.change(screen.getByLabelText('simulate.carDcLimit'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.plugIn' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/css/actions/plugIn', {
+        stationId: 'CS-1',
+        evseId: 1,
+        ev: { maxAcCurrentA: 16, maxDcPowerKw: 50 },
+      });
+    });
+  });
+
+  it('fills the ID Token field with the card picked in the driver search', () => {
+    renderTab('ocpp2.1');
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.pickDriverCard' }));
+    expect(screen.getByLabelText<HTMLInputElement>('simulate.idToken').value).toBe('SIMTEST-0007');
+  });
+
+  it('refuses Plug In with a car limit out of range', () => {
+    renderTab('ocpp2.1');
+    fireEvent.change(screen.getByLabelText('simulate.carAcLimit'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.plugIn' }));
+    expect(screen.getByText(/simulate.carLimitRange/)).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
   });
 
   it('shows the ID token help under the field and tops the field row', () => {

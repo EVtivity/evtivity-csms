@@ -790,6 +790,7 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
             fullScreenFooter={replayBar}
             onFullScreenChange={setStageFullScreen}
             liveOcppSiteId={replaying ? undefined : siteId}
+            loadStations={replaying ? undefined : loadManagement?.stations}
             onMove={handleDragEnd}
             onUnavailable={() => {
               setWebgl(false);

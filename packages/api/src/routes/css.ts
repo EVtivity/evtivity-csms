@@ -443,6 +443,22 @@ const plugInBody = z.object({
         .describe(
           'Phases the EV charges on at an AC EVSE (default 3); a single-phase EV draws on L1 only and the station reports numberOfPhasesUsed 1',
         ),
+      maxAcCurrentA: z
+        .number()
+        .min(6)
+        .max(80)
+        .optional()
+        .describe(
+          "The most current per phase the EV's onboard charger takes at an AC EVSE (6 to 80 A); the EV draws at most this, whatever the station allows. Not given: no car limit",
+        ),
+      maxDcPowerKw: z
+        .number()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe(
+          'The most DC power the EV takes (1 to 1000 kW); the EV draws at most this and tapers from it above 80 % state of charge. Not given: no car limit',
+        ),
     })
     .optional()
     .describe('The EV plugged in (simulated vehicle ids)'),

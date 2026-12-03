@@ -963,7 +963,14 @@
       "transformerLoad": "{{percent}} % de la capacidad",
       "supplyCredit": "Aporte {{kw}} kW",
       "supplyNoReading": "Sin lectura reciente",
-      "evsePlateHover": "EVSE {{n}}, {{types}}"
+      "evsePlateHover": "EVSE {{n}}, {{types}}",
+      "loadView": {
+        "button": "Gestión de Carga",
+        "title": "Gestión de Carga",
+        "close": "Cerrar Gestión de Carga",
+        "noStations": "Ninguna estación de esta ubicación está en un circuito.",
+        "open": "Abrir Gestión de Carga"
+      }
     },
     "layoutState": {
       "faulted": "Con Falla",
@@ -2172,7 +2179,9 @@
     "distanceUnitMiles": "Millas",
     "distanceUnitKm": "Kilómetros",
     "distanceUnitHelp": "Se usa para las distancias en el portal del conductor y la app.",
-    "timezoneHelp": "Se usa para las horas en el portal del conductor, la app y las notificaciones."
+    "timezoneHelp": "Se usa para las horas en el portal del conductor, la app y las notificaciones.",
+    "simulatorOnly": "Solo simulador",
+    "simulatorOnlyHint": "Un conductor de prueba del simulador: sus tarjetas RFID solo cargan en estaciones simuladas, nunca en estaciones reales ni en redes de socios."
   },
   "transactions": {
     "title": "Transacciones",
@@ -5411,7 +5420,8 @@
       "sessions": "Sesiones",
       "sustainability": "Sostenibilidad",
       "driverActivity": "Actividad del conductor",
-      "nevi": "Cumplimiento NEVI"
+      "nevi": "Cumplimiento NEVI",
+      "tariffUsage": "Uso de tarifas"
     },
     "formats": {
       "csv": "CSV",
@@ -6061,7 +6071,15 @@
       "ResetOrReboot": "Estación Restablecida o Reiniciada",
       "MaintenanceLoginAccepted": "Inicio de Sesión de Mantenimiento Correcto",
       "FirmwareUpdated": "Firmware Actualizado"
-    }
+    },
+    "carAcLimit": "Límite AC del coche (A)",
+    "carAcLimitHelp": "La corriente máxima por fase que toma el coche simulado en un EVSE de AC, enviada con Conectar. El coche nunca consume más, permita lo que permita la estación. Déjelo vacío para no limitar el coche.",
+    "carDcLimit": "Límite DC del coche (kW)",
+    "carDcLimitHelp": "La potencia máxima que toma el coche simulado en un EVSE de DC, enviada con Conectar. Por encima del 80 % de carga baja desde este valor. Déjelo vacío para no limitar el coche.",
+    "carLimitRange": "Introduzca un número de {{min}} a {{max}} o déjelo vacío.",
+    "pickDriverCard": "Elegir una tarjeta RFID de un conductor",
+    "driver": "Conductor",
+    "noDriverCards": "Este conductor no tiene ninguna tarjeta RFID."
   },
   "loadManagement": {
     "allocationStrategy": "Estrategia de asignación",
@@ -6434,7 +6452,8 @@
     "continuousLoadAppliedOnePhase": "{{percent}} % de carga continua aplicada ({{source}}), {{voltage}} V, 1 fase",
     "continuousLoadAppliedThreePhases": "{{percent}} % de carga continua aplicada ({{source}}), {{voltage}} V, 3 fases",
     "tabs": {
-      "live": "Vista en Vivo de Estaciones"
+      "live": "Vista en Vivo",
+      "allocation": "Asignación"
     },
     "live": {
       "description": "Cada estación de carga con una sesión de carga, en vivo: el límite al que la gestión de carga la mantiene, qué lo fija y cada sesión con su tarifa y conductor.",
@@ -6454,7 +6473,7 @@
     },
     "simulation": {
       "title": "Simulación Automática",
-      "description": "Los vehículos simulados cargan en las estaciones del simulador de esta ubicación: cada uno carga de 5 a 30 minutos, se va y otro ocupa su lugar, hasta que termina la ejecución. Nunca se usan estaciones reales de la ubicación. Las sesiones se cobran con las tarifas de la ubicación y son gratuitas si no tiene ninguna.",
+      "description": "Los coches simulados cargan en las estaciones simuladas de este sitio con las tarjetas RFID del conductor que elija: cada uno carga de 5 a 30 minutos, se va y otro ocupa su lugar, hasta que termina la ejecución. Una ejecución necesita un sitio solo con estaciones simuladas que no esté publicado para socios de roaming. Las sesiones se cobran con las tarifas del sitio y son gratuitas cuando el sitio no tiene ninguna.",
       "cars": "Vehículos a la Vez",
       "carsHint": "Cuántos vehículos simulados cargan al mismo tiempo, como máximo {{evses}}, uno por EVSE de las estaciones del simulador.",
       "carsRange": "Introduzca un número entero de 1 a {{evses}}.",
@@ -6470,7 +6489,14 @@
       "stopDescription": "No empieza ningún vehículo simulado nuevo, y los que cargan ahora se detienen y se desconectan.",
       "reasonNoStations": "Esta ubicación no tiene estaciones del simulador.",
       "reasonOffline": "Ninguna estación del simulador de esta ubicación está en línea. Inicie el simulador e inténtelo de nuevo.",
-      "reasonLivePayments": "El proveedor de pagos acepta pagos reales, por lo que no puede ejecutarse ninguna simulación. Use el proveedor simulado o una cuenta de prueba."
+      "reasonLivePayments": "El proveedor de pagos acepta pagos reales, por lo que no puede ejecutarse ninguna simulación. Use el proveedor simulado o una cuenta de prueba.",
+      "driver": "Conductor",
+      "driverHint": "Los coches simulados cargan con las tarjetas RFID activas de este conductor, un coche por tarjeta RFID a la vez. Las sesiones cuentan como sesiones de este conductor.",
+      "driverRequired": "Seleccione un conductor.",
+      "noDriverCards": "Este conductor no tiene ninguna tarjeta RFID activa. Añada una o elija otro conductor.",
+      "carsHintDriver": "Cuántos coches simulados cargan a la vez: como máximo {{evses}} EVSE de las estaciones simuladas y {{cards}} tarjetas RFID activas del conductor, ya que cada tarjeta RFID carga un coche a la vez.",
+      "reasonRealStations": "Este sitio tiene estaciones que no son estaciones simuladas. Una simulación solo se ejecuta en un sitio con solo estaciones simuladas.",
+      "reasonRoamingPublished": "Este sitio está publicado para socios de roaming. Retire la publicación en la página Ubicaciones de roaming para ejecutar una simulación."
     }
   },
   "ai": {

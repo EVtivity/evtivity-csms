@@ -15,6 +15,8 @@ import {
   inArray,
   sql,
   lt,
+  not,
+  type SQL,
 } from 'drizzle-orm';
 import {
   db,
@@ -210,6 +212,16 @@ export function localAuthStatusOf(
 }
 
 /**
+ * A card of a simulator test driver (`drivers.simulator_only`). It never goes
+ * on a local list: it is checked online, so a station that is not a simulator
+ * station always refuses it.
+ */
+function simulatorOnlyDriverToken(): SQL {
+  return sql`EXISTS (SELECT 1 FROM drivers sim_d
+    WHERE sim_d.id = ${driverTokens.driverId} AND sim_d.simulator_only)`;
+}
+
+/**
  * Brings a station's tracked entries in line with their tokens before a push:
  * removes entries whose token was deleted or is a prepaid card (a station
  * must check a prepaid balance online, so it never holds one locally), and
@@ -234,7 +246,7 @@ async function reconcileLocalAuthEntries(stationId: string, now: Date): Promise<
     .where(
       and(
         eq(stationLocalAuthEntries.stationId, stationId),
-        isNotNull(driverTokens.prepaidBalanceCents),
+        or(isNotNull(driverTokens.prepaidBalanceCents), simulatorOnlyDriverToken()),
       ),
     );
   if (prepaidEntries.length > 0) {
@@ -483,6 +495,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
       const conditions = [
         eq(driverTokens.isActive, true),
         isNull(driverTokens.prepaidBalanceCents),
+        not(simulatorOnlyDriverToken()),
       ];
       if (excludeIds.length > 0) {
         conditions.push(notInArray(driverTokens.id, excludeIds));
@@ -760,6 +773,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
                 and(
                   eq(driverTokens.isActive, true),
                   isNull(driverTokens.prepaidBalanceCents),
+                  not(simulatorOnlyDriverToken()),
                   inArray(driverTokens.id, tokenIds),
                 ),
               );

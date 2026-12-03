@@ -28,6 +28,12 @@ interface PowerBarProps {
   };
   /** False draws the bar alone, for a summary whose text already states the figures. */
   showFigures?: boolean;
+  /**
+   * How the bar is colored: `capacity` (default) warns from 80 percent of the limit and turns red
+   * from 95; `limit` stays green up to the limit and turns red only above it, for a station that
+   * load management holds at its limit.
+   */
+  colorScale?: 'capacity' | 'limit';
 }
 
 // Draw, Limit and Max share one row on every width: each "Label value" stays on one line and
@@ -44,6 +50,13 @@ function getBarColor(percentage: number): string {
   return 'bg-success';
 }
 
+/** Green while the draw is at or below the limit as shown (one decimal), red above it. */
+function getLimitBarColor(currentKw: number, usableKw: number): string {
+  if (usableKw <= 0) return 'bg-success';
+  const shown = (value: number): number => Math.round(value * 10);
+  return shown(currentKw) > shown(usableKw) ? 'bg-destructive' : 'bg-success';
+}
+
 export function PowerBar({
   currentKw,
   limitKw,
@@ -53,6 +66,7 @@ export function PowerBar({
   unit = 'kW',
   tips,
   showFigures = true,
+  colorScale = 'capacity',
 }: PowerBarProps): React.JSX.Element {
   const { t } = useTranslation();
   const figure = (value: number): string => `${formatNumber(value, 1)} ${unit}`;
@@ -79,7 +93,9 @@ export function PowerBar({
         <div
           className={cn(
             'relative h-full rounded-l-sm transition-all duration-500',
-            getBarColor(usagePercent),
+            colorScale === 'limit'
+              ? getLimitBarColor(currentKw, usableKw)
+              : getBarColor(usagePercent),
           )}
           style={{ width: `${String(currentPercent)}%` }}
         />

@@ -134,7 +134,9 @@
       "paymentSource": "付款来源",
       "reason": "原因",
       "failedReason": "失败原因",
-      "resultTruncated": "结果已截断"
+      "resultTruncated": "结果已截断",
+      "pricingGroup": "定价组",
+      "tariff": "费率"
     },
     "failedAnalysis": "失败会话分析",
     "truncated": "仅显示前 {limit} 个会话。缩小日期范围以查看其余会话。",
@@ -219,5 +221,26 @@
       "kgCo2": "{value} kg CO₂",
       "gallons": "{value} 加仑"
     }
+  },
+  "tariffUsage": {
+    "title": "费率使用报告",
+    "sheets": {
+      "tariffUsage": "费率使用"
+    },
+    "columns": {
+      "pricingGroup": "定价组",
+      "tariff": "费率",
+      "chargingTimeH": "充电时长 (h)",
+      "chargingTime": "充电时长 (h)",
+      "charged": "已收费",
+      "currency": "货币"
+    },
+    "summary": {
+      "tariffs": "费率",
+      "totalSessions": "会话总数",
+      "totalEnergy": "总电量"
+    },
+    "noPricingGroup": "无定价组",
+    "noTariff": "无费率"
   }
 }

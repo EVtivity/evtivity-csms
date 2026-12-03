@@ -102,6 +102,11 @@ export interface AuthorizeDecision {
   prepaid: boolean;
   prepaidBalanceCents: number | null;
   /**
+   * The matched driver charges at simulator stations only (the seeded test
+   * driver): the pipeline refuses it at any other station.
+   */
+  driverSimulatorOnly?: boolean;
+  /**
    * The fleet an accepted token's driver charges on account with, set when
    * that fleet has a credit limit, a pool spending limit or a member spending
    * limit and the context checks it (plan S8): the

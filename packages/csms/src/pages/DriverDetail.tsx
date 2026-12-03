@@ -48,6 +48,7 @@ interface Driver {
   language: string;
   isActive: boolean;
   erasedAt?: string | null;
+  simulatorOnly?: boolean;
   createdAt: string;
   updatedAt: string;
   portalAccess?: PortalAccess;
@@ -161,6 +162,11 @@ export function DriverDetail(): React.JSX.Element {
                 ? t('common.active')
                 : t('common.inactive')}
           </Badge>
+          {driver.simulatorOnly === true && (
+            <Badge variant="info" title={t('drivers.simulatorOnlyHint')}>
+              {t('drivers.simulatorOnly')}
+            </Badge>
+          )}
         </div>
         {/* items-start: Prev and Next line up with the top of the title row. The avatar is read-only here: drivers:write edits it in the Details tab edit form. */}
         <div className="flex flex-wrap items-start gap-2" data-testid="driver-header-actions">

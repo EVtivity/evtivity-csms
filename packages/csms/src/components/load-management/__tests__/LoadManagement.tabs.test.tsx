@@ -72,7 +72,8 @@ afterEach(() => {
 describe('resolveLoadManagementTab', () => {
   it('takes a known tab, else the Electrical Infrastructure tab', () => {
     const none = new URLSearchParams();
-    expect(resolveLoadManagementTab('chart', none)).toBe('chart');
+    // The chart moved into the Allocation tab: an old link to it opens that tab.
+    expect(resolveLoadManagementTab('chart', none)).toBe('allocations');
     expect(resolveLoadManagementTab('allocations', none)).toBe('allocations');
     expect(resolveLoadManagementTab(null, none)).toBe('infrastructure');
     expect(resolveLoadManagementTab('bogus', none)).toBe('infrastructure');
@@ -89,15 +90,14 @@ describe('resolveLoadManagementTab', () => {
 });
 
 describe('Load Management tabs', () => {
-  it('lists the five tabs and opens Electrical Infrastructure first', async () => {
+  it('lists the four tabs and opens Electrical Infrastructure first', async () => {
     renderTab();
     await screen.findByText('loadManagement.noPanels');
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent.trim())).toEqual([
       'loadManagement.electricalInfrastructure',
       'loadManagement.tabs.live',
       'loadManagement.energyAssets',
-      'loadManagement.chart.title',
-      'loadManagement.allocations',
+      'loadManagement.tabs.allocation',
     ]);
     expect(selected()).toBe('loadManagement.electricalInfrastructure');
   });
@@ -105,7 +105,7 @@ describe('Load Management tabs', () => {
   it('opens the tab a link names, and the default tab for an unknown one', async () => {
     renderTab('/sites/site1?tab=load-management&sub=allocations');
     await screen.findByTestId('allocations-history');
-    expect(selected()).toBe('loadManagement.allocations');
+    expect(selected()).toBe('loadManagement.tabs.allocation');
     cleanup();
     renderTab('/sites/site1?tab=load-management&sub=nope');
     await screen.findByText('loadManagement.noPanels');
@@ -116,8 +116,10 @@ describe('Load Management tabs', () => {
     renderTab();
     await screen.findByText('loadManagement.noPanels');
     expect(historyCalls()).toBe(0);
-    fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.allocations' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.tabs.allocation' }));
     await screen.findByText('loadManagement.noAllocations');
     expect(historyCalls()).toBeGreaterThan(0);
+    // The chart shares the tab with the allocation list.
+    expect(screen.getAllByText('loadManagement.chart.title').length).toBeGreaterThan(0);
   });
 });

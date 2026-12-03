@@ -50,6 +50,8 @@ import {
 } from '@/lib/station-display-state';
 import { formatNumber } from '@/lib/formatting';
 import { LiveOcppButton, LiveOcppWindow, useCanViewLiveOcpp } from './LiveOcppCommands';
+import { LayoutLoadButton, LayoutLoadWindow } from './LayoutLoadWindow';
+import type { LoadManagementStation } from './site-layout-data';
 import { Button } from '@/components/ui/button';
 import { createSiteScene } from './site-layout-scene';
 import type {
@@ -236,6 +238,8 @@ export interface SiteLayout3DProps {
   onFullScreenChange?: ((fullScreen: boolean) => void) | undefined;
   /** The site whose live OCPP messages the stage can show (the Layout tab, live only). */
   liveOcppSiteId?: string | undefined;
+  /** The load management station items; with load management on, the Load Management window shows them. */
+  loadStations?: readonly LoadManagementStation[] | undefined;
 }
 
 /** The bar color of a panel's live draw against its limit. */
@@ -534,6 +538,7 @@ export default function SiteLayout3D({
   fullScreenFooter,
   onFullScreenChange,
   liveOcppSiteId,
+  loadStations,
 }: SiteLayout3DProps): React.JSX.Element {
   const { t, i18n } = useTranslation();
   // A station with units draws one charger per unit (`layoutViewStations`,
@@ -1655,6 +1660,9 @@ export default function SiteLayout3D({
   const canViewLiveOcpp = useCanViewLiveOcpp();
   const [liveOcppOpen, setLiveOcppOpen] = useState(false);
   const liveOcppShown = liveOcppSiteId != null && canViewLiveOcpp && !editing;
+  // The load window shares the OCPP window's place: one open at a time.
+  const [loadOpen, setLoadOpen] = useState(false);
+  const loadShown = liveOcppSiteId != null && loadManaged && loadStations != null && !editing;
   // A station clicked in the view filters the live OCPP window to it.
   const selectedOcppId = selected?.stationId ?? null;
   const liveOcppFocus = useMemo(
@@ -2260,6 +2268,16 @@ export default function SiteLayout3D({
                 open={liveOcppOpen}
                 onToggle={() => {
                   setLiveOcppOpen((o) => !o);
+                  setLoadOpen(false);
+                }}
+              />
+            )}
+            {loadShown && (
+              <LayoutLoadButton
+                open={loadOpen}
+                onToggle={() => {
+                  setLoadOpen((o) => !o);
+                  setLiveOcppOpen(false);
                 }}
               />
             )}
@@ -2360,6 +2378,17 @@ export default function SiteLayout3D({
           focusStation={liveOcppFocus}
           onClose={() => {
             setLiveOcppOpen(false);
+          }}
+        />
+      )}
+      {liveOcppSiteId != null && loadShown && loadOpen && (
+        <LayoutLoadWindow
+          siteId={liveOcppSiteId}
+          stations={loadStations}
+          roots={hierarchy ?? []}
+          focusId={selectedId == null ? null : layoutStationIdOf(selectedId)}
+          onClose={() => {
+            setLoadOpen(false);
           }}
         />
       )}

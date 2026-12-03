@@ -12,6 +12,10 @@ import argon2 from 'argon2';
 import { eq } from 'drizzle-orm';
 import { db, client } from './config.js';
 import { acceptPendingFixtureStations } from './lib/fixture-stations.js';
+import {
+  seedSimulatorTestDriver,
+  SIMULATOR_TEST_DRIVER_EMAIL,
+} from './seed-simulator-test-driver.js';
 import { ensureSiteElectricityRates } from './seed-electricity-rates.js';
 import { configTemplateVersion, devStationDefs } from './seed-station-defs.js';
 import {
@@ -251,6 +255,24 @@ for (const idToken of DEV_RFID_TOKENS) {
   } else {
     console.log(`  Dev driver RFID token already exists (${idToken}).`);
   }
+}
+
+// Simulator test driver: 25 RFID cards the site simulation uses, refused at
+// every station that is not a simulator station.
+{
+  const sim = await seedSimulatorTestDriver(db);
+  console.log(
+    sim.driverCreated
+      ? `  Simulator test driver created (${SIMULATOR_TEST_DRIVER_EMAIL}).`
+      : '  Simulator test driver already exists.',
+  );
+  if (sim.cardsCreated > 0) {
+    console.log(`  ${String(sim.cardsCreated)} simulator test RFID cards created.`);
+  }
+  if (sim.cardsRefilled > 0) {
+    console.log(`  ${String(sim.cardsRefilled)} simulator test RFID cards refilled.`);
+  }
+  if (sim.savedCardCreated) console.log('  Simulator test driver saved test card created.');
 }
 
 // Smart charging template: restrict IoCharger stations to off-peak window

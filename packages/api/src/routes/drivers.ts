@@ -132,6 +132,12 @@ const driverItem = z
       .optional()
       .describe('Preferred distance unit of the portal and app (miles or km)'),
     isActive: z.boolean().describe('Whether the driver account is enabled'),
+    simulatorOnly: z
+      .boolean()
+      .optional()
+      .describe(
+        'A simulator test driver: its RFID cards charge at simulator stations only (set by the seed)',
+      ),
     erasedAt: z.coerce
       .date()
       .nullable()
@@ -544,6 +550,10 @@ const driverReservationsQuery = paginationQuery.extend({
 
 const driverListQuery = paginationQuery.extend({
   status: z.enum(['active', 'inactive']).optional().describe('Filter by driver status'),
+  simulatorOnly: z
+    .boolean()
+    .optional()
+    .describe('true lists only simulator test drivers, false leaves them out'),
   ...driverListSort.query,
 });
 
@@ -568,6 +578,7 @@ const driverSafeSelect = {
   emailVerified: drivers.emailVerified,
   lastNotificationReadAt: drivers.lastNotificationReadAt,
   erasedAt: drivers.erasedAt,
+  simulatorOnly: drivers.simulatorOnly,
   createdAt: drivers.createdAt,
   updatedAt: drivers.updatedAt,
 } as const;
@@ -605,7 +616,7 @@ export function driverRoutes(app: FastifyInstance): void {
     },
     async (request) => {
       const query = request.query as z.infer<typeof driverListQuery>;
-      const { page, limit, search, status } = query;
+      const { page, limit, search, status, simulatorOnly } = query;
       const offset = (page - 1) * limit;
 
       const conditions = [];
@@ -623,6 +634,9 @@ export function driverRoutes(app: FastifyInstance): void {
       }
       if (status != null) {
         conditions.push(eq(drivers.isActive, status === 'active'));
+      }
+      if (simulatorOnly != null) {
+        conditions.push(eq(drivers.simulatorOnly, simulatorOnly));
       }
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;

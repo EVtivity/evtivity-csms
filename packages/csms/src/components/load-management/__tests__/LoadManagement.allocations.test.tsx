@@ -110,7 +110,7 @@ function mockHistory(history: { data: unknown[]; total: number }): void {
 async function openHistory(): Promise<void> {
   renderTab();
   await screen.findByText('loadManagement.noPanels');
-  fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.allocations' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.tabs.allocation' }));
   await screen.findByTestId('allocations-history');
 }
 
@@ -240,7 +240,7 @@ describe('LoadManagement allocations history', () => {
     });
     renderTab();
     await screen.findByText('loadManagement.noPanels');
-    fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.allocations' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'loadManagement.tabs.allocation' }));
     const panel = await screen.findByTestId('allocations-history');
     expect(await within(panel).findByRole('status')).toBeTruthy();
     expect(within(panel).queryByText('loadManagement.noAllocations')).toBeNull();

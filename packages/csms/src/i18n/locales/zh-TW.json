@@ -963,7 +963,14 @@
       "transformerLoad": "容量的 {{percent}}%",
       "supplyCredit": "供電 {{kw}} kW",
       "supplyNoReading": "無最新讀數",
-      "evsePlateHover": "EVSE {{n}}，{{types}}"
+      "evsePlateHover": "EVSE {{n}}，{{types}}",
+      "loadView": {
+        "button": "負載管理",
+        "title": "負載管理",
+        "close": "關閉負載管理",
+        "noStations": "此充電站沒有充電樁接入電路。",
+        "open": "開啟負載管理"
+      }
     },
     "layoutState": {
       "faulted": "故障",
@@ -2172,7 +2179,9 @@
     "distanceUnitMiles": "英里",
     "distanceUnitKm": "公里",
     "distanceUnitHelp": "用於駕駛員入口網站和應用程式中的距離。",
-    "timezoneHelp": "用於駕駛員入口網站、應用程式和通知中的時間。"
+    "timezoneHelp": "用於駕駛員入口網站、應用程式和通知中的時間。",
+    "simulatorOnly": "僅限模擬器",
+    "simulatorOnlyHint": "模擬器測試駕駛員：其 RFID 卡只能在模擬充電樁充電，不能在真實充電樁或合作夥伴網路充電。"
   },
   "transactions": {
     "title": "交易記錄",
@@ -5411,7 +5420,8 @@
       "sessions": "工作階段",
       "sustainability": "永續發展",
       "driverActivity": "駕駛員活動",
-      "nevi": "NEVI 合規"
+      "nevi": "NEVI 合規",
+      "tariffUsage": "費率使用"
     },
     "formats": {
       "csv": "CSV",
@@ -6061,7 +6071,15 @@
       "ResetOrReboot": "充電樁已重設或重新啟動",
       "MaintenanceLoginAccepted": "維護登入成功",
       "FirmwareUpdated": "固件已更新"
-    }
+    },
+    "carAcLimit": "車輛交流限值 (A)",
+    "carAcLimitHelp": "模擬車輛在交流 EVSE 上每相取用的最大電流，隨插入一起傳送。無論充電樁允許多少，車輛都不會超過此值。留空表示不限制車輛。",
+    "carDcLimit": "車輛直流限值 (kW)",
+    "carDcLimitHelp": "模擬車輛在直流 EVSE 上取用的最大功率，隨插入一起傳送。電量超過 80% 後從此值開始降低。留空表示不限制車輛。",
+    "carLimitRange": "請輸入 {{min}} 到 {{max}} 之間的數字，或留空。",
+    "pickDriverCard": "選擇駕駛員的 RFID 卡",
+    "driver": "駕駛員",
+    "noDriverCards": "該駕駛員沒有 RFID 卡。"
   },
   "loadManagement": {
     "allocationStrategy": "分配策略",
@@ -6434,7 +6452,8 @@
     "continuousLoadAppliedOnePhase": "已套用 {{percent}}% 持續負載（{{source}}），{{voltage}} V，單相",
     "continuousLoadAppliedThreePhases": "已套用 {{percent}}% 持續負載（{{source}}），{{voltage}} V，三相",
     "tabs": {
-      "live": "充電樁即時檢視"
+      "live": "即時檢視",
+      "allocation": "分配"
     },
     "live": {
       "description": "每個有充電工作階段的充電樁的即時情況：負載管理為其設定的限值、決定限值的原因，以及每個工作階段的費率和駕駛人。",
@@ -6454,7 +6473,7 @@
     },
     "simulation": {
       "title": "自動模擬",
-      "description": "模擬車輛在此充電站的模擬器充電樁充電：每輛車充電 5 到 30 分鐘後離開，另一輛車接替，直到執行結束。不會使用充電站的真實充電樁。工作階段按充電站費率計費，充電站沒有費率時免費。",
+      "description": "模擬車輛使用您選擇的駕駛的 RFID 卡在本充電站的模擬充電樁充電：每輛車充電 5 到 30 分鐘後離開，由另一輛車接替，直到執行結束。執行需要充電站只有模擬充電樁，且未發布給漫遊合作夥伴。工作階段按充電站費率計費，充電站沒有費率時免費。",
       "cars": "同時車輛數",
       "carsHint": "同時充電的模擬車輛數，最多 {{evses}} 輛，模擬器充電樁的每個 EVSE 一輛。",
       "carsRange": "請輸入 1 到 {{evses}} 的整數。",
@@ -6470,7 +6489,14 @@
       "stopDescription": "不再啟動新的模擬車輛，正在充電的模擬車輛將停止並拔出。",
       "reasonNoStations": "此充電站沒有模擬器充電樁。",
       "reasonOffline": "此充電站沒有上線的模擬器充電樁。請啟動模擬器後重試。",
-      "reasonLivePayments": "支付提供商處理真實付款，因此無法執行模擬。請使用模擬提供商或測試帳戶。"
+      "reasonLivePayments": "支付提供商處理真實付款，因此無法執行模擬。請使用模擬提供商或測試帳戶。",
+      "driver": "駕駛",
+      "driverHint": "模擬車輛使用該駕駛的有效 RFID 卡充電，每張 RFID 卡同一時間只用於一輛車。這些工作階段計為該駕駛的工作階段。",
+      "driverRequired": "請選擇一位駕駛。",
+      "noDriverCards": "該駕駛沒有有效的 RFID 卡。請新增一張，或選擇其他駕駛。",
+      "carsHintDriver": "同時充電的模擬車輛數量：最多為模擬充電樁的 {{evses}} 個 EVSE 和該駕駛的 {{cards}} 張有效 RFID 卡，因為每張 RFID 卡同一時間只為一輛車充電。",
+      "reasonRealStations": "該充電站有非模擬充電樁。模擬只能在只有模擬充電樁的充電站執行。",
+      "reasonRoamingPublished": "該充電站已發布給漫遊合作夥伴。請在漫遊位置頁面取消發布後再執行模擬。"
     }
   },
   "ai": {

@@ -19,8 +19,12 @@ import {
   type FaultCode,
   type FaultMode,
   type SimulateAction,
+  CAR_AC_LIMIT_RANGE,
+  CAR_DC_LIMIT_RANGE,
+  carLimitsFrom,
 } from '@/lib/simulate-actions';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
+import { SimulateTokenPicker } from '@/components/SimulateTokenPicker';
 import { useSimulateAction } from '@/hooks/use-simulate-action';
 
 interface SimEvse {
@@ -61,6 +65,10 @@ export function StationSimulate({
   const [idToken, setIdToken] = useState('');
   const [faultMode, setFaultMode] = useState<FaultMode>('end');
   const [faultCode, setFaultCode] = useState<FaultCode>('InternalError');
+  const [carAcLimit, setCarAcLimit] = useState('');
+  const [carDcLimit, setCarDcLimit] = useState('');
+  const [carLimitShown, setCarLimitShown] = useState(false);
+  const car = carLimitsFrom(carAcLimit, carDcLimit);
   const eventGroups = securityEventGroups(ocppProtocol);
   // The tamper event is in the 1.6 and the 2.x lists.
   const [eventType, setEventType] = useState<string>('TamperDetectionActivated');
@@ -117,7 +125,12 @@ export function StationSimulate({
   }
 
   async function handleAction(config: ActionConfig): Promise<void> {
+    if (config.action === 'plugIn' && car.invalid != null) {
+      setCarLimitShown(true);
+      return;
+    }
     await simulate.run(config.action, {
+      carLimits: car.limits,
       evseId: selectedEvse,
       ...(config.needsToken ? { idToken } : {}),
       faultMode,
@@ -144,20 +157,30 @@ export function StationSimulate({
           <Label htmlFor="sim-token" className="whitespace-nowrap">
             {t('simulate.idToken')}
           </Label>
-          <ClearableInput
-            id="sim-token"
-            aria-describedby="sim-token-help"
-            value={idToken}
-            onChange={(v) => {
-              setIdToken(v);
-              simulate.clearTokenError();
-            }}
-            onClear={() => {
-              simulate.clearTokenError();
-            }}
-            invalid={tokenError != null}
-            clearLabel={t('common.clear')}
-          />
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <ClearableInput
+                id="sim-token"
+                aria-describedby="sim-token-help"
+                value={idToken}
+                onChange={(v) => {
+                  setIdToken(v);
+                  simulate.clearTokenError();
+                }}
+                onClear={() => {
+                  simulate.clearTokenError();
+                }}
+                invalid={tokenError != null}
+                clearLabel={t('common.clear')}
+              />
+            </div>
+            <SimulateTokenPicker
+              onPick={(value) => {
+                setIdToken(value);
+                simulate.clearTokenError();
+              }}
+            />
+          </div>
           {tokenError != null && (
             <p className="flex items-center gap-1 text-xs text-destructive">
               <AlertCircle className="h-3 w-3" />
@@ -197,6 +220,69 @@ export function StationSimulate({
               </option>
             ))}
           </Select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+        <div className="grid gap-2">
+          <Label htmlFor="sim-car-ac-limit">{t('simulate.carAcLimit')}</Label>
+          <Input
+            id="sim-car-ac-limit"
+            type="number"
+            inputMode="decimal"
+            min={CAR_AC_LIMIT_RANGE[0]}
+            max={CAR_AC_LIMIT_RANGE[1]}
+            step="any"
+            value={carAcLimit}
+            aria-describedby="sim-car-ac-limit-help"
+            aria-invalid={carLimitShown && car.invalid === 'ac'}
+            className={carLimitShown && car.invalid === 'ac' ? 'border-destructive' : ''}
+            onChange={(e) => {
+              setCarAcLimit(e.target.value);
+              setCarLimitShown(false);
+            }}
+          />
+          {carLimitShown && car.invalid === 'ac' && (
+            <p className="text-sm text-destructive">
+              {t('simulate.carLimitRange', {
+                min: CAR_AC_LIMIT_RANGE[0],
+                max: CAR_AC_LIMIT_RANGE[1],
+              })}
+            </p>
+          )}
+          <p id="sim-car-ac-limit-help" className="text-xs text-muted-foreground">
+            {t('simulate.carAcLimitHelp')}
+          </p>
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="sim-car-dc-limit">{t('simulate.carDcLimit')}</Label>
+          <Input
+            id="sim-car-dc-limit"
+            type="number"
+            inputMode="decimal"
+            min={CAR_DC_LIMIT_RANGE[0]}
+            max={CAR_DC_LIMIT_RANGE[1]}
+            step="any"
+            value={carDcLimit}
+            aria-describedby="sim-car-dc-limit-help"
+            aria-invalid={carLimitShown && car.invalid === 'dc'}
+            className={carLimitShown && car.invalid === 'dc' ? 'border-destructive' : ''}
+            onChange={(e) => {
+              setCarDcLimit(e.target.value);
+              setCarLimitShown(false);
+            }}
+          />
+          {carLimitShown && car.invalid === 'dc' && (
+            <p className="text-sm text-destructive">
+              {t('simulate.carLimitRange', {
+                min: CAR_DC_LIMIT_RANGE[0],
+                max: CAR_DC_LIMIT_RANGE[1],
+              })}
+            </p>
+          )}
+          <p id="sim-car-dc-limit-help" className="text-xs text-muted-foreground">
+            {t('simulate.carDcLimitHelp')}
+          </p>
         </div>
       </div>
 

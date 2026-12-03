@@ -30,4 +30,10 @@ describe('Driver detail header', () => {
     expect(source).not.toContain('AvatarEditor');
     expect(source).not.toContain('AvatarField');
   });
+
+  it('shows the Simulator Only badge only for the simulator test driver', () => {
+    const at = source.indexOf('driver.simulatorOnly === true &&');
+    expect(at).toBeGreaterThan(-1);
+    expect(source.slice(at, at + 200)).toContain("t('drivers.simulatorOnly')");
+  });
 });

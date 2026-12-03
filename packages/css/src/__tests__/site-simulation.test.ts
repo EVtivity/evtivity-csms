@@ -14,7 +14,13 @@ import {
 } from '../site-simulation.js';
 
 const T0 = 1_800_000_000_000;
-const run: SiteRun = { id: 'ssr_1', siteId: 'sit_a', cars: 2, endsAtMs: T0 + 3_600_000 };
+const run: SiteRun = {
+  id: 'ssr_1',
+  siteId: 'sit_a',
+  cars: 2,
+  driverId: 'drv_1',
+  endsAtMs: T0 + 3_600_000,
+};
 const evses: SiteEvse[] = [
   { siteId: 'sit_a', stationId: 'SIM-1', evseId: 1, free: true },
   { siteId: 'sit_a', stationId: 'SIM-1', evseId: 2, free: true },
@@ -37,7 +43,7 @@ function step(
     runs: [run],
     evses,
     cars,
-    tokens,
+    tokensByDriver: new Map([['drv_1', tokens]]),
     busyTokens: new Set(),
     nowMs,
     random: zero,
@@ -46,6 +52,35 @@ function step(
 }
 
 describe('site simulation step', () => {
+  it("takes only the cards of the run's driver", () => {
+    const other = { idToken: 'OTHER-1', tokenType: 'ISO14443' };
+    const out = step([], T0, {
+      tokensByDriver: new Map([
+        ['drv_1', [tokens[0]!]],
+        ['drv_2', [other]],
+      ]),
+    });
+    // One card of the run's driver drives one car, even with two cars asked for.
+    expect(out.cars.map((c) => c.idToken)).toEqual(['RFID-1']);
+  });
+
+  it('starts no car for a run without a driver', () => {
+    const out = step([], T0, { runs: [{ ...run, driverId: null }] });
+    expect(out.cars).toEqual([]);
+    expect(out.actions).toEqual([]);
+  });
+
+  it('never gives one card to cars of two runs with the same driver', () => {
+    const runB: SiteRun = { ...run, id: 'ssr_2', siteId: 'sit_b', cars: 1 };
+    const out = step([], T0, {
+      runs: [run, runB],
+      tokensByDriver: new Map([['drv_1', [tokens[0]!, tokens[1]!]]]),
+    });
+    const cards = out.cars.map((c) => c.idToken);
+    expect(cards).toHaveLength(2);
+    expect(new Set(cards).size).toBe(2);
+  });
+
   it('plugs in up to the car count on the site EVSEs, one card each', () => {
     const out = step([], T0);
     expect(out.actions.filter((a) => a.action === 'plugIn')).toHaveLength(2);

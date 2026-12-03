@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /** The tabs of the site Load Management page, in order, as the `sub` URL parameter. */
-export const LOAD_MANAGEMENT_TABS = [
-  'infrastructure',
-  'live',
-  'energy',
-  'chart',
-  'allocations',
-] as const;
+export const LOAD_MANAGEMENT_TABS = ['infrastructure', 'live', 'energy', 'allocations'] as const;
 
 export type LoadManagementTab = (typeof LOAD_MANAGEMENT_TABS)[number];
 
@@ -23,6 +17,8 @@ export function resolveLoadManagementTab(
   search: URLSearchParams,
 ): LoadManagementTab {
   if (search.has('station') || search.has('check')) return DEFAULT_LOAD_MANAGEMENT_TAB;
+  // The chart moved into the Allocation tab; an old link to it opens that tab.
+  if (sub === 'chart') return 'allocations';
   return (LOAD_MANAGEMENT_TABS as readonly string[]).includes(sub ?? '')
     ? (sub as LoadManagementTab)
     : DEFAULT_LOAD_MANAGEMENT_TAB;

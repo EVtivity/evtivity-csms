@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   SIMULATE_ACTIONS,
+  carLimitsFrom,
   getValidActions,
   securityEventGroups,
   simulateRequest,
@@ -54,6 +55,31 @@ describe('simulateRequest', () => {
       params: { errorCode: 'InternalError', mode: 'suspend' },
     });
     expect(simulateRequest('powerCycle', 'end')).toEqual({ apiAction: 'powerCycle', params: {} });
+  });
+});
+
+describe('car limits', () => {
+  it('reads the two fields, empty for no limit', () => {
+    expect(carLimitsFrom('', '')).toEqual({ limits: {}, invalid: null });
+    expect(carLimitsFrom('16', '50.5')).toEqual({
+      limits: { maxAcCurrentA: 16, maxDcPowerKw: 50.5 },
+      invalid: null,
+    });
+    expect(carLimitsFrom('5', '').invalid).toBe('ac');
+    expect(carLimitsFrom('81', '').invalid).toBe('ac');
+    expect(carLimitsFrom('', '1001').invalid).toBe('dc');
+    expect(carLimitsFrom('', '0.5').invalid).toBe('dc');
+  });
+
+  it('sends the car limits with Plug In only', () => {
+    expect(simulateRequest('plugIn', 'end', 'InternalError', { maxAcCurrentA: 16 })).toEqual({
+      apiAction: 'plugIn',
+      params: { ev: { maxAcCurrentA: 16 } },
+    });
+    expect(simulateRequest('plugIn', 'end')).toEqual({ apiAction: 'plugIn', params: {} });
+    expect(simulateRequest('unplug', 'end', 'InternalError', { maxAcCurrentA: 16 }).params).toEqual(
+      {},
+    );
   });
 });
 

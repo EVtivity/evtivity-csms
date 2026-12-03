@@ -116,12 +116,53 @@ export async function authorizeToken(
     };
   }
 
+  decision = await checkSimulatorOnlyDriver(input, decision, logger);
   decision = await checkConcurrentTransaction(input, rules, decision, logger);
   decision = applyPrepaidCredit(decision);
   decision = await checkAccountCredit(input, rules, decision, logger);
   decision = await checkCardMonthlyLimit(input, rules, decision, logger);
   decision = await checkChargeScope(input, rules, decision, logger);
   return checkUsageLimitsStep(input, rules, decision, logger);
+}
+
+/** The authorize reason of a simulator test driver's card at a station that is not a simulator. */
+export const SIMULATOR_ONLY_DRIVER_REASON = 'simulator_only_driver';
+
+/**
+ * A simulator test driver (`drivers.simulator_only`) charges at simulator
+ * stations only: at any other station, and when the station cannot be read
+ * (fail closed), its accepted card, driver id or vehicle is refused in every
+ * context: 2.1 NotAtThisLocation, 1.6 Blocked. Only such a driver costs the
+ * station read.
+ */
+async function checkSimulatorOnlyDriver(
+  input: AuthorizeTokenInput,
+  decision: AuthorizeDecision,
+  logger: Logger,
+): Promise<AuthorizeDecision> {
+  if (decision.status !== 'accepted' || decision.driverSimulatorOnly !== true) return decision;
+  let simulator = false;
+  try {
+    const [station] = await db
+      .select({ isSimulator: chargingStations.isSimulator })
+      .from(chargingStations)
+      .where(eq(chargingStations.stationId, input.stationId))
+      .limit(1);
+    simulator = station?.isSimulator === true;
+  } catch (err) {
+    logger.warn(
+      { err, stationId: input.stationId, idToken: input.token.value },
+      'Station read failed; refusing the simulator test driver',
+    );
+  }
+  if (simulator) return decision;
+  return {
+    ...decision,
+    status: 'not_at_this_location',
+    outcome: 'not_at_this_location',
+    reason: SIMULATOR_ONLY_DRIVER_REASON,
+    echoGroupId: false,
+  };
 }
 
 /**
@@ -184,6 +225,9 @@ export function authorizeDecisionMessage(decision: AuthorizeDecision): string {
   }
   if (decision.source === 'guest') return `Guest session token ${decision.status}`;
   if (decision.source === 'vehicle') return `Autocharge vehicle ${decision.status}`;
+  if (decision.reason === SIMULATOR_ONLY_DRIVER_REASON) {
+    return 'Simulator test driver refused at a station that is not a simulator';
+  }
   if (decision.reason === ACCOUNT_CREDIT_LIMIT_REASON) return 'Fleet credit limit reached';
   if (decision.reason === CARD_MONTHLY_LIMIT_REASON) return 'Fleet card monthly limit reached';
   if (decision.reason === FLEET_CARD_NOT_BILLABLE_REASON) {
@@ -294,6 +338,7 @@ const TOKEN_COLUMNS = {
   monthlyLimitCents: driverTokens.monthlyLimitCents,
   // Null for a token without a driver (left join).
   driverIsActive: drivers.isActive,
+  driverSimulatorOnly: drivers.simulatorOnly,
 };
 
 interface TokenRow {
@@ -308,6 +353,7 @@ interface TokenRow {
   prepaidBalanceCents: number | null;
   monthlyLimitCents?: number | null;
   driverIsActive: boolean | null;
+  driverSimulatorOnly?: boolean | null;
 }
 
 /**
@@ -361,6 +407,7 @@ function acceptedToken(row: TokenRow, echoGroupId: boolean): AuthorizeDecision {
     source: 'driver_token',
     matchedTokenId: row.id,
     matchedDriverId: row.driverId ?? null,
+    ...(row.driverSimulatorOnly === true ? { driverSimulatorOnly: true } : {}),
     ...(row.fleetId != null ? { fleetCardFleetId: row.fleetId } : {}),
     ...(row.fleetId != null && row.monthlyLimitCents != null ? { cardMonthlyLimited: true } : {}),
     expiresAt: row.expiresAt,
@@ -592,7 +639,7 @@ async function resolveDriverId(
   if (!rules.driverIdFallback || !input.token.value.startsWith('drv_')) return null;
   if (input.token.type != null && input.token.type !== DRIVER_ID_TOKEN_TYPE) return null;
   const [driver] = await db
-    .select({ id: drivers.id, isActive: drivers.isActive })
+    .select({ id: drivers.id, isActive: drivers.isActive, simulatorOnly: drivers.simulatorOnly })
     .from(drivers)
     .where(eq(drivers.id, input.token.value))
     .limit(1);
@@ -605,6 +652,7 @@ async function resolveDriverId(
         reason: 'driver_id',
         source: 'driver_id',
         matchedDriverId: driver.id,
+        ...(driver.simulatorOnly ? { driverSimulatorOnly: true } : {}),
         echoGroupId: input.token.type != null,
       }
     : {
@@ -650,6 +698,7 @@ async function resolveVehicle(input: AuthorizeTokenInput): Promise<AuthorizeDeci
   }
   return {
     ...vehicleDecision('accepted', 'autocharge', match.vehicleId, match.driverId),
+    ...(match.driverSimulatorOnly ? { driverSimulatorOnly: true } : {}),
     echoGroupId: true,
   };
 }

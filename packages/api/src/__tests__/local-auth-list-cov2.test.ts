@@ -24,6 +24,7 @@ const { results, ops, sendOcppCommandAndWait, getUserSiteIds, drizzle, outsideSc
       isNull: vi.fn((col: unknown) => ({ isNull: col })),
       isNotNull: vi.fn((col: unknown) => ({ isNotNull: col })),
       lt: vi.fn((col: unknown, val: unknown) => ({ lt: [col, val] })),
+      not: vi.fn((c: unknown) => ({ not: c })),
       sql: vi.fn(() => 'sql'),
       desc: vi.fn(),
       count: vi.fn(() => 'count'),

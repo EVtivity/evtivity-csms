@@ -292,7 +292,7 @@ interface LoadManagementProps {
   siteId: string;
 }
 
-/** The Allocation Chart tab: the chart loads on first open, with the tab's own loading state. */
+/** The chart of the Allocation tab: it loads on first open, with its own loading state. */
 function AllocationChartTab({
   siteId,
   timezone,
@@ -313,8 +313,7 @@ const LOAD_MANAGEMENT_TAB_LABELS = {
   infrastructure: 'loadManagement.electricalInfrastructure',
   live: 'loadManagement.tabs.live',
   energy: 'loadManagement.energyAssets',
-  chart: 'loadManagement.chart.title',
-  allocations: 'loadManagement.allocations',
+  allocations: 'loadManagement.tabs.allocation',
 } as const satisfies Record<LoadManagementTab, string>;
 
 export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Element {
@@ -710,11 +709,8 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
           />
         </TabsContent>
 
-        <TabsContent value="chart" keepMounted={visitedTabs.has('chart')}>
-          <AllocationChartTab siteId={siteId} timezone={timezone} />
-        </TabsContent>
-
         <TabsContent value="allocations" keepMounted={visitedTabs.has('allocations')}>
+          <AllocationChartTab siteId={siteId} timezone={timezone} />
           <TabPanel
             title={t('loadManagement.allocations')}
             data-testid="allocations-history"

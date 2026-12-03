@@ -88,6 +88,14 @@ afterEach(() => {
 });
 
 describe('StationLiveView', () => {
+  it('shows the power bar green while the draw equals the limit, red only above it', () => {
+    const atLimit = renderView([{ ...charging, currentDrawKw: 30.3 }], 'equal_share');
+    expect(atLimit.container.querySelector('.bg-destructive')).toBeNull();
+    cleanup();
+    const above = renderView([{ ...charging, currentDrawKw: 31 }], 'equal_share');
+    expect(above.container.querySelector('.bg-destructive')).not.toBeNull();
+  });
+
   it('shows only the stations with a charging session', () => {
     renderView([idle, charging], 'equal_share');
     expect(screen.getByTestId('live-station-EM4-MASTER-02')).toBeTruthy();

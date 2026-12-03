@@ -143,6 +143,7 @@ function StationLiveCard({
         currentKw={station.currentDrawKw}
         limitKw={station.allocatedLimitKw ?? 0}
         maxKw={station.maxPowerKw}
+        colorScale="limit"
       />
       {sessions.length > 0 && (
         <div className="overflow-x-auto">

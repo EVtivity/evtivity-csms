@@ -372,7 +372,14 @@ describe('CSS routes', () => {
 
     it('passes the EV battery of a plug-in to the simulator', async () => {
       setupDbResults([{ id: 'id-1', stationId: 'TEST-001', ocppProtocol: 'ocpp2.1' }]);
-      const ev = { batteryKwh: 400, socPercent: 12.5, bodyType: 'bus', evPhases: 1 };
+      const ev = {
+        batteryKwh: 400,
+        socPercent: 12.5,
+        bodyType: 'bus',
+        evPhases: 1,
+        maxAcCurrentA: 16,
+        maxDcPowerKw: 50,
+      };
       const response = await app.inject({
         method: 'POST',
         url: '/css/actions/plugIn',
@@ -393,7 +400,11 @@ describe('CSS routes', () => {
       [{ socPercent: 101 }],
       [{ bodyType: 'tractor' }],
       [{ evPhases: 2 }],
-    ])('refuses an EV battery out of range (%j)', async (ev) => {
+      [{ maxAcCurrentA: 5.9 }],
+      [{ maxAcCurrentA: 80.1 }],
+      [{ maxDcPowerKw: 0.5 }],
+      [{ maxDcPowerKw: 1001 }],
+    ])('refuses an EV battery or car limit out of range (%j)', async (ev) => {
       setupDbResults([{ id: 'id-1', stationId: 'TEST-001', ocppProtocol: 'ocpp2.1' }]);
       const response = await app.inject({
         method: 'POST',

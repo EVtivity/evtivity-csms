@@ -134,7 +134,9 @@
       "paymentSource": "付款來源",
       "reason": "原因",
       "failedReason": "失敗原因",
-      "resultTruncated": "結果已截斷"
+      "resultTruncated": "結果已截斷",
+      "pricingGroup": "計費群組",
+      "tariff": "費率"
     },
     "failedAnalysis": "失敗工作階段分析",
     "truncated": "僅顯示前 {limit} 個工作階段。縮小日期範圍以查看其餘工作階段。",
@@ -219,5 +221,26 @@
       "kgCo2": "{value} kg CO₂",
       "gallons": "{value} 加侖"
     }
+  },
+  "tariffUsage": {
+    "title": "費率使用報告",
+    "sheets": {
+      "tariffUsage": "費率使用"
+    },
+    "columns": {
+      "pricingGroup": "計費群組",
+      "tariff": "費率",
+      "chargingTimeH": "充電時長 (h)",
+      "chargingTime": "充電時長 (h)",
+      "charged": "已收費",
+      "currency": "貨幣"
+    },
+    "summary": {
+      "tariffs": "費率",
+      "totalSessions": "工作階段總數",
+      "totalEnergy": "總電量"
+    },
+    "noPricingGroup": "無計費群組",
+    "noTariff": "無費率"
   }
 }
