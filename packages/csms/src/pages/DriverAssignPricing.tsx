@@ -24,11 +24,6 @@ export function DriverAssignPricing(): React.JSX.Element {
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [pendingGroup, setPendingGroup] = useState<PricingGroup | null>(null);
 
-  const { data: pricingGroups } = useQuery({
-    queryKey: ['pricing-groups'],
-    queryFn: () => api.get<PricingGroup[]>('/v1/pricing-groups'),
-  });
-
   const { data: currentGroup } = useQuery({
     queryKey: ['drivers', id, 'pricing-group'],
     queryFn: () => api.get<PricingGroup | null>(`/v1/drivers/${id ?? ''}/pricing-groups`),
@@ -64,7 +59,6 @@ export function DriverAssignPricing(): React.JSX.Element {
           )}
 
           <PricingGroupPickList
-            groups={pricingGroups}
             currentGroupId={currentGroup?.id}
             pendingGroupId={mutatingId}
             isPending={assignMutation.isPending}

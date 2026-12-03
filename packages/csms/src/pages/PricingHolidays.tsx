@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Textarea } from '@/components/ui/textarea';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trash2, ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Pagination } from '@/components/ui/pagination';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
 import { Label } from '@/components/ui/label';
@@ -62,10 +64,19 @@ export function PricingHolidays(): React.JSX.Element {
   const [date, setDate] = useState('');
   const [bulkText, setBulkText] = useState('');
 
-  const { data: holidays, isLoading } = useQuery({
-    queryKey: ['pricing-holidays'],
-    queryFn: () => api.get<Holiday[]>('/v1/pricing-holidays'),
-  });
+  // The server pages the holidays by date, earliest first.
+  const {
+    data: holidays,
+    page,
+    totalPages,
+    setPage,
+    isLoading,
+  } = usePaginatedQuery<Holiday>('pricing-holidays', '/v1/pricing-holidays');
+
+  // A delete that empties the last page steps back to the page before it.
+  useEffect(() => {
+    if (holidays != null && page > totalPages) setPage(totalPages);
+  }, [holidays, page, totalPages, setPage]);
 
   const createMutation = useMutation({
     mutationFn: (body: { name: string; date: string }) => api.post('/v1/pricing-holidays', body),
@@ -134,7 +145,7 @@ export function PricingHolidays(): React.JSX.Element {
     bulkMutation.mutate({ holidays: parsed });
   }
 
-  const sorted = holidays != null ? [...holidays].sort((a, b) => a.date.localeCompare(b.date)) : [];
+  const sorted = holidays ?? [];
 
   return (
     <div className="space-y-6">
@@ -215,6 +226,8 @@ export function PricingHolidays(): React.JSX.Element {
           </CardContent>
         </Card>
       )}
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-sm">

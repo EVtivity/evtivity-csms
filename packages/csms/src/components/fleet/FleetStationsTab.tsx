@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { CreateButton } from '@/components/create-button';
@@ -11,6 +11,8 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { StationsTable } from '@/components/StationsTable';
 import type { Station } from '@/components/StationsTable';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Pagination } from '@/components/ui/pagination';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 import { useUserTimezone } from '@/lib/timezone';
 
@@ -28,13 +30,18 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
 
   const {
     data: stations,
+    page,
+    totalPages,
+    setPage,
     isLoading,
     isError,
     refetch,
-  } = useQuery({
-    queryKey: ['fleets', fleetId, 'stations'],
-    queryFn: () => api.get<Station[]>(`/v1/fleets/${fleetId}/stations`),
-  });
+  } = usePaginatedQuery<Station>(['fleets', fleetId, 'stations'], `/v1/fleets/${fleetId}/stations`);
+
+  // A removal that empties the last page steps back to the page before it.
+  useEffect(() => {
+    if (stations != null && page > totalPages) setPage(totalPages);
+  }, [stations, page, totalPages, setPage]);
 
   const removeStationMutation = useMutation({
     mutationFn: (stationId: string) => api.delete(`/v1/fleets/${fleetId}/stations/${stationId}`),
@@ -62,13 +69,12 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
           emptyMessage={t('fleets.noStations')}
           isLoading={isLoading}
           isError={isError}
-          onRetry={() => {
-            void refetch();
-          }}
+          onRetry={refetch}
           onRemove={(station) => {
             setRemoveStationId(station.id);
           }}
         />
+        <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </TabPanel>
 
       <ConfirmDialog

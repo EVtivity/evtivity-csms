@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Eye, FileText, Paperclip, Trash2 } from 'lucide-react';
@@ -15,6 +15,7 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { UserCombobox } from '@/components/user-combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
@@ -39,20 +40,16 @@ interface Message {
   attachments: Attachment[];
 }
 
-interface User {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
-}
-
 interface CaseDetail {
   id: string;
   status: string;
   priority: string;
   category: string;
   assignedTo: string | null;
+  assignedToName: string | null;
   messages: Message[];
+  /** Every attachment of the thread, oldest first. */
+  attachments: Attachment[];
 }
 
 const STATUS_OPTIONS = ['open', 'in_progress', 'waiting_on_driver', 'resolved', 'closed'] as const;
@@ -69,13 +66,9 @@ const CATEGORY_OPTIONS = [
 
 interface CaseInfoSidebarProps {
   caseDetail: CaseDetail;
-  operatorUsers: User[] | undefined;
 }
 
-export function CaseInfoSidebar({
-  caseDetail,
-  operatorUsers,
-}: CaseInfoSidebarProps): React.JSX.Element {
+export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
@@ -93,9 +86,8 @@ export function CaseInfoSidebar({
     setEditAssignedTo(caseDetail.assignedTo ?? '');
   }, [caseDetail]);
 
-  const allAttachments = useMemo(() => {
-    return caseDetail.messages.flatMap((msg) => msg.attachments);
-  }, [caseDetail]);
+  // Every file of the thread, also on messages older than the page loaded.
+  const allAttachments = caseDetail.attachments;
 
   const getDownloadUrl = useCallback(
     async (file: ViewerFile): Promise<string | null> => {
@@ -216,21 +208,19 @@ export function CaseInfoSidebar({
           </div>
           <div className="space-y-2">
             <Label htmlFor="case-assigned-to-edit">{t('supportCases.assignedTo')}</Label>
-            <Select
+            <UserCombobox
               id="case-assigned-to-edit"
               value={editAssignedTo}
-              onChange={(e) => {
+              valueLabel={
+                editAssignedTo !== '' && editAssignedTo === caseDetail.assignedTo
+                  ? caseDetail.assignedToName
+                  : undefined
+              }
+              onChange={(id) => {
                 updateMutation.reset();
-                setEditAssignedTo(e.target.value);
+                setEditAssignedTo(id);
               }}
-            >
-              <option value="">-</option>
-              {operatorUsers?.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.firstName} {u.lastName}
-                </option>
-              ))}
-            </Select>
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3">

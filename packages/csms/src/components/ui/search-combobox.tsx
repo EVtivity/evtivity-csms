@@ -22,6 +22,8 @@ export interface SearchComboboxProps<T> {
   /** Draws the border in the error color (a form error after a submit). */
   invalid?: boolean | undefined;
   autoFocus?: boolean | undefined;
+  /** Turns the field off (a form part that waits for another choice). */
+  disabled?: boolean | undefined;
   /** Shows an X button that calls this (closing an inline search). */
   onClose?: (() => void) | undefined;
   /** Accessible name of the X button. */
@@ -49,6 +51,7 @@ export function SearchCombobox<T>({
   'aria-label': ariaLabel,
   invalid,
   autoFocus,
+  disabled,
   onClose,
   closeLabel,
   className,
@@ -119,6 +122,7 @@ export function SearchCombobox<T>({
         aria-label={ariaLabel}
         aria-invalid={invalid === true ? true : undefined}
         autoFocus={autoFocus}
+        disabled={disabled}
         role="combobox"
         aria-expanded={shown}
         aria-controls={listId}
@@ -194,6 +198,8 @@ export interface SearchComboboxSelectionProps {
   'aria-label'?: string | undefined;
   /** Draws the border in the error color (a form error after a submit). */
   invalid?: boolean | undefined;
+  /** Turns the field and its X off. */
+  disabled?: boolean | undefined;
   className?: string | undefined;
 }
 
@@ -209,6 +215,7 @@ export function SearchComboboxSelection({
   clearLabel,
   'aria-label': ariaLabel,
   invalid,
+  disabled,
   className,
 }: SearchComboboxSelectionProps): React.JSX.Element {
   return (
@@ -217,6 +224,7 @@ export function SearchComboboxSelection({
         id={id}
         value={value}
         readOnly
+        disabled={disabled}
         aria-label={ariaLabel}
         aria-invalid={invalid === true ? true : undefined}
         className={cn('pr-9 cursor-default', invalid === true && 'border-destructive')}
@@ -224,7 +232,8 @@ export function SearchComboboxSelection({
       <button
         type="button"
         aria-label={clearLabel}
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground"
+        disabled={disabled}
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
         onClick={onClear}
       >
         <X className="h-4 w-4" />

@@ -119,9 +119,10 @@ export function RecalculateElectricityCostAction({
   );
 }
 
-interface RatePeriod {
-  id: number;
-  isDefault: boolean;
+/** GET /v1/sites/:id/electricity-rates, read for its totals only. */
+interface RatePeriodSummary {
+  total: number;
+  hasDefault: boolean;
 }
 
 /**
@@ -139,18 +140,20 @@ export function SiteElectricityRatesNotice({
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const canEditSites = useHasPermission('sites:write');
-  // Same query key as the Electricity Rates tab, so both share one request.
-  const { data: periods } = useQuery({
-    queryKey: ['site-electricity-rates', siteId],
-    queryFn: () => api.get<RatePeriod[]>(`/v1/sites/${siteId}/electricity-rates`),
+  // Under the Electricity Rates tab's key, so a rate change refreshes both. One row is
+  // enough: the reply counts every period and says whether one is the default.
+  const { data: summary } = useQuery({
+    queryKey: ['site-electricity-rates', siteId, 'summary'],
+    queryFn: () =>
+      api.get<RatePeriodSummary>(`/v1/sites/${siteId}/electricity-rates?page=1&limit=1`),
     enabled: canEditSites && siteId !== '',
   });
-  if (!canEditSites || periods == null) return null;
+  if (!canEditSites || summary == null) return null;
 
   const message =
-    periods.length === 0
+    summary.total === 0
       ? t('sites.electricityRatesMissing')
-      : periods.some((p) => p.isDefault)
+      : summary.hasDefault
         ? null
         : t('sites.electricityRatesNoDefault');
   if (message == null) return null;

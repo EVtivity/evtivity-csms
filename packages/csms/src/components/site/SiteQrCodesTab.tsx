@@ -4,8 +4,10 @@
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { QrCodeCard } from '@/components/QrCodeCard';
+import { Pagination } from '@/components/ui/pagination';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 
 interface Station {
@@ -68,30 +70,48 @@ function StationQrSection({
 }
 
 export interface SiteQrCodesTabProps {
-  stations: Station[] | undefined;
+  siteId: string;
   guestChargingEnabled: boolean;
-  isLoading?: boolean | undefined;
-  isError?: boolean | undefined;
-  onRetry?: (() => void) | undefined;
 }
 
+/**
+ * The site's QR codes, one card per station, paged on the server: its own
+ * station query, so it never depends on the page the Stations tab shows.
+ */
 export function SiteQrCodesTab({
-  stations,
+  siteId,
   guestChargingEnabled,
-  isLoading,
-  isError,
-  onRetry,
 }: SiteQrCodesTabProps): React.JSX.Element {
-  const { t } = useTranslation();
-
   return (
     <TabsContent value="qr-codes">
+      <SiteQrCodesList siteId={siteId} guestChargingEnabled={guestChargingEnabled} />
+    </TabsContent>
+  );
+}
+
+function SiteQrCodesList({ siteId, guestChargingEnabled }: SiteQrCodesTabProps): React.JSX.Element {
+  const { t } = useTranslation();
+  const {
+    data: stations,
+    page,
+    totalPages,
+    setPage,
+    isLoading,
+    isError,
+    refetch,
+  } = usePaginatedQuery<Station>(
+    ['sites', siteId, 'qr-stations'],
+    `/v1/sites/${encodeURIComponent(siteId)}/stations`,
+  );
+
+  return (
+    <>
       <TabPanel
         title={t('stations.qrCodes')}
         description={t('sites.qrCodesDescription')}
         isLoading={isLoading}
         isError={isError}
-        onRetry={onRetry}
+        onRetry={refetch}
         isEmpty={stations == null || stations.length === 0}
         emptyMessage={t('sites.noStationsAtSite')}
         bodyClassName="p-0"
@@ -101,6 +121,7 @@ export function SiteQrCodesTab({
           <StationQrSection station={s} guestChargingEnabled={guestChargingEnabled} />
         </TabPanel>
       ))}
-    </TabsContent>
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
+    </>
   );
 }

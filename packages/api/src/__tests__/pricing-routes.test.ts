@@ -193,7 +193,7 @@ describe('Pricing routes', () => {
           updatedAt: '2024-01-01T00:00:00Z',
         },
       ];
-      setupDbResults(groups);
+      setupDbResults(groups, [{ count: 1 }]);
       const res = await app.inject({
         method: 'GET',
         url: '/pricing-groups',
@@ -201,20 +201,29 @@ describe('Pricing routes', () => {
       });
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(Array.isArray(body)).toBe(true);
-      expect(body).toHaveLength(1);
-      expect(body[0].name).toBe('Default');
+      expect(body.total).toBe(1);
+      expect(body.data).toHaveLength(1);
+      expect(body.data[0].name).toBe('Default');
     });
 
-    it('returns empty array when no groups exist', async () => {
-      setupDbResults([]);
+    it('returns an empty page when no groups exist', async () => {
+      setupDbResults([], [{ count: 0 }]);
       const res = await app.inject({
         method: 'GET',
         url: '/pricing-groups',
         headers: { authorization: `Bearer ${token}` },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual([]);
+      expect(res.json()).toEqual({ data: [], total: 0 });
+    });
+
+    it('refuses a page size above 100', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/pricing-groups?limit=101',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(400);
     });
   });
 

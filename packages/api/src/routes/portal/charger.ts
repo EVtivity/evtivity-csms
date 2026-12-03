@@ -5,7 +5,20 @@ import { chargingKindsOf } from '@evtivity/lib/tariff-scope';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, or, ilike, desc, asc, sql, gte, isNull, count, inArray } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  or,
+  ilike,
+  desc,
+  asc,
+  sql,
+  gte,
+  isNull,
+  count,
+  inArray,
+  notInArray,
+} from 'drizzle-orm';
 import {
   db,
   client,
@@ -560,6 +573,21 @@ const cancelReservationResponse = z
 const sessionIdParams = z.object({
   sessionId: ID_PARAMS.sessionId.describe('Charging session ID'),
 });
+
+// The driver's reservations, newest first. Without page and limit the reply
+// is the newest 50, as before paging (older mobile apps send neither).
+const reservationListQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1).describe('Page number (1-based)'),
+  limit: z.coerce.number().int().min(1).max(100).default(50).describe('Items per page (max 100)'),
+  period: z
+    .enum(['upcoming', 'past'])
+    .optional()
+    .describe(
+      'upcoming: scheduled and active reservations; past: every other status; omit for all',
+    ),
+});
+
+const UPCOMING_RESERVATION_STATUSES = ['scheduled', 'active'] as const;
 
 const reservationIdParams = z.object({
   id: ID_PARAMS.reservationId.describe('Reservation ID'),
@@ -3224,6 +3252,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         summary: 'List reservations for the driver',
         operationId: 'portalListReservations',
         security: [{ bearerAuth: [] }],
+        querystring: zodSchema(reservationListQuery),
         response: {
           200: itemResponse(
             z
@@ -3231,6 +3260,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
                 data: z
                   .array(reservationItem)
                   .describe('Reservations for the authenticated driver, newest first'),
+                total: z.number().describe('Reservations of the driver in all pages'),
               })
               .loose(),
           ),
@@ -3239,29 +3269,48 @@ export function portalChargerRoutes(app: FastifyInstance): void {
     },
     async (request) => {
       const { driverId } = request.user as DriverJwtPayload;
+      const { page, limit, period } = request.query as z.infer<typeof reservationListQuery>;
+      const where = and(
+        eq(reservations.driverId, driverId),
+        isOperatorStation(),
+        period === 'upcoming'
+          ? inArray(reservations.status, [...UPCOMING_RESERVATION_STATUSES])
+          : period === 'past'
+            ? notInArray(reservations.status, [...UPCOMING_RESERVATION_STATUSES])
+            : undefined,
+      );
 
-      const rows = await db
-        .select({
-          id: reservations.id,
-          reservationId: reservations.reservationId,
-          stationOcppId: chargingStations.stationId,
-          status: reservations.status,
-          startsAt: reservations.startsAt,
-          expiresAt: reservations.expiresAt,
-          createdAt: reservations.createdAt,
-          stationDbId: reservations.stationId,
-          feeTaxBasis: reservations.feeTaxBasis,
-          feeTaxRate: reservations.feeTaxRate,
-          feePerMinute: reservations.feePerMinute,
-          feeCancellationCents: reservations.feeCancellationCents,
-        })
-        .from(reservations)
-        .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
-        .where(and(eq(reservations.driverId, driverId), isOperatorStation()))
-        .orderBy(desc(reservations.createdAt), desc(reservations.id))
-        .limit(50);
+      const [rows, totalRows] = await Promise.all([
+        db
+          .select({
+            id: reservations.id,
+            reservationId: reservations.reservationId,
+            stationOcppId: chargingStations.stationId,
+            status: reservations.status,
+            startsAt: reservations.startsAt,
+            expiresAt: reservations.expiresAt,
+            createdAt: reservations.createdAt,
+            stationDbId: reservations.stationId,
+            feeTaxBasis: reservations.feeTaxBasis,
+            feeTaxRate: reservations.feeTaxRate,
+            feePerMinute: reservations.feePerMinute,
+            feeCancellationCents: reservations.feeCancellationCents,
+          })
+          .from(reservations)
+          .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
+          .where(where)
+          .orderBy(desc(reservations.createdAt), desc(reservations.id))
+          .limit(limit)
+          .offset((page - 1) * limit),
+        db
+          .select({ count: count() })
+          .from(reservations)
+          .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
+          .where(where),
+      ]);
 
       return {
+        total: totalRows[0]?.count ?? 0,
         data: await Promise.all(
           rows.map(async (r) => ({
             id: r.id,

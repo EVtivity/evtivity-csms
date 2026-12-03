@@ -265,7 +265,8 @@
       "noSyncLog": "无同步活动记录",
       "direction": "方向",
       "action": "操作",
-      "objects": "对象"
+      "objects": "对象",
+      "searchPlaceholder": "搜索合作伙伴..."
     },
     "subtitle": "配置 OCPI 漫游合作伙伴、位置发布、会话、CDR 和费率映射。",
     "disabled": {
@@ -649,7 +650,8 @@
       "creditNote": "贷项通知单",
       "period": "{{from}} 至 {{to}}",
       "costPerKwh": "每 kWh {{price}}",
-      "costPerKwhNone": "未输送电量"
+      "costPerKwhNone": "未输送电量",
+      "viewAllInvoices": "查看全部"
     }
   },
   "sites": {
@@ -1089,6 +1091,10 @@
       "priceBandNote": "阴影时段的电价高于当天其他时段。",
       "noVehicleToAssign": "没有可选车辆：会话没有拥有车辆的驾驶员，也没有车辆在此场站发车。",
       "noCancelledDepartures": "过去 7 天或未来 48 小时内，此车场没有取消的出发。"
+    },
+    "picker": {
+      "noSitesPicked": "尚未添加充电站。请在下方搜索充电站并添加。",
+      "removeSite": "移除 {{name}}"
     }
   },
   "stations": {
@@ -2760,7 +2766,8 @@
         "title": "暂无发票",
         "description": "车队发票开具后会显示在这里：开启自动月度发票后由每月运行开具，或在未开票会话中使用生成发票。",
         "fleetUser": "运营商开具车队发票后会显示在这里，通常每月一次。"
-      }
+      },
+      "excludedShownOf": "显示 {{count}} 个未计入会话中的前 {{shown}} 个。"
     },
     "bookingStatus": {
       "scheduled": "已安排",
@@ -6220,7 +6227,7 @@
     "editEnergyAsset": "编辑电池或光伏",
     "editEnergyAssetNamed": "编辑 {{name}}",
     "editTransformer": "编辑变压器",
-    "energyAssets": "储能与光伏",
+    "energyAssets": "电池与光伏",
     "energyAssetsHelp": "在收到最新读数期间，电池或光伏系统会提高其接入点上级的容量。",
     "expand": "展开",
     "fedByTransformer": "供电变压器",

@@ -29,6 +29,7 @@ import { DateInput } from '@/components/ui/date-input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { StationIdCombobox } from '@/components/station-id-combobox';
 import {
   Dialog,
   DialogContent,
@@ -284,9 +285,14 @@ function StationDataSection(): React.JSX.Element {
   const [derCapacityKwh, setDerCapacityKwh] = useState('');
   const [programParticipation, setProgramParticipation] = useState('');
 
+  // The stations page on the server, 10 at a time, so every station is listed.
   const { data: stationsResp } = useQuery({
-    queryKey: ['nevi-stations-list'],
-    queryFn: () => api.get<{ data: NeviStation[] }>('/v1/stations?limit=100'),
+    queryKey: ['stations', 'nevi-station-data', stationPage],
+    queryFn: () =>
+      api.get<{ data: NeviStation[]; total: number }>(
+        `/v1/stations?page=${String(stationPage)}&limit=${String(STATION_PAGE_SIZE)}`,
+      ),
+    placeholderData: (previous) => previous,
   });
 
   const { data: stationDataResp } = useQuery({
@@ -295,6 +301,7 @@ function StationDataSection(): React.JSX.Element {
   });
 
   const stations = stationsResp?.data ?? [];
+  const stationTotal = stationsResp?.total ?? 0;
   const stationDataList = stationDataResp?.data ?? [];
   const stationDataMap = useMemo(() => {
     const map = new Map<string, StationData>();
@@ -393,42 +400,40 @@ function StationDataSection(): React.JSX.Element {
                   </TableCell>
                 </TableRow>
               )}
-              {stations
-                .slice((stationPage - 1) * STATION_PAGE_SIZE, stationPage * STATION_PAGE_SIZE)
-                .map((station) => {
-                  const sd = stationDataMap.get(station.id);
-                  return (
-                    <TableRow key={station.id}>
-                      <TableCell>{station.stationId}</TableCell>
-                      <TableCell>{sd?.operatorName ?? '-'}</TableCell>
-                      <TableCell>
-                        {sd?.installationCost != null ? String(sd.installationCost) : '-'}
-                      </TableCell>
-                      <TableCell>
-                        {sd?.maintenanceCostAnnual != null ? String(sd.maintenanceCostAnnual) : '-'}
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            openEdit(station);
-                          }}
-                        >
-                          {t('nevi.editStationData')}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+              {stations.map((station) => {
+                const sd = stationDataMap.get(station.id);
+                return (
+                  <TableRow key={station.id}>
+                    <TableCell>{station.stationId}</TableCell>
+                    <TableCell>{sd?.operatorName ?? '-'}</TableCell>
+                    <TableCell>
+                      {sd?.installationCost != null ? String(sd.installationCost) : '-'}
+                    </TableCell>
+                    <TableCell>
+                      {sd?.maintenanceCostAnnual != null ? String(sd.maintenanceCostAnnual) : '-'}
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          openEdit(station);
+                        }}
+                      >
+                        {t('nevi.editStationData')}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>
 
-        {stations.length > STATION_PAGE_SIZE && (
+        {stationTotal > STATION_PAGE_SIZE && (
           <Pagination
             page={stationPage}
-            totalPages={Math.ceil(stations.length / STATION_PAGE_SIZE)}
+            totalPages={Math.ceil(stationTotal / STATION_PAGE_SIZE)}
             onPageChange={setStationPage}
           />
         )}
@@ -659,13 +664,6 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     setPage,
   } = usePaginatedQuery<Downtime>('excluded-downtime', '/v1/nevi/excluded-downtime', extraParams);
 
-  const { data: stationsResp } = useQuery({
-    queryKey: ['nevi-downtime-stations'],
-    queryFn: () => api.get<{ data: NeviStation[] }>('/v1/stations?limit=100'),
-  });
-
-  const stations = stationsResp?.data ?? [];
-
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post('/v1/nevi/excluded-downtime', body),
     onSuccess: () => {
@@ -773,21 +771,15 @@ function ExcludedDowntimeSection(): React.JSX.Element {
             <Label htmlFor="nevi-station-filter" className="leading-6">
               {t('nevi.station')}
             </Label>
-            <Select
+            <StationIdCombobox
               id="nevi-station-filter"
               value={stationFilter}
-              onChange={(e) => {
-                setStationFilter(e.target.value);
+              placeholder={t('common.all')}
+              onChange={(id) => {
+                setStationFilter(id);
                 setPage(1);
               }}
-            >
-              <option value="">{t('common.all')}</option>
-              {stations.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.stationId}
-                </option>
-              ))}
-            </Select>
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="nevi-downtime-filter-from" className="leading-6">
@@ -915,23 +907,15 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                 <Label htmlFor="nevi-downtime-station" className="leading-6">
                   {t('nevi.station')}
                 </Label>
-                <Select
+                <StationIdCombobox
                   id="nevi-downtime-station"
                   value={form.stationId}
-                  onChange={(e) => {
-                    updateForm('stationId', e.target.value);
+                  placeholder={t('common.select')}
+                  invalid={hasSubmitted && downtimeErrors.stationId != null}
+                  onChange={(id) => {
+                    updateForm('stationId', id);
                   }}
-                  className={
-                    hasSubmitted && downtimeErrors.stationId ? 'border-destructive' : undefined
-                  }
-                >
-                  <option value="">{t('common.select')}</option>
-                  {stations.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.stationId}
-                    </option>
-                  ))}
-                </Select>
+                />
                 {hasSubmitted && downtimeErrors.stationId && (
                   <p className="text-sm text-destructive">{downtimeErrors.stationId}</p>
                 )}

@@ -34,6 +34,9 @@ function renderThread(s3Configured: boolean | undefined, onMessageSent = vi.fn()
       <MemoryRouter>
         <MessageThread
           caseId="case-1"
+          messagePage={1}
+          messageTotalPages={1}
+          onMessagePageChange={vi.fn()}
           messages={[]}
           timezone="UTC"
           s3Configured={s3Configured}

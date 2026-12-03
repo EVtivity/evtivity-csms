@@ -157,7 +157,8 @@
     "recentSessions": "Sesiones recientes",
     "unknownStation": "Estación desconocida",
     "activeSession": "Carga en curso",
-    "scanQr": "Escanear código QR"
+    "scanQr": "Escanear código QR",
+    "viewAllSessions": "Ver todo"
   },
   "sessions": {
     "title": "Sesiones de carga",

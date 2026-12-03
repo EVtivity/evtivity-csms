@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { useBackToParent } from '@/hooks/use-back-to-parent';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Bot, Download } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { AiCaseStatus } from '@/components/support/AiCaseStatus';
 import { isAiAnalyzing } from '@/components/support/driver-ai';
 import type { PortalCaseAi } from '@/components/support/driver-ai';
+import { Pagination } from '@/components/ui/pagination';
 
 interface Attachment {
   id: number;
@@ -58,7 +59,10 @@ interface CaseDetail {
   resolvedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The newest page of the thread, oldest first. */
   messages: Message[];
+  /** Driver-visible messages of the case, in all pages. */
+  messageTotal: number;
   /** The driver AI step; consent null when the driver was not asked. */
   ai?: PortalCaseAi | null;
 }
@@ -66,6 +70,9 @@ interface CaseDetail {
 // While the answer is prepared, poll as well as the SSE event (a lost event
 // must not leave the driver waiting).
 const ANALYZING_POLL_MS = 4000;
+
+/** Messages per page of the thread; page 1 holds the newest. */
+const CASE_MESSAGE_PAGE_SIZE = 20;
 
 export function SupportCaseDetail(): React.JSX.Element {
   const { t } = useTranslation();
@@ -77,17 +84,29 @@ export function SupportCaseDetail(): React.JSX.Element {
   const [messageBody, setMessageBody] = useState('');
   const [closeOpen, setCloseOpen] = useState(false);
 
+  // Page 1 of the thread holds the newest messages; the case fields come with every page.
+  const [messagePage, setMessagePage] = useState(1);
   const { data: caseDetail, isLoading } = useQuery({
-    queryKey: ['portal-support-case', id],
-    queryFn: () => api.get<CaseDetail>(`/v1/portal/support-cases/${id ?? ''}`),
+    queryKey: ['portal-support-case', id, { messagePage }],
+    queryFn: () =>
+      api.get<CaseDetail>(
+        `/v1/portal/support-cases/${id ?? ''}?page=${String(messagePage)}&limit=${String(CASE_MESSAGE_PAGE_SIZE)}`,
+      ),
     enabled: id != null,
+    placeholderData: keepPreviousData,
     refetchInterval: (query) => (isAiAnalyzing(query.state.data?.ai) ? ANALYZING_POLL_MS : false),
   });
+  const messageTotalPages = Math.max(
+    1,
+    Math.ceil((caseDetail?.messageTotal ?? 0) / CASE_MESSAGE_PAGE_SIZE),
+  );
 
   const messageMutation = useMutation({
     mutationFn: (body: { body: string }) =>
       api.post<Message>(`/v1/portal/support-cases/${id ?? ''}/messages`, body),
     onSuccess: () => {
+      // The new message is the newest: show page 1.
+      setMessagePage(1);
       void queryClient.invalidateQueries({ queryKey: ['portal-support-case', id] });
       setMessageBody('');
     },
@@ -279,6 +298,11 @@ export function SupportCaseDetail(): React.JSX.Element {
             )}
           </div>
         ))}
+        <Pagination
+          page={messagePage}
+          totalPages={messageTotalPages}
+          onPageChange={setMessagePage}
+        />
       </div>
 
       {ai != null && <AiCaseStatus caseId={caseDetail.id} ai={ai} />}

@@ -157,7 +157,7 @@ describe('Sessions list', () => {
 
   it('reads the filters from the URL and writes a changed one back', async () => {
     apiMock.get.mockImplementation((url: string) => {
-      if (url === '/v1/sites?limit=100')
+      if (url.startsWith('/v1/sites?'))
         return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
       return Promise.resolve({ data: [], total: 0 });
     });
@@ -179,7 +179,7 @@ describe('Sessions list', () => {
 
   it('keeps the search in the URL when a filter changes right after the debounced search', async () => {
     apiMock.get.mockImplementation((url: string) => {
-      if (url === '/v1/sites?limit=100')
+      if (url.startsWith('/v1/sites?'))
         return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
       return Promise.resolve({ data: [], total: 0 });
     });
@@ -209,16 +209,36 @@ describe('Sessions list', () => {
     expect(lastSearch).toContain('search=RFID');
   });
 
-  it('loads a selected site that is not in the first 100 by id, so the filter shows it', async () => {
+  it('shows a selected site past the first page of results by its name, read by id', async () => {
     apiMock.get.mockImplementation((url: string) => {
-      if (url === '/v1/sites?limit=100')
+      if (url.startsWith('/v1/sites?'))
         return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 150 });
       if (url === '/v1/sites/sit_150') return Promise.resolve({ id: 'sit_150', name: 'Far' });
       return Promise.resolve({ data: [], total: 0 });
     });
     renderPage('/sessions?siteId=sit_150');
-    expect((await screen.findAllByRole('option', { name: 'Far' })).length).toBeGreaterThan(0);
-    const select = screen.getAllByLabelText('sites.title')[0] as HTMLSelectElement;
-    expect(select.value).toBe('sit_150');
+    await waitFor(() => {
+      const field = screen.getAllByLabelText('sites.title')[0] as HTMLInputElement;
+      expect(field.value).toBe('Far');
+    });
+  });
+
+  it('searches the sites of the site filter and filters the list by the pick', async () => {
+    apiMock.get.mockImplementation((url: string) => {
+      if (url.startsWith('/v1/sites?'))
+        return Promise.resolve({ data: [{ id: 'sit_1', name: 'North' }], total: 1 });
+      if (url === '/v1/sites/sit_1') return Promise.resolve({ id: 'sit_1', name: 'North' });
+      return Promise.resolve({ data: [], total: 0 });
+    });
+    renderPage('/sessions');
+    const field = screen.getAllByLabelText('sites.title')[0] as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'Nor' } });
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/sites?page=1&limit=10&search=Nor');
+    });
+    fireEvent.click((await screen.findAllByRole('option', { name: 'North' }))[0] as HTMLElement);
+    await waitFor(() => {
+      expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_1');
+    });
   });
 });

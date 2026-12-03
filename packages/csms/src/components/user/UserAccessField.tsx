@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { FLEET_MANAGER_ROLE_NAME, accessScopeForRole } from '@evtivity/lib/user-access-scope';
-import { Checkbox } from '@/components/ui/checkbox';
 import { FleetCombobox } from '@/components/fleet-combobox';
 import { RemoveIconButton } from '@/components/remove-icon-button';
+import { SiteMultiPicker } from '@/components/site-multi-picker';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
@@ -117,12 +117,6 @@ export function UserAccessField({
   const noRole = roleName == null;
   const fleetsRole = roleName != null && accessScopeForRole(roleName) === 'fleets';
 
-  const { data: sitesData } = useQuery({
-    queryKey: ['sites-for-select'],
-    queryFn: () => api.get<{ data: NamedItem[] }>('/v1/sites?limit=100'),
-    enabled: !noRole && kind === 'sites',
-  });
-  const items = sitesData?.data ?? [];
   const helpText = noRole
     ? t('users.access.pickRoleFirst')
     : fleetsRole
@@ -154,31 +148,12 @@ export function UserAccessField({
         {helpText}
       </p>
       {!noRole && kind === 'sites' && (
-        <div
-          className={cn(
-            'max-h-48 space-y-2 overflow-y-auto rounded-md border p-3',
-            error != null ? 'border-destructive' : 'border-border',
-          )}
-          data-testid={`${idPrefix}-sites-list`}
-        >
-          {items.length === 0 && <p className="text-xs text-muted-foreground">n/a</p>}
-          {items.map((item) => (
-            <div key={item.id} className="flex items-center gap-2">
-              <Checkbox
-                id={`${idPrefix}-sites-${item.id}`}
-                checked={siteIds.includes(item.id)}
-                onChange={(e) => {
-                  onSiteIdsChange(
-                    e.target.checked
-                      ? [...siteIds, item.id]
-                      : siteIds.filter((id) => id !== item.id),
-                  );
-                }}
-              />
-              <Label htmlFor={`${idPrefix}-sites-${item.id}`}>{item.name}</Label>
-            </div>
-          ))}
-        </div>
+        <SiteMultiPicker
+          idPrefix={idPrefix}
+          siteIds={siteIds}
+          onSiteIdsChange={onSiteIdsChange}
+          invalid={error != null}
+        />
       )}
       {fleetsRole && (
         <FleetPicks

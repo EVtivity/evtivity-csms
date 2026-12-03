@@ -22,6 +22,10 @@ import { formatDateTime } from '@/lib/timezone';
 import { formatNumber } from '@/lib/formatting';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
+import { Pagination } from '@/components/ui/pagination';
+
+/** Messages per page of the thread; page 1 holds the newest. */
+export const CASE_MESSAGE_PAGE_SIZE = 20;
 
 // The attachment allowlist of the API upload pipeline (images, PDF, text).
 const ATTACHMENT_ACCEPT =
@@ -48,7 +52,11 @@ interface Message {
 
 interface MessageThreadProps {
   caseId: string;
+  /** One page of the thread, oldest first; page 1 holds the newest messages. */
   messages: Message[];
+  messagePage: number;
+  messageTotalPages: number;
+  onMessagePageChange: (page: number) => void;
   timezone: string;
   /** Whether attachment storage is set up; undefined until known. */
   s3Configured?: boolean | undefined;
@@ -59,6 +67,9 @@ interface MessageThreadProps {
 export function MessageThread({
   caseId,
   messages,
+  messagePage,
+  messageTotalPages,
+  onMessagePageChange,
   timezone,
   s3Configured,
   supportAiEnabled,
@@ -66,6 +77,7 @@ export function MessageThread({
 }: MessageThreadProps): React.JSX.Element {
   const { t } = useTranslation();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
   // Set by a tool step: text the model wrote before a tool call is its own narration
   // ("I'll start by reading the case"), so the text after the step replaces it.
   const aiNewDraft = useRef(false);
@@ -226,6 +238,11 @@ export function MessageThread({
           />
         ))}
         <div ref={messagesEndRef} />
+        <Pagination
+          page={messagePage}
+          totalPages={messageTotalPages}
+          onPageChange={onMessagePageChange}
+        />
 
         <form
           onSubmit={(e) => {

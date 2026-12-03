@@ -92,11 +92,18 @@ vi.mock('@evtivity/database', async () => ({
   clearTariffResolutionCache: vi.fn(),
 }));
 
+// The change notice (OCPI push, station message repush) has its own tests.
+vi.mock('../lib/pricing-events.js', () => ({
+  publishPricingChanged: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   and: vi.fn(),
   or: vi.fn(),
   sql: vi.fn(),
+  asc: vi.fn(),
+  count: vi.fn(),
 }));
 
 import { registerAuth } from '../plugins/auth.js';
@@ -141,7 +148,7 @@ describe('Holiday routes', () => {
         { id: 1, name: "New Year's Day", date: '2026-01-01', createdAt: '2026-01-01T00:00:00Z' },
         { id: 2, name: 'Independence Day', date: '2026-07-04', createdAt: '2026-01-01T00:00:00Z' },
       ];
-      setupDbResults(holidays);
+      setupDbResults(holidays, [{ count: 2 }]);
       const res = await app.inject({
         method: 'GET',
         url: '/pricing-holidays',
@@ -149,19 +156,28 @@ describe('Holiday routes', () => {
       });
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(Array.isArray(body)).toBe(true);
-      expect(body).toHaveLength(2);
+      expect(body.total).toBe(2);
+      expect(body.data).toHaveLength(2);
     });
 
-    it('returns empty array when no holidays exist', async () => {
-      setupDbResults([]);
+    it('returns an empty page when no holidays exist', async () => {
+      setupDbResults([], [{ count: 0 }]);
       const res = await app.inject({
         method: 'GET',
         url: '/pricing-holidays',
         headers: { authorization: `Bearer ${token}` },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual([]);
+      expect(res.json()).toEqual({ data: [], total: 0 });
+    });
+
+    it('refuses a page size above 100', async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/pricing-holidays?limit=101',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode).toBe(400);
     });
   });
 

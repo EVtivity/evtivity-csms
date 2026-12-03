@@ -157,7 +157,8 @@
     "recentSessions": "Aktuelle Ladevorgänge",
     "unknownStation": "Unbekannte Station",
     "activeSession": "Ladevorgang läuft",
-    "scanQr": "QR-Code scannen"
+    "scanQr": "QR-Code scannen",
+    "viewAllSessions": "Alle anzeigen"
   },
   "sessions": {
     "title": "Ladevorgänge",

@@ -10,6 +10,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { RecalculateElectricityCostAction } from '@/components/ElectricityCostNotices';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
+import { StationIdCombobox } from '@/components/station-id-combobox';
 import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
@@ -30,11 +32,6 @@ import { api } from '@/lib/api';
 interface Site {
   id: string;
   name: string;
-}
-
-interface Station {
-  id: string;
-  stationId: string;
 }
 
 export function Sessions(): React.JSX.Element {
@@ -69,45 +66,12 @@ export function Sessions(): React.JSX.Element {
     [setSearchParams],
   );
 
-  const { data: sites } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: Site[]; total: number }>('/v1/sites?limit=100'),
-  });
-  // The filter lists hold the first 100 sites and stations. A selected one
-  // past them (a link to a later site) is loaded by id, so the filter shows it.
-  const siteListed = filterSiteId === '' || sites?.data.some((s) => s.id === filterSiteId);
+  // The site name of the Recalculate notice; the site filter reads the same query.
   const { data: selectedSite } = useQuery({
     queryKey: ['sites', filterSiteId],
-    queryFn: () => api.get<Site>(`/v1/sites/${filterSiteId}`),
-    enabled: sites != null && siteListed !== true,
+    queryFn: () => api.get<Site>(`/v1/sites/${encodeURIComponent(filterSiteId)}`),
+    enabled: filterSiteId !== '',
   });
-  const siteOptions = useMemo(() => {
-    const list = sites?.data ?? [];
-    return selectedSite != null && !list.some((s) => s.id === selectedSite.id)
-      ? [...list, selectedSite]
-      : list;
-  }, [sites, selectedSite]);
-
-  const stationQueryUrl = filterSiteId
-    ? `/v1/stations?limit=100&siteId=${filterSiteId}`
-    : '/v1/stations?limit=100';
-  const { data: stations } = useQuery({
-    queryKey: ['stations', 'filter-options', filterSiteId],
-    queryFn: () => api.get<{ data: Station[]; total: number }>(stationQueryUrl),
-  });
-  const stationListed =
-    filterStationId === '' || stations?.data.some((s) => s.id === filterStationId);
-  const { data: selectedStation } = useQuery({
-    queryKey: ['stations', filterStationId],
-    queryFn: () => api.get<Station>(`/v1/stations/${filterStationId}`),
-    enabled: stations != null && stationListed !== true,
-  });
-  const stationOptions = useMemo(() => {
-    const list = stations?.data ?? [];
-    return selectedStation != null && !list.some((s) => s.id === selectedStation.id)
-      ? [...list, selectedStation]
-      : list;
-  }, [stations, selectedStation]);
 
   const listSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS);
   const extraParams = useMemo(() => {
@@ -118,7 +82,7 @@ export function Sessions(): React.JSX.Element {
     if (filterCostMissing) params.costMissing = 'true';
     return Object.keys(params).length > 0 ? params : undefined;
   }, [filterSiteId, filterStationId, filterStatus, filterCostMissing, listSort.params]);
-  const filterSiteName = siteOptions.find((s) => s.id === filterSiteId)?.name;
+  const filterSiteName = filterSiteId !== '' ? selectedSite?.name : undefined;
 
   // A link can open the list already searched (`?search=`).
   const {
@@ -168,37 +132,26 @@ export function Sessions(): React.JSX.Element {
           <>
             <div className="space-y-2">
               <Label className="leading-6">{t('sites.title')}</Label>
-              <Select
+              <SiteCombobox
                 aria-label={t('sites.title')}
                 value={filterSiteId}
-                onChange={(e) => {
-                  setFilters({ siteId: e.target.value, stationId: '' });
+                placeholder={t('sessions.allSites')}
+                onChange={(id) => {
+                  setFilters({ siteId: id, stationId: '' });
                 }}
-              >
-                <option value="">{t('sessions.allSites')}</option>
-                {siteOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="space-y-2">
               <Label className="leading-6">{t('stations.title')}</Label>
-              <Select
+              <StationIdCombobox
                 aria-label={t('stations.title')}
                 value={filterStationId}
-                onChange={(e) => {
-                  setFilters({ stationId: e.target.value });
+                siteId={filterSiteId}
+                placeholder={t('sessions.allStations')}
+                onChange={(id) => {
+                  setFilters({ stationId: id });
                 }}
-              >
-                <option value="">{t('sessions.allStations')}</option>
-                {stationOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.stationId}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="space-y-2">
               <Label className="leading-6">{t('common.status')}</Label>

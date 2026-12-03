@@ -265,7 +265,8 @@
       "noSyncLog": "No hay actividad de sincronización registrada",
       "direction": "Dirección",
       "action": "Acción",
-      "objects": "Objetos"
+      "objects": "Objetos",
+      "searchPlaceholder": "Buscar socios..."
     },
     "subtitle": "Configure socios OCPI de roaming, publicación de ubicaciones, sesiones, CDR y mapeos de tarifas.",
     "disabled": {
@@ -649,7 +650,8 @@
       "creditNote": "Nota de Crédito",
       "period": "Del {{from}} al {{to}}",
       "costPerKwh": "{{price}} por kWh",
-      "costPerKwhNone": "Sin energía entregada"
+      "costPerKwhNone": "Sin energía entregada",
+      "viewAllInvoices": "Ver todo"
     }
   },
   "sites": {
@@ -1089,6 +1091,10 @@
       "priceBandNote": "Los periodos sombreados tienen un precio de electricidad más alto que el resto del día.",
       "noVehicleToAssign": "No hay vehículos para elegir: la sesión no tiene un conductor con vehículo y ningún vehículo tiene una salida en este depósito.",
       "noCancelledDepartures": "No se canceló ninguna salida de este depósito en los últimos 7 días ni para las próximas 48 horas."
+    },
+    "picker": {
+      "noSitesPicked": "Aún no se ha añadido ningún sitio. Busque un sitio abajo para añadirlo.",
+      "removeSite": "Quitar {{name}}"
     }
   },
   "stations": {
@@ -2760,7 +2766,8 @@
         "title": "Aún no hay facturas",
         "description": "Las facturas de la flota aparecen aquí cuando se emiten: cada mes mediante la ejecución mensual si Factura mensual automática está activada, o con Generar factura en Sesiones sin facturar.",
         "fleetUser": "Las facturas de la flota aparecen aquí cuando el operador las emite, normalmente una vez al mes."
-      }
+      },
+      "excludedShownOf": "Se muestran las primeras {{shown}} de {{count}} sesiones excluidas."
     },
     "bookingStatus": {
       "scheduled": "Programada",
@@ -6220,7 +6227,7 @@
     "editEnergyAsset": "Editar batería o solar",
     "editEnergyAssetNamed": "Editar {{name}}",
     "editTransformer": "Editar transformador",
-    "energyAssets": "Almacenamiento de energía y solar",
+    "energyAssets": "Batería y solar",
     "energyAssetsHelp": "Una batería o instalación solar aumenta la capacidad por encima de su punto de conexión mientras llega una lectura reciente.",
     "expand": "Expandir",
     "fedByTransformer": "Alimentado por transformador",

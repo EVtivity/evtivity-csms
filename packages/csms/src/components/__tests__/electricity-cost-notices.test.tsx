@@ -6,8 +6,9 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { postMock, toastMock, permission } = vi.hoisted(() => ({
+const { postMock, getMock, toastMock, permission } = vi.hoisted(() => ({
   postMock: vi.fn(),
+  getMock: vi.fn(),
   toastMock: vi.fn(),
   permission: { canWrite: true },
 }));
@@ -26,12 +27,15 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/api', () => {
   class ApiError extends Error {}
-  return { api: { post: postMock, get: vi.fn() }, ApiError };
+  return { api: { post: postMock, get: getMock }, ApiError };
 });
 vi.mock('@/lib/auth', () => ({ useHasPermission: () => permission.canWrite }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
-import { RecalculateElectricityCostAction } from '../ElectricityCostNotices';
+import {
+  RecalculateElectricityCostAction,
+  SiteElectricityRatesNotice,
+} from '../ElectricityCostNotices';
 import { RecalculateButton } from '../recalculate-button';
 
 function wrap(node: React.ReactNode): QueryClient {
@@ -47,6 +51,7 @@ function wrap(node: React.ReactNode): QueryClient {
 afterEach(() => {
   cleanup();
   postMock.mockReset();
+  getMock.mockReset();
   toastMock.mockReset();
   permission.canWrite = true;
 });
@@ -127,6 +132,34 @@ describe('RecalculateElectricityCostAction', () => {
     permission.canWrite = false;
     wrap(<RecalculateElectricityCostAction siteId="sit_rates" siteName="Residential Complex" />);
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('SiteElectricityRatesNotice', () => {
+  it('reads one row of the rates for their totals', async () => {
+    getMock.mockResolvedValue({ data: [], total: 0, hasDefault: false });
+    wrap(<SiteElectricityRatesNotice siteId="sit_1" onOpenRates={vi.fn()} />);
+    expect(await screen.findByText('sites.electricityRatesMissing')).toBeTruthy();
+    expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_1/electricity-rates?page=1&limit=1');
+  });
+
+  it('warns when no period of any page is the default', async () => {
+    getMock.mockResolvedValue({
+      data: [{ id: 1, isDefault: false }],
+      total: 12,
+      hasDefault: false,
+    });
+    wrap(<SiteElectricityRatesNotice siteId="sit_1" onOpenRates={vi.fn()} />);
+    expect(await screen.findByText('sites.electricityRatesNoDefault')).toBeTruthy();
+  });
+
+  it('shows nothing when a period on another page is the default', async () => {
+    getMock.mockResolvedValue({ data: [{ id: 1, isDefault: false }], total: 12, hasDefault: true });
+    wrap(<SiteElectricityRatesNotice siteId="sit_1" onOpenRates={vi.fn()} />);
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId('electricity-rates-notice')).toBeNull();
   });
 });
 

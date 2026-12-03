@@ -996,11 +996,11 @@ describe('getFleetStations', () => {
         siteName: 'Site A',
       },
     ];
-    setupDbResults(stations);
+    setupDbResults(stations, [{ count: 11 }]);
 
-    const result = await getFleetStations('f1', null);
+    const result = await getFleetStations('f1', null, { limit: 10, offset: 10 });
 
-    expect(result).toEqual(stations);
+    expect(result).toEqual({ data: stations, total: 11 });
   });
 });
 

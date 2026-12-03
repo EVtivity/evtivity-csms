@@ -287,9 +287,9 @@ describe('FleetDeparturesTab expected arrival', () => {
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.vehicle'), {
       target: { value: 'veh_1' },
     });
-    fireEvent.change(within(dialog).getByLabelText('fleets.departures.depot'), {
-      target: { value: 'sit_1' },
-    });
+    // The depot is picked from the site search; it gives the depot's time zone.
+    fireEvent.focus(within(dialog).getByLabelText('fleets.departures.depot'));
+    fireEvent.click(await within(dialog).findByRole('option', { name: 'Northgate Depot' }));
     fireEvent.change(within(dialog).getByLabelText('fleets.departures.departureDate'), {
       target: { value: day },
     });

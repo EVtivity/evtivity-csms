@@ -4,8 +4,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -18,13 +18,7 @@ import { FilterPopover } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
-import { api } from '@/lib/api';
 import { useUserTimezone } from '@/lib/timezone';
-
-interface Site {
-  id: string;
-  name: string;
-}
 
 export function Stations(): React.JSX.Element {
   const timezone = useUserTimezone();
@@ -36,13 +30,6 @@ export function Stations(): React.JSX.Element {
   const [filterOnline, setFilterOnline] = useState('');
   const [filterSimulator, setFilterSimulator] = useState('');
   const [filterAiInsights, setFilterAiInsights] = useState('');
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: Site[]; total: number }>('/v1/sites?limit=100'),
-  });
-
-  const siteList = sites?.data;
 
   const listSort = useListSort(STATION_SORT_KEYS);
 
@@ -75,12 +62,8 @@ export function Stations(): React.JSX.Element {
     setSearch,
   } = usePaginatedQuery<Station>('stations', '/v1/stations', extraParams);
 
+  // Each row names its site; the empty map only turns the site column on.
   const siteMap = new Map<string, string>();
-  if (siteList != null) {
-    for (const s of siteList) {
-      siteMap.set(s.id, s.name);
-    }
-  }
 
   const { visibility, setVisibility } = useColumnVisibility('stations', STATIONS_COLUMNS);
 
@@ -112,20 +95,14 @@ export function Stations(): React.JSX.Element {
           <>
             <div className="space-y-2">
               <Label className="leading-6">{t('sites.title')}</Label>
-              <Select
+              <SiteCombobox
                 aria-label={t('sites.title')}
                 value={filterSiteId}
-                onChange={(e) => {
-                  setFilterSiteId(e.target.value);
+                placeholder={t('stations.allSites')}
+                onChange={(id) => {
+                  setFilterSiteId(id);
                 }}
-              >
-                <option value="">{t('stations.allSites')}</option>
-                {siteList?.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="space-y-2">
               <Label className="leading-6">{t('common.status')}</Label>

@@ -207,7 +207,7 @@ afterEach(() => {
   cleanup();
   featureFlagsState.isLoading = false;
   featureFlagsState.fleetEnabled = false;
-  useAuth.setState({ accessScope: 'sites' });
+  useAuth.setState({ accessScope: 'sites', fleetIds: [] });
   answers.clear();
   requested.length = 0;
   writes.length = 0;
@@ -894,6 +894,23 @@ describe('Dashboard fleet items', () => {
     expect(screen.queryByText('dashboard.totalStations')).toBeNull();
   });
 
+  it('links a fleet user with one fleet from Fleet Invoices to that fleet Billing tab', async () => {
+    featureFlagsState.fleetEnabled = true;
+    answers.set(SUMMARY_PATH, () => Promise.resolve(summary));
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({ layout: defaultDashboardLayout({ fleetUser: true }), customized: false }),
+    );
+    await renderDashboard(
+      'fleet_manager',
+      ['fleets:read', 'sessions:read', 'payments:read'],
+      false,
+      'fleets',
+    );
+    useAuth.setState({ fleetIds: ['flt-1'] });
+    const link = await screen.findByTestId('fleet-invoices-view-all');
+    expect(link.getAttribute('href')).toBe('/fleets/flt-1?tab=billing');
+  });
+
   it('says no energy was delivered on the fleet cost card instead of a price per kWh', async () => {
     featureFlagsState.fleetEnabled = true;
     answers.set(SUMMARY_PATH, () =>
@@ -946,6 +963,8 @@ describe('Dashboard fleet items', () => {
     );
     await renderDashboard('admin', ['dashboard:read', 'payments:read', 'fleets:read'], true);
     expect(await screen.findByText('INV-202610-0001')).toBeTruthy();
+    // Every fleet's invoices: no single page lists them, so no View All.
+    expect(screen.queryByTestId('fleet-invoices-view-all')).toBeNull();
     expect(screen.queryByTestId('dashboard-fleet-cards')).toBeNull();
     expect(screen.queryByText('dashboard.fleet.picker')).toBeNull();
     const summaryCalls = requested.filter((p) => p.startsWith(SUMMARY_PATH));

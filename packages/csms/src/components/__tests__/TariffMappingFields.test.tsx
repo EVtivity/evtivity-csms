@@ -16,8 +16,14 @@ vi.mock('@/lib/api', async (importOriginal) => {
     ...actual,
     api: {
       get: vi.fn((url: string) => {
+        if (url.startsWith('/v1/pricing-groups/')) {
+          return Promise.resolve({ id: 'pgr_000000000001', name: 'Default group' });
+        }
         if (url.startsWith('/v1/pricing-groups')) {
-          return Promise.resolve([{ id: 'pgr_000000000001', name: 'Default group' }]);
+          return Promise.resolve({
+            data: [{ id: 'pgr_000000000001', name: 'Default group' }],
+            total: 1,
+          });
         }
         if (url.startsWith('/v1/pricing/tariffs')) {
           return Promise.resolve({
@@ -116,12 +122,29 @@ describe('TariffMappingFields', () => {
     return onChange;
   }
 
-  it('lists pricing groups for a pricing group source and partners with "all partners"', async () => {
-    renderFields(EMPTY_TARIFF_MAPPING);
-    expect(await screen.findByText('Default group')).toBeDefined();
-    expect(await screen.findByText('Partner A')).toBeDefined();
-    expect(screen.getByText('roaming.tariffs.allPartners')).toBeDefined();
+  it('searches pricing groups for a pricing group source and partners with "all partners"', async () => {
+    const onChange = renderFields(EMPTY_TARIFF_MAPPING);
+    const group = screen.getByLabelText('roaming.tariffs.pricingGroup');
+    expect(group.getAttribute('placeholder')).toBe('roaming.tariffs.selectPricingGroup');
+    fireEvent.focus(group);
+    fireEvent.click(await screen.findByRole('option', { name: 'Default group' }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ pricingGroupId: 'pgr_000000000001' }),
+    );
+    const partner = screen.getByLabelText('roaming.tariffs.partner');
+    expect(partner.getAttribute('placeholder')).toBe('roaming.tariffs.allPartners');
+    fireEvent.focus(partner);
+    expect(await screen.findByRole('option', { name: 'Partner A' })).toBeDefined();
     expect(screen.getByText('roaming.tariffs.sourcePricingGroupHint')).toBeDefined();
+  });
+
+  it('picks a partner from the partner search', async () => {
+    const onChange = renderFields(EMPTY_TARIFF_MAPPING);
+    fireEvent.focus(screen.getByLabelText('roaming.tariffs.partner'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Partner A' }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId: 'opr_000000000001' }),
+    );
   });
 
   it('switches the source to a tariff', () => {
@@ -130,6 +153,11 @@ describe('TariffMappingFields', () => {
       target: { value: 'tariff' },
     });
     expect(onChange).toHaveBeenCalledWith({ ...EMPTY_TARIFF_MAPPING, source: 'tariff' });
+  });
+
+  it('shows a picked pricing group past the first page by its name', async () => {
+    renderFields({ ...EMPTY_TARIFF_MAPPING, pricingGroupId: 'pgr_000000000001' });
+    expect(await screen.findByDisplayValue('Default group')).toBeDefined();
   });
 
   it('lists tariffs for a tariff source', async () => {

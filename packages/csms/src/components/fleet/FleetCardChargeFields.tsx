@@ -13,6 +13,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { SiteMultiPicker } from '@/components/site-multi-picker';
 import { api } from '@/lib/api';
 import { useIsFleetUser } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
@@ -142,13 +143,11 @@ export function FleetCardChargeScopeField({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const isFleetUser = useIsFleetUser();
+  // A fleet user picks from the sites of its fleet's stations; an operator searches every site.
   const { data: sitesData } = useQuery({
-    queryKey: isFleetUser ? ['fleets', fleetId, 'card-sites'] : ['sites-for-select'],
-    queryFn: () =>
-      api.get<{ data: NamedSite[] }>(
-        isFleetUser ? `/v1/fleets/${fleetId}/card-sites` : '/v1/sites?limit=100',
-      ),
-    enabled: scope === 'sites',
+    queryKey: ['fleets', fleetId, 'card-sites'],
+    queryFn: () => api.get<{ data: NamedSite[] }>(`/v1/fleets/${fleetId}/card-sites`),
+    enabled: isFleetUser && scope === 'sites',
   });
   const sites = sitesData?.data ?? [];
   const listedIds = new Set(sites.map((site) => site.id));
@@ -187,47 +186,53 @@ export function FleetCardChargeScopeField({
           {t('fleets.cards.chargeScope.operatorSites', { count: unlistedCount })}
         </p>
       )}
+      {scope === 'sites' && !isFleetUser && (
+        <SiteMultiPicker
+          idPrefix={idPrefix}
+          siteIds={siteIds}
+          onSiteIdsChange={changeSites}
+          invalid={error != null}
+        />
+      )}
+      {scope === 'sites' && isFleetUser && (
+        <div
+          className={cn(
+            'max-h-48 space-y-2 overflow-y-auto rounded-md border p-3',
+            error != null ? 'border-destructive' : 'border-border',
+          )}
+          data-testid={`${idPrefix}-sites-list`}
+          role="group"
+          aria-label={t('fleets.cards.chargeScope.sitesLabel')}
+        >
+          {sites.length === 0 && (
+            <p className="text-xs text-muted-foreground">{t('fleets.cards.chargeScope.noSites')}</p>
+          )}
+          {sites.map((site) => (
+            <div key={site.id} className="flex items-center gap-2">
+              <Checkbox
+                id={`${idPrefix}-site-${site.id}`}
+                checked={siteIds.includes(site.id)}
+                onChange={(e) => {
+                  changeSites(
+                    e.target.checked
+                      ? [...siteIds, site.id]
+                      : siteIds.filter((id) => id !== site.id),
+                  );
+                }}
+              />
+              <Label htmlFor={`${idPrefix}-site-${site.id}`}>
+                {site.name ?? t('common.unnamedSite')}
+              </Label>
+            </div>
+          ))}
+        </div>
+      )}
       {scope === 'sites' && (
-        <>
-          <div
-            className={cn(
-              'max-h-48 space-y-2 overflow-y-auto rounded-md border p-3',
-              error != null ? 'border-destructive' : 'border-border',
-            )}
-            data-testid={`${idPrefix}-sites-list`}
-            role="group"
-            aria-label={t('fleets.cards.chargeScope.sitesLabel')}
-          >
-            {sites.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                {t('fleets.cards.chargeScope.noSites')}
-              </p>
-            )}
-            {sites.map((site) => (
-              <div key={site.id} className="flex items-center gap-2">
-                <Checkbox
-                  id={`${idPrefix}-site-${site.id}`}
-                  checked={siteIds.includes(site.id)}
-                  onChange={(e) => {
-                    changeSites(
-                      e.target.checked
-                        ? [...siteIds, site.id]
-                        : siteIds.filter((id) => id !== site.id),
-                    );
-                  }}
-                />
-                <Label htmlFor={`${idPrefix}-site-${site.id}`}>
-                  {site.name ?? t('common.unnamedSite')}
-                </Label>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {t('fleets.cards.chargeScope.sitesHint', {
-              max: formatNumber(FLEET_CARD_CHARGE_SITES_MAX, 0),
-            })}
-          </p>
-        </>
+        <p className="text-xs text-muted-foreground">
+          {t('fleets.cards.chargeScope.sitesHint', {
+            max: formatNumber(FLEET_CARD_CHARGE_SITES_MAX, 0),
+          })}
+        </p>
       )}
       {error != null && <p className="text-sm text-destructive">{error}</p>}
     </div>

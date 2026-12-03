@@ -23,6 +23,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import { BillToButton } from '@/components/bill-to-button';
 import { useBillingRecipientMove } from './use-billing-recipient-move';
+import { Pagination } from '@/components/ui/pagination';
+import { useClientPage } from '@/hooks/use-client-page';
 
 /** A member row of GET /v1/fleets/:id/billing/unbilled (`members`). */
 export interface FleetMemberPreview {
@@ -126,6 +128,8 @@ export function FleetMemberInvoices({
   const move = useBillingRecipientMove(fleetId, period);
   // Members with unbilled sessions that can go back on the fleet invoice.
   const movable = members.filter((m) => m.sessionCount > 0).map((m) => m.driverId);
+  // The month's members page in the browser; Invoice All Members still covers every one.
+  const memberRows = useClientPage(members, period);
 
   return (
     <div className="space-y-3" data-testid="fleet-member-invoices">
@@ -172,7 +176,7 @@ export function FleetMemberInvoices({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {members.map((member) => (
+              {memberRows.pageItems.map((member) => (
                 <TableRow key={member.driverId} data-testid={`member-row-${member.driverId}`}>
                   <TableCell>
                     <Link to={`/drivers/${member.driverId}`} className="text-link hover:underline">
@@ -233,6 +237,11 @@ export function FleetMemberInvoices({
           </Table>
         </div>
       )}
+      <Pagination
+        page={memberRows.page}
+        totalPages={memberRows.totalPages}
+        onPageChange={memberRows.setPage}
+      />
       <ConfirmDialog
         open={target != null}
         onOpenChange={(open) => {

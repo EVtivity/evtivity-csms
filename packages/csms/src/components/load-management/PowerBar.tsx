@@ -100,9 +100,12 @@ export function PowerBar({
           style={{ width: `${String(currentPercent)}%` }}
         />
         {limitPercent > 0 && (
+          // At the right end (a limit equal to the maximum) the line is pinned inside the bar:
+          // drawn at left 100% it falls outside the clipped box and never shows.
           <div
             className="absolute top-0 h-full w-0.5 border-l-2 border-dashed border-foreground/50"
-            style={{ left: `${String(limitPercent)}%` }}
+            data-testid="power-bar-limit"
+            style={limitPercent >= 100 ? { right: 0 } : { left: `${String(limitPercent)}%` }}
           />
         )}
       </div>

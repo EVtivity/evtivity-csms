@@ -644,6 +644,9 @@ const fleetSessionsQuery = sessionsQuery.extend({
 
 const fleetListQuery = paginationQuery.extend({ ...fleetListSort(null).query });
 
+// The fleet's stations, newest first (the list standard).
+const fleetStationListQuery = paginationQuery.pick({ page: true, limit: true });
+
 const HIDDEN_SORT = {
   error: 'This list cannot be sorted by a field you are not shown',
   code: 'VALIDATION_ERROR',
@@ -1429,13 +1432,18 @@ export function fleetRoutes(app: FastifyInstance): void {
         operationId: 'listFleetStations',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
-        response: { 200: arrayResponse(fleetStationItem) },
+        querystring: zodSchema(fleetStationListQuery),
+        response: { 200: paginatedResponse(fleetStationItem) },
       },
     },
     async (request) => {
       const { id } = request.params as z.infer<typeof fleetParams>;
+      const { page, limit } = request.query as z.infer<typeof fleetStationListQuery>;
       const { userId } = request.user as { userId: string };
-      return fleetService.getFleetStations(id, await getUserSiteIds(userId));
+      return fleetService.getFleetStations(id, await getUserSiteIds(userId), {
+        limit,
+        offset: (page - 1) * limit,
+      });
     },
   );
 

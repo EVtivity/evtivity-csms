@@ -18,7 +18,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { FileViewerDialog } from '@/components/FileViewerDialog';
 import { isValidIccid } from '@evtivity/lib/iccid';
@@ -35,16 +35,11 @@ import type { StationAiInsightsState } from './StationAiInsightsRow';
 import { useSavedToast } from '@/components/saved-message';
 import { stationSimKey } from '@/components/sim/sim-connectivity';
 
-interface Site {
-  id: string;
-  name: string;
-  timezone: string;
-}
-
 interface Station extends StationAiInsightsState {
   id: string;
   stationId: string;
   siteId: string | null;
+  siteName: string | null;
   vendorName: string | null;
   model: string | null;
   serialNumber: string | null;
@@ -141,12 +136,6 @@ export function StationInfoTab({
   const canEditSim = simEnabled && canWriteStations;
   const [mainImageUrl, setMainImageUrl] = useState<string | null>(null);
   const [headerViewerOpen, setHeaderViewerOpen] = useState(false);
-
-  const { data: sitesResponse } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: Site[]; total: number }>('/v1/sites?limit=100'),
-  });
-  const sites = sitesResponse?.data;
 
   const { data: stationImages } = useQuery({
     queryKey: ['stations', stationId, 'images'],
@@ -343,20 +332,17 @@ export function StationInfoTab({
               <Label htmlFor="edit-site" className="leading-6">
                 {t('stations.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="edit-site"
                 value={siteId}
-                onChange={(e) => {
-                  setSiteId(e.target.value);
+                valueLabel={
+                  siteId !== '' && siteId === station.siteId ? station.siteName : undefined
+                }
+                placeholder={t('common.noSite')}
+                onChange={(id) => {
+                  setSiteId(id);
                 }}
-              >
-                <option value="">{t('common.noSite')}</option>
-                {sites?.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="flex items-center gap-2">
               <Checkbox
@@ -475,7 +461,7 @@ export function StationInfoTab({
                 <dd className="font-medium">
                   {station.siteId != null ? (
                     <Link to={`/sites/${station.siteId}`} className="text-link hover:underline">
-                      {sites?.find((s) => s.id === station.siteId)?.name ?? t('common.unnamedSite')}
+                      {station.siteName ?? t('common.unnamedSite')}
                     </Link>
                   ) : (
                     '-'

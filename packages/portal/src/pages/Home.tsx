@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { LucideIcon } from 'lucide-react';
 import { Zap } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
+import { buttonVariants } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
@@ -165,7 +166,16 @@ export function Home(): React.JSX.Element {
       {/* Recent sessions */}
       {sessions != null && sessions.data.length > 0 && (
         <div>
-          <h2 className="mb-3 text-lg font-semibold">{t('home.recentSessions')}</h2>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">{t('home.recentSessions')}</h2>
+            <Link
+              to="/activity"
+              className={buttonVariants({ variant: 'link', size: 'sm' })}
+              data-testid="home-sessions-view-all"
+            >
+              {t('home.viewAllSessions')}
+            </Link>
+          </div>
           <div className="space-y-2">
             {sessions.data.map((session) => (
               <Card

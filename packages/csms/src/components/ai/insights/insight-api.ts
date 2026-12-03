@@ -3,7 +3,7 @@
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import type { UseMutationResult } from '@tanstack/react-query';
 import type {
@@ -150,10 +150,16 @@ export function useInsights(
 export function useInsightPage(
   filter: Omit<InsightFilter, 'limit'>,
   page: number,
-): { insights: AiInsightView[]; total: number; isLoading: boolean; isError: boolean } {
+): {
+  insights: AiInsightView[];
+  total: number;
+  isLoading: boolean;
+  isError: boolean;
+  refetch: () => void;
+} {
   const canRead = useHasPermission('aiInsights:read');
   const language = useInsightLanguage();
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: [...AI_INSIGHTS_KEY, 'page', filter, page, language],
     queryFn: () =>
       api.get<InsightList>(
@@ -161,12 +167,20 @@ export function useInsightPage(
       ),
     enabled: canRead,
     staleTime: INSIGHT_STALE_TIME_MS,
+    placeholderData: keepPreviousData,
+    refetchInterval: (query) =>
+      query.state.data?.data.some((i) => i.textStatus === 'pending')
+        ? PENDING_TEXT_REFETCH_MS
+        : false,
   });
   return {
     insights: data?.data ?? [],
     total: data?.total ?? 0,
     isLoading: canRead && isLoading,
     isError,
+    refetch: () => {
+      void refetch();
+    },
   };
 }
 

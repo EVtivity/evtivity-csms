@@ -36,7 +36,7 @@ function renderPage(): void {
 beforeEach(() => {
   apiMock.get.mockReset();
   apiMock.post.mockReset();
-  apiMock.get.mockResolvedValue([]);
+  apiMock.get.mockResolvedValue({ data: [], total: 0 });
   apiMock.post.mockResolvedValue({ created: 1, skipped: 0 });
 });
 
@@ -73,5 +73,29 @@ describe('PricingHolidays dialogs', () => {
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith('/v1/pricing-holidays/bulk', expect.anything());
     });
+  });
+});
+
+describe('PricingHolidays paging', () => {
+  it('pages the holidays on the server: Next asks for page 2', async () => {
+    apiMock.get.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: [
+          {
+            id: url.includes('page=2') ? 2 : 1,
+            name: url.includes('page=2') ? 'Christmas' : 'New Year',
+            date: url.includes('page=2') ? '2026-12-25' : '2026-01-01',
+            createdAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        total: 11,
+      }),
+    );
+    renderPage();
+    expect(await screen.findByText('New Year')).toBeTruthy();
+    expect(apiMock.get).toHaveBeenCalledWith('/v1/pricing-holidays?page=1&limit=10');
+    fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
+    expect(await screen.findByText('Christmas')).toBeTruthy();
+    expect(apiMock.get).toHaveBeenCalledWith('/v1/pricing-holidays?page=2&limit=10');
   });
 });

@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq } from 'drizzle-orm';
+import { asc, count, eq } from 'drizzle-orm';
 import {
   db,
   clearTariffResolutionCache,
@@ -12,7 +12,9 @@ import {
 } from '@evtivity/database';
 import { pricingHolidays, holidayAuditLog, writeAudit } from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
-import { itemResponse, arrayResponse, errorWith } from '../lib/response-schemas.js';
+import { itemResponse, errorWith, paginatedResponse } from '../lib/response-schemas.js';
+import { paginationQuery } from '../lib/pagination.js';
+import type { PaginatedResponse } from '../lib/pagination.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
 import { authorize } from '../middleware/rbac.js';
@@ -86,6 +88,8 @@ const bulkCreateResponse = z
   })
   .loose();
 
+const holidayListQuery = paginationQuery.pick({ page: true, limit: true });
+
 const idParams = z.object({
   id: z.coerce.number().int().min(1).describe('Holiday ID'),
 });
@@ -97,14 +101,29 @@ export function holidayRoutes(app: FastifyInstance): void {
       onRequest: [authorize('pricing:read')],
       schema: {
         tags: ['Pricing'],
-        summary: 'List all pricing holidays',
+        summary: 'List pricing holidays',
+        description: 'Holidays by date, earliest first, a page at a time.',
         operationId: 'listPricingHolidays',
         security: [{ bearerAuth: [] }],
-        response: { 200: arrayResponse(holidayItem) },
+        querystring: zodSchema(holidayListQuery),
+        response: { 200: paginatedResponse(holidayItem) },
       },
     },
-    async () => {
-      return db.select().from(pricingHolidays);
+    async (request) => {
+      const { page, limit } = request.query as z.infer<typeof holidayListQuery>;
+      // A date-driven list: by date, then id for a stable order between pages.
+      const [data, totalRows] = await Promise.all([
+        db
+          .select()
+          .from(pricingHolidays)
+          .orderBy(asc(pricingHolidays.date), asc(pricingHolidays.id))
+          .limit(limit)
+          .offset((page - 1) * limit),
+        db.select({ count: count() }).from(pricingHolidays),
+      ]);
+      return { data, total: totalRows[0]?.count ?? 0 } satisfies PaginatedResponse<
+        (typeof data)[number]
+      >;
     },
   );
 

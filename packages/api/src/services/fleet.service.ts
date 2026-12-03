@@ -1057,38 +1057,51 @@ export async function removeDriverFromFleet(
  * The fleet's stations. `siteIds` is the operator's `getUserSiteIds()`: a
  * site-restricted operator sees only the stations at its sites (null: all).
  */
-export async function getFleetStations(fleetId: string, siteIds: string[] | null) {
-  return db
-    .select({
-      id: chargingStations.id,
-      stationId: chargingStations.stationId,
-      siteId: chargingStations.siteId,
-      model: chargingStations.model,
-      securityProfile: chargingStations.securityProfile,
-      ocppProtocol: chargingStations.ocppProtocol,
-      status: buildDerivedStatusSubquery(chargingStations.id),
-      statusReason: buildStatusReasonSubquery(chargingStations.id),
-      connectorCount: sql<number>`COUNT(${connectors.id})::int`,
-      connectorTypes: sql<
-        string[]
-      >`array_agg(DISTINCT ${connectors.connectorType}) FILTER (WHERE ${connectors.connectorType} IS NOT NULL)`,
-      isOnline: chargingStations.isOnline,
-      lastHeartbeat: chargingStations.lastHeartbeat,
-      createdAt: chargingStations.createdAt,
-    })
-    .from(fleetStations)
-    .innerJoin(chargingStations, eq(fleetStations.stationId, chargingStations.id))
-    .leftJoin(evses, eq(evses.stationId, chargingStations.id))
-    .leftJoin(connectors, eq(connectors.evseId, evses.id))
-    .where(
-      and(
-        eq(fleetStations.fleetId, fleetId),
-        isOperatorStation(),
-        siteIds != null ? inArray(chargingStations.siteId, siteIds) : undefined,
-      ),
-    )
-    .groupBy(chargingStations.id)
-    .orderBy(desc(chargingStations.createdAt), desc(chargingStations.id));
+export async function getFleetStations(
+  fleetId: string,
+  siteIds: string[] | null,
+  page: { limit: number; offset: number },
+) {
+  const where = and(
+    eq(fleetStations.fleetId, fleetId),
+    isOperatorStation(),
+    siteIds != null ? inArray(chargingStations.siteId, siteIds) : undefined,
+  );
+  const [data, totalRows] = await Promise.all([
+    db
+      .select({
+        id: chargingStations.id,
+        stationId: chargingStations.stationId,
+        siteId: chargingStations.siteId,
+        model: chargingStations.model,
+        securityProfile: chargingStations.securityProfile,
+        ocppProtocol: chargingStations.ocppProtocol,
+        status: buildDerivedStatusSubquery(chargingStations.id),
+        statusReason: buildStatusReasonSubquery(chargingStations.id),
+        connectorCount: sql<number>`COUNT(${connectors.id})::int`,
+        connectorTypes: sql<
+          string[]
+        >`array_agg(DISTINCT ${connectors.connectorType}) FILTER (WHERE ${connectors.connectorType} IS NOT NULL)`,
+        isOnline: chargingStations.isOnline,
+        lastHeartbeat: chargingStations.lastHeartbeat,
+        createdAt: chargingStations.createdAt,
+      })
+      .from(fleetStations)
+      .innerJoin(chargingStations, eq(fleetStations.stationId, chargingStations.id))
+      .leftJoin(evses, eq(evses.stationId, chargingStations.id))
+      .leftJoin(connectors, eq(connectors.evseId, evses.id))
+      .where(where)
+      .groupBy(chargingStations.id)
+      .orderBy(desc(chargingStations.createdAt), desc(chargingStations.id))
+      .limit(page.limit)
+      .offset(page.offset),
+    db
+      .select({ count: count() })
+      .from(fleetStations)
+      .innerJoin(chargingStations, eq(fleetStations.stationId, chargingStations.id))
+      .where(where),
+  ]);
+  return { data, total: totalRows[0]?.count ?? 0 };
 }
 
 export async function addStationToFleet(fleetId: string, stationId: string) {

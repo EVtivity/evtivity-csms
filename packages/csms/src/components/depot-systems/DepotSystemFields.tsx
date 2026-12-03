@@ -102,16 +102,35 @@ interface SiteOption {
 
 export const DEPOT_SITE_OPTIONS_KEY = ['sites', 'depot-system-options'] as const;
 
-/** The Depot sites a bus depot system may serve (from `GET /v1/sites`). */
+const SITES_PAGE_SIZE = 100;
+
+/**
+ * Every site the user may see, page by page: the site list has no site type
+ * filter, so the Depot sites are picked out of all of them.
+ */
+async function readAllSites(): Promise<SiteOption[]> {
+  const url = (page: number): string =>
+    `/v1/sites?limit=${String(SITES_PAGE_SIZE)}&page=${String(page)}`;
+  const first = await api.get<{ data: SiteOption[]; total: number }>(url(1));
+  const pageCount = Math.ceil(first.total / SITES_PAGE_SIZE);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) =>
+      api.get<{ data: SiteOption[]; total: number }>(url(i + 2)),
+    ),
+  );
+  return [...first.data, ...rest.flatMap((p) => p.data)];
+}
+
+/** The Depot sites a bus depot system may serve (from `GET /v1/sites`, every page). */
 export function useDepotSiteOptions(): {
   sites: { id: string; name: string }[];
   isLoading: boolean;
 } {
   const { data, isLoading } = useQuery({
     queryKey: DEPOT_SITE_OPTIONS_KEY,
-    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?limit=100'),
+    queryFn: readAllSites,
   });
-  const sites = (data?.data ?? [])
+  const sites = (data ?? [])
     .filter((s) => siteTypeOf(s.layoutSettings ?? {}) === 'depot')
     .map((s) => ({ id: s.id, name: s.name }))
     .sort((a, b) => a.name.localeCompare(b.name));

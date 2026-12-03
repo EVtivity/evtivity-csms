@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { BackButton } from '@/components/back-button';
 import { CancelButton } from '@/components/cancel-button';
@@ -17,6 +17,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { StationUsesUnitsField } from '@/components/station/StationUsesUnitsField';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
@@ -27,11 +28,6 @@ import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
 interface Station {
   id: string;
   stationId: string;
-}
-
-interface Site {
-  id: string;
-  name: string;
 }
 
 export function StationCreate(): React.JSX.Element {
@@ -55,13 +51,6 @@ export function StationCreate(): React.JSX.Element {
   const [longitude, setLongitude] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const passwordRules = stationPasswordRules(ocppProtocol);
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: Site[]; total: number }>('/v1/sites?limit=100'),
-  });
-
-  const siteList = sites?.data;
 
   const createMutation = useMutation({
     mutationFn: (body: {
@@ -177,21 +166,14 @@ export function StationCreate(): React.JSX.Element {
               <Label htmlFor="siteId" className="leading-6">
                 {t('stations.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="siteId"
                 value={siteId}
-                onChange={(e) => {
-                  setSiteId(e.target.value);
+                onChange={(id) => {
+                  setSiteId(id);
                 }}
-                className={hasSubmitted && errors.siteId ? 'border-destructive' : undefined}
-              >
-                <option value="">{t('common.selectSite')}</option>
-                {siteList?.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+                invalid={hasSubmitted && errors.siteId != null}
+              />
               {hasSubmitted && errors.siteId && (
                 <p className="text-sm text-destructive">{errors.siteId}</p>
               )}

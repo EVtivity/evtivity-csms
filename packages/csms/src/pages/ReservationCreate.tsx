@@ -14,6 +14,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { InfoNote } from '@/components/ui/info-note';
 import { DriverCombobox } from '@/components/driver-combobox';
+import { SiteCombobox } from '@/components/site-combobox';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
@@ -43,11 +44,6 @@ interface Evse {
   connectors: Connector[];
 }
 
-interface Site {
-  id: string;
-  name: string;
-}
-
 // Datetime helpers extracted to packages/csms/src/lib/reservation-datetime.ts so
 // the bulk reservation flow can share the same defaults and validation.
 
@@ -65,14 +61,6 @@ export function ReservationCreate(): React.JSX.Element {
   const [startsAt, setStartsAt] = useState(getDefaultStartsAt);
   const [expiresAt, setExpiresAt] = useState(() => getDefaultExpiresAt(getDefaultStartsAt()));
   const [hasSubmitted, setHasSubmitted] = useState(false);
-
-  // Fetch sites for the site dropdown
-  const { data: sitesData } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: Site[]; total: number }>('/v1/sites?limit=100'),
-  });
-
-  const siteOptions = sitesData?.data ?? [];
 
   // Reset station and connector when site changes
   useEffect(() => {
@@ -216,20 +204,14 @@ export function ReservationCreate(): React.JSX.Element {
               <Label htmlFor="reservation-site-select" className="leading-6">
                 {t('stations.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="reservation-site-select"
                 value={selectedSiteId}
-                onChange={(e) => {
-                  setSelectedSiteId(e.target.value);
+                placeholder={t('reservations.allSites')}
+                onChange={(id) => {
+                  setSelectedSiteId(id);
                 }}
-              >
-                <option value="">{t('reservations.allSites')}</option>
-                {siteOptions.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="space-y-2">
               <Label className="leading-6">{t('reservations.stationId')}</Label>

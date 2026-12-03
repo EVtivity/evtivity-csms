@@ -54,7 +54,6 @@ import {
   type Departure,
   type DepartureSchedule,
   type DepartureStatus,
-  type DepotSite,
   type FleetVehicleOption,
 } from './departure-types';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
@@ -147,12 +146,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
         }`,
       ),
   });
-  // The depots the dialogs offer, with their time zones for a new departure.
-  const sites = useQuery({
-    queryKey: ['sites', 'departure-options'],
-    queryFn: () => api.get<{ data: DepotSite[]; total: number }>('/v1/sites?limit=100'),
-    enabled: canWrite,
-  });
   const vehicles = useQuery({
     queryKey: ['fleets', fleetId, 'vehicles', 'departure-options'],
     queryFn: () =>
@@ -162,7 +155,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
     enabled: canWrite,
   });
 
-  const siteList = sites.data?.data ?? [];
   const vehicleList = vehicles.data?.data ?? [];
   const weekdays = isoWeekdayNames();
 
@@ -474,7 +466,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
             }}
             schedule={scheduleDialog?.schedule ?? null}
             vehicles={vehicleList}
-            sites={siteList}
           />
           <DepartureDialog
             fleetId={fleetId}
@@ -484,7 +475,6 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
             }}
             departure={departureDialog?.departure ?? null}
             vehicles={vehicleList}
-            sites={siteList}
           />
           <DepartureImportDialog fleetId={fleetId} open={importOpen} onOpenChange={setImportOpen} />
         </>

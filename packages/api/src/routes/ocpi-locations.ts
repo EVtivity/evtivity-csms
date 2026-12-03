@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, count, eq, ilike, inArray, ne, or } from 'drizzle-orm';
 import {
   db,
   sites,
@@ -22,7 +22,7 @@ import {
 import type { OcpiLocationAudience } from '@evtivity/database';
 
 type PublishRow = typeof ocpiLocationPublish.$inferSelect;
-import { ID_PREFIXES } from '@evtivity/lib';
+import { ID_PREFIXES, escapeLikePattern } from '@evtivity/lib';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { lostLocationAudience, publishOcpiLocationPush } from '../lib/ocpi-location-push.js';
@@ -33,9 +33,11 @@ import { getAuditActor } from '../lib/audit-actor.js';
 import {
   successResponse,
   itemResponse,
-  arrayResponse,
   errorWith,
+  paginatedResponse,
 } from '../lib/response-schemas.js';
+import { paginationQuery } from '../lib/pagination.js';
+import type { PaginationParams } from '../lib/pagination.js';
 
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { OCPI_OBJECT_ID_PATTERN, OCPI_OBJECT_ID_MESSAGE } from '../lib/ocpi-object-id.js';
@@ -243,44 +245,75 @@ export function ocpiLocationRoutes(app: FastifyInstance): void {
         summary: 'List all sites with OCPI publish status',
         operationId: 'listOcpiLocations',
         security: [{ bearerAuth: [] }],
-        response: { 200: arrayResponse(locationPublishListItem) },
+        querystring: zodSchema(paginationQuery),
+        response: { 200: paginatedResponse(locationPublishListItem) },
       },
     },
     async (request) => {
+      const { page, limit, search } = request.query as PaginationParams;
       const { userId } = request.user as JwtPayload;
       const siteIds = await getUserSiteIds(userId);
-      if (siteIds != null && siteIds.length === 0) return [];
-      const siteRows = await db
-        .select({
-          id: sites.id,
-          name: sites.name,
-          address: sites.address,
-          city: sites.city,
-          country: sites.country,
-        })
-        .from(sites)
-        .where(siteIds != null ? inArray(sites.id, siteIds) : undefined)
-        .orderBy(sites.name);
+      if (siteIds != null && siteIds.length === 0) return { data: [], total: 0 };
+      const pattern = search != null && search !== '' ? `%${escapeLikePattern(search)}%` : null;
+      // Sites by name (a pick list of the operator's sites), then id for a
+      // stable page order between requests.
+      const where = and(
+        siteIds != null ? inArray(sites.id, siteIds) : undefined,
+        pattern != null
+          ? or(
+              ilike(sites.name, pattern),
+              ilike(sites.city, pattern),
+              ilike(sites.address, pattern),
+            )
+          : undefined,
+      );
+      const [siteRows, totalRows] = await Promise.all([
+        db
+          .select({
+            id: sites.id,
+            name: sites.name,
+            address: sites.address,
+            city: sites.city,
+            country: sites.country,
+          })
+          .from(sites)
+          .where(where)
+          .orderBy(sites.name, sites.id)
+          .limit(limit)
+          .offset((page - 1) * limit),
+        db.select({ count: count() }).from(sites).where(where),
+      ]);
 
-      const publishRows = await db
-        .select()
-        .from(ocpiLocationPublish)
-        .where(siteIds != null ? inArray(ocpiLocationPublish.siteId, siteIds) : undefined);
+      const publishRows =
+        siteRows.length === 0
+          ? []
+          : await db
+              .select()
+              .from(ocpiLocationPublish)
+              .where(
+                inArray(
+                  ocpiLocationPublish.siteId,
+                  siteRows.map((site) => site.id),
+                ),
+              );
 
       const publishMap = new Map<string, (typeof publishRows)[number]>();
       for (const row of publishRows) {
         publishMap.set(row.siteId, row);
       }
 
-      return siteRows.map((site) => {
-        const pub = publishMap.get(site.id);
-        return {
-          ...site,
-          isPublished: pub?.isPublished ?? false,
-          publishToAll: pub?.publishToAll ?? true,
-          ocpiLocationId: pub?.ocpiLocationId ?? null,
-        };
-      });
+      return {
+        data: siteRows.map((site) => {
+          const pub = publishMap.get(site.id);
+          return {
+            ...site,
+            isPublished: pub?.isPublished ?? false,
+            publishToAll: pub?.publishToAll ?? true,
+            ocpiLocationId: pub?.ocpiLocationId ?? null,
+          };
+        }),
+        total: totalRows[0]?.count ?? 0,
+      };
     },
   );
 

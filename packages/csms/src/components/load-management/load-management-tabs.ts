@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 /** The tabs of the site Load Management page, in order, as the `sub` URL parameter. */
-export const LOAD_MANAGEMENT_TABS = ['infrastructure', 'live', 'energy', 'allocations'] as const;
+export const LOAD_MANAGEMENT_TABS = ['infrastructure', 'live', 'allocations', 'energy'] as const;
 
 export type LoadManagementTab = (typeof LOAD_MANAGEMENT_TABS)[number];
 

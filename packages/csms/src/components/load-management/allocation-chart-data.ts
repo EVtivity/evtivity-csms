@@ -41,6 +41,29 @@ interface ChartSeries {
   points: (AllocationPoint | null)[];
 }
 
+/** The least lead before the first limit above 0, so its step is not on the axis edge. */
+const CHART_START_LEAD_MS = 5 * 60_000;
+
+/**
+ * Where the time axis starts (owner request 2026-12-03): shortly before the first limit
+ * above 0 in the range, so a site that charged only in its last minutes is not drawn as a
+ * thin band at the right edge; the range start when no limit was above 0. The lead is a
+ * tenth of the span shown, at least 5 minutes.
+ */
+export function chartStartMs(
+  series: readonly { data: readonly { x: number; y: number }[] }[],
+  rangeStartMs: number,
+  endMs: number,
+): number {
+  let first = Number.POSITIVE_INFINITY;
+  for (const s of series) {
+    for (const p of s.data) if (p.y > 0 && p.x < first) first = p.x;
+  }
+  if (!Number.isFinite(first) || first <= rangeStartMs) return rangeStartMs;
+  const lead = Math.max(CHART_START_LEAD_MS, (endMs - first) / 10);
+  return Math.max(rangeStartMs, first - lead);
+}
+
 /** The label of a series: the station, then the unit, then the EVSE. */
 export function seriesLabel(item: AllocationSeriesItem, evseLabel: (n: number) => string): string {
   const parts = [item.stationOcppId];

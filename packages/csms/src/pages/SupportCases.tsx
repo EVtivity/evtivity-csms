@@ -4,14 +4,13 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 import { DRIVER_AI_STATES, SUPPORT_CASE_RESOLUTION_SOURCES } from '@evtivity/lib/driver-ai';
 import type { DriverAiState, SupportCaseResolutionSource } from '@evtivity/lib/driver-ai';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { api } from '@/lib/api';
+import { UserCombobox } from '@/components/user-combobox';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
@@ -24,12 +23,6 @@ import { cn } from '@/lib/utils';
 import { supportCaseStatusVariant, supportCasePriorityVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { SupportCaseAiBadge } from '@/components/support/SupportCaseAiCard';
-
-interface User {
-  id: string;
-  firstName: string | null;
-  lastName: string | null;
-}
 
 interface SupportCase {
   id: string;
@@ -93,11 +86,6 @@ export function SupportCases(): React.JSX.Element {
   const [assignedToFilter, setAssignedToFilter] = useState('');
   const [aiStateFilter, setAiStateFilter] = useState('');
   const [resolvedByFilter, setResolvedByFilter] = useState('');
-
-  const { data: users } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => api.get<{ data: User[]; total: number }>('/v1/users?limit=100'),
-  });
 
   const listSort = useListSort(SUPPORT_CASE_SORT_KEYS);
   const {
@@ -211,21 +199,15 @@ export function SupportCases(): React.JSX.Element {
             <Label htmlFor="cases-assignee" className="leading-6">
               {t('supportCases.assignedTo')}
             </Label>
-            <Select
+            <UserCombobox
               id="cases-assignee"
               value={assignedToFilter}
-              onChange={(e) => {
-                setAssignedToFilter(e.target.value);
+              placeholder={t('supportCases.allAssignedTo')}
+              onChange={(id) => {
+                setAssignedToFilter(id);
                 setPage(1);
               }}
-            >
-              <option value="">{t('supportCases.allAssignedTo')}</option>
-              {users?.data.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {[u.firstName, u.lastName].filter(Boolean).join(' ')}
-                </option>
-              ))}
-            </Select>
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="cases-ai-state" className="leading-6">

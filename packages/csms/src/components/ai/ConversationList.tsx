@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
 import type { AiContextKind } from '@evtivity/lib/ai-insights';
 import { SearchInput } from '@/components/search-input';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
+import { Pagination } from '@/components/ui/pagination';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
@@ -30,6 +31,9 @@ export interface AiConversationItem {
 }
 
 export const AI_CONVERSATIONS_KEY = ['ai-conversations'] as const;
+
+/** Conversations per page of the list. */
+export const AI_CONVERSATIONS_PAGE_SIZE = 20;
 
 interface ConversationListProps {
   activeId: string | null;
@@ -51,19 +55,32 @@ export function ConversationList({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
-  const [search, setSearch] = useState('');
+  const [search, setSearchState] = useState('');
+  const [page, setPage] = useState(1);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState<AiConversationItem | null>(null);
 
   const list = useQuery({
-    queryKey: [...AI_CONVERSATIONS_KEY, search],
+    queryKey: [...AI_CONVERSATIONS_KEY, search, page],
     queryFn: () =>
       api.get<{ data: AiConversationItem[]; total: number }>(
-        `/v1/assistant/conversations?limit=50${search !== '' ? `&search=${encodeURIComponent(search)}` : ''}`,
+        `/v1/assistant/conversations?page=${String(page)}&limit=${String(AI_CONVERSATIONS_PAGE_SIZE)}${search !== '' ? `&search=${encodeURIComponent(search)}` : ''}`,
       ),
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
+
+  function setSearch(value: string): void {
+    setSearchState(value);
+    setPage(1);
+  }
+
+  const totalPages = Math.max(1, Math.ceil((list.data?.total ?? 0) / AI_CONVERSATIONS_PAGE_SIZE));
+  // A delete that empties the last page steps back to the page before it.
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   const rename = useMutation({
     mutationFn: (vals: { id: string; title: string }) =>
@@ -240,6 +257,7 @@ export function ConversationList({
           ))}
         </ul>
       </div>
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       <ConfirmDialog
         open={deleting != null}
         onOpenChange={(open) => {

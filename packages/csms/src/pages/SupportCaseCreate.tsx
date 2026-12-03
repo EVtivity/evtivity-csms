@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { SearchCombobox } from '@/components/ui/search-combobox';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { UserCombobox } from '@/components/user-combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
@@ -24,13 +25,6 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
 interface SupportCase {
   id: string;
-}
-
-interface User {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
 }
 
 interface SessionResult {
@@ -68,11 +62,6 @@ export function SupportCaseCreate(): React.JSX.Element {
   const [selectedSessions, setSelectedSessions] = useState<SessionResult[]>([]);
   const [sessionSearchText, setSessionSearchText] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
-
-  const { data: operatorUsers } = useQuery({
-    queryKey: ['users-list'],
-    queryFn: () => api.get<{ data: User[] }>('/v1/users?limit=100'),
-  });
 
   const { data: sessionResults } = useQuery({
     queryKey: ['session-search-create', sessionSearchText],
@@ -282,20 +271,13 @@ export function SupportCaseCreate(): React.JSX.Element {
               <Label htmlFor="case-assigned-to-select" className="leading-6">
                 {t('supportCases.assignedTo')}
               </Label>
-              <Select
+              <UserCombobox
                 id="case-assigned-to-select"
                 value={assignedTo}
-                onChange={(e) => {
-                  setAssignedTo(e.target.value);
+                onChange={(id) => {
+                  setAssignedTo(id);
                 }}
-              >
-                <option value="">-</option>
-                {operatorUsers?.data.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.firstName} {u.lastName}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             {createMutation.isError && (
               <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>

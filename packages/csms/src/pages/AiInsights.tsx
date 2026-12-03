@@ -4,7 +4,6 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 import {
   INSIGHT_FEEDBACK_FILTERS,
   INSIGHT_KINDS,
@@ -39,6 +38,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import {
   Table,
   TableBody,
@@ -47,15 +47,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-
-interface SiteOption {
-  id: string;
-  name: string;
-}
 
 const COLUMNS = 7;
 
@@ -101,13 +95,6 @@ export function AiInsights(): React.JSX.Element {
   if (feedback != null) filter.feedback = feedback;
   const { insights, total, isLoading, isError } = useInsightPage(filter, page);
   const totalPages = Math.max(1, Math.ceil(total / INSIGHTS_PAGE_SIZE));
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites', 'options'],
-    queryFn: () => api.get<{ data: SiteOption[] }>('/v1/sites?limit=100'),
-    enabled: canReadSites,
-    staleTime: 60_000,
-  });
 
   function setFilter(name: string, value: string): void {
     const next = new URLSearchParams(params);
@@ -204,20 +191,14 @@ export function AiInsights(): React.JSX.Element {
               <Label htmlFor="ai-insights-site" className="leading-6">
                 {t('aiInsights.list.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="ai-insights-site"
                 value={siteId}
-                onChange={(e) => {
-                  setFilter('siteId', e.target.value);
+                placeholder={t('aiInsights.list.allSites')}
+                onChange={(id) => {
+                  setFilter('siteId', id);
                 }}
-              >
-                <option value="">{t('aiInsights.list.allSites')}</option>
-                {(sites?.data ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
           )}
         </CardContent>

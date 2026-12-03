@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+const { getMock } = vi.hoisted(() => ({
+  getMock: vi.fn().mockResolvedValue({ data: [], total: 0 }),
+}));
 
 vi.mock('@/lib/api', () => ({
   api: {
-    get: vi.fn().mockResolvedValue({ data: [], total: 0 }),
+    get: getMock,
     post: vi.fn().mockResolvedValue({ success: true }),
   },
 }));
@@ -15,10 +19,11 @@ vi.mock('@/lib/api', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
+    i18n: { language: 'en' },
   }),
 }));
 
-import { NotificationDrawer } from '../NotificationDrawer';
+import { NotificationDrawer, NOTIFICATIONS_PAGE_SIZE } from '../NotificationDrawer';
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -60,5 +65,27 @@ describe('NotificationDrawer', () => {
     expect((await screen.findByTestId('empty-state')).textContent).toBe(
       'notifications.noNotifications',
     );
+  });
+
+  it('pages the notifications: Next asks for page 2', async () => {
+    const rows = Array.from({ length: NOTIFICATIONS_PAGE_SIZE }, (_, i) => ({
+      id: i + 1,
+      channel: 'email',
+      subject: `Notice ${String(i + 1)}`,
+      eventType: null,
+      createdAt: new Date().toISOString(),
+    }));
+    getMock.mockResolvedValue({ data: rows, total: NOTIFICATIONS_PAGE_SIZE + 5 });
+    render(<NotificationDrawer open={true} onClose={() => {}} />, { wrapper: createWrapper() });
+    expect(await screen.findByText('Notice 1')).toBeTruthy();
+    expect(getMock).toHaveBeenCalledWith(
+      `/v1/portal/notifications?page=1&limit=${String(NOTIFICATIONS_PAGE_SIZE)}`,
+    );
+    fireEvent.click(screen.getByText('common.next'));
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith(
+        `/v1/portal/notifications?page=2&limit=${String(NOTIFICATIONS_PAGE_SIZE)}`,
+      );
+    });
   });
 });

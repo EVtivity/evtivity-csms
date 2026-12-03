@@ -96,6 +96,9 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn((...args: unknown[]) => ({ and: args })),
   inArray: inArrayMock,
   ne: vi.fn((col: unknown, value: unknown) => ({ ne: [col, value] })),
+  or: vi.fn((...args: unknown[]) => ({ or: args })),
+  ilike: vi.fn((col: unknown, value: unknown) => ({ ilike: [col, value] })),
+  count: vi.fn(() => 'count(*)'),
   desc: vi.fn(),
   // The list sort renders its direction with sql.raw.
   sql: Object.assign(vi.fn(), { raw: vi.fn() }),
@@ -171,10 +174,15 @@ describe('OCPI routes, site scope', () => {
 
   describe('OCPI locations', () => {
     it('lists only the user sites', async () => {
-      dbResults = [[{ id: SITE_A, name: 'A', address: null, city: null, country: null }], []];
+      dbResults = [
+        [{ id: SITE_A, name: 'A', address: null, city: null, country: null }],
+        [{ count: 1 }],
+        [],
+      ];
       const res = await app.inject({ method: 'GET', url: '/ocpi/locations', headers });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toHaveLength(1);
+      expect(res.json().data).toHaveLength(1);
+      expect(res.json().total).toBe(1);
       expect(inArrayMock).toHaveBeenCalledWith('sites.id', [SITE_A]);
       expect(inArrayMock).toHaveBeenCalledWith('olp.siteId', [SITE_A]);
     });
@@ -182,7 +190,7 @@ describe('OCPI routes, site scope', () => {
     it('returns an empty list without querying for a user with no sites', async () => {
       getUserSiteIdsMock.mockResolvedValue([]);
       const res = await app.inject({ method: 'GET', url: '/ocpi/locations', headers });
-      expect(res.json()).toEqual([]);
+      expect(res.json()).toEqual({ data: [], total: 0 });
       expect(db.select).not.toHaveBeenCalled();
     });
 

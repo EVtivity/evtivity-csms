@@ -3,8 +3,10 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { SiteCombobox } from '@/components/site-combobox';
+import { StationIdCombobox } from '@/components/station-id-combobox';
 import { getErrorMessage } from '@/lib/error-message';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { GenerateButton } from '@/components/generate-button';
@@ -35,19 +37,6 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
   const selectedType = reportType !== '' ? reportType : (offered[0]?.type ?? '');
   const formats = reportTypeFormats(offered, selectedType);
   const selectedFormat = formats.includes(format) ? format : (formats[0] ?? '');
-
-  const { data: sitesResponse } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: { id: string; name: string }[] }>('/v1/sites?limit=100'),
-  });
-
-  const stationQueryParams = siteId
-    ? `/v1/stations?limit=100&siteId=${siteId}`
-    : '/v1/stations?limit=100';
-  const { data: stationsResponse } = useQuery({
-    queryKey: ['stations', siteId],
-    queryFn: () => api.get<{ data: { id: string; stationId: string }[] }>(stationQueryParams),
-  });
 
   const generateMutation = useMutation({
     mutationFn: (body: {
@@ -200,41 +189,30 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
               <Label htmlFor="report-site" className="leading-6">
                 {t('reports.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="report-site"
                 value={siteId}
-                onChange={(e) => {
-                  setSiteId(e.target.value);
+                placeholder={t('common.all')}
+                onChange={(id) => {
+                  setSiteId(id);
                   setStationId('');
                 }}
-              >
-                <option value="">{t('common.all')}</option>
-                {sitesResponse?.data.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="report-station" className="leading-6">
                 {t('reports.station')}
               </Label>
-              <Select
+              <StationIdCombobox
                 id="report-station"
                 value={stationId}
-                onChange={(e) => {
-                  setStationId(e.target.value);
+                siteId={siteId}
+                placeholder={t('common.all')}
+                onChange={(id) => {
+                  setStationId(id);
                 }}
-              >
-                <option value="">{t('common.all')}</option>
-                {stationsResponse?.data.map((station) => (
-                  <option key={station.id} value={station.id}>
-                    {station.stationId}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
           </div>
 

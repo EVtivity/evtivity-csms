@@ -729,6 +729,21 @@ describe('insight record links (lists)', () => {
     expect(screen.queryByTestId('ai-insight-record-station')).toBeNull();
     expect(screen.queryByTestId('ai-insight-record-session')).toBeNull();
   });
+
+  it('pages a record tab on the server: Next asks for page 2', async () => {
+    serve([insight({})], 45);
+    wrap(<RecordInsightsTab filter={{ stationId: 'st1' }} />);
+    await screen.findByTestId('record-insight-row-ins1');
+    expect(apiMock.get).toHaveBeenCalledWith(
+      '/v1/ai/insights?stationId=st1&limit=20&language=en&page=1',
+    );
+    fireEvent.click(screen.getByText('common.next'));
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith(
+        '/v1/ai/insights?stationId=st1&limit=20&language=en&page=2',
+      );
+    });
+  });
 });
 
 describe('insight feedback views', () => {

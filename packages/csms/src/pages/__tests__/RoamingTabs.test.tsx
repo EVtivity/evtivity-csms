@@ -83,6 +83,12 @@ const PAGINATED_TABS = [
     title: 'nav.roamingTariffs',
     empty: 'roaming.tariffs.noMappings',
   },
+  {
+    name: 'Locations',
+    tab: <RoamingLocations />,
+    title: 'nav.roamingLocations',
+    empty: 'roaming.locations.noLocations',
+  },
 ];
 
 describe('Roaming tabs', () => {
@@ -108,16 +114,4 @@ describe('Roaming tabs', () => {
       expect(refetchMock).toHaveBeenCalledTimes(1);
     });
   }
-
-  it('Locations: shows the tab label, then the load error with Retry', async () => {
-    getMock.mockRejectedValue(new Error('down'));
-    renderTab(<RoamingLocations />);
-    expect(within(screen.getByTestId('tab-panel')).getByText('nav.roamingLocations')).toBeTruthy();
-    expect(await screen.findByTestId('error-state')).toBeTruthy();
-    getMock.mockResolvedValue([]);
-    fireEvent.click(screen.getByText('common.retry'));
-    expect((await screen.findByTestId('empty-state')).textContent).toBe(
-      'roaming.locations.noLocations',
-    );
-  });
 });

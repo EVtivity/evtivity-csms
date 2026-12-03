@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getSitePowerStatus } from '../load-management-site-status.js';
+import { getSitePowerStatus, withoutEndedSessionReadings } from '../load-management-site-status.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import {
   makeStation,
@@ -799,5 +799,62 @@ describe('buildSiteHierarchy', () => {
 
     expect(result[0]?.children[0]?.stations).toHaveLength(0);
     expect(result[0]?.children[0]?.currentDrawKw).toBe(0);
+  });
+});
+
+describe('withoutEndedSessionReadings', () => {
+  const at = (s: string) => new Date(`2026-12-03T05:34:${s}Z`);
+  const reading = (evseDbId: string | null, s: string) => ({ evseDbId, timestamp: at(s) });
+
+  it('drops the last reading of a session that ended, so the station draw holds the cars still charging', () => {
+    const rows = [reading('evs_13', '20'), reading('evs_16', '21')];
+    const kept = withoutEndedSessionReadings(
+      rows,
+      [{ evseDbId: 'evs_16' }],
+      [{ evseDbId: 'evs_13', endedAt: at('22') }],
+    );
+    expect(kept.map((r) => r.evseDbId)).toEqual(['evs_16']);
+  });
+
+  it('keeps a reading taken after the session ended (a car still drawing without a session)', () => {
+    const kept = withoutEndedSessionReadings(
+      [reading('evs_13', '30')],
+      [],
+      [{ evseDbId: 'evs_13', endedAt: at('22') }],
+    );
+    expect(kept).toHaveLength(1);
+  });
+
+  it('keeps every reading of an EVSE whose new session already started', () => {
+    const kept = withoutEndedSessionReadings(
+      [reading('evs_13', '20')],
+      [{ evseDbId: 'evs_13' }],
+      [{ evseDbId: 'evs_13', endedAt: at('22') }],
+    );
+    expect(kept).toHaveLength(1);
+  });
+
+  it('keeps station readings without an EVSE and EVSEs with no ended session', () => {
+    const kept = withoutEndedSessionReadings(
+      [reading(null, '20'), reading('evs_4', '20')],
+      [],
+      [
+        { evseDbId: 'evs_13', endedAt: at('22') },
+        { evseDbId: null, endedAt: at('22') },
+      ],
+    );
+    expect(kept).toHaveLength(2);
+  });
+
+  it('takes the latest end when an EVSE ended two sessions in the window', () => {
+    const kept = withoutEndedSessionReadings(
+      [reading('evs_13', '25')],
+      [],
+      [
+        { evseDbId: 'evs_13', endedAt: at('22') },
+        { evseDbId: 'evs_13', endedAt: '2026-12-03T05:34:28Z' },
+      ],
+    );
+    expect(kept).toHaveLength(0);
   });
 });

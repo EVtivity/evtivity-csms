@@ -23,6 +23,8 @@ import { paginatedResponse, itemResponse, errorWith } from '../../lib/response-s
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { paginationQuery } from '../../lib/pagination.js';
 import type { PaginatedResponse } from '../../lib/pagination.js';
+import { caseMessagePageQuery } from '../../lib/support-case-message-page.js';
+import type { CaseMessagePageQuery } from '../../lib/support-case-message-page.js';
 import type { DriverJwtPayload } from '../../plugins/auth.js';
 import {
   addDriverMessage,
@@ -116,7 +118,10 @@ const portalSupportCaseDetail = portalSupportCaseItem
     sessions: z.array(sessionRef).describe('Charging sessions linked to this case'),
     messages: z
       .array(messageItem)
-      .describe('Chronologically ordered driver-visible messages on the case'),
+      .describe(
+        'One page of the driver-visible messages, oldest first within the page; page 1 holds the newest',
+      ),
+    messageTotal: z.number().int().describe('Driver-visible messages on the case, in all pages'),
     ai: looseDescribed(driverAiCaseDetailSchema),
   })
   .loose();
@@ -332,6 +337,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
         operationId: 'portalGetSupportCase',
         security: [{ bearerAuth: [] }],
         params: zodSchema(caseIdParams),
+        querystring: zodSchema(caseMessagePageQuery),
         response: {
           200: itemResponse(portalSupportCaseDetail),
           404: errorWith('Support case not found', [ERROR_CODES.SUPPORT_CASE_NOT_FOUND]),
@@ -341,6 +347,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
       const { id } = request.params as z.infer<typeof caseIdParams>;
+      const { page: messagePage, limit: messageLimit } = request.query as CaseMessagePageQuery;
 
       const [supportCase] = await db
         .select({
@@ -387,7 +394,12 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
       // Sessions and messages are independent — fan in parallel so the
       // portal detail page is bounded by the slower query (matches the
       // operator detail endpoint's pattern).
-      const [sessions, messages] = await Promise.all([
+      // Exclude internal messages — drivers must not see operator notes.
+      const messageWhere = and(
+        eq(supportCaseMessages.caseId, id),
+        eq(supportCaseMessages.isInternal, false),
+      );
+      const [sessions, newestFirst, messageCountRows] = await Promise.all([
         db
           .select({
             id: supportCaseSessions.sessionId,
@@ -398,7 +410,6 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
           // Only the driver's own sessions: an operator could have linked a
           // session of another driver before linking checked the driver.
           .where(and(eq(supportCaseSessions.caseId, id), eq(chargingSessions.driverId, driverId))),
-        // Exclude internal messages — drivers must not see operator notes.
         db
           .select({
             id: supportCaseMessages.id,
@@ -407,9 +418,15 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
             createdAt: supportCaseMessages.createdAt,
           })
           .from(supportCaseMessages)
-          .where(and(eq(supportCaseMessages.caseId, id), eq(supportCaseMessages.isInternal, false)))
-          .orderBy(supportCaseMessages.createdAt),
+          .where(messageWhere)
+          .orderBy(desc(supportCaseMessages.createdAt), desc(supportCaseMessages.id))
+          .limit(messageLimit)
+          .offset((messagePage - 1) * messageLimit),
+        db.select({ count: count() }).from(supportCaseMessages).where(messageWhere),
       ]);
+      // Page 1 holds the newest messages; each page reads oldest first.
+      const messages = newestFirst.reverse();
+      const messageTotal = messageCountRows[0]?.count ?? 0;
 
       const messageIds = messages.map((m) => m.id);
       let attachments: Array<{
@@ -462,6 +479,7 @@ export function portalSupportCaseRoutes(app: FastifyInstance): void {
         ...caseFields,
         sessions,
         messages: messagesWithAttachments,
+        messageTotal,
         ai: driverAiDetail({
           aiConsent,
           aiState,

@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Info, Link2, Unlink } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -14,7 +14,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { IdText } from '@/components/ui/id-text';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { useToast } from '@/components/ui/toast';
 import { DisableButton } from '@/components/disable-button';
@@ -386,11 +386,6 @@ function TerminalPairingPanel({
   );
 }
 
-interface SiteOption {
-  id: string;
-  name: string;
-}
-
 /** Label, vendor, model and serial number; the site of an unpaired terminal for all-site users. */
 function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.JSX.Element {
   const { t } = useTranslation();
@@ -411,12 +406,6 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
   const dirty = (Object.keys(loaded) as (keyof typeof loaded)[]).some(
     (key) => form[key].trim() !== loaded[key],
   );
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites', 'filter-options'],
-    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?limit=100'),
-    enabled: canMoveSite,
-  });
 
   const save = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -498,20 +487,19 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
               <Label htmlFor="terminal-edit-site" className="leading-6">
                 {t('paymentTerminals.fields.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="terminal-edit-site"
                 value={form.siteId}
-                onChange={(e) => {
-                  update({ siteId: e.target.value });
+                valueLabel={
+                  form.siteId !== '' && form.siteId === terminal.siteId
+                    ? terminal.siteName
+                    : undefined
+                }
+                placeholder={t('paymentTerminals.new.noSite')}
+                onChange={(id) => {
+                  update({ siteId: id });
                 }}
-              >
-                <option value="">{t('paymentTerminals.new.noSite')}</option>
-                {(sites?.data ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
               <p className="text-xs text-muted-foreground">{t('paymentTerminals.new.siteHint')}</p>
             </div>
           )}

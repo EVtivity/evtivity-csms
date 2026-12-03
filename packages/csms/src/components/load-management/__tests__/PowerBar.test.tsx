@@ -19,6 +19,19 @@ afterEach(() => {
 });
 
 describe('PowerBar', () => {
+  it('draws the dashed limit line inside the bar when the limit equals the maximum', () => {
+    render(<PowerBar currentKw={40} limitKw={66.6} maxKw={66.6} />);
+    const line = screen.getByTestId('power-bar-limit');
+    // At left 100% the line fell outside the clipped bar (panels, circuits, transformers).
+    expect(line.style.right).toBe('0px');
+    expect(line.style.left).toBe('');
+  });
+
+  it('draws the dashed limit line at its share of the maximum below it', () => {
+    render(<PowerBar currentKw={40} limitKw={50} maxKw={100} />);
+    expect(screen.getByTestId('power-bar-limit').style.left).toBe('50%');
+  });
+
   it('draws no local supply segment without a credit', () => {
     const { container } = render(<PowerBar currentKw={50} limitKw={100} maxKw={100} />);
     expect(screen.queryByTestId('power-bar-credit')).toBeNull();

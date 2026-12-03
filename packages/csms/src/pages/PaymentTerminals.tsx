@@ -3,10 +3,10 @@
 
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
@@ -25,16 +25,11 @@ import {
   type PaymentTerminal,
 } from '@/components/payment-terminals/payment-terminal-types';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { api, ApiError } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
-
-interface SiteOption {
-  id: string;
-  name: string;
-}
 
 /** The list filters kept in the URL. */
 const FILTER_KEYS = ['status', 'online', 'siteId'] as const;
@@ -114,11 +109,6 @@ function PaymentTerminalsList(): React.JSX.Element {
     },
     [setSearchParams],
   );
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites', 'filter-options'],
-    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?limit=100'),
-  });
 
   const listSort = useListSort(PAYMENT_TERMINAL_SORT_KEYS);
   const extraParams = useMemo(() => {
@@ -216,20 +206,14 @@ function PaymentTerminalsList(): React.JSX.Element {
       </div>
       <div className="space-y-2">
         <Label className="leading-6">{t('paymentTerminals.filters.site')}</Label>
-        <Select
+        <SiteCombobox
           aria-label={t('paymentTerminals.filters.site')}
           value={filters.siteId ?? ''}
-          onChange={(e) => {
-            setFilters({ siteId: e.target.value });
+          placeholder={t('paymentTerminals.filters.allSites')}
+          onChange={(id) => {
+            setFilters({ siteId: id });
           }}
-        >
-          <option value="">{t('paymentTerminals.filters.allSites')}</option>
-          {(sites?.data ?? []).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </Select>
+        />
       </div>
     </>
   );

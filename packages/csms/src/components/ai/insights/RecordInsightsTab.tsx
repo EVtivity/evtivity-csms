@@ -1,10 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { isVisibleInsightStatus } from '@evtivity/lib/ai-insights';
 import { Badge } from '@/components/ui/badge';
+import { Pagination } from '@/components/ui/pagination';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
   Table,
@@ -17,7 +19,7 @@ import {
 import { insightStatusVariant } from '@/lib/status-variants';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import type { InsightFilter } from './insight-api';
-import { useInsights } from './insight-api';
+import { INSIGHTS_PAGE_SIZE, useInsightPage } from './insight-api';
 import { insightHeadline, shownCategory } from './insight-display';
 import { InsightRecordLink } from './InsightRecordLink';
 
@@ -26,12 +28,23 @@ import { InsightRecordLink } from './InsightRecordLink';
  * or site), newest first: the page's AI Insights tab. A row opens the
  * insight page. The site tab names each insight's station and the station
  * tab each insight's session, linked to their pages (`InsightRecordLink`).
+ * Pages on the server, `INSIGHTS_PAGE_SIZE` rows at a time.
  */
 export function RecordInsightsTab({ filter }: { filter: InsightFilter }): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
-  const { insights, isLoading, isError, refetch } = useInsights(filter);
+  const [page, setPage] = useState(1);
+  const { insights, total, isLoading, isError, refetch } = useInsightPage(filter, page);
+  const totalPages = Math.max(1, Math.ceil(total / INSIGHTS_PAGE_SIZE));
+  // Another record starts on page 1; a list that shrank past the page steps back.
+  const filterKey = JSON.stringify(filter);
+  useEffect(() => {
+    setPage(1);
+  }, [filterKey]);
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
   const rows = insights.filter((i) => isVisibleInsightStatus(i.status));
   const showStation = filter.siteId != null;
   const showSession = filter.stationId != null;
@@ -115,6 +128,7 @@ export function RecordInsightsTab({ filter }: { filter: InsightFilter }): React.
           </TableBody>
         </Table>
       </div>
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </TabPanel>
   );
 }

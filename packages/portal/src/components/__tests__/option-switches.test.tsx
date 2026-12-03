@@ -74,32 +74,24 @@ describe('portal option switches', () => {
   });
 
   it('splits reservations into Upcoming and Past', async () => {
+    const reservation = (id: string, stationOcppId: string, status: string) => ({
+      id,
+      reservationId: 1,
+      stationOcppId,
+      status,
+      startsAt: null,
+      expiresAt: '2030-01-01T00:00:00Z',
+      createdAt: '2026-01-01T00:00:00Z',
+      cancellationFee: null,
+    });
+    // The server splits the two tabs (`period`).
     getMock.mockImplementation((url: string) => {
-      if (url === '/v1/portal/reservations') {
-        return Promise.resolve({
-          data: [
-            {
-              id: 'r1',
-              reservationId: 1,
-              stationOcppId: 'UP-STATION',
-              status: 'scheduled',
-              startsAt: null,
-              expiresAt: '2030-01-01T00:00:00Z',
-              createdAt: '2026-01-01T00:00:00Z',
-              cancellationFee: null,
-            },
-            {
-              id: 'r2',
-              reservationId: 2,
-              stationOcppId: 'PAST-STATION',
-              status: 'used',
-              startsAt: null,
-              expiresAt: '2026-01-01T00:00:00Z',
-              createdAt: '2026-01-01T00:00:00Z',
-              cancellationFee: null,
-            },
-          ],
-        });
+      if (url.startsWith('/v1/portal/reservations?')) {
+        return Promise.resolve(
+          url.includes('period=past')
+            ? { data: [reservation('r2', 'PAST-STATION', 'used')], total: 1 }
+            : { data: [reservation('r1', 'UP-STATION', 'scheduled')], total: 1 },
+        );
       }
       return Promise.resolve({});
     });

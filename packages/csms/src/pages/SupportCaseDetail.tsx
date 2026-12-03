@@ -4,7 +4,13 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueries,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
 import { BackButton } from '@/components/back-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
@@ -27,7 +33,7 @@ import {
   TableHead,
   TableCell,
 } from '@/components/ui/table';
-import { MessageThread } from '@/components/support/MessageThread';
+import { CASE_MESSAGE_PAGE_SIZE, MessageThread } from '@/components/support/MessageThread';
 import { CaseInfoSidebar } from '@/components/support/CaseInfoSidebar';
 import { SupportCaseAiBadge, SupportCaseAiCard } from '@/components/support/SupportCaseAiCard';
 import type { SupportCaseAiFields } from '@/components/support/SupportCaseAiCard';
@@ -90,13 +96,9 @@ interface CaseDetail extends SupportCaseAiFields {
   createdAt: string;
   updatedAt: string;
   messages: Message[];
-}
-
-interface User {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
+  /** Messages of the thread this user sees, in all pages. */
+  messageTotal: number;
+  attachments: Message['attachments'];
 }
 
 interface PaymentRecord {
@@ -131,13 +133,24 @@ export function SupportCaseDetail(): React.JSX.Element {
 
   const supportAiEnabled = securityPublic?.supportAiEnabled === true;
 
+  // Page 1 of the thread holds the newest messages; the case fields come with every page.
+  const [messagePage, setMessagePage] = useState(1);
   const { data: caseDetail, isLoading } = useQuery({
-    queryKey: ['support-cases', id],
-    queryFn: () => api.get<CaseDetail>(`/v1/support-cases/${id ?? ''}`),
+    queryKey: ['support-cases', id, { messagePage }],
+    queryFn: () =>
+      api.get<CaseDetail>(
+        `/v1/support-cases/${id ?? ''}?page=${String(messagePage)}&limit=${String(CASE_MESSAGE_PAGE_SIZE)}`,
+      ),
     enabled: id != null,
+    placeholderData: keepPreviousData,
   });
+  const messageTotalPages = Math.max(
+    1,
+    Math.ceil((caseDetail?.messageTotal ?? 0) / CASE_MESSAGE_PAGE_SIZE),
+  );
 
-  const messageCount = caseDetail?.messages.length ?? 0;
+  // The total grows when a message arrives, on any page.
+  const newestMessageId = caseDetail?.messageTotal ?? 0;
   useEffect(() => {
     if (id == null) return;
     api
@@ -149,12 +162,7 @@ export function SupportCaseDetail(): React.JSX.Element {
         // Mark-read failure leaves the badge stale; surface for debugging.
         console.warn('[SupportCaseDetail] mark-read failed', err);
       });
-  }, [id, messageCount, queryClient]);
-
-  const { data: operatorUsers } = useQuery({
-    queryKey: ['users-list'],
-    queryFn: () => api.get<{ data: User[] }>('/v1/users?limit=100'),
-  });
+  }, [id, newestMessageId, queryClient]);
 
   const { data: s3Status } = useQuery({
     queryKey: ['s3-status', 'support'],
@@ -512,10 +520,15 @@ export function SupportCaseDetail(): React.JSX.Element {
           <MessageThread
             caseId={caseDetail.id}
             messages={caseDetail.messages}
+            messagePage={messagePage}
+            messageTotalPages={messageTotalPages}
+            onMessagePageChange={setMessagePage}
             timezone={timezone}
             s3Configured={s3Status?.configured}
             supportAiEnabled={supportAiEnabled}
             onMessageSent={() => {
+              // The new message is the newest: show page 1.
+              setMessagePage(1);
               void queryClient.invalidateQueries({ queryKey: ['support-cases'] });
             }}
           />
@@ -529,7 +542,7 @@ export function SupportCaseDetail(): React.JSX.Element {
 
         {/* Sidebar controls */}
         <div className="space-y-4">
-          <CaseInfoSidebar caseDetail={caseDetail} operatorUsers={operatorUsers?.data} />
+          <CaseInfoSidebar caseDetail={caseDetail} />
           <SupportCaseAiCard fields={caseDetail} timezone={timezone} />
           <SupportCaseInsights caseId={caseDetail.id} />
         </div>

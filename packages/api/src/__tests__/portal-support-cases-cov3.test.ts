@@ -225,10 +225,12 @@ describe('GET /portal/support-cases/:id', () => {
     state.results = [
       [caseRow],
       [{ id: 'ses_000000000001', transactionId: 'tx-1' }],
+      // The messages read newest first; the reply lists them oldest first.
       [
-        { id: 1, senderType: 'driver', body: 'hello', createdAt: T },
         { id: 2, senderType: 'operator', body: 'reply', createdAt: T },
+        { id: 1, senderType: 'driver', body: 'hello', createdAt: T },
       ],
+      [{ count: 2 }],
       [
         {
           id: 10,
@@ -279,10 +281,13 @@ describe('GET /portal/support-cases/:id', () => {
       [{ ...caseRow, aiDriverActions: null, aiConsent: null, aiState: null }],
       [],
       [],
+      [{ count: 0 }],
     ];
     const res = await req('GET', `/portal/support-cases/${CASE_ID}`);
     expect(res.statusCode).toBe(200);
-    expect(mocks.db.select).toHaveBeenCalledTimes(3);
+    // The case, its sessions, the message page and the message count.
+    expect(mocks.db.select).toHaveBeenCalledTimes(4);
+    expect(res.json<{ messageTotal: number }>().messageTotal).toBe(0);
     const body = res.json<{ messages: unknown[]; ai: Record<string, unknown> }>();
     expect(body.messages).toEqual([]);
     expect(body.ai).toMatchObject({ consent: null, state: null, driverActions: [] });

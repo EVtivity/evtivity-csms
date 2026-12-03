@@ -64,6 +64,7 @@ interface Station {
   id: string;
   stationId: string;
   siteId: string | null;
+  siteName: string | null;
   vendorName: string | null;
   model: string | null;
   serialNumber: string | null;

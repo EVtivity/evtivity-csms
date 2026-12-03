@@ -270,7 +270,8 @@
       "noSyncLog": "No sync activity recorded",
       "direction": "Direction",
       "action": "Action",
-      "objects": "Objects"
+      "objects": "Objects",
+      "searchPlaceholder": "Search partners..."
     },
     "locations": {
       "title": "Location Publishing",
@@ -649,7 +650,8 @@
       "creditNote": "Credit Note",
       "period": "{{from}} to {{to}}",
       "costPerKwh": "{{price}} per kWh",
-      "costPerKwhNone": "No energy delivered"
+      "costPerKwhNone": "No energy delivered",
+      "viewAllInvoices": "View All"
     }
   },
   "sites": {
@@ -1089,6 +1091,10 @@
       "priceBandNote": "Shaded periods have a higher electricity price than the rest of the day.",
       "noVehicleToAssign": "No vehicle can be listed: the session has no driver with a vehicle, and no vehicle has a departure at this depot.",
       "noCancelledDepartures": "No departures at this depot were cancelled in the last 7 days or for the next 48 hours."
+    },
+    "picker": {
+      "noSitesPicked": "No site added yet. Search for a site below to add it.",
+      "removeSite": "Remove {{name}}"
     }
   },
   "stations": {
@@ -2760,7 +2766,8 @@
         "title": "No Invoices Yet",
         "description": "Fleet invoices show here once they are issued: each month by the monthly run when Automatic monthly invoice is on, or with Generate Invoice under Unbilled Sessions.",
         "fleetUser": "Fleet invoices show here once the operator issues them, usually once a month."
-      }
+      },
+      "excludedShownOf": "Showing the first {{shown}} of {{count}} sessions left off."
     },
     "bookingStatus": {
       "scheduled": "Scheduled",
@@ -6220,7 +6227,7 @@
     "editEnergyAsset": "Edit Battery or Solar",
     "editEnergyAssetNamed": "Edit {{name}}",
     "editTransformer": "Edit Transformer",
-    "energyAssets": "Energy Storage and Solar",
+    "energyAssets": "Battery and Solar",
     "energyAssetsHelp": "A battery or solar array raises the capacity above its connection point while a fresh reading arrives.",
     "expand": "Expand",
     "fedByTransformer": "Fed by Transformer",

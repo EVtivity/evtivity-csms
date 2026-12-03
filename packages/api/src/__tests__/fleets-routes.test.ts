@@ -1348,7 +1348,7 @@ describe('Fleet routes - handler logic', () => {
           createdAt: new Date('2026-01-15T10:00:00Z'),
         },
       ];
-      mockFleetService.getFleetStations.mockResolvedValue(stations);
+      mockFleetService.getFleetStations.mockResolvedValue({ data: stations, total: 1 });
 
       const response = await app.inject({
         method: 'GET',
@@ -1358,12 +1358,17 @@ describe('Fleet routes - handler logic', () => {
 
       expect(response.statusCode).toBe(200);
       const body = response.json();
-      expect(body).toHaveLength(1);
-      expect(body[0].stationId).toBe('CS001');
+      expect(body.total).toBe(1);
+      expect(body.data).toHaveLength(1);
+      expect(body.data[0].stationId).toBe('CS001');
+      expect(mockFleetService.getFleetStations).toHaveBeenCalledWith(VALID_FLEET_ID, null, {
+        limit: 10,
+        offset: 0,
+      });
     });
 
-    it('returns empty array when no stations', async () => {
-      mockFleetService.getFleetStations.mockResolvedValue([]);
+    it('returns empty data when no stations', async () => {
+      mockFleetService.getFleetStations.mockResolvedValue({ data: [], total: 0 });
 
       const response = await app.inject({
         method: 'GET',
@@ -1372,7 +1377,33 @@ describe('Fleet routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual([]);
+      expect(response.json()).toEqual({ data: [], total: 0 });
+    });
+
+    it('asks the service for page 2', async () => {
+      mockFleetService.getFleetStations.mockResolvedValue({ data: [], total: 25 });
+
+      const response = await app.inject({
+        method: 'GET',
+        url: `/fleets/${VALID_FLEET_ID}/stations?page=2&limit=20`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(mockFleetService.getFleetStations).toHaveBeenCalledWith(VALID_FLEET_ID, null, {
+        limit: 20,
+        offset: 20,
+      });
+    });
+
+    it('refuses a limit above 100', async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/fleets/${VALID_FLEET_ID}/stations?limit=101`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+
+      expect(response.statusCode).toBe(400);
     });
   });
 
@@ -1971,7 +2002,7 @@ describe('Fleet routes - handler logic', () => {
     });
 
     it("scopes the stations, sessions, metrics and energy history to the user's sites", async () => {
-      mockFleetService.getFleetStations.mockResolvedValue([]);
+      mockFleetService.getFleetStations.mockResolvedValue({ data: [], total: 0 });
       mockFleetService.getFleetSessions.mockResolvedValue({ data: [], total: 0 });
       mockFleetService.getFleetMetrics.mockResolvedValue({
         totalSessions: 0,
@@ -1996,7 +2027,10 @@ describe('Fleet routes - handler logic', () => {
         expect(response.statusCode).toBe(200);
       }
 
-      expect(mockFleetService.getFleetStations).toHaveBeenCalledWith(VALID_FLEET_ID, [OWN_SITE]);
+      expect(mockFleetService.getFleetStations).toHaveBeenCalledWith(VALID_FLEET_ID, [OWN_SITE], {
+        limit: 10,
+        offset: 0,
+      });
       expect(mockFleetService.getFleetSessions).toHaveBeenCalledWith(
         VALID_FLEET_ID,
         1,

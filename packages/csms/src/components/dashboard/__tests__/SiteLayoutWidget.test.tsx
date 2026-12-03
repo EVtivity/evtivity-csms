@@ -77,6 +77,9 @@ function station(id: string) {
 function mockApi(): void {
   getMock.mockImplementation((url: string) => {
     if (url === '/v1/sites?limit=100') return Promise.resolve({ data: SITES, total: 3 });
+    // The site picker's search results.
+    if (url.startsWith('/v1/sites?page=1&limit=10'))
+      return Promise.resolve({ data: SITES, total: 3 });
     if (url === '/v1/portal/branding') return Promise.resolve({});
     const site = /^\/v1\/sites\/([^/]+)$/.exec(url);
     if (site != null) {
@@ -133,13 +136,13 @@ describe('SiteLayoutWidget', () => {
     renderWidget();
     await screen.findByTestId('site-layout-3d-stub');
 
-    const select = screen.getByLabelText<HTMLSelectElement>('dashboard.siteLayout.siteLabel');
-    expect(select.value).toBe('sit_main');
-    expect([...select.options].map((o) => o.textContent)).toEqual([
-      'Empty Lot',
-      'Main Street',
-      'Depot',
-    ]);
+    const picked = screen.getByLabelText<HTMLInputElement>('dashboard.siteLayout.siteLabel');
+    expect(picked.value).toBe('Main Street');
+    // Clearing the pick opens the site search, which lists the sites.
+    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }));
+    fireEvent.focus(screen.getByLabelText('dashboard.siteLayout.siteLabel'));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual(['Empty Lot', 'Main Street', 'Depot']);
     expect(
       screen.getByRole('link', { name: /dashboard.siteLayout.openLayout/ }).getAttribute('href'),
     ).toBe('/sites/sit_main?tab=layout');
@@ -164,20 +167,25 @@ describe('SiteLayoutWidget', () => {
       screen.getByRole('link', { name: /dashboard.siteLayout.openLayout/ }).getAttribute('href'),
     ).toBe('/sites/sit_depot?tab=layout');
 
-    fireEvent.change(screen.getByLabelText('dashboard.siteLayout.siteLabel'), {
-      target: { value: 'sit_empty' },
-    });
+    expect(screen.getByLabelText<HTMLInputElement>('dashboard.siteLayout.siteLabel').value).toBe(
+      'Depot',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }));
+    // Clearing alone keeps the shown site.
+    expect(onSiteChange).not.toHaveBeenCalled();
+    fireEvent.focus(screen.getByLabelText('dashboard.siteLayout.siteLabel'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Empty Lot' }));
     expect(onSiteChange).toHaveBeenCalledWith('sit_empty');
   });
 
   it('lists a chosen site past the first page under its own name', async () => {
     renderWidget({ siteId: 'sit_far' });
     await screen.findByTestId('site-layout-3d-stub');
-    const select = screen.getByLabelText<HTMLSelectElement>('dashboard.siteLayout.siteLabel');
     await waitFor(() => {
-      expect([...select.options].at(-1)?.textContent).toBe('Far Away');
+      expect(screen.getByLabelText<HTMLInputElement>('dashboard.siteLayout.siteLabel').value).toBe(
+        'Far Away',
+      );
     });
-    expect(select.value).toBe('sit_far');
   });
 
   it('says quietly that a chosen site is gone and shows the default one', async () => {

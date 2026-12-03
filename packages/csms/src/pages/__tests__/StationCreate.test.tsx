@@ -61,8 +61,9 @@ function renderCreate(features: { stationUnitsEnabled?: boolean } = {}): void {
 
 async function fillRequired(protocol: OcppProtocol, password: string): Promise<void> {
   fireEvent.change(screen.getByLabelText('stations.stationId'), { target: { value: 'CS-1' } });
-  await screen.findByRole('option', { name: 'Depot' });
-  fireEvent.change(screen.getByLabelText('stations.site'), { target: { value: 'sit_1' } });
+  // The site is picked from the search combobox, whose first results open on focus.
+  fireEvent.focus(screen.getByLabelText('stations.site'));
+  fireEvent.click(await screen.findByRole('option', { name: 'Depot' }));
   fireEvent.change(screen.getByLabelText('stations.ocppProtocol'), {
     target: { value: protocol },
   });

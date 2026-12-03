@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { CreateButton } from '@/components/create-button';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Pagination } from '@/components/ui/pagination';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
@@ -36,7 +37,10 @@ interface Reservation {
 
 interface ReservationsResponse {
   data: Reservation[];
+  total: number;
 }
+
+const RESERVATIONS_PAGE_SIZE = 10;
 
 function statusVariant(
   status: string,
@@ -57,10 +61,6 @@ function statusVariant(
   }
 }
 
-// Mirrors the mobile app's UPCOMING_RESERVATION_STATUSES so the Upcoming/Past
-// toggle splits the list identically on both clients.
-const UPCOMING_STATUSES = new Set(['scheduled', 'active']);
-
 export function Reservations(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -72,11 +72,23 @@ export function Reservations(): React.JSX.Element {
   // can render the station/time in the body without a re-lookup.
   const [pendingCancel, setPendingCancel] = useState<Reservation | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
+  const [page, setPage] = useState(1);
 
+  // The server splits Upcoming (scheduled, active) from Past and pages each.
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-reservations'],
-    queryFn: () => api.get<ReservationsResponse>('/v1/portal/reservations'),
+    queryKey: ['portal-reservations', tab, page],
+    queryFn: () =>
+      api.get<ReservationsResponse>(
+        `/v1/portal/reservations?period=${tab}&page=${String(page)}&limit=${String(RESERVATIONS_PAGE_SIZE)}`,
+      ),
+    placeholderData: keepPreviousData,
   });
+  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / RESERVATIONS_PAGE_SIZE));
+
+  // A cancel that empties the last page steps back to the page before it.
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   // Cancellation policy lives on /v1/portal/features so the cancel dialog can
   // warn the holder about a potential fee before they confirm.
@@ -106,10 +118,7 @@ export function Reservations(): React.JSX.Element {
     },
   });
 
-  const all = data?.data ?? [];
-  const items = all.filter((r) =>
-    tab === 'upcoming' ? UPCOMING_STATUSES.has(r.status) : !UPCOMING_STATUSES.has(r.status),
-  );
+  const items = data?.data ?? [];
 
   return (
     <div className="space-y-4">
@@ -128,7 +137,10 @@ export function Reservations(): React.JSX.Element {
         aria-label={t('reservations.viewLabel')}
         className="w-full"
         value={tab}
-        onValueChange={setTab}
+        onValueChange={(value) => {
+          setTab(value);
+          setPage(1);
+        }}
         options={[
           { value: 'upcoming', label: t('reservations.upcoming') },
           { value: 'past', label: t('reservations.past') },
@@ -196,6 +208,8 @@ export function Reservations(): React.JSX.Element {
           </Card>
         ))}
       </div>
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
 
       <ConfirmDialog
         open={pendingCancel != null}

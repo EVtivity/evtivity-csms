@@ -202,15 +202,49 @@ describe('Electricity rate routes', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('GET returns an empty list', async () => {
-    setupDbResults([]);
+  it('GET returns an empty page', async () => {
+    setupDbResults([], [{ total: 0, defaults: 0 }]);
     const res = await app.inject({
       method: 'GET',
       url: `/sites/${VALID_SITE_ID}/electricity-rates`,
       headers: authHeaders(),
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([]);
+    expect(res.json()).toEqual({ data: [], total: 0, hasDefault: false });
+  });
+
+  it('GET returns the total of every page and whether a default exists', async () => {
+    setupDbResults(
+      [
+        {
+          id: 3,
+          siteId: VALID_SITE_ID,
+          name: 'Peak',
+          ratePerKwh: '0.30',
+          restrictions: null,
+          priority: 10,
+          isDefault: false,
+        },
+      ],
+      [{ total: 11, defaults: 1 }],
+    );
+    const res = await app.inject({
+      method: 'GET',
+      url: `/sites/${VALID_SITE_ID}/electricity-rates?page=2&limit=10`,
+      headers: authHeaders(),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ total: 11, hasDefault: true });
+    expect(res.json().data[0]).toMatchObject({ name: 'Peak', ratePerKwh: 0.3 });
+  });
+
+  it('GET refuses a page size above 100', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/sites/${VALID_SITE_ID}/electricity-rates?limit=101`,
+      headers: authHeaders(),
+    });
+    expect(res.statusCode).toBe(400);
   });
 
   it('GET returns 404 when the site is outside the user site access', async () => {

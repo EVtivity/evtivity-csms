@@ -265,7 +265,8 @@
       "noSyncLog": "無同步活動記錄",
       "direction": "方向",
       "action": "操作",
-      "objects": "物件"
+      "objects": "物件",
+      "searchPlaceholder": "搜尋合作夥伴..."
     },
     "subtitle": "設定 OCPI 漫遊合作夥伴、位置發佈、工作階段、CDR 和資費對應。",
     "disabled": {
@@ -649,7 +650,8 @@
       "creditNote": "貸項通知單",
       "period": "{{from}} 至 {{to}}",
       "costPerKwh": "每 kWh {{price}}",
-      "costPerKwhNone": "未輸送電量"
+      "costPerKwhNone": "未輸送電量",
+      "viewAllInvoices": "檢視全部"
     }
   },
   "sites": {
@@ -1089,6 +1091,10 @@
       "priceBandNote": "陰影時段的電價高於當天其他時段。",
       "noVehicleToAssign": "沒有可選車輛：工作階段沒有擁有車輛的駕駛員，也沒有車輛在此場站發車。",
       "noCancelledDepartures": "過去 7 天或未來 48 小時內，此車場沒有取消的出發。"
+    },
+    "picker": {
+      "noSitesPicked": "尚未新增充電站。請在下方搜尋充電站並新增。",
+      "removeSite": "移除 {{name}}"
     }
   },
   "stations": {
@@ -2760,7 +2766,8 @@
         "title": "尚無發票",
         "description": "車隊發票開立後會顯示在這裡：開啟自動月度發票後由每月執行開立，或在未開立發票的工作階段中使用產生發票。",
         "fleetUser": "營運商開立車隊發票後會顯示在這裡，通常每月一次。"
-      }
+      },
+      "excludedShownOf": "顯示 {{count}} 個未計入工作階段中的前 {{shown}} 個。"
     },
     "bookingStatus": {
       "scheduled": "已排定",
@@ -6220,7 +6227,7 @@
     "editEnergyAsset": "編輯電池或光電",
     "editEnergyAssetNamed": "編輯 {{name}}",
     "editTransformer": "編輯變壓器",
-    "energyAssets": "儲能與光電",
+    "energyAssets": "電池與光電",
     "energyAssetsHelp": "在收到最新讀數期間，電池或光電系統會提高其併接點上級的容量。",
     "expand": "展開",
     "fedByTransformer": "供電變壓器",

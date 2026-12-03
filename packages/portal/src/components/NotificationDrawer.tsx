@@ -1,12 +1,13 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { Pagination } from '@/components/ui/pagination';
 
 interface Notification {
   id: number;
@@ -20,6 +21,9 @@ interface NotificationsResponse {
   data: Notification[];
   total: number;
 }
+
+/** Notifications per page of the drawer. */
+export const NOTIFICATIONS_PAGE_SIZE = 20;
 
 function relativeTime(dateStr: string, locale: string): string {
   const diffSeconds = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
@@ -44,12 +48,28 @@ export function NotificationDrawer({
 }: NotificationDrawerProps): React.JSX.Element | null {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+
+  // A reopened drawer starts on the newest notifications.
+  useEffect(() => {
+    if (open) setPage(1);
+  }, [open]);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-notifications'],
-    queryFn: () => api.get<NotificationsResponse>('/v1/portal/notifications?limit=50'),
+    queryKey: ['portal-notifications', page],
+    queryFn: () =>
+      api.get<NotificationsResponse>(
+        `/v1/portal/notifications?page=${String(page)}&limit=${String(NOTIFICATIONS_PAGE_SIZE)}`,
+      ),
     enabled: open,
+    placeholderData: keepPreviousData,
   });
+
+  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / NOTIFICATIONS_PAGE_SIZE));
+  // The list shrank past the current page: step back to the last page.
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,6 +117,9 @@ export function NotificationDrawer({
                 </p>
               </div>
             ))}
+          </div>
+          <div className="mt-4">
+            <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
           </div>
         </div>
       </div>

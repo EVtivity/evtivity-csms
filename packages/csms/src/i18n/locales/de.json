@@ -265,7 +265,8 @@
       "noSyncLog": "Keine Synchronisierungsaktivität aufgezeichnet",
       "direction": "Richtung",
       "action": "Aktion",
-      "objects": "Objekte"
+      "objects": "Objekte",
+      "searchPlaceholder": "Partner suchen..."
     },
     "subtitle": "Konfigurieren Sie OCPI-Roaming-Partner, Standortveröffentlichung, Ladevorgänge, CDRs und Tarifzuordnungen.",
     "disabled": {
@@ -649,7 +650,8 @@
       "creditNote": "Gutschrift",
       "period": "{{from}} bis {{to}}",
       "costPerKwh": "{{price}} pro kWh",
-      "costPerKwhNone": "Keine Energie geliefert"
+      "costPerKwhNone": "Keine Energie geliefert",
+      "viewAllInvoices": "Alle anzeigen"
     }
   },
   "sites": {
@@ -1089,6 +1091,10 @@
       "priceBandNote": "Schattierte Zeiträume haben einen höheren Strompreis als der Rest des Tages.",
       "noVehicleToAssign": "Kein Fahrzeug verfügbar: Die Sitzung hat keinen Fahrer mit Fahrzeug, und kein Fahrzeug hat eine Abfahrt an diesem Betriebshof.",
       "noCancelledDepartures": "In diesem Depot wurden in den letzten 7 Tagen oder für die nächsten 48 Stunden keine Abfahrten storniert."
+    },
+    "picker": {
+      "noSitesPicked": "Noch kein Standort hinzugefügt. Suchen Sie unten nach einem Standort, um ihn hinzuzufügen.",
+      "removeSite": "{{name}} entfernen"
     }
   },
   "stations": {
@@ -2760,7 +2766,8 @@
         "title": "Noch keine Rechnungen",
         "description": "Flottenrechnungen erscheinen hier, sobald sie ausgestellt sind: jeden Monat durch den Monatslauf, wenn Automatische Monatsrechnung aktiviert ist, oder mit Rechnung erstellen unter Nicht abgerechnete Ladevorgänge.",
         "fleetUser": "Flottenrechnungen erscheinen hier, sobald der Betreiber sie ausstellt, meist einmal im Monat."
-      }
+      },
+      "excludedShownOf": "Die ersten {{shown}} von {{count}} ausgelassenen Sitzungen werden angezeigt."
     },
     "bookingStatus": {
       "scheduled": "Geplant",
@@ -6220,7 +6227,7 @@
     "editEnergyAsset": "Batterie oder Solar bearbeiten",
     "editEnergyAssetNamed": "{{name}} bearbeiten",
     "editTransformer": "Transformator bearbeiten",
-    "energyAssets": "Energiespeicher und Solar",
+    "energyAssets": "Batterie und Solar",
     "energyAssetsHelp": "Eine Batterie oder Solaranlage erhöht die Kapazität oberhalb ihres Anschlusspunkts, solange aktuelle Messwerte eintreffen.",
     "expand": "Ausklappen",
     "fedByTransformer": "Versorgt von Transformator",

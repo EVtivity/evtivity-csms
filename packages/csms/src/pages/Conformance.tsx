@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Play } from 'lucide-react';
@@ -13,6 +13,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
+import { Pagination } from '@/components/ui/pagination';
 import {
   Table,
   TableBody,
@@ -44,6 +45,14 @@ interface OcttRun {
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
+}
+
+/** Runs per page of the conformance run list. */
+export const CONFORMANCE_RUNS_PAGE_SIZE = 20;
+
+function runsUrl(page: number): string {
+  const offset = (page - 1) * CONFORMANCE_RUNS_PAGE_SIZE;
+  return `/v1/octt/runs?limit=${String(CONFORMANCE_RUNS_PAGE_SIZE)}&offset=${String(offset)}`;
 }
 
 function statusBadge(status: string): React.JSX.Element {
@@ -97,17 +106,33 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
   const [selectedSut, setSelectedSut] = useState<'csms' | 'cs'>('csms');
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['octt-runs'],
-    queryFn: () => api.get<{ data: OcttRun[]; total: number }>('/v1/octt/runs?limit=50'),
+  const [page, setPage] = useState(1);
+
+  // The first page holds the newest runs, so it also tells whether a run is still going.
+  const firstPage = useQuery({
+    queryKey: ['octt-runs', 'list', 1],
+    queryFn: () => api.get<{ data: OcttRun[]; total: number }>(runsUrl(1)),
     refetchInterval: (query) => {
       const runs = query.state.data?.data;
       if (runs?.some((r) => r.status === 'running' || r.status === 'pending')) return 3000;
       return false;
     },
   });
+  const laterPage = useQuery({
+    queryKey: ['octt-runs', 'list', page],
+    queryFn: () => api.get<{ data: OcttRun[]; total: number }>(runsUrl(page)),
+    enabled: page > 1,
+    placeholderData: keepPreviousData,
+  });
+  const { data, isLoading } = page > 1 ? laterPage : firstPage;
+  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / CONFORMANCE_RUNS_PAGE_SIZE));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
-  const hasRunningRun = data?.data.some((r) => r.status === 'running' || r.status === 'pending');
+  const hasRunningRun = firstPage.data?.data.some(
+    (r) => r.status === 'running' || r.status === 'pending',
+  );
 
   const triggerRun = useMutation({
     mutationFn: (body: { ocppVersion: string; sutType: string }) =>
@@ -276,6 +301,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
           )}
         </CardContent>
       </Card>
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );
 }

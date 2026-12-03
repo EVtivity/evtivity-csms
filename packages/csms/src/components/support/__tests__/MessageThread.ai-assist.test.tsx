@@ -53,6 +53,9 @@ function renderThread(supportAiEnabled = true): void {
     <QueryClientProvider client={client}>
       <MessageThread
         caseId="case-1"
+        messagePage={1}
+        messageTotalPages={1}
+        onMessagePageChange={vi.fn()}
         messages={[]}
         timezone="UTC"
         s3Configured

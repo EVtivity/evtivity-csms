@@ -2257,6 +2257,48 @@ describe('Portal charger routes - handler logic', () => {
       expect(response.json().data).toHaveLength(1);
     });
 
+    it('pages the reservations: page 2 skips the first page and the total counts all pages', async () => {
+      setupDbResults([], [{ count: 23 }]);
+      const response = await app.inject({
+        method: 'GET',
+        url: '/portal/reservations?page=2&limit=10',
+        headers: { authorization: `Bearer ${driverToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().total).toBe(23);
+      const listChain = vi.mocked(databaseModule.db.select).mock.results[0]?.value as Record<
+        string,
+        ReturnType<typeof vi.fn>
+      >;
+      expect(listChain['limit']).toHaveBeenCalledWith(10);
+      expect(listChain['offset']).toHaveBeenCalledWith(10);
+    });
+
+    it('returns the newest 50 without page and limit (older mobile apps)', async () => {
+      setupDbResults([], [{ count: 0 }]);
+      const response = await app.inject({
+        method: 'GET',
+        url: '/portal/reservations',
+        headers: { authorization: `Bearer ${driverToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      const listChain = vi.mocked(databaseModule.db.select).mock.results[0]?.value as Record<
+        string,
+        ReturnType<typeof vi.fn>
+      >;
+      expect(listChain['limit']).toHaveBeenCalledWith(50);
+      expect(listChain['offset']).toHaveBeenCalledWith(0);
+    });
+
+    it('refuses a limit above 100', async () => {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/portal/reservations?limit=101',
+        headers: { authorization: `Bearer ${driverToken}` },
+      });
+      expect(response.statusCode).toBe(400);
+    });
+
     it('TC-T3-25 returns the gross cancellation fee and its tax rate of an open reservation', async () => {
       setupDbResults([
         {

@@ -1,9 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Calendar } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -20,7 +18,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { TableSkeleton } from '@/components/TableSkeleton';
-import { api } from '@/lib/api';
+import { Pagination } from '@/components/ui/pagination';
+import { ErrorState } from '@/components/ui/content-state';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import type { PricingGroup } from '@/lib/types';
@@ -29,24 +29,21 @@ export function Pricing(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
-  const [search, setSearch] = useState('');
   // Pricing writes are company-wide: the API answers 404 to a site-restricted user.
   const canWrite = useHasCompanyWidePermission('pricing:write');
 
-  const { data: groups, isLoading } = useQuery({
-    queryKey: ['pricing-groups'],
-    queryFn: () => api.get<PricingGroup[]>('/v1/pricing-groups'),
-  });
-
-  const filtered = groups?.filter((group) => {
-    if (search === '') return true;
-    const q = search.toLowerCase();
-    return (
-      group.name.toLowerCase().includes(q) ||
-      (group.description?.toLowerCase().includes(q) ?? false) ||
-      group.id.toLowerCase().includes(q)
-    );
-  });
+  // The server pages and searches the groups (name or description).
+  const {
+    data: filtered,
+    page,
+    totalPages,
+    setPage,
+    search,
+    setSearch,
+    isLoading,
+    isError,
+    refetch,
+  } = usePaginatedQuery<PricingGroup>('pricing-groups', '/v1/pricing-groups');
 
   return (
     <div className="space-y-6">
@@ -90,6 +87,8 @@ export function Pricing(): React.JSX.Element {
       <Card>
         <CardContent className="overflow-x-auto p-4">
           {isLoading && <TableSkeleton columns={4} rows={5} />}
+
+          {isError && <ErrorState onRetry={refetch} />}
 
           {filtered != null && filtered.length === 0 && (
             <p className="text-center text-sm text-muted-foreground">
@@ -136,6 +135,8 @@ export function Pricing(): React.JSX.Element {
           )}
         </CardContent>
       </Card>
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );
 }

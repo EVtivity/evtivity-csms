@@ -42,6 +42,7 @@ import type { FleetMemberPreview } from './FleetMemberInvoices';
 import type { AccountInvoiceRecipient } from './FleetBillingTab';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { useClientPage } from '@/hooks/use-client-page';
 
 /** The sort keys of `GET /v1/fleets/:id/invoices` (`fleetInvoiceListSort` in the API). */
 const FLEET_INVOICE_SORT_KEYS = [
@@ -188,6 +189,9 @@ function FleetUnbilledCard({
     enabled: /^\d{4}-\d{2}$/.test(period),
     refetchInterval: () => (Date.now() < pollUntil ? BATCH_POLL_MS : false),
   });
+  // The month's totals cover every row, so the rows page in the browser.
+  const driverRows = useClientPage(data?.drivers ?? [], period);
+  const excludedRows = useClientPage(data?.excluded ?? [], period);
 
   const generate = useMutation({
     mutationFn: () =>
@@ -324,7 +328,7 @@ function FleetUnbilledCard({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {data.drivers.map((driver) => (
+                    {driverRows.pageItems.map((driver) => (
                       <TableRow
                         key={
                           driver.driverId ??
@@ -378,6 +382,11 @@ function FleetUnbilledCard({
                   </TableBody>
                 </Table>
               </div>
+              <Pagination
+                page={driverRows.page}
+                totalPages={driverRows.totalPages}
+                onPageChange={driverRows.setPage}
+              />
             </div>
           )}
           {move.dialog}
@@ -399,7 +408,7 @@ function FleetUnbilledCard({
                 {t('fleets.invoices.excludedTitle', { count: data.excludedCount })}
               </p>
               <ul className="space-y-1 text-muted-foreground">
-                {data.excluded.map((session) => (
+                {excludedRows.pageItems.map((session) => (
                   <li key={session.sessionId}>
                     {isFleetUser ? (
                       sessionLabel(
@@ -432,6 +441,19 @@ function FleetUnbilledCard({
                   </li>
                 ))}
               </ul>
+              <Pagination
+                page={excludedRows.page}
+                totalPages={excludedRows.totalPages}
+                onPageChange={excludedRows.setPage}
+              />
+              {(data.excludedCount ?? 0) > data.excluded.length && (
+                <p className="text-xs text-muted-foreground">
+                  {t('fleets.invoices.excludedShownOf', {
+                    shown: data.excluded.length,
+                    count: data.excludedCount,
+                  })}
+                </p>
+              )}
             </div>
           )}
         </>

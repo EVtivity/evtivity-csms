@@ -150,6 +150,43 @@ describe('FleetInvoicesCard', () => {
     expect(screen.getByText(/fleets\.invoices\.excludedReasons\.zero_cost/)).toBeTruthy();
   });
 
+  it('pages the drivers and excluded sessions in the browser and keeps the month totals', async () => {
+    const drivers = Array.from({ length: 12 }, (_, i) => ({
+      driverId: `drv_${String(i + 1)}`,
+      driverName: `Driver ${String(i + 1).padStart(2, '0')}`,
+      sessionCount: 1,
+      energyWh: 1000,
+      netCents: 100,
+      taxCents: 10,
+      totalCents: 110,
+    }));
+    const excluded = Array.from({ length: 100 }, (_, i) => ({
+      sessionId: `ses_${String(i + 1)}`,
+      driverId: null,
+      driverName: `Excluded ${String(i + 1)}`,
+      endedAt: '2026-09-02T10:00:00Z',
+      reason: 'zero_cost' as const,
+      currency: 'USD',
+      finalCostCents: 0,
+    }));
+    mockGet(preview({ drivers, excluded, excludedCount: 140, totalCents: 1320 }));
+    wrap();
+
+    expect(await screen.findByText('Driver 01')).toBeTruthy();
+    expect(screen.getByText('Driver 10')).toBeTruthy();
+    expect(screen.queryByText('Driver 11')).toBeNull();
+    // The month total covers every driver, not only the page shown.
+    expect(screen.getAllByText('$13.20').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Excluded 1 ·|Excluded 1$/)).toBeTruthy();
+    expect(screen.queryByText(/Excluded 11\b/)).toBeNull();
+    expect(screen.getByText('fleets.invoices.excludedShownOf')).toBeTruthy();
+
+    const nextButtons = screen.getAllByRole('button', { name: /common\.next/ });
+    fireEvent.click(nextButtons[0] as HTMLElement);
+    expect(await screen.findByText('Driver 11')).toBeTruthy();
+    expect(screen.queryByText('Driver 01')).toBeNull();
+  });
+
   it('generates the invoice of the chosen month after the confirmation', async () => {
     mockGet(preview());
     h.post.mockResolvedValue({ emailed: true, invoice: { id: 'inv_9' } });

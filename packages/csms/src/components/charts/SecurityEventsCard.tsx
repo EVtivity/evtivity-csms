@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import {
   Table,
   TableBody,
@@ -103,14 +104,14 @@ export function SecurityEventsCard(): React.JSX.Element {
     // Keeps the current rows on screen while the next page loads.
     placeholderData: (previous) => previous,
   });
-  // The API scopes the list: a site-restricted user gets only their sites.
+  // The site filter shows only when the user reaches more than one site (the API scopes the list).
   const sites = useQuery({
-    queryKey: ['sites', 'dashboard-security-events-options'],
-    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?limit=100'),
+    queryKey: ['sites', 'dashboard-security-events-site-count'],
+    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?page=1&limit=1'),
     staleTime: 60_000,
     enabled: canReadSites,
   });
-  const siteOptions = sites.data?.data ?? [];
+  const siteCount = sites.data?.total ?? 0;
 
   const counts = events.data?.counts;
   const series = useMemo(() => SECURITY_SEVERITIES.map((s) => counts?.[s] ?? 0), [counts]);
@@ -166,27 +167,21 @@ export function SecurityEventsCard(): React.JSX.Element {
               <option value="30d">{t('dashboard.securityEvents.range30d')}</option>
             </Select>
           </div>
-          {canReadSites && siteOptions.length > 1 && (
+          {canReadSites && siteCount > 1 && (
             <div className="grid gap-1">
               <Label htmlFor="security-events-site" className="text-xs">
                 {t('dashboard.securityEvents.site')}
               </Label>
-              <Select
+              <SiteCombobox
                 id="security-events-site"
-                className="w-auto max-w-48"
+                className="w-48"
                 value={siteId}
-                onChange={(e) => {
-                  setSiteId(e.target.value);
+                placeholder={t('dashboard.securityEvents.allSites')}
+                onChange={(id) => {
+                  setSiteId(id);
                   setPage(1);
                 }}
-              >
-                <option value="">{t('dashboard.securityEvents.allSites')}</option>
-                {siteOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
           )}
           <div className="grid gap-1">

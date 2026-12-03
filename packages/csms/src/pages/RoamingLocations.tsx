@@ -3,7 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { useHasPermission } from '@/lib/auth';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/components/ui/toast';
@@ -17,6 +17,9 @@ import {
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { TabPanel } from '@/components/ui/tab-panel';
+import { Pagination } from '@/components/ui/pagination';
+import { SearchInput } from '@/components/search-input';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 
 interface LocationPublishInfo {
@@ -38,13 +41,15 @@ export function RoamingLocations(): React.JSX.Element {
 
   const {
     data: locations,
+    page,
+    totalPages,
+    setPage,
+    search,
+    setSearch,
     isLoading,
     isError,
     refetch,
-  } = useQuery({
-    queryKey: ['ocpi-locations'],
-    queryFn: () => api.get<LocationPublishInfo[]>('/v1/ocpi/locations'),
-  });
+  } = usePaginatedQuery<LocationPublishInfo>('ocpi-locations', '/v1/ocpi/locations');
 
   const toggleMutation = useMutation({
     mutationFn: (data: { siteId: string; isPublished: boolean }) =>
@@ -63,7 +68,19 @@ export function RoamingLocations(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <TabPanel title={t('nav.roamingLocations')} body="flush">
+      <TabPanel
+        title={t('nav.roamingLocations')}
+        body="flush"
+        actionsPosition="fill"
+        actions={
+          <SearchInput
+            value={search}
+            onDebouncedChange={setSearch}
+            placeholder={t('sites.searchPlaceholder')}
+            className="w-full sm:max-w-sm"
+          />
+        }
+      >
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -81,11 +98,7 @@ export function RoamingLocations(): React.JSX.Element {
                 </TableStateRow>
               ) : isError ? (
                 <TableStateRow colSpan={4}>
-                  <ErrorState
-                    onRetry={() => {
-                      void refetch();
-                    }}
-                  />
+                  <ErrorState onRetry={refetch} />
                 </TableStateRow>
               ) : locations == null || locations.length === 0 ? (
                 <TableStateRow colSpan={4}>
@@ -126,6 +139,7 @@ export function RoamingLocations(): React.JSX.Element {
           </Table>
         </div>
       </TabPanel>
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );
 }

@@ -1081,6 +1081,8 @@ describe('SiteLayout3D', () => {
     expect(scene.flow.get('circuit:c1')).toBeCloseTo(0.85);
     const bar = screen.getByTestId('panel-load-bar');
     expect(bar.getAttribute('data-level')).toBe('near');
+    // The shared load bar, with its dashed limit line inside the bar.
+    expect(within(bar).getByTestId('power-bar-limit').style.right).toBe('0px');
     expect(bar.getAttribute('aria-valuenow')).toBe('85');
     unmount();
     renderView([station()], { hierarchy, drawKw: () => 120 });

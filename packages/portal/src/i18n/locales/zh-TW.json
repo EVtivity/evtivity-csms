@@ -157,7 +157,8 @@
     "recentSessions": "最近的工作階段",
     "unknownStation": "未知充電站",
     "activeSession": "充電進行中",
-    "scanQr": "掃描 QR Code"
+    "scanQr": "掃描 QR Code",
+    "viewAllSessions": "檢視全部"
   },
   "sessions": {
     "title": "充電工作階段",

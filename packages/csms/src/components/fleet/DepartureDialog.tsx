@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
@@ -11,6 +11,7 @@ import { DateInput } from '@/components/ui/date-input';
 import { Label } from '@/components/ui/label';
 import { SaveButton } from '@/components/save-button';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { TimeInput } from '@/components/ui/time-input';
 import {
   Dialog,
@@ -51,7 +52,6 @@ interface DepartureDialogProps {
   /** The departure to edit (time, target, priority); absent for a new one-off departure. */
   departure?: Departure | null | undefined;
   vehicles: readonly FleetVehicleOption[];
-  sites: readonly DepotSite[];
 }
 
 /** Add a one-off departure or change one (times are local to the depot). */
@@ -61,14 +61,17 @@ export function DepartureDialog({
   onOpenChange,
   departure,
   vehicles,
-  sites,
 }: DepartureDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   // An edit fills its fields in the depot's time, so it waits for the zone.
-  const zoneKnown =
-    departure == null ||
-    departure.siteTimezone != null ||
-    sites.some((s) => s.id === departure.siteId);
+  const siteId = departure?.siteId ?? '';
+  const needsZone = open && departure != null && departure.siteTimezone == null;
+  const site = useQuery({
+    queryKey: ['sites', siteId],
+    queryFn: () => api.get<DepotSite>(`/v1/sites/${encodeURIComponent(siteId)}`),
+    enabled: needsZone,
+  });
+  const zoneKnown = !needsZone || site.data != null || site.isError;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[95vw] md:max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -86,7 +89,7 @@ export function DepartureDialog({
             fleetId={fleetId}
             departure={departure ?? null}
             vehicles={vehicles}
-            sites={sites}
+            siteTimezone={departure?.siteTimezone ?? site.data?.timezone ?? null}
             onDone={() => {
               onOpenChange(false);
             }}
@@ -101,13 +104,14 @@ function DepartureForm({
   fleetId,
   departure,
   vehicles,
-  sites,
+  siteTimezone,
   onDone,
 }: {
   fleetId: string;
   departure: Departure | null;
   vehicles: readonly FleetVehicleOption[];
-  sites: readonly DepotSite[];
+  /** The depot's time zone of an edited departure. */
+  siteTimezone: string | null;
   onDone: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
@@ -115,8 +119,10 @@ function DepartureForm({
   const queryClient = useQueryClient();
   const [vehicleId, setVehicleId] = useState(departure?.vehicleId ?? '');
   const [siteId, setSiteId] = useState(departure?.siteId ?? '');
+  // A new departure takes the zone of the depot picked.
+  const [pickedTimezone, setPickedTimezone] = useState<string | null>(null);
   // An edit takes the zone of its row, so its fields start in the depot's time.
-  const timezone = departure?.siteTimezone ?? sites.find((s) => s.id === siteId)?.timezone ?? null;
+  const timezone = departure != null ? siteTimezone : pickedTimezone;
   // An ad hoc request has no time: the edit starts empty.
   const initial =
     departure?.departureAt != null
@@ -231,21 +237,16 @@ function DepartureForm({
           </div>
           <div className="grid gap-2">
             <Label htmlFor="departure-site">{t('fleets.departures.depot')}</Label>
-            <Select
+            <SiteCombobox
               id="departure-site"
               value={siteId}
-              onChange={(e) => {
-                setSiteId(e.target.value);
+              placeholder={t('fleets.departures.selectDepot')}
+              invalid={shown('site') != null}
+              onChange={(id, site) => {
+                setSiteId(id);
+                setPickedTimezone(site?.timezone ?? null);
               }}
-              className={shown('site') != null ? 'border-destructive' : ''}
-            >
-              <option value="">{t('fleets.departures.selectDepot')}</option>
-              {sites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </Select>
+            />
             {shown('site') != null && <p className="text-sm text-destructive">{shown('site')}</p>}
           </div>
         </div>

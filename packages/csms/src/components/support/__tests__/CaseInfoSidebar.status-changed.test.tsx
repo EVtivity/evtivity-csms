@@ -33,7 +33,9 @@ const CASE = {
   priority: 'medium',
   category: 'general_inquiry',
   assignedTo: null,
+  assignedToName: null,
   messages: [],
+  attachments: [],
 };
 
 afterEach(() => {
@@ -50,7 +52,7 @@ describe('CaseInfoSidebar status change refused', () => {
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     render(
       <QueryClientProvider client={client}>
-        <CaseInfoSidebar caseDetail={CASE} operatorUsers={[]} />
+        <CaseInfoSidebar caseDetail={CASE} />
       </QueryClientProvider>,
     );
     fireEvent.change(screen.getByLabelText('common.status'), {

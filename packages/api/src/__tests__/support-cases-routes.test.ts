@@ -695,15 +695,8 @@ describe('support case routes', () => {
         ],
         [{ id: CASE_ID }],
         [{ id: SESSION_ID, transactionId: 'tx-1', stationName: 'CS-1', driverName: 'Jane Doe' }],
+        // The messages read newest first; the reply lists them oldest first.
         [
-          {
-            id: 1,
-            senderType: 'driver',
-            senderId: DRIVER_ID,
-            body: 'help',
-            isInternal: false,
-            createdAt: NOW,
-          },
           {
             id: 2,
             senderType: 'operator',
@@ -712,7 +705,16 @@ describe('support case routes', () => {
             isInternal: false,
             createdAt: NOW,
           },
+          {
+            id: 1,
+            senderType: 'driver',
+            senderId: DRIVER_ID,
+            body: 'help',
+            isInternal: false,
+            createdAt: NOW,
+          },
         ],
+        [{ count: 23 }],
         [
           {
             id: 10,
@@ -731,6 +733,19 @@ describe('support case routes', () => {
             createdAt: NOW,
           },
         ],
+        // Every attachment of the thread, for the case Attachments card.
+        [
+          {
+            id: 10,
+            messageId: 1,
+            fileName: 'a.png',
+            fileSize: 10,
+            contentType: 'image/png',
+            createdAt: NOW,
+            senderType: 'driver',
+            body: 'help',
+          },
+        ],
       );
 
       const res = await inject('GET', `/support-cases/${CASE_ID}`);
@@ -746,7 +761,14 @@ describe('support case routes', () => {
         expect.objectContaining({ id: SESSION_ID, transactionId: 'tx-1' }),
       ]);
       expect(body.messages.map((m) => m.attachments.map((a) => a.id))).toEqual([[10, 11], []]);
+      expect(res.json<{ messageTotal: number }>().messageTotal).toBe(23);
       expect(mocks.inArray).toHaveBeenCalledWith('supportCaseAttachments.messageId', [1, 2]);
+      expect(res.json<{ attachments: Array<{ id: number }> }>().attachments).toEqual([
+        expect.objectContaining({ id: 10, fileName: 'a.png' }),
+      ]);
+      expect(
+        res.json<{ attachments: Array<Record<string, unknown>> }>().attachments[0],
+      ).not.toHaveProperty('body');
       // Linked sessions are filtered to the operator's sites.
       expect(mocks.inArray).toHaveBeenCalledWith('chargingStations.siteId', ['sit_a']);
     });
@@ -779,6 +801,7 @@ describe('support case routes', () => {
             createdAt: NOW,
           },
         ],
+        [{ count: 1 }],
         [],
       );
       const res = await inject('GET', `/support-cases/${CASE_ID}`);
@@ -790,12 +813,17 @@ describe('support case routes', () => {
       expect(mocks.inArray).toHaveBeenCalledWith('supportCaseAttachments.messageId', [1]);
     });
 
-    it('skips the attachment query when the case has no messages', async () => {
-      queue([detailCase()], [], []);
+    it('skips the per-message attachment query when the case has no messages', async () => {
+      queue([detailCase()], [], [], [{ count: 0 }], []);
       const res = await inject('GET', `/support-cases/${CASE_ID}`);
       expect(res.statusCode).toBe(200);
       expect(res.json<{ messages: unknown[] }>().messages).toEqual([]);
-      expect(state.calls).toHaveLength(3);
+      // The case, its sessions, its message page and count, and the case-wide attachment list.
+      expect(state.calls).toHaveLength(5);
+      expect(mocks.inArray).not.toHaveBeenCalledWith(
+        'supportCaseAttachments.messageId',
+        expect.anything(),
+      );
     });
 
     it('returns 404 for a station-less case the site condition excludes', async () => {

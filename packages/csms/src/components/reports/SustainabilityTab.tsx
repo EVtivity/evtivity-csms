@@ -10,7 +10,6 @@ import { Download, Leaf, Zap, Activity, TreePine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DateInput } from '@/components/ui/date-input';
-import { Select } from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -21,6 +20,7 @@ import {
 } from '@/components/ui/table';
 import { FilterPopover } from '@/components/FilterBar';
 import { api } from '@/lib/api';
+import { SiteCombobox } from '@/components/site-combobox';
 import { API_BASE_URL } from '@/lib/config';
 import { useAuth } from '@/lib/auth';
 import { formatCo2, formatEnergy, formatNumber, uiLocale } from '@/lib/formatting';
@@ -49,11 +49,6 @@ interface SustainabilityReportData {
   }[];
 }
 
-interface SiteOption {
-  id: string;
-  name: string;
-}
-
 export function SustainabilityTab(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const isDark = useAuth((s) => s.theme) === 'dark';
@@ -64,11 +59,6 @@ export function SustainabilityTab(): React.JSX.Element {
   const [fromDate, setFromDate] = useState(thirtyDaysAgo.toISOString().split('T')[0] ?? '');
   const [toDate, setToDate] = useState(today.toISOString().split('T')[0] ?? '');
   const [siteId, setSiteId] = useState('');
-
-  const { data: sitesData } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?limit=100'),
-  });
 
   const queryParams = new URLSearchParams();
   if (fromDate !== '') queryParams.set('from', fromDate);
@@ -193,37 +183,25 @@ export function SustainabilityTab(): React.JSX.Element {
             <Download className="h-4 w-4" />
             {t('sustainability.exportCsv')}
           </Button>
-          <Select
+          <SiteCombobox
             aria-label={t('common.filterBySite')}
             value={siteId}
-            onChange={(e) => {
-              setSiteId(e.target.value);
+            placeholder={t('sessions.allSites')}
+            onChange={(id) => {
+              setSiteId(id);
             }}
-            className="hidden w-auto md:block"
-          >
-            <option value="">{t('sessions.allSites')}</option>
-            {sitesData?.data.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
+            className="hidden w-64 md:block"
+          />
           <FilterPopover className="md:hidden" activeCount={siteId ? 1 : 0}>
-            <Select
+            <SiteCombobox
               aria-label={t('common.filterBySite')}
               value={siteId}
-              onChange={(e) => {
-                setSiteId(e.target.value);
+              placeholder={t('sessions.allSites')}
+              onChange={(id) => {
+                setSiteId(id);
               }}
-              className="w-auto"
-            >
-              <option value="">{t('sessions.allSites')}</option>
-              {sitesData?.data.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </Select>
+              className="w-full"
+            />
           </FilterPopover>
         </CardContent>
       </Card>

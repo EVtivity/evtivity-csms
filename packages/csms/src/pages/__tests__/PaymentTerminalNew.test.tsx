@@ -217,11 +217,8 @@ describe('PaymentTerminalNew', () => {
     fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.new.submit' }));
     expect(await screen.findByText('validation.selectRequired')).toBeDefined();
     expect(apiMock.post).not.toHaveBeenCalled();
-    const site = screen.getByLabelText('paymentTerminals.fields.site');
-    await waitFor(() => {
-      expect(within(site).getByText('Depot')).toBeDefined();
-    });
-    fireEvent.change(site, { target: { value: 'sit_1' } });
+    fireEvent.focus(screen.getByLabelText('paymentTerminals.fields.site'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Depot' }));
     fireEvent.click(screen.getByRole('button', { name: 'paymentTerminals.new.submit' }));
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith('/v1/payment-terminals', {

@@ -617,7 +617,7 @@ describe('reservation insights', () => {
     // The AI Insights tab lists the reservation's insights; a row opens the insight page.
     expect(await screen.findByTestId(`record-insight-row-${reservationInsight().id}`)).toBeTruthy();
     expect(apiMock.get).toHaveBeenCalledWith(
-      '/v1/ai/insights?reservationId=res1&limit=10&language=zh',
+      '/v1/ai/insights?reservationId=res1&limit=20&language=zh&page=1',
     );
   });
 

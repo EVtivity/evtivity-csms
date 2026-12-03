@@ -51,6 +51,7 @@ import {
 import { formatNumber } from '@/lib/formatting';
 import { LiveOcppButton, LiveOcppWindow, useCanViewLiveOcpp } from './LiveOcppCommands';
 import { LayoutLoadButton, LayoutLoadWindow } from './LayoutLoadWindow';
+import { PowerBar } from '@/components/load-management/PowerBar';
 import type { LoadManagementStation } from './site-layout-data';
 import { Button } from '@/components/ui/button';
 import { createSiteScene } from './site-layout-scene';
@@ -242,24 +243,15 @@ export interface SiteLayout3DProps {
   loadStations?: readonly LoadManagementStation[] | undefined;
 }
 
-/** The bar color of a panel's live draw against its limit. */
-const LOAD_BAR_CLASS = {
-  normal: 'bg-success',
-  near: 'bg-warning',
-  at: 'bg-destructive',
-} as const;
-
-/** The live draw of a panel against its limit: a small bar in its label. */
+/** The live draw of a panel against its limit in its label: the shared load bar. */
 function PanelLoadBar({ load }: { load: FlowLoad }): React.JSX.Element {
   const { t } = useTranslation();
   const level = loadLevel(load.drawKw, load.limitKw);
-  const pct =
-    load.limitKw != null && load.limitKw > 0
-      ? Math.min(100, Math.round((load.drawKw / load.limitKw) * 100))
-      : 0;
+  const limitKw = load.limitKw ?? 0;
+  const pct = limitKw > 0 ? Math.min(100, Math.round((load.drawKw / limitKw) * 100)) : 0;
   return (
-    <span
-      className="mt-0.5 block h-1.5 w-full overflow-hidden rounded-full bg-muted"
+    <div
+      className="mt-1 w-44"
       role="meter"
       aria-valuemin={0}
       aria-valuemax={100}
@@ -271,11 +263,8 @@ function PanelLoadBar({ load }: { load: FlowLoad }): React.JSX.Element {
       data-level={level}
       data-testid="panel-load-bar"
     >
-      <span
-        className={cn('block h-full', LOAD_BAR_CLASS[level])}
-        style={{ width: `${String(pct)}%` }}
-      />
-    </span>
+      <PowerBar currentKw={load.drawKw} limitKw={limitKw} maxKw={limitKw} showFigures={false} />
+    </div>
   );
 }
 

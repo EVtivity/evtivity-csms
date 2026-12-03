@@ -4,13 +4,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
 import { SearchInput } from '@/components/search-input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { api } from '@/lib/api';
+import { SiteCombobox } from '@/components/site-combobox';
+import { StationIdCombobox } from '@/components/station-id-combobox';
 import {
   Table,
   TableBody,
@@ -50,16 +50,6 @@ interface Reservation {
   sessionStartedAt?: string | null;
 }
 
-interface Site {
-  id: string;
-  name: string;
-}
-
-interface Station {
-  id: string;
-  stationId: string;
-}
-
 function getStatusLabel(status: string, t: (key: string) => string): string {
   switch (status) {
     case 'active':
@@ -86,16 +76,6 @@ export function Reservations(): React.JSX.Element {
   const [statusFilter, setStatusFilter] = useState('');
   const [siteFilter, setSiteFilter] = useState('');
   const [stationFilter, setStationFilter] = useState('');
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites'],
-    queryFn: () => api.get<{ data: Site[]; total: number }>('/v1/sites?limit=100'),
-  });
-
-  const { data: stations } = useQuery({
-    queryKey: ['stations'],
-    queryFn: () => api.get<{ data: Station[]; total: number }>('/v1/stations?limit=100'),
-  });
 
   const sort = useListSort(RESERVATION_SORT_KEYS);
   const {
@@ -141,39 +121,29 @@ export function Reservations(): React.JSX.Element {
           <>
             <div className="space-y-2">
               <Label className="leading-6">{t('sites.title')}</Label>
-              <Select
+              <SiteCombobox
                 aria-label={t('sites.title')}
                 value={siteFilter}
-                onChange={(e) => {
-                  setSiteFilter(e.target.value);
+                placeholder={t('reservations.allSites')}
+                onChange={(id) => {
+                  setSiteFilter(id);
+                  setStationFilter('');
                   setPage(1);
                 }}
-              >
-                <option value="">{t('reservations.allSites')}</option>
-                {sites?.data.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="space-y-2">
               <Label className="leading-6">{t('stations.title')}</Label>
-              <Select
+              <StationIdCombobox
                 aria-label={t('stations.title')}
                 value={stationFilter}
-                onChange={(e) => {
-                  setStationFilter(e.target.value);
+                siteId={siteFilter}
+                placeholder={t('reservations.allStations')}
+                onChange={(id) => {
+                  setStationFilter(id);
                   setPage(1);
                 }}
-              >
-                <option value="">{t('reservations.allStations')}</option>
-                {stations?.data.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.stationId}
-                  </option>
-                ))}
-              </Select>
+              />
             </div>
             <div className="space-y-2">
               <Label className="leading-6">{t('common.status')}</Label>

@@ -13,6 +13,7 @@ import { DateInput } from '@/components/ui/date-input';
 import { Label } from '@/components/ui/label';
 import { SaveButton } from '@/components/save-button';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { Textarea } from '@/components/ui/textarea';
 import { TimeInput } from '@/components/ui/time-input';
 import {
@@ -32,7 +33,6 @@ import {
   vehicleLabel,
   type DepartureSchedule,
   type DepartureTargetKind,
-  type DepotSite,
   type FleetVehicleOption,
 } from './departure-types';
 
@@ -204,7 +204,6 @@ interface DepartureScheduleDialogProps {
   /** The schedule to edit; absent for a new one. */
   schedule?: DepartureSchedule | null | undefined;
   vehicles: readonly FleetVehicleOption[];
-  sites: readonly DepotSite[];
 }
 
 /** Add or edit a weekly departure schedule (times are local to the depot). */
@@ -214,7 +213,6 @@ export function DepartureScheduleDialog({
   onOpenChange,
   schedule,
   vehicles,
-  sites,
 }: DepartureScheduleDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
@@ -233,7 +231,6 @@ export function DepartureScheduleDialog({
             fleetId={fleetId}
             schedule={schedule ?? null}
             vehicles={vehicles}
-            sites={sites}
             onDone={() => {
               onOpenChange(false);
             }}
@@ -248,13 +245,11 @@ function ScheduleForm({
   fleetId,
   schedule,
   vehicles,
-  sites,
   onDone,
 }: {
   fleetId: string;
   schedule: DepartureSchedule | null;
   vehicles: readonly FleetVehicleOption[];
-  sites: readonly DepotSite[];
   onDone: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
@@ -347,21 +342,18 @@ function ScheduleForm({
         </div>
         <div className="grid gap-2">
           <Label htmlFor="schedule-site">{t('fleets.departures.depot')}</Label>
-          <Select
+          <SiteCombobox
             id="schedule-site"
             value={siteId}
-            onChange={(e) => {
-              setSiteId(e.target.value);
+            valueLabel={
+              siteId !== '' && siteId === schedule?.siteId ? schedule.siteName : undefined
+            }
+            placeholder={t('fleets.departures.selectDepot')}
+            invalid={shown('site') != null}
+            onChange={(id) => {
+              setSiteId(id);
             }}
-            className={shown('site') != null ? 'border-destructive' : ''}
-          >
-            <option value="">{t('fleets.departures.selectDepot')}</option>
-            {sites.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
+          />
           {shown('site') != null && <p className="text-sm text-destructive">{shown('site')}</p>}
         </div>
       </div>

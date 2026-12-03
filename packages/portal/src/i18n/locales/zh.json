@@ -157,7 +157,8 @@
     "recentSessions": "最近的会话",
     "unknownStation": "未知充电桩",
     "activeSession": "充电进行中",
-    "scanQr": "扫描二维码"
+    "scanQr": "扫描二维码",
+    "viewAllSessions": "查看全部"
   },
   "sessions": {
     "title": "充电会话",

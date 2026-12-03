@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
+import { Pagination } from '@/components/ui/pagination';
+import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import {
   Table,
   TableBody,
@@ -125,15 +127,22 @@ export function SiteElectricityRatesTab({
   const queryKey = ['site-electricity-rates', siteId];
   const { currency } = useCompanyCurrency();
 
+  // Rate periods by priority, highest first, paged on the server.
   const {
-    data: rates = [],
+    data: pageRates,
+    page,
+    totalPages,
+    setPage,
     isLoading,
     isError,
     refetch,
-  } = useQuery({
-    queryKey,
-    queryFn: () => api.get<ElectricityRate[]>(`/v1/sites/${siteId}/electricity-rates`),
-  });
+  } = usePaginatedQuery<ElectricityRate>(queryKey, `/v1/sites/${siteId}/electricity-rates`);
+  const rates = pageRates ?? [];
+
+  // A delete that empties the last page steps back to the page before it.
+  useEffect(() => {
+    if (pageRates != null && page > totalPages) setPage(totalPages);
+  }, [pageRates, page, totalPages, setPage]);
 
   function invalidate(): void {
     void queryClient.invalidateQueries({ queryKey });
@@ -239,9 +248,7 @@ export function SiteElectricityRatesTab({
         title={t('sites.electricityRates')}
         isLoading={isLoading}
         isError={isError}
-        onRetry={() => {
-          void refetch();
-        }}
+        onRetry={refetch}
         isEmpty={rates.length === 0}
         emptyMessage={
           <>
@@ -311,6 +318,7 @@ export function SiteElectricityRatesTab({
             ))}
           </TableBody>
         </Table>
+        <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </TabPanel>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

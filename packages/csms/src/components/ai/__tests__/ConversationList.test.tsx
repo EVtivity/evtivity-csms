@@ -21,7 +21,7 @@ vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
 }));
 
-import { ConversationList } from '../ConversationList';
+import { AI_CONVERSATIONS_PAGE_SIZE, ConversationList } from '../ConversationList';
 
 const ITEM = {
   id: 'c1',
@@ -101,5 +101,20 @@ describe('ConversationList (TC-AI-UI-05)', () => {
     apiMock.get.mockResolvedValue({ data: [], total: 0 });
     renderList();
     expect(await screen.findByText('ai.noConversations')).toBeTruthy();
+  });
+
+  it('pages the conversations: Next asks for page 2', async () => {
+    apiMock.get.mockResolvedValue({ data: [ITEM], total: AI_CONVERSATIONS_PAGE_SIZE + 1 });
+    renderList();
+    await screen.findByText('Faulted stations');
+    expect(apiMock.get).toHaveBeenCalledWith(
+      `/v1/assistant/conversations?page=1&limit=${String(AI_CONVERSATIONS_PAGE_SIZE)}`,
+    );
+    fireEvent.click(screen.getByText('common.next'));
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith(
+        `/v1/assistant/conversations?page=2&limit=${String(AI_CONVERSATIONS_PAGE_SIZE)}`,
+      );
+    });
   });
 });

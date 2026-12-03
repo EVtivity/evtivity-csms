@@ -24,8 +24,10 @@ import { API_BASE_URL } from '@/lib/config';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
-import { formatDateTime } from '@/lib/timezone';
+import { formatChartTime, formatDateTime } from '@/lib/timezone';
 import {
+  COMPACT_CHART_BREAKPOINT,
+  PHONE_CHART_BREAKPOINT,
   REFERENCE_LINE_COLOR,
   SERIES_COLORS,
   SERIES_OTHER_COLOR,
@@ -34,6 +36,7 @@ import {
 } from '@/lib/chart-theme';
 import {
   buildAllocationChartData,
+  chartStartMs,
   seriesLabel,
   type AllocationPoint,
   type AllocationSeriesResponse,
@@ -111,6 +114,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
   }
 
   const endMs = new Date(range.to).getTime();
+  const rangeStartMs = new Date(range.from).getTime();
   const chartSeries = useMemo(
     () =>
       buildAllocationChartData(
@@ -151,7 +155,8 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
       stroke: { width: 2, curve: 'stepline' },
       markers: { size: 0 },
       dataLabels: { enabled: false },
-      grid: { borderColor: getGridColor(isDark), strokeDashArray: 4 },
+      // Left padding keeps the first time label in view (it was cut off at the plot edge).
+      grid: { borderColor: getGridColor(isDark), strokeDashArray: 4, padding: { left: 24 } },
       legend: { show: true, position: 'bottom', horizontalAlign: 'left' },
       annotations: {
         yaxis:
@@ -172,10 +177,14 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
       },
       xaxis: {
         type: 'datetime',
+        min: chartStartMs(chartSeries, rangeStartMs, Math.min(endMs, Date.now())),
         labels: {
           datetimeUTC: false,
+          // Short ticks (no year or seconds): the full date and time made each label so long
+          // that on a phone the rotated labels left the plot area almost no height.
           formatter: (_value: string, timestamp?: number) =>
-            timestamp == null ? '' : formatDateTime(new Date(timestamp).toISOString(), timezone),
+            timestamp == null ? '' : formatChartTime(timestamp, timezone),
+          hideOverlappingLabels: true,
         },
       },
       yaxis: {
@@ -183,6 +192,21 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
         title: { text: t('charts.kW') },
         labels: { formatter: (val: number) => formatNumber(val, 0) },
       },
+      responsive: [
+        {
+          breakpoint: COMPACT_CHART_BREAKPOINT,
+          options: { legend: { height: 48 } },
+        },
+        {
+          breakpoint: PHONE_CHART_BREAKPOINT,
+          options: {
+            chart: { height: 360 },
+            legend: { height: 48, fontSize: '11px' },
+            xaxis: { tickAmount: 3, labels: { rotate: 0 } },
+            yaxis: { min: 0, title: { text: '' } },
+          },
+        },
+      ],
       tooltip: {
         shared: false,
         intersect: false,
@@ -204,7 +228,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
         },
       },
     };
-  }, [chartSeries, isDark, mode, siteLimitKw, t, timezone]);
+  }, [chartSeries, endMs, isDark, mode, rangeStartMs, siteLimitKw, t, timezone]);
 
   const series = useMemo(
     () => chartSeries.map((s) => ({ name: escapeChartText(s.name), data: s.data })),

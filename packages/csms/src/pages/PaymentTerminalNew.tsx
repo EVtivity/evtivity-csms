@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { PairingFields, type PairingValue } from '@/components/payment-terminals/PairingFields';
 import {
   PAYMENT_TERMINALS_KEY,
@@ -32,11 +33,6 @@ interface ProviderDevice {
   model: string | null;
   online: boolean | null;
   registered: boolean;
-}
-
-interface SiteOption {
-  id: string;
-  name: string;
 }
 
 const DEVICE_ID = /^[\x21-\x7e]{1,128}$/;
@@ -86,11 +82,6 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
     retry: false,
   });
   const freeDevices = (devices.data?.devices ?? []).filter((d) => !d.registered);
-
-  const { data: sites } = useQuery({
-    queryKey: ['sites', 'filter-options'],
-    queryFn: () => api.get<{ data: SiteOption[]; total: number }>('/v1/sites?limit=100'),
-  });
 
   const create = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -321,25 +312,19 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                 <Label htmlFor="terminal-site" className="leading-6">
                   {t('paymentTerminals.fields.site')}
                 </Label>
-                <Select
+                <SiteCombobox
                   id="terminal-site"
                   value={siteId}
-                  className={shown.siteId != null ? 'border-destructive' : ''}
-                  onChange={(e) => {
-                    setSiteId(e.target.value);
-                  }}
-                >
-                  <option value="">
-                    {allSites
+                  invalid={shown.siteId != null}
+                  placeholder={
+                    allSites
                       ? t('paymentTerminals.new.noSite')
-                      : t('paymentTerminals.new.selectSite')}
-                  </option>
-                  {(sites?.data ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </Select>
+                      : t('paymentTerminals.new.selectSite')
+                  }
+                  onChange={(id) => {
+                    setSiteId(id);
+                  }}
+                />
                 {shown.siteId != null && <p className="text-sm text-destructive">{shown.siteId}</p>}
                 <p className="text-xs text-muted-foreground">
                   {t('paymentTerminals.new.siteHint')}

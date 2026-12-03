@@ -44,7 +44,7 @@ const USER = {
   updatedAt: '2026-01-01T00:00:00Z',
 };
 
-async function renderAndUncheckSite(): Promise<void> {
+async function renderAndRemoveSite(): Promise<void> {
   getMock.mockResolvedValue({ data: [{ id: 'sit_a', name: 'Site A' }] });
   patchMock.mockResolvedValue(USER);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -59,9 +59,12 @@ async function renderAndUncheckSite(): Promise<void> {
     </QueryClientProvider>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
-  const site = await screen.findByLabelText('Site A');
-  fireEvent.click(site);
-  fireEvent.submit(site.closest('form') as HTMLFormElement);
+  // The picked site shows by name, loaded by id; its remove button takes it out.
+  await screen.findByText('Site A');
+  const remove = screen.getByRole('button', { name: 'sites.picker.removeSite' });
+  const form = remove.closest('form') as HTMLFormElement;
+  fireEvent.click(remove);
+  fireEvent.submit(form);
 }
 
 describe('UserDetailsTab site access', () => {
@@ -73,14 +76,14 @@ describe('UserDetailsTab site access', () => {
 
   it('a site-restricted operator must keep at least one site', async () => {
     siteAccess.all = false;
-    await renderAndUncheckSite();
+    await renderAndRemoveSite();
     expect(await screen.findByText('users.siteAccessRequired')).toBeTruthy();
     expect(patchMock).not.toHaveBeenCalled();
   });
 
   it('an all-site operator may remove every site', async () => {
     siteAccess.all = true;
-    await renderAndUncheckSite();
+    await renderAndRemoveSite();
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith(
         '/v1/users/usr_1',

@@ -96,8 +96,8 @@ describe('Load Management tabs', () => {
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent.trim())).toEqual([
       'loadManagement.electricalInfrastructure',
       'loadManagement.tabs.live',
-      'loadManagement.energyAssets',
       'loadManagement.tabs.allocation',
+      'loadManagement.energyAssets',
     ]);
     expect(selected()).toBe('loadManagement.electricalInfrastructure');
   });

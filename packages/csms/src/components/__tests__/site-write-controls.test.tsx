@@ -141,16 +141,31 @@ describe('SiteElectricityRatesTab', () => {
   const RATE = { id: 1, siteId: 'sit_1', name: 'Flat', ratePerKwh: 0.12, restrictions: null };
 
   it('shows the rates without write controls to a reader', async () => {
-    getMock.mockResolvedValue([RATE]);
+    getMock.mockResolvedValue({ data: [RATE], total: 1, hasDefault: true });
     wrap(<SiteElectricityRatesTab siteId="sit_1" siteName="Main" />);
     expect(await screen.findByText('Flat')).toBeDefined();
     expect(screen.queryByText('sites.addElectricityRate')).toBeNull();
     expect(screen.queryByLabelText('sites.deleteElectricityRate')).toBeNull();
   });
 
+  it('pages the rates on the server: Next asks for page 2', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: [{ ...RATE, name: url.includes('page=2') ? 'Night' : 'Flat' }],
+        total: 12,
+        hasDefault: true,
+      }),
+    );
+    wrap(<SiteElectricityRatesTab siteId="sit_1" siteName="Main" />);
+    expect(await screen.findByText('Flat')).toBeDefined();
+    expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_1/electricity-rates?page=1&limit=10');
+    fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
+    expect(await screen.findByText('Night')).toBeDefined();
+  });
+
   it('offers the write controls with sites:write', async () => {
     permissions.add('sites:write');
-    getMock.mockResolvedValue([RATE]);
+    getMock.mockResolvedValue({ data: [RATE], total: 1, hasDefault: true });
     wrap(<SiteElectricityRatesTab siteId="sit_1" siteName="Main" />);
     expect(await screen.findByText('Flat')).toBeDefined();
     expect(screen.getByText('sites.addElectricityRate')).toBeDefined();

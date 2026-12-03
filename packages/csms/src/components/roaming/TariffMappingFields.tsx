@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
+import { PartnerCombobox } from '@/components/partner-combobox';
+import { PricingGroupCombobox } from '@/components/pricing-group-combobox';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Input } from '@/components/ui/input';
@@ -117,18 +119,6 @@ export function TariffMappingFields({
     queryFn: () => api.get<{ data: NamedItem[]; total: number }>('/v1/pricing/tariffs'),
     staleTime: 60_000,
   });
-  const { data: groupList } = useQuery({
-    queryKey: ['pricing-groups'],
-    queryFn: () => api.get<NamedItem[]>('/v1/pricing-groups'),
-    staleTime: 60_000,
-  });
-  const { data: partnerList } = useQuery({
-    queryKey: ['ocpi-partner-options'],
-    queryFn: () =>
-      api.get<{ data: NamedItem[]; total: number }>('/v1/ocpi/partners?page=1&limit=100'),
-    staleTime: 60_000,
-  });
-
   function set(patch: Partial<TariffMappingValues>): void {
     onChange({ ...values, ...patch });
   }
@@ -156,20 +146,14 @@ export function TariffMappingFields({
         <Label htmlFor={`${idPrefix}-partner`} className="leading-6">
           {t('roaming.tariffs.partner')}
         </Label>
-        <Select
+        <PartnerCombobox
           id={`${idPrefix}-partner`}
           value={values.partnerId}
-          onChange={(e) => {
-            set({ partnerId: e.target.value });
+          placeholder={t('roaming.tariffs.allPartners')}
+          onChange={(id) => {
+            set({ partnerId: id });
           }}
-        >
-          <option value="">{t('roaming.tariffs.allPartners')}</option>
-          {(partnerList?.data ?? []).map((partner) => (
-            <option key={partner.id} value={partner.id}>
-              {partner.name}
-            </option>
-          ))}
-        </Select>
+        />
         <p className="text-xs text-muted-foreground">{t('roaming.tariffs.partnerHint')}</p>
       </div>
 
@@ -199,21 +183,15 @@ export function TariffMappingFields({
           <Label htmlFor={`${idPrefix}-group`} className="leading-6">
             {t('roaming.tariffs.pricingGroup')}
           </Label>
-          <Select
+          <PricingGroupCombobox
             id={`${idPrefix}-group`}
             value={values.pricingGroupId}
-            onChange={(e) => {
-              set({ pricingGroupId: e.target.value });
+            placeholder={t('roaming.tariffs.selectPricingGroup')}
+            invalid={errors.source != null && errors.source !== ''}
+            onChange={(id) => {
+              set({ pricingGroupId: id });
             }}
-            className={errors.source ? 'border-destructive' : ''}
-          >
-            <option value="">{t('roaming.tariffs.selectPricingGroup')}</option>
-            {(groupList ?? []).map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-              </option>
-            ))}
-          </Select>
+          />
           {errors.source && <p className="text-xs text-destructive">{errors.source}</p>}
         </div>
       ) : (

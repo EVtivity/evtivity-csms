@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api } from '@/lib/api';
-import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
+import { useAuth, useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { EnergyChart } from '@/components/charts/EnergyChart';
 import { SessionsChart } from '@/components/charts/SessionsChart';
 import { Sparkline } from '@/components/charts/Sparkline';
@@ -695,6 +695,15 @@ function DashboardBody({
   const fleetSessionsRange = useDateRange();
   const fleetCostRange = useDateRange();
   const fleetInvoicesRange = useDateRange();
+  // View All opens the Billing tab of one fleet: the fleet a fleet user picked, or its only one.
+  // Operators see the invoices of every fleet, which no single page lists.
+  const assignedFleetIds = useAuth((s) => s.fleetIds);
+  const invoicesFleetId =
+    fleetPick?.id ?? (assignedFleetIds.length === 1 ? assignedFleetIds[0] : undefined);
+  const fleetInvoicesTarget =
+    isFleetUser && invoicesFleetId != null
+      ? `/fleets/${encodeURIComponent(invoicesFleetId)}?tab=billing`
+      : undefined;
   const operatorFleetEnergy = useFleetDashboard({
     enabled: operatorFleetCharts && isChartShown('chart.fleetEnergy'),
     fleetId: null,
@@ -1967,6 +1976,7 @@ function DashboardBody({
           <FleetInvoicesWidget
             invoices={chart.summary.data?.invoices ?? []}
             state={queryState(chart.summary)}
+            viewAllTo={fleetInvoicesTarget}
           />
         );
       },

@@ -166,3 +166,54 @@ describe('support case reply box', () => {
     resolvePost({ id: 9 });
   });
 });
+
+describe('support case message paging', () => {
+  function message(id: number): Record<string, unknown> {
+    return {
+      id,
+      senderType: 'operator',
+      body: `message ${String(id)}`,
+      createdAt: '2026-10-11T10:00:00Z',
+      attachments: [],
+    };
+  }
+
+  function mockPages(): void {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        supportCase({
+          messages: url.includes('page=2') ? [message(1), message(2)] : [message(21), message(22)],
+          messageTotal: 22,
+        }),
+      ),
+    );
+  }
+
+  it('opens on page 1 of the newest 20 and Next asks for page 2', async () => {
+    mockPages();
+    renderPage();
+    expect(await screen.findByText('message 22')).toBeTruthy();
+    expect(String(getMock.mock.calls[0]?.[0])).toBe(
+      '/v1/portal/support-cases/case-1?page=1&limit=20',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
+    expect(await screen.findByText('message 1')).toBeTruthy();
+    expect(getMock).toHaveBeenCalledWith('/v1/portal/support-cases/case-1?page=2&limit=20');
+    expect(screen.queryByText('message 22')).toBeNull();
+  });
+
+  it('shows page 1 again after the driver sends a message', async () => {
+    mockPages();
+    postMock.mockResolvedValue({ id: 23 });
+    renderPage();
+    expect(await screen.findByText('message 22')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
+    expect(await screen.findByText('message 1')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('supportCases.messagePlaceholder'), {
+      target: { value: 'Still broken' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'supportCases.sendMessage' }));
+    expect(await screen.findByText('message 22')).toBeTruthy();
+    expect(screen.queryByText('message 1')).toBeNull();
+  });
+});

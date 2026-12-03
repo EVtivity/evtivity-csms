@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { eq, and, ne, count, sql, desc } from 'drizzle-orm';
+import { eq, and, ne, count, sql, desc, or, ilike } from 'drizzle-orm';
 import {
   db,
   client,
@@ -36,6 +36,7 @@ import {
   isDefaultCapableTariff,
   TARIFF_CHARGING_TYPES,
   chargingKindsOf,
+  escapeLikePattern,
 } from '@evtivity/lib';
 import type { TariffChargingType } from '@evtivity/lib';
 import {
@@ -64,6 +65,7 @@ import {
   paginatedResponse,
 } from '../lib/response-schemas.js';
 import { paginationQuery } from '../lib/pagination.js';
+import type { PaginatedResponse, PaginationParams } from '../lib/pagination.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
 import { checkStationSiteAccess, requireAllSiteAccess } from '../lib/site-access.js';
@@ -579,17 +581,35 @@ export function pricingRoutes(app: FastifyInstance): void {
       onRequest: [authorize('pricing:read')],
       schema: {
         tags: ['Pricing'],
-        summary: 'List all pricing groups',
+        summary: 'List pricing groups',
+        description:
+          'Pricing groups newest first, a page at a time. `search` matches the name or the description.',
         operationId: 'listPricingGroups',
         security: [{ bearerAuth: [] }],
-        response: { 200: arrayResponse(pricingGroupItem) },
+        querystring: zodSchema(paginationQuery),
+        response: { 200: paginatedResponse(pricingGroupItem) },
       },
     },
-    async () => {
-      return db
-        .select()
-        .from(pricingGroups)
-        .orderBy(desc(pricingGroups.createdAt), desc(pricingGroups.id));
+    async (request) => {
+      const { page, limit, search } = request.query as PaginationParams;
+      const pattern = search != null && search !== '' ? `%${escapeLikePattern(search)}%` : null;
+      const where =
+        pattern != null
+          ? or(ilike(pricingGroups.name, pattern), ilike(pricingGroups.description, pattern))
+          : undefined;
+      const [data, totalRows] = await Promise.all([
+        db
+          .select()
+          .from(pricingGroups)
+          .where(where)
+          .orderBy(desc(pricingGroups.createdAt), desc(pricingGroups.id))
+          .limit(limit)
+          .offset((page - 1) * limit),
+        db.select({ count: count() }).from(pricingGroups).where(where),
+      ]);
+      return { data, total: totalRows[0]?.count ?? 0 } satisfies PaginatedResponse<
+        (typeof data)[number]
+      >;
     },
   );
 

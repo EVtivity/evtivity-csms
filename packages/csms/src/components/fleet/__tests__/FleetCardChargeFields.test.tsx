@@ -93,9 +93,10 @@ describe('FleetCardChargeScopeField', () => {
 
     fireEvent.change(select, { target: { value: 'sites' } });
     expect(screen.getByTestId('card-sites-list')).toBeTruthy();
-    expect(await screen.findByText('Depot North')).toBeTruthy();
-    expect(screen.getByText('common.unnamedSite')).toBeTruthy();
-    expect(h.get).toHaveBeenCalledWith('/v1/sites?limit=100');
+    // An operator searches every site; the first results open on focus.
+    fireEvent.focus(screen.getByLabelText('sites.searchPlaceholder'));
+    expect(await screen.findByRole('option', { name: 'Depot North' })).toBeTruthy();
+    expect(h.get).toHaveBeenCalledWith('/v1/sites?page=1&limit=10');
 
     fireEvent.change(select, { target: { value: 'network' } });
     expect(screen.queryByTestId('card-sites-list')).toBeNull();
@@ -108,17 +109,28 @@ describe('FleetCardChargeScopeField', () => {
     expect(screen.getByTestId('scope').textContent).toBe('network');
   });
 
-  it('adds and removes sites with the checkboxes', async () => {
-    h.get.mockResolvedValue({ data: SITES });
+  it('adds sites through the search and removes them with their remove button', async () => {
+    h.get.mockResolvedValue({ data: SITES, total: 2 });
     const onSites = vi.fn();
     renderScope({ initialScope: 'sites', onSites });
-    await screen.findByText('Depot North');
-    fireEvent.click(screen.getByLabelText('Depot North'));
+    fireEvent.focus(screen.getByLabelText('sites.searchPlaceholder'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Depot North' }));
     expect(onSites).toHaveBeenLastCalledWith(['sit_1']);
-    fireEvent.click(screen.getByLabelText('common.unnamedSite'));
-    expect(onSites).toHaveBeenLastCalledWith(['sit_1', 'sit_2']);
-    fireEvent.click(screen.getByLabelText('Depot North'));
-    expect(onSites).toHaveBeenLastCalledWith(['sit_2']);
+    expect(screen.getByText('Depot North')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'sites.picker.removeSite' }));
+    expect(onSites).toHaveBeenLastCalledWith([]);
+  });
+
+  it('names a site picked before by id, also past the first page of results', async () => {
+    h.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/v1/sites?ids=sit_far&limit=100'
+          ? { data: [{ id: 'sit_far', name: 'Far Depot' }], total: 1 }
+          : { data: SITES, total: 2 },
+      ),
+    );
+    renderScope({ initialScope: 'sites', initialSites: ['sit_far'] });
+    expect(await screen.findByText('Far Depot')).toBeTruthy();
   });
 
   it('lists a fleet user only its fleet sites and drops operator sites it changes', async () => {

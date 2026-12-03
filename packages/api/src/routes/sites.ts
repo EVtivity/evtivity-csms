@@ -4499,6 +4499,18 @@ export function siteRoutes(app: FastifyInstance): void {
       .describe('When the period applies, or null/omitted for the default flat rate'),
   });
 
+  // Rate periods by priority (the order the cost rule tries them in).
+  const electricityRateListQuery = paginationQuery.pick({ page: true, limit: true });
+  const electricityRateListResponse = itemResponse(
+    z
+      .object({
+        data: z.array(electricityRateItem).describe('Rate periods of the page'),
+        total: z.number().int().describe('Rate periods of the site in all pages'),
+        hasDefault: z.boolean().describe('Whether a rate period of the site is the default'),
+      })
+      .loose(),
+  );
+
   const electricityRateParams = z.object({
     id: ID_PARAMS.siteId.describe('Site ID'),
     periodId: z.coerce.number().int().describe('Electricity rate period ID'),
@@ -4511,37 +4523,57 @@ export function siteRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Sites'],
         summary: 'List electricity rate periods for a site',
+        description:
+          'Rate periods by priority, highest first, a page at a time. `hasDefault` says whether any period of the site is the default.',
         operationId: 'listSiteElectricityRates',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteParams),
+        querystring: zodSchema(electricityRateListQuery),
         response: {
-          200: arrayResponse(electricityRateItem),
+          200: electricityRateListResponse,
           404: errorWith('Site not found', [ERROR_CODES.SITE_NOT_FOUND]),
         },
       },
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof siteParams>;
+      const { page, limit } = request.query as z.infer<typeof electricityRateListQuery>;
       const { userId } = request.user as JwtPayload;
       const userSiteIds = await getUserSiteIds(userId);
       if (!siteInScope(userSiteIds, id)) {
         await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
         return;
       }
-      const rows = await db
-        .select()
-        .from(siteElectricityRatePeriods)
-        .where(eq(siteElectricityRatePeriods.siteId, id))
-        .orderBy(desc(siteElectricityRatePeriods.priority), desc(siteElectricityRatePeriods.id));
-      return rows.map((row) => ({
-        id: row.id,
-        siteId: row.siteId,
-        name: row.name,
-        ratePerKwh: parseFloat(row.ratePerKwh),
-        restrictions: row.restrictions as Record<string, unknown> | null,
-        priority: row.priority,
-        isDefault: row.isDefault,
-      }));
+      const where = eq(siteElectricityRatePeriods.siteId, id);
+      const [rows, totals] = await Promise.all([
+        db
+          .select()
+          .from(siteElectricityRatePeriods)
+          .where(where)
+          .orderBy(desc(siteElectricityRatePeriods.priority), desc(siteElectricityRatePeriods.id))
+          .limit(limit)
+          .offset((page - 1) * limit),
+        db
+          .select({
+            total: count(),
+            defaults: sql<number>`count(*) FILTER (WHERE ${siteElectricityRatePeriods.isDefault})::int`,
+          })
+          .from(siteElectricityRatePeriods)
+          .where(where),
+      ]);
+      return {
+        data: rows.map((row) => ({
+          id: row.id,
+          siteId: row.siteId,
+          name: row.name,
+          ratePerKwh: parseFloat(row.ratePerKwh),
+          restrictions: row.restrictions as Record<string, unknown> | null,
+          priority: row.priority,
+          isDefault: row.isDefault,
+        })),
+        total: totals[0]?.total ?? 0,
+        hasDefault: (totals[0]?.defaults ?? 0) > 0,
+      };
     },
   );
 

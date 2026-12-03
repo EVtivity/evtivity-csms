@@ -33,6 +33,7 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { Pagination } from '@/components/ui/pagination';
+import { StationIdCombobox } from '@/components/station-id-combobox';
 import {
   SESSION_SORT_KEYS,
   SessionsTable,
@@ -184,21 +185,12 @@ export function SiteDetail(): React.JSX.Element {
       api.get<{ data: Station[]; total: number }>(
         `/v1/sites/${id ?? ''}/stations?page=${String(stationsPage)}&limit=${String(stationsLimit)}${stationsSortQuery === '' ? '' : `&${stationsSortQuery}`}`,
       ),
-    // The tabs that show it: the Stations and Sessions lists share the URL sort, so
-    // a hidden list never refetches when the other one is sorted.
-    enabled: id != null && (shownTab === 'stations' || shownTab === 'qr-codes'),
+    // Only while the Stations tab shows: the Stations and Sessions lists share the URL
+    // sort, so a hidden list never refetches when the other one is sorted.
+    enabled: id != null && shownTab === 'stations',
   });
   const stations = stationsResponse?.data;
   const stationsTotalPages = Math.max(1, Math.ceil((stationsResponse?.total ?? 0) / stationsLimit));
-
-  const { data: siteStationsForFilter } = useQuery({
-    queryKey: ['sites', id, 'stations-filter'],
-    queryFn: () =>
-      api.get<{ data: { id: string; stationId: string }[]; total: number }>(
-        `/v1/sites/${id ?? ''}/stations?limit=100`,
-      ),
-    enabled: id != null && shownTab === 'sessions',
-  });
 
   const sessionsLimit = 10;
   const sessionsListSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
@@ -390,22 +382,17 @@ export function SiteDetail(): React.JSX.Element {
             actions={
               <>
                 <div className="hidden md:flex md:flex-wrap md:items-center md:gap-2">
-                  <Select
+                  <StationIdCombobox
                     aria-label={t('common.filterByStation')}
                     value={sessionsStationId}
-                    onChange={(e) => {
-                      setSessionsStationId(e.target.value);
+                    siteId={id}
+                    placeholder={t('sessions.allStations')}
+                    onChange={(stationId) => {
+                      setSessionsStationId(stationId);
                       setSessionsPage(1);
                     }}
-                    className="sm:w-44"
-                  >
-                    <option value="">{t('sessions.allStations')}</option>
-                    {siteStationsForFilter?.data.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.stationId}
-                      </option>
-                    ))}
-                  </Select>
+                    className="sm:w-56"
+                  />
                   <Select
                     aria-label={t('common.filterByStatus')}
                     value={sessionsStatus}
@@ -426,22 +413,17 @@ export function SiteDetail(): React.JSX.Element {
                   className="md:hidden"
                   activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
                 >
-                  <Select
+                  <StationIdCombobox
                     aria-label={t('common.filterByStation')}
                     value={sessionsStationId}
-                    onChange={(e) => {
-                      setSessionsStationId(e.target.value);
+                    siteId={id}
+                    placeholder={t('sessions.allStations')}
+                    onChange={(stationId) => {
+                      setSessionsStationId(stationId);
                       setSessionsPage(1);
                     }}
-                    className="sm:w-44"
-                  >
-                    <option value="">{t('sessions.allStations')}</option>
-                    {siteStationsForFilter?.data.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.stationId}
-                      </option>
-                    ))}
-                  </Select>
+                    className="sm:w-56"
+                  />
                   <Select
                     aria-label={t('common.filterByStatus')}
                     value={sessionsStatus}
@@ -497,15 +479,7 @@ export function SiteDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        <SiteQrCodesTab
-          stations={stations}
-          guestChargingEnabled={guestChargingEnabled}
-          isLoading={stationsLoading}
-          isError={stationsError}
-          onRetry={() => {
-            void refetchStations();
-          }}
-        />
+        <SiteQrCodesTab siteId={id ?? ''} guestChargingEnabled={guestChargingEnabled} />
 
         <SitePricingTab siteId={id ?? ''} timezone={site.timezone} />
 

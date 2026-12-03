@@ -3,7 +3,7 @@
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, sql, count, ilike, or, inArray, isNull } from 'drizzle-orm';
+import { eq, and, sql, count, ilike, or, inArray, isNull, desc } from 'drizzle-orm';
 import { db, client } from '@evtivity/database';
 import {
   supportCases,
@@ -66,6 +66,8 @@ import {
   messageReferencesForeignSession,
 } from '../lib/support-case-redaction.js';
 import { manageableUsersCondition } from '../lib/user-management-scope.js';
+import { caseMessagePageQuery, visibleMessageCondition } from '../lib/support-case-message-page.js';
+import type { CaseMessagePageQuery } from '../lib/support-case-message-page.js';
 import {
   successResponse,
   paginatedResponse,
@@ -178,8 +180,12 @@ const supportCaseDetail = supportCaseItem
     messages: z
       .array(supportCaseMessageItem)
       .describe(
-        'Messages on this case in chronological order; the automatic answer has senderType assistant',
+        'One page of the messages, oldest first within the page; page 1 holds the newest. The automatic answer has senderType assistant',
       ),
+    attachments: z
+      .array(attachmentItem)
+      .describe('Every attachment of the messages this operator sees, oldest first'),
+    messageTotal: z.number().int().describe('Messages on the case this caller sees, in all pages'),
     aiConsent: driverAiConsentRecordSchema
       .nullable()
       .describe('The driver consent to the AI analysis; null when the driver was not asked'),
@@ -743,6 +749,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         operationId: 'getSupportCase',
         security: [{ bearerAuth: [] }],
         params: zodSchema(caseIdParams),
+        querystring: zodSchema(caseMessagePageQuery),
         response: {
           200: itemResponse(supportCaseDetail),
           404: errorWith('Support case not found', [ERROR_CODES.SUPPORT_CASE_NOT_FOUND]),
@@ -751,6 +758,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof caseIdParams>;
+      const { page: messagePage, limit: messageLimit } = request.query as CaseMessagePageQuery;
       const { userId } = request.user as JwtPayload;
 
       const [supportCase] = await db
@@ -811,7 +819,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
 
       // Sessions and messages are independent — fan them in parallel so
       // the detail GET is bounded by the slower query, not the sum.
-      const [sessions, allMessages, foreignRefs] = await Promise.all([
+      const [sessions, foreignRefs] = await Promise.all([
         db
           .select({
             id: supportCaseSessions.sessionId,
@@ -835,6 +843,16 @@ export function supportCaseRoutes(app: FastifyInstance): void {
               siteIds != null ? inArray(chargingStations.siteId, siteIds) : undefined,
             ),
           ),
+        foreignCaseSessionRefs(id, siteIds),
+      ]);
+      // A site-restricted operator does not see the messages that name a
+      // session of another site (refund messages, owner decision 2026-10-09),
+      // left out in SQL so the pages and the total count only visible ones.
+      const messageWhere = and(
+        eq(supportCaseMessages.caseId, id),
+        visibleMessageCondition(foreignRefs),
+      );
+      const [newestFirst, messageCountRows] = await Promise.all([
         db
           .select({
             id: supportCaseMessages.id,
@@ -845,13 +863,17 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             createdAt: supportCaseMessages.createdAt,
           })
           .from(supportCaseMessages)
-          .where(eq(supportCaseMessages.caseId, id))
-          .orderBy(supportCaseMessages.createdAt),
-        foreignCaseSessionRefs(id, siteIds),
+          .where(messageWhere)
+          .orderBy(desc(supportCaseMessages.createdAt), desc(supportCaseMessages.id))
+          .limit(messageLimit)
+          .offset((messagePage - 1) * messageLimit),
+        db.select({ count: count() }).from(supportCaseMessages).where(messageWhere),
       ]);
-      // A site-restricted operator does not see the messages that name a
-      // session of another site (refund messages, owner decision 2026-10-09).
-      const messages = allMessages.filter((m) => !messageReferencesForeignSession(m, foreignRefs));
+      // The page reads oldest first, as the thread does; the filter is a second layer.
+      const messages = newestFirst
+        .filter((m) => !messageReferencesForeignSession(m, foreignRefs))
+        .reverse();
+      const messageTotal = messageCountRows[0]?.count ?? 0;
 
       const messageIds = messages.map((m) => m.id);
       let attachments: Array<{
@@ -889,6 +911,37 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         attachments: attachmentsByMessage.get(m.id) ?? [],
       }));
 
+      // Every file of the thread for the case Attachments card, also those on
+      // messages older than the page returned.
+      const caseAttachmentRows = await db
+        .select({
+          id: supportCaseAttachments.id,
+          messageId: supportCaseAttachments.messageId,
+          fileName: supportCaseAttachments.fileName,
+          fileSize: supportCaseAttachments.fileSize,
+          contentType: supportCaseAttachments.contentType,
+          createdAt: supportCaseAttachments.createdAt,
+          senderType: supportCaseMessages.senderType,
+          body: supportCaseMessages.body,
+        })
+        .from(supportCaseAttachments)
+        .innerJoin(
+          supportCaseMessages,
+          eq(supportCaseAttachments.messageId, supportCaseMessages.id),
+        )
+        .where(eq(supportCaseMessages.caseId, id))
+        .orderBy(supportCaseAttachments.createdAt, supportCaseAttachments.id);
+      const caseAttachments = caseAttachmentRows
+        .filter((a) => !messageReferencesForeignSession(a, foreignRefs))
+        .map((a) => ({
+          id: a.id,
+          messageId: a.messageId,
+          fileName: a.fileName,
+          fileSize: a.fileSize,
+          contentType: a.contentType,
+          createdAt: a.createdAt,
+        }));
+
       const {
         aiConsentDecision,
         aiConsentAt,
@@ -908,7 +961,14 @@ export function supportCaseRoutes(app: FastifyInstance): void {
               noticeVersion: aiConsentNoticeVersion,
             }
           : null;
-      return { ...caseFields, aiConsent, sessions, messages: messagesWithAttachments };
+      return {
+        ...caseFields,
+        aiConsent,
+        sessions,
+        messages: messagesWithAttachments,
+        messageTotal,
+        attachments: caseAttachments,
+      };
     },
   );
 

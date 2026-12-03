@@ -33,7 +33,7 @@ vi.mock('@/lib/timezone', async (importOriginal) => {
   return { ...actual, useUserTimezone: () => 'UTC' };
 });
 
-import { Conformance } from '../Conformance';
+import { Conformance, CONFORMANCE_RUNS_PAGE_SIZE } from '../Conformance';
 
 function renderPage(): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -162,5 +162,34 @@ describe('Conformance page', () => {
         });
       });
     }
+  });
+
+  it('pages the runs: Next asks for the second page by offset', async () => {
+    const run = {
+      id: 1,
+      ocppVersion: 'ocpp2.1',
+      sutType: 'csms',
+      status: 'completed',
+      totalTests: 10,
+      passed: 10,
+      failed: 0,
+      skipped: 0,
+      errors: 0,
+      notApplicable: 0,
+      durationMs: 1000,
+      createdAt: '2026-10-01T00:00:00Z',
+    };
+    getMock.mockResolvedValue({ data: [run], total: CONFORMANCE_RUNS_PAGE_SIZE + 1 });
+    renderPage();
+    await screen.findByTestId('conformance-run-row-1');
+    expect(getMock).toHaveBeenCalledWith(
+      `/v1/octt/runs?limit=${String(CONFORMANCE_RUNS_PAGE_SIZE)}&offset=0`,
+    );
+    fireEvent.click(screen.getByText('common.next'));
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith(
+        `/v1/octt/runs?limit=${String(CONFORMANCE_RUNS_PAGE_SIZE)}&offset=${String(CONFORMANCE_RUNS_PAGE_SIZE)}`,
+      );
+    });
   });
 });

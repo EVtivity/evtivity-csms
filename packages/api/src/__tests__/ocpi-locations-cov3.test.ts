@@ -96,6 +96,9 @@ vi.mock('drizzle-orm', () => ({
   and: vi.fn((...args: unknown[]) => ({ and: args })),
   inArray: inArrayMock,
   ne: vi.fn((col: unknown, value: unknown) => ({ ne: [col, value] })),
+  or: vi.fn((...args: unknown[]) => ({ or: args })),
+  ilike: vi.fn((col: unknown, value: unknown) => ({ ilike: [col, value] })),
+  count: vi.fn(() => 'count(*)'),
   desc: vi.fn(),
   // The list sort renders its direction with sql.raw.
   sql: Object.assign(vi.fn(), { raw: vi.fn() }),
@@ -176,11 +179,13 @@ describe('OCPI location routes (cov3)', () => {
         { id: SITE_A, name: 'A', address: null, city: null, country: null },
         { id: SITE_B, name: 'B', address: null, city: null, country: null },
       ],
+      [{ count: 2 }],
       [{ id: 1, siteId: SITE_B, isPublished: true, publishToAll: false, ocpiLocationId: 'LOC-B' }],
     ];
     const res = await app.inject({ method: 'GET', url: '/ocpi/locations', headers });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([
+    expect(res.json().total).toBe(2);
+    expect(res.json().data).toEqual([
       expect.objectContaining({
         id: SITE_A,
         isPublished: false,
@@ -194,7 +199,14 @@ describe('OCPI location routes (cov3)', () => {
         ocpiLocationId: 'LOC-B',
       }),
     ]);
-    expect(inArrayMock).not.toHaveBeenCalled();
+    // No site filter for an all-site user; the publish rows of the page only.
+    expect(inArrayMock).not.toHaveBeenCalledWith('sites.id', expect.anything());
+    expect(inArrayMock).toHaveBeenCalledWith('olp.siteId', [SITE_A, SITE_B]);
+  });
+
+  it('refuses a page size above 100', async () => {
+    const res = await app.inject({ method: 'GET', url: '/ocpi/locations?limit=101', headers });
+    expect(res.statusCode).toBe(400);
   });
 
   it('answers 404 for a site in scope that does not exist', async () => {

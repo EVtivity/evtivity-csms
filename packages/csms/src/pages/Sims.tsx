@@ -3,10 +3,11 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
+import { StationIdCombobox } from '@/components/station-id-combobox';
 import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { useToast } from '@/components/ui/toast';
@@ -43,11 +44,6 @@ import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
-
-interface Station {
-  id: string;
-  stationId: string;
-}
 
 /** The reply of `POST /v1/sims/import`. */
 interface SimImportResult {
@@ -138,26 +134,7 @@ function SimsList(): React.JSX.Element {
     [setSearchParams],
   );
 
-  // The station filter lists the first 100 stations; a selected one past them
-  // (a link from a station) is loaded by id, so the filter shows it.
   const filterStationId = filters.stationId ?? '';
-  const { data: stations } = useQuery({
-    queryKey: ['stations', 'filter-options'],
-    queryFn: () => api.get<{ data: Station[]; total: number }>('/v1/stations?limit=100'),
-  });
-  const stationListed =
-    filterStationId === '' || stations?.data.some((s) => s.id === filterStationId);
-  const { data: selectedStation } = useQuery({
-    queryKey: ['stations', filterStationId],
-    queryFn: () => api.get<Station>(`/v1/stations/${filterStationId}`),
-    enabled: stations != null && stationListed !== true,
-  });
-  const stationOptions = useMemo(() => {
-    const list = stations?.data ?? [];
-    return selectedStation != null && !list.some((s) => s.id === selectedStation.id)
-      ? [...list, selectedStation]
-      : list;
-  }, [stations, selectedStation]);
 
   const listSort = useListSort(SIM_SORT_KEYS);
   const extraParams = useMemo(() => {
@@ -331,20 +308,14 @@ function SimsList(): React.JSX.Element {
       </div>
       <div className="space-y-2">
         <Label className="leading-6">{t('sims.filters.station')}</Label>
-        <Select
+        <StationIdCombobox
           aria-label={t('sims.filters.station')}
           value={filterStationId}
-          onChange={(e) => {
-            setFilters({ stationId: e.target.value });
+          placeholder={t('sims.filters.allStations')}
+          onChange={(id) => {
+            setFilters({ stationId: id });
           }}
-        >
-          <option value="">{t('sims.filters.allStations')}</option>
-          {stationOptions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.stationId}
-            </option>
-          ))}
-        </Select>
+        />
       </div>
     </>
   );

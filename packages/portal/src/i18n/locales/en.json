@@ -157,7 +157,8 @@
     "recentSessions": "Recent sessions",
     "unknownStation": "Unknown station",
     "activeSession": "Charging in progress",
-    "scanQr": "Scan QR Code"
+    "scanQr": "Scan QR Code",
+    "viewAllSessions": "View All"
   },
   "sessions": {
     "title": "Charging Sessions",

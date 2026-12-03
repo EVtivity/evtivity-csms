@@ -27,7 +27,10 @@ vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,
 }));
-vi.mock('@/components/support/MessageThread', () => ({ MessageThread: () => null }));
+vi.mock('@/components/support/MessageThread', () => ({
+  CASE_MESSAGE_PAGE_SIZE: 20,
+  MessageThread: () => null,
+}));
 vi.mock('@/components/support/CaseInfoSidebar', () => ({ CaseInfoSidebar: () => null }));
 vi.mock('@/components/support/SupportCaseAiCard', () => ({
   SupportCaseAiBadge: () => null,
@@ -58,6 +61,8 @@ const CASE = {
   updatedAt: '2026-10-20T10:00:00Z',
   resolvedAt: null,
   messages: [],
+  messageTotal: 0,
+  attachments: [],
   sessions: [
     {
       id: 'ses_1',
@@ -81,7 +86,7 @@ const PAYMENT = {
 beforeEach(() => {
   perms.clear();
   getMock.mockImplementation((url: string) => {
-    if (url === '/v1/support-cases/case_1') return Promise.resolve(CASE);
+    if (url === '/v1/support-cases/case_1?page=1&limit=20') return Promise.resolve(CASE);
     if (url === '/v1/sessions/ses_1/payment') return Promise.resolve(PAYMENT);
     if (url.startsWith('/v1/users')) return Promise.resolve({ data: [] });
     if (url === '/v1/security/public') return Promise.resolve({ supportAiEnabled: false });

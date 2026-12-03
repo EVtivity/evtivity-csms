@@ -192,8 +192,9 @@ describe('SecurityEventsCard', () => {
     await waitFor(() => {
       expect(state.requested).toContain('/v1/dashboard/security-events?range=30d&page=1&limit=20');
     });
-    const site = await screen.findByLabelText('dashboard.securityEvents.site');
-    fireEvent.change(site, { target: { value: 'sit_b' } });
+    // The site filter searches the sites; its first results open on focus.
+    fireEvent.focus(await screen.findByLabelText('dashboard.securityEvents.site'));
+    fireEvent.click(await screen.findByRole('option', { name: 'South' }));
     fireEvent.change(screen.getByLabelText('dashboard.securityEvents.severity'), {
       target: { value: 'high' },
     });

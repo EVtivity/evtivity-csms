@@ -706,6 +706,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     rateUnitRows,
     unitBudgetRows,
     limitCheckRows,
+    endedSessionRows,
   ] = await Promise.all([
     db
       .select({
@@ -835,6 +836,19 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         ),
       )
       .groupBy(stationLimitChecks.stationId),
+    db
+      .select({
+        evseDbId: chargingSessions.evseId,
+        endedAt: sql<Date | string>`max(${chargingSessions.endedAt})`,
+      })
+      .from(chargingSessions)
+      .where(
+        and(
+          inArray(chargingSessions.stationId, stationDbIds),
+          gte(chargingSessions.endedAt, since),
+        ),
+      )
+      .groupBy(chargingSessions.evseId),
   ]);
   const limitChecks = new Map(
     limitCheckRows.map((r) => [r.stationId, { open: r.open, pendingTestProfiles: r.pending }]),
@@ -898,10 +912,11 @@ export async function getSitePowerStatus(siteId: string): Promise<{
   // the overall most-recent map, rows with a phase populate the per-phase
   // map. desc(timestamp) ordering above guarantees first-row-wins per
   // (station, [phase]) bucket.
-  const powerRows = allPowerValues.filter((r) => r.measurand !== 'Current.Import');
+  const readings = withoutEndedSessionReadings(allPowerValues, activeSessions, endedSessionRows);
+  const powerRows = readings.filter((r) => r.measurand !== 'Current.Import');
   const powerValues = powerRows.filter((r) => r.phase == null);
   const phasePowerValues = powerRows.filter((r) => r.phase != null);
-  const currentRows = allPowerValues.filter((r) => r.measurand === 'Current.Import');
+  const currentRows = readings.filter((r) => r.measurand === 'Current.Import');
   const evseCurrentA = latestEvsePhaseCurrentA(currentRows);
   // When each EVSE's readings were taken: a cut counts as followed only from a later one.
   const evseCurrentAtMs = latestEvsePhaseCurrentAtMs(currentRows);
@@ -1110,6 +1125,34 @@ export async function getSitePowerStatus(siteId: string): Promise<{
  * (N) and any other phase value never count. Rows newest first; a reading
  * without an EVSE belongs to no session and is left out.
  */
+/**
+ * Drops the readings an EVSE took before its last session ended while it has no active
+ * session: the car stopped drawing, so a reading from the session would count a finished
+ * session's power in the station draw for the rest of the reading window. Readings
+ * without an EVSE, of an EVSE with an active session, or taken after the end stay.
+ */
+export function withoutEndedSessionReadings<
+  R extends { evseDbId: string | null; timestamp: Date | string },
+>(
+  rows: readonly R[],
+  activeSessions: readonly { evseDbId: string | null }[],
+  endedSessions: readonly { evseDbId: string | null; endedAt: Date | string | null }[],
+): R[] {
+  const active = new Set(activeSessions.map((s) => s.evseDbId).filter((id) => id != null));
+  const endedAtMs = new Map<string, number>();
+  for (const s of endedSessions) {
+    if (s.evseDbId == null || s.endedAt == null) continue;
+    const ms = new Date(s.endedAt).getTime();
+    if (Number.isFinite(ms))
+      endedAtMs.set(s.evseDbId, Math.max(endedAtMs.get(s.evseDbId) ?? ms, ms));
+  }
+  return rows.filter((row) => {
+    if (row.evseDbId == null || active.has(row.evseDbId)) return true;
+    const end = endedAtMs.get(row.evseDbId);
+    return end == null || new Date(row.timestamp).getTime() > end;
+  });
+}
+
 /**
  * When the readings `latestEvsePhaseCurrentA` takes for each EVSE were taken,
  * epoch ms: the oldest of its phase readings (every phase must be that new).

@@ -15,7 +15,7 @@ import { Map as MapIcon, RotateCcw } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Select } from '@/components/ui/select';
+import { SiteCombobox } from '@/components/site-combobox';
 import { EmptyState } from '@/components/ui/content-state';
 import { LoadingLogo } from '@/components/loading-logo';
 import { LoadErrorRetry } from '@/components/charts/ChartBody';
@@ -111,12 +111,9 @@ export function SiteLayoutWidget({
   const siteId = chosenId ?? fallback?.id ?? '';
   const view = useSiteLayoutView(siteId, onScreen);
   const insights = useLayoutInsights(siteId, onScreen);
-  const siteName = options.find((s) => s.id === siteId)?.name ?? view.siteName ?? siteId;
-  // A chosen site past the first 100 is still listed, under its own name.
-  const listed =
-    siteId !== '' && !options.some((s) => s.id === siteId)
-      ? [...options, { id: siteId, name: siteName, stationCount: 0 }]
-      : options;
+  const siteName = options.find((s) => s.id === siteId)?.name ?? view.siteName ?? undefined;
+  // Clearing the site opens the search; the shown site stays until another is picked.
+  const [picking, setPicking] = useState(false);
 
   const header = (
     <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
@@ -124,22 +121,22 @@ export function SiteLayoutWidget({
         {t('dashboard.siteLayout.title')}
         <InfoTooltip content={<div className="max-w-56">{t('dashboard.siteLayout.info')}</div>} />
       </CardTitle>
-      {listed.length > 0 && (
+      {siteId !== '' && (
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-          <Select
+          <SiteCombobox
             aria-label={t('dashboard.siteLayout.siteLabel')}
             className="col-span-2 sm:w-64"
-            value={siteId}
-            onChange={(e) => {
-              onSiteChange(e.target.value);
+            value={picking ? '' : siteId}
+            valueLabel={siteName}
+            onChange={(id) => {
+              if (id === '') {
+                setPicking(true);
+                return;
+              }
+              setPicking(false);
+              onSiteChange(id);
             }}
-          >
-            {listed.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
+          />
           {webgl && view.stations.length > 0 && (
             <Button
               type="button"

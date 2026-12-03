@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { Badge } from '@/components/ui/badge';
+import { buttonVariants } from '@/components/ui/button';
 import {
   Card,
   CardContent,
+  CardFooter,
   CardHeader,
   CardList,
   CardListLink,
@@ -21,6 +24,8 @@ interface FleetInvoicesWidgetProps {
   invoices: FleetSummaryInvoice[];
   actions?: React.ReactNode;
   state?: QueryState;
+  /** The page with every invoice of the fleet shown (its Billing tab); no link without one. */
+  viewAllTo?: string | undefined;
 }
 
 /** The latest fleet invoices and credit notes of the fleets the Dashboard shows. */
@@ -28,6 +33,7 @@ export function FleetInvoicesWidget({
   invoices,
   actions,
   state,
+  viewAllTo,
 }: FleetInvoicesWidgetProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -73,6 +79,17 @@ export function FleetInvoicesWidget({
           </CardList>
         </ChartBody>
       </CardContent>
+      {viewAllTo != null && (
+        <CardFooter variant="divided">
+          <Link
+            to={viewAllTo}
+            className={buttonVariants({ variant: 'link', size: 'xs' })}
+            data-testid="fleet-invoices-view-all"
+          >
+            {t('dashboard.fleet.viewAllInvoices')}
+          </Link>
+        </CardFooter>
+      )}
     </Card>
   );
 }

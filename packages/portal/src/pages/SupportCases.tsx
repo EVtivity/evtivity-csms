@@ -1,10 +1,11 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { fromParent } from '@/hooks/use-back-to-parent';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { CreateButton } from '@/components/create-button';
 import { PageHeader } from '@/components/PageHeader';
@@ -14,6 +15,10 @@ import { formatDate } from '@/lib/utils';
 import { ACTIVATABLE_FOCUS_CLASS } from '@/lib/activatable';
 import { useDriverTimezone } from '@/lib/timezone';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { Pagination } from '@/components/ui/pagination';
+
+/** Support cases per page. */
+export const SUPPORT_CASES_PAGE_SIZE = 10;
 
 interface SupportCase {
   id: string;
@@ -56,12 +61,23 @@ export function SupportCases(): React.JSX.Element {
   const navigate = useNavigate();
   const timezone = useDriverTimezone();
 
+  const [page, setPage] = useState(1);
+
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['portal-support-cases'],
-    queryFn: () => api.get<PaginatedResponse>('/v1/portal/support-cases?limit=50'),
+    queryKey: ['portal-support-cases', page],
+    queryFn: () =>
+      api.get<PaginatedResponse>(
+        `/v1/portal/support-cases?page=${String(page)}&limit=${String(SUPPORT_CASES_PAGE_SIZE)}`,
+      ),
+    placeholderData: keepPreviousData,
   });
 
   const cases = data?.data ?? [];
+  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / SUPPORT_CASES_PAGE_SIZE));
+  // The list shrank past the current page: step back to the last page.
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   return (
     <div className="space-y-4">
@@ -115,6 +131,8 @@ export function SupportCases(): React.JSX.Element {
           </Card>
         </Link>
       ))}
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );
 }

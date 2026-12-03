@@ -61,7 +61,7 @@ getMock.mockImplementation((path: string) => {
   if (path.startsWith('/v1/portal/support-cases?')) {
     return Promise.resolve({ data: [supportCase('c1'), supportCase('c2')], total: 2 });
   }
-  const id = path.split('/').pop() ?? '';
+  const id = path.split('?')[0]?.split('/').pop() ?? '';
   return Promise.resolve(supportCase(id));
 });
 

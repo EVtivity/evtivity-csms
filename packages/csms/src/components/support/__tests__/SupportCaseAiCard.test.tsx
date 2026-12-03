@@ -111,6 +111,9 @@ describe('operator view of the driver AI step (TC-AI-DR-UI-04)', () => {
       <QueryClientProvider client={client}>
         <MessageThread
           caseId="case-1"
+          messagePage={1}
+          messageTotalPages={1}
+          onMessagePageChange={vi.fn()}
           timezone="UTC"
           s3Configured={false}
           supportAiEnabled={false}

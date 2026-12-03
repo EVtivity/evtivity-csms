@@ -1796,7 +1796,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     (f) => `${sit(f)}/simulation`,
     'SITE_NOT_FOUND',
     {
-      body: () => ({ cars: 1, runMinutes: 15 }),
+      body: (_f, w) => ({ driverId: w.driver, cars: 1, runMinutes: 15 }),
       // The fixture site has no online simulator station: past the site check the start is refused.
       control: {
         status: 409,
