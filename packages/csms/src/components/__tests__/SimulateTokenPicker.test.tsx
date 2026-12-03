@@ -108,6 +108,18 @@ describe('SimulateTokenPicker', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('scrolls the card list inside the dialog and keeps the driver search in view', async () => {
+    renderPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'simulate.pickDriverCard' }));
+    await screen.findByRole('button', { name: /SIMTEST-0001/ });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('max-h-[90dvh]');
+    const cards = screen.getByTestId('simulate-driver-cards');
+    expect(cards.hasAttribute('data-dialog-body')).toBe(true);
+    expect(cards.className).toContain('overflow-y-auto');
+    expect(cards.contains(screen.getByLabelText('simulate.driver'))).toBe(false);
+  });
+
   it("lists another driver's cards once picked", async () => {
     const onPick = renderPicker();
     fireEvent.click(screen.getByRole('button', { name: 'simulate.pickDriverCard' }));

@@ -7,7 +7,13 @@ import { useQuery } from '@tanstack/react-query';
 import { UserSearch } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { DriverCombobox } from '@/components/driver-combobox';
@@ -91,7 +97,7 @@ export function SimulateTokenPicker({
         <UserSearch className="h-4 w-4" />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent scrollable>
           <DialogHeader>
             <DialogTitle>{t('simulate.pickDriverCard')}</DialogTitle>
           </DialogHeader>
@@ -100,7 +106,8 @@ export function SimulateTokenPicker({
             <DriverCombobox id="simulate-driver" value={driver} onSelect={setPicked} />
           </div>
           {driver != null && (
-            <div className="space-y-2" data-testid="simulate-driver-cards">
+            // Only the card list scrolls: the title and the driver search stay in view.
+            <DialogBody className="space-y-2" data-testid="simulate-driver-cards">
               {tokens.isLoading ? (
                 <LoadingState />
               ) : tokens.isError ? (
@@ -136,7 +143,7 @@ export function SimulateTokenPicker({
                   })}
                 </ul>
               )}
-            </div>
+            </DialogBody>
           )}
         </DialogContent>
       </Dialog>
