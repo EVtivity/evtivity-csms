@@ -537,15 +537,16 @@ export async function seedFleetBillingDemo(
     });
   }
 
-  for (const [invoiceId, list, sign] of [
-    [demo.creditedInvoiceId, credited, 1],
-    [demo.creditNoteId, credited, -1],
-    [demo.invoiceId, invoiced, 1],
+  for (const [invoiceId, list, sign, status] of [
+    [demo.creditedInvoiceId, credited, 1, 'credited'],
+    [demo.creditNoteId, credited, -1, 'issued'],
+    [demo.invoiceId, invoiced, 1, 'issued'],
   ] as const) {
     await insertDemoLineItems(sql, invoiceId, lineSessions(list), sign, {
       stationName: place.stationName,
       taxRate: TAX_RATE,
     });
+    await issueDemoInvoice(sql, invoiceId, status);
   }
 
   return inserted;
@@ -819,10 +820,11 @@ function sessionTaxLines(costCents: number, taxRate: number): TaxLine[] {
 }
 
 /**
- * Inserts a demo account invoice or credit note when its id does not exist
- * yet. The number comes from the gap-free counter in the same transaction as
- * the insert, so a rerun allocates nothing and a concurrent seed that wins
- * the insert gives the number back.
+ * Inserts a demo account invoice or credit note as a draft when its id does not
+ * exist yet; `issueDemoInvoice` gives it `values.status` once its sessions and
+ * lines exist (the lines of an issued invoice are frozen). The number comes from
+ * the gap-free counter in the same transaction as the insert, so a rerun
+ * allocates nothing and a concurrent seed that wins the insert gives the number back.
  */
 export async function insertDemoInvoice(
   sql: postgres.Sql,
@@ -849,7 +851,7 @@ export async function insertDemoInvoice(
           credit_reason, issued_at, due_at, currency, subtotal_cents, tax_cents, total_cents,
           fleet_id, period_start, period_end, bill_to, language, sent_at, created_at, updated_at,
           driver_id, member_billed)
-        VALUES (${id}, ${number}, ${values.status}, ${values.kind},
+        VALUES (${id}, ${number}, 'draft', ${values.kind},
           ${values.creditedInvoiceId}, ${values.creditReason}, ${issuedAt}::timestamptz,
           ${dueAt}::timestamptz, ${values.currency}, ${signed(totals.netCents, sign)},
           ${signed(totals.taxCents, sign)}, ${signed(totals.grossCents, sign)}, ${values.fleetId},
@@ -866,6 +868,18 @@ export async function insertDemoInvoice(
     // A concurrent seed inserted this invoice; the rollback gave its number back.
     if (!(err instanceof DemoInvoiceExists)) throw err;
   }
+}
+
+/**
+ * Gives a demo invoice written as a draft by `insertDemoInvoice` its final status,
+ * after its lines. An invoice an earlier seed already issued stays as it is.
+ */
+export async function issueDemoInvoice(
+  sql: postgres.Sql,
+  id: string,
+  status: DemoInvoiceValues['status'],
+): Promise<void> {
+  await sql`UPDATE invoices SET status = ${status} WHERE id = ${id} AND status = 'draft'`;
 }
 
 /** A completed account session of a demo fleet. */

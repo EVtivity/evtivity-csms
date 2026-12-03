@@ -1584,3 +1584,13 @@ DELETE FROM "settings" WHERE "key" IN (
   'ocpp.commandRetryMaxDelayMs'
 );
 -- end of unused settings block
+--> statement-breakpoint
+-- v0.1.53 maintenance message block (2026-12-03): migration 0059 stored a default with
+-- {{endTime}}, which the server renders as a raw ISO time. Only the untouched default moves
+-- to the package default, so an operator's own message stays.
+UPDATE "settings"
+SET "value" = '"This site is temporarily unavailable for maintenance. {{reason}}"'::jsonb,
+    "updated_at" = now()
+WHERE "key" = 'maintenance.defaultMessageTemplate'
+  AND "value" = '"This site is temporarily unavailable for maintenance until {{endTime}}. {{reason}}"'::jsonb;
+-- end of maintenance message block

@@ -131,7 +131,7 @@
     "unnamedUser": "未命名使用者",
     "unnamedTemplate": "未命名範本",
     "unnamedReservation": "未命名預約",
-    "unnamedDriver": "未命名駕駛人"
+    "unnamedDriver": "未命名駕駛員"
   },
   "status": {
     "online": "線上",
@@ -3081,9 +3081,9 @@
       "filtered": "沒有符合這些篩選條件的工作階段。"
     },
     "invitations": {
-      "invite": "邀請駕駛",
-      "inviteTitle": "邀請駕駛",
-      "inviteDescription": "輸入駕駛的電子郵件地址。擁有入口網站帳戶的駕駛會在駕駛入口網站中收到邀請，可接受或拒絕。其他人會收到建立帳戶並加入車隊的連結。邀請在 7 天後過期。",
+      "invite": "邀請駕駛員",
+      "inviteTitle": "邀請駕駛員",
+      "inviteDescription": "輸入駕駛員的電子郵件地址。擁有入口網站帳戶的駕駛員會在駕駛員入口網站中收到邀請，可接受或拒絕。其他人會收到建立帳戶並加入車隊的連結。邀請在 7 天後過期。",
       "send": "傳送邀請",
       "sent": "邀請已傳送",
       "sendFailed": "無法傳送邀請。",
@@ -3094,7 +3094,7 @@
         "fleet": "此車隊在過去 24 小時內已寄出 {{max}} 份邀請。{{time}} 之後可以繼續寄送。"
       },
       "title": "邀請",
-      "description": "加入此車隊的已傳送邀請。待處理的邀請在駕駛接受或拒絕、被撤銷或過期之前一直有效。",
+      "description": "加入此車隊的已傳送邀請。待處理的邀請在駕駛員接受或拒絕、被撤銷或過期之前一直有效。",
       "empty": "尚未傳送任何邀請。",
       "invitedBy": "邀請人",
       "sentAt": "傳送時間",
@@ -3103,7 +3103,7 @@
       "revoked": "邀請已撤銷",
       "revokeFailed": "無法撤銷邀請。",
       "revokeTitle": "撤銷邀請",
-      "revokeConfirm": "邀請連結將失效，駕駛將無法再接受邀請。",
+      "revokeConfirm": "邀請連結將失效，駕駛員將無法再接受邀請。",
       "status": {
         "pending": "待處理",
         "accepted": "已接受",
@@ -3117,7 +3117,7 @@
       "description": "記入此車隊帳戶的充電的限制。超過限制的充電會被拒絕，進行中的充電達到電量或消費限制時會停止。用信用卡支付的充電不計入。",
       "editTitle": "編輯使用限制",
       "daily": "每日充電次數限制",
-      "dailyHint": "車隊司機在一個日曆日內最多可以開始的帳戶充電次數。留空表示不限制。",
+      "dailyHint": "車隊駕駛員在一個日曆日內最多可以開始的帳戶充電次數。留空表示不限制。",
       "concurrent": "同時充電次數限制",
       "concurrentHint": "車隊最多可以同時進行的帳戶充電次數。留空表示不限制。",
       "energy": "每月電量限制 (kWh)",
@@ -4598,12 +4598,12 @@
       "tooLong": "訊息最多 {{max}} 個字元。"
     },
     "portalRegistration": {
-      "tab": "駕駛註冊",
-      "title": "駕駛註冊",
-      "description": "選擇駕駛是否可以自行建立帳戶。",
-      "enabled": "允許駕駛註冊",
-      "enabledDesc": "允許駕駛在駕駛入口網站和行動應用程式中自行建立帳戶。此設定關閉時，駕駛無法註冊，由營運人員建立駕駛帳戶。",
-      "offEffect": "駕駛將無法再自行建立帳戶。現有駕駛仍可登入。"
+      "tab": "駕駛員註冊",
+      "title": "駕駛員註冊",
+      "description": "選擇駕駛員是否可以自行建立帳戶。",
+      "enabled": "允許駕駛員註冊",
+      "enabledDesc": "允許駕駛員在駕駛員入口網站和行動應用程式中自行建立帳戶。此設定關閉時，駕駛員無法註冊，由營運人員建立駕駛員帳戶。",
+      "offEffect": "駕駛員將無法再自行建立帳戶。現有駕駛員仍可登入。"
     },
     "smartChargingDefaults": {
       "title": "ISO 15118 充電曲線",
@@ -5057,7 +5057,7 @@
     "FLEET_INVITATION_NOT_FOUND": "找不到該車隊邀請。",
     "FLEET_INVITATION_NOT_PENDING": "此邀請已不再有效。它已被接受、拒絕、撤銷或已過期。",
     "FLEET_INVITATION_RATE_LIMITED": "傳送的邀請過多。請稍後再試。",
-    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此電子郵件的帳戶已存在。請登入駕駛入口網站接受邀請。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此電子郵件的帳戶已存在。請登入駕駛員入口網站接受邀請。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有舊版本的處理程序處於連線狀態。請完成升級後再變更車隊計費。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未執行版本檢查，無法確認升級。請檢查 Worker 是否正在執行，然後再變更車隊計費。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自動開立發票和寄送發票電子郵件需要車隊至少有一個帳單聯絡人。",
@@ -5416,7 +5416,7 @@
     "LIMIT_CHECK_CONFIRMATION_REQUIRED": "請確認在未完整檢查設定檔的情況下傳送。",
     "LIMIT_CHECK_STATION_NOT_IDLE": "充電樁不是閒置狀態：每個連接器都必須回報可用。",
     "LIMIT_CHECK_NO_PROFILE_ID": "充電樁沒有可用於測試限制的空閒設定檔 ID。",
-    "LIMIT_CHECK_NOT_NEWEST": "只能套用最新完成的檢查，且須在充電樁目前的韌體和 OCPP 版本上執行。",
+    "LIMIT_CHECK_NOT_NEWEST": "只能套用最新完成的檢查，且須在充電樁目前的固件和 OCPP 版本上執行。",
     "STATION_NOT_ON_SITE": "充電樁未關聯充電站。",
     "LIMIT_CHECK_METHOD_NOT_PASSED": "此充電限值檢查未通過該方法。",
     "LOAD_LIMIT_METHOD_NEEDS_STATION_MODE": "此充電站有單元熔斷器額定值，且由 EVtivity 限制每個 EVSE，因此只能使用 EVSE 預設限值。要使用整站限值，請讓充電樁自行分配到各 EVSE。",
@@ -6430,7 +6430,7 @@
     "evseLimitIdleReason": "空閒",
     "stations": "充電樁",
     "unitBudget": "熔絲額定值",
-    "balancingModeHint": "充電樁共用一個限制會傳送一個設定檔，由充電樁韌體以自己的方式在充電接口之間分配。每個充電接口個別限制會向每個正在充電的接口各傳送一個設定檔，由負載管理直接保持每個限制。",
+    "balancingModeHint": "充電樁共用一個限制會傳送一個設定檔，由充電樁固件以自己的方式在充電接口之間分配。每個充電接口個別限制會向每個正在充電的接口各傳送一個設定檔，由負載管理直接保持每個限制。",
     "limitMethodHint": "由哪個 OCPP 充電設定檔承載該充電樁的限值。ChargingStationMaxProfile（OCPP 1.6 中為 ChargePointMaxProfile）是整個充電樁的一個限值；選擇每個 EVSE 個別限值時，每個充電工作階段還會獲得一個 TxProfile。TxDefaultProfile 是每個 EVSE 的一個限值：大多數充電樁使用 Stack Level 1，拒絕 Stack Level 1 的充電樁使用 Stack Level 0。執行充電限值檢查，查看該充電樁遵循哪些設定檔。",
     "priorityHint": "當供電無法涵蓋每個充電樁時，編號較大的充電樁優先獲得電力。10 為最高優先級。",
     "minPowerHint": "僅適用於直流 EVSE。當負載管理限制充電站時，此充電樁上的直流工作階段保留的最低功率；交流工作階段保持 6 A 的下限。負載管理在計算限值時將它當作下限，因此該值本身不會出現在設定檔裡。留空表示不設最低值。",
@@ -6535,7 +6535,7 @@
       "allocation": "分配"
     },
     "live": {
-      "description": "每個有充電工作階段的充電樁的即時情況：負載管理為其設定的限值、決定限值的原因，以及每個工作階段的費率和駕駛人。",
+      "description": "每個有充電工作階段的充電樁的即時情況：負載管理為其設定的限值、決定限值的原因，以及每個工作階段的費率和駕駛員。",
       "noActive": "沒有充電樁正在充電。",
       "stationPriority": "優先順序 {{priority}}",
       "heldBy": "限值原因：{{reason}}",
@@ -6544,7 +6544,7 @@
       "limit": "限值",
       "reason": "原因",
       "tariff": "費率",
-      "driver": "駕駛人",
+      "driver": "駕駛員",
       "started": "開始時間",
       "paused": "已暫停",
       "tariffPriority": "負載管理優先順序 {{priority}}",
@@ -6552,7 +6552,7 @@
     },
     "simulation": {
       "title": "自動模擬",
-      "description": "模擬車輛使用您選擇的駕駛的 RFID 卡在本充電站的模擬充電樁充電：每輛車充電 5 到 30 分鐘後離開，由另一輛車接替，直到執行結束。執行需要充電站只有模擬充電樁，且未發布給漫遊合作夥伴。工作階段按充電站費率計費，充電站沒有費率時免費。",
+      "description": "模擬車輛使用您選擇的駕駛員的 RFID 卡在本充電站的模擬充電樁充電：每輛車充電 5 到 30 分鐘後離開，由另一輛車接替，直到執行結束。執行需要充電站只有模擬充電樁，且未發布給漫遊合作夥伴。工作階段按充電站費率計費，充電站沒有費率時免費。",
       "cars": "同時車輛數",
       "carsHint": "同時充電的模擬車輛數，最多 {{evses}} 輛，模擬器充電樁的每個 EVSE 一輛。",
       "carsRange": "請輸入 1 到 {{evses}} 的整數。",
@@ -6569,11 +6569,11 @@
       "reasonNoStations": "此充電站沒有模擬器充電樁。",
       "reasonOffline": "此充電站沒有上線的模擬器充電樁。請啟動模擬器後重試。",
       "reasonLivePayments": "支付提供商處理真實付款，因此無法執行模擬。請使用模擬提供商或測試帳戶。",
-      "driver": "駕駛",
-      "driverHint": "模擬車輛使用該駕駛的有效 RFID 卡充電，每張 RFID 卡同一時間只用於一輛車。這些工作階段計為該駕駛的工作階段。",
-      "driverRequired": "請選擇一位駕駛。",
-      "noDriverCards": "該駕駛沒有有效的 RFID 卡。請新增一張，或選擇其他駕駛。",
-      "carsHintDriver": "同時充電的模擬車輛數量：最多為模擬充電樁的 {{evses}} 個 EVSE 和該駕駛的 {{cards}} 張有效 RFID 卡，因為每張 RFID 卡同一時間只為一輛車充電。",
+      "driver": "駕駛員",
+      "driverHint": "模擬車輛使用該駕駛員的有效 RFID 卡充電，每張 RFID 卡同一時間只用於一輛車。這些工作階段計為該駕駛員的工作階段。",
+      "driverRequired": "請選擇一位駕駛員。",
+      "noDriverCards": "該駕駛員沒有有效的 RFID 卡。請新增一張，或選擇其他駕駛員。",
+      "carsHintDriver": "同時充電的模擬車輛數量：最多為模擬充電樁的 {{evses}} 個 EVSE 和該駕駛員的 {{cards}} 張有效 RFID 卡，因為每張 RFID 卡同一時間只為一輛車充電。",
       "reasonRealStations": "該充電站有非模擬充電樁。模擬只能在只有模擬充電樁的充電站執行。",
       "reasonRoamingPublished": "該充電站已發布給漫遊合作夥伴。請在漫遊位置頁面取消發布後再執行模擬。"
     }

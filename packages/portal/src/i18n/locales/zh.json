@@ -750,7 +750,7 @@
     "FLEET_INVITATION_NOT_FOUND": "未找到该车队邀请。",
     "FLEET_INVITATION_NOT_PENDING": "此邀请已不再有效。它已被接受、拒绝、撤销或已过期。",
     "FLEET_INVITATION_RATE_LIMITED": "发送的邀请过多。请稍后再试。",
-    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此电子邮件的账户已存在。请登录司机门户接受邀请。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此电子邮件的账户已存在。请登录驾驶员门户接受邀请。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有旧版本的进程处于连接状态。请完成升级后再更改车队计费。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未运行版本检查，无法确认升级。请检查 Worker 是否正在运行，然后再更改车队计费。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自动开具发票和发送发票邮件需要车队至少有一个账单联系人。",
@@ -1764,7 +1764,7 @@
     "invalidLink": "此邀请链接无效。它已被使用、撤销或已过期。",
     "askAgain": "请向您的车队管理员索取新的邀请。",
     "registered": "您的账户已就绪，并已加入 {{fleet}}。请登录开始充电。",
-    "signInToAccept": "{{email}} 已有司机账户。请登录并在“车队邀请”页面接受邀请。",
+    "signInToAccept": "{{email}} 已有驾驶员账户。请登录并在“车队邀请”页面接受邀请。",
     "createAndJoin": "创建账户并加入",
     "firstNameRequired": "请输入您的名字。",
     "lastNameRequired": "请输入您的姓氏。"

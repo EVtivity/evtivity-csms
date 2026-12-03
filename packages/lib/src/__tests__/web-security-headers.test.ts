@@ -25,6 +25,20 @@ function locations(conf: string): Array<{ match: string; body: string }> {
   }));
 }
 
+describe('csms module scripts', () => {
+  // The stock nginx mime.types has no .mjs entry: the pdf.js worker of the invoice preview went
+  // out as application/octet-stream and the browser refused it ("The preview could not be drawn").
+  it.each(['nginx.conf', 'nginx.dev.conf'])('%s serves .mjs assets as JavaScript', (file) => {
+    const conf = readFileSync(join(ROOT, 'packages', 'csms', file), 'utf8');
+    const assets = /location \/assets\/ \{([\s\S]*?)\n {4}\}/.exec(conf)?.[1] ?? '';
+    const mjs = /location ~ \\\.mjs\$ \{([\s\S]*?)\n {8}\}/.exec(assets)?.[1] ?? '';
+    expect(mjs).toContain('types { }');
+    expect(mjs).toContain('default_type application/javascript;');
+    expect(mjs).toContain(`include ${SNIPPET_PATH};`);
+    expect(mjs).toContain('add_header Cache-Control "public, immutable";');
+  });
+});
+
 describe.each(['csms', 'portal'])('%s security headers', (app) => {
   const read = (file: string): string => readFileSync(join(ROOT, 'packages', app, file), 'utf8');
 

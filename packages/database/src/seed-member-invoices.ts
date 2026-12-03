@@ -10,6 +10,7 @@ import {
   insertDemoAccountSession,
   insertDemoInvoice,
   insertDemoLineItems,
+  issueDemoInvoice,
   loadDemoStationPlace,
   monthBounds,
   pad,
@@ -353,15 +354,16 @@ export async function seedMemberInvoiceDemo(
     });
   }
 
-  for (const [invoiceId, list, sign] of [
-    [demo.invoiceId, invoiced, 1],
-    [demo.creditedInvoiceId, credited, 1],
-    [demo.creditNoteId, credited, -1],
+  for (const [invoiceId, list, sign, status] of [
+    [demo.invoiceId, invoiced, 1, 'issued'],
+    [demo.creditedInvoiceId, credited, 1, 'credited'],
+    [demo.creditNoteId, credited, -1, 'issued'],
   ] as const) {
     await insertDemoLineItems(sql, invoiceId, lineSessions(list), sign, {
       stationName: place.stationName,
       taxRate: TAX_RATE,
     });
+    await issueDemoInvoice(sql, invoiceId, status);
   }
 
   return inserted;

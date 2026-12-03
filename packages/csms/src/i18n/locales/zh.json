@@ -3081,9 +3081,9 @@
       "filtered": "没有符合这些筛选条件的会话。"
     },
     "invitations": {
-      "invite": "邀请司机",
-      "inviteTitle": "邀请司机",
-      "inviteDescription": "输入司机的电子邮件地址。拥有门户账户的司机会在司机门户中收到邀请，可接受或拒绝。其他人会收到创建账户并加入车队的链接。邀请在 7 天后过期。",
+      "invite": "邀请驾驶员",
+      "inviteTitle": "邀请驾驶员",
+      "inviteDescription": "输入驾驶员的电子邮件地址。拥有门户账户的驾驶员会在驾驶员门户中收到邀请，可接受或拒绝。其他人会收到创建账户并加入车队的链接。邀请在 7 天后过期。",
       "send": "发送邀请",
       "sent": "邀请已发送",
       "sendFailed": "无法发送邀请。",
@@ -3094,7 +3094,7 @@
         "fleet": "此车队在过去 24 小时内已发送 {{max}} 个邀请。{{time}} 之后可以继续发送。"
       },
       "title": "邀请",
-      "description": "加入此车队的已发送邀请。待处理的邀请在司机接受或拒绝、被撤销或过期之前一直有效。",
+      "description": "加入此车队的已发送邀请。待处理的邀请在驾驶员接受或拒绝、被撤销或过期之前一直有效。",
       "empty": "尚未发送任何邀请。",
       "invitedBy": "邀请人",
       "sentAt": "发送时间",
@@ -3103,7 +3103,7 @@
       "revoked": "邀请已撤销",
       "revokeFailed": "无法撤销邀请。",
       "revokeTitle": "撤销邀请",
-      "revokeConfirm": "邀请链接将失效，司机将无法再接受邀请。",
+      "revokeConfirm": "邀请链接将失效，驾驶员将无法再接受邀请。",
       "status": {
         "pending": "待处理",
         "accepted": "已接受",
@@ -3117,7 +3117,7 @@
       "description": "记入此车队账户的充电的限制。超过限制的充电会被拒绝，进行中的充电达到电量或消费限制时会停止。用信用卡支付的充电不计入。",
       "editTitle": "编辑使用限制",
       "daily": "每日充电次数限制",
-      "dailyHint": "车队司机在一个日历日内最多可以开始的账户充电次数。留空表示不限制。",
+      "dailyHint": "车队驾驶员在一个日历日内最多可以开始的账户充电次数。留空表示不限制。",
       "concurrent": "同时充电次数限制",
       "concurrentHint": "车队最多可以同时进行的账户充电次数。留空表示不限制。",
       "energy": "每月电量限制 (kWh)",
@@ -4598,12 +4598,12 @@
       "tooLong": "消息最多 {{max}} 个字符。"
     },
     "portalRegistration": {
-      "tab": "司机注册",
-      "title": "司机注册",
-      "description": "选择司机是否可以自行创建账户。",
-      "enabled": "允许司机注册",
-      "enabledDesc": "允许司机在司机门户和移动应用中自行创建账户。此设置关闭时，司机无法注册，由运营人员创建司机账户。",
-      "offEffect": "司机将无法再自行创建账户。现有司机仍可登录。"
+      "tab": "驾驶员注册",
+      "title": "驾驶员注册",
+      "description": "选择驾驶员是否可以自行创建账户。",
+      "enabled": "允许驾驶员注册",
+      "enabledDesc": "允许驾驶员在驾驶员门户和移动应用中自行创建账户。此设置关闭时，驾驶员无法注册，由运营人员创建驾驶员账户。",
+      "offEffect": "驾驶员将无法再自行创建账户。现有驾驶员仍可登录。"
     },
     "smartChargingDefaults": {
       "title": "ISO 15118 充电曲线",
@@ -5057,7 +5057,7 @@
     "FLEET_INVITATION_NOT_FOUND": "未找到该车队邀请。",
     "FLEET_INVITATION_NOT_PENDING": "此邀请已不再有效。它已被接受、拒绝、撤销或已过期。",
     "FLEET_INVITATION_RATE_LIMITED": "发送的邀请过多。请稍后再试。",
-    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此电子邮件的账户已存在。请登录司机门户接受邀请。",
+    "FLEET_INVITATION_ACCOUNT_EXISTS": "使用此电子邮件的账户已存在。请登录驾驶员门户接受邀请。",
     "FLEET_BILLING_OLD_PODS_CONNECTED": "仍有旧版本的进程处于连接状态。请完成升级后再更改车队计费。",
     "FLEET_BILLING_VERSION_CHECK_STALE": "Worker 最近未运行版本检查，无法确认升级。请检查 Worker 是否正在运行，然后再更改车队计费。",
     "FLEET_BILLING_CONTACT_REQUIRED": "自动开具发票和发送发票邮件需要车队至少有一个账单联系人。",
@@ -6552,7 +6552,7 @@
     },
     "simulation": {
       "title": "自动模拟",
-      "description": "模拟车辆使用您选择的司机的 RFID 卡在本充电站的模拟充电桩充电：每辆车充电 5 到 30 分钟后离开，由另一辆车接替，直到运行结束。运行需要充电站只有模拟充电桩，且未发布给漫游合作伙伴。会话按充电站资费计费，充电站没有资费时免费。",
+      "description": "模拟车辆使用您选择的驾驶员的 RFID 卡在本充电站的模拟充电桩充电：每辆车充电 5 到 30 分钟后离开，由另一辆车接替，直到运行结束。运行需要充电站只有模拟充电桩，且未发布给漫游合作伙伴。会话按充电站资费计费，充电站没有资费时免费。",
       "cars": "同时车辆数",
       "carsHint": "同时充电的模拟车辆数，最多 {{evses}} 辆，模拟器充电桩的每个 EVSE 一辆。",
       "carsRange": "请输入 1 到 {{evses}} 的整数。",
@@ -6569,11 +6569,11 @@
       "reasonNoStations": "此充电站没有模拟器充电桩。",
       "reasonOffline": "此充电站没有在线的模拟器充电桩。请启动模拟器后重试。",
       "reasonLivePayments": "支付提供商处理真实付款，因此无法运行模拟。请使用模拟提供商或测试账户。",
-      "driver": "司机",
-      "driverHint": "模拟车辆使用该司机的有效 RFID 卡充电，每张 RFID 卡同一时间只用于一辆车。这些会话计为该司机的会话。",
-      "driverRequired": "请选择一位司机。",
-      "noDriverCards": "该司机没有有效的 RFID 卡。请添加一张，或选择其他司机。",
-      "carsHintDriver": "同时充电的模拟车辆数量：最多为模拟充电桩的 {{evses}} 个 EVSE 和该司机的 {{cards}} 张有效 RFID 卡，因为每张 RFID 卡同一时间只给一辆车充电。",
+      "driver": "驾驶员",
+      "driverHint": "模拟车辆使用该驾驶员的有效 RFID 卡充电，每张 RFID 卡同一时间只用于一辆车。这些会话计为该驾驶员的会话。",
+      "driverRequired": "请选择一位驾驶员。",
+      "noDriverCards": "该驾驶员没有有效的 RFID 卡。请添加一张，或选择其他驾驶员。",
+      "carsHintDriver": "同时充电的模拟车辆数量：最多为模拟充电桩的 {{evses}} 个 EVSE 和该驾驶员的 {{cards}} 张有效 RFID 卡，因为每张 RFID 卡同一时间只给一辆车充电。",
       "reasonRealStations": "该充电站有非模拟充电桩。模拟只能在只有模拟充电桩的充电站运行。",
       "reasonRoamingPublished": "该充电站已发布给漫游合作伙伴。请在漫游位置页面取消发布后再运行模拟。"
     }

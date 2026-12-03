@@ -2952,51 +2952,58 @@ async function seed(): Promise<void> {
     .slice(0, invoiceSessions.length)
     .map((row) => splitGrossByTaxRate(row.finalCostCents, 0.08));
   const invoiceTotals = taxTotals(invoiceTaxLines);
-  const [issuedInvoice] = await db
-    .insert(invoices)
-    .values([
-      {
-        invoiceNumber: `INV-${invoiceMonth(1)}-9001`,
-        driverId: portalDriverId,
-        status: 'issued' as const,
-        issuedAt: new Date(Date.UTC(curYear, curMonth, 1)),
-        dueAt: new Date(Date.UTC(curYear, curMonth, 1) + 30 * 86400000),
-        currency: companyCurrency,
-        subtotalCents: invoiceTotals.netCents,
-        taxCents: invoiceTotals.taxCents,
-        totalCents: invoiceTotals.grossCents,
-      },
-      {
-        invoiceNumber: `INV-${invoiceMonth(2)}-9001`,
-        driverId: portalDriverId,
-        status: 'paid' as const,
-        issuedAt: new Date(Date.UTC(curYear, curMonth - 1, 1)),
-        dueAt: new Date(Date.UTC(curYear, curMonth - 1, 1) + 30 * 86400000),
-        paidAt: new Date(Date.UTC(curYear, curMonth - 1, 1)),
-        currency: companyCurrency,
-        subtotalCents: 3185,
-        taxCents: 255,
-        totalCents: 3440,
-      },
-    ])
-    .returning({ id: invoices.id });
+  // An issued invoice's lines can only be written in the transaction that writes it
+  // (the invoice_line_items_frozen trigger), so the invoice and its lines go in together.
+  const issuedInvoice = await db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(invoices)
+      .values([
+        {
+          invoiceNumber: `INV-${invoiceMonth(1)}-9001`,
+          driverId: portalDriverId,
+          status: 'issued' as const,
+          issuedAt: new Date(Date.UTC(curYear, curMonth, 1)),
+          dueAt: new Date(Date.UTC(curYear, curMonth, 1) + 30 * 86400000),
+          currency: companyCurrency,
+          subtotalCents: invoiceTotals.netCents,
+          taxCents: invoiceTotals.taxCents,
+          totalCents: invoiceTotals.grossCents,
+        },
+        {
+          invoiceNumber: `INV-${invoiceMonth(2)}-9001`,
+          driverId: portalDriverId,
+          status: 'paid' as const,
+          issuedAt: new Date(Date.UTC(curYear, curMonth - 1, 1)),
+          dueAt: new Date(Date.UTC(curYear, curMonth - 1, 1) + 30 * 86400000),
+          paidAt: new Date(Date.UTC(curYear, curMonth - 1, 1)),
+          currency: companyCurrency,
+          subtotalCents: 3185,
+          taxCents: 255,
+          totalCents: 3440,
+        },
+      ])
+      .returning({ id: invoices.id });
+    if (created != null && invoiceSessions.length > 0) {
+      await tx.insert(invoiceLineItems).values(
+        invoiceSessions.map((session, i) => {
+          const row = at(portalSessionRows, i);
+          const line = at(invoiceTaxLines, i);
+          return {
+            invoiceId: created.id,
+            sessionId: session.id,
+            description: `Charging session ${row.transactionId}`,
+            quantity: '1',
+            unitPriceCents: line.netCents,
+            totalCents: line.netCents,
+            taxCents: line.taxCents,
+            taxRate: '0.08',
+          };
+        }),
+      );
+    }
+    return created;
+  });
   if (issuedInvoice != null && invoiceSessions.length > 0) {
-    await db.insert(invoiceLineItems).values(
-      invoiceSessions.map((session, i) => {
-        const row = at(portalSessionRows, i);
-        const line = at(invoiceTaxLines, i);
-        return {
-          invoiceId: issuedInvoice.id,
-          sessionId: session.id,
-          description: `Charging session ${row.transactionId}`,
-          quantity: '1',
-          unitPriceCents: line.netCents,
-          totalCents: line.netCents,
-          taxCents: line.taxCents,
-          taxRate: '0.08',
-        };
-      }),
-    );
     // Claim the billed sessions, as the invoice service does.
     await db
       .update(chargingSessions)

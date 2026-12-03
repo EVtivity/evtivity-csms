@@ -154,7 +154,7 @@ describe('seedFleetBillingDemo', () => {
       const net = own.reduce((sum, l) => sum + (l.values[5] as number), 0);
       const tax = own.reduce((sum, l) => sum + (l.values[6] as number), 0);
       // subtotal, tax and total follow the currency in the VALUES list.
-      expect(header.values.slice(9, 12)).toEqual([net, tax, net + tax]);
+      expect(header.values.slice(8, 11)).toEqual([net, tax, net + tax]);
       expect(own[0]?.values[8]).toMatchObject({
         kind: 'session',
         driverName: expect.any(String),
@@ -162,7 +162,28 @@ describe('seedFleetBillingDemo', () => {
       });
     }
     const [credited, creditNote] = headers;
-    expect(creditNote?.values[11]).toBe(-(credited?.values[11] as number));
+    expect(creditNote?.values[10]).toBe(-(credited?.values[10] as number));
+    // Written as drafts and issued after their lines: the lines of an issued invoice are frozen.
+    for (const header of headers) expect(header.text).toContain("'draft'");
+    const issues = calls
+      .map((c, index) => ({ c, index }))
+      .filter(({ c }) => c.text.includes('UPDATE invoices SET status'));
+    expect(issues.map(({ c }) => [c.values[1], c.values[0]])).toEqual([
+      [FLEET_BILLING_DEMO.creditedInvoiceId, 'credited'],
+      [FLEET_BILLING_DEMO.creditNoteId, 'issued'],
+      [FLEET_BILLING_DEMO.invoiceId, 'issued'],
+    ]);
+    for (const { c, index } of issues) {
+      const lastLine = calls.reduce(
+        (last, l, i) =>
+          l.text.startsWith(' INSERT INTO invoice_line_items') && l.values[0] === c.values[1]
+            ? i
+            : last,
+        -1,
+      );
+      expect(lastLine).toBeGreaterThanOrEqual(0);
+      expect(index).toBeGreaterThan(lastLine);
+    }
   });
 
   it('gives each member the demo driver password only where none is set', async () => {
@@ -315,7 +336,7 @@ describe('seedMemberInvoiceDemo', () => {
       [MEMBER_INVOICE_DEMO.noAddressDriverId, true],
     ]);
     const [, credited, creditNote] = headers;
-    expect(creditNote?.values[11]).toBe(-(credited?.values[11] as number));
+    expect(creditNote?.values[10]).toBe(-(credited?.values[10] as number));
     const sessions = h.calls.filter((c) => c.text.includes('INSERT INTO charging_sessions'));
     expect(sessions).toHaveLength(6);
     expect(sessions.every((c) => c.values.at(-1) === true)).toBe(true);
