@@ -114,8 +114,10 @@ export function AccountDataActions(): React.JSX.Element {
           }}
         >
           <ButtonPendingLabel pending={downloading}>
-            <Download className="mr-2 h-4 w-4" />
-            {t('accountData.download')}
+            <span className="flex items-center">
+              <Download className="mr-2 h-4 w-4" />
+              {t('accountData.download')}
+            </span>
           </ButtonPendingLabel>
         </Button>
       </div>

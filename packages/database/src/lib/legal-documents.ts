@@ -773,11 +773,14 @@ export async function listLegalDocuments(): Promise<LegalDocumentListRow[]> {
       archivedAt: legalDocuments.archivedAt,
       requirement: legalDocuments.requirement,
       hasDraft: sql<boolean>`${legalDocuments.draftText} IS NOT NULL`,
+      // The outer column is written out: inside the subquery an unqualified "id" means v.id.
       currentVersion: sql<number | null>`(
-        SELECT max(v.number)::int FROM ${legalDocumentVersions} v WHERE v.document_id = ${legalDocuments.id}
+        SELECT max(v.number)::int FROM ${legalDocumentVersions} v
+        WHERE v.document_id = "legal_documents"."id"
       )`,
       currentPublishedAt: sql<Date | string | null>`(
-        SELECT max(v.published_at) FROM ${legalDocumentVersions} v WHERE v.document_id = ${legalDocuments.id}
+        SELECT max(v.published_at) FROM ${legalDocumentVersions} v
+        WHERE v.document_id = "legal_documents"."id"
       )`,
     })
     .from(legalDocuments)

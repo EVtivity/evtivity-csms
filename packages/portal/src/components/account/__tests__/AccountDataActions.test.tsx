@@ -58,6 +58,14 @@ afterEach(() => {
 });
 
 describe('AccountDataActions', () => {
+  it('puts the download icon beside its label, not above it', () => {
+    renderActions();
+    const button = screen.getByRole('button', { name: 'accountData.download' });
+    const row = button.querySelector('svg')?.parentElement;
+    expect(row?.className).toContain('flex');
+    expect(row?.textContent).toBe('accountData.download');
+  });
+
   it('downloads the export with the session cookie as a JSON file', async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(new Response('{"format":"evtivity-driver-data"}', { status: 200 })),

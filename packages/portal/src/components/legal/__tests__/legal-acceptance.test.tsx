@@ -353,6 +353,8 @@ describe('LegalInformation', () => {
     );
     expect(await screen.findByTestId('legal-info-terms_of_service')).toBeTruthy();
     expect(screen.getByText('legal.answered.accepted')).toBeTruthy();
+    // A long answer text wraps inside the card on a phone instead of running past its edge.
+    expect(screen.getByText('legal.answered.accepted').className).toContain('whitespace-normal');
     expect(screen.getByText('legal.notAnswered')).toBeTruthy();
     expect(screen.getByText('Privacy text')).toBeTruthy();
   });

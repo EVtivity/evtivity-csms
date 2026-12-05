@@ -51,7 +51,10 @@ export function LegalInformation(): React.JSX.Element {
                   {doc.acceptance == null ? (
                     <Badge variant="secondary">{t('legal.notAnswered')}</Badge>
                   ) : (
-                    <Badge variant={doc.owed ? 'warning' : 'success'}>
+                    <Badge
+                      variant={doc.owed ? 'warning' : 'success'}
+                      className="whitespace-normal text-left"
+                    >
                       {t(`legal.answered.${doc.acceptance.kind}`, {
                         number: doc.acceptance.versionNumber,
                         date: formatDate(doc.acceptance.acceptedAt, timezone),

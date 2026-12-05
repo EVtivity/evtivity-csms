@@ -167,7 +167,7 @@
   {
     "path": "/docs/csms/legal-documents",
     "title": "Legal Documents",
-    "description": "Publish versions of the Terms of Service and the Privacy Policy, choose what drivers must do with each, and see who accepted which version."
+    "description": "Publish versions of the Terms of Service, the Privacy Policy and the legal documents you add, choose what drivers must do with each, and see who accepted which version."
   },
   {
     "path": "/docs/csms/load-management",
@@ -662,7 +662,7 @@
   {
     "path": "/docs/portal/legal-documents",
     "title": "Legal Documents",
-    "description": "Accept or acknowledge the Terms of Service and the Privacy Policy after sign-in, and read them at any time in Legal Information."
+    "description": "Accept or acknowledge the legal documents of your charging provider after sign-in, and read them at any time in Legal Information."
   },
   {
     "path": "/docs/portal/location-detail",
