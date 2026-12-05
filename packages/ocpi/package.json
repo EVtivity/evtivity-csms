@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/ocpi",
-  "version": "0.1.53-beta.15",
+  "version": "0.1.53-beta.16",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
