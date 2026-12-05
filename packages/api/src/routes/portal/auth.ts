@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, gt, isNull, isNotNull } from 'drizzle-orm';
+import { eq, and, gt, isNull, isNotNull, or } from 'drizzle-orm';
 import argon2 from 'argon2';
 import { afterReply } from '../../lib/after-reply.js';
 import {
@@ -44,6 +44,7 @@ import { generatedAvatarProblem } from '@evtivity/lib/account-avatar';
 import { driverAvatarColumns, setGeneratedAvatar } from '../../services/driver-avatar.service.js';
 import { withAvatars } from '../../services/account-avatar.js';
 import { emailEquals } from '../../lib/email-match.js';
+import { resetLinkAllowed } from '../../lib/driver-email-reclaim.js';
 import { generateUserToken, hashUserToken } from '../../lib/user-token.js';
 import {
   newPasswordSchema,
@@ -139,6 +140,11 @@ const portalDriverMe = portalDriverItem
         'The bill-to block of the invoices a fleet addresses to the driver (PATCH /v1/portal/driver/billing-address); null while Fleets is off',
       ),
     avatar: avatarItem,
+    einvoiceOptIn: z
+      .boolean()
+      .describe(
+        'Whether the driver asked for an e-invoice with each driver invoice (PATCH /v1/portal/driver/einvoice)',
+      ),
   })
   .loose();
 
@@ -947,7 +953,12 @@ export function portalAuthRoutes(app: FastifyInstance): void {
       const { driverId } = request.user as DriverJwtPayload;
 
       const [row] = await db
-        .select({ ...driverSessionColumns, ...driverBillingAddressColumns, ...driverAvatarColumns })
+        .select({
+          ...driverSessionColumns,
+          ...driverBillingAddressColumns,
+          ...driverAvatarColumns,
+          einvoiceOptIn: drivers.einvoiceOptIn,
+        })
         .from(drivers)
         .where(eq(drivers.id, driverId));
 
@@ -1497,6 +1508,9 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           email: drivers.email,
           language: drivers.language,
           phone: drivers.phone,
+          emailVerified: drivers.emailVerified,
+          registrationSource: drivers.registrationSource,
+          emailSetByOperator: drivers.emailSetByOperator,
         })
         .from(drivers)
         .where(
@@ -1504,10 +1518,11 @@ export function portalAuthRoutes(app: FastifyInstance): void {
             emailEquals(drivers.email, email),
             isNotNull(drivers.passwordHash),
             eq(drivers.isActive, true),
-            // Only to a verified address: an address an operator changed is
-            // unverified until the driver confirms it, and must not receive a
-            // link that takes the account (security review AZ-I4).
-            eq(drivers.emailVerified, true),
+            // A verified address, or an unverified one the driver registered
+            // with in the portal (decided by resetLinkAllowed after the answer).
+            // An address an operator set stays unverified until the driver
+            // confirms it and gets no link (security review AZ-I4).
+            or(eq(drivers.emailVerified, true), eq(drivers.registrationSource, 'portal')),
           ),
         );
 
@@ -1515,6 +1530,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         // The link is stored and sent after the answer, so a known email takes the
         // time of an unknown one.
         void (async () => {
+          if (!resetLinkAllowed(driver)) return;
           // Revoke existing password_reset tokens for this driver
           await db
             .update(userTokens)
@@ -1710,6 +1726,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           .set({
             passwordHash,
             emailVerified: true,
+            emailSetByOperator: false,
             failedLoginCount: 0,
             loginLockedUntil: null,
             updatedAt: now,
@@ -1799,7 +1816,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
 
       await db
         .update(drivers)
-        .set({ emailVerified: true, updatedAt: now })
+        .set({ emailVerified: true, emailSetByOperator: false, updatedAt: now })
         .where(eq(drivers.id, tokenRow.driverId));
 
       await recordAuthAudit(request, {

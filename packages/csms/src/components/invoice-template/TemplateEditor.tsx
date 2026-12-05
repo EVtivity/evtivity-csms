@@ -30,9 +30,16 @@ import {
 import type { InvoiceTemplateDetail } from '@/lib/invoice-templates';
 import { BlockList } from './BlockList';
 import { ColumnList } from './ColumnList';
+import { DescriptionPartsField } from './DescriptionPartsField';
 import { LabelsFields, uiInvoiceLanguage } from './LabelsFields';
 import { LivePdfPreview } from './LivePdfPreview';
+import { NumberingFields } from './NumberingFields';
+import { PageNumberField } from './PageNumberField';
 import { PreviewSourcePicker, usePreviewSource } from './PreviewSourcePicker';
+import { RecipientFieldsList } from './RecipientFieldsList';
+import { RulesChecklist } from './RulesChecklist';
+import { RulesProfileField } from './RulesProfileField';
+import { SellerFieldsList } from './SellerFieldsList';
 import { StyleFields } from './StyleFields';
 import { TextsFields } from './TextsFields';
 
@@ -136,8 +143,17 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
       : draft.name.trim().length > 100
         ? t('validation.maxLength', { max: 100 })
         : null;
-  const problems = templateSaveProblems(draft.document, draft.letterheadSha256 != null);
-  const warnings = templateSaveWarnings(draft.document, template.zeroRateInUse);
+  const facts = {
+    zeroRateTariffActive: template.zeroRateInUse,
+    currency: template.companyCurrency,
+  };
+  const problems = templateSaveProblems(
+    draft.document,
+    draft.letterheadSha256 != null,
+    template.companyCountry,
+    facts,
+  );
+  const warnings = templateSaveWarnings(draft.document, template.companyCountry, facts);
   const serverProblems = save.error instanceof ApiError ? templateProblems(save.error.body) : null;
   const disabled = !canWrite || template.archivedAt != null;
 
@@ -190,6 +206,25 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
         </Card>
         <Card>
           <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.rules')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.rulesHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <RulesProfileField
+              document={draft.document}
+              companyCountry={template.companyCountry}
+              onChange={setDocument}
+              disabled={disabled}
+            />
+            <RulesChecklist
+              document={draft.document}
+              companyCountry={template.companyCountry}
+              facts={facts}
+            />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
             <CardTitle>{t('invoiceTemplates.sections.blocks')}</CardTitle>
             <CardDescription>{t('invoiceTemplates.sections.blocksHelp')}</CardDescription>
           </CardHeader>
@@ -204,6 +239,67 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
           </CardHeader>
           <CardContent>
             <ColumnList document={draft.document} onChange={setDocument} disabled={disabled} />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.descriptionParts')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.descriptionPartsHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <DescriptionPartsField
+              document={draft.document}
+              onChange={setDocument}
+              disabled={disabled}
+            />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.sellerFields')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.sellerFieldsHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <SellerFieldsList
+              document={draft.document}
+              onChange={setDocument}
+              disabled={disabled}
+            />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.recipientFields')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.recipientFieldsHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <RecipientFieldsList
+              document={draft.document}
+              onChange={setDocument}
+              disabled={disabled}
+            />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.pageNumber')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <PageNumberField document={draft.document} onChange={setDocument} disabled={disabled} />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('invoiceTemplates.sections.numbering')}</CardTitle>
+            <CardDescription>{t('invoiceTemplates.sections.numberingHelp')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <NumberingFields
+              document={draft.document}
+              onChange={setDocument}
+              templateId={template.id}
+              disabled={disabled}
+            />
           </CardContent>
         </Card>
         <Card>

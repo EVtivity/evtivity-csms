@@ -198,3 +198,112 @@ export async function applyLetterhead(invoicePdf: Buffer, letterhead: Buffer): P
   out.setCreator('EVtivity');
   return Buffer.from(await out.save({ useObjectStreams: false }));
 }
+
+/** Why a letterhead cannot be drawn into a PDF/A-3b e-invoice (OD-19). */
+export type LetterheadPdfAProblem =
+  | 'unreadable'
+  | 'font_not_embedded'
+  | 'cmyk_colour'
+  | 'transfer_function'
+  | 'image_interpolation';
+
+// The sRGB output intent of the ZUGFeRD PDF allows gray and RGB colour only
+// (ISO 19005-2, 6.2.4.3): a CMYK, Separation or DeviceN colour needs another
+// intent. Transfer functions and image interpolation are refused outright
+// (6.2.5, 6.2.8.1).
+const PDFA_COLOUR_NAMES = /\/(DeviceCMYK|Separation|DeviceN)(?![A-Za-z0-9])/;
+const PDFA_CMYK_OPERATOR = /(?:^|\s)(?:-?(?:\d+\.?\d*|\.\d+)\s+){4}[kK](?=\s|$)/;
+const PDFA_TRANSFER = /\/TR2?\s*(?!\/Default)[^\s/]/;
+const PDFA_INTERPOLATE = /\/Interpolate\s+true/;
+
+function fontEmbedded(font: PDFDict): boolean {
+  const subtype = font.lookup(PDFName.of('Subtype'));
+  if (subtype === PDFName.of('Type3')) return true;
+  if (subtype === PDFName.of('Type0')) {
+    const descendants = font.lookup(PDFName.of('DescendantFonts'));
+    const first = descendants instanceof PDFArray ? descendants.lookup(0) : null;
+    return first instanceof PDFDict && fontEmbedded(first);
+  }
+  const descriptor = font.lookup(PDFName.of('FontDescriptor'));
+  if (!(descriptor instanceof PDFDict)) return false;
+  return ['FontFile', 'FontFile2', 'FontFile3'].some((key) => descriptor.has(PDFName.of(key)));
+}
+
+/**
+ * What keeps a sanitized letterhead out of a PDF/A-3b file, or null: a font
+ * that is not embedded, a colour the sRGB output intent does not cover, a
+ * transfer function or interpolated images. A heuristic of the PDF/A rules a
+ * letterhead can break; `npm run test:einvoice` proves a clean one with
+ * veraPDF.
+ */
+export async function letterheadPdfAProblem(
+  letterhead: Buffer,
+): Promise<LetterheadPdfAProblem | null> {
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(letterhead, { updateMetadata: false });
+  } catch {
+    // fail-open: a letterhead pdf-lib cannot read is left out of the PDF/A copy
+    return 'unreadable';
+  }
+  if (!loadedStreamsFit(doc)) return 'unreadable';
+  const texts: string[] = [];
+  for (const [, object] of doc.context.enumerateIndirectObjects()) {
+    const dict =
+      object instanceof PDFDict ? object : object instanceof PDFRawStream ? object.dict : null;
+    if (dict == null) continue;
+    if (dict.lookup(PDFName.of('Type')) === PDFName.of('Font') && !fontEmbedded(dict)) {
+      return 'font_not_embedded';
+    }
+    texts.push(decodePdfNames(dict.toString()));
+    if (object instanceof PDFRawStream && allowedFilter(object.dict) === 'flate') {
+      const inflated = inflatePdfStream(object.contents, LETTERHEAD_INFLATE_BUDGET_BYTES);
+      if (!inflated.ok) return 'unreadable';
+      // A font program is binary: only drawing streams carry operators.
+      if (dict.lookup(PDFName.of('Subtype')) !== PDFName.of('Image')) {
+        texts.push(decodePdfNames(inflated.data.toString('latin1')));
+      }
+    } else if (object instanceof PDFRawStream && allowedFilter(object.dict) === 'none') {
+      texts.push(decodePdfNames(Buffer.from(object.contents).toString('latin1')));
+    }
+  }
+  for (const text of texts) {
+    if (PDFA_COLOUR_NAMES.test(text) || PDFA_CMYK_OPERATOR.test(text)) return 'cmyk_colour';
+    if (PDFA_TRANSFER.test(text)) return 'transfer_function';
+    if (PDFA_INTERPOLATE.test(text)) return 'image_interpolation';
+  }
+  return null;
+}
+
+/**
+ * The letterhead under every page of a PDF/A-3b invoice, kept PDF/A (OD-19):
+ * the invoice document is changed in place, so its XMP metadata, output
+ * intent and attached factur-x.xml stay. Each page gets the letterhead page as
+ * a form XObject drawn first (page 1 under the first page, page 2, else 1,
+ * under the later ones). Call it only for a letterhead letterheadPdfAProblem passes.
+ */
+export async function applyLetterheadPdfA(invoicePdf: Buffer, letterhead: Buffer): Promise<Buffer> {
+  const invoice = await PDFDocument.load(invoicePdf, { updateMetadata: false });
+  const head = await PDFDocument.load(letterhead, { updateMetadata: false });
+  const headPages = await invoice.embedPdf(head, head.getPageIndices());
+  const first = headPages[0];
+  if (first == null) return invoicePdf;
+  const following = headPages[1] ?? first;
+  invoice.getPages().forEach((page, index) => {
+    const embedded = index === 0 ? first : following;
+    const name = page.node.newXObject('Letterhead', embedded.ref);
+    const under = invoice.context.register(
+      invoice.context.flateStream(`q 1 0 0 1 0 0 cm ${name.toString()} Do Q\n`),
+    );
+    const contents = page.node.Contents();
+    const streams =
+      contents instanceof PDFArray ? contents.asArray() : [page.node.get(PDFName.of('Contents'))];
+    page.node.set(
+      PDFName.of('Contents'),
+      invoice.context.obj([under, ...streams.filter((s): s is NonNullable<typeof s> => s != null)]),
+    );
+  });
+  return Buffer.from(
+    await invoice.save({ useObjectStreams: false, updateFieldAppearances: false }),
+  );
+}

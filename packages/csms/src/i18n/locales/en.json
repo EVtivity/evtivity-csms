@@ -1347,6 +1347,9 @@
     "deleteImage": "Delete Image",
     "simulator": "Simulator",
     "isSimulator": "Simulator station",
+    "adoptSimulatorTitle": "Use This Station for the Simulator?",
+    "adoptSimulatorDescription": "{{stationId}} is a real station. As a simulator station, the simulator connects as {{stationId}} with a new password, so the real station can no longer connect, and the simulator test driver's RFID cards are accepted here. Check this only for a station that is not in service.",
+    "adoptSimulatorConfirm": "Mark as Simulator",
     "isSimulatorHelp": "Simulator stations are loaded by the charging station simulator for testing.",
     "usesUnits": "This station has multiple physical units",
     "usesUnitsHelp": "Check this for one OCPP station built from several charger boxes, such as a master with extenders. You then group its EVSEs into units on the EVSE & Connectors tab. You can uncheck it only while the station has no units.",
@@ -2613,6 +2616,7 @@
     "noVehicleResults": "No vehicles found",
     "addVehicleNote": "Adding a vehicle will also add its owner driver to the fleet.",
     "addDriverNote": "Adding a driver will also add their vehicles to the fleet.",
+    "addDriverNeedsPayments": "This fleet bills its members on account, so adding a driver directly needs the Payments write permission. You can still invite drivers.",
     "changePricingGroup": "Change",
     "bulkReservations": "Bulk Reservations",
     "newBulkReservation": "New Bulk Reservation",
@@ -2707,7 +2711,33 @@
       "autoInvoice": "Automatic monthly invoice",
       "autoInvoiceHelp": "From the monthly invoice day (Settings > Payment > General), the monthly run invoices the previous month for this fleet and emails the invoice to the billing contacts.",
       "updated": "Billing profile updated",
-      "updateFailed": "Could not update the billing profile"
+      "updateFailed": "Could not update the billing profile",
+      "einvoice": {
+        "title": "E-Invoice",
+        "format": "E-Invoice Format",
+        "formats": {
+          "auto": "Automatic (country rules)",
+          "zugferd": "ZUGFeRD / Factur-X (PDF)",
+          "xrechnung_cii": "XRechnung (CII XML)",
+          "xrechnung_ubl": "XRechnung (UBL XML)",
+          "peppol_bis": "Peppol BIS Billing 3.0 (UBL XML)",
+          "pint_anz": "PINT A-NZ (UBL XML)",
+          "pint_sg": "PINT SG (UBL XML)",
+          "jp_pint": "JP PINT (UBL XML)"
+        },
+        "formatHelp": "Automatic makes an e-invoice when the law of your company's country requires one for this fleet. Choose a format to send one with every fleet invoice.",
+        "buyerReference": "Buyer Reference",
+        "buyerReferenceHelp": "The reference the fleet asks you to quote, such as the Leitweg-ID of a German public buyer. When it is empty, the e-invoice quotes the fleet ID.",
+        "endpoint": "E-Invoice Endpoint",
+        "endpointScheme": "Endpoint Scheme",
+        "endpointId": "Endpoint ID",
+        "endpointHelp": "The fleet's Peppol participant ID: the four-digit EAS code (for example 0088 for a GLN or 0208 for a Belgian company number) and the ID. Peppol BIS and PINT e-invoices need it; leave both empty otherwise.",
+        "reverseCharge": "Reverse Charge",
+        "reverseChargeHelp": "The fleet's invoices carry no VAT and state that the fleet owes it. This needs the fleet's VAT ID. Every line is billed at 0 % on its net, whatever tax the tariff charged.",
+        "deliveryNote": "EVtivity sends the e-invoice by email and offers it for download. Delivery through a Peppol network or an e-invoicing platform is up to you."
+      },
+      "taxIdFormatInvalid": "This VAT ID does not have the format of {{country}}. Check the country prefix and the number of digits.",
+      "taxIdCountryMismatch": "This VAT ID starts with {{country}}, which is not the billing country. Check the VAT ID or the billing country."
     },
     "creditLimit": {
       "title": "Credit Limit",
@@ -2786,7 +2816,8 @@
         "description": "Fleet invoices show here once they are issued: each month by the monthly run when Automatic monthly invoice is on, or with Generate Invoice under Unbilled Sessions.",
         "fleetUser": "Fleet invoices show here once the operator issues them, usually once a month."
       },
-      "excludedShownOf": "Showing the first {{shown}} of {{count}} sessions left off."
+      "excludedShownOf": "Showing the first {{shown}} of {{count}} sessions left off.",
+      "reverseChargePreview": "Reverse charge: the amounts are the nets at 0 % tax, as the invoice bills them. The customer accounts for the VAT."
     },
     "bookingStatus": {
       "scheduled": "Scheduled",
@@ -3617,6 +3648,8 @@
     "companyState": "State / Province",
     "companyZip": "ZIP / Postal Code",
     "companyCountry": "Country",
+    "companyCountryNone": "Not set",
+    "companyCountryUnknown": "The stored country \"{{value}}\" is not a known country. Pick the country from the list.",
     "companyPortalUrl": "Driver Portal URL",
     "companyPortalUrlHint": "URL shown as a link on the operator login page.",
     "companyLogo": "Logo",
@@ -3649,6 +3682,11 @@
     "invoiceSellerRegistrationNumber": "Company registration number",
     "invoiceSellerEmail": "Invoice contact email",
     "invoiceSellerPhone": "Invoice contact phone",
+    "invoiceSellerEndpointScheme": "E-Invoice Endpoint Scheme",
+    "invoiceSellerEndpointSchemeHelp": "The four-digit EAS code of your Peppol registration, for example 0088 (GLN), 9930 (German VAT ID) or 0151 (Australian ABN). Peppol BIS and PINT e-invoices need it.",
+    "invoiceSellerEndpointId": "E-Invoice Endpoint ID",
+    "invoiceSellerEndpointIdHelp": "Your identifier in that scheme, as registered with your Peppol access point.",
+    "invoiceSellerEndpointSchemeInvalid": "Enter the four digits of an EAS code.",
     "invoiceSellerInvalid": "Use one line of at most {{max}} characters.",
     "invoiceSellerEmailInvalid": "Enter a valid email address or leave the field empty.",
     "invoiceSellerSaved": "Invoice seller details saved",
@@ -4791,7 +4829,7 @@
       "fleet.UsageLimitWarning": "Fleet Usage Limit Warning",
       "fleet.UsageLimitReached": "Fleet Usage Limit Reached",
       "fleet.InvoiceRunFailed": "Fleet Invoice Run Failed",
-      "fleet.BillingTaxIdChanged": "Fleet VAT ID Changed",
+      "fleet.BillingTaxIdChanged": "Fleet VAT ID or Billing Country Changed",
       "fleet.DepartureAtRisk": "Departure at Risk",
       "fleet.DepartureMissed": "Departure Missed",
       "invoice.FleetInvoice": "Fleet Invoice Issued",
@@ -5427,10 +5465,18 @@
     "SITE_SIMULATION_RUNNING": "A simulation already runs at this site.",
     "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now.",
     "INVOICE_TEMPLATE_NOT_FOUND": "Invoice template not found",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "The number pattern could issue a number that another series or template issues. Choose another pattern.",
+    "INVOICE_NUMBER_TAKEN": "The invoice number is already issued, so no invoice was created. Check the number patterns of your invoice templates.",
+    "INVOICE_NUMBERING_INVALID": "The number pattern of the invoice template is no longer valid, so no invoice was issued. Open the template and save it with a valid number pattern.",
+    "INVOICE_RULES_MISSING": "The invoice template misses what the invoice rules of its country require, so no invoice was issued. Open the template and check its rules list.",
+    "EINVOICE_DATA_INCOMPLETE": "The e-invoice could not be created because required data is missing, for example the country code, address or VAT ID of the seller or recipient. The PDF invoice is not affected.",
+    "EINVOICE_NOT_AVAILABLE": "This invoice has no e-invoice in that format.",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "Reverse charge needs the fleet's VAT ID. Enter the VAT ID, then turn reverse charge on.",
     "INVOICE_TEMPLATE_ARCHIVED": "The invoice template is archived. Restore it before you change it.",
     "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
     "INVOICE_LETTERHEAD_REJECTED": "The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB."
+    "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB.",
+    "FLEET_REVERSE_CHARGE_LOCKED": "Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID."
   },
   "logs": {
     "title": "Logs",
@@ -7405,7 +7451,31 @@
     },
     "discountRow": "Discount: {{label}}",
     "listSubtotal": "Subtotal before discounts",
-    "discountsTotal": "Discounts"
+    "discountsTotal": "Discounts",
+    "einvoice": {
+      "title": "E-Invoice",
+      "ready": "Ready",
+      "missing": "Missing",
+      "missingHelp": "The e-invoice could not be made yet. It is retried every day. Download it to see which data is missing.",
+      "reasons": {
+        "mandate": "Required by law",
+        "choice": "Requested by the customer"
+      },
+      "download": "Download E-Invoice",
+      "downloadAs": "Download As",
+      "none": "This invoice has no e-invoice. You can still download one in a format of your choice.",
+      "downloadFailed": "The e-invoice could not be downloaded",
+      "deliveryNote": "EVtivity sends the e-invoice by email and offers it for download. Delivery through a Peppol network or an e-invoicing platform is up to you.",
+      "formats": {
+        "zugferd": "ZUGFeRD / Factur-X (PDF)",
+        "xrechnung_cii": "XRechnung (CII XML)",
+        "xrechnung_ubl": "XRechnung (UBL XML)",
+        "peppol_bis": "Peppol BIS Billing 3.0 (UBL XML)",
+        "pint_anz": "PINT A-NZ (UBL XML)",
+        "pint_sg": "PINT SG (UBL XML)",
+        "jp_pint": "JP PINT (UBL XML)"
+      }
+    }
   },
   "authFooter": {
     "privacyPolicy": "Privacy Policy",
@@ -8776,10 +8846,21 @@
       "blocks": "Body Blocks",
       "blocksHelp": "The order of the blocks under the header. Show or hide a block and move it up or down.",
       "columns": "Line Table Columns",
-      "columnsHelp": "The columns of the line table, 4 to 10, in order. The description, quantity, tax rate and amount are always printed.",
+      "columnsHelp": "The columns of the line table, 2 to 10, in order. The invoice rules check that the table keeps what your country requires. Open Format to set the width, alignment, text and number format and the caption of a column.",
       "labels": "Labels",
       "labelsHelp": "The wording printed on the invoice in each language. Reset to Default puts back the standard wording.",
-      "texts": "Texts"
+      "texts": "Texts",
+      "sellerFields": "Seller Fields",
+      "sellerFieldsHelp": "The details printed under your company name, in order. Show or hide each one, move it up or down, or print it in the footer instead.",
+      "recipientFields": "Recipient Fields",
+      "recipientFieldsHelp": "The details printed under the recipient name, in order. Show or hide each one and move it up or down. The name is always printed.",
+      "pageNumber": "Page Number",
+      "numbering": "Invoice Numbering",
+      "numberingHelp": "How invoice and credit note numbers are built. Templates with the same pattern, reset and start number share one counter, so two templates never issue the same number.",
+      "descriptionParts": "Description Content",
+      "descriptionPartsHelp": "What the Description column prints for each line, in order, joined by the separator. Empty parts are left out.",
+      "rules": "Invoice Rules",
+      "rulesHelp": "The invoice content rules this template is checked against, live as you edit. A missing Required item blocks the save and the issue of an invoice. A Recommended item only warns. Each item names its legal source."
     },
     "accentColor": "Accent Color",
     "accentColorHelp": "The color of the Modern style title, table headers and the bar at the top.",
@@ -8848,8 +8929,6 @@
       "closingText": "Closing Text",
       "creditNoteReference": "Credit Note Reference"
     },
-    "lockedBlock": "Required by § 14 UStG: this block is always printed.",
-    "lockedColumn": "Required by § 14 UStG: this column is always printed.",
     "showBlock": "Show {{name}}",
     "moveUp": "Move Up",
     "moveDown": "Move Down",
@@ -8880,7 +8959,8 @@
       "tax": "Tax",
       "gross": "Gross",
       "transactionId": "Transaction",
-      "tariff": "Tariff"
+      "tariff": "Tariff",
+      "custom": "Custom Text"
     },
     "showColumn": "Print {{name}}",
     "language": "Invoice Language",
@@ -8899,7 +8979,7 @@
     },
     "footerHelp": "Empty: the PDF footer of Settings > Company is printed.",
     "zeroRateNote": "Exemption Note for 0% Tax",
-    "zeroRateNoteHelp": "Printed under the tax summary when a line has a 0% tax rate, for example the exemption that applies.",
+    "zeroRateNoteHelp": "Printed on every invoice with a 0% line: under the tax summary, or under the line table when the tax summary is hidden. Name the exemption that applies. In the EU, Germany, Australia and Canada an invoice with a 0% line is not issued without this note.",
     "insertVariable": "Insert Variable",
     "variables": {
       "customerName": "Customer name",
@@ -8916,8 +8996,6 @@
     "problemsTitle": "Fix These Before Saving",
     "warningsTitle": "Please Check",
     "codes": {
-      "locked_block_hidden": "{{subject}} is always printed and cannot be hidden.",
-      "locked_column_missing": "The {{subject}} column is always printed and cannot be removed.",
       "seller_details_need_letterhead": "The seller details can be left to a letterhead only when a letterhead is set.",
       "unknown_variable": "{{subject}} uses a variable that does not exist.",
       "raw_variable": "{{subject}} uses a variable with three braces. Use two braces.",
@@ -8930,7 +9008,21 @@
       "label_empty": "{{subject}} is empty. Every label is printed and needs text.",
       "zero_rate_note_empty": "Some active tariffs charge 0% tax, and the exemption note for 0% tax is empty in: {{subject}}.",
       "din_preset_unverified": "The DIN 5008 positions are not yet verified against the standard.",
-      "seller_details_on_letterhead": "The seller details are left to the letterhead: check that it prints the name, address and tax numbers."
+      "seller_details_on_letterhead": "The seller details are left to the letterhead: check that it prints the name, address and tax numbers.",
+      "numbering_empty": "{{subject}} is empty.",
+      "numbering_invalid_character": "{{subject}} contains a character that is not allowed. Use letters, digits and - _ / . only, without spaces.",
+      "numbering_unknown_token": "{{subject}} contains an unknown or unclosed token. Use {YYYY}, {YY}, {MM}, {DD} and {SEQ} or {SEQ:1} to {SEQ:10}.",
+      "numbering_sequence_missing": "{{subject}} needs the counter token {SEQ}.",
+      "numbering_sequence_repeated": "{{subject}} may contain the counter token {SEQ} only once.",
+      "numbering_too_long": "{{subject}} can print more than 50 characters at the longest values.",
+      "numbering_reset_needs_year": "{{subject}} needs {YYYY} or {YY} when the counter resets.",
+      "numbering_reset_needs_month": "{{subject}} needs {MM} when the counter resets every month.",
+      "numbering_start_invalid": "The start number must be a whole number from 1 to 999,999,999.",
+      "numbering_patterns_overlap": "The invoice and credit note patterns could print the same number. Use different patterns, or the same pattern for both.",
+      "column_too_narrow": "The {{subject}} column is too narrow at this width. Give it a larger width or give other columns a smaller one.",
+      "custom_text_empty": "The Custom Text column needs a cell text.",
+      "rules_missing": "The invoice rules require: {{subject}}.",
+      "rules_warning": "The invoice rules recommend: {{subject}}."
     },
     "preview": {
       "title": "Live Preview",
@@ -8967,6 +9059,196 @@
       "fleetHelp": "The template of this fleet's invoices and its members' invoices. Issued invoices keep theirs.",
       "driverHelp": "The template of this driver's invoices. Issued invoices keep theirs.",
       "saveFailed": "Could not change the invoice template."
+    },
+    "pageNumberPosition": "Page Number Position",
+    "pageNumberPositionHelp": "The corner of every page where \"Page 1 of 2\" is printed. A page number at the bottom sits below the footer.",
+    "pageNumberPositions": {
+      "topLeft": "Top Left",
+      "topRight": "Top Right",
+      "bottomLeft": "Bottom Left",
+      "bottomRight": "Bottom Right"
+    },
+    "sellerFields": {
+      "address": "Address",
+      "vatId": "VAT ID",
+      "taxNumber": "Tax Number",
+      "registrationNumber": "Registration Number",
+      "email": "Invoice Email",
+      "phone": "Invoice Phone"
+    },
+    "sellerFieldPlacement": "Where to Print {{name}}",
+    "sellerFieldPlacements": {
+      "seller": "Seller Block",
+      "footer": "Footer"
+    },
+    "recipientFields": {
+      "street": "Street",
+      "postalCodeCity": "Postal Code and City",
+      "state": "State or Province",
+      "country": "Country",
+      "email": "Email",
+      "taxId": "VAT ID",
+      "viaFleet": "Paying Fleet"
+    },
+    "showField": "Print {{name}}",
+    "numbering": {
+      "invoicePattern": "Invoice Number Pattern",
+      "creditNotePattern": "Credit Note Number Pattern",
+      "patternHelp": "Letters, digits and - _ / . with the tokens {YYYY} (year), {YY} (short year), {MM} (month), {DD} (day) and exactly one {SEQ} or {SEQ:n} (the counter, padded to n digits). At most 50 characters at the longest values.",
+      "insertToken": "Insert {{token}} into {{field}}",
+      "reset": "Counter Reset",
+      "resets": {
+        "never": "Never",
+        "yearly": "Every Year",
+        "monthly": "Every Month"
+      },
+      "resetHelp": "When the counter starts again. A yearly reset needs {YYYY} or {YY} in both patterns, a monthly reset a year token and {MM}, so a number never repeats.",
+      "startAt": "Start Number",
+      "startAtHelp": "The first counter value of a new series and of each new period after a reset, from 1 to 999,999,999.",
+      "nextInvoice": "Next invoice number:",
+      "nextCreditNote": "Next credit note number:",
+      "overlap": "{{example}} could be issued by both {{pattern}} and {{otherPattern}}. Choose a pattern that cannot repeat a number another template or an earlier series issues. A pattern that already issued numbers keeps its reset and start number: to change either, choose another pattern.",
+      "checkFailed": "The numbering could not be checked. Try again."
+    },
+    "columnFormat": {
+      "title": "Format {{name}}",
+      "summary": "Width {{width}}, {{align}}",
+      "width": "Width",
+      "widthAuto": "Auto",
+      "widthHelp": "Auto keeps the standard width. A width from 1 to 10 shares the table by weight: a column of 4 is twice as wide as a column of 2. Once one column has a width, each Auto column counts with its standard weight.",
+      "narrower": "Narrower",
+      "wider": "Wider",
+      "resetWidth": "Auto Width",
+      "align": "Alignment",
+      "aligns": {
+        "left": "Left",
+        "center": "Center",
+        "right": "Right"
+      },
+      "bold": "Bold",
+      "boldHelp": "Check this to print the column's cells in bold.",
+      "size": "Text Size",
+      "sizes": {
+        "normal": "Normal",
+        "small": "Small"
+      },
+      "decimals": "Decimal Places",
+      "decimalsStandard": "Standard",
+      "decimalsHelp": "Amounts never print fewer decimal places than the currency uses.",
+      "showUnit": "Show the Unit",
+      "showUnitHelp": "Check this to print the currency symbol, the percent sign or kWh with the value.",
+      "caption": "Caption ({{language}})"
+    },
+    "customColumn": {
+      "text": "Cell Text",
+      "textHelp": "Printed in each line. Insert variables for the facts of the line, for example {{transactionId}}. A line without the fact prints the variable empty."
+    },
+    "lineVariables": {
+      "transactionId": "Transaction ID",
+      "site": "Site",
+      "station": "Station",
+      "unit": "Unit",
+      "evse": "EVSE",
+      "connector": "Connector",
+      "energyKwh": "Energy (kWh)",
+      "tariff": "Tariff",
+      "driver": "Driver",
+      "token": "RFID Card",
+      "startDate": "Start Date",
+      "startTime": "Start Time",
+      "endDate": "End Date",
+      "endTime": "End Time"
+    },
+    "descriptionParts": {
+      "summary": "Item (Kind, Date and Energy)",
+      "place": "Site and Station (Fleet Invoices)",
+      "date": "Date",
+      "energy": "Energy (kWh)",
+      "site": "Site",
+      "station": "Station",
+      "unit": "Unit",
+      "evse": "EVSE",
+      "connector": "Connector",
+      "transactionId": "Transaction ID",
+      "tariff": "Tariff",
+      "driver": "Driver",
+      "token": "RFID Card"
+    },
+    "showPart": "Print {{name}}",
+    "descriptionSeparator": "Separator",
+    "descriptionSeparatorHelp": "Printed between the parts, at most 10 characters, spaces included.",
+    "rules": {
+      "profile": "Rules Profile",
+      "profiles": {
+        "auto": "Automatic ({{country}})",
+        "autoNone": "Automatic (no company country)",
+        "eu": "European Union",
+        "de": "Germany",
+        "gb": "United Kingdom",
+        "au": "Australia",
+        "ca": "Canada",
+        "general": "General (warnings only)"
+      },
+      "resolved": "Checked against: {{profile}}",
+      "checklist": "Checklist",
+      "status": {
+        "shown": "Shown",
+        "missing": "Missing",
+        "conditional": "Checked at issue",
+        "notRequired": "Not required"
+      },
+      "severity": {
+        "refuse": "Required",
+        "warn": "Recommended"
+      },
+      "source": "Source: {{source}}",
+      "conditions": {
+        "always": "Always",
+        "fullInvoice": "Above {{limit}} gross, or with reverse charge",
+        "fullInvoiceZero": "Above {{limit}} gross, with a 0% line, or with reverse charge",
+        "businessFullInvoice": "Business recipients above {{limit}} gross, or with reverse charge",
+        "smallInvoice": "At most {{limit}} gross",
+        "atLeast": "From {{limit}} gross",
+        "reverseCharge": "Reverse charge invoices",
+        "zeroRateLine": "Invoices with a 0% line",
+        "zeroRateLineAtLeast": "Invoices with a 0% line from {{limit}} gross",
+        "foreignCurrency": "Invoices in another currency",
+        "creditNote": "Credit notes"
+      },
+      "items": {
+        "sellerName": "Seller name",
+        "sellerAddress": "Seller address",
+        "sellerTaxId": "Seller VAT ID or tax number",
+        "sellerVatId": "Seller VAT ID",
+        "buyerName": "Recipient name",
+        "buyerAddress": "Recipient address",
+        "buyerTaxId": "Recipient VAT ID",
+        "invoiceNumber": "Invoice number",
+        "issueDate": "Issue date",
+        "serviceDate": "Service date",
+        "serviceType": "Type of supply (Description column with Summary)",
+        "quantity": "Quantity (Quantity or Energy column, or the energy in the description)",
+        "unitPrice": "Unit price (Unit Price or Price per kWh column)",
+        "netPerRate": "Net amount per tax rate (Tax Summary)",
+        "netPerLine": "Net amount per line and total excluding tax",
+        "taxRate": "Tax rate",
+        "taxAmount": "Tax amount",
+        "grossTotal": "Total (Totals block)",
+        "exemptionNote": "Exemption note on 0% lines",
+        "taxStatusPerLine": "Tax status of each line (Tax Rate column or exemption note)",
+        "reverseChargeNote": "Reverse charge note",
+        "currency": "Tax amount in the national currency",
+        "taxInvoiceTitle": "Heading \"Tax Invoice\"",
+        "paymentTerms": "Payment terms (Payment Details)",
+        "creditNoteReference": "Reference to the credited invoice",
+        "evseId": "EVSE ID",
+        "businessLocation": "Charging location (site or station)"
+      },
+      "recipientTaxIdNote": "Reverse charge invoices need the recipient VAT ID: their issue is refused while it is hidden."
+    },
+    "exemptionNoteMissing": {
+      "title": "Exemption Note Missing",
+      "body": "An active tariff bills at 0 % tax, and these templates issue invoices without the exemption note their invoice rules require in at least one language: {{templates}}. Invoices still issue, and each one raises an operator alert. Open each template and add the note in every invoice language."
     }
   }
 }

@@ -7,7 +7,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-import { PDFDocument, PDFName, PDFString, StandardFonts } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFString, StandardFonts, cmyk, rgb } from '@cantoo/pdf-lib';
 
 const A4: [number, number] = [595.28, 841.89];
 const LETTER: [number, number] = [612, 792];
@@ -226,5 +226,31 @@ export async function oversizedLetterhead(): Promise<Buffer> {
   const doc = await document([LETTERHEAD_PAGE_1]);
   // Incompressible noise in a metadata stream pushes the file past 2 MB.
   doc.catalog.set(PDFName.of('PieceInfo'), doc.context.stream(randomBytes(2 * 1024 * 1024 + 10)));
+  return save(doc);
+}
+
+/** A letterhead a PDF/A-3b copy can carry: RGB vector graphics only, no font (OD-19). */
+export async function pdfaLetterhead(pages: 1 | 2 = 2): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < pages; i++) {
+    const page = doc.addPage(A4);
+    page.drawRectangle({
+      x: 0,
+      y: A4[1] - 24,
+      width: A4[0],
+      height: 24,
+      color: rgb(0.1, 0.3, 0.6),
+    });
+    page.drawRectangle({ x: 0, y: 0, width: A4[0], height: 12 + i * 6, color: rgb(0.8, 0.2, 0.1) });
+  }
+  return save(doc);
+}
+
+/** A letterhead in CMYK colour, which the sRGB output intent of a PDF/A copy does not cover. */
+export async function cmykLetterhead(): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  doc
+    .addPage(A4)
+    .drawRectangle({ x: 0, y: 0, width: A4[0], height: 30, color: cmyk(0, 0.5, 1, 0) });
   return save(doc);
 }

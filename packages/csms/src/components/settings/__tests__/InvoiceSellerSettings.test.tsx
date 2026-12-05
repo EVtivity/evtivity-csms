@@ -102,6 +102,8 @@ describe('InvoiceSellerSettings', () => {
       'invoice-seller-registration-number',
       'invoice-seller-email',
       'invoice-seller-phone',
+      'invoice-seller-einvoice-endpoint-scheme',
+      'invoice-seller-einvoice-endpoint-id',
     ]);
     expect(screen.queryByText(/TaxIdLabel/)).toBeNull();
   });
@@ -119,7 +121,7 @@ describe('InvoiceSellerSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(7);
+      expect(put).toHaveBeenCalledTimes(9);
     });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.taxNumberLabel', { value: 'EIN' });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.vatIdLabel', { value: '' });
@@ -135,13 +137,39 @@ describe('InvoiceSellerSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(7);
+      expect(put).toHaveBeenCalledTimes(9);
     });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.vatId', { value: 'DE123456789' });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.taxNumber', { value: '12/345/67890' });
     expect(put).not.toHaveBeenCalledWith('/v1/settings/company.taxId', expect.anything());
     expect(put).toHaveBeenCalledWith('/v1/settings/company.invoiceEmail', { value: '' });
+    expect(put).toHaveBeenCalledWith('/v1/settings/company.einvoiceEndpointScheme', { value: '' });
     expect(await screen.findByText('settings.invoiceSellerSaved')).toBeTruthy();
+  });
+
+  it('refuses an e-invoice endpoint scheme that is not four digits', async () => {
+    renderWith({});
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerEndpointScheme'), {
+      target: { value: 'EM' },
+    });
+    save();
+    expect(await screen.findByText('settings.invoiceSellerEndpointSchemeInvalid')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerEndpointScheme'), {
+      target: { value: '9930' },
+    });
+    fireEvent.change(screen.getByLabelText('settings.invoiceSellerEndpointId'), {
+      target: { value: ' DE123456789 ' },
+    });
+    save();
+    await waitFor(() => {
+      expect(put).toHaveBeenCalledWith('/v1/settings/company.einvoiceEndpointScheme', {
+        value: '9930',
+      });
+    });
+    expect(put).toHaveBeenCalledWith('/v1/settings/company.einvoiceEndpointId', {
+      value: 'DE123456789',
+    });
   });
 
   it('refuses an invalid email and saves nothing', async () => {

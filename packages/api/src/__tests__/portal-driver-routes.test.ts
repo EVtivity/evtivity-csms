@@ -204,6 +204,13 @@ vi.mock('../services/driver-billing.service.js', () => ({
   updateDriverBillingAddress: updateDriverBillingAddressMock,
 }));
 
+const { setDriverEInvoiceOptInMock } = vi.hoisted(() => ({
+  setDriverEInvoiceOptInMock: vi.fn(),
+}));
+vi.mock('../services/driver-einvoice.service.js', () => ({
+  setDriverEInvoiceOptIn: setDriverEInvoiceOptInMock,
+}));
+
 import { registerAuth } from '../plugins/auth.js';
 import { portalDriverRoutes } from '../routes/portal/driver.js';
 import { checkPhoneChange } from '../lib/phone-change.js';
@@ -443,6 +450,48 @@ describe('Portal driver routes - handler logic', () => {
         payload: { priceDisplay: 'brutto' },
       });
       expect(response.statusCode).toBe(400);
+    });
+  });
+
+  describe('PATCH /v1/portal/driver/einvoice', () => {
+    it('returns 401 without token', async () => {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/portal/driver/einvoice',
+        payload: { einvoiceOptIn: true },
+      });
+      expect(response.statusCode).toBe(401);
+      expect(setDriverEInvoiceOptInMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a body without a boolean', async () => {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/portal/driver/einvoice',
+        headers: { authorization: `Bearer ${driverToken}` },
+        payload: { einvoiceOptIn: 'yes' },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(setDriverEInvoiceOptInMock).not.toHaveBeenCalled();
+    });
+
+    it('sets the opt-in of the signed-in driver as the driver', async () => {
+      setDriverEInvoiceOptInMock.mockResolvedValueOnce({ einvoiceOptIn: true });
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/portal/driver/einvoice',
+        headers: { authorization: `Bearer ${driverToken}` },
+        payload: { einvoiceOptIn: true },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ einvoiceOptIn: true });
+      expect(setDriverEInvoiceOptInMock).toHaveBeenCalledWith(
+        DRIVER_ID,
+        true,
+        expect.objectContaining({
+          actor: expect.objectContaining({ actor: 'driver', actorDriverId: DRIVER_ID }),
+        }),
+      );
     });
   });
 

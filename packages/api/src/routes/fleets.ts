@@ -64,6 +64,7 @@ import {
 } from '../lib/response-schemas.js';
 
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
+import { EINVOICE_FORMAT_CHOICES } from '@evtivity/lib/einvoice-countries';
 import { INVOICE_LANGUAGES } from '@evtivity/services/invoice-labels';
 import { avatarItem } from '../lib/avatar-item.js';
 import { tokenActorOf } from '../services/token.service.js';
@@ -93,6 +94,35 @@ const billingProfileFields = {
   billingZip: z.string().max(20).nullable().describe('Bill-to postal code'),
   billingCountry: z.string().max(100).nullable().describe('Bill-to country'),
   billingTaxId: z.string().max(50).nullable().describe('VAT ID or tax ID printed on the invoice'),
+  reverseCharge: z
+    .boolean()
+    .describe(
+      "Reverse charge: the fleet's own invoices bill no VAT, print the reverse charge note and both VAT IDs, and state VAT category AE in the e-invoice. Needs billingTaxId; every line is billed at 0 % on its net",
+    ),
+  einvoiceFormat: z
+    .enum(EINVOICE_FORMAT_CHOICES)
+    .describe(
+      "E-invoice of the fleet's own invoices: auto (made when the seller country requires it), zugferd (ZUGFeRD / Factur-X EN 16931 PDF), xrechnung_cii, xrechnung_ubl, peppol_bis (Peppol BIS Billing 3.0), pint_anz, pint_sg or jp_pint (Peppol PINT)",
+    ),
+  einvoiceBuyerReference: z
+    .string()
+    .max(100)
+    .nullable()
+    .describe(
+      'Buyer reference of the e-invoice (BT-10), such as the Leitweg-ID of a German public buyer',
+    ),
+  einvoiceEndpointScheme: z
+    .string()
+    .max(4)
+    .nullable()
+    .describe(
+      "EAS scheme of the fleet's registered e-invoice endpoint (BT-49), four digits; Peppol BIS and PINT need it",
+    ),
+  einvoiceEndpointId: z
+    .string()
+    .max(100)
+    .nullable()
+    .describe("The fleet's registered e-invoice endpoint id in that scheme"),
   invoiceLanguage: z
     .enum(INVOICE_LANGUAGES)
     .describe('Language of the fleet invoice and its email'),
@@ -531,6 +561,27 @@ const fleetBillingProfileBody = z.object({
   billingZip: optionalText(20, 'Bill-to postal code'),
   billingCountry: optionalText(100, 'Bill-to country'),
   billingTaxId: optionalText(50, 'VAT ID or tax ID'),
+  reverseCharge: z
+    .boolean()
+    .optional()
+    .describe(
+      'Reverse charge on the fleet invoices; needs billingTaxId (400 FLEET_REVERSE_CHARGE_NEEDS_VAT_ID). Operators only',
+    ),
+  einvoiceFormat: z
+    .enum(EINVOICE_FORMAT_CHOICES)
+    .optional()
+    .describe(
+      'E-invoice of the fleet invoices: auto, zugferd, xrechnung_cii, xrechnung_ubl, peppol_bis, pint_anz, pint_sg or jp_pint',
+    ),
+  einvoiceBuyerReference: optionalText(100, 'E-invoice buyer reference (BT-10, Leitweg-ID)'),
+  einvoiceEndpointScheme: optionalText(
+    4,
+    'EAS scheme of the e-invoice endpoint (BT-49), four digits; sent with einvoiceEndpointId or both null',
+  ),
+  einvoiceEndpointId: optionalText(
+    100,
+    'E-invoice endpoint id in that scheme (Peppol participant id)',
+  ),
   invoiceLanguage: z
     .enum(INVOICE_LANGUAGES)
     .optional()
@@ -1067,27 +1118,32 @@ export function fleetRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Update the fleet billing profile',
         description:
-          'Sets who the fleet invoice goes to and how: billing contacts, the bill-to block (legal name, address, VAT or tax ID), the invoice language, the payment terms (overrides the invoice.paymentTermsDays setting), automatic monthly invoicing and the invoice date. Fields left out keep their value; null or a blank string clears a text field. An operator needs fleets:write and payments:write for every field; with fleetBilling:write alone (a fleet user, or an operator) only the contacts, the bill-to name and address, the VAT ID and the invoice language, any other field answers 403 INSUFFICIENT_PERMISSIONS. A fleet user reaches only its assigned fleets, decided under the fleet row lock (else 404 FLEET_NOT_FOUND). A new VAT ID applies to invoices issued after the change; issued invoices keep theirs. A change of the VAT ID notifies the operators (fleet.BillingTaxIdChanged). Turning on automatic invoicing, or removing the last contact while it is on, answers 400 FLEET_BILLING_CONTACT_REQUIRED. A change is audited (billing_updated with the changed fields); a request that changes nothing is not. A user restricted to some sites gets 404 FLEET_NOT_FOUND: account billing spans every site.',
+          'Sets who the fleet invoice goes to and how: billing contacts, the bill-to block (legal name, address, VAT or tax ID), the invoice language, the payment terms (overrides the invoice.paymentTermsDays setting), automatic monthly invoicing and the invoice date. Fields left out keep their value; null or a blank string clears a text field. An operator needs fleets:write and payments:write for every field; with fleetBilling:write alone (a fleet user, or an operator) only the contacts, the bill-to name and address, the VAT ID and the invoice language, any other field answers 403 INSUFFICIENT_PERMISSIONS. A fleet user reaches only its assigned fleets, decided under the fleet row lock (else 404 FLEET_NOT_FOUND). A new VAT ID applies to invoices issued after the change; issued invoices keep theirs. A change of the VAT ID or billing country notifies the operators (fleet.BillingTaxIdChanged). While reverse charge is on, only an operator with fleets:write and payments:write changes the billing country or VAT ID; a change by a fleet manager answers 409 FLEET_REVERSE_CHARGE_LOCKED. An invoice applies reverse charge only when the bill-to country and the seller country are known and differ; otherwise it bills VAT and raises an operator alert. Reverse charge (operators only) needs the VAT ID: turning it on without one, or clearing the VAT ID while it is on, answers 400 FLEET_REVERSE_CHARGE_NEEDS_VAT_ID, and turning it on while a process of an older release runs answers 409 like a discount rule. The e-invoice format and buyer reference apply to the fleet invoices issued after the change. Turning on automatic invoicing, or removing the last contact while it is on, answers 400 FLEET_BILLING_CONTACT_REQUIRED. A change is audited (billing_updated with the changed fields); a request that changes nothing is not. A user restricted to some sites gets 404 FLEET_NOT_FOUND: account billing spans every site.',
         operationId: 'updateFleetBillingProfile',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
         body: zodSchema(fleetBillingProfileBody),
         response: {
           200: itemResponse(fleetItem),
-          400: errorWith('Automatic invoicing needs a billing contact, or a field is not valid', [
-            ERROR_CODES.FLEET_BILLING_CONTACT_REQUIRED,
-            ERROR_CODES.VALIDATION_ERROR,
-          ]),
+          400: errorWith(
+            'Automatic invoicing needs a billing contact, reverse charge needs the VAT ID, or a field is not valid',
+            [
+              ERROR_CODES.FLEET_BILLING_CONTACT_REQUIRED,
+              ERROR_CODES.FLEET_REVERSE_CHARGE_NEEDS_VAT_ID,
+              ERROR_CODES.VALIDATION_ERROR,
+            ],
+          ),
           403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
           404: errorWith('Fleet or invoice template not found', [
             ERROR_CODES.FLEET_NOT_FOUND,
             ERROR_CODES.INVOICE_TEMPLATE_NOT_FOUND,
           ]),
           409: errorWith(
-            'Processes of an older release are connected, or the version check is stale',
+            'Processes of an older release are connected, the version check is stale, or a fleet manager changed the country or VAT ID of a reverse charge fleet',
             [
               ERROR_CODES.FLEET_BILLING_OLD_PODS_CONNECTED,
               ERROR_CODES.FLEET_BILLING_VERSION_CHECK_STALE,
+              ERROR_CODES.FLEET_REVERSE_CHARGE_LOCKED,
             ],
           ),
         },
@@ -1167,9 +1223,20 @@ export function fleetRoutes(app: FastifyInstance): void {
             actor: getAuditActor(request),
             log: request.log,
             fleetUserId: byFleetUser ? userId : undefined,
+            managerFieldsOnly: !full || byFleetUser,
           },
         );
       } catch (err) {
+        if (err instanceof AppError && err.code === 'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID') {
+          await reply
+            .status(400)
+            .send({ error: err.message, code: 'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID' });
+          return;
+        }
+        if (err instanceof AppError && err.code === 'FLEET_REVERSE_CHARGE_LOCKED') {
+          await reply.status(409).send({ error: err.message, code: 'FLEET_REVERSE_CHARGE_LOCKED' });
+          return;
+        }
         if (err instanceof AppError && err.code === 'FLEET_BILLING_CONTACT_REQUIRED') {
           await reply
             .status(400)
@@ -1319,7 +1386,7 @@ export function fleetRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Add a driver to a fleet',
         description:
-          'A user restricted to some sites may add members only to a fleet with no pricing group and no account billing; otherwise it gets 404 FLEET_NOT_FOUND.',
+          'A user restricted to some sites may add members only to a fleet with no pricing group and no account billing; otherwise it gets 404 FLEET_NOT_FOUND. A member of a fleet with account billing on charges on the fleet account, so adding one also needs payments:write (else 403 INSUFFICIENT_PERMISSIONS).',
         operationId: 'addFleetDriver',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -1330,6 +1397,7 @@ export function fleetRoutes(app: FastifyInstance): void {
             ERROR_CODES.FLEET_NOT_FOUND,
             ERROR_CODES.DRIVER_NOT_FOUND,
           ]),
+          403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),
           409: errorWith('Driver already in fleet', [ERROR_CODES.DRIVER_ALREADY_IN_FLEET]),
         },
       },
@@ -1343,6 +1411,14 @@ export function fleetRoutes(app: FastifyInstance): void {
       const fleet = await fleetService.getFleet(id);
       if (fleet == null) {
         await reply.status(404).send({ error: 'Fleet not found', code: 'FLEET_NOT_FOUND' });
+        return;
+      }
+      // The new member's sessions would be billed to the fleet account.
+      if (fleet.accountBillingEnabled && !(await requestHasPermission(request, 'payments:write'))) {
+        await reply.status(403).send({
+          error: 'Adding a member to a fleet that bills on account needs payments:write',
+          code: 'INSUFFICIENT_PERMISSIONS',
+        });
         return;
       }
       // Pre-check driver existence — without this, an invalid driverId

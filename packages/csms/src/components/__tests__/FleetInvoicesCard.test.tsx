@@ -161,6 +161,17 @@ describe('FleetInvoicesCard', () => {
     expect(screen.queryByTestId('fleet-unbilled-before-discount')).toBeNull();
   });
 
+  it('says the totals of a reverse charge fleet are nets at 0 % tax (review L5)', async () => {
+    mockGet(preview({ reverseCharge: true }));
+    wrap();
+    expect(await screen.findByTestId('fleet-unbilled-reverse-charge')).toBeTruthy();
+    cleanup();
+    mockGet(preview());
+    wrap();
+    expect(await screen.findByText('Anna Berg')).toBeTruthy();
+    expect(screen.queryByTestId('fleet-unbilled-reverse-charge')).toBeNull();
+  });
+
   it('pages the drivers and excluded sessions in the browser and keeps the month totals', async () => {
     const drivers = Array.from({ length: 12 }, (_, i) => ({
       driverId: `drv_${String(i + 1)}`,

@@ -19,11 +19,40 @@ export const DEPLOYMENT_SETTING_KEYS = Object.freeze(
   ]),
 );
 
-// Key groups, matched by their dotted prefix.
+// The encrypted settings deployment values pass (Helm appSettings.sensitive, the
+// chart's Secret). Any other *Enc key (sso.certEnc, server managed secrets such as
+// pnc.local.caEnc or notifications.webhookSigningSecretEnc) is a dashboard setting
+// with its own route, fresh proof, notice and audit, so it is ignored here.
+export const DEPLOYMENT_SECRET_KEYS = Object.freeze(
+  new Set([
+    'adyen.apiKeyEnc',
+    'adyen.hmacKeyEnc',
+    'adyen.hmacKeyPreviousEnc',
+    'adyen.webhookPasswordEnc',
+    'ai.anthropic.apiKeyEnc',
+    'ai.deepseek.apiKeyEnc',
+    'ai.gemini.apiKeyEnc',
+    'ai.openai.apiKeyEnc',
+    'ftp.passwordEnc',
+    'googleMaps.apiKeyEnc',
+    'mobile.attestation.android.serviceAccountEnc',
+    'pnc.hubject.clientSecretEnc',
+    's3.accessKeyIdEnc',
+    's3.secretAccessKeyEnc',
+    'security.recaptcha.secretKeyEnc',
+    'smtp.passwordEnc',
+    'stripe.connectWebhookSecretEnc',
+    'stripe.secretKeyEnc',
+    'stripe.webhookSecretEnc',
+    'twilio.authTokenEnc',
+  ]),
+);
+
+// Key groups of plain settings, matched by their dotted prefix.
 export const DEPLOYMENT_SETTING_PREFIXES = Object.freeze(['s3.', 'mobile.']);
 
 export function isDeploymentSetting(key) {
-  if (key.endsWith('Enc')) return true;
+  if (key.endsWith('Enc')) return DEPLOYMENT_SECRET_KEYS.has(key);
   if (DEPLOYMENT_SETTING_KEYS.has(key)) return true;
   return DEPLOYMENT_SETTING_PREFIXES.some((prefix) => key.startsWith(prefix));
 }

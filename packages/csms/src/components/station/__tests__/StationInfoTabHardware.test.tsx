@@ -210,3 +210,38 @@ describe('StationInfoTab model and serial number the station reported', () => {
     expect(screen.getByText('stations.reportedFieldsNote')).toBeTruthy();
   });
 });
+
+// Security review OO-I3: marking a real station as a simulator asks first.
+describe('StationInfoTab simulator checkbox', () => {
+  it('asks before marking a real station as a simulator, and saves only on confirm', async () => {
+    perms.add('stations:write');
+    renderTab(false, STATION);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    const checkbox = screen.getByRole<HTMLInputElement>('checkbox', {
+      name: 'stations.isSimulator',
+    });
+    fireEvent.click(checkbox);
+    fireEvent.submit(checkbox.closest('form') as HTMLFormElement);
+    expect(await screen.findByText('stations.adoptSimulatorTitle')).toBeTruthy();
+    expect(apiMock.patch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'stations.adoptSimulatorConfirm' }));
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalled();
+    });
+    expect(apiMock.patch.mock.calls[0]?.[1]).toMatchObject({ isSimulator: true });
+  });
+
+  it('saves a simulator station without asking', async () => {
+    perms.add('stations:write');
+    renderTab(false, { ...STATION, isSimulator: true });
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    const checkbox = screen.getByRole<HTMLInputElement>('checkbox', {
+      name: 'stations.isSimulator',
+    });
+    fireEvent.submit(checkbox.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(apiMock.patch).toHaveBeenCalled();
+    });
+    expect(screen.queryByText('stations.adoptSimulatorTitle')).toBeNull();
+  });
+});

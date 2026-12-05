@@ -147,7 +147,12 @@ export {
   resolveChargerPlateColor,
 } from './charger-plate-colors.js';
 export type { ChargerPlateColorKey } from './charger-plate-colors.js';
-export { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha3, isKnownCountry } from './country.js';
+export {
+  ISO3166_ALPHA2_TO_ALPHA3,
+  toIso3166Alpha2,
+  toIso3166Alpha3,
+  isKnownCountry,
+} from './country.js';
 export {
   PRICE_DISPLAYS,
   DEFAULT_PRICE_DISPLAY,
@@ -899,6 +904,9 @@ export {
   COMPANY_REGISTRATION_NUMBER_KEY,
   COMPANY_INVOICE_EMAIL_KEY,
   COMPANY_INVOICE_PHONE_KEY,
+  COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
+  COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+  EINVOICE_ENDPOINT_SCHEME_PATTERN,
   INVOICE_SELLER_MAX_LENGTHS,
   INVOICE_SELLER_SETTING_KEYS,
   isInvoiceSellerSettingKey,
@@ -1086,3 +1094,4 @@ export type {
   UsageLimitState,
 } from './fleet-usage-limits.js';
 export { SETTING_KEY_PATTERN, isWellFormedSettingKey } from './setting-key.js';
+export { isValidAbn, normalizeVatId, vatIdFormatProblem } from './vat-id-format.js';

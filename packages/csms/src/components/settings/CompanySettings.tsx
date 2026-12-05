@@ -27,9 +27,11 @@ import {
   isDistanceUnit,
   type DistanceUnit,
 } from '@evtivity/lib/driver-defaults';
+import { toIso3166Alpha2 } from '@evtivity/lib/country';
 import { isUiLanguage } from '@evtivity/lib/languages';
 import { DEFAULT_WEEK_START, isWeekStart, type WeekStart } from '@evtivity/lib/report-period';
 import { SaveButton } from '@/components/save-button';
+import { CountrySelect } from '@/components/ui/country-select';
 import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { LanguageSelect } from '@/components/ui/language-select';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
@@ -134,7 +136,8 @@ function companyValuesFrom(settings: Record<string, unknown> | undefined): Compa
     city: s('company.city'),
     state: s('company.state'),
     zip: s('company.zip'),
-    country: s('company.country'),
+    // Older installs hold free text ("Germany"): the form edits its ISO code.
+    country: toIso3166Alpha2(s('company.country')) ?? s('company.country'),
     portalUrl: s('company.portalUrl'),
     themeColor: s('company.themeColor') || '#2563eb',
     chargerColorAc: s('company.chargerColorAc'),
@@ -885,12 +888,10 @@ export function CompanySettings({
               <Label htmlFor="company-country" className="leading-6">
                 {t('settings.companyCountry')}
               </Label>
-              <Input
+              <CountrySelect
                 id="company-country"
                 value={companyCountry}
-                onChange={(e) => {
-                  setCompanyCountry(e.target.value);
-                }}
+                onChange={setCompanyCountry}
               />
             </div>
           </div>

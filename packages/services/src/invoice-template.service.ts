@@ -5,26 +5,42 @@ import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import {
   db,
   drivers,
+  findInvoiceNumberOverlap,
   fleets,
+  getCompanyCountry,
+  getCompanyCurrency,
   invoiceAssets,
   invoiceTemplateAuditLog,
   invoiceTemplateRevisions,
   invoiceTemplates,
   isZeroTaxRateInUse,
+  lockInvoiceNumberSeries,
   MODERN_INVOICE_TEMPLATE_ID,
+  nextInvoiceNumber,
   pgErrorCode,
   STANDARD_INVOICE_TEMPLATE_ID,
   STANDARD_INVOICE_TEMPLATE_REVISION_ID,
   writeAudit,
 } from '@evtivity/database';
-import type { WriteAuditArgs } from '@evtivity/database';
+import type { InvoiceNumberOverlap, WriteAuditArgs } from '@evtivity/database';
 import { AppError, ValidationError } from '@evtivity/lib';
 import {
   DEFAULT_INVOICE_DOCUMENTS,
   parseInvoiceTemplateDocument,
 } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
-import { templateSaveProblems, templateSaveWarnings } from '@evtivity/lib/invoice-template-rules';
+import {
+  invoiceNumberingProblems,
+  invoiceNumberingSchema,
+  invoiceNumberSeries,
+} from '@evtivity/lib/invoice-number-pattern';
+import type { InvoiceNumbering } from '@evtivity/lib/invoice-number-pattern';
+import {
+  templateRulesProblems,
+  templateSaveProblems,
+  templateSaveWarnings,
+} from '@evtivity/lib/invoice-template-rules';
+import type { InvoiceTemplateFacts } from '@evtivity/lib/invoice-rules';
 import type { InvoiceTx } from './invoice.service.js';
 
 /**
@@ -46,6 +62,13 @@ export interface InvoiceTemplateSummary {
   revision: number | null;
   style: string | null;
   updatedAt: Date;
+  /**
+   * The template issues invoices (the default, or assigned to a fleet or a
+   * driver), an active tariff bills at 0 % tax and its rules profile needs an
+   * exemption note one of its languages lacks (OD-17: such invoices issue
+   * with an operator alert; the CSMS shows a banner).
+   */
+  exemptionNoteMissing: boolean;
 }
 
 export interface InvoiceTemplateRevision {
@@ -62,6 +85,10 @@ export interface InvoiceTemplateDetail extends InvoiceTemplateSummary {
   warnings: string[];
   /** An active tariff bills at 0 % tax, so the template's exemption notes print. */
   zeroRateInUse: boolean;
+  /** `company.country`, which picks the rules profile of a template on `auto`. */
+  companyCountry: string | null;
+  /** `company.currency`, which the currency item of the rules profile checks. */
+  companyCurrency: string;
   /** Fleets and drivers that use this template. */
   assignedFleets: number;
   assignedDrivers: number;
@@ -92,6 +119,78 @@ export class InvoiceTemplateProblemsError extends ValidationError {
 }
 
 /**
+ * A numbering whose patterns can print a number another series or template
+ * prints (INVOICE_NUMBER_PATTERN_OVERLAP, 409), with the two patterns and an
+ * example number.
+ */
+export class InvoiceNumberPatternOverlapError extends AppError {
+  readonly overlap: InvoiceNumberOverlap;
+  constructor(overlap: InvoiceNumberOverlap) {
+    super(
+      `${overlap.example} could be issued by both ${overlap.pattern} and ${overlap.otherPattern}`,
+      409,
+      'INVOICE_NUMBER_PATTERN_OVERLAP',
+    );
+    this.name = 'InvoiceNumberPatternOverlapError';
+    this.overlap = overlap;
+  }
+}
+
+function numberingSeries(numbering: InvoiceNumbering) {
+  return [invoiceNumberSeries(numbering, 'invoice'), invoiceNumberSeries(numbering, 'credit_note')];
+}
+
+/**
+ * Refuses a numbering that overlaps a series that issued numbers or the
+ * numbering of another template, under the series lock an issue takes to
+ * create a series, so neither can slip past the other.
+ */
+async function assertNumberingFree(
+  tx: InvoiceTx,
+  numbering: InvoiceNumbering,
+  templateId: string,
+): Promise<void> {
+  await lockInvoiceNumberSeries(tx);
+  const overlap = await findInvoiceNumberOverlap(tx, numberingSeries(numbering), templateId);
+  if (overlap != null) throw new InvoiceNumberPatternOverlapError(overlap);
+}
+
+export interface NumberingCheck {
+  /** Save problems of the numbering (`numbering_<problem>:<field>`). */
+  problems: string[];
+  overlap: InvoiceNumberOverlap | null;
+  /** The next invoice and credit note numbers, when the numbering is valid. */
+  next: { invoice: string; creditNote: string } | null;
+}
+
+/**
+ * What a save would say about a numbering, for the editor: its problems,
+ * an overlap with another series or template, and the next numbers. Reads
+ * only; takes no lock and allocates nothing.
+ */
+export async function checkTemplateNumbering(
+  input: unknown,
+  templateId: string | null,
+  at: Date = new Date(),
+): Promise<NumberingCheck> {
+  const parsed = invoiceNumberingSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new ValidationError('The numbering is not valid', {
+      problems: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+    });
+  }
+  const numbering = parsed.data;
+  const problems = invoiceNumberingProblems(numbering);
+  if (problems.length > 0) return { problems, overlap: null, next: null };
+  const overlap = await findInvoiceNumberOverlap(db, numberingSeries(numbering), templateId);
+  const [invoice, creditNote] = await Promise.all([
+    nextInvoiceNumber(db, { kind: 'invoice', numbering, at }),
+    nextInvoiceNumber(db, { kind: 'credit_note', numbering, at }),
+  ]);
+  return { problems, overlap, next: { invoice, creditNote } };
+}
+
+/**
  * A stored document as the renderer reads it. Revisions saved before a new
  * label or field existed fill it from the code defaults of their style.
  */
@@ -112,7 +211,7 @@ export function readStoredDocument(raw: unknown): InvoiceTemplateDocument {
           own[language] = { ...own[language], ...(entries as Record<string, unknown>) };
         }
       }
-    } else if (key in merged) {
+    } else if (key !== 'version' && key in merged) {
       merged[key] = value;
     }
   }
@@ -176,19 +275,47 @@ function summaryColumns() {
 export async function listTemplates(
   options: { includeArchived?: boolean } = {},
 ): Promise<InvoiceTemplateSummary[]> {
-  return db
-    .select(summaryColumns())
-    .from(invoiceTemplates)
-    .leftJoin(
-      invoiceTemplateRevisions,
-      eq(invoiceTemplateRevisions.id, invoiceTemplates.currentRevisionId),
-    )
-    .where(options.includeArchived === true ? undefined : isNull(invoiceTemplates.archivedAt))
-    .orderBy(
-      desc(invoiceTemplates.isDefault),
-      asc(invoiceTemplates.isSystem),
-      asc(invoiceTemplates.name),
-    );
+  const [rows, companyCountry, facts] = await Promise.all([
+    db
+      .select({
+        ...summaryColumns(),
+        document: invoiceTemplateRevisions.document,
+        assigned: sql<boolean>`(EXISTS (SELECT 1 FROM ${fleets} WHERE ${fleets.invoiceTemplateId} = ${invoiceTemplates.id})
+          OR EXISTS (SELECT 1 FROM ${drivers} WHERE ${drivers.invoiceTemplateId} = ${invoiceTemplates.id}))`,
+      })
+      .from(invoiceTemplates)
+      .leftJoin(
+        invoiceTemplateRevisions,
+        eq(invoiceTemplateRevisions.id, invoiceTemplates.currentRevisionId),
+      )
+      .where(options.includeArchived === true ? undefined : isNull(invoiceTemplates.archivedAt))
+      .orderBy(
+        desc(invoiceTemplates.isDefault),
+        asc(invoiceTemplates.isSystem),
+        asc(invoiceTemplates.name),
+      ),
+    getCompanyCountry(),
+    readTemplateFacts(),
+  ]);
+  return rows.map(({ document, assigned, ...summary }) => ({
+    ...summary,
+    exemptionNoteMissing:
+      facts.zeroRateTariffActive &&
+      (summary.isDefault || assigned) &&
+      document != null &&
+      noteMissing(readStoredDocument(document), companyCountry, facts),
+  }));
+}
+
+/** The save's rules check says the exemption note is missing (the profile needs it at 0 %). */
+function noteMissing(
+  document: InvoiceTemplateDocument,
+  companyCountry: string | null,
+  facts: InvoiceTemplateFacts,
+): boolean {
+  return templateRulesProblems(document, companyCountry, facts).some(
+    (item) => item.blocking && item.key === 'exemptionNote',
+  );
 }
 
 async function assignmentCounts(
@@ -218,9 +345,10 @@ export async function getTemplate(templateId: string): Promise<InvoiceTemplateDe
   if (row?.currentRevisionId == null) return null;
   const currentRevision = await loadTemplateRevision(row.currentRevisionId);
   if (currentRevision == null) return null;
-  const [counts, zeroRateInUse] = await Promise.all([
+  const [counts, companyCountry, facts] = await Promise.all([
     assignmentCounts(templateId),
-    isZeroTaxRateInUse(),
+    getCompanyCountry(),
+    readTemplateFacts(),
   ]);
   return {
     id: row.id,
@@ -232,11 +360,26 @@ export async function getTemplate(templateId: string): Promise<InvoiceTemplateDe
     revision: row.revision,
     style: row.style,
     currentRevision,
-    warnings: templateSaveWarnings(currentRevision.document, zeroRateInUse),
-    zeroRateInUse,
+    warnings: templateSaveWarnings(currentRevision.document, companyCountry, facts),
+    zeroRateInUse: facts.zeroRateTariffActive,
+    companyCountry,
+    companyCurrency: facts.currency,
     assignedFleets: counts.fleets,
     assignedDrivers: counts.drivers,
+    exemptionNoteMissing:
+      facts.zeroRateTariffActive &&
+      (row.isDefault || counts.fleets + counts.drivers > 0) &&
+      noteMissing(currentRevision.document, companyCountry, facts),
   };
+}
+
+/** What the save rules know without an invoice: an active 0 % tariff and the billing currency. */
+export async function readTemplateFacts(): Promise<InvoiceTemplateFacts> {
+  const [zeroRateTariffActive, currency] = await Promise.all([
+    isZeroTaxRateInUse(),
+    getCompanyCurrency(),
+  ]);
+  return { zeroRateTariffActive, currency };
 }
 
 async function audit(
@@ -275,14 +418,20 @@ async function assertLetterhead(tx: InvoiceTx, sha256: string | null): Promise<v
   }
 }
 
-/** The document after the save rules, or InvoiceTemplateProblemsError. */
+/**
+ * The document after the save rules, or InvoiceTemplateProblemsError. The rules profile
+ * of a template on `auto` is the one of `companyCountry`; an active 0 % tariff makes an
+ * empty exemption note a refusal under a profile that requires the note.
+ */
 export function checkTemplateDocument(
   input: unknown,
   hasLetterhead: boolean,
+  companyCountry: string | null,
+  facts: InvoiceTemplateFacts,
 ): { document: InvoiceTemplateDocument } {
   const parsed = parseInvoiceTemplateDocument(input);
   if (!parsed.ok) throw new InvoiceTemplateProblemsError(parsed.problems);
-  const problems = templateSaveProblems(parsed.document, hasLetterhead);
+  const problems = templateSaveProblems(parsed.document, hasLetterhead, companyCountry, facts);
   if (problems.length > 0) throw new InvoiceTemplateProblemsError(problems);
   return { document: parsed.document };
 }
@@ -360,7 +509,13 @@ export async function saveTemplate(
       const template = await lockTemplate(tx, templateId);
       if (template.archivedAt != null) throw archivedError();
       await assertLetterhead(tx, input.letterheadSha256);
-      const { document } = checkTemplateDocument(input.document, input.letterheadSha256 != null);
+      const { document } = checkTemplateDocument(
+        input.document,
+        input.letterheadSha256 != null,
+        await getCompanyCountry(),
+        await readTemplateFacts(),
+      );
+      await assertNumberingFree(tx, document.numbering, templateId);
       const [last] = await tx
         .select({
           revision: sql<number>`coalesce(max(${invoiceTemplateRevisions.revision}), 0)::int`,

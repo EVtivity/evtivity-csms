@@ -3,7 +3,9 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  currencyMinorDigits,
   formatInvoiceAmount,
+  formatInvoiceMoney,
   formatInvoiceNumber,
   formatInvoiceNumberUpTo,
 } from '../invoice-number-format.js';
@@ -55,5 +57,49 @@ describe('invoice number format', () => {
     for (const format of ['language', 'spaceComma'] as const) {
       expect(formatInvoiceAmount(123456789, 'EUR', 'es', format)).not.toContain(' ');
     }
+  });
+
+  it('reads the minor unit of a currency, 2 for a code Intl does not know', () => {
+    expect(currencyMinorDigits('EUR')).toBe(2);
+    expect(currencyMinorDigits('JPY')).toBe(0);
+    expect(currencyMinorDigits('KWD')).toBe(3);
+    expect(currencyMinorDigits('xx1')).toBe(2);
+  });
+
+  it('prints money with the chosen decimals, never fewer than the minor unit', () => {
+    const money = (value: number, currency: string, fractionDigits: number | null): string =>
+      formatInvoiceMoney(value, currency, 'en', 'language', { fractionDigits, symbol: true });
+    expect(money(12.345, 'EUR', 4)).toBe('€12.3450');
+    expect(money(12.345, 'EUR', 0)).toBe('€12.35');
+    expect(money(12.345, 'EUR', null)).toBe('€12.35');
+    expect(money(1234, 'JPY', null)).toBe('¥1,234');
+    expect(money(1234, 'JPY', 2)).toBe('¥1,234.00');
+    expect(money(1.5, 'KWD', 1)).toMatch(/1\.500$/);
+  });
+
+  it('prints money up to a maximum of decimals for a unit price', () => {
+    const price = (value: number): string =>
+      formatInvoiceMoney(value, 'EUR', 'en', 'language', {
+        fractionDigits: null,
+        maxFractionDigits: 4,
+        symbol: true,
+      });
+    expect(price(0.39)).toBe('€0.39');
+    expect(price(0.3925)).toBe('€0.3925');
+  });
+
+  it('prints money without the currency symbol in the template punctuation', () => {
+    expect(
+      formatInvoiceMoney(-1234.5, 'EUR', 'de', 'commaDot', { fractionDigits: 3, symbol: false }),
+    ).toBe('-1,234.500');
+    expect(
+      formatInvoiceMoney(1234.5, 'EUR', 'en', 'language', { fractionDigits: null, symbol: false }),
+    ).toBe('1,234.50');
+  });
+
+  it('keeps the plain code for a currency that is not ISO 4217', () => {
+    expect(
+      formatInvoiceMoney(1234.5, 'xx1', 'en', 'dotComma', { fractionDigits: 3, symbol: true }),
+    ).toBe('XX1 1.234,500');
   });
 });

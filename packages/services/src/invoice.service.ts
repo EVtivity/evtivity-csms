@@ -14,6 +14,8 @@ import {
   getCompanyCurrency,
   getInvoicePaymentTermsDays,
   allocateInvoiceNumber,
+  invoiceNumberTakenError,
+  raiseInvoiceIssueAlert,
 } from '@evtivity/database';
 import {
   chargedCostBreakdown,
@@ -37,10 +39,18 @@ import type {
 } from '@evtivity/lib';
 import { claimFeeRecordsForInvoice, releaseInvoiceFeeRecords } from '@evtivity/payments';
 import { inCompanyCurrency, sessionCurrencySql } from './company-currency.js';
+import { assertInvoiceRulesMet } from './invoice-rules-guard.js';
+import { reverseChargeAtIssue } from './invoice-reverse-charge.js';
 import { loadInvoiceSnapshot, writeIssueSnapshot } from './invoice-snapshot.js';
+import { resolveTemplateRevision } from './invoice-template.service.js';
 import { loadSessionDetails } from './invoice-line-sessions.js';
 import type { InvoiceLineSessionDetails } from './invoice-line-sessions.js';
-import type { StoredInvoiceSnapshot } from './invoice-snapshot.js';
+import type {
+  FleetEInvoiceChoice,
+  InvoiceSnapshotData,
+  StoredInvoiceSnapshot,
+} from './invoice-snapshot.js';
+import { generateIssuedEInvoice } from './einvoice-store.js';
 
 const logger = createLogger('invoice-service');
 
@@ -407,6 +417,14 @@ export interface FleetInvoiceHeader {
   language: string;
   /** A member invoice: billed to `driverId` for their sessions on the fleet's account. */
   memberBilled?: boolean;
+  /**
+   * The fleet's reverse charge setting, read under the fleet lock (fleet
+   * invoices only). The issue applies it only to a cross-border supply
+   * (`decideReverseCharge`).
+   */
+  reverseCharge?: boolean;
+  /** The fleet's e-invoice settings (fleet invoices only). */
+  einvoice?: FleetEInvoiceChoice | null;
 }
 
 /** The transaction an invoice is inserted in. */
@@ -445,7 +463,12 @@ export interface InsertInvoiceInput {
  */
 export async function insertInvoice(input: InsertInvoiceInput): Promise<InvoiceWithLineItems> {
   assertLinesMatchCharged(input.lines, input.chargedCents);
-  return db.transaction((tx) => insertInvoiceInTransaction(tx, input));
+  const { snapshot, ...created } = await db.transaction((tx) =>
+    insertInvoiceWithSnapshot(tx, input),
+  );
+  // After the commit: an e-invoice the driver opted in to never undoes or delays the invoice.
+  if (snapshot.einvoice != null) await generateIssuedEInvoice(created.invoice.id);
+  return created;
 }
 
 /**
@@ -470,6 +493,22 @@ function assertLinesMatchCharged(lines: LineDraft[], chargedCents: number): void
 }
 
 /**
+ * Runs the insert of a numbered invoice or credit note. A number another
+ * series already issued fails it with INVOICE_NUMBER_TAKEN (409); the
+ * transaction rolls back, so the number goes back to its counter.
+ */
+export async function insertNumbered<T>(
+  invoiceNumber: string,
+  insert: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await insert();
+  } catch (err: unknown) {
+    throw invoiceNumberTakenError(err, invoiceNumber) ?? err;
+  }
+}
+
+/**
  * insertInvoice inside the caller's transaction, for a caller that locks and
  * reads its sessions in the same transaction first (the fleet invoice): the
  * number is allocated after those reads, so a claim the caller made certain
@@ -478,9 +517,25 @@ function assertLinesMatchCharged(lines: LineDraft[], chargedCents: number): void
 export async function insertInvoiceInTransaction(
   tx: InvoiceTx,
   input: InsertInvoiceInput,
-): Promise<InvoiceWithLineItems> {
-  const { driverId, currency, lines, chargedCents, status } = input;
-  assertLinesMatchCharged(lines, chargedCents);
+): Promise<InvoiceWithLineItems & { reverseCharge: boolean }> {
+  const { invoice, lineItems, snapshot } = await insertInvoiceWithSnapshot(tx, input);
+  return { invoice, lineItems, reverseCharge: snapshot.reverseCharge };
+}
+
+async function insertInvoiceWithSnapshot(
+  tx: InvoiceTx,
+  input: InsertInvoiceInput,
+): Promise<InvoiceWithLineItems & { snapshot: InvoiceSnapshotData }> {
+  const { driverId, currency, chargedCents, status } = input;
+  assertLinesMatchCharged(input.lines, chargedCents);
+  const business = input.fleet != null && input.fleet.memberBilled !== true;
+  const reverseChargeDecision = await reverseChargeAtIssue(
+    tx,
+    business && input.fleet?.reverseCharge === true,
+    billToCountry(input.fleet?.billTo),
+  );
+  const reverseCharge = reverseChargeDecision.applies;
+  const lines = reverseCharge ? reverseChargeLines(input.lines) : input.lines;
   const totals = taxTotals(lines);
 
   const now = input.issuedAt ?? new Date();
@@ -494,33 +549,70 @@ export async function insertInvoiceInTransaction(
   ];
   const claimGuard = input.sessionClaimGuard ?? sessionNotOnAccount;
 
-  const invoiceNumber = await allocateInvoiceNumber(tx, 'invoice', now);
-  const [invoice] = await tx
-    .insert(invoices)
-    .values({
-      invoiceNumber,
-      driverId,
-      status,
-      issuedAt: now,
-      dueAt,
-      paidAt: status === 'paid' ? now : null,
-      currency,
-      subtotalCents: totals.netCents,
-      taxCents: totals.taxCents,
-      totalCents: totals.grossCents,
-      ...(input.fleet != null
-        ? {
-            fleetId: input.fleet.fleetId,
-            periodStart: input.fleet.periodStart,
-            periodEnd: input.fleet.periodEnd,
-            billTo: input.fleet.billTo,
-            language: input.fleet.language,
-            memberBilled: input.fleet.memberBilled === true,
-          }
-        : {}),
-    })
-    .returning();
+  // One read of the template revision: its numbering names the number and the snapshot names it.
+  const revision = await resolveTemplateRevision(
+    tx,
+    input.fleet != null
+      ? { kind: 'fleet', fleetId: input.fleet.fleetId }
+      : { kind: 'driver', driverId },
+  );
+  const { number: invoiceNumber } = await allocateInvoiceNumber(tx, {
+    kind: 'invoice',
+    numbering: revision.document.numbering,
+    issuedAt: now,
+    templateRevisionId: revision.id,
+  });
+  const [invoice] = await insertNumbered(invoiceNumber, () =>
+    tx
+      .insert(invoices)
+      .values({
+        invoiceNumber,
+        driverId,
+        status,
+        issuedAt: now,
+        dueAt,
+        paidAt: status === 'paid' ? now : null,
+        currency,
+        subtotalCents: totals.netCents,
+        taxCents: totals.taxCents,
+        totalCents: totals.grossCents,
+        ...(input.fleet != null
+          ? {
+              fleetId: input.fleet.fleetId,
+              periodStart: input.fleet.periodStart,
+              periodEnd: input.fleet.periodEnd,
+              billTo: input.fleet.billTo,
+              language: input.fleet.language,
+              memberBilled: input.fleet.memberBilled === true,
+            }
+          : {}),
+      })
+      .returning(),
+  );
   if (invoice == null) throw new Error('Failed to create invoice');
+  if (reverseChargeDecision.refusal != null) {
+    logger.warn(
+      {
+        invoiceNumber,
+        fleetId: input.fleet?.fleetId,
+        refusal: reverseChargeDecision.refusal,
+        buyerCountry: reverseChargeDecision.buyerCountry,
+        sellerCountry: reverseChargeDecision.sellerCountry,
+      },
+      'Fleet has reverse charge on but the supply is not cross-border: the invoice bills VAT',
+    );
+    raiseInvoiceIssueAlert({
+      kind: 'reverse_charge_not_applied',
+      invoiceNumber,
+      templateRevisionId: revision.id,
+      details: {
+        fleetId: input.fleet?.fleetId ?? null,
+        refusal: reverseChargeDecision.refusal,
+        buyerCountry: reverseChargeDecision.buyerCountry,
+        sellerCountry: reverseChargeDecision.sellerCountry,
+      },
+    });
+  }
 
   if (sessionIds.length > 0) {
     const claimed = await tx
@@ -562,10 +654,24 @@ export async function insertInvoiceInTransaction(
           .returning()
       : [];
 
-  await writeIssueSnapshot(tx, {
+  const snapshot = await writeIssueSnapshot(tx, {
     invoiceId: invoice.id,
+    revision,
     driverId,
-    fleet: input.fleet,
+    fleet:
+      input.fleet != null
+        ? {
+            fleetId: input.fleet.fleetId,
+            billTo: input.fleet.billTo,
+            language: input.fleet.language,
+            business,
+            reverseCharge,
+            einvoice: business ? (input.fleet.einvoice ?? null) : null,
+          }
+        : undefined,
+    currency: invoice.currency,
+    totalCents: invoice.totalCents,
+    issuedAt: now,
     status,
     paymentTermsDays: termsDays,
     sessionIds,
@@ -573,7 +679,36 @@ export async function insertInvoiceInTransaction(
       .filter((line) => line.paymentRecordId != null)
       .map((line) => new Date(`${line.metadata.chargeDate ?? ''}T00:00:00Z`)),
   });
-  return { invoice, lineItems };
+  assertInvoiceRulesMet({
+    invoiceId: invoice.id,
+    invoiceNumber,
+    templateRevisionId: revision.id,
+    document: revision.document,
+    snapshot,
+    invoice,
+    lines: lineItems,
+  });
+  return { invoice, lineItems, snapshot };
+}
+
+/** The country of a stored bill-to block, or null. */
+function billToCountry(billTo: Record<string, unknown> | undefined): string | null {
+  const country = billTo?.['country'];
+  return typeof country === 'string' ? country : null;
+}
+
+/**
+ * The lines of a reverse charge invoice: the buyer accounts for the VAT, so
+ * each line bills its net (after any discount) at 0 %, whatever the tariff
+ * charged. Called after the lines were matched against the charged cost.
+ */
+export function reverseChargeLines(lines: LineDraft[]): LineDraft[] {
+  return lines.map((line) => ({
+    ...line,
+    taxRate: 0,
+    taxCents: 0,
+    ...(line.discount != null ? { discount: { ...line.discount, listTaxCents: 0 } } : {}),
+  }));
 }
 
 function withSessionDetails(

@@ -291,8 +291,28 @@ export {
   getFleetCreditReservationCents,
   clearFleetCreditSettingsCache,
 } from './lib/fleet-credit-settings.js';
-export { invoiceNumberPrefix, allocateInvoiceNumber } from './lib/invoice-number.js';
-export type { InvoiceNumberExecutor } from './lib/invoice-number.js';
+export {
+  allocateInvoiceNumber,
+  findInvoiceNumberOverlap,
+  invoiceNumberTakenError,
+  invoiceNumberingInvalidError,
+  lockInvoiceNumberSeries,
+  nextInvoiceNumber,
+  storedNumbering,
+} from './lib/invoice-number.js';
+export {
+  INVOICE_ISSUE_ALERT_RETENTION_DAYS,
+  countInvoiceIssueAlertsSince,
+  pruneInvoiceIssueAlerts,
+  raiseInvoiceIssueAlert,
+  recordInvoiceIssueAlert,
+} from './lib/invoice-issue-alerts.js';
+export type { InvoiceIssueAlertInput } from './lib/invoice-issue-alerts.js';
+export type {
+  AllocatedInvoiceNumber,
+  InvoiceNumberExecutor,
+  InvoiceNumberOverlap,
+} from './lib/invoice-number.js';
 export { sessionFeeGrossCents, siteMaxSessionFeeGrossCents } from './lib/session-fee-floor.js';
 export type {
   PricingGroupSource,

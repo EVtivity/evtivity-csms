@@ -1117,10 +1117,18 @@
     "SITE_SIMULATION_RUNNING": "A simulation already runs at this site.",
     "SITE_SIMULATION_UNAVAILABLE": "This site cannot run a simulation now.",
     "INVOICE_TEMPLATE_NOT_FOUND": "Invoice template not found",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "The number pattern could issue a number that another series or template issues. Choose another pattern.",
+    "INVOICE_NUMBER_TAKEN": "The invoice number is already issued, so no invoice was created. Check the number patterns of your invoice templates.",
+    "INVOICE_NUMBERING_INVALID": "The number pattern of the invoice template is no longer valid, so no invoice was issued. Open the template and save it with a valid number pattern.",
+    "INVOICE_RULES_MISSING": "The invoice template misses what the invoice rules of its country require, so no invoice was issued. Open the template and check its rules list.",
+    "EINVOICE_DATA_INCOMPLETE": "The e-invoice could not be created because required data is missing, for example the country code, address or VAT ID of the seller or recipient. The PDF invoice is not affected.",
+    "EINVOICE_NOT_AVAILABLE": "This invoice has no e-invoice in that format.",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "Reverse charge needs the fleet's VAT ID. Enter the VAT ID, then turn reverse charge on.",
     "INVOICE_TEMPLATE_ARCHIVED": "The invoice template is archived. Restore it before you change it.",
     "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
     "INVOICE_LETTERHEAD_REJECTED": "The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB."
+    "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB.",
+    "FLEET_REVERSE_CHARGE_LOCKED": "Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID."
   },
   "validation": {
     "required": "This field is required",
@@ -1562,7 +1570,9 @@
     },
     "discountRow": "Discount: {{label}}",
     "listSubtotal": "Subtotal before discounts",
-    "discountsTotal": "Discounts"
+    "discountsTotal": "Discounts",
+    "downloadEInvoice": "Download E-Invoice",
+    "einvoiceDownloadFailed": "The e-invoice could not be downloaded"
   },
   "factorProof": {
     "addFactorHint": "Confirm it's you before you add a second factor.",
@@ -1770,5 +1780,13 @@
     "createAndJoin": "Create Account and Join",
     "firstNameRequired": "Enter your first name.",
     "lastNameRequired": "Enter your last name."
+  },
+  "einvoice": {
+    "title": "E-Invoices",
+    "description": "Get each of your invoices also as an e-invoice: a PDF with the invoice data inside, which accounting software can read.",
+    "optIn": "Send me e-invoices",
+    "help": "Applies to invoices issued from now on. You download the e-invoice from the invoice page.",
+    "updated": "E-invoice setting saved",
+    "updateFailed": "The e-invoice setting could not be saved"
   }
 }

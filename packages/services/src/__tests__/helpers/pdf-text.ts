@@ -158,3 +158,88 @@ export function pdfContent(pdf: Buffer): PdfContent {
     pages,
   };
 }
+
+export interface PdfTextRun {
+  text: string;
+  /** The text origin in PDF points, from the bottom left corner of the page. */
+  x: number;
+  y: number;
+}
+
+/** Each page's text drawing operations with the text matrix origin pdfkit set for them. */
+export function pdfTextRuns(pdf: Buffer): PdfTextRun[][] {
+  const { pages } = pdfContent(pdf);
+  const objects = pdfObjects(pdf);
+  const contentIds: number[] = [];
+  const kids = [...objects.values()]
+    .map((o) => /\/Type \/Pages[\s\S]*?\/Kids \[([^\]]*)\]/.exec(o.dict)?.[1])
+    .find((k) => k != null);
+  for (const ref of (kids ?? '').matchAll(/(\d+) 0 R/g)) {
+    const page = objects.get(Number(ref[1]));
+    const contents = /\/Contents (\d+) 0 R/.exec(page?.dict ?? '')?.[1];
+    if (contents != null) contentIds.push(Number(contents));
+  }
+  return contentIds.map((id, pageIndex) => {
+    const content = objects.get(id)?.stream?.toString('latin1') ?? '';
+    const texts = pages[pageIndex] ?? [];
+    const runs: PdfTextRun[] = [];
+    let x = 0;
+    let y = 0;
+    for (const token of content.matchAll(
+      /1 0 0 1 (-?[\d.]+) (-?[\d.]+) Tm|\[[^\]]*\] TJ|<[0-9a-fA-F]*> Tj/g,
+    )) {
+      if (token[1] != null) {
+        x = Number(token[1]);
+        y = Number(token[2]);
+        continue;
+      }
+      runs.push({ text: texts[runs.length] ?? '', x, y });
+    }
+    return runs;
+  });
+}
+
+export interface PdfTextStyle {
+  text: string;
+  /** BaseFont name of the font the text is drawn in. */
+  font: string;
+  size: number;
+}
+
+/** Each page's text drawing operations with the font and size they are drawn in. */
+export function pdfTextStyles(pdf: Buffer): PdfTextStyle[][] {
+  const { pages } = pdfContent(pdf);
+  const objects = pdfObjects(pdf);
+  const baseFonts = new Map<string, string>();
+  for (const { dict } of objects.values()) {
+    for (const ref of dict.matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+      const fontDict = objects.get(Number(ref[2]))?.dict ?? '';
+      baseFonts.set(ref[1] ?? '', /\/BaseFont \/(\S+)/.exec(fontDict)?.[1] ?? '');
+    }
+  }
+  const contentIds: number[] = [];
+  const kids = [...objects.values()]
+    .map((o) => /\/Type \/Pages[\s\S]*?\/Kids \[([^\]]*)\]/.exec(o.dict)?.[1])
+    .find((k) => k != null);
+  for (const ref of (kids ?? '').matchAll(/(\d+) 0 R/g)) {
+    const page = objects.get(Number(ref[1]));
+    const contents = /\/Contents (\d+) 0 R/.exec(page?.dict ?? '')?.[1];
+    if (contents != null) contentIds.push(Number(contents));
+  }
+  return contentIds.map((id, pageIndex) => {
+    const content = objects.get(id)?.stream?.toString('latin1') ?? '';
+    const texts = pages[pageIndex] ?? [];
+    const styles: PdfTextStyle[] = [];
+    let font = '';
+    let size = 0;
+    for (const token of content.matchAll(/\/(F\d+) ([\d.]+) Tf|\[[^\]]*\] TJ|<[0-9a-fA-F]*> Tj/g)) {
+      if (token[1] != null) {
+        font = baseFonts.get(token[1]) ?? '';
+        size = Number(token[2]);
+        continue;
+      }
+      styles.push({ text: texts[styles.length] ?? '', font, size });
+    }
+    return styles;
+  });
+}

@@ -73,6 +73,7 @@ export interface FleetUnbilledPreview {
   taxCents: number;
   totalCents: number;
   beforeDiscount?: boolean;
+  reverseCharge?: boolean;
   drivers: Array<{
     driverId: string | null;
     driverName: string;
@@ -302,6 +303,14 @@ function FleetUnbilledCard({
               data-testid="fleet-unbilled-before-discount"
             >
               {t('fleets.invoices.beforeDiscount')}
+            </p>
+          )}
+          {data.reverseCharge === true && (
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="fleet-unbilled-reverse-charge"
+            >
+              {t('fleets.invoices.reverseChargePreview')}
             </p>
           )}
           {data.drivers.length === 0 ? (

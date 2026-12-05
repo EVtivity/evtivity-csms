@@ -71,6 +71,13 @@ vi.mock('../invoice-email-branding.js', () => ({
   ),
 }));
 
+const einvoice = vi.hoisted(() => ({
+  invoiceEmailAttachments: vi.fn(
+    (_detail: unknown, plain: Record<string, unknown>, _log: unknown) => Promise.resolve([plain]),
+  ),
+}));
+vi.mock('../einvoice-store.js', () => einvoice);
+
 vi.mock('../invoice-pdf.service.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../invoice-pdf.service.js')>()),
   generateInvoicePdf: vi.fn(() => Promise.resolve(Buffer.from('%PDF-1.3'))),
@@ -217,6 +224,23 @@ describe('sendAccountInvoiceEmail', () => {
     expect(h.statements[0]).toContain('sent_at IS NULL');
   });
 
+  it('sends the files the e-invoice decision picks in place of the plain PDF', async () => {
+    const file = {
+      filename: 'INV-202610-0007-zugferd.pdf',
+      content: Buffer.from('%PDF zugferd'),
+      contentType: 'application/pdf',
+    };
+    einvoice.invoiceEmailAttachments.mockResolvedValueOnce([file]);
+    await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit);
+    expect(einvoice.invoiceEmailAttachments).toHaveBeenCalledWith(
+      expect.objectContaining({ invoice: expect.objectContaining({ id: 'inv_f1' }) }),
+      expect.objectContaining({ filename: 'INV-202610-0007.pdf' }),
+      expect.anything(),
+    );
+    const attachments = vi.mocked(dispatchSystemNotification).mock.calls[0]?.[5];
+    expect(attachments).toEqual([file, LOGO]);
+  });
+
   it('audits the send as invoice_sent with the accepted deliveries', async () => {
     await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit);
     expect(writeInvoiceSentAudit).toHaveBeenCalledWith(
@@ -342,6 +366,26 @@ describe('sendAccountInvoiceEmail for a member invoice', () => {
       delivered: [{ channel: 'email', recipient: 'mia@example.com' }],
       resend: false,
     });
+  });
+
+  // Security review PP-I1: a member who opted in gets the e-invoice by email.
+  it('sends the member the e-invoice the opt-in decided in place of the plain PDF', async () => {
+    const file = {
+      filename: 'INV-202610-0007-zugferd.pdf',
+      content: Buffer.from('%PDF zugferd'),
+      contentType: 'application/pdf',
+    };
+    einvoice.invoiceEmailAttachments.mockResolvedValueOnce([file]);
+    await sendAccountInvoiceEmail('inv_f1', 'once', deps, audit);
+    expect(einvoice.invoiceEmailAttachments).toHaveBeenCalledWith(
+      expect.objectContaining({ invoice: expect.objectContaining({ id: 'inv_f1' }) }),
+      expect.objectContaining({ filename: 'INV-202610-0007.pdf' }),
+      expect.anything(),
+    );
+    const options = vi.mocked(dispatchDriverNotification).mock.calls[0]?.[6] as {
+      attachments: unknown[];
+    };
+    expect(options.attachments).toEqual([file, LOGO]);
   });
 
   it('sends the member credit note event for the credit note of a member invoice', async () => {

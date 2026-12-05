@@ -1487,6 +1487,9 @@ describe('Portal auth routes - extra coverage', () => {
       email: 'john@example.com',
       language: 'en',
       phone: null,
+      emailVerified: true,
+      registrationSource: 'admin',
+      emailSetByOperator: false,
     };
 
     it('returns 403 ATTESTATION_FAILED for a mobile client that fails attestation', async () => {

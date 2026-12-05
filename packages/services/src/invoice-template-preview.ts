@@ -91,7 +91,7 @@ export async function previewTemplateOnSample(
     previewSources(input.settingsOverride),
     getCompanyCurrency(),
   ]);
-  const sample = sampleInvoiceDetail(kind, currency);
+  const sample = sampleInvoiceDetail(kind, currency, input.document.numbering);
   const snapshot = buildInvoiceSnapshot(sources, {
     language: input.language,
     numberFormat: input.document.numberFormat,

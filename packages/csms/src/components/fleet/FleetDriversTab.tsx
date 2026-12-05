@@ -76,6 +76,8 @@ export function FleetDriversTab({
   const canReadFleetMembers = useHasPermission('fleetMembers:read');
   // An operator adds, invites and removes members only with fleets:write, as the API.
   const canAddMembers = canManageMembers && canWrite;
+  // A new member of a fleet that bills on account charges on it: payments:write too, as the API.
+  const canAddDirectly = canAddMembers && (!accountBillingEnabled || canWritePayments);
   const canRemove = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canInvite = isFleetUser ? canManageFleetMembers : canAddMembers;
   const canReadInvitations = isFleetUser ? canReadFleetMembers : canManageMembers;
@@ -150,6 +152,9 @@ export function FleetDriversTab({
               {!canManageMembers && (
                 <span className="block">{t('fleets.membersAllSitesOnly')}</span>
               )}
+              {canAddMembers && !canAddDirectly && (
+                <span className="block">{t('fleets.addDriverNeedsPayments')}</span>
+              )}
             </>
           )
         }
@@ -159,14 +164,14 @@ export function FleetDriversTab({
               {canInvite && (
                 <CreateButton
                   label={t('fleets.invitations.invite')}
-                  variant={canAddMembers ? 'outline' : 'default'}
+                  variant={canAddDirectly ? 'outline' : 'default'}
                   testId="fleet-invite-driver"
                   onClick={() => {
                     setInviteOpen(true);
                   }}
                 />
               )}
-              {canAddMembers && (
+              {canAddDirectly && (
                 <CreateButton
                   label={t('fleets.addDriver')}
                   onClick={() => {

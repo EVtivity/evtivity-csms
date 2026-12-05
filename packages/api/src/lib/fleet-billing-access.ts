@@ -75,7 +75,7 @@ export const FLEET_BILLING_PROFILE_PERMISSION = 'fleetBilling:write';
 /**
  * The billing profile fields a holder of fleetBilling:write edits: the
  * invoice contacts, the company name and address, the VAT ID or tax number
- * and the invoice language. Payment terms, automatic invoicing, the invoice
+ * the invoice language and the e-invoice format and buyer reference. Reverse charge, payment terms, automatic invoicing, the invoice
  * date, the credit limit, charge on account and the invoices stay with
  * operators who hold fleets:write and payments:write.
  */
@@ -89,6 +89,10 @@ export const FLEET_MANAGER_PROFILE_FIELDS = [
   'billingCountry',
   'billingTaxId',
   'invoiceLanguage',
+  'einvoiceFormat',
+  'einvoiceBuyerReference',
+  'einvoiceEndpointScheme',
+  'einvoiceEndpointId',
 ] as const;
 
 const MANAGER_FIELD_SET = new Set<string>(FLEET_MANAGER_PROFILE_FIELDS);

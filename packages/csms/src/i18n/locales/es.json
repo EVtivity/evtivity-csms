@@ -1346,6 +1346,9 @@
     "deleteImage": "Eliminar imagen",
     "simulator": "Simulador",
     "isSimulator": "Estación simuladora",
+    "adoptSimulatorTitle": "¿Marcar como estación simulada?",
+    "adoptSimulatorDescription": "{{stationId}} es una estación real. Como estación simulada, el simulador se conecta como {{stationId}} con una contraseña nueva, por lo que la estación real ya no puede conectarse, y aquí se aceptan las tarjetas RFID del conductor de prueba del simulador. Marque esto solo para una estación que no esté en servicio.",
+    "adoptSimulatorConfirm": "Marcar como simulada",
     "isSimulatorHelp": "Las estaciones simuladoras son cargadas por el simulador de estaciones de carga para pruebas.",
     "usesUnits": "Esta estación tiene varias unidades físicas",
     "usesUnitsHelp": "Márquela para una estación OCPP formada por varias cajas de carga, como una maestra con extensiones. Después agrupe sus EVSE en unidades en la pestaña EVSE y Conectores. Solo se puede desmarcar mientras la estación no tiene unidades.",
@@ -2613,6 +2616,7 @@
     "noVehicleResults": "No se encontraron vehículos",
     "addVehicleNote": "Agregar un vehículo también agregará a su conductor propietario a la flota.",
     "addDriverNote": "Agregar un conductor también agregará sus vehículos a la flota.",
+    "addDriverNeedsPayments": "Esta flota factura a sus miembros a cuenta, por lo que añadir un conductor directamente requiere el permiso de escritura de Pagos. Puede seguir invitando a conductores.",
     "changePricingGroup": "Cambiar",
     "bulkReservations": "Reservas Masivas",
     "newBulkReservation": "Nueva Reserva Masiva",
@@ -2707,7 +2711,33 @@
       "autoInvoice": "Factura mensual automática",
       "autoInvoiceHelp": "A partir del día de la factura mensual (Configuración > Pago > General), el proceso mensual factura el mes anterior a esta flota y envía la factura a los contactos de facturación.",
       "updated": "Perfil de facturación actualizado",
-      "updateFailed": "No se pudo actualizar el perfil de facturación"
+      "updateFailed": "No se pudo actualizar el perfil de facturación",
+      "einvoice": {
+        "title": "Factura Electrónica",
+        "format": "Formato de Factura Electrónica",
+        "formats": {
+          "auto": "Automático (normas del país)",
+          "zugferd": "ZUGFeRD / Factur-X (PDF)",
+          "xrechnung_cii": "XRechnung (XML CII)",
+          "xrechnung_ubl": "XRechnung (XML UBL)",
+          "peppol_bis": "Peppol BIS Billing 3.0 (XML UBL)",
+          "pint_anz": "PINT A-NZ (XML UBL)",
+          "pint_sg": "PINT SG (XML UBL)",
+          "jp_pint": "JP PINT (XML UBL)"
+        },
+        "formatHelp": "Automático crea una factura electrónica cuando la ley del país de su empresa la exige para esta flota. Elija un formato para enviar una con cada factura de la flota.",
+        "buyerReference": "Referencia del Comprador",
+        "buyerReferenceHelp": "La referencia que la flota le pide indicar, como el Leitweg-ID de un comprador público alemán. Si está vacía, la factura electrónica indica el ID de la flota.",
+        "endpoint": "Punto final de factura electrónica",
+        "endpointScheme": "Esquema del punto final",
+        "endpointId": "ID del punto final",
+        "endpointHelp": "El ID de participante Peppol de la flota: el código EAS de cuatro dígitos (por ejemplo 0088 para un GLN o 0208 para un número de empresa belga) y el ID. Las facturas electrónicas Peppol BIS y PINT lo necesitan; si no, deje ambos vacíos.",
+        "reverseCharge": "Inversión del Sujeto Pasivo",
+        "reverseChargeHelp": "Las facturas de la flota no llevan IVA e indican que la flota lo debe. Necesita el NIF-IVA de la flota. Cada línea se factura al 0 % sobre su importe neto, sea cual sea el impuesto de la tarifa.",
+        "deliveryNote": "EVtivity envía la factura electrónica por correo electrónico y la ofrece para descargar. La entrega a través de una red Peppol o de una plataforma de facturación electrónica corre de su cuenta."
+      },
+      "taxIdFormatInvalid": "Este NIF-IVA no tiene el formato de {{country}}. Revise el prefijo del país y el número de dígitos.",
+      "taxIdCountryMismatch": "Este NIF-IVA empieza por {{country}}, que no es el país de facturación. Revise el NIF-IVA o el país de facturación."
     },
     "creditLimit": {
       "title": "Límite de crédito",
@@ -2786,7 +2816,8 @@
         "description": "Las facturas de la flota aparecen aquí cuando se emiten: cada mes mediante la ejecución mensual si Factura mensual automática está activada, o con Generar factura en Sesiones sin facturar.",
         "fleetUser": "Las facturas de la flota aparecen aquí cuando el operador las emite, normalmente una vez al mes."
       },
-      "excludedShownOf": "Se muestran las primeras {{shown}} de {{count}} sesiones excluidas."
+      "excludedShownOf": "Se muestran las primeras {{shown}} de {{count}} sesiones excluidas.",
+      "reverseChargePreview": "Inversión del sujeto pasivo: los importes son los netos al 0 % de impuesto, tal como los factura la factura. El cliente liquida el IVA."
     },
     "bookingStatus": {
       "scheduled": "Programada",
@@ -3617,6 +3648,8 @@
     "companyState": "Estado / Provincia",
     "companyZip": "Código postal",
     "companyCountry": "País",
+    "companyCountryNone": "Sin definir",
+    "companyCountryUnknown": "El país guardado \"{{value}}\" no es un país conocido. Elija el país de la lista.",
     "companyPortalUrl": "URL del Portal de Conductores",
     "companyPortalUrlHint": "URL que aparece como enlace en la página de inicio del operador.",
     "companyLogo": "Logotipo",
@@ -3649,6 +3682,11 @@
     "invoiceSellerRegistrationNumber": "Número de registro mercantil",
     "invoiceSellerEmail": "Correo de contacto para facturas",
     "invoiceSellerPhone": "Teléfono de contacto para facturas",
+    "invoiceSellerEndpointScheme": "Esquema del punto final de factura electrónica",
+    "invoiceSellerEndpointSchemeHelp": "El código EAS de cuatro dígitos de su registro en Peppol, por ejemplo 0088 (GLN), 9930 (NIF-IVA alemán) o 0151 (ABN australiano). Las facturas electrónicas Peppol BIS y PINT lo necesitan.",
+    "invoiceSellerEndpointId": "ID del punto final de factura electrónica",
+    "invoiceSellerEndpointIdHelp": "Su identificador en ese esquema, tal como está registrado en su punto de acceso Peppol.",
+    "invoiceSellerEndpointSchemeInvalid": "Introduzca los cuatro dígitos de un código EAS.",
     "invoiceSellerInvalid": "Use una sola línea de {{max}} caracteres como máximo.",
     "invoiceSellerEmailInvalid": "Introduzca un correo electrónico válido o deje el campo vacío.",
     "invoiceSellerSaved": "Datos del emisor de facturas guardados",
@@ -4791,7 +4829,7 @@
       "fleet.UsageLimitWarning": "Aviso de límite de uso de la flota",
       "fleet.UsageLimitReached": "Límite de uso de la flota alcanzado",
       "fleet.InvoiceRunFailed": "Falló la facturación mensual de la flota",
-      "fleet.BillingTaxIdChanged": "NIF de la flota cambiado",
+      "fleet.BillingTaxIdChanged": "NIF o país de facturación de la flota cambiado",
       "fleet.DepartureAtRisk": "Salida en riesgo",
       "fleet.DepartureMissed": "Salida perdida",
       "invoice.FleetInvoice": "Factura de flota emitida",
@@ -5427,10 +5465,18 @@
     "SITE_SIMULATION_RUNNING": "Ya hay una simulación en curso en esta ubicación.",
     "SITE_SIMULATION_UNAVAILABLE": "Esta ubicación no puede ejecutar una simulación ahora.",
     "INVOICE_TEMPLATE_NOT_FOUND": "Plantilla de factura no encontrada",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "El patrón de numeración podría emitir un número que emite otra serie u otra plantilla. Elija otro patrón.",
+    "INVOICE_NUMBER_TAKEN": "El número de factura ya está emitido, por lo que no se creó ninguna factura. Revise los patrones de numeración de sus plantillas de factura.",
+    "INVOICE_NUMBERING_INVALID": "El patrón de numeración de la plantilla de factura ya no es válido, por lo que no se emitió ninguna factura. Abra la plantilla y guárdela con un patrón de numeración válido.",
+    "INVOICE_RULES_MISSING": "A la plantilla de factura le falta lo que exigen las reglas de factura de su país, por lo que no se emitió ninguna factura. Abra la plantilla y revise su lista de reglas.",
+    "EINVOICE_DATA_INCOMPLETE": "No se pudo crear la factura electrónica porque faltan datos obligatorios, por ejemplo el código de país, la dirección o el NIF-IVA del vendedor o del destinatario. La factura en PDF no se ve afectada.",
+    "EINVOICE_NOT_AVAILABLE": "Esta factura no tiene factura electrónica en ese formato.",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "La inversión del sujeto pasivo necesita el NIF-IVA de la flota. Introduzca el NIF-IVA y active después la inversión del sujeto pasivo.",
     "INVOICE_TEMPLATE_ARCHIVED": "La plantilla de factura está archivada. Restáurela antes de modificarla.",
     "INVOICE_TEMPLATE_IN_USE": "La plantilla de factura es la predeterminada, una plantilla del sistema o está asignada a una flota o conductor, por lo que no se puede archivar.",
     "INVOICE_LETTERHEAD_REJECTED": "Se rechazó el membrete. Suba un PDF de una o dos páginas A4 sin formularios, enlaces, scripts, adjuntos ni cifrado.",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "El PDF del membrete supera los 2 MB."
+    "INVOICE_LETTERHEAD_TOO_LARGE": "El PDF del membrete supera los 2 MB.",
+    "FLEET_REVERSE_CHARGE_LOCKED": "La inversión del sujeto pasivo está activa para esta flota, por lo que solo un operador puede cambiar su país de facturación o su NIF-IVA."
   },
   "logs": {
     "title": "Registros",
@@ -7405,7 +7451,31 @@
     },
     "discountRow": "Descuento: {{label}}",
     "listSubtotal": "Subtotal antes de descuentos",
-    "discountsTotal": "Descuentos"
+    "discountsTotal": "Descuentos",
+    "einvoice": {
+      "title": "Factura Electrónica",
+      "ready": "Lista",
+      "missing": "Falta",
+      "missingHelp": "La factura electrónica aún no se pudo crear. Se reintenta cada día. Descárguela para ver qué datos faltan.",
+      "reasons": {
+        "mandate": "Obligatoria por ley",
+        "choice": "Solicitada por el cliente"
+      },
+      "download": "Descargar Factura Electrónica",
+      "downloadAs": "Descargar Como",
+      "none": "Esta factura no tiene factura electrónica. Aun así puede descargar una en el formato que elija.",
+      "downloadFailed": "No se pudo descargar la factura electrónica",
+      "deliveryNote": "EVtivity envía la factura electrónica por correo electrónico y la ofrece para descargar. La entrega a través de una red Peppol o de una plataforma de facturación electrónica corre de su cuenta.",
+      "formats": {
+        "zugferd": "ZUGFeRD / Factur-X (PDF)",
+        "xrechnung_cii": "XRechnung (CII XML)",
+        "xrechnung_ubl": "XRechnung (UBL XML)",
+        "peppol_bis": "Peppol BIS Billing 3.0 (XML UBL)",
+        "pint_anz": "PINT A-NZ (XML UBL)",
+        "pint_sg": "PINT SG (XML UBL)",
+        "jp_pint": "JP PINT (XML UBL)"
+      }
+    }
   },
   "authFooter": {
     "privacyPolicy": "Política de privacidad",
@@ -8776,10 +8846,21 @@
       "blocks": "Bloques",
       "blocksHelp": "El orden de los bloques bajo el encabezado. Muestre u oculte un bloque y muévalo hacia arriba o hacia abajo.",
       "columns": "Columnas de la tabla de líneas",
-      "columnsHelp": "Las columnas de la tabla de líneas, de 4 a 10, en orden. La descripción, la cantidad, el tipo impositivo y el importe se imprimen siempre.",
+      "columnsHelp": "Las columnas de la tabla de líneas, de 2 a 10, en orden. Las reglas de factura comprueban que la tabla mantiene lo que exige su país. Abra Formato para fijar el ancho, la alineación, el formato de texto y de número y el título de una columna.",
       "labels": "Etiquetas",
       "labelsHelp": "El texto impreso en la factura en cada idioma. Restablecer vuelve al texto estándar.",
-      "texts": "Textos"
+      "texts": "Textos",
+      "sellerFields": "Datos del emisor",
+      "sellerFieldsHelp": "Los datos impresos bajo el nombre de su empresa, en este orden. Muestre u oculte cada uno, muévalo hacia arriba o hacia abajo, o imprímalo en el pie de página.",
+      "recipientFields": "Datos del destinatario",
+      "recipientFieldsHelp": "Los datos impresos bajo el nombre del destinatario, en este orden. Muestre u oculte cada uno y muévalo hacia arriba o hacia abajo. El nombre siempre se imprime.",
+      "pageNumber": "Número de página",
+      "numbering": "Numeración de Facturas",
+      "numberingHelp": "Cómo se forman los números de factura y de nota de crédito. Las plantillas con el mismo patrón, reinicio y número inicial comparten un contador, así que dos plantillas nunca emiten el mismo número.",
+      "descriptionParts": "Contenido de la descripción",
+      "descriptionPartsHelp": "Lo que la columna Descripción imprime en cada línea, en orden y unido por el separador. Las partes vacías se omiten.",
+      "rules": "Reglas de Factura",
+      "rulesHelp": "Las reglas de contenido de factura con las que se comprueba esta plantilla mientras la edita. Un elemento obligatorio que falta impide guardar y emitir una factura. Un elemento recomendado solo avisa. Cada elemento indica su fuente legal."
     },
     "accentColor": "Color de acento",
     "accentColorHelp": "El color del título, los encabezados de tabla y la barra superior del estilo moderno.",
@@ -8848,8 +8929,6 @@
       "closingText": "Texto de cierre",
       "creditNoteReference": "Referencia de nota de crédito"
     },
-    "lockedBlock": "Exigido por el § 14 UStG: este bloque se imprime siempre.",
-    "lockedColumn": "Exigido por el § 14 UStG: esta columna se imprime siempre.",
     "showBlock": "Mostrar {{name}}",
     "moveUp": "Subir",
     "moveDown": "Bajar",
@@ -8880,7 +8959,8 @@
       "tax": "Impuesto",
       "gross": "Bruto",
       "transactionId": "Transacción",
-      "tariff": "Tarifa"
+      "tariff": "Tarifa",
+      "custom": "Texto libre"
     },
     "showColumn": "Imprimir {{name}}",
     "language": "Idioma de la factura",
@@ -8899,7 +8979,7 @@
     },
     "footerHelp": "Vacío: se imprime el pie de PDF de Ajustes > Empresa.",
     "zeroRateNote": "Nota de exención para el 0 %",
-    "zeroRateNoteHelp": "Se imprime bajo el resumen de impuestos cuando una línea tiene un tipo del 0 %, por ejemplo la exención aplicable.",
+    "zeroRateNoteHelp": "Se imprime en cada factura con una línea al 0 %: bajo el resumen de impuestos, o bajo la tabla de líneas cuando el resumen está oculto. Indique la exención que aplica. En la UE, Alemania, Australia y Canadá una factura con una línea al 0 % no se emite sin esta nota.",
     "insertVariable": "Insertar variable",
     "variables": {
       "customerName": "Nombre del cliente",
@@ -8916,8 +8996,6 @@
     "problemsTitle": "Corrija esto antes de guardar",
     "warningsTitle": "Compruebe",
     "codes": {
-      "locked_block_hidden": "{{subject}} se imprime siempre y no se puede ocultar.",
-      "locked_column_missing": "La columna {{subject}} se imprime siempre y no se puede quitar.",
       "seller_details_need_letterhead": "Los datos del emisor solo pueden dejarse al membrete cuando hay un membrete configurado.",
       "unknown_variable": "{{subject}} usa una variable que no existe.",
       "raw_variable": "{{subject}} usa una variable con tres llaves. Use dos llaves.",
@@ -8930,7 +9008,21 @@
       "label_empty": "{{subject}} está vacío. Cada etiqueta se imprime y necesita un texto.",
       "zero_rate_note_empty": "Algunas tarifas activas cobran un 0 % de impuestos y la nota de exención para el 0 % está vacía en: {{subject}}.",
       "din_preset_unverified": "Las posiciones DIN 5008 aún no se han verificado con la norma.",
-      "seller_details_on_letterhead": "Los datos del emisor quedan en el membrete: compruebe que imprime el nombre, la dirección y los números fiscales."
+      "seller_details_on_letterhead": "Los datos del emisor quedan en el membrete: compruebe que imprime el nombre, la dirección y los números fiscales.",
+      "numbering_empty": "{{subject}} está vacío.",
+      "numbering_invalid_character": "{{subject}} contiene un carácter no permitido. Use solo letras, dígitos y - _ / . sin espacios.",
+      "numbering_unknown_token": "{{subject}} contiene un marcador desconocido o sin cerrar. Use {YYYY}, {YY}, {MM}, {DD} y {SEQ} o de {SEQ:1} a {SEQ:10}.",
+      "numbering_sequence_missing": "{{subject}} necesita el marcador del contador {SEQ}.",
+      "numbering_sequence_repeated": "{{subject}} puede contener el marcador del contador {SEQ} solo una vez.",
+      "numbering_too_long": "{{subject}} puede generar más de 50 caracteres con los valores más largos.",
+      "numbering_reset_needs_year": "{{subject}} necesita {YYYY} o {YY} cuando el contador se reinicia.",
+      "numbering_reset_needs_month": "{{subject}} necesita {MM} cuando el contador se reinicia cada mes.",
+      "numbering_start_invalid": "El número inicial debe ser un número entero de 1 a 999.999.999.",
+      "numbering_patterns_overlap": "Los patrones de factura y de nota de crédito podrían generar el mismo número. Use patrones distintos o el mismo patrón para ambos.",
+      "column_too_narrow": "La columna {{subject}} es demasiado estrecha con este ancho. Dele un ancho mayor o dé a otras columnas uno menor.",
+      "custom_text_empty": "La columna Texto libre necesita un texto de celda.",
+      "rules_missing": "Las reglas de factura exigen: {{subject}}.",
+      "rules_warning": "Las reglas de factura recomiendan: {{subject}}."
     },
     "preview": {
       "title": "Vista previa en vivo",
@@ -8967,6 +9059,196 @@
       "fleetHelp": "La plantilla de las facturas de esta flota y de sus miembros. Las facturas emitidas conservan la suya.",
       "driverHelp": "La plantilla de las facturas de este conductor. Las facturas emitidas conservan la suya.",
       "saveFailed": "No se pudo cambiar la plantilla de factura."
+    },
+    "pageNumberPosition": "Posición del número de página",
+    "pageNumberPositionHelp": "La esquina de cada página donde se imprime «Página 1 de 2». Un número de página abajo queda debajo del pie de página.",
+    "pageNumberPositions": {
+      "topLeft": "Arriba a la izquierda",
+      "topRight": "Arriba a la derecha",
+      "bottomLeft": "Abajo a la izquierda",
+      "bottomRight": "Abajo a la derecha"
+    },
+    "sellerFields": {
+      "address": "Dirección",
+      "vatId": "NIF-IVA",
+      "taxNumber": "Número fiscal",
+      "registrationNumber": "Número de registro",
+      "email": "Correo de facturación",
+      "phone": "Teléfono de facturación"
+    },
+    "sellerFieldPlacement": "Dónde imprimir {{name}}",
+    "sellerFieldPlacements": {
+      "seller": "Bloque del emisor",
+      "footer": "Pie de página"
+    },
+    "recipientFields": {
+      "street": "Calle",
+      "postalCodeCity": "Código postal y ciudad",
+      "state": "Estado o provincia",
+      "country": "País",
+      "email": "Correo electrónico",
+      "taxId": "NIF-IVA",
+      "viaFleet": "Flota pagadora"
+    },
+    "showField": "Imprimir {{name}}",
+    "numbering": {
+      "invoicePattern": "Patrón del Número de Factura",
+      "creditNotePattern": "Patrón del Número de Nota de Crédito",
+      "patternHelp": "Letras, dígitos y - _ / . con los marcadores {YYYY} (año), {YY} (año corto), {MM} (mes), {DD} (día) y exactamente un {SEQ} o {SEQ:n} (el contador, completado a n dígitos). Como máximo 50 caracteres con los valores más largos.",
+      "insertToken": "Insertar {{token}} en {{field}}",
+      "reset": "Reinicio del Contador",
+      "resets": {
+        "never": "Nunca",
+        "yearly": "Cada Año",
+        "monthly": "Cada Mes"
+      },
+      "resetHelp": "Cuándo vuelve a empezar el contador. Un reinicio anual necesita {YYYY} o {YY} en ambos patrones, uno mensual un marcador de año y {MM}, para que ningún número se repita.",
+      "startAt": "Número Inicial",
+      "startAtHelp": "El primer valor del contador de una serie nueva y de cada período nuevo tras un reinicio, de 1 a 999.999.999.",
+      "nextInvoice": "Próximo número de factura:",
+      "nextCreditNote": "Próximo número de nota de crédito:",
+      "overlap": "{{example}} podría ser emitido tanto por {{pattern}} como por {{otherPattern}}. Elija un patrón que no pueda repetir un número de otra plantilla o de una serie anterior. Un patrón que ya emitió números conserva su reinicio y su número inicial: para cambiar cualquiera de ellos, elija otro patrón.",
+      "checkFailed": "No se pudo comprobar la numeración. Inténtelo de nuevo."
+    },
+    "columnFormat": {
+      "title": "Formato de {{name}}",
+      "summary": "Ancho {{width}}, {{align}}",
+      "width": "Ancho",
+      "widthAuto": "Automático",
+      "widthHelp": "Automático mantiene el ancho estándar. Un ancho de 1 a 10 reparte la tabla por peso: una columna de 4 es el doble de ancha que una de 2. Cuando una columna tiene ancho, cada columna en Automático cuenta con su peso estándar.",
+      "narrower": "Más estrecha",
+      "wider": "Más ancha",
+      "resetWidth": "Ancho automático",
+      "align": "Alineación",
+      "aligns": {
+        "left": "Izquierda",
+        "center": "Centro",
+        "right": "Derecha"
+      },
+      "bold": "Negrita",
+      "boldHelp": "Marque esta casilla para imprimir en negrita las celdas de la columna.",
+      "size": "Tamaño del texto",
+      "sizes": {
+        "normal": "Normal",
+        "small": "Pequeño"
+      },
+      "decimals": "Decimales",
+      "decimalsStandard": "Estándar",
+      "decimalsHelp": "Los importes nunca se imprimen con menos decimales de los que usa la moneda.",
+      "showUnit": "Mostrar la unidad",
+      "showUnitHelp": "Marque esta casilla para imprimir el símbolo de la moneda, el signo de porcentaje o kWh con el valor.",
+      "caption": "Título ({{language}})"
+    },
+    "customColumn": {
+      "text": "Texto de la celda",
+      "textHelp": "Se imprime en cada línea. Inserte variables con los datos de la línea, por ejemplo {{transactionId}}. Si la línea no tiene el dato, la variable queda vacía."
+    },
+    "lineVariables": {
+      "transactionId": "ID de transacción",
+      "site": "Ubicación",
+      "station": "Estación",
+      "unit": "Unidad",
+      "evse": "EVSE",
+      "connector": "Conector",
+      "energyKwh": "Energía (kWh)",
+      "tariff": "Tarifa",
+      "driver": "Conductor",
+      "token": "Tarjeta RFID",
+      "startDate": "Fecha de inicio",
+      "startTime": "Hora de inicio",
+      "endDate": "Fecha de fin",
+      "endTime": "Hora de fin"
+    },
+    "descriptionParts": {
+      "summary": "Concepto (tipo, fecha y energía)",
+      "place": "Ubicación y estación (facturas de flota)",
+      "date": "Fecha",
+      "energy": "Energía (kWh)",
+      "site": "Ubicación",
+      "station": "Estación",
+      "unit": "Unidad",
+      "evse": "EVSE",
+      "connector": "Conector",
+      "transactionId": "ID de transacción",
+      "tariff": "Tarifa",
+      "driver": "Conductor",
+      "token": "Tarjeta RFID"
+    },
+    "showPart": "Imprimir {{name}}",
+    "descriptionSeparator": "Separador",
+    "descriptionSeparatorHelp": "Se imprime entre las partes, como máximo 10 caracteres, espacios incluidos.",
+    "rules": {
+      "profile": "Perfil de Reglas",
+      "profiles": {
+        "auto": "Automático ({{country}})",
+        "autoNone": "Automático (sin país de la empresa)",
+        "eu": "Unión Europea",
+        "de": "Alemania",
+        "gb": "Reino Unido",
+        "au": "Australia",
+        "ca": "Canadá",
+        "general": "General (solo avisos)"
+      },
+      "resolved": "Comprobado con: {{profile}}",
+      "checklist": "Lista de Comprobación",
+      "status": {
+        "shown": "Presente",
+        "missing": "Falta",
+        "conditional": "Se comprueba al emitir",
+        "notRequired": "No obligatorio"
+      },
+      "severity": {
+        "refuse": "Obligatorio",
+        "warn": "Recomendado"
+      },
+      "source": "Fuente: {{source}}",
+      "conditions": {
+        "always": "Siempre",
+        "fullInvoice": "Más de {{limit}} brutos, o con inversión del sujeto pasivo",
+        "fullInvoiceZero": "Más de {{limit}} brutos, con una línea al 0 % o con inversión del sujeto pasivo",
+        "businessFullInvoice": "Destinatarios empresariales por más de {{limit}} brutos, o con inversión del sujeto pasivo",
+        "smallInvoice": "Como máximo {{limit}} brutos",
+        "atLeast": "Desde {{limit}} brutos",
+        "reverseCharge": "Facturas con inversión del sujeto pasivo",
+        "zeroRateLine": "Facturas con una línea al 0 %",
+        "zeroRateLineAtLeast": "Facturas con una línea al 0 % desde {{limit}} brutos",
+        "foreignCurrency": "Facturas en otra moneda",
+        "creditNote": "Notas de crédito"
+      },
+      "items": {
+        "sellerName": "Nombre del vendedor",
+        "sellerAddress": "Dirección del vendedor",
+        "sellerTaxId": "NIF-IVA o número fiscal del vendedor",
+        "sellerVatId": "NIF-IVA del vendedor",
+        "buyerName": "Nombre del destinatario",
+        "buyerAddress": "Dirección del destinatario",
+        "buyerTaxId": "NIF-IVA del destinatario",
+        "invoiceNumber": "Número de factura",
+        "issueDate": "Fecha de emisión",
+        "serviceDate": "Fecha del servicio",
+        "serviceType": "Tipo de suministro (columna Descripción con Resumen)",
+        "quantity": "Cantidad (columna Cantidad o Energía, o la energía en la descripción)",
+        "unitPrice": "Precio unitario (columna Precio Unitario o Precio por kWh)",
+        "netPerRate": "Importe neto por tipo impositivo (Resumen de impuestos)",
+        "netPerLine": "Importe neto por línea y total sin impuestos",
+        "taxRate": "Tipo impositivo",
+        "taxAmount": "Importe del impuesto",
+        "grossTotal": "Total (bloque Totales)",
+        "exemptionNote": "Nota de exención en líneas al 0 %",
+        "taxStatusPerLine": "Situación fiscal de cada línea (columna Tipo impositivo o nota de exención)",
+        "reverseChargeNote": "Nota de inversión del sujeto pasivo",
+        "currency": "Importe del impuesto en la moneda nacional",
+        "taxInvoiceTitle": "Encabezado \"Tax Invoice\"",
+        "paymentTerms": "Condiciones de pago (Datos de pago)",
+        "creditNoteReference": "Referencia a la factura abonada",
+        "evseId": "ID de EVSE",
+        "businessLocation": "Lugar de carga (ubicación o estación)"
+      },
+      "recipientTaxIdNote": "Las facturas con inversión del sujeto pasivo necesitan el NIF-IVA del destinatario: su emisión se rechaza mientras esté oculto."
+    },
+    "exemptionNoteMissing": {
+      "title": "Falta la nota de exención",
+      "body": "Una tarifa activa factura con 0 % de impuesto, y estas plantillas emiten facturas sin la nota de exención que sus reglas de factura exigen en al menos un idioma: {{templates}}. Las facturas se emiten igualmente y cada una genera una alerta para el operador. Abra cada plantilla y añada la nota en cada idioma de factura."
     }
   }
 }

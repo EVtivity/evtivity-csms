@@ -4,19 +4,27 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { eq } from 'drizzle-orm';
-import { db, invoiceAssets } from '@evtivity/database';
+import { db, getCompanyCountry, invoiceAssets } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
 import { INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES } from '@evtivity/lib/invoice-template-document';
+import {
+  INVOICE_NUMBER_PATTERN_MAX_LENGTH,
+  INVOICE_NUMBER_RESETS,
+  INVOICE_NUMBER_START_MAX,
+} from '@evtivity/lib/invoice-number-pattern';
 import { LETTERHEAD_MAX_BYTES } from '@evtivity/services/invoice-letterhead';
 import { INVOICE_SAMPLE_KINDS } from '@evtivity/services/invoice-sample';
 import {
+  InvoiceNumberPatternOverlapError,
   InvoiceTemplateProblemsError,
   archiveTemplate,
   checkTemplateDocument,
+  checkTemplateNumbering,
   createTemplate,
   getTemplate,
   listTemplates,
+  readTemplateFacts,
   restoreTemplate,
   saveTemplate,
   setDefaultTemplate,
@@ -64,6 +72,11 @@ const templateSummary = z
     revision: z.number().int().nullable().describe('Number of the current revision'),
     style: z.string().nullable().describe('Style of the current revision: classic or modern'),
     updatedAt: z.string().describe('When the template last changed'),
+    exemptionNoteMissing: z
+      .boolean()
+      .describe(
+        'True when the template issues invoices (the default, or assigned to a fleet or driver), an active tariff bills at 0 % tax and its invoice rules profile needs an exemption note one of its languages lacks; such invoices still issue, with an operator alert',
+      ),
   })
   .loose();
 
@@ -85,12 +98,23 @@ const templateDetail = templateSummary
     warnings: z
       .array(z.string())
       .describe(
-        'What the current revision keeps but the operator should know (empty exemption notes while a tariff bills at 0 % tax, unverified DIN 5008 preset, seller details on the letterhead)',
+        'What the current revision keeps but the operator should know (rules_warning:<item> for a warn item of its invoice rules profile, empty exemption notes while a tariff bills at 0 % tax, unverified DIN 5008 preset, seller details on the letterhead)',
       ),
     zeroRateInUse: z
       .boolean()
       .describe(
         'True while an active tariff bills at 0 % tax (a rate of 0 or none), so invoices can print the exemption note',
+      ),
+    companyCountry: z
+      .string()
+      .nullable()
+      .describe(
+        'The company country (ISO 3166-1 alpha-2), which picks the invoice rules profile of a template on auto; null when unset',
+      ),
+    companyCurrency: z
+      .string()
+      .describe(
+        'The company currency (ISO 4217), which the currency item of the invoice rules profile compares with the national currency',
       ),
     assignedFleets: z.number().int().describe('Fleets whose invoices use this template'),
     assignedDrivers: z.number().int().describe('Drivers whose invoices use this template'),
@@ -121,6 +145,56 @@ const saveBody = z.object({
     .nullable()
     .describe('SHA-256 of a letterhead uploaded through the letterhead routes, or null for none'),
 });
+
+const numberingBody = z.object({
+  templateId: z
+    .string()
+    .max(64)
+    .optional()
+    .describe('The template being edited: its own current numbering is not an overlap'),
+  numbering: z
+    .object({
+      invoicePattern: z
+        .string()
+        .max(INVOICE_NUMBER_PATTERN_MAX_LENGTH)
+        .describe('Invoice number pattern, for example INV-{YYYY}{MM}-{SEQ:4}'),
+      creditNotePattern: z
+        .string()
+        .max(INVOICE_NUMBER_PATTERN_MAX_LENGTH)
+        .describe('Credit note number pattern, for example CN-{YYYY}{MM}-{SEQ:4}'),
+      reset: z.enum(INVOICE_NUMBER_RESETS).describe('When the counter restarts'),
+      startAt: z
+        .number()
+        .int()
+        .min(1)
+        .max(INVOICE_NUMBER_START_MAX)
+        .describe('First counter value of the series and of each new period'),
+    })
+    .describe('The numbering of a template document'),
+});
+
+const numberingOverlap = z
+  .object({
+    pattern: z.string().describe('The checked pattern'),
+    otherPattern: z.string().describe('The pattern of the other series or template'),
+    example: z.string().describe('A number both patterns could issue'),
+  })
+  .loose();
+
+const numberingCheck = z
+  .object({
+    problems: z.array(z.string()).describe('Save problems of the numbering'),
+    overlap: numberingOverlap.nullable().describe('An overlap a save would refuse, else null'),
+    next: z
+      .object({
+        invoice: z.string().describe('The next invoice number'),
+        creditNote: z.string().describe('The next credit note number'),
+      })
+      .loose()
+      .nullable()
+      .describe('The next numbers, null while the numbering has problems'),
+  })
+  .loose();
 
 const previewBody = z.object({
   document: z
@@ -198,6 +272,10 @@ const conflict = errorWith('The template is archived or in use', [
   ERROR_CODES.INVOICE_TEMPLATE_ARCHIVED,
   ERROR_CODES.INVOICE_TEMPLATE_IN_USE,
 ]);
+const saveConflict = errorWith(
+  'The template is archived, or its numbering overlaps another series (details names both patterns and an example number)',
+  [ERROR_CODES.INVOICE_TEMPLATE_ARCHIVED, ERROR_CODES.INVOICE_NUMBER_PATTERN_OVERLAP],
+);
 const problemsBadRequest = badRequestWith(
   'The template document is not valid',
   [ERROR_CODES.VALIDATION_ERROR],
@@ -227,6 +305,14 @@ async function sendServiceError(reply: FastifyReply, err: unknown): Promise<bool
       error: err.message,
       code: 'VALIDATION_ERROR',
       details: { problems: err.problems },
+    });
+    return true;
+  }
+  if (err instanceof InvoiceNumberPatternOverlapError) {
+    await reply.status(409).send({
+      error: err.message,
+      code: 'INVOICE_NUMBER_PATTERN_OVERLAP',
+      details: { ...err.overlap },
     });
     return true;
   }
@@ -341,7 +427,7 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
           400: problemsBadRequest,
           403: forbidden,
           404: notFound,
-          409: conflict,
+          409: saveConflict,
         },
       },
     },
@@ -444,6 +530,33 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
   );
 
   app.post(
+    '/invoice-templates/numbering-check',
+    {
+      onRequest: [authorize('settings.invoiceTemplates:read')],
+      config: { rateLimit: perUser('invoice-template-numbering', 60) },
+      schema: {
+        tags: ['Invoices'],
+        summary: 'Check the invoice numbering of a template',
+        description:
+          'The save problems of the two number patterns, an overlap with another series or template that a save would refuse, and the next invoice and credit note numbers. Reads only, allocates nothing.',
+        operationId: 'checkInvoiceTemplateNumbering',
+        security: [{ bearerAuth: [] }],
+        body: zodSchema(numberingBody),
+        response: {
+          200: itemResponse(numberingCheck),
+          400: problemsBadRequest,
+          403: forbidden,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!(await requireAllSites(request, reply))) return;
+      const body = request.body as z.infer<typeof numberingBody>;
+      return checkTemplateNumbering(body.numbering, body.templateId ?? null);
+    },
+  );
+
+  app.post(
     '/invoice-templates/preview-pdf',
     {
       onRequest: [authorize('settings.invoiceTemplates:read')],
@@ -485,7 +598,12 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
             return;
           }
         }
-        document = checkTemplateDocument(body.document, body.letterheadSha256 != null).document;
+        document = checkTemplateDocument(
+          body.document,
+          body.letterheadSha256 != null,
+          await getCompanyCountry(),
+          await readTemplateFacts(),
+        ).document;
       } catch (err) {
         if (await sendServiceError(reply, err)) return;
         throw err;

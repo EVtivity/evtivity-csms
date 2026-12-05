@@ -42,10 +42,12 @@ import { notifyFleetTaxIdChanged } from '../lib/fleet-tax-id-notice.js';
 import {
   AppError,
   ValidationError,
+  vatIdFormatProblem,
   escapeLikePattern,
   parseInvoiceDiscountRule,
 } from '@evtivity/lib';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
+import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import { assertAssignableTemplate } from '@evtivity/services/invoice-template.service';
 import {
   notifyAccountBillingChange,
@@ -428,6 +430,15 @@ export interface FleetBillingProfile {
   invoiceDiscountPercent: string | null;
   invoiceDiscountFixedCents: number | null;
   invoiceDiscountLabel: string | null;
+  /** Reverse charge on the fleet's own invoices (needs the VAT ID in billingTaxId). */
+  reverseCharge: boolean;
+  /** The e-invoice of the fleet's own invoices: auto (the country rules) or a format. */
+  einvoiceFormat: EInvoiceFormatChoice;
+  /** The buyer reference of the e-invoice (BT-10), such as a Leitweg-ID. */
+  einvoiceBuyerReference: string | null;
+  /** The fleet's registered e-invoice endpoint (BT-49): an EAS scheme of four digits and the id. */
+  einvoiceEndpointScheme: string | null;
+  einvoiceEndpointId: string | null;
 }
 
 type DiscountColumns =
@@ -483,6 +494,11 @@ const PROFILE_KEYS = [
   'invoiceDiscountPercent',
   'invoiceDiscountFixedCents',
   'invoiceDiscountLabel',
+  'reverseCharge',
+  'einvoiceFormat',
+  'einvoiceBuyerReference',
+  'einvoiceEndpointScheme',
+  'einvoiceEndpointId',
 ] as const satisfies readonly (keyof FleetBillingProfile)[];
 
 const PROFILE_TEXT_KEYS = [
@@ -493,6 +509,9 @@ const PROFILE_TEXT_KEYS = [
   'billingZip',
   'billingCountry',
   'billingTaxId',
+  'einvoiceBuyerReference',
+  'einvoiceEndpointScheme',
+  'einvoiceEndpointId',
 ] as const;
 
 function pickBillingProfile(fleet: FleetBillingProfile): FleetBillingProfile {
@@ -529,6 +548,8 @@ export function mergeBillingProfile(
   if (patch.autoInvoice !== undefined) next.autoInvoice = patch.autoInvoice;
   if (patch.invoiceDateMode !== undefined) next.invoiceDateMode = patch.invoiceDateMode;
   if (patch.invoiceTemplateId !== undefined) next.invoiceTemplateId = patch.invoiceTemplateId;
+  if (patch.reverseCharge !== undefined) next.reverseCharge = patch.reverseCharge;
+  if (patch.einvoiceFormat !== undefined) next.einvoiceFormat = patch.einvoiceFormat;
   if (patch.invoiceDiscount !== undefined) {
     const rule =
       patch.invoiceDiscount == null ? null : parseInvoiceDiscountRule(patch.invoiceDiscount);
@@ -564,6 +585,42 @@ export function diffBillingProfile(
   return { before: b, after: a };
 }
 
+const reverseChargeVatIdError = (): AppError =>
+  new AppError(
+    'Reverse charge needs the fleet VAT ID: the invoice must print it.',
+    400,
+    'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID',
+  );
+
+const reverseChargeLockedError = (): AppError =>
+  new AppError(
+    'While reverse charge is on, only an operator changes the billing country or VAT ID of the fleet.',
+    409,
+    'FLEET_REVERSE_CHARGE_LOCKED',
+  );
+
+/**
+ * The e-invoice endpoint is an EAS scheme (four digits) and an id, both or
+ * neither (the check `fleets_einvoice_endpoint_check` holds the same rule).
+ */
+export function assertEInvoiceEndpoint(
+  profile: Pick<FleetBillingProfile, 'einvoiceEndpointScheme' | 'einvoiceEndpointId'>,
+): void {
+  const scheme = profile.einvoiceEndpointScheme;
+  const id = profile.einvoiceEndpointId;
+  if (scheme == null && id == null) return;
+  if (scheme == null || !/^\d{4}$/.test(scheme)) {
+    throw new ValidationError('The e-invoice endpoint scheme is an EAS code of four digits', {
+      field: 'einvoiceEndpointScheme',
+    });
+  }
+  if (id == null) {
+    throw new ValidationError('The e-invoice endpoint needs its id', {
+      field: 'einvoiceEndpointId',
+    });
+  }
+}
+
 const billingContactRequiredError = (): AppError =>
   new AppError(
     'Automatic invoicing needs at least one billing contact.',
@@ -592,6 +649,12 @@ export async function updateFleetBillingProfile(
      * null, like an unknown fleet).
      */
     fleetUserId?: string | undefined;
+    /**
+     * The caller may change the fleet manager fields only (a fleet user, or an
+     * operator with fleetBilling:write alone): the billing country and VAT ID
+     * of a reverse charge fleet are then refused (409 FLEET_REVERSE_CHARGE_LOCKED).
+     */
+    managerFieldsOnly?: boolean | undefined;
   },
 ) {
   const result = await db.transaction(async (tx) => {
@@ -611,10 +674,32 @@ export async function updateFleetBillingProfile(
       if (assigned == null) return null;
     }
     const next = mergeBillingProfile(current, patch);
+    const diff = diffBillingProfile(pickBillingProfile(current), next);
+    // The VAT ID and country decide reverse charge, an operator's decision.
+    if (
+      (ctx.managerFieldsOnly === true || ctx.fleetUserId != null) &&
+      current.reverseCharge &&
+      diff != null &&
+      ('billingTaxId' in diff.after || 'billingCountry' in diff.after)
+    ) {
+      throw reverseChargeLockedError();
+    }
     if (next.autoInvoice && next.billingContactEmails.length === 0) {
       throw billingContactRequiredError();
     }
-    const diff = diffBillingProfile(pickBillingProfile(current), next);
+    if (next.reverseCharge && next.billingTaxId == null) throw reverseChargeVatIdError();
+    // The format of a VAT ID being set; a stored one stays until it is edited (OD-20).
+    if (
+      ('billingTaxId' in patch || 'billingCountry' in patch) &&
+      next.billingTaxId != null &&
+      vatIdFormatProblem(next.billingTaxId, next.billingCountry) != null
+    ) {
+      throw new ValidationError(
+        'The VAT ID does not have the format of its country (an EU member state, GB or XI prefix, or an Australian ABN), or its prefix names another country than the billing country',
+        { field: 'billingTaxId' },
+      );
+    }
+    assertEInvoiceEndpoint(next);
     if (diff == null) return { fleet: current, diff };
     if (diff.after.invoiceTemplateId != null) {
       await assertAssignableTemplate(diff.after.invoiceTemplateId, tx);
@@ -626,7 +711,9 @@ export async function updateFleetBillingProfile(
       'invoiceDiscountPercent' in diff.after ||
       'invoiceDiscountFixedCents' in diff.after ||
       'invoiceDiscountLabel' in diff.after;
-    if (discountChanged && next.invoiceDiscountKind != null) {
+    // The same holds for reverse charge: an older process would bill VAT without the note.
+    const reverseChargeOn = 'reverseCharge' in diff.after && next.reverseCharge;
+    if ((discountChanged && next.invoiceDiscountKind != null) || reverseChargeOn) {
       const pending = await releaseUpgradePending(
         guardVersion(INVOICE_DISCOUNT_MIN_VERSION),
         providerSwitchStore(),
@@ -658,13 +745,20 @@ export async function updateFleetBillingProfile(
       db,
       ctx.log,
     );
-    if ('billingTaxId' in result.diff.after) {
+    const taxIdChanged = 'billingTaxId' in result.diff.after;
+    const countryChanged = 'billingCountry' in result.diff.after;
+    if (taxIdChanged || countryChanged) {
       void notifyFleetTaxIdChanged(
         {
           fleetId,
           fleetName: result.fleet.name,
-          previousTaxId: result.diff.before.billingTaxId ?? null,
-          newTaxId: result.diff.after.billingTaxId ?? null,
+          previousTaxId: (taxIdChanged ? result.diff.before.billingTaxId : undefined) ?? null,
+          newTaxId: result.fleet.billingTaxId ?? null,
+          taxIdChanged,
+          previousCountry: (countryChanged ? result.diff.before.billingCountry : undefined) ?? null,
+          newCountry: result.fleet.billingCountry ?? null,
+          countryChanged,
+          reverseCharge: result.fleet.reverseCharge,
           changedByUserId: ctx.actor.actorUserId,
         },
         ctx.log,

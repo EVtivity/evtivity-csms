@@ -17,6 +17,7 @@ import {
 import type { EmailAttachment, NotificationDelivery, ServiceLogger } from '@evtivity/lib';
 import { createLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { invoiceEmailAttachments } from './einvoice-store.js';
 import { getInvoice } from './invoice.service.js';
 import type { InvoiceDetail } from './invoice.service.js';
 import {
@@ -165,6 +166,12 @@ export async function dispatchMemberInvoiceNotice(
   deps: AccountInvoiceSendDeps,
 ): Promise<NotificationDelivery[]> {
   const branding = await invoiceEmailBrandingOrDefault(detail, logger);
+  // The e-invoice of a driver who opted in replaces or joins the PDF (security review PP-I1).
+  const files = await invoiceEmailAttachments(
+    detail,
+    pdfAttachment(detail.invoice.invoiceNumber, pdf),
+    logger,
+  );
   const { delivered } = await dispatchDriverNotification(
     client,
     eventType,
@@ -173,7 +180,7 @@ export async function dispatchMemberInvoiceNotice(
     deps.templatesDirs,
     getPubSub(),
     {
-      attachments: [pdfAttachment(detail.invoice.invoiceNumber, pdf), ...branding.attachments],
+      attachments: [...files, ...branding.attachments],
       sms: false,
     },
   );
@@ -312,7 +319,12 @@ export async function sendAccountInvoiceEmail(
   const pdf = await generateInvoicePdf(detail, deps);
   if (!(await markSent(invoice.id, mode))) return { status: 'already_sent' };
 
-  const attachment = pdfAttachment(invoice.invoiceNumber, pdf);
+  // The ZUGFeRD PDF replaces the plain PDF; a file that cannot be made never holds the email back.
+  const files = await invoiceEmailAttachments(
+    detail,
+    pdfAttachment(invoice.invoiceNumber, pdf),
+    logger,
+  );
   const eventType = invoice.kind === 'credit_note' ? FLEET_CREDIT_NOTE_EVENT : FLEET_INVOICE_EVENT;
   const branding = await invoiceEmailBrandingOrDefault(detail, logger);
   const variables = { ...fleetInvoiceVariables(detail), ...branding.variables };
@@ -326,7 +338,7 @@ export async function sendAccountInvoiceEmail(
       { email, language, timezone },
       variables,
       deps.templatesDirs,
-      [attachment, ...branding.attachments],
+      [...files, ...branding.attachments],
     );
     delivered.push(...result.delivered);
   }

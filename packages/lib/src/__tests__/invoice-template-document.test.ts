@@ -4,7 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_INVOICE_DOCUMENTS,
+  DEFAULT_RECIPIENT_FIELDS,
+  DEFAULT_SELLER_FIELDS,
   INVOICE_BLOCKS,
+  defaultInvoiceColumn,
+  newCustomInvoiceColumn,
+  INVOICE_TEMPLATE_DOCUMENT_VERSION,
   INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES,
   INVOICE_TEMPLATE_LABEL_KEYS,
   applyInvoiceLabels,
@@ -18,6 +23,22 @@ function copy(): InvoiceTemplateDocument {
   return structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic);
 }
 
+/** A stored version 1 document: today's defaults without the version 2 fields. */
+function versionOne(): Record<string, unknown> {
+  const stored = copy() as unknown as Record<string, unknown>;
+  delete stored['pageNumber'];
+  delete stored['sellerFields'];
+  delete stored['recipientFields'];
+  delete stored['numbering'];
+  delete stored['description'];
+  delete stored['rulesProfile'];
+  return {
+    ...stored,
+    columns: (stored['columns'] as { key: string }[]).map((c) => c.key),
+    version: 1,
+  };
+}
+
 describe('invoice template document', () => {
   it('accepts both default documents', () => {
     expect(parseInvoiceTemplateDocument(DEFAULT_INVOICE_DOCUMENTS.classic).ok).toBe(true);
@@ -27,7 +48,13 @@ describe('invoice template document', () => {
   it('the classic default keeps the order and five columns of the invoice before templates', () => {
     const doc = DEFAULT_INVOICE_DOCUMENTS.classic;
     expect(doc.style).toBe('classic');
-    expect(doc.columns).toEqual(['description', 'quantity', 'unitPrice', 'taxRate', 'net']);
+    expect(doc.columns.map((c) => c.key)).toEqual([
+      'description',
+      'quantity',
+      'unitPrice',
+      'taxRate',
+      'net',
+    ]);
     expect(doc.blocks.map((b) => b.type)).toEqual([
       'introText',
       'sessionTable',
@@ -109,16 +136,103 @@ describe('invoice template document', () => {
     });
   });
 
-  it('refuses fewer than 4 or more than 10 columns and a duplicate column', () => {
-    expect(parseInvoiceTemplateDocument({ ...copy(), columns: ['description', 'net'] }).ok).toBe(
-      false,
-    );
+  it('refuses fewer than 2 or more than 10 columns and a duplicate column', () => {
+    const keys = (...k: Parameters<typeof defaultInvoiceColumn>[0][]) =>
+      k.map(defaultInvoiceColumn);
+    expect(parseInvoiceTemplateDocument({ ...copy(), columns: keys('net') }).ok).toBe(false);
+    expect(
+      parseInvoiceTemplateDocument({ ...copy(), columns: keys('description', 'net') }).ok,
+    ).toBe(true);
     expect(
       parseInvoiceTemplateDocument({
         ...copy(),
-        columns: ['description', 'quantity', 'net', 'taxRate', 'net'],
+        columns: keys(
+          'description',
+          'date',
+          'site',
+          'station',
+          'quantity',
+          'unitPrice',
+          'taxRate',
+          'tax',
+          'net',
+          'gross',
+          'tariff',
+        ),
       }).ok,
     ).toBe(false);
+    expect(
+      parseInvoiceTemplateDocument({ ...copy(), columns: keys('description', 'net', 'net') }).ok,
+    ).toBe(false);
+  });
+
+  it('refuses a version 1 column list in a version 2 document', () => {
+    expect(
+      parseInvoiceTemplateDocument({ ...copy(), columns: ['description', 'quantity', 'net'] }).ok,
+    ).toBe(false);
+  });
+
+  it.each([
+    ['a weight of 0', { width: 0 }],
+    ['a weight of 11', { width: 11 }],
+    ['a weight that is not whole', { width: 2.5 }],
+    ['an unknown alignment', { align: 'justify' }],
+    ['5 decimals', { format: { weight: 'regular', size: 'normal', decimals: 5, showUnit: true } }],
+    [
+      'an unknown weight',
+      { format: { weight: 'black', size: 'normal', decimals: null, showUnit: true } },
+    ],
+    [
+      'an unknown size',
+      { format: { weight: 'bold', size: 'huge', decimals: null, showUnit: true } },
+    ],
+    ['a custom text on a standard column', { text: '{{station}}' }],
+    ['an unknown column key', { key: 'iban' }],
+  ])('refuses a column with %s', (_name, change) => {
+    const doc = copy() as unknown as { columns: Record<string, unknown>[] };
+    doc.columns[1] = { ...doc.columns[1], ...change };
+    expect(parseInvoiceTemplateDocument(doc).ok).toBe(false);
+  });
+
+  it('round-trips column widths, alignment, formats and the custom column', () => {
+    const doc = copy();
+    const custom = { ...newCustomInvoiceColumn(), text: 'Ref {{transactionId}}', width: 3 };
+    doc.columns = [
+      { ...defaultInvoiceColumn('description'), width: 6, align: 'center' },
+      {
+        ...defaultInvoiceColumn('quantity'),
+        format: { weight: 'bold', size: 'small', decimals: 2, showUnit: false },
+      },
+      custom,
+      defaultInvoiceColumn('taxRate'),
+      defaultInvoiceColumn('net'),
+    ];
+    doc.description = { parts: ['transactionId', 'station', 'energy'], separator: ' | ' };
+    const parsed = parseInvoiceTemplateDocument(JSON.parse(JSON.stringify(doc)));
+    expect(parsed).toEqual({ ok: true, document: doc });
+  });
+
+  it('refuses a custom column without a label in every language or with a text over 500 characters', () => {
+    const doc = copy() as unknown as { columns: Record<string, unknown>[] };
+    const custom = newCustomInvoiceColumn() as unknown as Record<string, unknown>;
+    const label = { ...(custom['label'] as Record<string, string>) };
+    delete label['zh-TW'];
+    doc.columns.push({ ...custom, label });
+    expect(parseInvoiceTemplateDocument(doc).ok).toBe(false);
+    doc.columns[doc.columns.length - 1] = { ...custom, text: 'x'.repeat(501) };
+    expect(parseInvoiceTemplateDocument(doc).ok).toBe(false);
+    doc.columns[doc.columns.length - 1] = { ...custom, text: 'x'.repeat(500) };
+    expect(parseInvoiceTemplateDocument(doc).ok).toBe(true);
+  });
+
+  it.each([
+    ['no part', { parts: [], separator: ' · ' }],
+    ['a part twice', { parts: ['date', 'date'], separator: ' · ' }],
+    ['an unknown part', { parts: ['iban'], separator: ' · ' }],
+    ['a separator over 10 characters', { parts: ['date'], separator: ' -------- ' + '-' }],
+    ['an unknown key', { parts: ['date'], separator: ' · ', bold: true }],
+  ])('refuses a description with %s', (_name, description) => {
+    expect(parseInvoiceTemplateDocument({ ...copy(), description }).ok).toBe(false);
   });
 
   it('lays template labels over the code labels', () => {
@@ -132,5 +246,191 @@ describe('invoice template document', () => {
     expect(labels.columns.net).toBe('NET');
     expect(labels.locale).toBe('en-US');
     expect(INVOICE_LABELS.en.title).toBe('INVOICE');
+  });
+});
+
+describe('invoice template document version 2', () => {
+  it("the defaults are version 2 with page numbers top right and today's field order", () => {
+    expect(INVOICE_TEMPLATE_DOCUMENT_VERSION).toBe(2);
+    const doc = DEFAULT_INVOICE_DOCUMENTS.classic;
+    expect(doc.version).toBe(2);
+    expect(doc.pageNumber).toEqual({ position: 'topRight' });
+    expect(doc.sellerFields).toEqual([
+      { field: 'address', visible: true, placement: 'seller' },
+      { field: 'vatId', visible: true, placement: 'seller' },
+      { field: 'taxNumber', visible: true, placement: 'seller' },
+      { field: 'registrationNumber', visible: true, placement: 'seller' },
+      { field: 'email', visible: true, placement: 'seller' },
+      { field: 'phone', visible: true, placement: 'seller' },
+    ]);
+    expect(doc.recipientFields).toEqual([
+      { field: 'street', visible: true },
+      { field: 'postalCodeCity', visible: true },
+      { field: 'state', visible: true },
+      { field: 'country', visible: true },
+      { field: 'email', visible: true },
+      { field: 'taxId', visible: true },
+      { field: 'viaFleet', visible: true },
+    ]);
+    expect(DEFAULT_SELLER_FIELDS).toEqual(doc.sellerFields);
+    expect(DEFAULT_RECIPIENT_FIELDS).toEqual(doc.recipientFields);
+    expect(DEFAULT_INVOICE_DOCUMENTS.modern.sellerFields).toEqual(doc.sellerFields);
+  });
+
+  it("numbers with today's format by default", () => {
+    expect(DEFAULT_INVOICE_DOCUMENTS.classic.numbering).toEqual({
+      invoicePattern: 'INV-{YYYY}{MM}-{SEQ:4}',
+      creditNotePattern: 'CN-{YYYY}{MM}-{SEQ:4}',
+      reset: 'never',
+      startAt: 1,
+    });
+    expect(DEFAULT_INVOICE_DOCUMENTS.modern.numbering).toEqual(
+      DEFAULT_INVOICE_DOCUMENTS.classic.numbering,
+    );
+  });
+
+  it('checks the invoice rules of the company country by default', () => {
+    expect(DEFAULT_INVOICE_DOCUMENTS.classic.rulesProfile).toBe('auto');
+    expect(DEFAULT_INVOICE_DOCUMENTS.modern.rulesProfile).toBe('auto');
+    const parsed = parseInvoiceTemplateDocument(versionOne());
+    expect(parsed.ok && parsed.document.rulesProfile).toBe('auto');
+  });
+
+  it('round-trips a chosen rules profile and refuses an unknown one or none', () => {
+    const chosen = { ...copy(), rulesProfile: 'de' as const };
+    expect(parseInvoiceTemplateDocument(chosen)).toEqual({ ok: true, document: chosen });
+    expect(parseInvoiceTemplateDocument({ ...copy(), rulesProfile: 'fr' }).ok).toBe(false);
+    const missing = copy() as unknown as Record<string, unknown>;
+    delete missing['rulesProfile'];
+    expect(parseInvoiceTemplateDocument(missing).ok).toBe(false);
+    expect(parseInvoiceTemplateDocument({ ...versionOne(), rulesProfile: 'de' }).ok).toBe(false);
+  });
+
+  it('round-trips a changed numbering and refuses an unknown numbering key', () => {
+    const changed = copy();
+    changed.numbering = {
+      invoicePattern: 'RE-{YYYY}-{SEQ:5}',
+      creditNotePattern: 'GS-{YYYY}-{SEQ:5}',
+      reset: 'yearly',
+      startAt: 100,
+    };
+    expect(parseInvoiceTemplateDocument(changed)).toEqual({ ok: true, document: changed });
+    const extra = { ...copy(), numbering: { ...changed.numbering, prefix: 'X' } };
+    expect(parseInvoiceTemplateDocument(extra).ok).toBe(false);
+    const missing = copy() as unknown as Record<string, unknown>;
+    delete missing['numbering'];
+    expect(parseInvoiceTemplateDocument(missing).ok).toBe(false);
+  });
+
+  it('reads version 1 columns as column objects with the version 1 widths, alignment and format', () => {
+    const parsed = parseInvoiceTemplateDocument({
+      ...versionOne(),
+      columns: ['net', 'description', 'quantity', 'taxRate', 'tariff'],
+    });
+    if (!parsed.ok) throw new Error(parsed.problems.join());
+    expect(parsed.document.columns).toEqual([
+      {
+        key: 'net',
+        width: 'auto',
+        align: 'right',
+        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+      },
+      {
+        key: 'description',
+        width: 'auto',
+        align: 'left',
+        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+      },
+      {
+        key: 'quantity',
+        width: 'auto',
+        align: 'right',
+        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+      },
+      {
+        key: 'taxRate',
+        width: 'auto',
+        align: 'right',
+        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+      },
+      {
+        key: 'tariff',
+        width: 'auto',
+        align: 'left',
+        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+      },
+    ]);
+    expect(parsed.document.description).toEqual({ parts: ['summary', 'place'], separator: ' · ' });
+  });
+
+  it('reads a version 1 document as version 2 with the defaults', () => {
+    const parsed = parseInvoiceTemplateDocument(versionOne());
+    expect(parsed).toEqual({ ok: true, document: DEFAULT_INVOICE_DOCUMENTS.classic });
+  });
+
+  it('refuses a version 1 document that carries a version 2 field', () => {
+    const parsed = parseInvoiceTemplateDocument({
+      ...versionOne(),
+      pageNumber: { position: 'bottomLeft' },
+    });
+    expect(parsed.ok).toBe(false);
+  });
+
+  it('refuses a version 2 document without its fields', () => {
+    const missing = copy() as unknown as Record<string, unknown>;
+    delete missing['pageNumber'];
+    expect(parseInvoiceTemplateDocument(missing).ok).toBe(false);
+  });
+
+  it('round-trips a changed version 2 document', () => {
+    const changed = copy();
+    changed.pageNumber = { position: 'bottomLeft' };
+    changed.sellerFields = [
+      { field: 'phone', visible: true, placement: 'footer' },
+      { field: 'address', visible: true, placement: 'seller' },
+      { field: 'vatId', visible: false, placement: 'seller' },
+      { field: 'taxNumber', visible: true, placement: 'seller' },
+      { field: 'registrationNumber', visible: true, placement: 'footer' },
+      { field: 'email', visible: true, placement: 'seller' },
+    ];
+    changed.recipientFields = [...changed.recipientFields].reverse();
+    const parsed = parseInvoiceTemplateDocument(JSON.parse(JSON.stringify(changed)));
+    expect(parsed).toEqual({ ok: true, document: changed });
+  });
+
+  it('refuses an unknown page number position, field or placement, and unknown keys', () => {
+    const position = copy() as unknown as { pageNumber: { position: string } };
+    position.pageNumber.position = 'middle';
+    expect(parseInvoiceTemplateDocument(position).ok).toBe(false);
+    const extraKey = copy() as unknown as { pageNumber: Record<string, unknown> };
+    extraKey.pageNumber['size'] = 9;
+    expect(parseInvoiceTemplateDocument(extraKey).ok).toBe(false);
+    const field = copy() as unknown as { sellerFields: Array<Record<string, unknown>> };
+    field.sellerFields[0] = { field: 'website', visible: true, placement: 'seller' };
+    expect(parseInvoiceTemplateDocument(field).ok).toBe(false);
+    const placement = copy() as unknown as { sellerFields: Array<Record<string, unknown>> };
+    placement.sellerFields[0] = { field: 'address', visible: true, placement: 'header' };
+    expect(parseInvoiceTemplateDocument(placement).ok).toBe(false);
+    const recipientExtra = copy() as unknown as {
+      recipientFields: Array<Record<string, unknown>>;
+    };
+    recipientExtra.recipientFields[0] = { field: 'street', visible: true, placement: 'footer' };
+    expect(parseInvoiceTemplateDocument(recipientExtra).ok).toBe(false);
+    expect(parseInvoiceTemplateDocument({ ...copy(), version: 3 }).ok).toBe(false);
+  });
+
+  it('refuses a missing or duplicate seller or recipient field', () => {
+    const duplicate = copy();
+    duplicate.sellerFields[1] = { field: 'address', visible: true, placement: 'seller' };
+    expect(parseInvoiceTemplateDocument(duplicate).ok).toBe(false);
+    const missing = copy();
+    missing.sellerFields = missing.sellerFields.slice(1);
+    expect(parseInvoiceTemplateDocument(missing).ok).toBe(false);
+    const recipientDuplicate = copy();
+    recipientDuplicate.recipientFields[1] = { field: 'street', visible: true };
+    expect(parseInvoiceTemplateDocument(recipientDuplicate).ok).toBe(false);
+    const recipientMissing = copy();
+    recipientMissing.recipientFields = recipientMissing.recipientFields.slice(1);
+    expect(parseInvoiceTemplateDocument(recipientMissing).ok).toBe(false);
   });
 });

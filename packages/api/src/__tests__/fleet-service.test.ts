@@ -60,7 +60,9 @@ const {
   mockPublishFanout,
   mockReleaseUpgradePending,
   mockLoadExposure,
+  mockNotifyTaxId,
 } = vi.hoisted(() => ({
+  mockNotifyTaxId: vi.fn(),
   mockWriteAudit: vi.fn(),
   mockNotifyChange: vi.fn(),
   mockPublishFanout: vi.fn(),
@@ -69,6 +71,7 @@ const {
 }));
 
 vi.mock('../lib/provider-switch.js', () => ({ providerSwitchStore: () => 'watchStore' }));
+vi.mock('../lib/fleet-tax-id-notice.js', () => ({ notifyFleetTaxIdChanged: mockNotifyTaxId }));
 vi.mock('@evtivity/services/invoice-template.service', () => ({
   assertAssignableTemplate: vi.fn(() => Promise.resolve()),
 }));
@@ -768,6 +771,11 @@ describe('fleet billing profile', () => {
     invoiceDiscountPercent: null,
     invoiceDiscountFixedCents: null,
     invoiceDiscountLabel: null,
+    reverseCharge: false,
+    einvoiceFormat: 'auto',
+    einvoiceBuyerReference: null,
+    einvoiceEndpointScheme: null,
+    einvoiceEndpointId: null,
   };
   const fleetRow = { id: 'f1', name: 'Acme', accountBillingEnabled: true, ...profile };
 
@@ -832,6 +840,176 @@ describe('fleet billing profile', () => {
     ).rejects.toBeInstanceOf(FleetBillingUpgradePendingError);
     expect(mockReleaseUpgradePending).toHaveBeenCalledWith('0.1.53', 'watchStore');
     expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+
+  it('refuses reverse charge without the VAT ID, and clearing the VAT ID while it is on', async () => {
+    setupDbResults([fleetRow]);
+    const on = await updateFleetBillingProfile('f1', { reverseCharge: true }, { actor, log }).catch(
+      (e: unknown) => e,
+    );
+    expect(on).toMatchObject({ statusCode: 400, code: 'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID' });
+    setupDbResults([{ ...fleetRow, billingTaxId: 'FR40303265045', reverseCharge: true }]);
+    const cleared = await updateFleetBillingProfile(
+      'f1',
+      { billingTaxId: '  ' },
+      { actor, log },
+    ).catch((e: unknown) => e);
+    expect(cleared).toMatchObject({ statusCode: 400, code: 'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID' });
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a VAT ID that breaks the format of its country prefix (OD-20, review I2)', async () => {
+    setupDbResults([fleetRow]);
+    const refused = await updateFleetBillingProfile(
+      'f1',
+      { billingTaxId: 'DE12345678' },
+      { actor, log },
+    ).catch((e: unknown) => e);
+    expect(refused).toMatchObject({ statusCode: 400, code: 'VALIDATION_ERROR' });
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+    setupDbResults([fleetRow]);
+    const abn = await updateFleetBillingProfile(
+      'f1',
+      { billingCountry: 'Australia', billingTaxId: '51 824 753 557' },
+      { actor, log },
+    ).catch((e: unknown) => e);
+    expect(abn).toMatchObject({ statusCode: 400, code: 'VALIDATION_ERROR' });
+  });
+
+  it('leaves a stored VAT ID alone when another field changes (OD-20)', async () => {
+    setupDbResults([{ ...fleetRow, billingTaxId: 'DE1234' }], [{ ...fleetRow, name: 'x' }]);
+    const result = await updateFleetBillingProfile(
+      'f1',
+      { billingCity: 'Bremen' },
+      { actor, log },
+    ).catch((e: unknown) => e);
+    expect(result).not.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
+  // Security review PP-M1 and AZ-M1 (owner decision 2026-12-04).
+  describe('reverse charge inputs are operator-only', () => {
+    const rcFleet = {
+      ...fleetRow,
+      billingCountry: 'FR',
+      billingTaxId: 'FR40303265045',
+      reverseCharge: true,
+    };
+
+    it.each([
+      ['billingCountry', { billingCountry: 'DE' }],
+      ['billingTaxId', { billingTaxId: 'FR83404833048' }],
+    ])('refuses a fleet manager change of %s while reverse charge is on', async (_field, patch) => {
+      setupDbResults([rcFleet]);
+      const refused = await updateFleetBillingProfile('f1', patch, {
+        actor,
+        log,
+        managerFieldsOnly: true,
+      }).catch((e: unknown) => e);
+      expect(refused).toMatchObject({ statusCode: 409, code: 'FLEET_REVERSE_CHARGE_LOCKED' });
+      expect(mockWriteAudit).not.toHaveBeenCalled();
+      expect(mockNotifyTaxId).not.toHaveBeenCalled();
+    });
+
+    it('refuses the change of an operator limited to the fleet manager fields', async () => {
+      setupDbResults([rcFleet]);
+      const refused = await updateFleetBillingProfile(
+        'f1',
+        { billingCountry: 'DE' },
+        { actor, log, managerFieldsOnly: true },
+      ).catch((e: unknown) => e);
+      expect(refused).toMatchObject({ statusCode: 409, code: 'FLEET_REVERSE_CHARGE_LOCKED' });
+    });
+
+    it('lets a fleet manager change other fields and the country of a fleet without reverse charge', async () => {
+      setupDbResults([rcFleet], [{ ...rcFleet, billingCity: 'Lyon' }]);
+      await expect(
+        updateFleetBillingProfile(
+          'f1',
+          { billingCity: 'Lyon' },
+          { actor, log, managerFieldsOnly: true },
+        ),
+      ).resolves.toMatchObject({ billingCity: 'Lyon' });
+      setupDbResults(
+        [{ ...rcFleet, reverseCharge: false }],
+        [{ ...rcFleet, reverseCharge: false, billingCountry: 'DE', billingTaxId: 'DE123456789' }],
+      );
+      await expect(
+        updateFleetBillingProfile(
+          'f1',
+          { billingCountry: 'DE', billingTaxId: 'DE123456789' },
+          { actor, log, managerFieldsOnly: true },
+        ),
+      ).resolves.toMatchObject({ billingCountry: 'DE' });
+    });
+
+    it('lets an operator with the full profile change both, and notifies a country change', async () => {
+      setupDbResults(
+        [rcFleet],
+        [{ ...rcFleet, billingCountry: 'BE', billingTaxId: 'BE0123456749' }],
+      );
+      await updateFleetBillingProfile(
+        'f1',
+        { billingCountry: 'BE', billingTaxId: 'BE0123456749' },
+        { actor, log },
+      );
+      expect(mockNotifyTaxId).toHaveBeenCalledWith(
+        expect.objectContaining({
+          countryChanged: true,
+          previousCountry: 'FR',
+          newCountry: 'BE',
+          taxIdChanged: true,
+          newTaxId: 'BE0123456749',
+          reverseCharge: true,
+        }),
+        log,
+      );
+    });
+
+    it('notifies the operators of a billing country change alone', async () => {
+      const swiss = { ...fleetRow, billingCountry: 'CH', billingTaxId: 'CHE-123.456.789 MWST' };
+      setupDbResults([swiss], [{ ...swiss, billingCountry: 'LI' }]);
+      await updateFleetBillingProfile('f1', { billingCountry: 'LI' }, { actor, log });
+      expect(mockNotifyTaxId).toHaveBeenCalledWith(
+        expect.objectContaining({
+          countryChanged: true,
+          previousCountry: 'CH',
+          newCountry: 'LI',
+          taxIdChanged: false,
+          newTaxId: 'CHE-123.456.789 MWST',
+        }),
+        log,
+      );
+    });
+  });
+
+  it('refuses turning reverse charge on while processes of an older release run', async () => {
+    mockReleaseUpgradePending.mockResolvedValue({
+      reason: 'old_processes',
+      oldConnections: 1,
+      hosts: [],
+      lastOldSeenAt: null,
+      allowedFrom: null,
+      watchCheckedAt: null,
+    });
+    setupDbResults([{ ...fleetRow, billingTaxId: 'FR40303265045' }]);
+    await expect(
+      updateFleetBillingProfile('f1', { reverseCharge: true }, { actor, log }),
+    ).rejects.toBeInstanceOf(FleetBillingUpgradePendingError);
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+
+  it('merges the e-invoice format and a trimmed buyer reference', () => {
+    const next = mergeBillingProfile(profile, {
+      einvoiceFormat: 'xrechnung_ubl',
+      einvoiceBuyerReference: ' 04011000-12345-34 ',
+    });
+    expect(next).toMatchObject({
+      einvoiceFormat: 'xrechnung_ubl',
+      einvoiceBuyerReference: '04011000-12345-34',
+    });
+    expect(mergeBillingProfile(next, { einvoiceBuyerReference: '' }).einvoiceBuyerReference).toBe(
+      null,
+    );
   });
 
   it('never runs the release guard to remove a discount', async () => {

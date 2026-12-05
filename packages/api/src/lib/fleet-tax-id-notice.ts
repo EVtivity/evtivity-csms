@@ -6,7 +6,7 @@ import { dispatchSystemNotification } from '@evtivity/lib';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { config } from './config.js';
 
-/** The operator notice of a change of a fleet's VAT ID or tax number. */
+/** The operator notice of a change of a fleet's VAT ID, tax number or billing country. */
 export const FLEET_TAX_ID_CHANGED_EVENT = 'fleet.BillingTaxIdChanged';
 
 interface Logger {
@@ -27,7 +27,14 @@ export interface FleetTaxIdChange {
   fleetId: string;
   fleetName: string;
   previousTaxId: string | null;
+  /** The VAT ID after the change (also when only the country changed). */
   newTaxId: string | null;
+  taxIdChanged: boolean;
+  previousCountry: string | null;
+  newCountry: string | null;
+  countryChanged: boolean;
+  /** Reverse charge is on: the VAT ID and country decide it. */
+  reverseCharge: boolean;
   /** The user who changed it: told nothing, named in the notice. */
   changedByUserId: string | null;
 }
@@ -60,8 +67,8 @@ async function changedByName(userId: string | null): Promise<string> {
 }
 
 /**
- * Tells the operators once per change that a fleet's VAT ID or tax number
- * changed. The new number applies to invoices issued from now on; issued
+ * Tells the operators once per change that a fleet's VAT ID, tax number or
+ * billing country changed. The new number applies to invoices issued from now on; issued
  * invoices keep the number they were issued with. Fail-open: a failed notice
  * is logged, the change stands.
  */
@@ -79,6 +86,11 @@ export async function notifyFleetTaxIdChanged(
       previousTaxId: change.previousTaxId ?? '',
       newTaxId: change.newTaxId ?? '',
       taxIdRemoved: change.newTaxId == null,
+      taxIdChanged: change.taxIdChanged,
+      previousCountry: change.previousCountry ?? '',
+      newCountry: change.newCountry ?? '',
+      countryChanged: change.countryChanged,
+      reverseCharge: change.reverseCharge,
       changedBy: byName,
       fleetUrl: `${config.CSMS_URL.replace(/\/$/, '')}/fleets/${encodeURIComponent(change.fleetId)}?tab=billing`,
     };

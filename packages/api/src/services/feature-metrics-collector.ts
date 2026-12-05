@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
-import { db, isVdv463Enabled, operatorStationSql } from '@evtivity/database';
+import {
+  INVOICE_ISSUE_ALERT_KINDS,
+  db,
+  isVdv463Enabled,
+  operatorStationSql,
+} from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
 import {
   workerJobsLastHour,
@@ -29,6 +34,8 @@ import {
   depotSystemsAuthLocked,
   depotSystemRefusedRequests,
   securityEventsCriticalLastHour,
+  einvoicesFailing,
+  invoiceIssueProblemsLastHour,
 } from '../plugins/metrics.js';
 
 const logger = createLogger('feature-metrics-collector');
@@ -88,6 +95,8 @@ async function runFeatureCollection(): Promise<void> {
       securityRows,
       evseRows,
       replyRows,
+      invoiceAlertRows,
+      einvoiceFailureRows,
     ] = await Promise.all([
       // idx_worker_job_logs_started_at serves the window.
       db.execute(sql`
@@ -222,6 +231,21 @@ async function runFeatureCollection(): Promise<void> {
         WHERE created_at >= NOW() - INTERVAL '1 hour'
         GROUP BY 1
       `),
+      // idx_invoice_issue_alerts_created_at serves the window.
+      db.execute(sql`
+        SELECT kind, count(*)::int AS count
+        FROM invoice_issue_alerts
+        WHERE created_at >= NOW() - INTERVAL '1 hour'
+        GROUP BY kind
+      `),
+      // A failure row stays only while the decided file is missing; a problem
+      // names its EN 16931 term before the colon.
+      db.execute(sql`
+        SELECT COALESCE(split_part(p.problem, ':', 1), 'error') AS reason, count(*)::int AS count
+        FROM invoice_einvoice_failures f
+        LEFT JOIN LATERAL unnest(f.problems) AS p(problem) ON true
+        GROUP BY 1
+      `),
     ]);
 
     // Reset first, so a label that no longer has rows drops out.
@@ -300,6 +324,17 @@ async function runFeatureCollection(): Promise<void> {
     }
 
     securityEventsCriticalLastHour.set(num(rows(securityRows)[0], 'critical'));
+
+    // Every kind always exports, so an alert reads 0 instead of no data.
+    invoiceIssueProblemsLastHour.reset();
+    for (const kind of INVOICE_ISSUE_ALERT_KINDS) invoiceIssueProblemsLastHour.set({ kind }, 0);
+    for (const row of rows(invoiceAlertRows)) {
+      invoiceIssueProblemsLastHour.set({ kind: String(row['kind']) }, num(row, 'count'));
+    }
+    einvoicesFailing.reset();
+    for (const row of rows(einvoiceFailureRows)) {
+      einvoicesFailing.set({ reason: String(row['reason']) }, num(row, 'count'));
+    }
   } catch (err) {
     // fail-open: the gauges keep their previous values until the next tick.
     logger.error(err, 'Failed to collect feature metrics');

@@ -10,9 +10,12 @@ import {
   allocateInvoiceNumber,
 } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
-import { creditNoteError } from './invoice.service.js';
+import { creditNoteError, insertNumbered } from './invoice.service.js';
 import type { InvoiceWithLineItems } from './invoice.service.js';
+import { assertInvoiceRulesMet } from './invoice-rules-guard.js';
+import { generateIssuedEInvoice } from './einvoice-store.js';
 import { ensureInvoiceSnapshot, writeCreditNoteSnapshot } from './invoice-snapshot.js';
+import { resolveTemplateRevision } from './invoice-template.service.js';
 
 type Invoice = typeof invoices.$inferSelect;
 
@@ -58,8 +61,8 @@ function notCreditableError(status: Invoice['status']): AppError {
  * - locks the invoice (FOR UPDATE), so two credits of one invoice run one
  *   after the other and the second is refused;
  * - inserts the credit note: kind 'credit_note', credited_invoice_id, its own
- *   gap-free number (CN-YYYYMM-NNNN), every line of the invoice with negated
- *   amounts, and the reason;
+ *   gap-free number (credit note pattern of the template), every line of the
+ *   invoice with negated amounts, and the reason;
  * - moves the invoice to 'credited' (its lines and amounts stay as issued);
  * - releases the invoice's sessions (invoice_id back to null), so the next
  *   invoice bills them again, corrected. Reservation fee charges stay claimed
@@ -78,7 +81,9 @@ export async function creditInvoice(
   invoiceId: string,
   reason: string,
 ): Promise<CreditResult | null> {
-  return db.transaction(async (tx) => {
+  // Whether the credit note copied an e-invoice decision from its invoice.
+  const decided = { einvoice: false };
+  const result = await db.transaction(async (tx) => {
     const [before] = await tx
       .select()
       .from(invoices)
@@ -97,34 +102,49 @@ export async function creditInvoice(
       .orderBy(asc(invoiceLineItems.id));
 
     const now = new Date();
-    const invoiceNumber = await allocateInvoiceNumber(tx, 'credit_note', now);
-    const [creditNote] = await tx
-      .insert(invoices)
-      .values({
-        invoiceNumber,
-        kind: 'credit_note',
-        creditedInvoiceId: before.id,
-        creditReason: reason,
-        driverId: before.driverId,
-        // A credit note of a fleet invoice bills the same fleet and period, with
-        // the bill-to block and language of the invoice it credits. A member
-        // invoice's credit note is a member credit note (same driver).
-        fleetId: before.fleetId,
-        memberBilled: before.memberBilled,
-        periodStart: before.periodStart,
-        periodEnd: before.periodEnd,
-        billTo: before.billTo,
-        language: before.language,
-        status: 'issued',
-        issuedAt: now,
-        dueAt: null,
-        paidAt: null,
-        currency: before.currency,
-        subtotalCents: negate(before.subtotalCents),
-        taxCents: negate(before.taxCents),
-        totalCents: negate(before.totalCents),
-      })
-      .returning();
+    // The template of the credited invoice's fleet or driver, read once: its numbering names the
+    // credit note number and the snapshot names the revision.
+    const revision = await resolveTemplateRevision(
+      tx,
+      before.fleetId != null
+        ? { kind: 'fleet', fleetId: before.fleetId }
+        : { kind: 'driver', driverId: before.driverId },
+    );
+    const { number: invoiceNumber } = await allocateInvoiceNumber(tx, {
+      kind: 'credit_note',
+      numbering: revision.document.numbering,
+      issuedAt: now,
+      templateRevisionId: revision.id,
+    });
+    const [creditNote] = await insertNumbered(invoiceNumber, () =>
+      tx
+        .insert(invoices)
+        .values({
+          invoiceNumber,
+          kind: 'credit_note',
+          creditedInvoiceId: before.id,
+          creditReason: reason,
+          driverId: before.driverId,
+          // A credit note of a fleet invoice bills the same fleet and period, with
+          // the bill-to block and language of the invoice it credits. A member
+          // invoice's credit note is a member credit note (same driver).
+          fleetId: before.fleetId,
+          memberBilled: before.memberBilled,
+          periodStart: before.periodStart,
+          periodEnd: before.periodEnd,
+          billTo: before.billTo,
+          language: before.language,
+          status: 'issued',
+          issuedAt: now,
+          dueAt: null,
+          paidAt: null,
+          currency: before.currency,
+          subtotalCents: negate(before.subtotalCents),
+          taxCents: negate(before.taxCents),
+          totalCents: negate(before.totalCents),
+        })
+        .returning(),
+    );
     if (creditNote == null) throw new Error('Failed to create credit note');
 
     const lineItems =
@@ -158,7 +178,17 @@ export async function creditInvoice(
         : [];
 
     const creditedSnapshot = await ensureInvoiceSnapshot(before, tx);
-    await writeCreditNoteSnapshot(tx, creditNote, creditedSnapshot);
+    const snapshot = await writeCreditNoteSnapshot(tx, creditNote, creditedSnapshot, revision);
+    decided.einvoice = snapshot.einvoice != null;
+    assertInvoiceRulesMet({
+      invoiceId: creditNote.id,
+      invoiceNumber,
+      templateRevisionId: revision.id,
+      document: revision.document,
+      snapshot,
+      invoice: creditNote,
+      lines: lineItems,
+    });
 
     const [original] = await tx
       .update(invoices)
@@ -181,4 +211,10 @@ export async function creditInvoice(
       releasedSessionIds: released.map((session) => session.id),
     };
   });
+  // After the commit: the credit note copies its invoice's e-invoice decision, and a
+  // failed e-invoice never undoes the credit note.
+  if (result != null && decided.einvoice) {
+    await generateIssuedEInvoice(result.creditNote.invoice.id);
+  }
+  return result;
 }

@@ -6,6 +6,11 @@ import { getInvoiceAttachPdfToDriverEmail } from '@evtivity/database';
 import type { InvoiceDetail } from './invoice.service.js';
 import { invoicePdfBytes, loadInvoiceAsset } from './invoice-pdf-store.js';
 import type { InvoicePdfDeps } from './invoice-pdf-store.js';
+import {
+  decidedEInvoiceFormat,
+  invoiceEmailAttachments,
+  invoiceFileStem,
+} from './einvoice-store.js';
 import { ensureInvoiceSnapshot } from './invoice-snapshot.js';
 import { loadTemplateRevision } from './invoice-template.service.js';
 
@@ -69,9 +74,12 @@ export async function invoiceEmailBrandingOrDefault(
 
 /**
  * What a driver invoice or credit note email (invoice.Sent, invoice.CreditNote)
- * carries beyond its text: the branding, and the PDF when the
- * invoice.attachPdfToDriverEmail setting is on. A PDF that cannot be rendered
- * fails the send, so the email never goes out without the PDF it promises.
+ * carries beyond its text: the branding, the PDF when the
+ * invoice.attachPdfToDriverEmail setting is on, and the e-invoice decided at
+ * issue for a driver who opted in (security review PP-I1; a ZUGFeRD file is the
+ * PDF too). A PDF that cannot be rendered fails the send, so the email never
+ * goes out without the PDF it promises; an e-invoice that cannot be made is
+ * left out with an error log.
  */
 export async function driverInvoiceEmailExtras(
   detail: InvoiceDetail,
@@ -82,17 +90,19 @@ export async function driverInvoiceEmailExtras(
     invoiceEmailBrandingOrDefault(detail, log),
     getInvoiceAttachPdfToDriverEmail(),
   ]);
-  if (!attachPdf) return branding;
-  const pdf = await invoicePdfBytes(detail, deps);
+  const decided = decidedEInvoiceFormat(detail.snapshot);
+  if (!attachPdf && decided == null) return branding;
+  const plainPdf = {
+    filename: `${invoiceFileStem(detail.invoice.invoiceNumber)}.pdf`,
+    content: await invoicePdfBytes(detail, deps),
+    contentType: 'application/pdf',
+  };
+  const files = decided != null ? await invoiceEmailAttachments(detail, plainPdf, log) : [plainPdf];
   return {
     variables: branding.variables,
     attachments: [
       ...branding.attachments,
-      {
-        filename: `${detail.invoice.invoiceNumber}.pdf`,
-        content: pdf,
-        contentType: 'application/pdf',
-      },
+      ...(attachPdf ? files : files.filter((file) => file !== plainPdf)),
     ],
   };
 }

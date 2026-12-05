@@ -1346,6 +1346,9 @@
     "deleteImage": "Bild löschen",
     "simulator": "Simulator",
     "isSimulator": "Simulator-Station",
+    "adoptSimulatorTitle": "Als Simulatorstation markieren?",
+    "adoptSimulatorDescription": "{{stationId}} ist eine echte Station. Als Simulatorstation verbindet sich der Simulator mit einem neuen Passwort als {{stationId}}, die echte Station kann sich nicht mehr verbinden, und die RFID-Karten des Simulator-Testfahrers werden hier angenommen. Wählen Sie dies nur für eine Station, die nicht in Betrieb ist.",
+    "adoptSimulatorConfirm": "Als Simulator markieren",
     "isSimulatorHelp": "Simulator-Stationen werden vom Stationssimulator zu Testzwecken geladen.",
     "usesUnits": "Diese Ladestation hat mehrere physische Einheiten",
     "usesUnitsHelp": "Aktivieren Sie dieses Kästchen für eine OCPP-Station aus mehreren Ladeboxen, etwa einem Master mit Erweiterungen. Ihre EVSEs gruppieren Sie dann auf dem Tab EVSE & Anschlüsse in Einheiten. Das Häkchen lässt sich nur entfernen, solange die Station keine Einheiten hat.",
@@ -2613,6 +2616,7 @@
     "noVehicleResults": "Keine Fahrzeuge gefunden",
     "addVehicleNote": "Beim Hinzufügen eines Fahrzeugs wird auch dessen Besitzer-Fahrer zur Flotte hinzugefügt.",
     "addDriverNote": "Beim Hinzufügen eines Fahrers werden auch seine Fahrzeuge zur Flotte hinzugefügt.",
+    "addDriverNeedsPayments": "Diese Flotte rechnet ihre Mitglieder auf Rechnung ab. Einen Fahrer direkt hinzuzufügen erfordert daher die Schreibberechtigung für Zahlungen. Sie können Fahrer weiterhin einladen.",
     "changePricingGroup": "Ändern",
     "bulkReservations": "Sammelreservierungen",
     "newBulkReservation": "Neue Sammelreservierung",
@@ -2707,7 +2711,33 @@
       "autoInvoice": "Automatische Monatsrechnung",
       "autoInvoiceHelp": "Ab dem Tag der monatlichen Flottenrechnung (Einstellungen > Zahlung > Allgemein) erstellt der monatliche Lauf die Rechnung des Vormonats für diese Flotte und sendet sie per E-Mail an die Rechnungskontakte.",
       "updated": "Rechnungsprofil aktualisiert",
-      "updateFailed": "Rechnungsprofil konnte nicht aktualisiert werden"
+      "updateFailed": "Rechnungsprofil konnte nicht aktualisiert werden",
+      "einvoice": {
+        "title": "E-Rechnung",
+        "format": "E-Rechnungsformat",
+        "formats": {
+          "auto": "Automatisch (Länderregeln)",
+          "zugferd": "ZUGFeRD / Factur-X (PDF)",
+          "xrechnung_cii": "XRechnung (CII-XML)",
+          "xrechnung_ubl": "XRechnung (UBL-XML)",
+          "peppol_bis": "Peppol BIS Billing 3.0 (UBL-XML)",
+          "pint_anz": "PINT A-NZ (UBL-XML)",
+          "pint_sg": "PINT SG (UBL-XML)",
+          "jp_pint": "JP PINT (UBL-XML)"
+        },
+        "formatHelp": "Automatisch erstellt eine E-Rechnung, wenn das Recht des Landes Ihres Unternehmens sie für diese Flotte verlangt. Wählen Sie ein Format, um mit jeder Flottenrechnung eine E-Rechnung zu senden.",
+        "buyerReference": "Käuferreferenz",
+        "buyerReferenceHelp": "Die Referenz, die die Flotte angegeben haben möchte, zum Beispiel die Leitweg-ID eines öffentlichen Auftraggebers. Ist das Feld leer, nennt die E-Rechnung die Flotten-ID.",
+        "endpoint": "E-Rechnungs-Endpunkt",
+        "endpointScheme": "Endpunktschema",
+        "endpointId": "Endpunkt-ID",
+        "endpointHelp": "Die Peppol-Teilnehmer-ID der Flotte: der vierstellige EAS-Code (zum Beispiel 0088 für eine GLN oder 0208 für eine belgische Unternehmensnummer) und die ID. Peppol-BIS- und PINT-E-Rechnungen benötigen sie; sonst lassen Sie beide Felder leer.",
+        "reverseCharge": "Reverse Charge",
+        "reverseChargeHelp": "Die Rechnungen der Flotte enthalten keine Umsatzsteuer und weisen darauf hin, dass die Flotte sie schuldet. Dafür ist die USt-IdNr. der Flotte nötig. Jede Position wird mit 0 % auf ihren Nettobetrag abgerechnet, unabhängig von der Steuer des Tarifs.",
+        "deliveryNote": "EVtivity sendet die E-Rechnung per E-Mail und bietet sie zum Download an. Die Zustellung über ein Peppol-Netzwerk oder eine E-Rechnungsplattform liegt bei Ihnen."
+      },
+      "taxIdFormatInvalid": "Diese USt-IdNr. hat nicht das Format von {{country}}. Prüfen Sie das Länderkürzel und die Anzahl der Ziffern.",
+      "taxIdCountryMismatch": "Diese USt-IdNr. beginnt mit {{country}}, das ist nicht das Rechnungsland. Prüfen Sie die USt-IdNr. oder das Rechnungsland."
     },
     "creditLimit": {
       "title": "Kreditlimit",
@@ -2786,7 +2816,8 @@
         "description": "Flottenrechnungen erscheinen hier, sobald sie ausgestellt sind: jeden Monat durch den Monatslauf, wenn Automatische Monatsrechnung aktiviert ist, oder mit Rechnung erstellen unter Nicht abgerechnete Ladevorgänge.",
         "fleetUser": "Flottenrechnungen erscheinen hier, sobald der Betreiber sie ausstellt, meist einmal im Monat."
       },
-      "excludedShownOf": "Die ersten {{shown}} von {{count}} ausgelassenen Sitzungen werden angezeigt."
+      "excludedShownOf": "Die ersten {{shown}} von {{count}} ausgelassenen Sitzungen werden angezeigt.",
+      "reverseChargePreview": "Steuerschuldnerschaft des Leistungsempfängers: Die Beträge sind die Nettobeträge zu 0 % Steuer, wie die Rechnung sie abrechnet. Der Kunde schuldet die Umsatzsteuer."
     },
     "bookingStatus": {
       "scheduled": "Geplant",
@@ -3617,6 +3648,8 @@
     "companyState": "Bundesland / Provinz",
     "companyZip": "Postleitzahl",
     "companyCountry": "Land",
+    "companyCountryNone": "Nicht festgelegt",
+    "companyCountryUnknown": "Das gespeicherte Land \"{{value}}\" ist kein bekanntes Land. Wählen Sie das Land aus der Liste.",
     "companyPortalUrl": "Fahrer-Portal-URL",
     "companyPortalUrlHint": "URL, die als Link auf der Anmeldeseite des Betreibers angezeigt wird.",
     "companyLogo": "Logo",
@@ -3649,6 +3682,11 @@
     "invoiceSellerRegistrationNumber": "Handelsregisternummer",
     "invoiceSellerEmail": "Kontakt-E-Mail für Rechnungen",
     "invoiceSellerPhone": "Kontakttelefon für Rechnungen",
+    "invoiceSellerEndpointScheme": "E-Rechnungs-Endpunktschema",
+    "invoiceSellerEndpointSchemeHelp": "Der vierstellige EAS-Code Ihrer Peppol-Registrierung, zum Beispiel 0088 (GLN), 9930 (deutsche USt-IdNr.) oder 0151 (australische ABN). Peppol-BIS- und PINT-E-Rechnungen benötigen ihn.",
+    "invoiceSellerEndpointId": "E-Rechnungs-Endpunkt-ID",
+    "invoiceSellerEndpointIdHelp": "Ihre Kennung in diesem Schema, wie bei Ihrem Peppol-Zugangspunkt registriert.",
+    "invoiceSellerEndpointSchemeInvalid": "Geben Sie die vier Ziffern eines EAS-Codes ein.",
     "invoiceSellerInvalid": "Verwenden Sie eine Zeile mit höchstens {{max}} Zeichen.",
     "invoiceSellerEmailInvalid": "Geben Sie eine gültige E-Mail-Adresse ein oder lassen Sie das Feld leer.",
     "invoiceSellerSaved": "Angaben zum Rechnungssteller gespeichert",
@@ -4791,7 +4829,7 @@
       "fleet.UsageLimitWarning": "Nutzungslimit-Warnung der Flotte",
       "fleet.UsageLimitReached": "Nutzungslimit der Flotte erreicht",
       "fleet.InvoiceRunFailed": "Monatlicher Flottenrechnungslauf fehlgeschlagen",
-      "fleet.BillingTaxIdChanged": "USt-IdNr. der Flotte geändert",
+      "fleet.BillingTaxIdChanged": "USt-IdNr. oder Rechnungsland der Flotte geändert",
       "fleet.DepartureAtRisk": "Abfahrt gefährdet",
       "fleet.DepartureMissed": "Abfahrt verpasst",
       "invoice.FleetInvoice": "Flottenrechnung ausgestellt",
@@ -5427,10 +5465,18 @@
     "SITE_SIMULATION_RUNNING": "An diesem Standort läuft bereits eine Simulation.",
     "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen.",
     "INVOICE_TEMPLATE_NOT_FOUND": "Rechnungsvorlage nicht gefunden",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "Das Nummernmuster könnte eine Nummer vergeben, die ein anderer Nummernkreis oder eine andere Vorlage vergibt. Wählen Sie ein anderes Muster.",
+    "INVOICE_NUMBER_TAKEN": "Die Rechnungsnummer ist bereits vergeben, daher wurde keine Rechnung erstellt. Prüfen Sie die Nummernmuster Ihrer Rechnungsvorlagen.",
+    "INVOICE_NUMBERING_INVALID": "Das Nummernmuster der Rechnungsvorlage ist nicht mehr gültig, daher wurde keine Rechnung erstellt. Öffnen Sie die Vorlage und speichern Sie sie mit einem gültigen Nummernmuster.",
+    "INVOICE_RULES_MISSING": "Der Rechnungsvorlage fehlt, was die Rechnungsregeln ihres Landes verlangen, daher wurde keine Rechnung ausgestellt. Öffnen Sie die Vorlage und prüfen Sie ihre Regelliste.",
+    "EINVOICE_DATA_INCOMPLETE": "Die E-Rechnung konnte nicht erstellt werden, weil Pflichtangaben fehlen, zum Beispiel Ländercode, Anschrift oder USt-IdNr. des Verkäufers oder Empfängers. Die PDF-Rechnung ist nicht betroffen.",
+    "EINVOICE_NOT_AVAILABLE": "Für diese Rechnung gibt es keine E-Rechnung in diesem Format.",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "Für das Reverse-Charge-Verfahren wird die USt-IdNr. der Flotte benötigt. Geben Sie die USt-IdNr. ein und aktivieren Sie dann Reverse Charge.",
     "INVOICE_TEMPLATE_ARCHIVED": "Die Rechnungsvorlage ist archiviert. Stellen Sie sie wieder her, bevor Sie sie ändern.",
     "INVOICE_TEMPLATE_IN_USE": "Die Rechnungsvorlage ist die Standardvorlage, eine Systemvorlage oder einer Flotte oder einem Fahrer zugewiesen und kann nicht archiviert werden.",
     "INVOICE_LETTERHEAD_REJECTED": "Das Briefpapier wurde abgelehnt. Laden Sie ein PDF mit einer oder zwei A4-Seiten ohne Formulare, Links, Skripte, Anhänge oder Verschlüsselung hoch.",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB."
+    "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB.",
+    "FLEET_REVERSE_CHARGE_LOCKED": "Für diese Flotte ist Reverse Charge aktiv. Nur ein Betreiber kann daher ihr Rechnungsland oder ihre USt-IdNr. ändern."
   },
   "logs": {
     "title": "Protokolle",
@@ -7405,7 +7451,31 @@
     },
     "discountRow": "Rabatt: {{label}}",
     "listSubtotal": "Zwischensumme vor Rabatten",
-    "discountsTotal": "Rabatte"
+    "discountsTotal": "Rabatte",
+    "einvoice": {
+      "title": "E-Rechnung",
+      "ready": "Bereit",
+      "missing": "Fehlt",
+      "missingHelp": "Die E-Rechnung konnte noch nicht erstellt werden. Sie wird täglich erneut versucht. Laden Sie sie herunter, um zu sehen, welche Angaben fehlen.",
+      "reasons": {
+        "mandate": "Gesetzlich vorgeschrieben",
+        "choice": "Vom Kunden gewünscht"
+      },
+      "download": "E-Rechnung herunterladen",
+      "downloadAs": "Herunterladen als",
+      "none": "Für diese Rechnung gibt es keine E-Rechnung. Sie können trotzdem eine in einem Format Ihrer Wahl herunterladen.",
+      "downloadFailed": "Die E-Rechnung konnte nicht heruntergeladen werden",
+      "deliveryNote": "EVtivity sendet die E-Rechnung per E-Mail und bietet sie zum Download an. Die Zustellung über ein Peppol-Netzwerk oder eine E-Rechnungsplattform liegt bei Ihnen.",
+      "formats": {
+        "zugferd": "ZUGFeRD / Factur-X (PDF)",
+        "xrechnung_cii": "XRechnung (CII XML)",
+        "xrechnung_ubl": "XRechnung (UBL XML)",
+        "peppol_bis": "Peppol BIS Billing 3.0 (UBL-XML)",
+        "pint_anz": "PINT A-NZ (UBL-XML)",
+        "pint_sg": "PINT SG (UBL-XML)",
+        "jp_pint": "JP PINT (UBL-XML)"
+      }
+    }
   },
   "authFooter": {
     "privacyPolicy": "Datenschutzerklärung",
@@ -8776,10 +8846,21 @@
       "blocks": "Blöcke",
       "blocksHelp": "Die Reihenfolge der Blöcke unter dem Kopf. Blenden Sie einen Block ein oder aus und verschieben Sie ihn nach oben oder unten.",
       "columns": "Spalten der Positionstabelle",
-      "columnsHelp": "Die Spalten der Positionstabelle, 4 bis 10, in Reihenfolge. Beschreibung, Menge, Steuersatz und Betrag werden immer gedruckt.",
+      "columnsHelp": "Die Spalten der Positionstabelle, 2 bis 10, in Reihenfolge. Die Rechnungsregeln prüfen, dass die Tabelle enthält, was Ihr Land verlangt. Unter Format legen Sie Breite, Ausrichtung, Text- und Zahlenformat und die Überschrift einer Spalte fest.",
       "labels": "Beschriftungen",
       "labelsHelp": "Der auf der Rechnung gedruckte Wortlaut in jeder Sprache. Auf Standard zurücksetzen stellt den Standardwortlaut wieder her.",
-      "texts": "Texte"
+      "texts": "Texte",
+      "sellerFields": "Absenderangaben",
+      "sellerFieldsHelp": "Die Angaben unter Ihrem Firmennamen, in dieser Reihenfolge. Blenden Sie jede ein oder aus, verschieben Sie sie nach oben oder unten oder drucken Sie sie stattdessen in der Fußzeile.",
+      "recipientFields": "Empfängerangaben",
+      "recipientFieldsHelp": "Die Angaben unter dem Namen des Empfängers, in dieser Reihenfolge. Blenden Sie jede ein oder aus und verschieben Sie sie nach oben oder unten. Der Name wird immer gedruckt.",
+      "pageNumber": "Seitenzahl",
+      "numbering": "Rechnungsnummern",
+      "numberingHelp": "Wie Rechnungs- und Gutschriftnummern gebildet werden. Vorlagen mit gleichem Muster, gleichem Zurücksetzen und gleicher Startnummer teilen einen Zähler, sodass zwei Vorlagen nie dieselbe Nummer vergeben.",
+      "descriptionParts": "Inhalt der Beschreibung",
+      "descriptionPartsHelp": "Was die Spalte Beschreibung für jede Position druckt, in Reihenfolge und durch das Trennzeichen verbunden. Leere Teile entfallen.",
+      "rules": "Rechnungsregeln",
+      "rulesHelp": "Die Regeln zum Rechnungsinhalt, gegen die diese Vorlage beim Bearbeiten geprüft wird. Eine fehlende Pflichtangabe verhindert das Speichern und die Ausstellung einer Rechnung. Eine empfohlene Angabe erzeugt nur eine Warnung. Jede Angabe nennt ihre Rechtsquelle."
     },
     "accentColor": "Akzentfarbe",
     "accentColorHelp": "Die Farbe des Titels, der Tabellenköpfe und des Balkens oben im modernen Stil.",
@@ -8848,8 +8929,6 @@
       "closingText": "Schlusstext",
       "creditNoteReference": "Gutschriftshinweis"
     },
-    "lockedBlock": "Nach § 14 UStG erforderlich: dieser Block wird immer gedruckt.",
-    "lockedColumn": "Nach § 14 UStG erforderlich: diese Spalte wird immer gedruckt.",
     "showBlock": "{{name}} anzeigen",
     "moveUp": "Nach oben",
     "moveDown": "Nach unten",
@@ -8880,7 +8959,8 @@
       "tax": "Steuer",
       "gross": "Brutto",
       "transactionId": "Transaktion",
-      "tariff": "Tarif"
+      "tariff": "Tarif",
+      "custom": "Freier Text"
     },
     "showColumn": "{{name}} drucken",
     "language": "Rechnungssprache",
@@ -8899,7 +8979,7 @@
     },
     "footerHelp": "Leer: die PDF-Fußzeile aus Einstellungen > Unternehmen wird gedruckt.",
     "zeroRateNote": "Hinweis zur Steuerbefreiung (0 %)",
-    "zeroRateNoteHelp": "Wird unter der Steueraufstellung gedruckt, wenn eine Position 0 % Steuer hat, zum Beispiel die geltende Steuerbefreiung.",
+    "zeroRateNoteHelp": "Wird auf jeder Rechnung mit einer Position zu 0 % gedruckt: unter der Steueraufstellung, oder unter der Positionstabelle, wenn die Steueraufstellung ausgeblendet ist. Nennen Sie die geltende Steuerbefreiung. In der EU, in Deutschland, Australien und Kanada wird eine Rechnung mit einer Position zu 0 % ohne diesen Hinweis nicht ausgestellt.",
     "insertVariable": "Variable einfügen",
     "variables": {
       "customerName": "Kundenname",
@@ -8916,8 +8996,6 @@
     "problemsTitle": "Vor dem Speichern beheben",
     "warningsTitle": "Bitte prüfen",
     "codes": {
-      "locked_block_hidden": "{{subject}} wird immer gedruckt und kann nicht ausgeblendet werden.",
-      "locked_column_missing": "Die Spalte {{subject}} wird immer gedruckt und kann nicht entfernt werden.",
       "seller_details_need_letterhead": "Die Absenderangaben können nur dem Briefpapier überlassen werden, wenn ein Briefpapier hinterlegt ist.",
       "unknown_variable": "{{subject}} verwendet eine Variable, die es nicht gibt.",
       "raw_variable": "{{subject}} verwendet eine Variable mit drei Klammern. Verwenden Sie zwei Klammern.",
@@ -8930,7 +9008,21 @@
       "label_empty": "{{subject}} ist leer. Jede Beschriftung wird gedruckt und braucht einen Text.",
       "zero_rate_note_empty": "Einige aktive Tarife berechnen 0 % Steuer, und der Hinweis zur Steuerbefreiung ist leer in: {{subject}}.",
       "din_preset_unverified": "Die DIN-5008-Positionen sind noch nicht anhand der Norm geprüft.",
-      "seller_details_on_letterhead": "Die Absenderangaben stehen auf dem Briefpapier: prüfen Sie, dass es Name, Anschrift und Steuernummern druckt."
+      "seller_details_on_letterhead": "Die Absenderangaben stehen auf dem Briefpapier: prüfen Sie, dass es Name, Anschrift und Steuernummern druckt.",
+      "numbering_empty": "{{subject}} ist leer.",
+      "numbering_invalid_character": "{{subject}} enthält ein nicht erlaubtes Zeichen. Verwenden Sie nur Buchstaben, Ziffern und - _ / . ohne Leerzeichen.",
+      "numbering_unknown_token": "{{subject}} enthält einen unbekannten oder nicht geschlossenen Platzhalter. Verwenden Sie {YYYY}, {YY}, {MM}, {DD} und {SEQ} oder {SEQ:1} bis {SEQ:10}.",
+      "numbering_sequence_missing": "{{subject}} braucht den Zählerplatzhalter {SEQ}.",
+      "numbering_sequence_repeated": "{{subject}} darf den Zählerplatzhalter {SEQ} nur einmal enthalten.",
+      "numbering_too_long": "{{subject}} kann bei den längsten Werten mehr als 50 Zeichen ergeben.",
+      "numbering_reset_needs_year": "{{subject}} braucht {YYYY} oder {YY}, wenn der Zähler zurückgesetzt wird.",
+      "numbering_reset_needs_month": "{{subject}} braucht {MM}, wenn der Zähler jeden Monat zurückgesetzt wird.",
+      "numbering_start_invalid": "Die Startnummer muss eine ganze Zahl von 1 bis 999.999.999 sein.",
+      "numbering_patterns_overlap": "Das Rechnungs- und das Gutschriftmuster könnten dieselbe Nummer ergeben. Verwenden Sie verschiedene Muster oder für beide dasselbe Muster.",
+      "column_too_narrow": "Die Spalte {{subject}} ist bei dieser Breite zu schmal. Geben Sie ihr eine größere Breite oder anderen Spalten eine kleinere.",
+      "custom_text_empty": "Die Spalte Freier Text braucht einen Zellentext.",
+      "rules_missing": "Die Rechnungsregeln verlangen: {{subject}}.",
+      "rules_warning": "Die Rechnungsregeln empfehlen: {{subject}}."
     },
     "preview": {
       "title": "Live-Vorschau",
@@ -8967,6 +9059,196 @@
       "fleetHelp": "Die Vorlage der Rechnungen dieser Flotte und ihrer Mitglieder. Ausgestellte Rechnungen behalten ihre.",
       "driverHelp": "Die Vorlage der Rechnungen dieses Fahrers. Ausgestellte Rechnungen behalten ihre.",
       "saveFailed": "Die Rechnungsvorlage konnte nicht geändert werden."
+    },
+    "pageNumberPosition": "Position der Seitenzahl",
+    "pageNumberPositionHelp": "Die Ecke jeder Seite, in der „Seite 1 von 2“ gedruckt wird. Eine Seitenzahl unten steht unter der Fußzeile.",
+    "pageNumberPositions": {
+      "topLeft": "Oben links",
+      "topRight": "Oben rechts",
+      "bottomLeft": "Unten links",
+      "bottomRight": "Unten rechts"
+    },
+    "sellerFields": {
+      "address": "Adresse",
+      "vatId": "USt-IdNr.",
+      "taxNumber": "Steuernummer",
+      "registrationNumber": "Registernummer",
+      "email": "Rechnungs-E-Mail",
+      "phone": "Rechnungstelefon"
+    },
+    "sellerFieldPlacement": "Druckort für {{name}}",
+    "sellerFieldPlacements": {
+      "seller": "Absenderblock",
+      "footer": "Fußzeile"
+    },
+    "recipientFields": {
+      "street": "Straße",
+      "postalCodeCity": "Postleitzahl und Ort",
+      "state": "Bundesland oder Provinz",
+      "country": "Land",
+      "email": "E-Mail",
+      "taxId": "USt-IdNr.",
+      "viaFleet": "Zahlende Flotte"
+    },
+    "showField": "{{name}} drucken",
+    "numbering": {
+      "invoicePattern": "Muster der Rechnungsnummer",
+      "creditNotePattern": "Muster der Gutschriftnummer",
+      "patternHelp": "Buchstaben, Ziffern und - _ / . mit den Platzhaltern {YYYY} (Jahr), {YY} (kurzes Jahr), {MM} (Monat), {DD} (Tag) und genau einem {SEQ} oder {SEQ:n} (der Zähler, auf n Stellen aufgefüllt). Höchstens 50 Zeichen bei den längsten Werten.",
+      "insertToken": "{{token}} in {{field}} einfügen",
+      "reset": "Zähler zurücksetzen",
+      "resets": {
+        "never": "Nie",
+        "yearly": "Jedes Jahr",
+        "monthly": "Jeden Monat"
+      },
+      "resetHelp": "Wann der Zähler neu beginnt. Ein jährliches Zurücksetzen braucht {YYYY} oder {YY} in beiden Mustern, ein monatliches einen Jahresplatzhalter und {MM}, damit sich keine Nummer wiederholt.",
+      "startAt": "Startnummer",
+      "startAtHelp": "Der erste Zählerwert eines neuen Nummernkreises und jedes neuen Zeitraums nach dem Zurücksetzen, von 1 bis 999.999.999.",
+      "nextInvoice": "Nächste Rechnungsnummer:",
+      "nextCreditNote": "Nächste Gutschriftnummer:",
+      "overlap": "{{example}} könnte sowohl von {{pattern}} als auch von {{otherPattern}} vergeben werden. Wählen Sie ein Muster, das keine Nummer einer anderen Vorlage oder eines früheren Nummernkreises wiederholen kann. Ein Muster, das bereits Nummern vergeben hat, behält seinen Zurücksetzungszeitraum und seine Startnummer: Um eines davon zu ändern, wählen Sie ein anderes Muster.",
+      "checkFailed": "Die Nummerierung konnte nicht geprüft werden. Versuchen Sie es erneut."
+    },
+    "columnFormat": {
+      "title": "{{name}} formatieren",
+      "summary": "Breite {{width}}, {{align}}",
+      "width": "Breite",
+      "widthAuto": "Auto",
+      "widthHelp": "Auto behält die Standardbreite. Eine Breite von 1 bis 10 teilt die Tabelle nach Gewicht auf: Eine Spalte mit 4 ist doppelt so breit wie eine mit 2. Sobald eine Spalte eine Breite hat, zählt jede Spalte mit Auto mit ihrem Standardgewicht.",
+      "narrower": "Schmaler",
+      "wider": "Breiter",
+      "resetWidth": "Automatische Breite",
+      "align": "Ausrichtung",
+      "aligns": {
+        "left": "Links",
+        "center": "Zentriert",
+        "right": "Rechts"
+      },
+      "bold": "Fett",
+      "boldHelp": "Aktivieren Sie dies, um die Zellen der Spalte fett zu drucken.",
+      "size": "Textgröße",
+      "sizes": {
+        "normal": "Normal",
+        "small": "Klein"
+      },
+      "decimals": "Nachkommastellen",
+      "decimalsStandard": "Standard",
+      "decimalsHelp": "Beträge haben nie weniger Nachkommastellen, als die Währung verwendet.",
+      "showUnit": "Einheit anzeigen",
+      "showUnitHelp": "Aktivieren Sie dies, um das Währungszeichen, das Prozentzeichen oder kWh mit dem Wert zu drucken.",
+      "caption": "Überschrift ({{language}})"
+    },
+    "customColumn": {
+      "text": "Zellentext",
+      "textHelp": "Wird in jeder Position gedruckt. Fügen Sie Variablen für die Daten der Position ein, zum Beispiel {{transactionId}}. Fehlt die Angabe, bleibt die Variable leer."
+    },
+    "lineVariables": {
+      "transactionId": "Transaktions-ID",
+      "site": "Standort",
+      "station": "Ladestation",
+      "unit": "Einheit",
+      "evse": "EVSE",
+      "connector": "Anschluss",
+      "energyKwh": "Energie (kWh)",
+      "tariff": "Tarif",
+      "driver": "Fahrer",
+      "token": "RFID-Karte",
+      "startDate": "Startdatum",
+      "startTime": "Startzeit",
+      "endDate": "Enddatum",
+      "endTime": "Endzeit"
+    },
+    "descriptionParts": {
+      "summary": "Position (Art, Datum und Energie)",
+      "place": "Standort und Ladestation (Flottenrechnungen)",
+      "date": "Datum",
+      "energy": "Energie (kWh)",
+      "site": "Standort",
+      "station": "Ladestation",
+      "unit": "Einheit",
+      "evse": "EVSE",
+      "connector": "Anschluss",
+      "transactionId": "Transaktions-ID",
+      "tariff": "Tarif",
+      "driver": "Fahrer",
+      "token": "RFID-Karte"
+    },
+    "showPart": "{{name}} drucken",
+    "descriptionSeparator": "Trennzeichen",
+    "descriptionSeparatorHelp": "Wird zwischen den Teilen gedruckt, höchstens 10 Zeichen einschließlich Leerzeichen.",
+    "rules": {
+      "profile": "Regelprofil",
+      "profiles": {
+        "auto": "Automatisch ({{country}})",
+        "autoNone": "Automatisch (kein Firmenland)",
+        "eu": "Europäische Union",
+        "de": "Deutschland",
+        "gb": "Vereinigtes Königreich",
+        "au": "Australien",
+        "ca": "Kanada",
+        "general": "Allgemein (nur Warnungen)"
+      },
+      "resolved": "Geprüft gegen: {{profile}}",
+      "checklist": "Prüfliste",
+      "status": {
+        "shown": "Vorhanden",
+        "missing": "Fehlt",
+        "conditional": "Bei Ausstellung geprüft",
+        "notRequired": "Nicht erforderlich"
+      },
+      "severity": {
+        "refuse": "Pflicht",
+        "warn": "Empfohlen"
+      },
+      "source": "Quelle: {{source}}",
+      "conditions": {
+        "always": "Immer",
+        "fullInvoice": "Über {{limit}} brutto oder bei Reverse Charge",
+        "fullInvoiceZero": "Über {{limit}} brutto, mit einer Position zu 0 % oder bei Reverse Charge",
+        "businessFullInvoice": "Unternehmen als Empfänger über {{limit}} brutto oder bei Reverse Charge",
+        "smallInvoice": "Höchstens {{limit}} brutto",
+        "atLeast": "Ab {{limit}} brutto",
+        "reverseCharge": "Rechnungen mit Reverse Charge",
+        "zeroRateLine": "Rechnungen mit einer Position zu 0 %",
+        "zeroRateLineAtLeast": "Rechnungen mit einer Position zu 0 % ab {{limit}} brutto",
+        "foreignCurrency": "Rechnungen in einer anderen Währung",
+        "creditNote": "Gutschriften"
+      },
+      "items": {
+        "sellerName": "Name des Leistenden",
+        "sellerAddress": "Anschrift des Leistenden",
+        "sellerTaxId": "USt-IdNr. oder Steuernummer des Leistenden",
+        "sellerVatId": "USt-IdNr. des Leistenden",
+        "buyerName": "Name des Empfängers",
+        "buyerAddress": "Anschrift des Empfängers",
+        "buyerTaxId": "USt-IdNr. des Empfängers",
+        "invoiceNumber": "Rechnungsnummer",
+        "issueDate": "Ausstellungsdatum",
+        "serviceDate": "Leistungsdatum",
+        "serviceType": "Art der Leistung (Spalte Beschreibung mit Zusammenfassung)",
+        "quantity": "Menge (Spalte Menge oder Energie, oder die Energie in der Beschreibung)",
+        "unitPrice": "Einzelpreis (Spalte Einzelpreis oder Preis pro kWh)",
+        "netPerRate": "Nettobetrag je Steuersatz (Steueraufstellung)",
+        "netPerLine": "Nettobetrag je Position und Summe ohne Steuer",
+        "taxRate": "Steuersatz",
+        "taxAmount": "Steuerbetrag",
+        "grossTotal": "Gesamtbetrag (Block Summen)",
+        "exemptionNote": "Hinweis auf die Steuerbefreiung bei Positionen zu 0 %",
+        "taxStatusPerLine": "Steuerstatus jeder Position (Spalte Steuersatz oder Befreiungshinweis)",
+        "reverseChargeNote": "Hinweis auf die Steuerschuldnerschaft des Leistungsempfängers",
+        "currency": "Steuerbetrag in Landeswährung",
+        "taxInvoiceTitle": "Überschrift \"Tax Invoice\"",
+        "paymentTerms": "Zahlungsbedingungen (Zahlungsangaben)",
+        "creditNoteReference": "Bezug auf die gutgeschriebene Rechnung",
+        "evseId": "EVSE-ID",
+        "businessLocation": "Ladeort (Standort oder Station)"
+      },
+      "recipientTaxIdNote": "Rechnungen mit Reverse Charge brauchen die USt-IdNr. des Empfängers: ihre Ausstellung wird abgelehnt, solange sie ausgeblendet ist."
+    },
+    "exemptionNoteMissing": {
+      "title": "Befreiungshinweis fehlt",
+      "body": "Ein aktiver Tarif rechnet mit 0 % Steuer ab, und diese Vorlagen stellen Rechnungen ohne den Befreiungshinweis aus, den ihre Rechnungsregeln in mindestens einer Sprache verlangen: {{templates}}. Die Rechnungen werden trotzdem ausgestellt, und jede löst einen Betreiberalarm aus. Öffnen Sie jede Vorlage und ergänzen Sie den Hinweis in jeder Rechnungssprache."
     }
   }
 }

@@ -453,6 +453,22 @@ export const securityEventsCriticalLastHour = new Gauge({
   registers: [register],
 });
 
+// --- Invoices (review M4) ---
+
+export const invoiceIssueProblemsLastHour = new Gauge({
+  name: 'invoice_issue_problems_last_hour',
+  help: 'Invoice and credit note issues of the last hour an operator must act on, by kind: refused for a missing invoice rules item (rules_missing), a number pattern overlap (number_overlap), a number already issued (number_taken) or a template numbering the current rules refuse (numbering_invalid), issued with a 0 % line but no exemption note (exemption_note_missing), and issued with VAT for a reverse charge fleet whose supply is not cross-border (reverse_charge_not_applied)',
+  labelNames: ['kind'] as const,
+  registers: [register],
+});
+
+export const einvoicesFailing = new Gauge({
+  name: 'einvoices_failing',
+  help: 'Issued invoices whose decided e-invoice could not be made, by reason (a missing EN 16931 term, or error for a failure that may pass on a retry)',
+  labelNames: ['reason'] as const,
+  registers: [register],
+});
+
 // --- Bus depot interface (VDV 463) ---
 
 export const depotInterfaceEnabled = new Gauge({

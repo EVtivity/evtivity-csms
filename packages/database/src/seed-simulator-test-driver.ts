@@ -8,7 +8,7 @@
 // the driver has a saved card of the simulated payment provider (owner decision
 // 2026-12-03), so its sessions are paid on any install.
 
-import { and, eq, inArray, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { db as Db } from './config.js';
 import {
   drivers,
@@ -44,15 +44,27 @@ export interface SimulatorTestDriverResult {
 
 /**
  * Adds the simulator test driver and its cards when missing. A rerun adds only
- * missing cards; an existing driver with this email keeps its fields, and a card
- * value another driver holds is left alone.
+ * missing cards; an existing simulator-only driver without a password and with
+ * this email keeps its fields, and a card value another driver holds is left
+ * alone. Any other driver with the email (any letter case) is refused.
  */
 export async function seedSimulatorTestDriver(db: typeof Db): Promise<SimulatorTestDriverResult> {
+  // Any letter case, as the unique email index compares (security review AU-L1).
   const [existing] = await db
-    .select({ id: drivers.id })
+    .select({
+      id: drivers.id,
+      simulatorOnly: drivers.simulatorOnly,
+      passwordHash: drivers.passwordHash,
+    })
     .from(drivers)
-    .where(eq(drivers.email, SIMULATOR_TEST_DRIVER_EMAIL))
+    .where(sql`lower(${drivers.email}) = ${SIMULATOR_TEST_DRIVER_EMAIL}`)
     .limit(1);
+  // Never adopt an account someone else holds: its cards would charge at real stations.
+  if (existing != null && (!existing.simulatorOnly || existing.passwordHash != null)) {
+    throw new Error(
+      `A driver with the simulator test driver email ${SIMULATOR_TEST_DRIVER_EMAIL} exists that is not simulator only or has a password; remove or rename it, then seed again`,
+    );
+  }
   let driverId = existing?.id;
   const driverCreated = driverId == null;
   if (driverId == null) {

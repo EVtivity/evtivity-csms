@@ -14,6 +14,7 @@
 // seed-admin.ts; for the docker-build dev station fixture see seed-dev-stations.ts.
 
 import { backfillInvoiceSnapshots } from './lib/invoice-snapshot-backfill.js';
+import { allocateInvoiceNumber } from './lib/invoice-number.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -119,6 +120,7 @@ import {
 } from './seed-station-defs.js';
 import argon2 from 'argon2';
 import { DEFAULT_WEEK_START } from '@evtivity/lib/report-period';
+import { DEFAULT_INVOICE_NUMBERING } from '@evtivity/lib/invoice-number-pattern';
 import {
   calculateCo2AvoidedKg,
   FLEET_MANAGER_ROLE_NAME,
@@ -634,6 +636,8 @@ async function seed(): Promise<void> {
     'company.registrationNumber': '',
     'company.invoiceEmail': '',
     'company.invoicePhone': '',
+    'company.einvoiceEndpointScheme': '',
+    'company.einvoiceEndpointId': '',
     'company.bankAccountHolder': '',
     'company.iban': '',
     'company.bic': '',
@@ -2939,12 +2943,8 @@ async function seed(): Promise<void> {
   console.log('  Portal test driver support cases created.');
 
   // Invoices for the portal test driver (the driver detail Invoices tab and
-  // the invoice detail page should show data). Numbers use a 9xxx suffix so
-  // they never collide with numbers from invoice_number_counters.
-  const invoiceMonth = (offset: number): string => {
-    const d = new Date(Date.UTC(curYear, curMonth - offset, 1));
-    return `${String(d.getUTCFullYear())}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-  };
+  // the invoice detail page should show data). They take numbers from the
+  // default series, as the Standard revision their backfilled snapshots name.
   const invoiceSessions = portalCreatedSessions.slice(0, 3);
   // Session costs include tax: each line holds the net amount and the tax
   // contained in the charged amount, at the demo rate of 8%.
@@ -2955,11 +2955,22 @@ async function seed(): Promise<void> {
   // An issued invoice's lines can only be written in the transaction that writes it
   // (the invoice_line_items_frozen trigger), so the invoice and its lines go in together.
   const issuedInvoice = await db.transaction(async (tx) => {
+    const numberOn = async (issuedAt: Date): Promise<string> =>
+      (
+        await allocateInvoiceNumber(tx, {
+          kind: 'invoice',
+          numbering: DEFAULT_INVOICE_NUMBERING,
+          issuedAt,
+        })
+      ).number;
+    // Issue order: last month's paid invoice first.
+    const paidNumber = await numberOn(new Date(Date.UTC(curYear, curMonth - 1, 1)));
+    const issuedNumber = await numberOn(new Date(Date.UTC(curYear, curMonth, 1)));
     const [created] = await tx
       .insert(invoices)
       .values([
         {
-          invoiceNumber: `INV-${invoiceMonth(1)}-9001`,
+          invoiceNumber: issuedNumber,
           driverId: portalDriverId,
           status: 'issued' as const,
           issuedAt: new Date(Date.UTC(curYear, curMonth, 1)),
@@ -2970,7 +2981,7 @@ async function seed(): Promise<void> {
           totalCents: invoiceTotals.grossCents,
         },
         {
-          invoiceNumber: `INV-${invoiceMonth(2)}-9001`,
+          invoiceNumber: paidNumber,
           driverId: portalDriverId,
           status: 'paid' as const,
           issuedAt: new Date(Date.UTC(curYear, curMonth - 1, 1)),

@@ -28,6 +28,7 @@ import { logRetentionPruneHandler } from './handlers/log-retention-prune.js';
 import { mfaChallengePruneHandler } from './handlers/mfa-challenge-prune.js';
 import { fleetInvitationExpiryHandler } from './handlers/fleet-invitation-expiry.js';
 import { invoiceLetterheadPruneHandler } from './handlers/invoice-letterhead-prune.js';
+import { einvoiceRetryHandler } from './handlers/einvoice-retry.js';
 import { refreshTokenPruneHandler } from './handlers/refresh-token-prune.js';
 import { stationWatchPruneHandler } from './handlers/station-watch-prune.js';
 import { maintenanceSchedulerHandler } from './handlers/maintenance-scheduler.js';
@@ -80,6 +81,7 @@ const JOB_HANDLERS = new Map<string, JobHandlerFn>([
   ['fleet-invitation-expiry', fleetInvitationExpiryHandler],
   // Letterhead uploads no invoice template kept (features/invoice-templates.md).
   ['invoice-letterhead-prune', invoiceLetterheadPruneHandler],
+  ['einvoice-retry', einvoiceRetryHandler],
   ['refresh-token-prune', refreshTokenPruneHandler],
   ['station-watch-prune', stationWatchPruneHandler],
   ['maintenance-scheduler', maintenanceSchedulerHandler],

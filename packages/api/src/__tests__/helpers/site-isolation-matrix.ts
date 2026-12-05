@@ -1751,6 +1751,15 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
   c(
     'GET',
+    '/invoices/:id/einvoice',
+    'payments:read',
+    (f) => `/invoices/${f.invoice}/einvoice`,
+    'INVOICE_NOT_FOUND',
+    // The matrix invoice has no e-invoice decided at issue: the admin gets EINVOICE_NOT_AVAILABLE.
+    { adminStatus: 404 },
+  ),
+  c(
+    'GET',
     '/invoices/:id/download',
     'payments:read',
     (f) => `/invoices/${f.invoice}/download`,
@@ -4086,6 +4095,24 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
   c(
     'POST',
+    '/invoice-templates/numbering-check',
+    'settings.invoiceTemplates:read',
+    () => '/invoice-templates/numbering-check',
+    'INSUFFICIENT_PERMISSIONS',
+    {
+      status: 403,
+      body: () => ({
+        numbering: {
+          invoicePattern: 'INV-{YYYY}{MM}-{SEQ:4}',
+          creditNotePattern: 'CN-{YYYY}{MM}-{SEQ:4}',
+          reset: 'never',
+          startAt: 1,
+        },
+      }),
+    },
+  ),
+  c(
+    'POST',
     '/invoice-templates/preview-pdf',
     'settings.invoiceTemplates:read',
     () => '/invoice-templates/preview-pdf',
@@ -6394,6 +6421,16 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
     url: (_w, fx) => `/invoices/${fx.invoice}/pdf`,
     other: unreadableInvoices('/pdf'),
     pdf: true,
+  },
+  {
+    method: 'GET',
+    path: '/invoices/:id/einvoice',
+    perm: 'payments:read',
+    url: (_w, fx) => `/invoices/${fx.invoice}/einvoice`,
+    // The fixture invoice has no e-invoice decided at issue: the own-fleet answer says so.
+    status: 404,
+    code: 'EINVOICE_NOT_AVAILABLE',
+    other: unreadableInvoices('/einvoice'),
   },
   {
     method: 'GET',

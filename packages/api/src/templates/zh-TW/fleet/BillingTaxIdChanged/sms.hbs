@@ -1,1 +1,1 @@
-{{companyName}} - {{fleetName}} 的統一編號已變更為 {{#if taxIdRemoved}}無{{else}}{{newTaxId}}{{/if}}，適用於從現在起開立的發票。
+{{companyName}} - {{#if taxIdChanged}}{{fleetName}} 的統一編號已變更為 {{#if taxIdRemoved}}無{{else}}{{newTaxId}}{{/if}}。{{/if}}{{#if countryChanged}}{{fleetName}} 的帳單國家已變更為 {{#if newCountry}}{{newCountry}}{{else}}無{{/if}}。{{/if}}適用於從現在起開立的發票。

@@ -70,12 +70,75 @@ const NAME_ALIASES: Record<string, string> = {
   taiwan: 'TWN',
 };
 
+// Native and German names of the EU member states and a few neighbors, as
+// operators type a company or billing country (the same names the v0.1.53
+// seller tax ID move accepts).
+const LOCAL_NAMES: Record<string, string> = {
+  Österreich: 'AUT',
+  België: 'BEL',
+  Belgique: 'BEL',
+  Belgien: 'BEL',
+  България: 'BGR',
+  Bulgarien: 'BGR',
+  Hrvatska: 'HRV',
+  Kroatien: 'HRV',
+  Κύπρος: 'CYP',
+  Zypern: 'CYP',
+  Česko: 'CZE',
+  'Česká republika': 'CZE',
+  Tschechien: 'CZE',
+  Danmark: 'DNK',
+  Dänemark: 'DNK',
+  Eesti: 'EST',
+  Estland: 'EST',
+  Suomi: 'FIN',
+  Finnland: 'FIN',
+  Frankreich: 'FRA',
+  Deutschland: 'DEU',
+  Ελλάδα: 'GRC',
+  Ellada: 'GRC',
+  Griechenland: 'GRC',
+  Magyarország: 'HUN',
+  Ungarn: 'HUN',
+  Éire: 'IRL',
+  Irland: 'IRL',
+  Italia: 'ITA',
+  Italien: 'ITA',
+  Latvija: 'LVA',
+  Lettland: 'LVA',
+  Lietuva: 'LTU',
+  Litauen: 'LTU',
+  Luxemburg: 'LUX',
+  Nederland: 'NLD',
+  Niederlande: 'NLD',
+  Polska: 'POL',
+  Polen: 'POL',
+  România: 'ROU',
+  Rumänien: 'ROU',
+  Slovensko: 'SVK',
+  Slowakei: 'SVK',
+  Slovenija: 'SVN',
+  Slowenien: 'SVN',
+  España: 'ESP',
+  Spanien: 'ESP',
+  Sverige: 'SWE',
+  Schweden: 'SWE',
+  Schweiz: 'CHE',
+  Suisse: 'CHE',
+  Svizzera: 'CHE',
+  Norge: 'NOR',
+  Norwegen: 'NOR',
+  'Vereinigtes Königreich': 'GBR',
+  Großbritannien: 'GBR',
+  'Vereinigte Staaten': 'USA',
+};
+
 function nameKey(value: string): string {
   return value
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
-    .replace(/[^a-z]/g, '');
+    .replace(/[^\p{L}]/gu, '');
 }
 
 let namesToAlpha3: Map<string, string> | null = null;
@@ -95,13 +158,15 @@ function englishNames(): Map<string, string> {
     if (name != null && name !== a2) map.set(nameKey(name), a3);
   }
   for (const [alias, a3] of Object.entries(NAME_ALIASES)) map.set(alias, a3);
+  for (const [name, a3] of Object.entries(LOCAL_NAMES)) map.set(nameKey(name), a3);
   namesToAlpha3 = map;
   return map;
 }
 
 /**
  * The ISO 3166-1 alpha-3 code for a stored country: an alpha-3 or alpha-2
- * code (any case) or an English country name. Null when the value is empty
+ * code (any case), an English country name, or a native or German name of
+ * an EU member state. Null when the value is empty
  * or not a known country.
  */
 export function toIso3166Alpha3(value: string | null | undefined): string | null {
@@ -111,7 +176,10 @@ export function toIso3166Alpha3(value: string | null | undefined): string | null
   const upper = trimmed.toUpperCase();
   if (/^[A-Z]{3}$/.test(upper) && ALPHA3_CODES.has(upper)) return upper;
   if (/^[A-Z]{2}$/.test(upper)) {
-    const a3 = ISO3166_ALPHA2_TO_ALPHA3.get(upper === 'UK' ? 'GB' : upper);
+    // UK, XI (Northern Ireland in VAT IDs) and EL (Greece in EU VAT IDs) are
+    // reserved codes, never another country.
+    const a2 = upper === 'UK' || upper === 'XI' ? 'GB' : upper === 'EL' ? 'GR' : upper;
+    const a3 = ISO3166_ALPHA2_TO_ALPHA3.get(a2);
     if (a3 != null) return a3;
   }
   return englishNames().get(nameKey(trimmed)) ?? null;
@@ -120,4 +188,19 @@ export function toIso3166Alpha3(value: string | null | undefined): string | null
 /** True when `toIso3166Alpha3` converts the value to a country code. */
 export function isKnownCountry(value: string): boolean {
   return toIso3166Alpha3(value) != null;
+}
+
+let alpha3ToAlpha2: Map<string, string> | null = null;
+
+/**
+ * The ISO 3166-1 alpha-2 code for a stored country (alpha-2 or alpha-3 code,
+ * or a name `toIso3166Alpha3` knows), as EN 16931 country codes need it. Null
+ * when unknown. The one country rule of the invoice rules profile, the
+ * e-invoice mandate and the company country reader.
+ */
+export function toIso3166Alpha2(value: string | null | undefined): string | null {
+  const a3 = toIso3166Alpha3(value);
+  if (a3 == null) return null;
+  alpha3ToAlpha2 ??= new Map([...ISO3166_ALPHA2_TO_ALPHA3].map(([a2, three]) => [three, a2]));
+  return alpha3ToAlpha2.get(a3) ?? null;
 }

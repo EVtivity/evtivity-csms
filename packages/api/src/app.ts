@@ -17,6 +17,7 @@ import {
   isGuestChargingEnabled,
 } from '@evtivity/database';
 import { drivers } from '@evtivity/database';
+import { InvoiceRulesMissingError } from '@evtivity/services/invoice-rules-guard';
 import { eq } from 'drizzle-orm';
 import { registerApiAccessLog } from './plugins/api-access-log.js';
 import { registerCors } from './plugins/cors.js';
@@ -221,6 +222,14 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             retryAfterSeconds: error.retryAfterSeconds,
           },
         });
+      return;
+    }
+    if (error instanceof InvoiceRulesMissingError) {
+      void reply.status(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+        details: { profile: error.profile, missing: error.missing },
+      });
       return;
     }
     if (error instanceof DataPlanSettingInTemplateError) {

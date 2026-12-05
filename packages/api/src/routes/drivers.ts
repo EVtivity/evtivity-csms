@@ -902,7 +902,7 @@ export function driverRoutes(app: FastifyInstance): void {
         const preferences = newDriverPreferences(body, await getDriverDefaults());
         [driver] = await db
           .insert(drivers)
-          .values({ ...body, ...preferences })
+          .values({ ...body, ...preferences, emailSetByOperator: body.email != null })
           .returning(driverSafeSelect);
       } catch (err) {
         // The pre-check above is non-transactional, so two concurrent POSTs with the
@@ -1058,7 +1058,11 @@ export function driverRoutes(app: FastifyInstance): void {
       const emailChanged =
         email !== undefined && (email ?? '') !== (before.email ?? '').toLowerCase();
       if (email !== undefined) fields['email'] = email;
-      if (emailChanged) fields['emailVerified'] = false;
+      if (emailChanged) {
+        fields['emailVerified'] = false;
+        // The operator typed this address: no reset link goes there until verified.
+        fields['emailSetByOperator'] = email != null;
+      }
       if (phone !== undefined) fields['phone'] = phone;
       if (body.language !== undefined) fields['language'] = body.language;
       if (body.isActive !== undefined) fields['isActive'] = body.isActive;

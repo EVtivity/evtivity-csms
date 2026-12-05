@@ -62,7 +62,7 @@ WORKDIR /app
 
 COPY --from=manifests /app/ ./
 
-RUN npm ci --omit=dev --ignore-scripts && npm rebuild argon2
+RUN npm ci --omit=dev --ignore-scripts && npm rebuild argon2 && rm -rf node_modules/pdfjs-dist node_modules/@napi-rs
 COPY --from=manifests /real/ ./
 
 COPY --from=build /app/dist/ocpp.mjs dist/ocpp.mjs

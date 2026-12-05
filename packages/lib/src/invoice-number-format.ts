@@ -55,6 +55,56 @@ export function formatInvoiceAmount(
   return joinParts(formatter.formatToParts(cents / 100), format);
 }
 
+/** Decimal places of the currency's minor unit (2 for EUR, 0 for JPY), 2 when Intl does not know the code. */
+export function currencyMinorDigits(currency: string): number {
+  try {
+    return (
+      new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions()
+        .maximumFractionDigits ?? 2
+    );
+  } catch {
+    // fail-open: a code that is not ISO 4217 is printed with two decimals, as amounts are
+    return 2;
+  }
+}
+
+export interface InvoiceMoneyOptions {
+  /** Fixed decimal places; null keeps the currency's own. Never fewer than the minor unit. */
+  fractionDigits: number | null;
+  /** With `fractionDigits` null: print up to this many decimals (a unit price). */
+  maxFractionDigits?: number;
+  /** Print the currency symbol (in the language's place) or the number alone. */
+  symbol: boolean;
+}
+
+/** An amount in major units (12.5 for 12,50 EUR) with the chosen decimals and symbol. */
+export function formatInvoiceMoney(
+  value: number,
+  currency: string,
+  language: InvoiceLanguage,
+  format: InvoiceNumberFormat,
+  options: InvoiceMoneyOptions,
+): string {
+  const minor = currencyMinorDigits(currency);
+  const min = Math.max(options.fractionDigits ?? minor, minor);
+  const max =
+    options.fractionDigits == null ? Math.max(options.maxFractionDigits ?? minor, min) : min;
+  const digits = { minimumFractionDigits: min, maximumFractionDigits: max };
+  const locale = INVOICE_LABELS[language].locale;
+  if (!options.symbol) {
+    return joinParts(new Intl.NumberFormat(locale, digits).formatToParts(value), format);
+  }
+  let formatter: Intl.NumberFormat;
+  try {
+    formatter = new Intl.NumberFormat(locale, { style: 'currency', currency, ...digits });
+  } catch {
+    // fail-open: Intl rejects a code that is not ISO 4217, print the plain code before the number
+    const number = joinParts(new Intl.NumberFormat(locale, digits).formatToParts(value), format);
+    return `${currency.toUpperCase()} ${number}`;
+  }
+  return joinParts(formatter.formatToParts(value), format);
+}
+
 /** The same punctuation for kWh, quantities and tax rates. */
 export function formatInvoiceNumber(
   value: number,

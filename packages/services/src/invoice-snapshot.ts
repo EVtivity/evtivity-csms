@@ -18,6 +18,8 @@ import {
   COMPANY_BANK_ACCOUNT_HOLDER_KEY,
   COMPANY_BANK_NAME_KEY,
   COMPANY_BIC_KEY,
+  COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+  COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
   COMPANY_IBAN_KEY,
   COMPANY_INVOICE_EMAIL_KEY,
   COMPANY_INVOICE_PHONE_KEY,
@@ -35,6 +37,8 @@ import {
   normalizePaymentQrFallback,
   normalizePdfFooter,
 } from '@evtivity/lib';
+import { einvoiceOptInFormat, einvoiceRequirement } from '@evtivity/lib/einvoice-countries';
+import type { EInvoiceFormat, EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import type { InvoiceNumberFormat } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceLanguage } from './invoice-labels.js';
 import { billToFromDriver } from './invoice-bill-to.js';
@@ -42,6 +46,7 @@ import type { FleetBillTo } from './invoice-bill-to.js';
 import { isInvoiceLanguage } from './invoice-labels.js';
 import { pdfCanRender } from './cjk-fonts.js';
 import { resolveTemplateRevision } from './invoice-template.service.js';
+import type { InvoiceTemplateRevision } from './invoice-template.service.js';
 import type { InvoiceTx } from './invoice.service.js';
 
 const logger = createLogger('invoice-snapshot');
@@ -68,6 +73,12 @@ export interface InvoiceSnapshotSeller {
   registrationNumber: string | null;
   email: string | null;
   phone: string | null;
+  /**
+   * The seller's registered e-invoice endpoint (EAS scheme and id), for Peppol
+   * and PINT. Absent in snapshots issued before it existed.
+   */
+  einvoiceEndpointScheme?: string | null;
+  einvoiceEndpointId?: string | null;
 }
 
 export interface InvoiceSnapshotPayment {
@@ -94,6 +105,28 @@ export interface InvoiceServicePeriod {
   end: string;
 }
 
+/** A fleet's e-invoice settings an issue reads. */
+export interface FleetEInvoiceChoice {
+  format: EInvoiceFormatChoice;
+  buyerReference: string | null;
+  buyerEmail: string | null;
+  /** The fleet's registered e-invoice endpoint (Peppol participant id), or null. */
+  buyerEndpoint?: { scheme: string; id: string } | null;
+}
+
+/** The e-invoice an issue decided on, frozen with the snapshot. */
+export interface InvoiceSnapshotEInvoice {
+  format: EInvoiceFormat;
+  /** `mandate`: the seller country's rules required it; `choice`: the customer asked for it. */
+  reason: 'mandate' | 'choice';
+  /** BT-10, the customer's reference (Leitweg-ID); null uses the customer id. */
+  buyerReference: string | null;
+  /** BT-49, the customer's electronic address (the first billing contact). */
+  buyerEmail: string | null;
+  /** BT-49 as a registered endpoint; absent on snapshots issued before it existed. */
+  buyerEndpoint?: { scheme: string; id: string } | null;
+}
+
 /** Everything an issued invoice prints besides its own rows and lines. */
 export interface InvoiceSnapshotData {
   schemaVersion: typeof INVOICE_SNAPSHOT_SCHEMA_VERSION;
@@ -106,6 +139,10 @@ export interface InvoiceSnapshotData {
   servicePeriod: InvoiceServicePeriod | null;
   statusAtIssue: 'issued' | 'paid';
   templateRevisionId: string | null;
+  /** Reverse charge: no VAT, the note and both VAT IDs print. */
+  reverseCharge: boolean;
+  /** The e-invoice decided at issue; null for none (and on snapshots written before it). */
+  einvoice: InvoiceSnapshotEInvoice | null;
 }
 
 /** A logo as stored in `pdf.logo`: the decoded file and its media type. */
@@ -132,6 +169,8 @@ export interface SnapshotContext {
   statusAtIssue: 'issued' | 'paid';
   paymentTermsDays: number;
   templateRevisionId: string | null;
+  reverseCharge?: boolean;
+  einvoice?: InvoiceSnapshotEInvoice | null;
 }
 
 const SELLER_KEYS = {
@@ -148,6 +187,8 @@ const SELLER_KEYS = {
   registrationNumber: COMPANY_REGISTRATION_NUMBER_KEY,
   email: COMPANY_INVOICE_EMAIL_KEY,
   phone: COMPANY_INVOICE_PHONE_KEY,
+  einvoiceEndpointScheme: COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
+  einvoiceEndpointId: COMPANY_EINVOICE_ENDPOINT_ID_KEY,
 } as const;
 
 /** Every settings key a snapshot reads. */
@@ -156,6 +197,8 @@ export const SNAPSHOT_SETTING_KEYS: readonly string[] = [
   COMPANY_BANK_ACCOUNT_HOLDER_KEY,
   COMPANY_IBAN_KEY,
   COMPANY_BIC_KEY,
+  COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+  COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
   COMPANY_BANK_NAME_KEY,
   INVOICE_EPC_QR_ENABLED_KEY,
   INVOICE_PAYMENT_QR_FALLBACK_KEY,
@@ -207,6 +250,16 @@ export function logoDataUri(asset: { contentType: string; bytes: Buffer }): stri
 }
 
 /** The snapshot sources from settings rows (key to value). */
+function sellerEndpoint(
+  values: Record<string, unknown>,
+): Pick<InvoiceSnapshotSeller, 'einvoiceEndpointScheme' | 'einvoiceEndpointId'> {
+  const scheme = text(values, SELLER_KEYS.einvoiceEndpointScheme);
+  const id = text(values, SELLER_KEYS.einvoiceEndpointId);
+  return scheme != null && id != null
+    ? { einvoiceEndpointScheme: scheme, einvoiceEndpointId: id }
+    : {};
+}
+
 export function readSnapshotSourcesFromSettings(values: Record<string, unknown>): SnapshotSources {
   const bank = readInvoicePaymentSettings(values);
   const footer = Object.hasOwn(values, PDF_FOOTER_KEY)
@@ -228,6 +281,8 @@ export function readSnapshotSourcesFromSettings(values: Record<string, unknown>)
       registrationNumber: text(values, SELLER_KEYS.registrationNumber),
       email: text(values, SELLER_KEYS.email),
       phone: text(values, SELLER_KEYS.phone),
+      // Only when set, so a snapshot without an endpoint keeps its earlier shape.
+      ...sellerEndpoint(values),
     },
     payment: {
       accountHolder: bank.accountHolder,
@@ -272,6 +327,8 @@ export function buildInvoiceSnapshot(
     servicePeriod: ctx.servicePeriod,
     statusAtIssue: ctx.statusAtIssue,
     templateRevisionId: ctx.templateRevisionId,
+    reverseCharge: ctx.reverseCharge ?? false,
+    einvoice: ctx.einvoice ?? null,
   };
 }
 
@@ -314,6 +371,8 @@ export async function writeInvoiceSnapshot(
       servicePeriod: data.servicePeriod,
       statusAtIssue: data.statusAtIssue,
       templateRevisionId: data.templateRevisionId,
+      reverseCharge: data.reverseCharge,
+      einvoice: data.einvoice,
       source,
     })
     .onConflictDoNothing()
@@ -345,6 +404,8 @@ export function storedSnapshotFromRow(row: SnapshotRow): StoredInvoiceSnapshot {
     servicePeriod: (row.servicePeriod as InvoiceServicePeriod | null) ?? null,
     statusAtIssue: row.statusAtIssue === 'paid' ? 'paid' : 'issued',
     templateRevisionId: row.templateRevisionId,
+    reverseCharge: row.reverseCharge,
+    einvoice: (row.einvoice as InvoiceSnapshotEInvoice | null) ?? null,
     source: row.source,
     renderedPdfBucket: row.renderedPdfBucket,
     renderedPdfKey: row.renderedPdfKey,
@@ -412,12 +473,29 @@ export interface IssueSnapshotInput {
   invoiceId: string;
   driverId: string | null;
   /** A fleet or member invoice: its fleet, stored bill-to and language. */
-  fleet?: { fleetId: string; billTo: Record<string, unknown>; language: string } | undefined;
+  fleet?:
+    | {
+        fleetId: string;
+        billTo: Record<string, unknown>;
+        language: string;
+        /** A fleet invoice addressed to the fleet (a business); false for a member invoice. */
+        business: boolean;
+        reverseCharge: boolean;
+        /** The fleet's e-invoice choice; null for a member invoice. */
+        einvoice: FleetEInvoiceChoice | null;
+      }
+    | undefined;
+  /** The invoice row's currency, gross total and issue time, for the e-invoice decision. */
+  currency: string;
+  totalCents: number;
+  issuedAt: Date;
   status: 'issued' | 'paid';
   paymentTermsDays: number;
   sessionIds: readonly string[];
   /** Charge dates of the fee lines. */
   feeDates: readonly Date[];
+  /** The template revision the issue resolved once, before it took the number. */
+  revision: InvoiceTemplateRevision;
 }
 
 /**
@@ -430,17 +508,26 @@ export async function writeIssueSnapshot(
   input: IssueSnapshotInput,
 ): Promise<InvoiceSnapshotData> {
   const sources = await readSnapshotSources(tx);
-  const revision = await resolveTemplateRevision(
-    tx,
-    input.fleet != null
-      ? { kind: 'fleet', fleetId: input.fleet.fleetId }
-      : { kind: 'driver', driverId: input.driverId },
-  );
+  const revision = input.revision;
   let language: InvoiceLanguage;
   let billTo: FleetBillTo;
+  // A driver or member invoice of a driver who opted in to e-invoices (OD-16, OD-18).
+  let driverEInvoice: { format: EInvoiceFormat; buyerEmail: string | null } | null = null;
   if (input.fleet != null) {
     language = invoiceLanguageAtIssue(input.fleet.language);
     billTo = input.fleet.billTo as unknown as FleetBillTo;
+    if (!input.fleet.business && input.driverId != null) {
+      const [member] = await tx
+        .select({ email: drivers.email, einvoiceOptIn: drivers.einvoiceOptIn })
+        .from(drivers)
+        .where(eq(drivers.id, input.driverId));
+      if (member?.einvoiceOptIn === true) {
+        driverEInvoice = {
+          format: einvoiceOptInFormat(sources.seller.country),
+          buyerEmail: member.email,
+        };
+      }
+    }
   } else {
     const [driver] =
       input.driverId != null
@@ -457,11 +544,18 @@ export async function writeIssueSnapshot(
               billingState: drivers.billingState,
               billingZip: drivers.billingZip,
               billingCountry: drivers.billingCountry,
+              einvoiceOptIn: drivers.einvoiceOptIn,
             })
             .from(drivers)
             .where(eq(drivers.id, input.driverId))
         : [];
     language = invoiceLanguageAtIssue(driver?.language);
+    if (driver?.einvoiceOptIn === true) {
+      driverEInvoice = {
+        format: einvoiceOptInFormat(sources.seller.country),
+        buyerEmail: driver.email,
+      };
+    }
     billTo =
       driver != null
         ? billToFromDriver(driver)
@@ -479,6 +573,16 @@ export async function writeIssueSnapshot(
     await sessionServicePeriod(tx, input.sessionIds),
     input.feeDates,
   );
+  const fleet = input.fleet;
+  const decision = einvoiceRequirement({
+    sellerCountry: sources.seller.country,
+    buyer: fleet?.business === true ? 'business' : 'consumer',
+    buyerCountry: billTo.country,
+    issuedAt: input.issuedAt,
+    currency: input.currency,
+    grossCents: input.totalCents,
+    choice: fleet?.einvoice?.format ?? driverEInvoice?.format ?? null,
+  });
   const data = buildInvoiceSnapshot(sources, {
     language,
     numberFormat: revision.document.numberFormat,
@@ -487,6 +591,20 @@ export async function writeIssueSnapshot(
     statusAtIssue: input.status,
     paymentTermsDays: input.paymentTermsDays,
     templateRevisionId: revision.id,
+    reverseCharge: fleet?.business === true && fleet.reverseCharge,
+    einvoice:
+      decision.format != null && decision.reason !== 'none'
+        ? {
+            format: decision.format,
+            reason: decision.reason,
+            buyerReference: fleet?.einvoice?.buyerReference ?? null,
+            buyerEmail: fleet?.einvoice?.buyerEmail ?? driverEInvoice?.buyerEmail ?? null,
+            // Only when set, so a decision without an endpoint keeps its earlier shape.
+            ...(fleet?.einvoice?.buyerEndpoint != null
+              ? { buyerEndpoint: fleet.einvoice.buyerEndpoint }
+              : {}),
+          }
+        : null,
   });
   await writeInvoiceSnapshot(tx, input.invoiceId, data, sources.logo, 'issue');
   return data;
@@ -495,20 +613,15 @@ export async function writeIssueSnapshot(
 /**
  * The snapshot of a credit note at its issue: the current seller, bank and
  * branding settings, the credited invoice's recipient, language and service
- * period, and the template of the credited invoice's fleet or driver.
+ * period, and the template revision the credit note resolved before its number.
  */
 export async function writeCreditNoteSnapshot(
   tx: InvoiceTx,
-  creditNote: { id: string; fleetId: string | null; driverId: string | null },
+  creditNote: { id: string },
   credited: StoredInvoiceSnapshot | null,
+  revision: InvoiceTemplateRevision,
 ): Promise<InvoiceSnapshotData> {
   const sources = await readSnapshotSources(tx);
-  const revision = await resolveTemplateRevision(
-    tx,
-    creditNote.fleetId != null
-      ? { kind: 'fleet', fleetId: creditNote.fleetId }
-      : { kind: 'driver', driverId: creditNote.driverId },
-  );
   const data = buildInvoiceSnapshot(sources, {
     language: credited?.language ?? 'en',
     numberFormat: revision.document.numberFormat,
@@ -525,6 +638,9 @@ export async function writeCreditNoteSnapshot(
     statusAtIssue: 'issued',
     paymentTermsDays: 0,
     templateRevisionId: revision.id,
+    // A credit note corrects its invoice in the same way: same tax treatment, same e-invoice.
+    reverseCharge: credited?.reverseCharge ?? false,
+    einvoice: credited?.einvoice ?? null,
   });
   await writeInvoiceSnapshot(tx, creditNote.id, data, sources.logo, 'issue');
   return data;

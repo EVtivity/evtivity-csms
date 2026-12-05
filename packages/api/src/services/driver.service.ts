@@ -25,7 +25,7 @@ export async function createDriver(data: {
   const defaults = await getDriverDefaults();
   const [driver] = await db
     .insert(drivers)
-    .values({ ...defaults, ...data })
+    .values({ ...defaults, ...data, emailSetByOperator: data.email != null })
     .returning();
   return driver;
 }
@@ -42,7 +42,11 @@ export async function updateDriver(
 ) {
   const [driver] = await db
     .update(drivers)
-    .set({ ...data, updatedAt: new Date() })
+    .set({
+      ...data,
+      ...(data.email !== undefined ? { emailVerified: false, emailSetByOperator: true } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(drivers.id, id))
     .returning();
   return driver ?? null;

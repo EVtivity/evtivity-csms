@@ -41,6 +41,10 @@ export function paymentsKeptCentsSql(companyCurrency: string): SQL {
  *   counted in billedOnAccountCents, not in revenue. A zero-cost account
  *   session counts like any free session.
  *
+ * A session on a reverse charge fleet invoice counts what that invoice
+ * billed: the net of its lines (after any discount) and no tax, whatever tax
+ * the charged cost held (the buyer accounts for the VAT).
+ *
  * Every amount includes tax. A session without a refund counts the net
  * amount and tax stored with its final cost (net_cents, tax_cents, written by
  * the one cost assembly in @evtivity/database session-pricing; exact per
@@ -66,12 +70,15 @@ function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
            cs.station_id,
            cs.site_id,
            cs.driver_id,
-           coalesce(cs.tariff_tax_rate, 0)::text AS tax_rate,
-           greatest(cs.final_cost_cents - coalesce(pr.refunded_amount_cents, 0)
-                    - coalesce(disc.net_off + disc.tax_off, 0), 0) AS gross_cents,
-           CASE WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
+           CASE WHEN rc.reverse_charge THEN '0' ELSE coalesce(cs.tariff_tax_rate, 0)::text END AS tax_rate,
+           CASE WHEN rc.reverse_charge THEN greatest(coalesce(rc.net_cents, 0), 0)
+                ELSE greatest(cs.final_cost_cents - coalesce(pr.refunded_amount_cents, 0)
+                              - coalesce(disc.net_off + disc.tax_off, 0), 0) END AS gross_cents,
+           CASE WHEN rc.reverse_charge THEN rc.net_cents
+                WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
                 THEN cs.net_cents - coalesce(disc.net_off, 0) END AS net_cents,
-           CASE WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
+           CASE WHEN rc.reverse_charge THEN 0
+                WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
                 THEN cs.tax_cents - coalesce(disc.tax_off, 0) END AS tax_cents,
            CASE WHEN cs.billing_mode = 'account' AND pr.id IS NULL AND cs.final_cost_cents > 0
                      AND inv.status IS DISTINCT FROM 'paid'
@@ -92,6 +99,17 @@ function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
         AND li.session_id = cs.id
         AND li.discount_cents > 0
     ) disc ON true
+    -- A reverse charge invoice bills the session at its net with no tax: revenue
+    -- and tax collected count what it billed (the lines), not the charged cost.
+    LEFT JOIN LATERAL (
+      SELECT true AS reverse_charge,
+             (SELECT sum(li.total_cents)::integer FROM invoice_line_items li
+               WHERE li.invoice_id = cs.invoice_id AND li.session_id = cs.id) AS net_cents
+      FROM invoice_snapshots snap
+      WHERE cs.invoice_id IS NOT NULL
+        AND snap.invoice_id = cs.invoice_id
+        AND snap.reverse_charge
+    ) rc ON true
     WHERE cs.final_cost_cents IS NOT NULL
       AND upper(cs.currency) = ${companyCurrency}
       AND ${sql.raw(operatorStationIdSql('cs.station_id'))}

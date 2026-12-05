@@ -36,7 +36,8 @@ import { GOLDEN_SETTINGS, goldenCases } from './fixtures/invoice-golden/cases.js
 import type { GoldenCase } from './fixtures/invoice-golden/cases.js';
 
 async function render(c: GoldenCase, style: 'classic' | 'modern'): Promise<string[][]> {
-  const document = DEFAULT_INVOICE_DOCUMENTS[style];
+  const base = DEFAULT_INVOICE_DOCUMENTS[style];
+  const document = c.document?.(structuredClone(base)) ?? base;
   const settings = { ...GOLDEN_SETTINGS, ...c.settings };
   const snapshot = buildInvoiceSnapshot(readSnapshotSourcesFromSettings(settings), {
     language: c.language,

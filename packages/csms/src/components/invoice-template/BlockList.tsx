@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Lock } from 'lucide-react';
-import { LOCKED_INVOICE_BLOCKS } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -17,14 +15,13 @@ interface Props {
   disabled?: boolean;
 }
 
-/** The body blocks in print order: show or hide each, move it up or down. Locked blocks always show. */
+/** The body blocks in print order: show or hide each, move it up or down. The rules profile checks what the invoice needs. */
 export function BlockList({ document, onChange, disabled = false }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const blocks = document.blocks;
   return (
     <ul className="divide-y rounded-md border" data-testid="block-list">
       {blocks.map((block, index) => {
-        const locked = LOCKED_INVOICE_BLOCKS.includes(block.type);
         const name = t(`invoiceTemplates.blocks.${block.type}`);
         const id = `invoice-block-${block.type}`;
         return (
@@ -32,8 +29,8 @@ export function BlockList({ document, onChange, disabled = false }: Props): Reac
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Checkbox
                 id={id}
-                checked={locked || block.visible}
-                disabled={disabled || locked}
+                checked={block.visible}
+                disabled={disabled}
                 aria-label={t('invoiceTemplates.showBlock', { name })}
                 onChange={(e) => {
                   const visible = e.target.checked;
@@ -46,17 +43,6 @@ export function BlockList({ document, onChange, disabled = false }: Props): Reac
               <Label htmlFor={id} className="truncate">
                 {name}
               </Label>
-              {locked && (
-                <span
-                  className="inline-flex items-center gap-1 text-xs text-muted-foreground"
-                  title={t('invoiceTemplates.lockedBlock')}
-                >
-                  <Lock className="h-3 w-3" aria-hidden="true" />
-                  <span className="sr-only sm:not-sr-only">
-                    {t('invoiceTemplates.lockedBlock')}
-                  </span>
-                </span>
-              )}
             </div>
             <div className="flex items-center gap-1">
               <MoveUpIconButton

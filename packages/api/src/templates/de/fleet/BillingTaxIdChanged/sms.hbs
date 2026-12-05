@@ -1,1 +1,1 @@
-{{companyName}} - Die USt-IdNr. von {{fleetName}} lautet jetzt {{#if taxIdRemoved}}keine{{else}}{{newTaxId}}{{/if}}. Sie gilt für ab jetzt ausgestellte Rechnungen.
+{{companyName}} - {{#if taxIdChanged}}Die USt-IdNr. von {{fleetName}} lautet jetzt {{#if taxIdRemoved}}keine{{else}}{{newTaxId}}{{/if}}. {{/if}}{{#if countryChanged}}Das Rechnungsland von {{fleetName}} ist jetzt {{#if newCountry}}{{newCountry}}{{else}}keines{{/if}}. {{/if}}Dies gilt für ab jetzt ausgestellte Rechnungen.

@@ -19,6 +19,7 @@ import { useDriverTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
 import {
   billToLines,
+  downloadInvoiceEInvoice,
   downloadInvoicePdf,
   invoiceDiscountTotals,
   invoiceStatusVariant,
@@ -57,6 +58,20 @@ export function InvoiceDetail(): React.JSX.Element {
       await downloadInvoicePdf(invoice);
     } catch (err) {
       toast({ variant: 'destructive', title: getErrorMessage(err, t, 'invoices.downloadFailed') });
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function handleEInvoiceDownload(invoice: PortalInvoiceDetail): Promise<void> {
+    setDownloading(true);
+    try {
+      await downloadInvoiceEInvoice(invoice);
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: getErrorMessage(err, t, 'invoices.einvoiceDownloadFailed'),
+      });
     } finally {
       setDownloading(false);
     }
@@ -151,6 +166,20 @@ export function InvoiceDetail(): React.JSX.Element {
             <Download className="mr-2 h-4 w-4" />
             {t('invoices.downloadPdf')}
           </Button>
+          {invoice.einvoiceFormat != null && (
+            <Button
+              variant="outline"
+              className="w-full"
+              disabled={downloading}
+              onClick={() => {
+                void handleEInvoiceDownload(invoice);
+              }}
+              data-testid="invoice-download-einvoice"
+            >
+              <Download className="mr-2 h-4 w-4" />
+              {t('invoices.downloadEInvoice')}
+            </Button>
+          )}
         </CardContent>
       </Card>
 

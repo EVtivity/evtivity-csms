@@ -1931,6 +1931,88 @@
         "tooltip": { "mode": "multi", "sort": "desc" }
       },
       "description": "Limits the cycle sent without an allocation log row: the log write failed and the limits still went out (worker log: Load allocation log write failed)."
+    },
+    {
+      "type": "row",
+      "title": "Invoices",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 111 },
+      "id": 79,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "Invoice Issue Problems (last hour)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 112 },
+      "id": 80,
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "max by (kind) (invoice_issue_problems_last_hour)",
+          "legendFormat": "{{kind}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "description": "Refused issues (rules_missing, number_overlap, number_taken, numbering_invalid) and invoices issued without the exemption note of a 0 % line (exemption_note_missing), and reverse charge fleet invoices issued with VAT because the bill-to and seller countries are the same or unknown (reverse_charge_not_applied). The API and worker error and warn logs name the invoice and template."
+    },
+    {
+      "type": "bargauge",
+      "title": "E-Invoices Failing by Reason",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 112 },
+      "id": 81,
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "max by (reason) (einvoices_failing)",
+          "legendFormat": "{{reason}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          },
+          "color": { "mode": "thresholds" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "description": "Issued invoices whose decided e-invoice could not be made, by the missing EN 16931 term (error: a failure that may pass on the daily retry). The invoice page shows the e-invoice as missing."
     }
   ]
 }

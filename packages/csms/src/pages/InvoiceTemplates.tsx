@@ -4,9 +4,11 @@
 import { Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { AlertCircle } from 'lucide-react';
 import { BackButton } from '@/components/back-button';
 import { CreateButton } from '@/components/create-button';
 import { TemplateBadges } from '@/components/invoice-template/TemplateBadges';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -43,6 +45,7 @@ export function InvoiceTemplates(): React.JSX.Element {
       ),
   });
   const templates = data ?? [];
+  const missingNote = templates.filter((tpl) => tpl.exemptionNoteMissing === true);
 
   return (
     <div className="space-y-6">
@@ -60,6 +63,19 @@ export function InvoiceTemplates(): React.JSX.Element {
         )}
       </div>
       <p className="text-sm text-muted-foreground">{t('invoiceTemplates.description')}</p>
+      {missingNote.length > 0 && (
+        <Alert variant="destructive" className="items-start" data-testid="exemption-note-missing">
+          <AlertCircle className="mt-0.5" />
+          <div className="min-w-0 space-y-1">
+            <AlertTitle>{t('invoiceTemplates.exemptionNoteMissing.title')}</AlertTitle>
+            <AlertDescription>
+              {t('invoiceTemplates.exemptionNoteMissing.body', {
+                templates: missingNote.map((tpl) => tpl.name).join(', '),
+              })}
+            </AlertDescription>
+          </div>
+        </Alert>
+      )}
       <Card>
         <CardContent className="space-y-4 pt-6">
           <div className="space-y-1">

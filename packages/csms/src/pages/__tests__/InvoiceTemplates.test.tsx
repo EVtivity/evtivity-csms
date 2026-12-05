@@ -160,6 +160,7 @@ describe('InvoiceTemplateDetail', () => {
     },
     warnings: [],
     zeroRateInUse: false,
+    companyCurrency: 'EUR',
     assignedFleets: 2,
     assignedDrivers: 1,
     ...overrides,
@@ -209,5 +210,42 @@ describe('InvoiceTemplateDetail', () => {
     open();
     await screen.findByTestId('template-editor');
     expect(screen.queryByRole('button', { name: /invoiceTemplates.archive/ })).toBeNull();
+  });
+});
+
+describe('InvoiceTemplates exemption note banner (OD-17)', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('names every template that will issue 0 % lines without the exemption note', async () => {
+    getMock.mockResolvedValue([
+      summary({ exemptionNoteMissing: true }),
+      summary({
+        id: 'ivt_x',
+        name: 'Fleet',
+        isSystem: false,
+        isDefault: false,
+        exemptionNoteMissing: true,
+      }),
+      summary({
+        id: 'ivt_y',
+        name: 'Other',
+        isSystem: false,
+        isDefault: false,
+        exemptionNoteMissing: false,
+      }),
+    ]);
+    wrap(<InvoiceTemplates />, '/settings/invoice-templates');
+    const banner = await screen.findByTestId('exemption-note-missing');
+    expect(banner.textContent).toContain('Standard, Fleet');
+    expect(banner.textContent).not.toContain('Other');
+  });
+
+  it('shows no banner while every template has its note', async () => {
+    getMock.mockResolvedValue([summary({ exemptionNoteMissing: false })]);
+    wrap(<InvoiceTemplates />, '/settings/invoice-templates');
+    await screen.findAllByText('Standard');
+    expect(screen.queryByTestId('exemption-note-missing')).toBeNull();
   });
 });

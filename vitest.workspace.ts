@@ -131,6 +131,7 @@ export default defineConfig({
           name: '@evtivity/services',
           root: 'packages/services',
           include: ['src/**/*.test.ts'],
+          exclude: ['src/**/*.validation.test.ts'],
         },
       },
       {
@@ -298,6 +299,21 @@ export default defineConfig({
           css: { include: [/\.css\?raw$/] },
         },
       },
+      // E-invoice files through the official validators (Java 11+, fetched into a cache by
+      // scripts/einvoice-validators.mjs): only with EINVOICE_VALIDATION set (`npm run test:einvoice`).
+      ...(process.env.EINVOICE_VALIDATION !== undefined && process.env.EINVOICE_VALIDATION !== ''
+        ? [
+            {
+              resolve: { alias: workspaceAliases },
+              test: {
+                name: '@evtivity/einvoice-validation',
+                root: 'packages/services',
+                include: ['src/**/*.validation.test.ts'],
+                testTimeout: 60_000,
+              },
+            },
+          ]
+        : []),
       // Live AI provider contract runs (TC-AI-P-LIVE-*): only with AI_LIVE set, never in
       // `npm test` or CI. Each file reads its own key and skips without it.
       ...(process.env.AI_LIVE !== undefined && process.env.AI_LIVE !== ''

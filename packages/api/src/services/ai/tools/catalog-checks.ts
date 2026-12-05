@@ -7,10 +7,31 @@
  * unit tests run them on the committed catalog (TC-AI-T-01, TC-AI-R-01).
  */
 
-import type { AiCatalogOperation, AiCatalogTool } from './catalog-types.js';
+import type { AiCatalogOperation, AiCatalogTool, AiToolMethod } from './catalog-types.js';
 import { CASE_PINS } from './policy.js';
 import type { ToolPolicy } from './policy.js';
 import { isSecretShapedKey } from '@evtivity/ai/redact';
+
+const SPEC_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
+
+/**
+ * The operations of an OpenAPI spec as the AI catalog lists them, sorted by
+ * operationId; an operation without an operationId is left out (the generator
+ * reports it).
+ */
+export function openApiOperations(spec: {
+  paths: Record<string, Partial<Record<string, { operationId?: string }>>>;
+}): AiCatalogOperation[] {
+  const operations: AiCatalogOperation[] = [];
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    for (const m of SPEC_METHODS) {
+      const operationId = methods[m]?.operationId;
+      if (operationId == null) continue;
+      operations.push({ operationId, method: m.toUpperCase() as AiToolMethod, path });
+    }
+  }
+  return operations.sort((a, b) => a.operationId.localeCompare(b.operationId));
+}
 
 /** Every operation has a policy entry and every entry names an operation. */
 export function policyCoverageProblems(

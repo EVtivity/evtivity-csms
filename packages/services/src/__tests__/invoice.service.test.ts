@@ -138,9 +138,43 @@ vi.mock('@evtivity/database', () => {
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
     getInvoicePaymentTermsDays: vi.fn(() => Promise.resolve(h.state.paymentTermsDays)),
     getSystemTimezone: vi.fn(() => Promise.resolve(h.state.timeZone)),
-    allocateInvoiceNumber: vi.fn(() => Promise.resolve('INV-202606-0042')),
+    allocateInvoiceNumber: vi.fn(() =>
+      Promise.resolve({ number: 'INV-202606-0042', seriesId: 'ins_1', period: '', value: 42 }),
+    ),
+    raiseInvoiceIssueAlert: vi.fn(),
+    invoiceNumberTakenError: vi.fn((err: { code?: string }) =>
+      err.code === '23505'
+        ? Object.assign(new Error('taken'), { code: 'INVOICE_NUMBER_TAKEN' })
+        : null,
+    ),
   };
 });
+
+const templateMocks = vi.hoisted(() => ({
+  revision: {
+    id: 'ivr_custom',
+    templateId: 'ivt_custom',
+    revision: 3,
+    document: {
+      numbering: {
+        invoicePattern: 'RE-{SEQ}',
+        creditNotePattern: 'GS-{SEQ}',
+        reset: 'never',
+        startAt: 1,
+      },
+    },
+    letterheadSha256: null,
+  },
+  resolveTemplateRevision: vi.fn(),
+}));
+vi.mock('../invoice-template.service.js', () => ({
+  resolveTemplateRevision: templateMocks.resolveTemplateRevision.mockImplementation(() =>
+    Promise.resolve(templateMocks.revision),
+  ),
+}));
+
+const guardMocks = vi.hoisted(() => ({ assertInvoiceRulesMet: vi.fn() }));
+vi.mock('../invoice-rules-guard.js', () => guardMocks);
 
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
@@ -166,6 +200,21 @@ const snapshotMocks = vi.hoisted(() => ({
   loadInvoiceSnapshot: vi.fn(() => Promise.resolve(null)),
 }));
 vi.mock('../invoice-snapshot.js', () => snapshotMocks);
+const einvoiceMocks = vi.hoisted(() => ({
+  generateIssuedEInvoice: vi.fn(() => Promise.resolve('stored')),
+}));
+vi.mock('../einvoice-store.js', () => einvoiceMocks);
+// The seller is in Germany, so the French bill-to fleets of these tests are cross-border.
+vi.mock('../invoice-reverse-charge.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../invoice-reverse-charge.js')>();
+  return {
+    ...actual,
+    reverseChargeAtIssue: vi.fn((_tx: unknown, requested: boolean, buyerCountry: string | null) =>
+      Promise.resolve(actual.decideReverseCharge({ requested, buyerCountry, sellerCountry: 'DE' })),
+    ),
+  };
+});
+
 const sessionDetailMocks = vi.hoisted(() => ({
   loadSessionDetails: vi.fn(() => Promise.resolve(new Map())),
 }));
@@ -367,8 +416,43 @@ describe('createSessionInvoice', () => {
     expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledTimes(1);
     expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ driverId: 'drv_1', sessionIds: ['ses_1'], status: 'issued' }),
+      expect.objectContaining({
+        driverId: 'drv_1',
+        sessionIds: ['ses_1'],
+        status: 'issued',
+        revision: templateMocks.revision,
+      }),
     );
+  });
+
+  it('checks the invoice rules on the revision, the snapshot and the new invoice', async () => {
+    snapshotMocks.writeIssueSnapshot.mockResolvedValueOnce({
+      language: 'de',
+      seller: { country: 'DE' },
+    });
+    queue('chargingSessions', [session()]);
+
+    const { invoice, lineItems } = await createSessionInvoice('ses_1');
+
+    expect(guardMocks.assertInvoiceRulesMet).toHaveBeenCalledTimes(1);
+    expect(guardMocks.assertInvoiceRulesMet).toHaveBeenCalledWith({
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      templateRevisionId: 'ivr_custom',
+      document: templateMocks.revision.document,
+      snapshot: { language: 'de', seller: { country: 'DE' } },
+      invoice,
+      lines: lineItems,
+    });
+  });
+
+  it('fails the invoice when the template misses a required rules item', async () => {
+    guardMocks.assertInvoiceRulesMet.mockImplementationOnce(() => {
+      throw new Error('rules missing');
+    });
+    queue('chargingSessions', [session()]);
+
+    await expect(createSessionInvoice('ses_1')).rejects.toThrow('rules missing');
   });
 
   it('fails the invoice when the snapshot cannot be written', async () => {
@@ -627,9 +711,29 @@ describe('createSessionInvoice', () => {
     // The counter update runs in the transaction, so a rollback returns the number.
     const transactionStart = vi.mocked(db.transaction).mock.invocationCallOrder[0] ?? 0;
     const allocation = vi.mocked(allocateInvoiceNumber).mock.invocationCallOrder[0] ?? 0;
-    expect(vi.mocked(allocateInvoiceNumber).mock.calls[0]?.[1]).toBe('invoice');
+    expect(vi.mocked(allocateInvoiceNumber).mock.calls[0]?.[1]).toEqual({
+      kind: 'invoice',
+      numbering: templateMocks.revision.document.numbering,
+      issuedAt: expect.any(Date),
+      templateRevisionId: templateMocks.revision.id,
+    });
     expect(allocation).toBeGreaterThan(transactionStart);
-    expect(insertedInvoice()['invoiceNumber']).toMatch(/^INV-\d{6}-0042$/);
+    expect(insertedInvoice()['invoiceNumber']).toBe('INV-202606-0042');
+  });
+
+  it("numbers with the numbering of the driver's template revision, read once", async () => {
+    queue('chargingSessions', [session()]);
+
+    await createSessionInvoice('ses_1');
+
+    expect(templateMocks.resolveTemplateRevision).toHaveBeenCalledTimes(1);
+    expect(templateMocks.resolveTemplateRevision).toHaveBeenCalledWith(expect.anything(), {
+      kind: 'driver',
+      driverId: 'drv_1',
+    });
+    const resolved = templateMocks.resolveTemplateRevision.mock.invocationCallOrder[0] ?? 0;
+    const allocation = vi.mocked(allocateInvoiceNumber).mock.invocationCallOrder[0] ?? 0;
+    expect(resolved).toBeLessThan(allocation);
   });
 
   it('rolls back when a concurrent invoice claimed the session first', async () => {
@@ -1087,6 +1191,191 @@ describe('insertInvoice', () => {
       } as never),
     ).rejects.toThrow('Invoice lines total 119 but the sessions were charged 120');
     expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  const fleetHeader = {
+    fleetId: 'flt_1',
+    periodStart: '2026-05-01',
+    periodEnd: '2026-05-31',
+    billTo: { name: 'Northwind', country: 'FR', taxId: 'FR40303265045' },
+    language: 'en',
+    reverseCharge: true,
+    einvoice: { format: 'auto' as const, buyerReference: 'PO-7', buyerEmail: 'ap@nw.example' },
+  };
+  const line = (taxRate: number, taxCents: number) => ({
+    sessionId: null,
+    description: 'Charging session',
+    metadata: { kind: 'session' as const },
+    taxRate,
+    netCents: 100,
+    taxCents,
+  });
+
+  it('bills every line of a reverse charge fleet invoice at 0 % on its net (OD-14)', async () => {
+    await insertInvoice({
+      driverId: null,
+      currency: 'EUR',
+      lines: [line(0, 0), line(0.19, 19)],
+      chargedCents: 219,
+      status: 'issued',
+      fleet: fleetHeader,
+    });
+    expect(insertedInvoice()).toMatchObject({
+      subtotalCents: 200,
+      taxCents: 0,
+      totalCents: 200,
+    });
+    expect(insertedLines().map((r) => [r.totalCents, r.taxCents, r.taxRate])).toEqual([
+      [100, 0, '0'],
+      [100, 0, '0'],
+    ]);
+    expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ totalCents: 200 }),
+    );
+  });
+
+  it('keeps the discounted net and empties the list tax of a reverse charge line', async () => {
+    const rule = { kind: 'percent' as const, percent: '10', label: 'Fleet' };
+    await insertInvoice({
+      driverId: null,
+      currency: 'EUR',
+      lines: [
+        {
+          ...line(0.19, 17),
+          netCents: 90,
+          discount: { listNetCents: 100, listTaxCents: 19, discountCents: 10, rule },
+        },
+      ],
+      chargedCents: 119,
+      status: 'issued',
+      fleet: fleetHeader,
+    });
+    expect(insertedLines()[0]).toMatchObject({
+      unitPriceCents: 90,
+      totalCents: 90,
+      taxCents: 0,
+      taxRate: '0',
+      listNetCents: 100,
+      listTaxCents: 0,
+      discountCents: 10,
+    });
+    expect(insertedInvoice()).toMatchObject({ taxCents: 0, totalCents: 90 });
+  });
+
+  it('still refuses reverse charge lines that do not add up to the charged amount', async () => {
+    await expect(
+      insertInvoice({
+        driverId: null,
+        currency: 'EUR',
+        lines: [line(0.19, 19)],
+        chargedCents: 100,
+        status: 'issued',
+        fleet: fleetHeader,
+      }),
+    ).rejects.toThrow('Invoice lines total 119 but the sessions were charged 100');
+  });
+
+  it('keeps the tax of a fleet invoice without reverse charge', async () => {
+    await insertInvoice({
+      driverId: null,
+      currency: 'EUR',
+      lines: [line(0.19, 19)],
+      chargedCents: 119,
+      status: 'issued',
+      fleet: { ...fleetHeader, reverseCharge: false },
+    });
+    expect(insertedInvoice()).toMatchObject({ taxCents: 19, totalCents: 119 });
+    expect(insertedLines()[0]).toMatchObject({
+      taxCents: 19,
+      taxRate: '0.19',
+    });
+  });
+
+  // Security review PP-M1 and AZ-M1: no domestic reverse charge.
+  it('bills VAT and raises the operator alert when the bill-to country is the seller country', async () => {
+    const { raiseInvoiceIssueAlert } = await import('@evtivity/database');
+    await insertInvoice({
+      driverId: null,
+      currency: 'EUR',
+      lines: [line(0.19, 19)],
+      chargedCents: 119,
+      status: 'issued',
+      fleet: { ...fleetHeader, billTo: { ...fleetHeader.billTo, country: 'Germany' } },
+    });
+    expect(insertedInvoice()).toMatchObject({ taxCents: 19, totalCents: 119 });
+    expect(insertedLines()[0]).toMatchObject({ taxCents: 19, taxRate: '0.19' });
+    expect(vi.mocked(raiseInvoiceIssueAlert)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'reverse_charge_not_applied',
+        details: expect.objectContaining({ refusal: 'same_country', buyerCountry: 'DE' }),
+      }),
+    );
+  });
+
+  it('passes reverse charge and the e-invoice choice of a fleet invoice to the snapshot', async () => {
+    await insertInvoice({
+      driverId: null,
+      currency: 'EUR',
+      lines: [line(0, 0)],
+      chargedCents: 100,
+      status: 'issued',
+      fleet: fleetHeader,
+    });
+    expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        fleet: expect.objectContaining({
+          business: true,
+          reverseCharge: true,
+          einvoice: fleetHeader.einvoice,
+        }),
+        currency: 'EUR',
+        totalCents: 100,
+      }),
+    );
+  });
+
+  it('makes the e-invoice of a driver invoice the issue decided on, after the commit (OD-16)', async () => {
+    snapshotMocks.writeIssueSnapshot.mockResolvedValueOnce({
+      einvoice: { format: 'zugferd', reason: 'choice', buyerReference: null, buyerEmail: null },
+    });
+    const result = await insertInvoice({
+      driverId: 'drv_1',
+      currency: 'EUR',
+      lines: [line(0.19, 19)],
+      chargedCents: 119,
+      status: 'issued',
+    });
+    expect(einvoiceMocks.generateIssuedEInvoice).toHaveBeenCalledWith(result.invoice.id);
+  });
+
+  it('makes no e-invoice for a driver invoice without one', async () => {
+    await insertInvoice({
+      driverId: 'drv_1',
+      currency: 'EUR',
+      lines: [line(0.19, 19)],
+      chargedCents: 119,
+      status: 'issued',
+    });
+    expect(einvoiceMocks.generateIssuedEInvoice).not.toHaveBeenCalled();
+  });
+
+  it('never applies the fleet reverse charge or e-invoice choice to a member invoice', async () => {
+    await insertInvoice({
+      driverId: 'drv_1',
+      currency: 'EUR',
+      lines: [line(0.19, 19)],
+      chargedCents: 119,
+      status: 'issued',
+      fleet: { ...fleetHeader, memberBilled: true },
+    });
+    expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        fleet: expect.objectContaining({ business: false, reverseCharge: false, einvoice: null }),
+      }),
+    );
   });
 });
 

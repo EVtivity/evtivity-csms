@@ -13,6 +13,7 @@ import {
   taxTotals,
 } from '@evtivity/lib';
 import type { TaxLine } from '@evtivity/lib';
+import { DEFAULT_INVOICE_NUMBERING } from '@evtivity/lib/invoice-number-pattern';
 import { db } from './config.js';
 import { writeAudit } from './lib/audit.js';
 import { createId } from './lib/id.js';
@@ -845,7 +846,13 @@ export async function insertDemoInvoice(
   const issuedAt = values.issuedAt.toISOString();
   try {
     await db.transaction(async (tx) => {
-      const number = await allocateInvoiceNumber(tx, values.kind, values.issuedAt);
+      // The demo invoices print with the Standard revision (snapshot backfill), so they number
+      // with its numbering, today's default series.
+      const { number } = await allocateInvoiceNumber(tx, {
+        kind: values.kind,
+        numbering: DEFAULT_INVOICE_NUMBERING,
+        issuedAt: values.issuedAt,
+      });
       const rows = await tx.execute(dsql`
         INSERT INTO invoices (id, invoice_number, status, kind, credited_invoice_id,
           credit_reason, issued_at, due_at, currency, subtotal_cents, tax_cents, total_cents,

@@ -4,23 +4,27 @@
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { compileAllowedTemplate, createLogger } from '@evtivity/lib';
-import { applyInvoiceLabels } from '@evtivity/lib/invoice-template-document';
+import { DEFAULT_SELLER_FIELDS, applyInvoiceLabels } from '@evtivity/lib/invoice-template-document';
 import type {
-  InvoiceBlock,
+  InvoicePageNumberPosition,
+  InvoiceSellerFieldPlacement,
   InvoiceTemplateDocument,
-  SessionTableColumn,
 } from '@evtivity/lib/invoice-template-document';
+import { layoutInvoiceColumns } from '@evtivity/lib/invoice-table-layout';
+import type { InvoiceTableColumnBox } from '@evtivity/lib/invoice-table-layout';
 import {
   formatInvoiceAmount,
   formatInvoiceNumber,
   formatInvoiceNumberUpTo,
 } from '@evtivity/lib/invoice-number-format';
+import { smallInvoiceApplies } from '@evtivity/lib/invoice-rules';
 import { isRichTextEmpty } from '@evtivity/lib/invoice-rich-text';
 import type { RichText, RichTextRun } from '@evtivity/lib/invoice-rich-text';
 import { DIN5008_PRESETS, mmToPt } from '@evtivity/lib/invoice-din5008';
 import { paymentQrFallbackPayload, sellerTaxIdLine, vatPercentFromFraction } from '@evtivity/lib';
 import type { InvoiceDetail } from './invoice.service.js';
-import { INVOICE_LABELS, describeLineItem } from './invoice-labels.js';
+import { INVOICE_LABELS } from './invoice-labels.js';
+import { createInvoiceCellText } from './invoice-table-cells.js';
 import type { InvoiceLabels } from './invoice-labels.js';
 import { invoicePaymentBlock } from './invoice-payment-block.js';
 import type { InvoicePaymentBlock } from './invoice-payment-block.js';
@@ -44,8 +48,6 @@ const LOGO_MAX_WIDTH = 160;
 const LOGO_MAX_HEIGHT = 60;
 /** Lowest y of the page content with the default bottom margin. */
 const PAGE_BOTTOM = 760;
-const COLUMN_GAP = 5;
-const MIN_DESCRIPTION_WIDTH = 90;
 
 const COLOR_TEXT = '#0f172a';
 const COLOR_MUTED = '#64748b';
@@ -71,6 +73,65 @@ export interface InvoiceLayoutInput {
   logo: Buffer | null;
   /** The template has a letterhead: its top and bottom space is kept free. */
   hasLetterhead: boolean;
+  /**
+   * A PDF/A-3b copy carrying a structured invoice (ZUGFeRD / Factur-X): every
+   * font embedded (Noto Sans for Latin text), the XML attached with its XMP.
+   */
+  pdfA?: InvoicePdfAAttachment | undefined;
+}
+
+/** The structured invoice a PDF/A-3 copy embeds. */
+export interface InvoicePdfAAttachment {
+  xml: Buffer;
+  fileName: 'factur-x.xml';
+  /** Factur-X XMP conformance level, for example 'EN 16931'. */
+  conformanceLevel: string;
+  documentType: 'INVOICE';
+  /** The XMP and file dates, so a copy states when it was made. */
+  createdAt: Date;
+}
+
+/** PDF/A forbids fonts that are not embedded, so a copy without Noto Sans is not made. */
+export class InvoicePdfAFontsMissingError extends Error {
+  constructor() {
+    super('The fonts a PDF/A invoice embeds are missing; no ZUGFeRD copy is made');
+    this.name = 'InvoicePdfAFontsMissingError';
+  }
+}
+
+/** The Factur-X / ZUGFeRD XMP: the fx properties and their PDF/A extension schema. */
+export function facturXXmp(attachment: InvoicePdfAAttachment): string {
+  const fx = 'urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#';
+  const property = (name: string, description: string): string => `
+              <rdf:li rdf:parseType="Resource">
+                <pdfaProperty:name>${name}</pdfaProperty:name>
+                <pdfaProperty:valueType>Text</pdfaProperty:valueType>
+                <pdfaProperty:category>external</pdfaProperty:category>
+                <pdfaProperty:description>${description}</pdfaProperty:description>
+              </rdf:li>`;
+  return `
+        <rdf:Description xmlns:fx="${fx}" rdf:about="">
+            <fx:DocumentType>${attachment.documentType}</fx:DocumentType>
+            <fx:DocumentFileName>${attachment.fileName}</fx:DocumentFileName>
+            <fx:Version>1.0</fx:Version>
+            <fx:ConformanceLevel>${attachment.conformanceLevel}</fx:ConformanceLevel>
+        </rdf:Description>
+        <rdf:Description xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#" rdf:about="">
+          <pdfaExtension:schemas>
+            <rdf:Bag>
+              <rdf:li rdf:parseType="Resource">
+                <pdfaSchema:schema>Factur-X PDFA Extension Schema</pdfaSchema:schema>
+                <pdfaSchema:namespaceURI>${fx}</pdfaSchema:namespaceURI>
+                <pdfaSchema:prefix>fx</pdfaSchema:prefix>
+                <pdfaSchema:property>
+                  <rdf:Seq>${property('DocumentFileName', 'The name of the embedded XML document')}${property('DocumentType', 'The type of the hybrid document in capital letters, e.g. INVOICE or ORDER')}${property('Version', 'The actual version of the standard applying to the embedded XML document')}${property('ConformanceLevel', 'The conformance level of the embedded XML document')}
+                  </rdf:Seq>
+                </pdfaSchema:property>
+              </rdf:li>
+            </rdf:Bag>
+          </pdfaExtension:schemas>
+        </rdf:Description>
+        `;
 }
 
 /** A locked block cannot be drawn in the template's layout (the caller falls back). */
@@ -111,22 +172,42 @@ function cityLineStyle(country: string | null): 'northAmerica' | 'australia' | '
  * "ZIP City", with a state on its own line. Empty parts are left out.
  */
 export function addressLines(record: Record<string, unknown>): string[] {
+  return ADDRESS_FIELDS.flatMap((field) => addressFieldLines(record, field, true));
+}
+
+const ADDRESS_FIELDS = ['street', 'postalCodeCity', 'state', 'country'] as const;
+type AddressField = (typeof ADDRESS_FIELDS)[number];
+
+/**
+ * The lines of one address part. The US, Canada and Australia carry the state
+ * on the city line, so their `state` part is empty and `withState` false
+ * leaves it off the city line.
+ */
+function addressFieldLines(
+  record: Record<string, unknown>,
+  field: AddressField,
+  withState: boolean,
+): string[] {
   const zip = stringField(record, 'zip');
   const city = stringField(record, 'city');
-  const state = stringField(record, 'state');
+  const state = withState ? stringField(record, 'state') : null;
   const country = stringField(record, 'country');
   const join = (parts: (string | null)[], separator = ' '): string =>
     parts.filter((part): part is string => part != null).join(separator);
   const style = cityLineStyle(country);
   const lines =
-    style === 'northAmerica'
-      ? [join([city, join([state, zip]) || null], ', ')]
-      : style === 'australia'
-        ? [join([city, state, zip])]
-        : [join([zip, city]), state ?? ''];
-  return [stringField(record, 'street'), ...lines, country].filter(
-    (line): line is string => line != null && line !== '',
-  );
+    field === 'street'
+      ? [stringField(record, 'street')]
+      : field === 'country'
+        ? [country]
+        : field === 'state'
+          ? [style === 'zipFirst' ? state : null]
+          : style === 'northAmerica'
+            ? [join([city, join([state, zip]) || null], ', ')]
+            : style === 'australia'
+              ? [join([city, state, zip])]
+              : [join([zip, city])];
+  return lines.filter((line): line is string => line != null && line !== '');
 }
 
 /** The bill-to block of a stored invoice: name, address lines and email, and the tax ID. */
@@ -152,6 +233,39 @@ export function readBillTo(billTo: unknown): BillToBlock | null {
     lines: [...addressLines(record), ...(email != null ? [email] : [])],
     taxId: stringField(record, 'taxId'),
   };
+}
+
+/**
+ * The recipient lines under the bill-to name, in the template's field order:
+ * the address parts in the country's postal order, the email, the tax ID and,
+ * on a member invoice (`fleetName` set), the fleet that pays.
+ */
+export function billToDetailLines(
+  billTo: unknown,
+  fields: InvoiceTemplateDocument['recipientFields'],
+  labels: InvoiceLabels,
+  fleetName: string | null,
+): string[] {
+  if (billTo == null || typeof billTo !== 'object') return [];
+  const record = billTo as Record<string, unknown>;
+  const withState = fields.some((f) => f.field === 'state' && f.visible);
+  return fields.flatMap(({ field, visible }): string[] => {
+    if (!visible) return [];
+    switch (field) {
+      case 'email': {
+        const email = stringField(record, 'email');
+        return email != null ? [email] : [];
+      }
+      case 'taxId': {
+        const taxId = stringField(record, 'taxId');
+        return taxId != null ? [labels.taxId.replace('{id}', taxId)] : [];
+      }
+      case 'viaFleet':
+        return fleetName != null ? [labels.viaFleet.replace('{fleet}', fleetName)] : [];
+      default:
+        return addressFieldLines(record, field, withState);
+    }
+  });
 }
 
 /** The seller printed in the "From" block of an invoice or credit note. */
@@ -184,30 +298,44 @@ export function sellerFromSnapshot(seller: InvoiceSnapshotSeller): InvoiceSeller
 }
 
 /**
- * The lines printed under the seller's name: the address, the VAT ID and the
- * tax number on lines of their own, the registration number, the invoice
- * email and phone. A company tax label wins over the template label
- * (`sellerTaxIdLine`). Fields that are not set are left out; `withTaxIds` false
- * leaves out the VAT ID and tax number (§ 33 UStDV small invoice).
+ * The seller lines of one placement (`seller`: under the seller's name,
+ * `footer`: on the footer line), in the template's field order: the address,
+ * the VAT ID and the tax number on lines of their own, the registration
+ * number, the invoice email and phone. A company tax label wins over the
+ * template label (`sellerTaxIdLine`). Fields that are hidden or not set are
+ * left out; `withTaxIds` false leaves out the VAT ID and tax number (§ 33 UStDV
+ * small invoice).
  */
 export function sellerDetailLines(
   seller: InvoiceSeller,
   labels: InvoiceLabels,
   withTaxIds = true,
+  fields: InvoiceTemplateDocument['sellerFields'] = [...DEFAULT_SELLER_FIELDS],
+  placement: InvoiceSellerFieldPlacement = 'seller',
 ): string[] {
-  const lines = [...seller.addressLines];
-  if (withTaxIds && seller.vatId != null) {
-    lines.push(sellerTaxIdLine(seller.vatId, seller.vatIdLabel, labels.sellerVatId));
-  }
-  if (withTaxIds && seller.taxNumber != null) {
-    lines.push(sellerTaxIdLine(seller.taxNumber, seller.taxNumberLabel, labels.sellerTaxNumber));
-  }
-  if (seller.registrationNumber != null) {
-    lines.push(labels.registrationNumber.replace('{id}', seller.registrationNumber));
-  }
-  if (seller.email != null) lines.push(seller.email);
-  if (seller.phone != null) lines.push(seller.phone);
-  return lines;
+  return fields.flatMap(({ field, visible, placement: at }): string[] => {
+    if (!visible || at !== placement) return [];
+    switch (field) {
+      case 'address':
+        return [...seller.addressLines];
+      case 'vatId':
+        return withTaxIds && seller.vatId != null
+          ? [sellerTaxIdLine(seller.vatId, seller.vatIdLabel, labels.sellerVatId)]
+          : [];
+      case 'taxNumber':
+        return withTaxIds && seller.taxNumber != null
+          ? [sellerTaxIdLine(seller.taxNumber, seller.taxNumberLabel, labels.sellerTaxNumber)]
+          : [];
+      case 'registrationNumber':
+        return seller.registrationNumber != null
+          ? [labels.registrationNumber.replace('{id}', seller.registrationNumber)]
+          : [];
+      case 'email':
+        return seller.email != null ? [seller.email] : [];
+      case 'phone':
+        return seller.phone != null ? [seller.phone] : [];
+    }
+  });
 }
 
 /** The billed month of a fleet invoice (period_start YYYY-MM-DD), e.g. "October 2026". */
@@ -295,81 +423,7 @@ export function formatServicePeriod(
 }
 
 /** A table column: x offset from the margin, width, and alignment. */
-interface Column {
-  x: number;
-  width: number;
-  align: 'left' | 'right';
-}
-
-/** Width of each column type; the description takes the rest. */
-const COLUMN_WIDTHS: Record<Exclude<SessionTableColumn, 'description'>, number> = {
-  date: 55,
-  startTime: 38,
-  endTime: 38,
-  duration: 45,
-  site: 70,
-  station: 70,
-  unit: 45,
-  evse: 30,
-  connector: 35,
-  token: 55,
-  driver: 70,
-  energyKwh: 45,
-  pricePerKwh: 55,
-  quantity: 35,
-  unitPrice: 80,
-  energyFee: 55,
-  timeFee: 55,
-  sessionFee: 55,
-  idleFee: 55,
-  net: CONTENT_WIDTH - 400,
-  taxRate: 60,
-  tax: 55,
-  gross: 60,
-  transactionId: 60,
-  tariff: 60,
-};
-
-const RIGHT_ALIGNED = new Set<SessionTableColumn>([
-  'duration',
-  'evse',
-  'connector',
-  'energyKwh',
-  'pricePerKwh',
-  'quantity',
-  'unitPrice',
-  'energyFee',
-  'timeFee',
-  'sessionFee',
-  'idleFee',
-  'net',
-  'taxRate',
-  'tax',
-  'gross',
-]);
-
-/**
- * Column positions of the line table: fixed widths per column type with a
- * gap between them, the description taking the rest. When the fixed columns
- * leave the description less than its minimum they shrink in proportion.
- */
-export function layoutColumns(columns: readonly SessionTableColumn[]): Column[] {
-  const fixed = columns.filter((c) => c !== 'description');
-  const gaps = COLUMN_GAP * (columns.length - 1);
-  let fixedTotal = fixed.reduce((sum, c) => sum + COLUMN_WIDTHS[c], 0);
-  const hasDescription = columns.includes('description');
-  const room = CONTENT_WIDTH - gaps - (hasDescription ? MIN_DESCRIPTION_WIDTH : 0);
-  const scale = fixedTotal > room ? room / fixedTotal : 1;
-  fixedTotal *= scale;
-  const descriptionWidth = hasDescription ? CONTENT_WIDTH - gaps - fixedTotal : 0;
-  let x = 0;
-  return columns.map((column) => {
-    const width = column === 'description' ? descriptionWidth : COLUMN_WIDTHS[column] * scale;
-    const laid: Column = { x, width, align: RIGHT_ALIGNED.has(column) ? 'right' : 'left' };
-    x += width + COLUMN_GAP;
-    return laid;
-  });
-}
+type Column = InvoiceTableColumnBox;
 
 const QR_SIZE = 96;
 const QR_GAP = 16;
@@ -399,54 +453,8 @@ export function drawQrCode(doc: PDFKit.PDFDocument, payload: string, x: number, 
   doc.restore();
 }
 
-/** The session details copied onto a line at issue (never read live). */
-interface SessionDetails {
-  siteName?: string | null;
-  stationName?: string | null;
-  unitName?: string | null;
-  evseId?: number | null;
-  connectorId?: number | null;
-  tokenLabel?: string | null;
-  driverName?: string | null;
-  startedAt?: string | null;
-  endedAt?: string | null;
-  durationSeconds?: number | null;
-  energyWh?: number | null;
-  pricePerKwh?: string | null;
-  transactionId?: string | null;
-  tariffName?: string | null;
-  components?: Partial<Record<'energy' | 'time' | 'sessionFee' | 'idleFee', number>>;
-}
-
-function lineSession(item: LineItem): SessionDetails {
-  const meta =
-    item.metadata != null && typeof item.metadata === 'object'
-      ? (item.metadata as Record<string, unknown>)
-      : {};
-  const session = meta['session'];
-  return session != null && typeof session === 'object' ? session : {};
-}
-
-function formatDuration(seconds: number | null | undefined): string {
-  if (seconds == null || !Number.isFinite(seconds)) return '';
-  const minutes = Math.round(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  return hours > 0 ? `${String(hours)}h ${String(minutes % 60)}m` : `${String(minutes)}m`;
-}
-
-/** Whether § 33 UStDV applies: the profile is on, an EUR invoice of at most 250 EUR gross. */
-export function smallInvoiceApplies(
-  document: InvoiceTemplateDocument,
-  invoice: { kind: string; currency: string; totalCents: number },
-): boolean {
-  return (
-    document.smallInvoiceProfile &&
-    invoice.kind === 'invoice' &&
-    invoice.currency.toUpperCase() === 'EUR' &&
-    invoice.totalCents >= 0 &&
-    invoice.totalCents <= 25_000
-  );
-}
+/** Whether § 33 UStDV applies: the one decision the renderer and the invoice rules share. */
+export { smallInvoiceApplies };
 
 function richTextPlain(text: RichText): string {
   return text
@@ -487,29 +495,57 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
       formatInvoiceNumberUpTo(vatPercentFromFraction(Number(taxRate)), 2, language, format),
     );
   const date = (value: Date | string | null): string => formatDate(value, labels.locale);
-  const small = smallInvoiceApplies(document, invoice);
+  const reverseCharge = snapshot.reverseCharge;
+  const small = smallInvoiceApplies(document, { ...invoice, reverseCharge });
+  // A reverse charge invoice prints both VAT IDs even when the template hides them.
+  const sellerFields = reverseCharge
+    ? document.sellerFields.map((f) => (f.field === 'vatId' ? { ...f, visible: true } : f))
+    : document.sellerFields;
+  const recipientFields = reverseCharge
+    ? document.recipientFields.map((f) => (f.field === 'taxId' ? { ...f, visible: true } : f))
+    : document.recipientFields;
   const seller = sellerFromSnapshot(snapshot.seller);
   const din =
     document.addressPreset === 'standard' ? null : DIN5008_PRESETS[document.addressPreset];
 
+  const pdfA = input.pdfA;
   const doc = new PDFDocument({
     margins: { top: MARGIN, left: MARGIN, right: MARGIN, bottom: MARGIN },
     size: 'A4',
     layout: 'portrait',
     bufferPages: true,
-    info: { Title: invoice.invoiceNumber, Producer: 'EVtivity', Creator: 'EVtivity' },
+    info: {
+      Title: invoice.invoiceNumber,
+      Producer: 'EVtivity',
+      Creator: 'EVtivity',
+      ...(pdfA != null ? { CreationDate: pdfA.createdAt } : {}),
+    },
+    ...(pdfA != null ? { pdfVersion: '1.7' as const, subset: 'PDF/A-3b' as const } : {}),
   });
   const baseFonts: PdfFonts =
-    document.font === 'notoSans'
+    document.font === 'notoSans' || pdfA != null
       ? registerNotoSansFonts(doc, language)
       : registerPdfFonts(doc, language);
+  if (pdfA != null && baseFonts === LATIN_FONTS) throw new InvoicePdfAFontsMissingError();
   const fonts = baseFonts;
   const textFonts = (text: string): PdfFonts => registerPdfTextFonts(doc, fonts, text);
 
-  const footerText = isRichTextEmpty(texts.footer)
-    ? snapshot.branding.footer
-    : richTextPlain(texts.footer);
-  const footer = layoutPdfFooter(doc, footerText, CONTENT_WIDTH);
+  const showSeller = !document.letterheadCarriesSellerDetails;
+  const footerSellerLine = showSeller
+    ? sellerDetailLines(seller, labels, !small, sellerFields, 'footer').join(' · ')
+    : '';
+  const footerText = [
+    isRichTextEmpty(texts.footer) ? snapshot.branding.footer : richTextPlain(texts.footer),
+    footerSellerLine,
+  ]
+    .filter((part) => part !== '')
+    .join('\n');
+  const footer = layoutPdfFooter(
+    doc,
+    footerText,
+    CONTENT_WIDTH,
+    pdfA != null ? textFonts(footerText).regular : undefined,
+  );
   const letterheadTop = input.hasLetterhead ? mmToPt(document.letterheadTopMm) : 0;
   const letterheadBottom = input.hasLetterhead ? mmToPt(document.letterheadBottomMm) : 0;
   const pageTop = Math.max(MARGIN, letterheadTop);
@@ -600,13 +636,16 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
   // Bill-to block (the snapshot's recipient) and the seller block.
   const billTo = readBillTo(snapshot.billTo);
   const billedToName = billTo?.name ?? '—';
-  const billedToDetails = billTo != null ? [...billTo.lines] : [];
-  if (billTo?.taxId != null) billedToDetails.push(labels.taxId.replace('{id}', billTo.taxId));
-  if (isMemberInvoice && fleet != null) {
-    billedToDetails.push(labels.viaFleet.replace('{fleet}', fleet.name));
-  }
-  const showSeller = !document.letterheadCarriesSellerDetails;
-  const sellerLines = sellerDetailLines(seller, labels, !small);
+  const billedToDetails =
+    billTo != null
+      ? billToDetailLines(
+          snapshot.billTo,
+          recipientFields,
+          labels,
+          isMemberInvoice && fleet != null ? fleet.name : null,
+        )
+      : [];
+  const sellerLines = sellerDetailLines(seller, labels, !small, sellerFields);
   const sellerFonts = textFonts([seller.name, ...sellerLines].join('\n'));
   const recipientFonts = textFonts([billedToName, ...billedToDetails].join('\n'));
 
@@ -784,15 +823,9 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     y = Math.max(windowBottom, infoY) + 20;
   }
 
-  // Body blocks in document order. A locked block is always drawn.
-  const LOCKED: ReadonlySet<InvoiceBlock> = new Set([
-    'sessionTable',
-    'taxSummary',
-    'totals',
-    'paymentDetails',
-    'creditNoteReference',
-  ]);
-  const blocks = document.blocks.filter((block) => block.visible || LOCKED.has(block.type));
+  // Body blocks in document order; the invoice rules profile decides at save and issue what must show.
+  const blocks = document.blocks.filter((block) => block.visible);
+  const taxSummaryShown = blocks.some((block) => block.type === 'taxSummary');
 
   const drawRichText = (text: RichText): void => {
     if (isRichTextEmpty(text)) return;
@@ -855,22 +888,51 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
   };
 
   const columns = document.columns;
-  const itemColumns = layoutColumns(columns);
-  const headerLabels = columns.map((c) => labels.columns[c]);
-  const netIndex = columns.indexOf('net');
+  const itemColumns = layoutInvoiceColumns(columns, CONTENT_WIDTH);
+  const headerLabels = columns.map((c) =>
+    c.key === 'custom' ? c.label[language] : labels.columns[c.key],
+  );
+  const netIndex = columns.findIndex((c) => c.key === 'net');
+  const cellText = createInvoiceCellText({
+    invoiceId: invoice.id,
+    currency: invoice.currency,
+    language,
+    format,
+    labels,
+    document,
+    formatters: {
+      date: (iso) => date(iso),
+      time: (iso) => formatTime(iso, labels.locale),
+      kwh: (wh) => `${formatInvoiceNumber(wh / 1000, 2, language, format)} kWh`,
+    },
+  });
+  // Cells print regular at 10 pt unless the column's format says bold or small.
+  const styledCells = columns.some(
+    (c) => c.format.weight !== 'regular' || c.format.size !== 'normal',
+  );
 
-  const rowHeight = (cols: Column[], values: string[]): number => {
+  type CellStyle = { font: string; size: number };
+  const rowHeight = (cols: Column[], values: string[], styles?: CellStyle[]): number => {
     let height = 0;
     cols.forEach((col, i) => {
+      const style = styles?.[i];
+      if (style != null) doc.font(style.font).fontSize(style.size);
       height = Math.max(height, doc.heightOfString(values[i] ?? '', { width: col.width }));
     });
     return Math.max(16, height + 4);
   };
-  const drawRow = (cols: Column[], values: string[], rowY: number): number => {
+  const drawRow = (
+    cols: Column[],
+    values: string[],
+    rowY: number,
+    styles?: CellStyle[],
+  ): number => {
     cols.forEach((col, i) => {
+      const style = styles?.[i];
+      if (style != null) doc.font(style.font).fontSize(style.size);
       doc.text(values[i] ?? '', MARGIN + col.x, rowY, { width: col.width, align: col.align });
     });
-    return rowHeight(cols, values);
+    return rowHeight(cols, values, styles);
   };
   const drawTableHeader = (): void => {
     doc
@@ -881,98 +943,29 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     drawRule(y - 4, MARGIN, style === 'modern' ? accent : COLOR_LINE);
   };
 
-  const cellValue = (item: LineItem, column: SessionTableColumn): string => {
-    const session = lineSession(item);
-    const discounted = item.discountKind != null && item.listNetCents != null;
-    const net = discounted ? (item.listNetCents ?? item.totalCents) : item.totalCents;
-    switch (column) {
-      case 'description':
-        return describeLineItem(labels, item.description, item.metadata);
-      case 'quantity': {
-        const qty = Number(item.quantity);
-        return Number.isNaN(qty)
-          ? item.quantity
-          : formatInvoiceNumberUpTo(qty, 3, language, format);
-      }
-      case 'unitPrice':
-        return money(discounted ? net : item.unitPriceCents);
-      case 'net':
-        return money(net);
-      case 'taxRate':
-        return rate(item.taxRate);
-      case 'tax':
-        return money(item.taxCents);
-      case 'gross':
-        return money(item.totalCents + item.taxCents);
-      case 'date':
-        return session.startedAt != null ? date(session.startedAt) : '';
-      case 'startTime':
-        return formatTime(session.startedAt ?? null, labels.locale);
-      case 'endTime':
-        return formatTime(session.endedAt ?? null, labels.locale);
-      case 'duration':
-        return formatDuration(session.durationSeconds);
-      case 'site':
-        return session.siteName ?? '';
-      case 'station':
-        return session.stationName ?? '';
-      case 'unit':
-        return session.unitName ?? '';
-      case 'evse':
-        return session.evseId != null ? String(session.evseId) : '';
-      case 'connector':
-        return session.connectorId != null ? String(session.connectorId) : '';
-      case 'token':
-        return session.tokenLabel ?? '';
-      case 'driver':
-        return session.driverName ?? '';
-      case 'energyKwh':
-        return session.energyWh != null
-          ? formatInvoiceNumber(session.energyWh / 1000, 2, language, format)
-          : '';
-      case 'pricePerKwh':
-        return session.pricePerKwh != null
-          ? formatInvoiceNumberUpTo(Number(session.pricePerKwh), 4, language, format)
-          : '';
-      case 'energyFee':
-      case 'timeFee':
-      case 'sessionFee':
-      case 'idleFee': {
-        const key = (
-          {
-            energyFee: 'energy',
-            timeFee: 'time',
-            sessionFee: 'sessionFee',
-            idleFee: 'idleFee',
-          } as const
-        )[column];
-        const value = session.components?.[key];
-        return value != null ? money(value) : '';
-      }
-      case 'transactionId':
-        return session.transactionId ?? '';
-      case 'tariff':
-        return session.tariffName ?? '';
-    }
-  };
-
   const drawItem = (item: LineItem, index: number): void => {
     y = ensure(y, 30);
     if (y === pageTop && index > 0) drawTableHeader();
-    const values = columns.map((c) => cellValue(item, c));
+    const values = columns.map((c) => cellText(item, c));
     const rowFonts = textFonts(values.join('\n'));
     doc.font(rowFonts.regular).fontSize(10);
-    const height = rowHeight(itemColumns, values);
+    const styles = styledCells
+      ? columns.map((c) => ({
+          font: c.format.weight === 'bold' ? rowFonts.bold : rowFonts.regular,
+          size: c.format.size === 'small' ? 9 : 10,
+        }))
+      : undefined;
+    const height = rowHeight(itemColumns, values, styles);
     if (style === 'classic' && index % 2 === 1) {
       // The band spans the row's text plus half the row gap above and below.
       doc.rect(MARGIN - 4, y - 2, CONTENT_WIDTH + 8, height).fill(INVOICE_ROW_BAND_COLOR);
     }
     doc.fillColor(COLOR_TEXT);
-    y += drawRow(itemColumns, values, y);
+    y += drawRow(itemColumns, values, y, styles);
     if (item.discountKind != null && item.discountCents !== 0 && item.discountLabel != null) {
       y = ensure(y, 16);
       const discountValues = columns.map((c, i) =>
-        c === 'description'
+        c.key === 'description'
           ? labels.discountRow.replace('{label}', item.discountLabel ?? '')
           : i === netIndex
             ? money(-item.discountCents)
@@ -1016,7 +1009,7 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
         y += drawRow(
           itemColumns,
           columns.map((c, i) =>
-            c === 'description' || (i === 0 && netIndex !== 0)
+            c.key === 'description' || (i === 0 && netIndex !== 0)
               ? subtotal
               : i === netIndex
                 ? money(group.netCents)
@@ -1032,6 +1025,22 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
       });
     }
     y += 10;
+  };
+
+  // The exemption note prints on every invoice with a 0 % line, also when the tax summary is
+  // hidden; a reverse charge invoice prints the reverse charge note instead.
+  const drawZeroRateNote = (): void => {
+    const zeroRate = taxBreakdown.some((line) => line.taxRate === 0);
+    const note = reverseCharge ? labels.reverseChargeNote : zeroRate ? texts.zeroRateNote : '';
+    if (note.trim() === '') return;
+    const noteFonts = textFonts(note);
+    y = ensure(y, 20);
+    doc
+      .fontSize(8)
+      .font(reverseCharge ? noteFonts.bold : noteFonts.regular)
+      .fillColor(reverseCharge ? COLOR_TEXT : COLOR_MUTED)
+      .text(note, MARGIN, y + 2, { width: CONTENT_WIDTH });
+    y += 4 + doc.heightOfString(note, { width: CONTENT_WIDTH });
   };
 
   const drawTaxSummary = (): void => {
@@ -1063,17 +1072,7 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
         y,
       );
     }
-    const zeroRate = taxBreakdown.some((line) => line.taxRate === 0);
-    if (zeroRate && texts.zeroRateNote.trim() !== '') {
-      const noteFonts = textFonts(texts.zeroRateNote);
-      y = ensure(y, 20);
-      doc
-        .fontSize(8)
-        .font(noteFonts.regular)
-        .fillColor(COLOR_MUTED)
-        .text(texts.zeroRateNote, MARGIN, y + 2, { width: CONTENT_WIDTH });
-      y += 4 + doc.heightOfString(texts.zeroRateNote, { width: CONTENT_WIDTH });
-    }
+    drawZeroRateNote();
     y += 10;
   };
 
@@ -1233,6 +1232,10 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
         break;
       case 'sessionTable':
         drawSessionTable();
+        if (!taxSummaryShown) {
+          drawZeroRateNote();
+          y += 10;
+        }
         break;
       case 'taxSummary':
         drawTaxSummary();
@@ -1257,23 +1260,65 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
   }
 
   drawPdfFooter(doc, footer, MARGIN, CONTENT_WIDTH);
-  drawPageNumbers(doc, labels, fonts.regular);
+  drawPageNumbers(doc, labels, fonts.regular, document.pageNumber.position);
+  if (pdfA != null) {
+    // AFRelationship /Alternative: the XML is the invoice the PDF shows (Factur-X, ZUGFeRD 2.x).
+    const attachment: PDFKit.Mixins.PDFAttachmentOptions & { relationship: string } = {
+      name: pdfA.fileName,
+      type: 'text/xml',
+      relationship: 'Alternative',
+      description: 'Factur-X/ZUGFeRD invoice',
+      creationDate: pdfA.createdAt,
+      modifiedDate: pdfA.createdAt,
+    };
+    doc.file(pdfA.xml, attachment);
+    doc.appendXML(facturXXmp(pdfA));
+  }
   doc.end();
   return built;
 }
 
-/** "Page n of m" in the top margin of every page, right aligned; the footer stays the lowest text. */
-function drawPageNumbers(doc: PDFKit.PDFDocument, labels: InvoiceLabels, font: string): void {
+/** Top of a page number in the top margin. */
+const PAGE_NUMBER_TOP_Y = 22;
+/** Space from the page bottom to a page number in the bottom margin, below the footer. */
+const PAGE_NUMBER_BOTTOM_OFFSET = 18;
+
+/**
+ * "Page n of m" on every page, in the top or bottom margin, left or right
+ * aligned. A bottom page number sits below the footer.
+ */
+function drawPageNumbers(
+  doc: PDFKit.PDFDocument,
+  labels: InvoiceLabels,
+  font: string,
+  position: InvoicePageNumberPosition,
+): void {
   const range = doc.bufferedPageRange();
+  const bottom = position === 'bottomLeft' || position === 'bottomRight';
+  const align = position === 'topLeft' || position === 'bottomLeft' ? 'left' : 'right';
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
     const text = labels.pageNumber
       .replace('{page}', String(i - range.start + 1))
       .replace('{pages}', String(range.count));
+    const { margins } = doc.page;
+    const bottomMargin = margins.bottom;
+    // Text below the bottom margin would make pdfkit open a new page.
+    if (bottom) margins.bottom = 0;
     doc
       .font(font)
       .fontSize(7)
       .fillColor(COLOR_MUTED)
-      .text(text, MARGIN, 22, { width: CONTENT_WIDTH, align: 'right', lineBreak: false });
+      .text(
+        text,
+        MARGIN,
+        bottom ? doc.page.height - PAGE_NUMBER_BOTTOM_OFFSET : PAGE_NUMBER_TOP_Y,
+        {
+          width: CONTENT_WIDTH,
+          align,
+          lineBreak: false,
+        },
+      );
+    margins.bottom = bottomMargin;
   }
 }

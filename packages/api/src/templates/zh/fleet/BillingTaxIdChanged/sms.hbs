@@ -1,1 +1,1 @@
-{{companyName}} - {{fleetName}} 的税号已更改为 {{#if taxIdRemoved}}无{{else}}{{newTaxId}}{{/if}}，适用于从现在起开具的发票。
+{{companyName}} - {{#if taxIdChanged}}{{fleetName}} 的税号已更改为 {{#if taxIdRemoved}}无{{else}}{{newTaxId}}{{/if}}。{{/if}}{{#if countryChanged}}{{fleetName}} 的账单国家已更改为 {{#if newCountry}}{{newCountry}}{{else}}无{{/if}}。{{/if}}适用于从现在起开具的发票。

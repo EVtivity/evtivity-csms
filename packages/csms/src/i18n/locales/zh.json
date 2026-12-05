@@ -1346,6 +1346,9 @@
     "deleteImage": "删除图片",
     "simulator": "模拟器",
     "isSimulator": "模拟充电桩",
+    "adoptSimulatorTitle": "标记为模拟器充电站？",
+    "adoptSimulatorDescription": "{{stationId}} 是真实充电站。标记为模拟器充电站后，模拟器将使用新密码以 {{stationId}} 的身份连接，真实充电站将无法再连接，并且此处会接受模拟器测试司机的 RFID 卡。仅对未投入使用的充电站执行此操作。",
+    "adoptSimulatorConfirm": "标记为模拟器",
     "isSimulatorHelp": "模拟充电桩由充电桩模拟器加载用于测试。",
     "usesUnits": "此充电桩有多个物理单元",
     "usesUnitsHelp": "如果一个 OCPP 充电桩由多个充电箱组成（例如主机和扩展机），请勾选此项。然后在 EVSE 与连接器选项卡中将其 EVSE 分组为单元。只有在充电桩没有单元时才能取消勾选。",
@@ -2613,6 +2616,7 @@
     "noVehicleResults": "未找到车辆",
     "addVehicleNote": "添加车辆时会同时将其所属驾驶员添加到车队。",
     "addDriverNote": "添加驾驶员时会同时将其车辆添加到车队。",
+    "addDriverNeedsPayments": "此车队按账户向成员计费，因此直接添加司机需要“支付”写入权限。您仍可以邀请司机。",
     "changePricingGroup": "更改",
     "bulkReservations": "批量预约",
     "newBulkReservation": "新建批量预约",
@@ -2707,7 +2711,33 @@
       "autoInvoice": "自动月度发票",
       "autoInvoiceHelp": "从车队月度开票日（设置 > 支付 > 常规）起，月度任务为该车队开具上月发票，并通过电子邮件发送给账单联系人。",
       "updated": "账单资料已更新",
-      "updateFailed": "无法更新账单资料"
+      "updateFailed": "无法更新账单资料",
+      "einvoice": {
+        "title": "电子发票",
+        "format": "电子发票格式",
+        "formats": {
+          "auto": "自动（按国家规则）",
+          "zugferd": "ZUGFeRD / Factur-X（PDF）",
+          "xrechnung_cii": "XRechnung（CII XML）",
+          "xrechnung_ubl": "XRechnung（UBL XML）",
+          "peppol_bis": "Peppol BIS Billing 3.0（UBL XML）",
+          "pint_anz": "PINT A-NZ（UBL XML）",
+          "pint_sg": "PINT SG（UBL XML）",
+          "jp_pint": "JP PINT（UBL XML）"
+        },
+        "formatHelp": "选择自动时，当贵公司所在国家的法律要求为该车队开具电子发票时会生成电子发票。选择一种格式则每张车队发票都会附带电子发票。",
+        "buyerReference": "买方参考号",
+        "buyerReferenceHelp": "车队要求您注明的参考号，例如德国公共采购方的 Leitweg-ID。留空时，电子发票注明车队 ID。",
+        "endpoint": "电子发票端点",
+        "endpointScheme": "端点方案",
+        "endpointId": "端点 ID",
+        "endpointHelp": "车队的 Peppol 参与方 ID：四位 EAS 代码（例如 GLN 为 0088，比利时企业编号为 0208）和 ID。Peppol BIS 和 PINT 电子发票需要它；否则两项均留空。",
+        "reverseCharge": "反向征收",
+        "reverseChargeHelp": "车队的发票不含增值税，并注明由车队缴纳。需要车队的增值税号。无论资费收取何种税，每一行均按其净额以 0 % 计费。",
+        "deliveryNote": "EVtivity 通过电子邮件发送电子发票并提供下载。通过 Peppol 网络或电子发票平台的传送由您自行负责。"
+      },
+      "taxIdFormatInvalid": "此增值税号不符合 {{country}} 的格式。请检查国家前缀和位数。",
+      "taxIdCountryMismatch": "此增值税号以 {{country}} 开头，与账单国家不符。请检查增值税号或账单国家。"
     },
     "creditLimit": {
       "title": "信用额度",
@@ -2786,7 +2816,8 @@
         "description": "车队发票开具后会显示在这里：开启自动月度发票后由每月运行开具，或在未开票会话中使用生成发票。",
         "fleetUser": "运营商开具车队发票后会显示在这里，通常每月一次。"
       },
-      "excludedShownOf": "显示 {{count}} 个未计入会话中的前 {{shown}} 个。"
+      "excludedShownOf": "显示 {{count}} 个未计入会话中的前 {{shown}} 个。",
+      "reverseChargePreview": "反向征税：金额为按 0 % 税率计算的净额，与发票开具的金额一致。增值税由客户申报。"
     },
     "bookingStatus": {
       "scheduled": "已安排",
@@ -3616,6 +3647,8 @@
     "companyState": "省 / 州",
     "companyZip": "邮政编码",
     "companyCountry": "国家",
+    "companyCountryNone": "未设置",
+    "companyCountryUnknown": "已保存的国家“{{value}}”不是已知国家。请从列表中选择国家。",
     "companyPortalUrl": "驾驶员门户网址",
     "companyPortalUrlHint": "显示为运营商登录页面链接的网址。",
     "companyLogo": "标志",
@@ -3648,6 +3681,11 @@
     "invoiceSellerRegistrationNumber": "公司注册号",
     "invoiceSellerEmail": "发票联系邮箱",
     "invoiceSellerPhone": "发票联系电话",
+    "invoiceSellerEndpointScheme": "电子发票端点方案",
+    "invoiceSellerEndpointSchemeHelp": "您的 Peppol 注册的四位 EAS 代码，例如 0088（GLN）、9930（德国增值税号）或 0151（澳大利亚 ABN）。Peppol BIS 和 PINT 电子发票需要此代码。",
+    "invoiceSellerEndpointId": "电子发票端点 ID",
+    "invoiceSellerEndpointIdHelp": "您在该方案中的标识符，与您在 Peppol 接入点注册的一致。",
+    "invoiceSellerEndpointSchemeInvalid": "请输入四位数的 EAS 代码。",
     "invoiceSellerInvalid": "请使用一行，最多 {{max}} 个字符。",
     "invoiceSellerEmailInvalid": "请输入有效的电子邮箱地址，或留空。",
     "invoiceSellerSaved": "发票开票方信息已保存",
@@ -4790,7 +4828,7 @@
       "fleet.UsageLimitWarning": "车队使用限制预警",
       "fleet.UsageLimitReached": "车队已达到使用限制",
       "fleet.InvoiceRunFailed": "车队月度开票失败",
-      "fleet.BillingTaxIdChanged": "车队税号已更改",
+      "fleet.BillingTaxIdChanged": "车队税号或账单国家已更改",
       "fleet.DepartureAtRisk": "出发存在风险",
       "fleet.DepartureMissed": "出发目标未达成",
       "invoice.FleetInvoice": "车队发票已开具",
@@ -5426,10 +5464,18 @@
     "SITE_SIMULATION_RUNNING": "此充电站已有模拟正在运行。",
     "SITE_SIMULATION_UNAVAILABLE": "此充电站现在无法运行模拟。",
     "INVOICE_TEMPLATE_NOT_FOUND": "未找到发票模板",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "该编号格式可能生成另一个编号序列或模板已使用的编号。请选择其他格式。",
+    "INVOICE_NUMBER_TAKEN": "该发票编号已被使用，因此未创建发票。请检查发票模板的编号格式。",
+    "INVOICE_NUMBERING_INVALID": "发票模板的编号格式已无效，因此未开具发票。请打开模板并使用有效的编号格式保存。",
+    "INVOICE_RULES_MISSING": "发票模板缺少其所在国家发票规则要求的内容，因此未开具发票。请打开模板并查看其规则清单。",
+    "EINVOICE_DATA_INCOMPLETE": "由于缺少必填数据（例如卖方或收票方的国家代码、地址或增值税号），无法生成电子发票。PDF 发票不受影响。",
+    "EINVOICE_NOT_AVAILABLE": "此发票没有该格式的电子发票。",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "反向征收需要车队的增值税号。请先填写增值税号，再开启反向征收。",
     "INVOICE_TEMPLATE_ARCHIVED": "发票模板已归档。请先恢复再修改。",
     "INVOICE_TEMPLATE_IN_USE": "该发票模板是默认模板、系统模板或已分配给车队或驾驶员，无法归档。",
     "INVOICE_LETTERHEAD_REJECTED": "信笺被拒绝。请上传一到两页 A4 的 PDF，不得包含表单、链接、脚本、附件或加密。",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "信笺 PDF 超过 2 MB。"
+    "INVOICE_LETTERHEAD_TOO_LARGE": "信笺 PDF 超过 2 MB。",
+    "FLEET_REVERSE_CHARGE_LOCKED": "此车队已开启反向征收，只有运营方可以更改其账单国家或增值税号。"
   },
   "logs": {
     "title": "日志",
@@ -7404,7 +7450,31 @@
     },
     "discountRow": "折扣：{{label}}",
     "listSubtotal": "折扣前小计",
-    "discountsTotal": "折扣"
+    "discountsTotal": "折扣",
+    "einvoice": {
+      "title": "电子发票",
+      "ready": "已就绪",
+      "missing": "缺失",
+      "missingHelp": "电子发票尚未生成，系统每天会重试。下载即可查看缺少哪些数据。",
+      "reasons": {
+        "mandate": "法律要求",
+        "choice": "客户要求"
+      },
+      "download": "下载电子发票",
+      "downloadAs": "下载为",
+      "none": "此发票没有电子发票。您仍可选择一种格式下载。",
+      "downloadFailed": "无法下载电子发票",
+      "deliveryNote": "EVtivity 通过电子邮件发送电子发票并提供下载。通过 Peppol 网络或电子发票平台的传送由您自行负责。",
+      "formats": {
+        "zugferd": "ZUGFeRD / Factur-X (PDF)",
+        "xrechnung_cii": "XRechnung (CII XML)",
+        "xrechnung_ubl": "XRechnung (UBL XML)",
+        "peppol_bis": "Peppol BIS Billing 3.0（UBL XML）",
+        "pint_anz": "PINT A-NZ（UBL XML）",
+        "pint_sg": "PINT SG（UBL XML）",
+        "jp_pint": "JP PINT（UBL XML）"
+      }
+    }
   },
   "authFooter": {
     "privacyPolicy": "隐私政策",
@@ -8775,10 +8845,21 @@
       "blocks": "正文块",
       "blocksHelp": "页眉下方各块的顺序。显示或隐藏一个块，并上下移动它。",
       "columns": "明细表列",
-      "columnsHelp": "明细表的列，4 到 10 列，按顺序排列。描述、数量、税率和金额始终打印。",
+      "columnsHelp": "明细表的列，2 到 10 列，按顺序排列。发票规则会检查明细表保留了您所在国家要求的内容。打开“格式”可设置列的宽度、对齐方式、文本和数字格式以及标题。",
       "labels": "标签",
       "labelsHelp": "各语言在发票上打印的措辞。恢复默认可还原标准措辞。",
-      "texts": "文本"
+      "texts": "文本",
+      "sellerFields": "开票方信息",
+      "sellerFieldsHelp": "按顺序打印在公司名称下方的信息。可显示或隐藏每一项、上移或下移，或改为打印在页脚。",
+      "recipientFields": "收票方信息",
+      "recipientFieldsHelp": "按顺序打印在收票方名称下方的信息。可显示或隐藏每一项，并上移或下移。名称始终打印。",
+      "pageNumber": "页码",
+      "numbering": "发票编号",
+      "numberingHelp": "发票和贷记单编号的组成方式。格式、重置方式和起始编号都相同的模板共用一个计数器，因此两个模板不会生成相同的编号。",
+      "descriptionParts": "描述内容",
+      "descriptionPartsHelp": "“描述”列为每行打印的内容，按顺序以分隔符连接。空的部分不打印。",
+      "rules": "发票规则",
+      "rulesHelp": "此模板在编辑时实时对照的发票内容规则。缺少“必需”项会阻止保存和开具发票。“建议”项只会发出警告。每一项都注明其法律依据。"
     },
     "accentColor": "强调色",
     "accentColorHelp": "现代样式中标题、表头和顶部色条的颜色。",
@@ -8847,8 +8928,6 @@
       "closingText": "结尾文本",
       "creditNoteReference": "贷项通知单说明"
     },
-    "lockedBlock": "§ 14 UStG 要求：此块始终打印。",
-    "lockedColumn": "§ 14 UStG 要求：此列始终打印。",
     "showBlock": "显示 {{name}}",
     "moveUp": "上移",
     "moveDown": "下移",
@@ -8879,7 +8958,8 @@
       "tax": "税额",
       "gross": "含税金额",
       "transactionId": "交易",
-      "tariff": "资费"
+      "tariff": "资费",
+      "custom": "自定义文本"
     },
     "showColumn": "打印 {{name}}",
     "language": "发票语言",
@@ -8898,7 +8978,7 @@
     },
     "footerHelp": "留空：打印 设置 > 公司 中的 PDF 页脚。",
     "zeroRateNote": "0% 税率免税说明",
-    "zeroRateNoteHelp": "当某行税率为 0% 时打印在税额明细下方，例如适用的免税规定。",
+    "zeroRateNoteHelp": "在每张含 0% 明细的发票上打印：位于税额汇总下方；税额汇总隐藏时位于明细表下方。请注明适用的免税依据。在欧盟、德国、澳大利亚和加拿大，没有此说明的含 0% 明细的发票不会开具。",
     "insertVariable": "插入变量",
     "variables": {
       "customerName": "客户名称",
@@ -8915,8 +8995,6 @@
     "problemsTitle": "保存前请修正",
     "warningsTitle": "请检查",
     "codes": {
-      "locked_block_hidden": "{{subject}} 始终打印，无法隐藏。",
-      "locked_column_missing": "{{subject}} 列始终打印，无法移除。",
       "seller_details_need_letterhead": "只有设置了信笺，开票方信息才能交由信笺打印。",
       "unknown_variable": "{{subject}} 使用了不存在的变量。",
       "raw_variable": "{{subject}} 使用了三层花括号的变量，请使用两层。",
@@ -8929,7 +9007,21 @@
       "label_empty": "{{subject}} 为空。每个标签都会打印，必须填写文字。",
       "zero_rate_note_empty": "部分启用的资费按 0% 税率计费，以下语言的 0% 税率免税说明为空：{{subject}}。",
       "din_preset_unverified": "DIN 5008 位置尚未对照标准核实。",
-      "seller_details_on_letterhead": "开票方信息由信笺打印：请确认信笺包含名称、地址和税号。"
+      "seller_details_on_letterhead": "开票方信息由信笺打印：请确认信笺包含名称、地址和税号。",
+      "numbering_empty": "{{subject}}为空。",
+      "numbering_invalid_character": "{{subject}}包含不允许的字符。只能使用字母、数字和 - _ / .，不能有空格。",
+      "numbering_unknown_token": "{{subject}}包含未知或未闭合的占位符。请使用 {YYYY}、{YY}、{MM}、{DD} 以及 {SEQ} 或 {SEQ:1} 到 {SEQ:10}。",
+      "numbering_sequence_missing": "{{subject}}需要计数器占位符 {SEQ}。",
+      "numbering_sequence_repeated": "{{subject}}只能包含一次计数器占位符 {SEQ}。",
+      "numbering_too_long": "按最长取值，{{subject}}可能超过 50 个字符。",
+      "numbering_reset_needs_year": "计数器重置时，{{subject}}需要 {YYYY} 或 {YY}。",
+      "numbering_reset_needs_month": "计数器每月重置时，{{subject}}需要 {MM}。",
+      "numbering_start_invalid": "起始编号必须是 1 到 999,999,999 之间的整数。",
+      "numbering_patterns_overlap": "发票格式和贷记单格式可能生成相同的编号。请使用不同的格式，或两者使用同一格式。",
+      "column_too_narrow": "在此宽度下，{{subject}}列太窄。请为其设置更大的宽度，或为其他列设置更小的宽度。",
+      "custom_text_empty": "“自定义文本”列需要单元格文本。",
+      "rules_missing": "发票规则要求：{{subject}}。",
+      "rules_warning": "发票规则建议：{{subject}}。"
     },
     "preview": {
       "title": "实时预览",
@@ -8966,6 +9058,196 @@
       "fleetHelp": "此车队及其成员发票使用的模板。已开具的发票保留原模板。",
       "driverHelp": "此驾驶员发票使用的模板。已开具的发票保留原模板。",
       "saveFailed": "无法更改发票模板。"
+    },
+    "pageNumberPosition": "页码位置",
+    "pageNumberPositionHelp": "每页打印“第 1 页，共 2 页”的角落。底部的页码位于页脚下方。",
+    "pageNumberPositions": {
+      "topLeft": "左上",
+      "topRight": "右上",
+      "bottomLeft": "左下",
+      "bottomRight": "右下"
+    },
+    "sellerFields": {
+      "address": "地址",
+      "vatId": "增值税号",
+      "taxNumber": "税号",
+      "registrationNumber": "注册号",
+      "email": "发票邮箱",
+      "phone": "发票电话"
+    },
+    "sellerFieldPlacement": "{{name}}的打印位置",
+    "sellerFieldPlacements": {
+      "seller": "开票方区域",
+      "footer": "页脚"
+    },
+    "recipientFields": {
+      "street": "街道",
+      "postalCodeCity": "邮编和城市",
+      "state": "州或省",
+      "country": "国家",
+      "email": "邮箱",
+      "taxId": "增值税号",
+      "viaFleet": "付款车队"
+    },
+    "showField": "打印{{name}}",
+    "numbering": {
+      "invoicePattern": "发票编号格式",
+      "creditNotePattern": "贷记单编号格式",
+      "patternHelp": "字母、数字和 - _ / .，以及占位符 {YYYY}（年）、{YY}（两位年份）、{MM}（月）、{DD}（日）和恰好一个 {SEQ} 或 {SEQ:n}（计数器，补零到 n 位）。按最长取值计算最多 50 个字符。",
+      "insertToken": "在{{field}}中插入 {{token}}",
+      "reset": "计数器重置",
+      "resets": {
+        "never": "从不",
+        "yearly": "每年",
+        "monthly": "每月"
+      },
+      "resetHelp": "计数器何时重新开始。每年重置时两种格式都需要 {YYYY} 或 {YY}，每月重置需要年份占位符和 {MM}，这样编号不会重复。",
+      "startAt": "起始编号",
+      "startAtHelp": "新编号序列以及每次重置后每个新周期的第一个计数值，取值 1 到 999,999,999。",
+      "nextInvoice": "下一个发票编号：",
+      "nextCreditNote": "下一个贷记单编号：",
+      "overlap": "{{example}} 可能同时由 {{pattern}} 和 {{otherPattern}} 生成。请选择不会重复其他模板或以往编号序列编号的格式。已开具过编号的格式会保留其重置周期和起始编号：如需更改其中任一项，请选择其他格式。",
+      "checkFailed": "无法检查编号设置。请重试。"
+    },
+    "columnFormat": {
+      "title": "{{name}} 的格式",
+      "summary": "宽度 {{width}}，{{align}}",
+      "width": "宽度",
+      "widthAuto": "自动",
+      "widthHelp": "“自动”保持标准宽度。1 到 10 的宽度按权重分配表格：宽度为 4 的列是宽度为 2 的列的两倍。只要有一列设置了宽度，每个“自动”列都按其标准权重计算。",
+      "narrower": "更窄",
+      "wider": "更宽",
+      "resetWidth": "自动宽度",
+      "align": "对齐方式",
+      "aligns": {
+        "left": "左对齐",
+        "center": "居中",
+        "right": "右对齐"
+      },
+      "bold": "粗体",
+      "boldHelp": "勾选此项后，该列的单元格以粗体打印。",
+      "size": "文字大小",
+      "sizes": {
+        "normal": "正常",
+        "small": "小"
+      },
+      "decimals": "小数位数",
+      "decimalsStandard": "标准",
+      "decimalsHelp": "金额的小数位数永远不少于货币使用的位数。",
+      "showUnit": "显示单位",
+      "showUnitHelp": "勾选此项后，数值旁会打印货币符号、百分号或 kWh。",
+      "caption": "列标题（{{language}}）"
+    },
+    "customColumn": {
+      "text": "单元格文本",
+      "textHelp": "在每一行中打印。可插入该行数据的变量，例如 {{transactionId}}。若该行没有此数据，变量为空。"
+    },
+    "lineVariables": {
+      "transactionId": "交易 ID",
+      "site": "充电站",
+      "station": "充电桩",
+      "unit": "单元",
+      "evse": "EVSE",
+      "connector": "接口",
+      "energyKwh": "电量（kWh）",
+      "tariff": "资费",
+      "driver": "驾驶员",
+      "token": "RFID 卡",
+      "startDate": "开始日期",
+      "startTime": "开始时间",
+      "endDate": "结束日期",
+      "endTime": "结束时间"
+    },
+    "descriptionParts": {
+      "summary": "项目（类型、日期和电量）",
+      "place": "充电站和充电桩（车队发票）",
+      "date": "日期",
+      "energy": "电量（kWh）",
+      "site": "充电站",
+      "station": "充电桩",
+      "unit": "单元",
+      "evse": "EVSE",
+      "connector": "接口",
+      "transactionId": "交易 ID",
+      "tariff": "资费",
+      "driver": "驾驶员",
+      "token": "RFID 卡"
+    },
+    "showPart": "打印{{name}}",
+    "descriptionSeparator": "分隔符",
+    "descriptionSeparatorHelp": "打印在各部分之间，最多 10 个字符（含空格）。",
+    "rules": {
+      "profile": "规则配置",
+      "profiles": {
+        "auto": "自动（{{country}}）",
+        "autoNone": "自动（未设置公司国家）",
+        "eu": "欧盟",
+        "de": "德国",
+        "gb": "英国",
+        "au": "澳大利亚",
+        "ca": "加拿大",
+        "general": "通用（仅警告）"
+      },
+      "resolved": "检查依据：{{profile}}",
+      "checklist": "检查清单",
+      "status": {
+        "shown": "已显示",
+        "missing": "缺少",
+        "conditional": "开具时检查",
+        "notRequired": "不需要"
+      },
+      "severity": {
+        "refuse": "必需",
+        "warn": "建议"
+      },
+      "source": "依据：{{source}}",
+      "conditions": {
+        "always": "始终",
+        "fullInvoice": "含税总额超过 {{limit}}，或适用反向征收",
+        "fullInvoiceZero": "含税总额超过 {{limit}}、含 0% 明细或适用反向征收",
+        "businessFullInvoice": "企业收件人且含税总额超过 {{limit}}，或适用反向征收",
+        "smallInvoice": "含税总额不超过 {{limit}}",
+        "atLeast": "含税总额达到 {{limit}} 起",
+        "reverseCharge": "反向征收发票",
+        "zeroRateLine": "含 0% 明细的发票",
+        "zeroRateLineAtLeast": "含 0% 明细且含税总额达到 {{limit}} 起的发票",
+        "foreignCurrency": "以其他货币开具的发票",
+        "creditNote": "贷项通知单"
+      },
+      "items": {
+        "sellerName": "销售方名称",
+        "sellerAddress": "销售方地址",
+        "sellerTaxId": "销售方增值税号或税号",
+        "sellerVatId": "销售方增值税号",
+        "buyerName": "收件人名称",
+        "buyerAddress": "收件人地址",
+        "buyerTaxId": "收件人增值税号",
+        "invoiceNumber": "发票编号",
+        "issueDate": "开具日期",
+        "serviceDate": "服务日期",
+        "serviceType": "供应类型（含摘要的描述列）",
+        "quantity": "数量（数量列或电量列，或描述中的电量）",
+        "unitPrice": "单价（单价列或每 kWh 价格列）",
+        "netPerRate": "按税率的净额（税额汇总）",
+        "netPerLine": "每行净额及不含税合计",
+        "taxRate": "税率",
+        "taxAmount": "税额",
+        "grossTotal": "总计（合计区块）",
+        "exemptionNote": "0% 明细的免税说明",
+        "taxStatusPerLine": "每行的税务状态（税率列或免税说明）",
+        "reverseChargeNote": "反向征收说明",
+        "currency": "以本国货币表示的税额",
+        "taxInvoiceTitle": "标题 \"Tax Invoice\"",
+        "paymentTerms": "付款条件（付款信息）",
+        "creditNoteReference": "被冲销发票的引用",
+        "evseId": "EVSE ID",
+        "businessLocation": "充电地点（充电站或充电桩）"
+      },
+      "recipientTaxIdNote": "反向征收发票需要收件人增值税号：隐藏时将拒绝开具。"
+    },
+    "exemptionNoteMissing": {
+      "title": "缺少免税说明",
+      "body": "有一个有效资费按 0 % 税率计费，而以下模板开具的发票至少在一种语言中缺少其发票规则要求的免税说明：{{templates}}。发票仍会开具，并且每张都会触发运营商告警。请打开每个模板，并在每种发票语言中添加该说明。"
     }
   }
 }

@@ -25,6 +25,7 @@ import {
   isTaxBasis,
   normalizeInvoicePaymentSetting,
   type PriceDisplay,
+  toIso3166Alpha2,
   type TaxBasis,
 } from '@evtivity/lib';
 import {
@@ -229,8 +230,8 @@ export async function getCompanyCountry(): Promise<string | null> {
       .from(settings)
       .where(eq(settings.key, 'company.country'));
 
-    const code = typeof row?.value === 'string' ? row.value.trim().toUpperCase() : '';
-    cachedCountry = /^[A-Z]{2}$/.test(code) ? code : null;
+    // Older installs hold free text ("Germany"): read it as its ISO code.
+    cachedCountry = typeof row?.value === 'string' ? toIso3166Alpha2(row.value) : null;
     cachedCountryAt = now;
     return cachedCountry;
   } catch (err) {

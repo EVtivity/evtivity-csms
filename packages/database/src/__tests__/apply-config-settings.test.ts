@@ -62,6 +62,23 @@ describe('deployment values classification', () => {
     expect(ignored).toEqual(['company.name', 'ocpp.heartbeatInterval', 'security.mfa.required']);
   });
 
+  // Security review AU-L2: an SSO certificate or a server managed secret in
+  // deployment values would skip the fresh proof, the notice and the audit.
+  it('ignores sso.certEnc, server managed and unlisted secrets', () => {
+    const { apply, ignored } = classifyConfigSettings({
+      'sso.certEnc': 'attacker cert',
+      'pnc.local.caEnc': 'ca',
+      'notifications.webhookSigningSecretEnc': 'secret',
+      'smtp.passwordEnc': 'pw',
+    });
+    expect(apply).toEqual([['smtp.passwordEnc', 'pw']]);
+    expect(ignored).toEqual([
+      'notifications.webhookSigningSecretEnc',
+      'pnc.local.caEnc',
+      'sso.certEnc',
+    ]);
+  });
+
   it('names the ignored keys and never a value', () => {
     const message = ignoredSettingsMessage(['company.name', 'ocpp.heartbeatInterval']);
     expect(message).toBe(

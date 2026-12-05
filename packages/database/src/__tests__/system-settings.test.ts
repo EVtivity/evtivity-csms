@@ -264,8 +264,17 @@ describe('getCompanyCountry', () => {
     expect(await getCompanyCountry()).toBe('DE');
   });
 
-  it('returns null when the setting is missing or not a two-letter code', async () => {
-    mockSelect.mockReturnValue(makeChain([{ value: 'Germany' }]));
+  it.each(['Germany', 'Deutschland', 'de', 'DEU'])(
+    'normalizes a stored %j to its alpha-2 code (M1)',
+    async (value) => {
+      mockSelect.mockReturnValue(makeChain([{ value }]));
+      const { getCompanyCountry } = await import('../lib/system-settings.js');
+      expect(await getCompanyCountry()).toBe('DE');
+    },
+  );
+
+  it('returns null when the setting is missing or not a known country', async () => {
+    mockSelect.mockReturnValue(makeChain([{ value: 'Atlantis' }]));
     const { getCompanyCountry, clearSystemSettingsCache } =
       await import('../lib/system-settings.js');
     expect(await getCompanyCountry()).toBeNull();

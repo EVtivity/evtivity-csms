@@ -104,6 +104,8 @@ export const ERROR_CODES = {
   DUPLICATE_PARTNER: 'DUPLICATE_PARTNER',
   DUPLICATE_SITE_NAME: 'DUPLICATE_SITE_NAME',
   DUPLICATE_STATION_ID: 'DUPLICATE_STATION_ID',
+  EINVOICE_DATA_INCOMPLETE: 'EINVOICE_DATA_INCOMPLETE',
+  EINVOICE_NOT_AVAILABLE: 'EINVOICE_NOT_AVAILABLE',
   ELECTRICITY_RATE_NOT_FOUND: 'ELECTRICITY_RATE_NOT_FOUND',
   EMAID_PREFIX_NOT_CONFIGURED: 'EMAID_PREFIX_NOT_CONFIGURED',
   EMAIL_NOT_CONFIGURED: 'EMAIL_NOT_CONFIGURED',
@@ -142,6 +144,8 @@ export const ERROR_CODES = {
   FLEET_RESERVATION_ALREADY_CANCELLED: 'FLEET_RESERVATION_ALREADY_CANCELLED',
   FLEET_RESERVATION_CREATE_FAILED: 'FLEET_RESERVATION_CREATE_FAILED',
   FLEET_RESERVATION_NOT_FOUND: 'FLEET_RESERVATION_NOT_FOUND',
+  FLEET_REVERSE_CHARGE_LOCKED: 'FLEET_REVERSE_CHARGE_LOCKED',
+  FLEET_REVERSE_CHARGE_NEEDS_VAT_ID: 'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID',
   FLEET_USAGE_LIMIT_REACHED: 'FLEET_USAGE_LIMIT_REACHED',
   FLEET_USER_NO_FLEETS: 'FLEET_USER_NO_FLEETS',
   FLEET_USER_PERMISSION_NOT_ALLOWED: 'FLEET_USER_PERMISSION_NOT_ALLOWED',
@@ -179,6 +183,10 @@ export const ERROR_CODES = {
   INVOICE_NOT_FOUND: 'INVOICE_NOT_FOUND',
   INVOICE_NOT_ISSUED: 'INVOICE_NOT_ISSUED',
   INVOICE_NOT_VOIDABLE: 'INVOICE_NOT_VOIDABLE',
+  INVOICE_NUMBER_PATTERN_OVERLAP: 'INVOICE_NUMBER_PATTERN_OVERLAP',
+  INVOICE_NUMBER_TAKEN: 'INVOICE_NUMBER_TAKEN',
+  INVOICE_NUMBERING_INVALID: 'INVOICE_NUMBERING_INVALID',
+  INVOICE_RULES_MISSING: 'INVOICE_RULES_MISSING',
   INVOICE_TEMPLATE_ARCHIVED: 'INVOICE_TEMPLATE_ARCHIVED',
   INVOICE_TEMPLATE_IN_USE: 'INVOICE_TEMPLATE_IN_USE',
   INVOICE_TEMPLATE_NOT_FOUND: 'INVOICE_TEMPLATE_NOT_FOUND',
@@ -563,6 +571,8 @@ export type ErrorCode =
   | 'DUPLICATE_PARTNER'
   | 'DUPLICATE_SITE_NAME'
   | 'DUPLICATE_STATION_ID'
+  | 'EINVOICE_DATA_INCOMPLETE'
+  | 'EINVOICE_NOT_AVAILABLE'
   | 'ELECTRICITY_RATE_NOT_FOUND'
   | 'EMAID_PREFIX_NOT_CONFIGURED'
   | 'EMAIL_NOT_CONFIGURED'
@@ -601,6 +611,8 @@ export type ErrorCode =
   | 'FLEET_RESERVATION_ALREADY_CANCELLED'
   | 'FLEET_RESERVATION_CREATE_FAILED'
   | 'FLEET_RESERVATION_NOT_FOUND'
+  | 'FLEET_REVERSE_CHARGE_LOCKED'
+  | 'FLEET_REVERSE_CHARGE_NEEDS_VAT_ID'
   | 'FLEET_USAGE_LIMIT_REACHED'
   | 'FLEET_USER_NO_FLEETS'
   | 'FLEET_USER_PERMISSION_NOT_ALLOWED'
@@ -638,6 +650,10 @@ export type ErrorCode =
   | 'INVOICE_NOT_FOUND'
   | 'INVOICE_NOT_ISSUED'
   | 'INVOICE_NOT_VOIDABLE'
+  | 'INVOICE_NUMBER_PATTERN_OVERLAP'
+  | 'INVOICE_NUMBER_TAKEN'
+  | 'INVOICE_NUMBERING_INVALID'
+  | 'INVOICE_RULES_MISSING'
   | 'INVOICE_TEMPLATE_ARCHIVED'
   | 'INVOICE_TEMPLATE_IN_USE'
   | 'INVOICE_TEMPLATE_NOT_FOUND'
@@ -1041,6 +1057,9 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DUPLICATE_PARTNER: 'Partner with this country code and party ID already exists',
   DUPLICATE_SITE_NAME: 'A site with this name already exists',
   DUPLICATE_STATION_ID: 'Station ID already exists',
+  EINVOICE_DATA_INCOMPLETE:
+    'The e-invoice could not be created because required data is missing, for example the country code, address or VAT ID of the seller or recipient. The PDF invoice is not affected.',
+  EINVOICE_NOT_AVAILABLE: 'This invoice has no e-invoice in that format.',
   ELECTRICITY_RATE_NOT_FOUND: 'Electricity rate not found',
   EMAID_PREFIX_NOT_CONFIGURED: 'Set the eMAID country code and provider ID first',
   EMAIL_NOT_CONFIGURED: 'Email provider not configured',
@@ -1095,6 +1114,10 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   FLEET_RESERVATION_ALREADY_CANCELLED: 'Fleet reservation is already cancelled',
   FLEET_RESERVATION_CREATE_FAILED: 'Failed to create fleet reservation',
   FLEET_RESERVATION_NOT_FOUND: 'Fleet reservation not found',
+  FLEET_REVERSE_CHARGE_LOCKED:
+    'Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID.',
+  FLEET_REVERSE_CHARGE_NEEDS_VAT_ID:
+    "Reverse charge needs the fleet's VAT ID. Enter the VAT ID, then turn reverse charge on.",
   FLEET_USAGE_LIMIT_REACHED: 'A usage limit of the fleet your charging is billed to is reached',
   FLEET_USER_NO_FLEETS: 'No fleets are assigned to you. Contact your operator.',
   FLEET_USER_PERMISSION_NOT_ALLOWED: 'A fleet user cannot hold this permission',
@@ -1134,6 +1157,14 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_NOT_ISSUED: 'The invoice must be issued for this action',
   INVOICE_NOT_VOIDABLE:
     'Only a draft invoice can be voided. Correct an issued invoice with a credit note',
+  INVOICE_NUMBER_PATTERN_OVERLAP:
+    'The number pattern could issue a number that another series or template issues. Choose another pattern.',
+  INVOICE_NUMBER_TAKEN:
+    'The invoice number is already issued, so no invoice was created. Check the number patterns of your invoice templates.',
+  INVOICE_NUMBERING_INVALID:
+    'The number pattern of the invoice template is no longer valid, so no invoice was issued. Open the template and save it with a valid number pattern.',
+  INVOICE_RULES_MISSING:
+    'The invoice template misses what the invoice rules of its country require, so no invoice was issued. Open the template and check its rules list.',
   INVOICE_TEMPLATE_ARCHIVED: 'The invoice template is archived. Restore it before you change it.',
   INVOICE_TEMPLATE_IN_USE:
     'The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.',

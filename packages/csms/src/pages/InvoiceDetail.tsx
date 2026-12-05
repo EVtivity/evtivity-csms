@@ -40,6 +40,8 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
+import { EInvoiceCard } from '@/components/invoices/EInvoiceCard';
+import type { InvoiceEInvoice } from '@/components/invoices/EInvoiceCard';
 
 interface InvoiceRecord extends DriverInvoice {
   /** Fleet invoice (and its credit note): the billed fleet, period and bill-to snapshot. */
@@ -113,6 +115,8 @@ interface InvoiceDetailData {
   creditNote: InvoiceReference | null;
   /** What the issued invoice lacks of the content German VAT law asks for. */
   complianceProblems?: string[];
+  /** The e-invoice decided at issue; null for none. */
+  einvoice?: InvoiceEInvoice | null;
 }
 
 /** A Date as a `DateTimeInput` value (`YYYY-MM-DDTHH:mm`) in the browser time zone. */
@@ -603,6 +607,8 @@ export function InvoiceDetail(): React.JSX.Element {
       />
 
       <InvoiceComplianceNotice problems={data.complianceProblems ?? []} scope="invoice" />
+
+      <EInvoiceCard invoice={invoice} einvoice={data.einvoice} />
 
       <div className="invoice-print-area space-y-6">
         {printLogo != null && (

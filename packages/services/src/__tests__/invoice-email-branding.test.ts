@@ -18,6 +18,20 @@ vi.mock('../invoice-pdf-store.js', () => ({
   invoicePdfBytes: vi.fn(() => Promise.resolve(Buffer.from('%PDF-1.7'))),
 }));
 vi.mock('../invoice-snapshot.js', () => ({ ensureInvoiceSnapshot: vi.fn() }));
+vi.mock('../einvoice-store.js', () => ({
+  decidedEInvoiceFormat: (snapshot: { einvoice?: { format: string } | null } | null) =>
+    snapshot?.einvoice?.format ?? null,
+  invoiceFileStem: (n: string) => n.replace(/[^A-Za-z0-9._-]/g, '_'),
+  // As the store: ZUGFeRD replaces the PDF, an XML file goes beside it.
+  invoiceEmailAttachments: vi.fn(
+    (d: { snapshot: { einvoice: { format: string } } }, pdf: { filename: string }) =>
+      Promise.resolve(
+        d.snapshot.einvoice.format === 'zugferd'
+          ? [{ filename: 'INV-202612-0001-zugferd.pdf' }]
+          : [pdf, { filename: 'INV-202612-0001-xrechnung-cii.xml' }],
+      ),
+  ),
+}));
 vi.mock('../invoice-template.service.js', () => ({
   loadTemplateRevision: vi.fn(() =>
     Promise.resolve(h.accent == null ? null : { document: { accentColor: h.accent } }),
@@ -33,10 +47,14 @@ import {
 
 const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as never;
 
-function detail(): never {
+function detail(einvoiceFormat?: string): never {
   return {
     invoice: { id: 'inv_1', invoiceNumber: 'INV-202612-0001' },
-    snapshot: { branding: { logoSha256: 'a'.repeat(64) }, templateRevisionId: 'ivr_1' },
+    snapshot: {
+      branding: { logoSha256: 'a'.repeat(64) },
+      templateRevisionId: 'ivr_1',
+      einvoice: einvoiceFormat != null ? { format: einvoiceFormat, reason: 'choice' } : null,
+    },
   } as never;
 }
 
@@ -88,6 +106,27 @@ describe('invoice email branding', () => {
     h.attachPdf = true;
     const on = await driverInvoiceEmailExtras(detail(), {}, log);
     expect(on.attachments.map((a) => a.filename)).toEqual(['logo.png', 'INV-202612-0001.pdf']);
+  });
+
+  // Security review PP-I1: a driver who opted in gets the e-invoice by email too.
+  it('attaches the e-invoice of an opted-in driver, with or without the PDF setting', async () => {
+    const zugferd = await driverInvoiceEmailExtras(detail('zugferd'), {}, log);
+    expect(zugferd.attachments.map((a) => a.filename)).toEqual([
+      'logo.png',
+      'INV-202612-0001-zugferd.pdf',
+    ]);
+    const xmlOnly = await driverInvoiceEmailExtras(detail('xrechnung_cii'), {}, log);
+    expect(xmlOnly.attachments.map((a) => a.filename)).toEqual([
+      'logo.png',
+      'INV-202612-0001-xrechnung-cii.xml',
+    ]);
+    h.attachPdf = true;
+    const both = await driverInvoiceEmailExtras(detail('xrechnung_cii'), {}, log);
+    expect(both.attachments.map((a) => a.filename)).toEqual([
+      'logo.png',
+      'INV-202612-0001.pdf',
+      'INV-202612-0001-xrechnung-cii.xml',
+    ]);
   });
 
   it('fails the driver email when the PDF the setting asks for cannot be rendered', async () => {

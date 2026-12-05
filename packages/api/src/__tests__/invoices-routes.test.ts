@@ -1035,6 +1035,7 @@ describe('invoice routes open to fleet users', () => {
       [
         'GET /invoices/:id',
         'GET /invoices/:id/download',
+        'GET /invoices/:id/einvoice',
         'GET /invoices/:id/pdf',
         'GET /invoices/print-logo',
       ].sort(),

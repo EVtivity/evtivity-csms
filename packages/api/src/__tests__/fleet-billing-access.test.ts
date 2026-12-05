@@ -26,7 +26,10 @@ vi.mock('../lib/site-access.js', () => ({
   requireAllSiteAccess: vi.fn(),
 }));
 
-import { refuseSiteRestrictedFleetMembership } from '../lib/fleet-billing-access.js';
+import {
+  fieldsOutsideFleetManagerProfile,
+  refuseSiteRestrictedFleetMembership,
+} from '../lib/fleet-billing-access.js';
 
 function makeReply() {
   const sent: { status?: number; body?: unknown } = {};
@@ -98,5 +101,17 @@ describe('refuseSiteRestrictedFleetMembership', () => {
       status: 404,
       body: { error: 'Fleet not found', code: 'FLEET_NOT_FOUND' },
     });
+  });
+});
+
+describe('fleet manager profile fields', () => {
+  it('lets a fleet manager choose the e-invoice, never reverse charge', () => {
+    expect(
+      fieldsOutsideFleetManagerProfile({
+        einvoiceFormat: 'xrechnung_cii',
+        einvoiceBuyerReference: '04011000-12345-34',
+      }),
+    ).toEqual([]);
+    expect(fieldsOutsideFleetManagerProfile({ reverseCharge: true })).toEqual(['reverseCharge']);
   });
 });

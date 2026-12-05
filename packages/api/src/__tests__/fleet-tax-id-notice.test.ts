@@ -30,6 +30,14 @@ import { notifyFleetTaxIdChanged, FLEET_TAX_ID_CHANGED_EVENT } from '../lib/flee
 
 const log = { warn: vi.fn() };
 
+const taxIdOnly = {
+  taxIdChanged: true,
+  previousCountry: null,
+  newCountry: null,
+  countryChanged: false,
+  reverseCharge: false,
+};
+
 describe('notifyFleetTaxIdChanged', () => {
   beforeEach(() => {
     state.queries = [];
@@ -58,6 +66,7 @@ describe('notifyFleetTaxIdChanged', () => {
         previousTaxId: 'DE111',
         newTaxId: 'DE222',
         changedByUserId: 'usr_fleet',
+        ...taxIdOnly,
       },
       log,
     );
@@ -70,6 +79,11 @@ describe('notifyFleetTaxIdChanged', () => {
       previousTaxId: 'DE111',
       newTaxId: 'DE222',
       taxIdRemoved: false,
+      taxIdChanged: true,
+      previousCountry: '',
+      newCountry: '',
+      countryChanged: false,
+      reverseCharge: false,
       changedBy: 'Fleet Manager',
       fleetUrl: 'https://csms.example/fleets/flt_000000000001?tab=billing',
     });
@@ -80,6 +94,32 @@ describe('notifyFleetTaxIdChanged', () => {
     expect(query).toContain('IS DISTINCT FROM');
   });
 
+  // Security review PP-M1: the billing country decides reverse charge too.
+  it('names a billing country change and reverse charge', async () => {
+    await notifyFleetTaxIdChanged(
+      {
+        fleetId: 'flt_1',
+        fleetName: 'Acme',
+        previousTaxId: null,
+        newTaxId: 'FR40303265045',
+        taxIdChanged: false,
+        previousCountry: 'FR',
+        newCountry: 'DE',
+        countryChanged: true,
+        reverseCharge: true,
+        changedByUserId: null,
+      },
+      log,
+    );
+    expect(dispatch.mock.calls[0]?.[3]).toMatchObject({
+      taxIdChanged: false,
+      previousCountry: 'FR',
+      newCountry: 'DE',
+      countryChanged: true,
+      reverseCharge: true,
+    });
+  });
+
   it('says the number was removed', async () => {
     await notifyFleetTaxIdChanged(
       {
@@ -88,6 +128,7 @@ describe('notifyFleetTaxIdChanged', () => {
         previousTaxId: 'DE111',
         newTaxId: null,
         changedByUserId: null,
+        ...taxIdOnly,
       },
       log,
     );
@@ -105,6 +146,7 @@ describe('notifyFleetTaxIdChanged', () => {
         previousTaxId: null,
         newTaxId: 'X',
         changedByUserId: null,
+        ...taxIdOnly,
       },
       log,
     );
@@ -118,6 +160,7 @@ describe('notifyFleetTaxIdChanged', () => {
           previousTaxId: null,
           newTaxId: 'X',
           changedByUserId: null,
+          ...taxIdOnly,
         },
         log,
       ),

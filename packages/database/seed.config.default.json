@@ -47,6 +47,8 @@
     "company.registrationNumber": "",
     "company.invoiceEmail": "",
     "company.invoicePhone": "",
+    "company.einvoiceEndpointScheme": "",
+    "company.einvoiceEndpointId": "",
     "company.bankAccountHolder": "",
     "company.iban": "",
     "company.bic": "",

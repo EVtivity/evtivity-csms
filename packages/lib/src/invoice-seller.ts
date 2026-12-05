@@ -30,6 +30,14 @@ export const COMPANY_REGISTRATION_NUMBER_KEY = 'company.registrationNumber';
 export const COMPANY_INVOICE_EMAIL_KEY = 'company.invoiceEmail';
 /** The contact phone printed on invoices. */
 export const COMPANY_INVOICE_PHONE_KEY = 'company.invoicePhone';
+/**
+ * The scheme of the seller's registered e-invoice endpoint (Peppol participant
+ * id): an EAS code of four digits, for example 0088 (GLN), 9930 (German VAT ID),
+ * 0151 (Australian ABN). Peppol BIS and PINT files need it.
+ */
+export const COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY = 'company.einvoiceEndpointScheme';
+/** The seller's registered e-invoice endpoint id in that scheme. */
+export const COMPANY_EINVOICE_ENDPOINT_ID_KEY = 'company.einvoiceEndpointId';
 
 /**
  * Seller settings removed in v0.1.53, with their replacement. The release
@@ -50,6 +58,8 @@ export const INVOICE_SELLER_MAX_LENGTHS = {
   [COMPANY_REGISTRATION_NUMBER_KEY]: 100,
   [COMPANY_INVOICE_EMAIL_KEY]: 254,
   [COMPANY_INVOICE_PHONE_KEY]: 40,
+  [COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY]: 4,
+  [COMPANY_EINVOICE_ENDPOINT_ID_KEY]: 100,
 } as const;
 
 export type InvoiceSellerSettingKey = keyof typeof INVOICE_SELLER_MAX_LENGTHS;
@@ -69,6 +79,9 @@ export function isInvoiceSellerSettingKey(key: string): key is InvoiceSellerSett
  */
 export const VAT_ID_PATTERN = /^[A-Z]{2}[0-9A-Z+*]{2,14}$/;
 
+/** An EAS code (CEF Electronic Address Scheme): four digits. */
+export const EINVOICE_ENDPOINT_SCHEME_PATTERN = /^\d{4}$/;
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/;
@@ -77,8 +90,8 @@ const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/;
  * The value as stored: trimmed, one line. A VAT ID loses all whitespace and is
  * upper-cased. Returns null when it is not a string, holds a line break or
  * another control character, is longer than the key's limit, (invoice email)
- * is not empty and not an email address, or (VAT ID) is not empty and does not
- * match `VAT_ID_PATTERN`.
+ * is not empty and not an email address, (VAT ID) is not empty and does not
+ * match `VAT_ID_PATTERN`, or (endpoint scheme) is not empty and not four digits.
  */
 export function normalizeInvoiceSellerSetting(
   key: InvoiceSellerSettingKey,
@@ -93,6 +106,13 @@ export function normalizeInvoiceSellerSetting(
     return null;
   }
   if (key === COMPANY_VAT_ID_KEY && trimmed !== '' && !VAT_ID_PATTERN.test(trimmed)) return null;
+  if (
+    key === COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY &&
+    trimmed !== '' &&
+    !EINVOICE_ENDPOINT_SCHEME_PATTERN.test(trimmed)
+  ) {
+    return null;
+  }
   return trimmed;
 }
 

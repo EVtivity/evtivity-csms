@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
-import { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha3, isKnownCountry } from '../country.js';
+import {
+  ISO3166_ALPHA2_TO_ALPHA3,
+  toIso3166Alpha2,
+  toIso3166Alpha3,
+  isKnownCountry,
+} from '../country.js';
 
 describe('toIso3166Alpha3', () => {
   it('lists every officially assigned ISO 3166-1 code once', () => {
@@ -42,5 +47,29 @@ describe('toIso3166Alpha3', () => {
   it('isKnownCountry follows the conversion', () => {
     expect(isKnownCountry('France')).toBe(true);
     expect(isKnownCountry('Nowhere')).toBe(false);
+  });
+});
+
+describe('toIso3166Alpha2', () => {
+  it.each([
+    ['de', 'DE'],
+    ['DEU', 'DE'],
+    ['Germany', 'DE'],
+    ['UK', 'GB'],
+    ['United States', 'US'],
+    ['Deutschland', 'DE'],
+    ['Österreich', 'AT'],
+    ['España', 'ES'],
+    ['Frankreich', 'FR'],
+    ['Ελλάδα', 'GR'],
+    ['EL', 'GR'],
+    ['XI', 'GB'],
+    ['el', 'GR'],
+  ])('%j -> %s', (input, expected) => {
+    expect(toIso3166Alpha2(input)).toBe(expected);
+  });
+
+  it.each([['Atlantis'], ['XX'], [''], [null]])('%j is not a country', (input) => {
+    expect(toIso3166Alpha2(input)).toBeNull();
   });
 });

@@ -33,9 +33,10 @@ vi.mock('../lib/audit.js', () => ({
 const dialect = new PgDialect();
 
 vi.mock('../lib/invoice-number.js', () => ({
-  allocateInvoiceNumber: vi.fn((_tx: unknown, kind: string) => {
+  allocateInvoiceNumber: vi.fn((_tx: unknown, input: { kind: string }) => {
     h.numbers += 1;
-    return Promise.resolve(`${kind === 'invoice' ? 'INV' : 'CN'}-202610-${String(h.numbers)}`);
+    const number = `${input.kind === 'invoice' ? 'INV' : 'CN'}-202610-${String(h.numbers)}`;
+    return Promise.resolve({ number, seriesId: 'ins_1', period: '', value: h.numbers });
   }),
 }));
 
@@ -63,6 +64,7 @@ vi.mock('../config.js', () => ({
 const { FLEET_BILLING_DEMO, fleetBillingDemoSessions, seedFleetBillingDemo } =
   await import('../seed-fleet-billing.js');
 const { allocateInvoiceNumber } = await import('../lib/invoice-number.js');
+const { DEFAULT_INVOICE_NUMBERING } = await import('@evtivity/lib/invoice-number-pattern');
 const { FLEET_USER_PERMISSIONS } = await import('@evtivity/lib');
 
 const NOW = new Date('2026-10-08T12:00:00Z');
@@ -211,11 +213,15 @@ describe('seedFleetBillingDemo', () => {
       'CN-202610-2',
       'INV-202610-3',
     ]);
-    expect(vi.mocked(allocateInvoiceNumber).mock.calls.map((c) => c[1])).toEqual([
+    expect(vi.mocked(allocateInvoiceNumber).mock.calls.map((c) => c[1].kind)).toEqual([
       'invoice',
       'credit_note',
       'invoice',
     ]);
+    // The demo invoices print with the Standard revision, so they use today's default series.
+    for (const call of vi.mocked(allocateInvoiceNumber).mock.calls) {
+      expect(call[1].numbering).toEqual(DEFAULT_INVOICE_NUMBERING);
+    }
   });
 
   it('allocates no number for an invoice a previous run inserted', async () => {

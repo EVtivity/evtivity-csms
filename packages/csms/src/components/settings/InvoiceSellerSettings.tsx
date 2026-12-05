@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ParseKeys } from 'i18next';
 import {
+  COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+  COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
   COMPANY_INVOICE_EMAIL_KEY,
   COMPANY_INVOICE_PHONE_KEY,
   COMPANY_REGISTRATION_NUMBER_KEY,
@@ -81,6 +83,18 @@ const FIELDS: FieldSpec[] = [
     id: 'invoice-seller-phone',
     label: 'settings.invoiceSellerPhone',
     type: 'tel',
+  },
+  {
+    key: COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
+    id: 'invoice-seller-einvoice-endpoint-scheme',
+    label: 'settings.invoiceSellerEndpointScheme',
+    help: 'settings.invoiceSellerEndpointSchemeHelp',
+  },
+  {
+    key: COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+    id: 'invoice-seller-einvoice-endpoint-id',
+    label: 'settings.invoiceSellerEndpointId',
+    help: 'settings.invoiceSellerEndpointIdHelp',
   },
 ];
 
@@ -160,6 +174,9 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
   function errorFor(key: InvoiceSellerSettingKey): string | null {
     if (!submitted || normalized[key] != null) return null;
     if (key === COMPANY_VAT_ID_KEY) return t('settings.invoiceSellerVatIdInvalid');
+    if (key === COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY) {
+      return t('settings.invoiceSellerEndpointSchemeInvalid');
+    }
     if (key === COMPANY_INVOICE_EMAIL_KEY) {
       const trimmed = values[key].trim();
       if (trimmed.length <= INVOICE_SELLER_MAX_LENGTHS[key]) {

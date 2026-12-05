@@ -856,7 +856,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
   'invoice.CreditNote': [
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
-    { name: 'creditNoteNumber', description: 'Credit note number (CN-YYYYMM-NNNN)' },
+    {
+      name: 'creditNoteNumber',
+      description: 'Credit note number, in the credit note pattern of its invoice template',
+    },
     { name: 'invoiceNumber', description: 'Number of the invoice the credit note cancels' },
     { name: 'creditReason', description: 'Reason the operator gave for the credit note' },
     { name: 'issuedAt', description: 'Issued timestamp of the credit note' },
@@ -877,7 +880,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
     { name: 'fleetName', description: 'Fleet the sessions are charged on account of' },
-    { name: 'invoiceNumber', description: 'Invoice number (INV-YYYYMM-NNNN)' },
+    {
+      name: 'invoiceNumber',
+      description: 'Invoice number, in the invoice pattern of its invoice template',
+    },
     {
       name: 'periodLabel',
       description: 'Billed month in the invoice language (e.g. September 2026)',
@@ -897,7 +903,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
     { name: 'fleetName', description: 'Fleet the sessions are charged on account of' },
-    { name: 'creditNoteNumber', description: 'Credit note number (CN-YYYYMM-NNNN)' },
+    {
+      name: 'creditNoteNumber',
+      description: 'Credit note number, in the credit note pattern of its invoice template',
+    },
     { name: 'invoiceNumber', description: 'Number of the invoice the credit note cancels' },
     {
       name: 'periodLabel',
@@ -922,7 +931,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
     { name: 'fleetName', description: 'Fleet the sessions are charged on account of' },
-    { name: 'invoiceNumber', description: 'Number of the overdue invoice (INV-YYYYMM-NNNN)' },
+    {
+      name: 'invoiceNumber',
+      description: 'Number of the overdue invoice, in the invoice pattern of its invoice template',
+    },
     {
       name: 'periodLabel',
       description: 'Billed month in the invoice language (e.g. September 2026)',
@@ -1302,7 +1314,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Fleet user first name' },
     { name: 'lastName', description: 'Fleet user last name' },
     { name: 'fleetName', description: 'Fleet name' },
-    { name: 'invoiceNumber', description: 'Invoice number (INV-YYYYMM-NNNN)' },
+    {
+      name: 'invoiceNumber',
+      description: 'Invoice number, in the invoice pattern of its invoice template',
+    },
     {
       name: 'periodLabel',
       description: 'Billed month in the fleet invoice language (e.g. September 2026)',
@@ -1318,7 +1333,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
   ],
   'invoice.FleetInvoice': [
     { name: 'fleetName', description: 'Fleet name' },
-    { name: 'invoiceNumber', description: 'Invoice number (INV-YYYYMM-NNNN)' },
+    {
+      name: 'invoiceNumber',
+      description: 'Invoice number, in the invoice pattern of its invoice template',
+    },
     {
       name: 'periodLabel',
       description: 'Billed month in the fleet invoice language (e.g. September 2026)',
@@ -1333,7 +1351,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
   ],
   'invoice.FleetCreditNote': [
     { name: 'fleetName', description: 'Fleet name' },
-    { name: 'creditNoteNumber', description: 'Credit note number (CN-YYYYMM-NNNN)' },
+    {
+      name: 'creditNoteNumber',
+      description: 'Credit note number, in the credit note pattern of its invoice template',
+    },
     { name: 'invoiceNumber', description: 'Number of the fleet invoice the credit note cancels' },
     {
       name: 'periodLabel',
@@ -1353,7 +1374,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
   ],
   'invoice.FleetOverdue': [
     { name: 'fleetName', description: 'Fleet name' },
-    { name: 'invoiceNumber', description: 'Number of the overdue invoice (INV-YYYYMM-NNNN)' },
+    {
+      name: 'invoiceNumber',
+      description: 'Number of the overdue invoice, in the invoice pattern of its invoice template',
+    },
     {
       name: 'periodLabel',
       description: 'Billed month in the fleet invoice language (e.g. September 2026)',
@@ -1437,6 +1461,14 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     },
     { name: 'newTaxId', description: 'VAT ID or tax number after the change (empty for none)' },
     { name: 'taxIdRemoved', description: 'True when the change removed the number' },
+    { name: 'taxIdChanged', description: 'True when the VAT ID or tax number changed' },
+    {
+      name: 'previousCountry',
+      description: 'Billing country before the change (empty for none or when it did not change)',
+    },
+    { name: 'newCountry', description: 'Billing country after the change (empty for none)' },
+    { name: 'countryChanged', description: 'True when the billing country changed' },
+    { name: 'reverseCharge', description: 'True when reverse charge is on for the fleet' },
     { name: 'changedBy', description: 'Name of the user who changed it' },
     { name: 'fleetUrl', description: 'Link to the fleet Billing tab in the CSMS (no token)' },
   ],

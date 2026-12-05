@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  DEPLOYMENT_SECRET_KEYS,
   DEPLOYMENT_SETTING_KEYS,
   DEPLOYMENT_SETTING_PREFIXES,
   isDeploymentSetting,
@@ -45,6 +46,24 @@ describe('setting ownership', () => {
     ]) {
       expect(isDeploymentSetting(key), key).toBe(false);
     }
+  });
+
+  // Security review AU-L2 (owner decision 2026-12-04).
+  it('writes only the listed deployment secrets, never sso, server managed or unknown ones', () => {
+    for (const key of [
+      'sso.certEnc',
+      'pnc.local.caEnc',
+      'notifications.webhookSigningSecretEnc',
+      'sim.hologram.apiKeyEnc',
+      'paymentTerminals.idtech.apiKeyEnc',
+      's3.someFutureSecretEnc',
+      'mobile.someFutureSecretEnc',
+      'anything.newEnc',
+    ]) {
+      expect(isDeploymentSetting(key), key).toBe(false);
+    }
+    for (const key of DEPLOYMENT_SECRET_KEYS) expect(isDeploymentSetting(key), key).toBe(true);
+    expect(DEPLOYMENT_SECRET_KEYS.size).toBe(20);
   });
 
   it('lists exact keys and dotted prefixes only', () => {

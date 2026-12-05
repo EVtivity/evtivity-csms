@@ -40,6 +40,23 @@ describe('AI tool policy and catalog', () => {
     expect(policyCoverageProblems(AI_OPERATIONS, AI_TOOL_POLICY)).toEqual([]);
   });
 
+  // Security review AF-M1 and AF-L1 (owner decision 2026-12-04).
+  it('never offers fleet membership, the e-invoice downloads or the driver opt-in as a tool', () => {
+    for (const op of [
+      'addFleetDriver',
+      'downloadInvoiceEInvoice',
+      'portalDownloadInvoiceEInvoice',
+      'portalUpdateEInvoiceOptIn',
+    ]) {
+      expect(toolPolicy(op).exposure, op).toBe('never');
+      expect(AI_TOOL_POLICY[op], op).toBeDefined();
+      expect(
+        AI_TOOL_CATALOG.some((tool) => tool.operationId === op),
+        op,
+      ).toBe(false);
+    }
+  });
+
   it('TC-AI-T-01 reports a missing entry, a stale entry and a method mismatch', () => {
     const ops = [
       { operationId: 'newRoute', method: 'GET' as const, path: '/v1/new' },

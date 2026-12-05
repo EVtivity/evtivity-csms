@@ -145,6 +145,8 @@ export interface InvoiceLabels {
   pageNumber: string;
   /** Printed next to a payment QR code that is not an EPC code. */
   paymentQrFallbackHint: string;
+  /** Printed on a reverse charge invoice (VAT Directive Art. 226(11a), § 14a Abs. 5 UStG). */
+  reverseChargeNote: string;
 }
 
 export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
@@ -222,6 +224,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     listSubtotal: 'Subtotal before discounts',
     pageNumber: 'Page {page} of {pages}',
     paymentQrFallbackHint: 'Scan the QR code to pay.',
+    reverseChargeNote: 'Reverse charge: the recipient is liable for the VAT.',
     columns: {
       description: 'DESCRIPTION',
       date: 'DATE',
@@ -328,6 +331,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     listSubtotal: 'Zwischensumme vor Rabatten',
     pageNumber: 'Seite {page} von {pages}',
     paymentQrFallbackHint: 'QR-Code scannen, um zu bezahlen.',
+    reverseChargeNote: 'Steuerschuldnerschaft des Leistungsempfängers',
     columns: {
       description: 'BESCHREIBUNG',
       date: 'DATUM',
@@ -432,6 +436,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     listSubtotal: 'Subtotal antes de descuentos',
     pageNumber: 'Página {page} de {pages}',
     paymentQrFallbackHint: 'Escanee el código QR para pagar.',
+    reverseChargeNote: 'Inversión del sujeto pasivo',
     columns: {
       description: 'DESCRIPCIÓN',
       date: 'FECHA',
@@ -534,6 +539,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     listSubtotal: '折扣前小计',
     pageNumber: '第 {page} 页，共 {pages} 页',
     paymentQrFallbackHint: '扫描二维码付款。',
+    reverseChargeNote: '反向征收（Reverse charge）：由收票方缴纳增值税。',
     columns: {
       description: '描述',
       date: '日期',
@@ -636,6 +642,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     listSubtotal: '折扣前小計',
     pageNumber: '第 {page} 頁，共 {pages} 頁',
     paymentQrFallbackHint: '掃描 QR 碼付款。',
+    reverseChargeNote: '反向課稅（Reverse charge）：由買受人繳納加值稅。',
     columns: {
       description: '描述',
       date: '日期',
@@ -695,6 +702,29 @@ export function describeLineItem(
   description: string,
   metadata: unknown,
 ): string {
+  const summary = describeLineSummary(labels, description, metadata);
+  // A fleet invoice line names the station; its driver heads the group.
+  const place = lineItemPlace(metadata);
+  return place !== '' ? `${summary} · ${place}` : summary;
+}
+
+/**
+ * The site and station a fleet invoice charging session line recorded at
+ * issue; empty on every other line.
+ */
+export function lineItemPlace(metadata: unknown): string {
+  if (metadata == null || typeof metadata !== 'object') return '';
+  const meta = metadata as Record<string, unknown>;
+  if (meta['kind'] !== 'session') return '';
+  return typeof meta['stationName'] === 'string' ? meta['stationName'] : '';
+}
+
+/** What the line bills, without the place: the session with date and kWh, or the fee. */
+export function describeLineSummary(
+  labels: InvoiceLabels,
+  description: string,
+  metadata: unknown,
+): string {
   if (metadata == null || typeof metadata !== 'object') return description;
   const meta = metadata as Record<string, unknown>;
   const kind = meta['kind'];
@@ -712,10 +742,7 @@ export function describeLineItem(
       : new Intl.DateTimeFormat(labels.locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(
           parsed,
         );
-    const session = labels.session.replace('{date}', date).replace('{kwh}', kwh);
-    // A fleet invoice line names the station; its driver heads the group.
-    const station = typeof meta['stationName'] === 'string' ? meta['stationName'] : '';
-    return station !== '' ? `${session} · ${station}` : session;
+    return labels.session.replace('{date}', date).replace('{kwh}', kwh);
   }
 
   if (!isComponentKind(kind)) return description;

@@ -736,7 +736,9 @@ describe('Portal auth routes - handler logic', () => {
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ success: true });
       expect(isNotNull).toHaveBeenCalledWith('drivers.password_hash');
-      expect(sourceFilter()).toHaveLength(0);
+      // The origin only widens the reset to an unverified self-registered
+      // address (security review AU-M1); it never replaces the password check.
+      expect(sourceFilter()).toEqual([['drivers.source', 'portal']]);
       expect(db.insert).not.toHaveBeenCalled();
     });
 
@@ -749,6 +751,9 @@ describe('Portal auth routes - handler logic', () => {
           email: 'john@example.com',
           language: 'en',
           phone: null,
+          emailVerified: true,
+          registrationSource: 'admin',
+          emailSetByOperator: false,
         },
       ]);
       const response = await app.inject({
@@ -874,6 +879,7 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
+          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({
@@ -914,6 +920,7 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
+          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({
@@ -951,6 +958,7 @@ describe('Portal auth routes - handler logic', () => {
           billingState: null,
           billingZip: '10115',
           billingCountry: 'Germany',
+          einvoiceOptIn: true,
         },
       ]);
       const response = await app.inject({
@@ -969,6 +977,7 @@ describe('Portal auth routes - handler logic', () => {
         billingCountry: 'Germany',
       });
       expect(body).not.toHaveProperty('billingCity');
+      expect(body.einvoiceOptIn).toBe(true);
     });
 
     it('returns no billing address while Fleets is off', async () => {
@@ -996,6 +1005,7 @@ describe('Portal auth routes - handler logic', () => {
             billingState: null,
             billingZip: '10115',
             billingCountry: 'Germany',
+            einvoiceOptIn: false,
           },
         ]);
         const response = await app.inject({
@@ -1029,6 +1039,7 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
+          einvoiceOptIn: false,
         },
       ]);
       vi.mocked(resolveAccountBilling).mockResolvedValueOnce({
@@ -1223,6 +1234,7 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
+          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({
@@ -1339,6 +1351,7 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
+          einvoiceOptIn: false,
         },
       ]);
       const response = await csrfApp.inject({

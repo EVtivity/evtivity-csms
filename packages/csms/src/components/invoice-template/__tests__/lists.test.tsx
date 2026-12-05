@@ -3,7 +3,10 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
+import {
+  DEFAULT_INVOICE_DOCUMENTS,
+  defaultInvoiceColumn,
+} from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 
 vi.mock('react-i18next', () => ({
@@ -21,12 +24,15 @@ afterEach(cleanup);
 const doc = (): InvoiceTemplateDocument => structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic);
 
 describe('BlockList', () => {
-  it('locks the § 14 blocks and hides another one', () => {
+  it('hides any block, the rules profile decides what the invoice needs', () => {
     const onChange = vi.fn();
     render(<BlockList document={doc()} onChange={onChange} />);
     const totals = within(screen.getByTestId('invoice-block-totals')).getByRole('checkbox');
-    expect(totals).toHaveProperty('disabled', true);
-    expect(screen.getAllByText('invoiceTemplates.lockedBlock').length).toBeGreaterThan(0);
+    expect(totals).toHaveProperty('disabled', false);
+    fireEvent.click(totals);
+    const hidden = onChange.mock.calls[0]?.[0] as InvoiceTemplateDocument;
+    expect(hidden.blocks.find((b) => b.type === 'totals')?.visible).toBe(false);
+    onChange.mockClear();
     const intro = within(screen.getByTestId('invoice-block-introText')).getByRole('checkbox');
     fireEvent.click(intro);
     const next = onChange.mock.calls[0]?.[0] as InvoiceTemplateDocument;
@@ -49,38 +55,44 @@ describe('BlockList', () => {
 });
 
 describe('ColumnList', () => {
-  it('locks the § 14 columns and adds another at the end', () => {
+  it('removes any column and adds another at the end', () => {
     const onChange = vi.fn();
     render(<ColumnList document={doc()} onChange={onChange} />);
     const net = within(screen.getByTestId('invoice-column-net')).getByRole('checkbox');
-    expect(net).toHaveProperty('disabled', true);
+    expect(net).toHaveProperty('disabled', false);
+    fireEvent.click(net);
+    const removed = onChange.mock.calls[0]?.[0] as InvoiceTemplateDocument;
+    expect(removed.columns.map((c) => c.key)).not.toContain('net');
+    onChange.mockClear();
     fireEvent.click(within(screen.getByTestId('invoice-column-date')).getByRole('checkbox'));
     const next = onChange.mock.calls[0]?.[0] as InvoiceTemplateDocument;
-    expect(next.columns.at(-1)).toBe('date');
+    expect(next.columns.at(-1)?.key).toBe('date');
   });
 
-  it('removes an unlocked column', () => {
+  it('removes the unit price column', () => {
     const onChange = vi.fn();
     render(<ColumnList document={doc()} onChange={onChange} />);
     fireEvent.click(within(screen.getByTestId('invoice-column-unitPrice')).getByRole('checkbox'));
     const next = onChange.mock.calls[0]?.[0] as InvoiceTemplateDocument;
-    expect(next.columns).not.toContain('unitPrice');
+    expect(next.columns.map((c) => c.key)).not.toContain('unitPrice');
   });
 
   it('allows no more than 10 columns', () => {
     const full = doc();
-    full.columns = [
-      'description',
-      'quantity',
-      'taxRate',
-      'net',
-      'date',
-      'startTime',
-      'endTime',
-      'duration',
-      'site',
-      'station',
-    ];
+    full.columns = (
+      [
+        'description',
+        'quantity',
+        'taxRate',
+        'net',
+        'date',
+        'startTime',
+        'endTime',
+        'duration',
+        'site',
+        'station',
+      ] as const
+    ).map(defaultInvoiceColumn);
     render(<ColumnList document={full} onChange={vi.fn()} />);
     expect(screen.getByText('invoiceTemplates.columnsMax')).toBeTruthy();
     const evse = within(screen.getByTestId('invoice-column-evse')).getByRole('checkbox');

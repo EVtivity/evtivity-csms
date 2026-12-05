@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { taxBreakdownWithGross } from '@evtivity/lib';
+import {
+  DEFAULT_INVOICE_NUMBERING,
+  invoiceNumberDateParts,
+  renderInvoiceNumber,
+} from '@evtivity/lib/invoice-number-pattern';
+import type { InvoiceNumbering } from '@evtivity/lib/invoice-number-pattern';
 import type { InvoiceDetail } from './invoice.service.js';
 import type { InvoiceRenderDetail } from './invoice-layout-renderer.js';
 import type { FleetBillTo } from './invoice-bill-to.js';
@@ -25,6 +31,7 @@ type Line = InvoiceDetail['lineItems'][number];
 
 const ISSUED = new Date('2026-06-04T12:00:00Z');
 const DUE = new Date('2026-06-18T12:00:00Z');
+const CREDITED_ISSUED = new Date('2026-05-31T12:00:00Z');
 
 function session(n: number, driverName: string, driverId: string | null): Line['metadata'] {
   const started = new Date(Date.UTC(2026, 4, 3 + (n % 25), 8 + (n % 9), 15));
@@ -98,7 +105,14 @@ export interface InvoiceSample {
 
 const PERIOD = { start: '2026-05-03T08:15:00.000Z', end: '2026-05-28T17:40:00.000Z' };
 
-export function sampleInvoiceDetail(kind: InvoiceSampleKind, currency: string): InvoiceSample {
+export function sampleInvoiceDetail(
+  kind: InvoiceSampleKind,
+  currency: string,
+  numbering: InvoiceNumbering = DEFAULT_INVOICE_NUMBERING,
+): InvoiceSample {
+  // Sample numbers in the template's own patterns, dated in UTC like the sample.
+  const sampleNumber = (pattern: string, at: Date, value: number): string =>
+    renderInvoiceNumber(pattern, invoiceNumberDateParts(at, 'UTC'), value);
   const fleetLike = kind === 'fleet' || kind === 'member';
   const count = kind === 'long' ? 40 : kind === 'small' ? 1 : kind === 'fleet' ? 6 : 3;
   const lines: Line[] = Array.from({ length: count }, (_, i) => {
@@ -145,7 +159,10 @@ export function sampleInvoiceDetail(kind: InvoiceSampleKind, currency: string): 
     detail: {
       invoice: {
         id: 'inv_sample',
-        invoiceNumber: kind === 'creditNote' ? 'CN-202606-0001' : 'INV-202606-0001',
+        invoiceNumber:
+          kind === 'creditNote'
+            ? sampleNumber(numbering.creditNotePattern, ISSUED, 1)
+            : sampleNumber(numbering.invoicePattern, ISSUED, 1),
         driverId: kind === 'fleet' ? null : 'drv_s1',
         status: 'issued',
         kind: kind === 'creditNote' ? 'credit_note' : 'invoice',
@@ -185,8 +202,8 @@ export function sampleInvoiceDetail(kind: InvoiceSampleKind, currency: string): 
         kind === 'creditNote'
           ? {
               id: 'inv_credited',
-              invoiceNumber: 'INV-202605-0042',
-              issuedAt: new Date('2026-05-31T12:00:00Z'),
+              invoiceNumber: sampleNumber(numbering.invoicePattern, CREDITED_ISSUED, 42),
+              issuedAt: CREDITED_ISSUED,
               paidAt: null,
             }
           : null,

@@ -16,6 +16,10 @@ import {
 import { getInvoice } from '@evtivity/services/invoice.service';
 import type { InvoiceDetail } from '@evtivity/services/invoice.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
+import { decidedEInvoiceFormat, invoiceFileStem } from '@evtivity/services/einvoice-store';
+import { INVOICE_DOWNLOADS_PER_MINUTE, perUserRateLimit } from '../../lib/per-user-rate-limit.js';
+import { EINVOICE_FORMATS } from '@evtivity/lib/einvoice-countries';
+import { sendEInvoice } from '../../lib/einvoice-download.js';
 import { getObjectStorage } from '../../services/storage.service.js';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { ID_PARAMS } from '../../lib/id-validation.js';
@@ -177,6 +181,12 @@ const portalInvoiceDetail = portalInvoiceItem
         'On a member invoice: the bill-to block at issue (name, address, email). Null on ordinary driver invoices, which bill the driver by name and email',
       ),
     creditReason: z.string().nullable().describe('On a credit note: the reason given'),
+    einvoiceFormat: z
+      .enum(EINVOICE_FORMATS)
+      .nullable()
+      .describe(
+        'The e-invoice decided at issue (GET /v1/portal/invoices/:id/einvoice downloads it); null for none',
+      ),
     lineItems: z.array(portalInvoiceLine).describe('Line items'),
     taxBreakdown: z.array(portalInvoiceTaxLine).describe('Net, tax and gross per tax rate'),
     creditedInvoice: portalInvoiceReference
@@ -230,6 +240,7 @@ export function toPortalInvoiceDetail(
     createdAt: invoice.createdAt,
     billTo: memberInvoice ? (invoice.billTo as Record<string, unknown> | null) : null,
     creditReason: invoice.creditReason,
+    einvoiceFormat: decidedEInvoiceFormat(detail.snapshot),
     lineItems: detail.lineItems.map((line): PortalInvoiceLine => {
       const meta = (line.metadata ?? {}) as Record<string, unknown>;
       return {
@@ -374,6 +385,9 @@ export function portalInvoiceRoutes(app: FastifyInstance): void {
     '/portal/invoices/:id/pdf',
     {
       onRequest: [app.authenticateDriver],
+      config: {
+        rateLimit: perUserRateLimit('portal-invoice-pdf', INVOICE_DOWNLOADS_PER_MINUTE),
+      },
       schema: {
         tags: ['Portal Invoices'],
         summary: 'Download one of the driver invoices as a PDF',
@@ -396,8 +410,48 @@ export function portalInvoiceRoutes(app: FastifyInstance): void {
       const pdf = await generateInvoicePdf(detail, { loadStorage: getObjectStorage });
       await reply
         .header('Content-Type', 'application/pdf')
-        .header('Content-Disposition', `attachment; filename="${detail.invoice.invoiceNumber}.pdf"`)
+        .header(
+          'Content-Disposition',
+          `attachment; filename="${invoiceFileStem(detail.invoice.invoiceNumber)}.pdf"`,
+        )
         .send(pdf);
+    },
+  );
+  app.get(
+    '/portal/invoices/:id/einvoice',
+    {
+      onRequest: [app.authenticateDriver],
+      config: {
+        rateLimit: perUserRateLimit('portal-invoice-einvoice', INVOICE_DOWNLOADS_PER_MINUTE),
+      },
+      schema: {
+        tags: ['Portal Invoices'],
+        summary: 'Download the e-invoice of one of the driver invoices',
+        description:
+          "The e-invoice decided at issue for an invoice or credit note of the signed-in driver (ZUGFeRD PDF or XRechnung XML), the same stored file the operator downloads. An invoice without one answers 404 EINVOICE_NOT_AVAILABLE; missing invoice data 422 EINVOICE_DATA_INCOMPLETE. Another driver's invoice, a fleet invoice and an unknown id answer 404 INVOICE_NOT_FOUND.",
+        operationId: 'portalDownloadInvoiceEInvoice',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(portalInvoiceParams),
+        response: {
+          404: errorWith('Invoice not found, or it has no e-invoice', [
+            ERROR_CODES.INVOICE_NOT_FOUND,
+            ERROR_CODES.EINVOICE_NOT_AVAILABLE,
+          ]),
+          422: errorWith('The invoice misses data the e-invoice needs', [
+            ERROR_CODES.EINVOICE_DATA_INCOMPLETE,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { driverId } = request.user as DriverJwtPayload;
+      const { id } = request.params as z.infer<typeof portalInvoiceParams>;
+      const detail = await loadDriverInvoice(driverId, id);
+      if (detail == null) {
+        await reply.status(404).send(invoiceNotFound);
+        return;
+      }
+      await sendEInvoice(reply, detail, decidedEInvoiceFormat(detail.snapshot));
     },
   );
 }

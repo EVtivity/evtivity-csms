@@ -24,6 +24,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
+import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
 import { createId } from '../lib/id.js';
 import { chargingStations, sites, stationUnits } from './assets.js';
@@ -81,6 +82,9 @@ export const drivers = pgTable(
     proofFailedCount: integer('proof_failed_count').notNull().default(0),
     proofLockedUntil: timestamp('proof_locked_until', { withTimezone: true }),
     emailVerified: boolean('email_verified').notNull().default(false),
+    // An operator (or an API key) set the email: an unverified address the
+    // driver did not type never receives a password reset link.
+    emailSetByOperator: boolean('email_set_by_operator').notNull().default(false),
     lastNotificationReadAt: timestamp('last_notification_read_at', { withTimezone: true }),
     // The driver's billing address, the bill-to block of a member invoice (a
     // fleet that invoices each member, features/fleet-billing.md). Null name:
@@ -102,6 +106,9 @@ export const drivers = pgTable(
       (): AnyPgColumn => invoiceTemplates.id,
       { onDelete: 'restrict' },
     ),
+    // The driver asked for an e-invoice with each driver invoice (portal settings).
+    // Written only by the driver e-invoice service.
+    einvoiceOptIn: boolean('einvoice_opt_in').notNull().default(false),
     // The driver's avatar, written only by the driver avatar service:
     // 'generated' with the DiceBear options (@evtivity/lib/account-avatar), or
     // 'image' with the clean S3 object of an uploaded picture. Null: initials.
@@ -566,6 +573,22 @@ export const fleets = pgTable(
     invoiceDiscountPercent: numeric('invoice_discount_percent', { precision: 5, scale: 2 }),
     invoiceDiscountFixedCents: integer('invoice_discount_fixed_cents'),
     invoiceDiscountLabel: varchar('invoice_discount_label', { length: 100 }),
+    // Reverse charge: the fleet's invoices carry no VAT and say the recipient owes
+    // it (VAT Directive Art. 196, 226(11a)); needs the fleet's VAT ID. Written only
+    // by updateFleetBillingProfile (fleet.service.ts).
+    reverseCharge: boolean('reverse_charge').notNull().default(false),
+    // The e-invoice the fleet receives: 'auto' (the country rules decide) or a
+    // format (EINVOICE_FORMAT_CHOICES), and its buyer reference (BT-10, the
+    // Leitweg-ID of a German public buyer).
+    einvoiceFormat: varchar('einvoice_format', { length: 16 })
+      .$type<EInvoiceFormatChoice>()
+      .notNull()
+      .default('auto'),
+    einvoiceBuyerReference: varchar('einvoice_buyer_reference', { length: 100 }),
+    // The fleet's registered e-invoice endpoint (Peppol participant id, BT-49): an
+    // EAS scheme of four digits and the id. Peppol BIS and PINT need it.
+    einvoiceEndpointScheme: varchar('einvoice_endpoint_scheme', { length: 4 }),
+    einvoiceEndpointId: varchar('einvoice_endpoint_id', { length: 100 }),
   },
   (table) => [
     index('idx_fleets_invoice_template_id')
@@ -576,6 +599,19 @@ export const fleets = pgTable(
       sql`(${table.invoiceDiscountKind} IS NULL AND ${table.invoiceDiscountPercent} IS NULL AND ${table.invoiceDiscountFixedCents} IS NULL AND ${table.invoiceDiscountLabel} IS NULL)
         OR (${table.invoiceDiscountKind} = 'percent' AND ${table.invoiceDiscountPercent} BETWEEN 0.01 AND 100 AND ${table.invoiceDiscountFixedCents} IS NULL AND ${table.invoiceDiscountLabel} IS NOT NULL AND length(btrim(${table.invoiceDiscountLabel})) BETWEEN 1 AND 100)
         OR (${table.invoiceDiscountKind} = 'fixed' AND ${table.invoiceDiscountFixedCents} > 0 AND ${table.invoiceDiscountPercent} IS NULL AND ${table.invoiceDiscountLabel} IS NOT NULL AND length(btrim(${table.invoiceDiscountLabel})) BETWEEN 1 AND 100)`,
+    ),
+    check(
+      'fleets_reverse_charge_vat_id_check',
+      sql`NOT ${table.reverseCharge} OR length(btrim(coalesce(${table.billingTaxId}, ''))) > 0`,
+    ),
+    check(
+      'fleets_einvoice_format_check',
+      sql`${table.einvoiceFormat} IN ('auto', 'zugferd', 'xrechnung_cii', 'xrechnung_ubl', 'peppol_bis', 'pint_anz', 'pint_sg', 'jp_pint')`,
+    ),
+    check(
+      'fleets_einvoice_endpoint_check',
+      sql`(${table.einvoiceEndpointScheme} IS NULL AND ${table.einvoiceEndpointId} IS NULL)
+        OR (${table.einvoiceEndpointScheme} ~ '^[0-9]{4}$' AND length(btrim(coalesce(${table.einvoiceEndpointId}, ''))) > 0)`,
     ),
     check(
       'fleets_payment_terms_days_check',

@@ -264,6 +264,12 @@ const unbilledResponse = z
       .describe(
         'True when the fleet has a line discount rule: the totals are before the discount, which the invoice applies when issued',
       ),
+    reverseCharge: z
+      .boolean()
+      .optional()
+      .describe(
+        'True for a reverse charge fleet: the totals and driver totals are the nets at 0 % tax, as the issued invoice bills them',
+      ),
     members: z
       .array(memberTotal)
       .optional()
@@ -384,7 +390,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Generate the fleet invoice of a period',
         description:
-          "Issues the fleet invoice of a calendar month (system timezone): every fleet session billed on account that no invoice billed yet and that ended before the end of the month, with a cost in the company currency, itemized by driver with each session's tax. Sessions that end later roll into the next invoice. The invoice is issued directly (no draft), numbered INV-YYYYMM-NNNN, due after the fleet's payment terms (else the invoice.paymentTermsDays setting), with the bill-to block and language of the fleet billing profile, and claims its sessions in the same transaction. One live invoice per fleet and period: 409 FLEET_INVOICE_PERIOD_EXISTS (credit it to bill the period again); 409 FLEET_INVOICE_NOTHING_TO_BILL when no session qualifies. The invoice is emailed once with its PDF to the fleet billing contacts (invoice.FleetInvoice) and audited (invoice_generated). A fleet invoice spans sites: a user restricted to some sites gets 404 FLEET_NOT_FOUND.",
+          "Issues the fleet invoice of a calendar month (system timezone): every fleet session billed on account that no invoice billed yet and that ended before the end of the month, with a cost in the company currency, itemized by driver with each session's tax. Sessions that end later roll into the next invoice. The invoice is issued directly (no draft), numbered in the invoice pattern of the fleet's template (by default INV-YYYYMM-NNNN), due after the fleet's payment terms (else the invoice.paymentTermsDays setting), with the bill-to block and language of the fleet billing profile, and claims its sessions in the same transaction. One live invoice per fleet and period: 409 FLEET_INVOICE_PERIOD_EXISTS (credit it to bill the period again); 409 FLEET_INVOICE_NOTHING_TO_BILL when no session qualifies. The invoice is emailed once with its PDF to the fleet billing contacts (invoice.FleetInvoice) and audited (invoice_generated). A fleet invoice spans sites: a user restricted to some sites gets 404 FLEET_NOT_FOUND.",
         operationId: 'createFleetInvoice',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),

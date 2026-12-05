@@ -122,9 +122,11 @@ export function layoutPdfFooter(
   doc: PDFKit.PDFDocument,
   footer: string,
   width: number,
+  /** A registered font to use instead of the text's footer font (PDF/A embeds every font). */
+  fontOverride?: string,
 ): PdfFooterLayout {
   if (footer === '') return { text: '', font: 'Helvetica', height: 0, reserve: 0 };
-  const font = registerPdfFooterFont(doc, footer);
+  const font = fontOverride ?? registerPdfFooterFont(doc, footer);
   doc.font(font).fontSize(FOOTER_FONT_SIZE);
   const height = doc.heightOfString(footer, {
     width,

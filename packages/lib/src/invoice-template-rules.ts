@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { INVOICE_LANGUAGES } from './invoice-labels.js';
+import { INVOICE_LINE_TEXT_VARIABLES } from './invoice-line-description.js';
+import { invoiceNumberingProblems } from './invoice-number-pattern.js';
 import { richTextRuns } from './invoice-rich-text.js';
 import type { RichText } from './invoice-rich-text.js';
-import {
-  INVOICE_TEMPLATE_LABEL_KEYS,
-  LOCKED_INVOICE_BLOCKS,
-  LOCKED_SESSION_TABLE_COLUMNS,
-} from './invoice-template-document.js';
+import { invoiceRulesProblems, resolveInvoiceRulesProfile } from './invoice-rules/index.js';
+import type { InvoiceRuleResult, InvoiceTemplateFacts } from './invoice-rules/index.js';
+import { INVOICE_TEMPLATE_LABEL_KEYS } from './invoice-template-document.js';
 import type { InvoiceTemplateDocument } from './invoice-template-document.js';
+import { invoiceColumnWidthProblems } from './invoice-table-layout.js';
 import { flattenTemplate } from './template-safety.js';
 
 /**
@@ -34,7 +35,10 @@ export type InvoiceTextVariable = (typeof INVOICE_TEXT_VARIABLES)[number];
 const TEXT_FIELDS = ['intro', 'closing', 'footer'] as const;
 
 /** The problem codes of a text run, empty when the run is allowed. */
-export function invoiceTextRunProblem(text: string): string | null {
+export function invoiceTextRunProblem(
+  text: string,
+  allowed: readonly string[] = INVOICE_TEXT_VARIABLES,
+): string | null {
   if (!text.includes('{{')) return null;
   let variables: ReadonlySet<string>;
   try {
@@ -45,7 +49,7 @@ export function invoiceTextRunProblem(text: string): string | null {
   }
   if (/\{\{\{/.test(text) || /\{\{&/.test(text)) return 'raw_variable';
   for (const name of variables) {
-    if (!(INVOICE_TEXT_VARIABLES as readonly string[]).includes(name)) return 'unknown_variable';
+    if (!allowed.includes(name)) return 'unknown_variable';
   }
   return null;
 }
@@ -60,24 +64,40 @@ function textProblems(field: string, text: RichText): string[] {
 }
 
 /**
- * Why a document cannot be saved: a locked block hidden, a locked column
- * removed, a blank label, an accent too light for the text drawn in it,
- * seller details left to a letterhead without a letterhead, or a text with a
- * variable or Handlebars feature outside the allowlist.
+ * The rules items the template misses for its profile (the company country's on `auto`),
+ * with what the save knows: an active 0 % tariff and the billing currency.
+ */
+export function templateRulesProblems(
+  document: InvoiceTemplateDocument,
+  companyCountry: string | null,
+  facts: InvoiceTemplateFacts,
+): InvoiceRuleResult[] {
+  return invoiceRulesProblems(
+    document,
+    resolveInvoiceRulesProfile(document.rulesProfile, companyCountry),
+    undefined,
+    facts,
+  );
+}
+
+/**
+ * Why a document cannot be saved: a refuse item of its invoice rules profile
+ * missing, a weighted column too narrow, a custom column without caption or
+ * with a text outside its variables, a blank label, an accent too light for the text drawn in it,
+ * seller details left to a letterhead without a letterhead, a text with a
+ * variable or Handlebars feature outside the allowlist, or a number pattern
+ * with a problem.
  */
 export function templateSaveProblems(
   document: InvoiceTemplateDocument,
   hasLetterhead: boolean,
+  companyCountry: string | null,
+  facts: InvoiceTemplateFacts,
 ): string[] {
-  const problems: string[] = [];
-  for (const block of document.blocks) {
-    if (!block.visible && LOCKED_INVOICE_BLOCKS.includes(block.type)) {
-      problems.push(`locked_block_hidden:${block.type}`);
-    }
-  }
-  for (const column of LOCKED_SESSION_TABLE_COLUMNS) {
-    if (!document.columns.includes(column)) problems.push(`locked_column_missing:${column}`);
-  }
+  const problems = templateRulesProblems(document, companyCountry, facts)
+    .filter((item) => item.blocking)
+    .map((item) => `rules_missing:${item.key}`);
+  problems.push(...invoiceColumnWidthProblems(document.columns));
   // Labels are the printed captions of blocks, columns and titles: none may be blank.
   for (const language of INVOICE_LANGUAGES) {
     const labels = document.labels[language];
@@ -85,6 +105,7 @@ export function templateSaveProblems(
       if (labels[key].trim() === '') problems.push(`label_empty:${language}.${key}`);
     }
   }
+  problems.push(...customColumnProblems(document));
   if (accentHidesText(document)) problems.push('accent_low_contrast');
   if (document.letterheadCarriesSellerDetails && !hasLetterhead) {
     problems.push('seller_details_need_letterhead');
@@ -94,6 +115,25 @@ export function templateSaveProblems(
     for (const field of TEXT_FIELDS) {
       problems.push(...textProblems(`${language}.${field}`, texts[field]));
     }
+  }
+  problems.push(...invoiceNumberingProblems(document.numbering));
+  return problems;
+}
+
+/** The custom column's caption per language and its text with the line variables. */
+function customColumnProblems(document: InvoiceTemplateDocument): string[] {
+  const problems: string[] = [];
+  for (const column of document.columns) {
+    if (column.key !== 'custom') continue;
+    for (const language of INVOICE_LANGUAGES) {
+      if (column.label[language].trim() === '') problems.push(`label_empty:${language}.custom`);
+    }
+    if (column.text.trim() === '') {
+      problems.push('custom_text_empty');
+      continue;
+    }
+    const problem = invoiceTextRunProblem(column.text, INVOICE_LINE_TEXT_VARIABLES);
+    if (problem != null) problems.push(`${problem}:custom.text`);
   }
   return problems;
 }
@@ -125,18 +165,22 @@ export function accentHidesText(document: InvoiceTemplateDocument): boolean {
 }
 
 /**
- * What a save keeps but the operator should know. The empty exemption notes are one warning,
- * naming the languages, and only while a tariff bills at 0 % tax (`zeroRateInUse`).
+ * What a save keeps but the operator should know: the missing warn items of the rules
+ * profile, and the empty exemption notes as one warning naming the languages, only while
+ * a tariff bills at 0 % tax (`facts.zeroRateTariffActive`).
  */
 export function templateSaveWarnings(
   document: InvoiceTemplateDocument,
-  zeroRateInUse: boolean,
+  companyCountry: string | null,
+  facts: InvoiceTemplateFacts,
 ): string[] {
-  const warnings: string[] = [];
+  const warnings = templateRulesProblems(document, companyCountry, facts)
+    .filter((item) => !item.blocking)
+    .map((item) => `rules_warning:${item.key}`);
   const emptyNotes = INVOICE_LANGUAGES.filter(
     (language) => document.texts[language].zeroRateNote.trim() === '',
   );
-  if (zeroRateInUse && emptyNotes.length > 0) {
+  if (facts.zeroRateTariffActive && emptyNotes.length > 0) {
     warnings.push(`zero_rate_note_empty:${emptyNotes.join(',')}`);
   }
   if (document.addressPreset !== 'standard') warnings.push('din_preset_unverified');

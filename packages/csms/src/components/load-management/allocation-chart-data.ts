@@ -82,10 +82,15 @@ function valueAt(points: readonly AllocationPoint[], ms: number): number | null 
   return value;
 }
 
+/** The highest limit a series sent in the range. */
+function peakKw(item: AllocationSeriesItem): number {
+  return item.points.reduce((max, p) => Math.max(max, p.limitKw), 0);
+}
+
 /**
- * The chart series: one step line per station and EVSE series in route order,
- * each held to the range end; past `maxSeries` the rest are summed into one
- * "Other" step line.
+ * The chart series: one step line per station and EVSE series, each held to the
+ * range end; past `maxSeries` the series with the highest peak limits are named
+ * (ties in route order) and the rest are summed into one "Other" step line.
  */
 export function buildAllocationChartData(
   items: readonly AllocationSeriesItem[],
@@ -105,8 +110,14 @@ export function buildAllocationChartData(
     return { name: labelOf(item), other: false, data, points };
   };
   if (items.length <= maxSeries) return items.map(toSeries);
-  const named = items.slice(0, maxSeries - 1).map(toSeries);
-  const rest = items.slice(maxSeries - 1);
+  const ranked = items
+    .map((item, index) => ({ item, index, peak: peakKw(item) }))
+    .sort((a, b) => b.peak - a.peak || a.index - b.index);
+  const named = ranked
+    .slice(0, maxSeries - 1)
+    .sort((a, b) => a.index - b.index)
+    .map((r) => toSeries(r.item));
+  const rest = ranked.slice(maxSeries - 1).map((r) => r.item);
   const times = [
     ...new Set(rest.flatMap((item) => item.points.map((p) => new Date(p.t).getTime()))),
     endMs,

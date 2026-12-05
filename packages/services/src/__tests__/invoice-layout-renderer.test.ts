@@ -9,15 +9,24 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   createLogger: () => ({ warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
+import {
+  DEFAULT_INVOICE_DOCUMENTS,
+  defaultInvoiceColumn,
+  newCustomInvoiceColumn,
+} from '@evtivity/lib/invoice-template-document';
+import type { InvoiceTableColumn } from '@evtivity/lib/invoice-template-document';
+import { layoutInvoiceColumns } from '@evtivity/lib/invoice-table-layout';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { plainRichText } from '@evtivity/lib/invoice-rich-text';
-import { layoutColumns, smallInvoiceApplies } from '../invoice-layout-renderer.js';
+import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
+import { billToDetailLines, smallInvoiceApplies } from '../invoice-layout-renderer.js';
 import { sanitizeLetterheadPdf } from '../invoice-letterhead.js';
-import { pdfContent } from './helpers/pdf-text.js';
+import { pdfContent, pdfTextRuns, pdfTextStyles } from './helpers/pdf-text.js';
+import type { PdfTextRun } from './helpers/pdf-text.js';
 import { renderTestInvoice } from './helpers/render-invoice.js';
 import type { TestRenderOptions } from './helpers/render-invoice.js';
 import { cleanLetterhead } from './helpers/letterhead-fixtures.js';
+import { reverseChargeCase } from './fixtures/einvoice-cases.js';
 import {
   DRIVER_BILL_TO,
   GOLDEN_SETTINGS,
@@ -61,31 +70,12 @@ async function text(c: GoldenCase, options: TestRenderOptions = {}): Promise<str
 }
 
 describe('invoice layout renderer', () => {
-  it('lays the columns out in document order, the description taking the rest', () => {
-    const columns = layoutColumns(['description', 'quantity', 'unitPrice', 'taxRate', 'net']);
-    expect(columns.map((c) => Math.round(c.x))).toEqual([0, 210, 250, 335, 400]);
-    expect(Math.round(columns[0]?.width ?? 0)).toBe(205);
-    const ten = layoutColumns([
-      'description',
-      'date',
-      'station',
-      'driver',
-      'energyKwh',
-      'pricePerKwh',
-      'quantity',
-      'taxRate',
-      'tax',
-      'net',
-    ]);
-    expect(ten[0]?.width).toBeGreaterThanOrEqual(90);
-    const last = ten.at(-1);
-    expect((last?.x ?? 0) + (last?.width ?? 0)).toBeLessThanOrEqual(495.29);
-  });
-
   it('a column order change moves the header labels', async () => {
     const before = await text(goldenCase('driver-aggregated-en'));
     const after = await text(goldenCase('driver-aggregated-en'), {
-      document: doc({ columns: ['net', 'taxRate', 'quantity', 'description'] }),
+      document: doc({
+        columns: (['net', 'taxRate', 'quantity', 'description'] as const).map(defaultInvoiceColumn),
+      }),
     });
     const header = (lines: string[]): string[] =>
       lines.slice(lines.indexOf('DESCRIPTION') - 4, lines.indexOf('DESCRIPTION') + 5);
@@ -110,15 +100,100 @@ describe('invoice layout renderer', () => {
     expect(hidden.join('\n')).not.toContain('Hello Jana');
   });
 
-  it('draws a locked block even when a raw document hides it', async () => {
-    const lines = await text(goldenCase('driver-aggregated-en'), {
+  it.each(['sessionTable', 'taxSummary', 'totals', 'paymentDetails'] as const)(
+    'leaves the hidden block %s out',
+    async (type) => {
+      const marker = {
+        sessionTable: 'DESCRIPTION',
+        taxSummary: 'TAX SUMMARY',
+        totals: 'Subtotal',
+        paymentDetails: 'IBAN',
+      }[type];
+      const shown = await text(goldenCase('driver-aggregated-en'), { payment: BANK });
+      expect(shown.join('\n')).toContain(marker);
+      const lines = await text(goldenCase('driver-aggregated-en'), {
+        payment: BANK,
+        document: doc({
+          blocks: DEFAULT_INVOICE_DOCUMENTS.classic.blocks.map((b) =>
+            b.type === type ? { ...b, visible: false } : b,
+          ),
+        }),
+      });
+      expect(lines.join('\n')).not.toContain(marker);
+    },
+  );
+
+  it('prints the exemption note under the line table when the tax summary is hidden', async () => {
+    const texts = structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic.texts);
+    texts.en.zeroRateNote = 'Exempt under section 4 Nr. 8.';
+    const shown = await text(goldenCase('zero-rate-line'), { document: doc({ texts }) });
+    expect(shown.indexOf('Exempt under section 4 Nr. 8.')).toBeGreaterThan(
+      shown.indexOf('TAX SUMMARY'),
+    );
+    const lines = await text(goldenCase('zero-rate-line'), {
       document: doc({
+        texts,
         blocks: DEFAULT_INVOICE_DOCUMENTS.classic.blocks.map((b) =>
           b.type === 'taxSummary' ? { ...b, visible: false } : b,
         ),
       }),
     });
-    expect(lines).toContain('TAX SUMMARY');
+    expect(lines).not.toContain('TAX SUMMARY');
+    const note = lines.indexOf('Exempt under section 4 Nr. 8.');
+    expect(note).toBeGreaterThan(lines.indexOf('DESCRIPTION'));
+    expect(note).toBeLessThan(lines.indexOf('Subtotal (net)'));
+    expect(lines.filter((l) => l === 'Exempt under section 4 Nr. 8.')).toHaveLength(1);
+    // Without a 0 % line the note is never printed.
+    const taxed = await text(goldenCase('driver-aggregated-en'), {
+      document: doc({
+        texts,
+        blocks: DEFAULT_INVOICE_DOCUMENTS.classic.blocks.map((b) =>
+          b.type === 'taxSummary' ? { ...b, visible: false } : b,
+        ),
+      }),
+    });
+    expect(taxed).not.toContain('Exempt under section 4 Nr. 8.');
+  });
+
+  describe('reverse charge', () => {
+    const hiddenTaxIds = (): InvoiceTemplateDocument => {
+      const texts = structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic.texts);
+      texts.en.zeroRateNote = 'Exempt under section 4 Nr. 8.';
+      return doc({
+        texts,
+        smallInvoiceProfile: true,
+        sellerFields: DEFAULT_INVOICE_DOCUMENTS.classic.sellerFields.map((f) =>
+          f.field === 'vatId' ? { ...f, visible: false } : f,
+        ),
+        recipientFields: DEFAULT_INVOICE_DOCUMENTS.classic.recipientFields.map((f) =>
+          f.field === 'taxId' ? { ...f, visible: false } : f,
+        ),
+      });
+    };
+
+    it('prints the note instead of the exemption note, and both VAT IDs the template hides', async () => {
+      const c = reverseChargeCase();
+      const lines = await text(c, { document: hiddenTaxIds(), reverseCharge: true });
+      const all = lines.join('\n');
+      expect(lines).toContain(INVOICE_LABELS.en.reverseChargeNote);
+      expect(all).not.toContain('Exempt under section 4 Nr. 8.');
+      expect(all).toContain('DE123456789');
+      expect(all).toContain('FR40303265045');
+      const plain = await text(c, { document: hiddenTaxIds() });
+      expect(plain).not.toContain(INVOICE_LABELS.en.reverseChargeNote);
+      expect(plain.join('\n')).not.toContain('FR40303265045');
+      expect(plain.join('\n')).toContain('Exempt under section 4 Nr. 8.');
+    });
+
+    it('prints the note in the invoice language', async () => {
+      const c = reverseChargeCase();
+      const de = {
+        ...c,
+        detail: { ...c.detail, invoice: { ...c.detail.invoice, language: 'de' } },
+      };
+      const lines = await text(de, { reverseCharge: true });
+      expect(lines).toContain(INVOICE_LABELS.de.reverseChargeNote);
+    });
   });
 
   it('falls back to the system document when the recipient does not fit the DIN window', async () => {
@@ -247,6 +322,371 @@ describe('invoice layout renderer', () => {
     },
     30_000,
   );
+});
+
+describe('line table columns', () => {
+  const MARGIN = 50;
+  const weights = goldenCase('table-weights');
+  const custom = goldenCase('custom-column');
+
+  async function render(
+    c: GoldenCase,
+    change: (d: InvoiceTemplateDocument) => InvoiceTemplateDocument,
+  ): Promise<Buffer> {
+    return renderTestInvoice(c.detail, {
+      settings: GOLDEN_SETTINGS,
+      billTo: c.billTo,
+      servicePeriod: c.servicePeriod,
+      document: change(doc()),
+    });
+  }
+
+  const withColumns =
+    (columns: InvoiceTableColumn[]) =>
+    (d: InvoiceTemplateDocument): InvoiceTemplateDocument => ({ ...d, columns });
+
+  it('splits the width by weight and keeps each column inside its box', async () => {
+    const document = weights.document?.(doc()) ?? doc();
+    const pdf = await render(weights, () => document);
+    const boxes = layoutInvoiceColumns(document.columns);
+    const runs = pdfTextRuns(pdf)[0] ?? [];
+    const header = (text: string) => runs.find((r) => r.text === text);
+    const gross = boxes[6];
+    // Gross is left aligned: its header starts at its box.
+    expect(header('GROSS')?.x).toBeCloseTo(MARGIN + (gross?.x ?? 0), 1);
+    // Weights 6 and 3: the description box is twice the amount box.
+    expect((boxes[0]?.width ?? 0) / (boxes[5]?.width ?? 1)).toBeCloseTo(2, 5);
+  });
+
+  it('centers a centered column and right-aligns by default', async () => {
+    const document = weights.document?.(doc()) ?? doc();
+    const pdf = await render(weights, () => document);
+    const box = layoutInvoiceColumns(document.columns)[1];
+    const runs = (pdfTextRuns(pdf)[0] ?? []).filter((r) => r.text === '1');
+    expect(runs.length).toBe(3);
+    const center = MARGIN + (box?.x ?? 0) + (box?.width ?? 0) / 2;
+    // '1' is 5.56 pt wide at 10 pt Helvetica.
+    for (const run of runs) expect(run.x + 2.78).toBeCloseTo(center, 0);
+    const right = await render(weights, (d) => {
+      const changed = weights.document?.(d) ?? d;
+      return {
+        ...changed,
+        columns: changed.columns.map((c) => (c.key === 'quantity' ? { ...c, align: 'right' } : c)),
+      };
+    });
+    const rightRun = (pdfTextRuns(right)[0] ?? []).find((r) => r.text === '1');
+    expect((rightRun?.x ?? 0) + 5.56).toBeCloseTo(MARGIN + (box?.x ?? 0) + (box?.width ?? 0), 0);
+  });
+
+  it('draws a bold column in the bold font and a small column at 9 pt', async () => {
+    const pdf = await render(weights, (d) => weights.document?.(d) ?? d);
+    const styles = pdfTextStyles(pdf)[0] ?? [];
+    const amount = styles.find((s) => s.text === '\u008012.3400');
+    expect(amount?.font).toMatch(/Bold/);
+    expect(amount?.size).toBe(10);
+    const kwh = styles.find((s) => s.text.startsWith('11.345'));
+    expect(kwh?.size).toBe(9);
+    expect(kwh?.font).not.toMatch(/Bold/);
+    const description = styles.find((s) => s.text.startsWith('Charging session May 4'));
+    expect(description?.font).not.toMatch(/Bold/);
+    expect(description?.size).toBe(10);
+  });
+
+  it('prints amounts with the chosen decimals, never fewer than the minor unit, with or without the symbol', async () => {
+    const pdf = await render(
+      weights,
+      withColumns([
+        defaultInvoiceColumn('description'),
+        {
+          ...defaultInvoiceColumn('quantity'),
+          format: { weight: 'regular', size: 'normal', decimals: 2, showUnit: false },
+        },
+        defaultInvoiceColumn('taxRate'),
+        {
+          ...defaultInvoiceColumn('tax'),
+          format: { weight: 'regular', size: 'normal', decimals: 0, showUnit: true },
+        },
+        {
+          ...defaultInvoiceColumn('net'),
+          format: { weight: 'regular', size: 'normal', decimals: 3, showUnit: false },
+        },
+      ]),
+    );
+    const text = pdfContent(pdf).pages[0] ?? [];
+    expect(text).toContain('1.00');
+    expect(text).toContain('\u00802.34');
+    expect(text).toContain('12.340');
+    expect(text).not.toContain('\u00802');
+  });
+
+  it('prints energy with its unit and the tax rate without its percent sign when chosen', async () => {
+    const pdf = await render(
+      weights,
+      withColumns([
+        defaultInvoiceColumn('description'),
+        defaultInvoiceColumn('quantity'),
+        {
+          ...defaultInvoiceColumn('energyKwh'),
+          format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+        },
+        {
+          ...defaultInvoiceColumn('taxRate'),
+          format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+        },
+        defaultInvoiceColumn('net'),
+      ]),
+    );
+    const text = pdfContent(pdf).text;
+    expect(text).toContain('11.35 kWh');
+    const ops = pdfContent(pdf).pages[0] ?? [];
+    // Two lines at 19 % print the bare rate; the tax summary keeps its percent sign.
+    expect(ops.filter((t) => t === '19')).toHaveLength(2);
+    expect(ops.filter((t) => t === '19%')).toHaveLength(1);
+  });
+
+  it('prints the custom column caption of the invoice language and its text with the line facts', async () => {
+    const pdf = await renderTestInvoice(custom.detail, {
+      settings: GOLDEN_SETTINGS,
+      billTo: custom.billTo,
+      servicePeriod: custom.servicePeriod,
+      document: custom.document?.(doc()) ?? doc(),
+    });
+    const text = pdfContent(pdf).text;
+    expect(text).toContain('VORGANG');
+    expect(text).toContain('TX-20002 an DEPOT-02 (Bay B), 09:10 bis 10:07');
+    const english = await render(weights, (d) => custom.document?.(d) ?? d);
+    expect(pdfContent(english).text).toContain('REFERENCE');
+  });
+
+  it('prints a custom text that does not compile as written, with a warn', async () => {
+    warn.mockClear();
+    const pdf = await render(
+      custom,
+      withColumns([
+        defaultInvoiceColumn('description'),
+        { ...newCustomInvoiceColumn(), text: 'Ref {{#if station}}open' },
+        defaultInvoiceColumn('quantity'),
+        defaultInvoiceColumn('taxRate'),
+        defaultInvoiceColumn('net'),
+      ]),
+    );
+    expect(pdfContent(pdf).text).toContain('Ref {{#if station}}open');
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ invoiceId: custom.detail.invoice.id }),
+      'Invoice custom column text not allowed, printed as written',
+    );
+  });
+
+  it('builds the description from the parts and the separator', async () => {
+    const pdf = await render(weights, (d) => ({
+      ...d,
+      description: { parts: ['transactionId', 'tariff', 'driver'], separator: ' / ' },
+    }));
+    expect(pdfContent(pdf).text).toContain('TX-20001 / Standard AC / Jana Weber');
+  });
+});
+
+describe('page number position', () => {
+  async function pageNumberRun(
+    position: InvoiceTemplateDocument['pageNumber']['position'] | null,
+  ): Promise<PdfTextRun> {
+    const c = goldenCase('driver-aggregated-en');
+    const pdf = await renderTestInvoice(c.detail, {
+      settings: GOLDEN_SETTINGS,
+      billTo: c.billTo,
+      servicePeriod: c.servicePeriod,
+      ...(position != null ? { document: doc({ pageNumber: { position } }) } : {}),
+    });
+    const run = pdfTextRuns(pdf)[0]?.find((r) => r.text === 'Page 1 of 1');
+    if (run == null) throw new Error('no page number');
+    return run;
+  }
+
+  it('prints the page number top right by default and in each corner when chosen', async () => {
+    const byDefault = await pageNumberRun(null);
+    const topRight = await pageNumberRun('topRight');
+    const topLeft = await pageNumberRun('topLeft');
+    const bottomLeft = await pageNumberRun('bottomLeft');
+    const bottomRight = await pageNumberRun('bottomRight');
+    expect(topRight).toEqual(byDefault);
+    // A4 is 841.89 pt high: the top band sits above the 50 pt margin, the bottom band below it.
+    for (const top of [topRight, topLeft]) expect(top.y).toBeGreaterThan(800);
+    for (const bottom of [bottomLeft, bottomRight]) expect(bottom.y).toBeLessThan(30);
+    for (const left of [topLeft, bottomLeft]) expect(left.x).toBeCloseTo(50, 0);
+    for (const right of [topRight, bottomRight]) expect(right.x).toBeGreaterThan(450);
+  });
+
+  it('keeps a bottom page number below the footer on every page', async () => {
+    const c = goldenCase('long-40-lines');
+    const pdf = await renderTestInvoice(c.detail, {
+      settings: GOLDEN_SETTINGS,
+      document: doc({ pageNumber: { position: 'bottomRight' } }),
+    });
+    const pages = pdfTextRuns(pdf);
+    expect(pages.length).toBeGreaterThan(1);
+    pages.forEach((runs, i) => {
+      const number = runs.find(
+        (r) => r.text === `Page ${String(i + 1)} of ${String(pages.length)}`,
+      );
+      const footer = runs.find((r) => r.text === 'www.acme.example');
+      expect(number?.y).toBeLessThan(footer?.y ?? 0);
+    });
+  });
+});
+
+describe('seller and recipient fields', () => {
+  type SellerFields = InvoiceTemplateDocument['sellerFields'];
+  type RecipientFields = InvoiceTemplateDocument['recipientFields'];
+  const sellerFields = (change: (fields: SellerFields) => SellerFields = (f) => f): SellerFields =>
+    change(structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic.sellerFields));
+  const recipientFields = (
+    change: (fields: RecipientFields) => RecipientFields = (f) => f,
+  ): RecipientFields => change(structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic.recipientFields));
+  const toFooter =
+    (...names: string[]) =>
+    (fields: SellerFields): SellerFields =>
+      fields.map((f) => (names.includes(f.field) ? { ...f, placement: 'footer' as const } : f));
+  const hide =
+    <T extends { field: string; visible: boolean }>(...names: string[]) =>
+    (fields: T[]): T[] =>
+      fields.map((f) => (names.includes(f.field) ? { ...f, visible: false } : f));
+
+  async function runs(c: GoldenCase, document: InvoiceTemplateDocument): Promise<PdfTextRun[]> {
+    const pdf = await renderTestInvoice(c.detail, {
+      settings: GOLDEN_SETTINGS,
+      billTo: c.billTo,
+      servicePeriod: c.servicePeriod,
+      document,
+    });
+    return pdfTextRuns(pdf).flat();
+  }
+
+  it('moves seller fields to the footer line in list order, beside the footer text', async () => {
+    const c = goldenCase('driver-aggregated-en');
+    const before = await runs(c, doc());
+    expect(before.find((r) => r.text === '+49 30 1234567')?.y).toBeGreaterThan(400);
+    const fields = sellerFields(toFooter('phone', 'registrationNumber'));
+    const after = await runs(c, doc({ sellerFields: fields }));
+    const texts = after.map((r) => r.text);
+    expect(texts).not.toContain('+49 30 1234567');
+    const footerLine = after.find((r) => r.text.includes('+49 30 1234567'));
+    expect(footerLine?.text).toBe('Registration no.: HRB 12345 · +49 30 1234567');
+    expect(footerLine?.y).toBeLessThan(60);
+    const footerText = after.find((r) => r.text === 'www.acme.example');
+    expect(footerText?.y).toBeGreaterThan(footerLine?.y ?? 0);
+    expect(texts).toContain('VAT ID: DE123456789');
+  });
+
+  it('hides and reorders seller fields', async () => {
+    const c = goldenCase('driver-aggregated-en');
+    const fields = sellerFields((f) => {
+      const hidden = hide<SellerFields[number]>('vatId', 'taxNumber')(f);
+      const email = hidden.find((x) => x.field === 'email');
+      return email == null ? hidden : [email, ...hidden.filter((x) => x !== email)];
+    });
+    const texts = (await runs(c, doc({ sellerFields: fields }))).map((r) => r.text);
+    expect(texts).not.toContain('VAT ID: DE123456789');
+    expect(texts.join('\n')).not.toContain('12/345/67890');
+    expect(texts.indexOf('billing@acme.example')).toBeLessThan(texts.indexOf('Hauptstrasse 1'));
+    expect(texts).toContain('Registration no.: HRB 12345');
+  });
+
+  it('never prints the seller tax lines of a small invoice in the footer', async () => {
+    const c = goldenCase('single-session-components');
+    const fields = sellerFields(toFooter('vatId', 'phone'));
+    const texts = (await runs(c, doc({ smallInvoiceProfile: true, sellerFields: fields }))).map(
+      (r) => r.text,
+    );
+    expect(texts.join('\n')).not.toContain('DE123456789');
+    expect(texts).toContain('+49 30 1234567');
+  });
+
+  it('prints no seller field in the footer while the letterhead carries the seller details', async () => {
+    const c = goldenCase('driver-aggregated-en');
+    const fields = sellerFields(toFooter('phone'));
+    const texts = (
+      await runs(c, doc({ letterheadCarriesSellerDetails: true, sellerFields: fields }))
+    ).map((r) => r.text);
+    expect(texts.join('\n')).not.toContain('+49 30 1234567');
+  });
+
+  it('hides and reorders recipient fields', async () => {
+    const c = goldenCase('driver-aggregated-en');
+    const before = (await runs(c, doc())).map((r) => r.text);
+    expect(before.indexOf('Lindenweg 4')).toBeLessThan(before.indexOf('DE'));
+    const fields = recipientFields((f) => {
+      const hidden = hide<RecipientFields[number]>('email')(f);
+      const country = hidden.find((x) => x.field === 'country');
+      return country == null ? hidden : [country, ...hidden.filter((x) => x !== country)];
+    });
+    const texts = (await runs(c, doc({ recipientFields: fields }))).map((r) => r.text);
+    expect(texts).not.toContain('jana@example.com');
+    expect(texts.indexOf('DE')).toBeLessThan(texts.indexOf('Lindenweg 4'));
+    expect(texts).toContain('14467 Potsdam');
+  });
+
+  it('hides the recipient VAT ID and the fleet line', async () => {
+    const fleet = goldenCase('fleet-by-driver');
+    expect((await runs(fleet, doc())).map((r) => r.text)).toContain('VAT ID: DE987654321');
+    const noTaxId = await runs(fleet, doc({ recipientFields: recipientFields(hide('taxId')) }));
+    expect(noTaxId.map((r) => r.text)).not.toContain('VAT ID: DE987654321');
+    const member = goldenCase('member-invoice');
+    const via = 'Charged on account of Northwind';
+    expect((await runs(member, doc())).map((r) => r.text)).toContain(via);
+    const noVia = await runs(member, doc({ recipientFields: recipientFields(hide('viaFleet')) }));
+    expect(noVia.map((r) => r.text)).not.toContain(via);
+  });
+
+  it('builds the recipient lines in the country order, the state line optional', () => {
+    const us = {
+      name: 'Pat Doe',
+      street: '1 Main St',
+      city: 'Austin',
+      state: 'TX',
+      zip: '78701',
+      country: 'US',
+      email: 'pat@example.com',
+      taxId: 'US-1',
+    };
+    const fields = structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic.recipientFields);
+    expect(billToDetailLines(us, fields, INVOICE_LABELS.en, null)).toEqual([
+      '1 Main St',
+      'Austin, TX 78701',
+      'US',
+      'pat@example.com',
+      'VAT ID: US-1',
+    ]);
+    expect(
+      billToDetailLines(
+        us,
+        hide<RecipientFields[number]>('state')(fields),
+        INVOICE_LABELS.en,
+        'Fleet',
+      ),
+    ).toEqual([
+      '1 Main St',
+      'Austin, 78701',
+      'US',
+      'pat@example.com',
+      'VAT ID: US-1',
+      'Charged on account of Fleet',
+    ]);
+    const de = { ...us, city: 'Berlin', zip: '10115', state: 'Berlin', country: 'DE' };
+    expect(billToDetailLines(de, fields, INVOICE_LABELS.en, null).slice(0, 4)).toEqual([
+      '1 Main St',
+      '10115 Berlin',
+      'Berlin',
+      'DE',
+    ]);
+    expect(
+      billToDetailLines(
+        de,
+        hide<RecipientFields[number]>('state')(fields),
+        INVOICE_LABELS.en,
+        null,
+      ),
+    ).not.toContain('Berlin');
+  });
 });
 
 describe('operator text fonts', () => {

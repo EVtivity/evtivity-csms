@@ -1117,10 +1117,18 @@
     "SITE_SIMULATION_RUNNING": "An diesem Standort läuft bereits eine Simulation.",
     "SITE_SIMULATION_UNAVAILABLE": "An diesem Standort kann gerade keine Simulation laufen.",
     "INVOICE_TEMPLATE_NOT_FOUND": "Rechnungsvorlage nicht gefunden",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "Das Nummernmuster könnte eine Nummer vergeben, die ein anderer Nummernkreis oder eine andere Vorlage vergibt. Wählen Sie ein anderes Muster.",
+    "INVOICE_NUMBER_TAKEN": "Die Rechnungsnummer ist bereits vergeben, daher wurde keine Rechnung erstellt. Prüfen Sie die Nummernmuster Ihrer Rechnungsvorlagen.",
+    "INVOICE_NUMBERING_INVALID": "Das Nummernmuster der Rechnungsvorlage ist nicht mehr gültig, daher wurde keine Rechnung erstellt. Öffnen Sie die Vorlage und speichern Sie sie mit einem gültigen Nummernmuster.",
+    "INVOICE_RULES_MISSING": "Der Rechnungsvorlage fehlt, was die Rechnungsregeln ihres Landes verlangen, daher wurde keine Rechnung ausgestellt. Öffnen Sie die Vorlage und prüfen Sie ihre Regelliste.",
+    "EINVOICE_DATA_INCOMPLETE": "Die E-Rechnung konnte nicht erstellt werden, weil Pflichtangaben fehlen, zum Beispiel Ländercode, Anschrift oder USt-IdNr. des Verkäufers oder Empfängers. Die PDF-Rechnung ist nicht betroffen.",
+    "EINVOICE_NOT_AVAILABLE": "Für diese Rechnung gibt es keine E-Rechnung in diesem Format.",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "Für das Reverse-Charge-Verfahren wird die USt-IdNr. der Flotte benötigt. Geben Sie die USt-IdNr. ein und aktivieren Sie dann Reverse Charge.",
     "INVOICE_TEMPLATE_ARCHIVED": "Die Rechnungsvorlage ist archiviert. Stellen Sie sie wieder her, bevor Sie sie ändern.",
     "INVOICE_TEMPLATE_IN_USE": "Die Rechnungsvorlage ist die Standardvorlage, eine Systemvorlage oder einer Flotte oder einem Fahrer zugewiesen und kann nicht archiviert werden.",
     "INVOICE_LETTERHEAD_REJECTED": "Das Briefpapier wurde abgelehnt. Laden Sie ein PDF mit einer oder zwei A4-Seiten ohne Formulare, Links, Skripte, Anhänge oder Verschlüsselung hoch.",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB."
+    "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB.",
+    "FLEET_REVERSE_CHARGE_LOCKED": "Für diese Flotte ist Reverse Charge aktiv. Nur ein Betreiber kann daher ihr Rechnungsland oder ihre USt-IdNr. ändern."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",
@@ -1562,7 +1570,9 @@
     },
     "discountRow": "Rabatt: {{label}}",
     "listSubtotal": "Zwischensumme vor Rabatten",
-    "discountsTotal": "Rabatte"
+    "discountsTotal": "Rabatte",
+    "downloadEInvoice": "E-Rechnung herunterladen",
+    "einvoiceDownloadFailed": "Die E-Rechnung konnte nicht heruntergeladen werden"
   },
   "factorProof": {
     "addFactorHint": "Bestätige deine Identität, bevor du einen zweiten Faktor hinzufügst.",
@@ -1770,5 +1780,13 @@
     "createAndJoin": "Konto erstellen und beitreten",
     "firstNameRequired": "Gib deinen Vornamen ein.",
     "lastNameRequired": "Gib deinen Nachnamen ein."
+  },
+  "einvoice": {
+    "title": "E-Rechnungen",
+    "description": "Erhalten Sie jede Ihrer Rechnungen auch als E-Rechnung: ein PDF mit den Rechnungsdaten darin, das Buchhaltungssoftware lesen kann.",
+    "optIn": "E-Rechnungen erhalten",
+    "help": "Gilt für Rechnungen, die ab jetzt ausgestellt werden. Die E-Rechnung laden Sie auf der Rechnungsseite herunter.",
+    "updated": "E-Rechnungs-Einstellung gespeichert",
+    "updateFailed": "Die E-Rechnungs-Einstellung konnte nicht gespeichert werden"
   }
 }

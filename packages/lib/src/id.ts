@@ -33,6 +33,7 @@ export const ID_PREFIXES = {
   invoice: 'inv',
   invoiceTemplate: 'ivt',
   invoiceTemplateRevision: 'ivr',
+  invoiceNumberSeries: 'ins',
   ocpiPartner: 'opr',
   report: 'rpt',
   firmwareCampaign: 'fwc',

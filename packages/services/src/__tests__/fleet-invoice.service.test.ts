@@ -80,6 +80,21 @@ vi.mock('@evtivity/database', () => ({
   pgConstraintName: (err: unknown) => (err as { constraint_name?: string }).constraint_name,
 }));
 
+const einvoiceStore = vi.hoisted(() => ({
+  generateIssuedEInvoice: vi.fn((_id: string) => Promise.resolve('none' as const)),
+}));
+vi.mock('../einvoice-store.js', () => einvoiceStore);
+// The seller is in France, so the German bill-to fleets of these tests are cross-border.
+vi.mock('../invoice-reverse-charge.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../invoice-reverse-charge.js')>();
+  return {
+    ...actual,
+    reverseChargeAtIssue: vi.fn((_tx: unknown, requested: boolean, buyerCountry: string | null) =>
+      Promise.resolve(actual.decideReverseCharge({ requested, buyerCountry, sellerCountry: 'FR' })),
+    ),
+  };
+});
+
 vi.mock('@evtivity/payments', () => ({
   claimFeeRecordsForInvoice: vi.fn(() => Promise.resolve([])),
   releaseInvoiceFeeRecords: vi.fn(() => Promise.resolve([])),
@@ -190,6 +205,7 @@ beforeEach(() => {
     Promise.resolve({
       invoice: { id: 'inv_9', invoiceNumber: 'INV-202610-0009', totalCents: input.chargedCents },
       lineItems: [],
+      reverseCharge: input.fleet?.reverseCharge === true && input.fleet.memberBilled !== true,
     } as never),
   );
 });
@@ -399,12 +415,38 @@ describe('accountInvoiceDate', () => {
 describe('createFleetInvoice', () => {
   const now = new Date('2026-10-08T10:00:00Z');
 
+  it('reports the driver totals of a reverse charge fleet at 0 % on their net (OD-14)', async () => {
+    h.state.fleet = { ...fleetRow, reverse_charge: true };
+    h.state.candidates = [candidateRow(candidate()), candidateRow(candidate({ id: 'ses_2' }))];
+
+    const result = await createFleetInvoice('flt_1', '2026-09', now);
+
+    const input = vi.mocked(insertInvoiceInTransaction).mock.calls[0]?.[1];
+    expect(input?.chargedCents).toBe(2380);
+    expect(input?.fleet?.reverseCharge).toBe(true);
+    expect(result.drivers.map((d) => [d.netCents, d.taxCents, d.totalCents])).toEqual([
+      [2000, 0, 2000],
+    ]);
+  });
+
+  it('reports the taxed driver totals of a fleet without reverse charge', async () => {
+    h.state.candidates = [candidateRow(candidate()), candidateRow(candidate({ id: 'ses_2' }))];
+
+    const result = await createFleetInvoice('flt_1', '2026-09', now);
+
+    expect(result.drivers.map((d) => [d.netCents, d.taxCents, d.totalCents])).toEqual([
+      [2000, 380, 2380],
+    ]);
+  });
+
   it('issues the invoice of the fleet and period with the bill-to snapshot and terms', async () => {
     h.state.candidates = [candidateRow(candidate()), candidateRow(candidate({ id: 'ses_2' }))];
 
     const result = await createFleetInvoice('flt_1', '2026-09', now);
 
     expect(result.invoice.id).toBe('inv_9');
+    // The e-invoice is generated after the issue committed.
+    expect(einvoiceStore.generateIssuedEInvoice).toHaveBeenCalledWith('inv_9');
     const input = vi.mocked(insertInvoiceInTransaction).mock.calls[0]?.[1];
     expect(input?.issuedAt).toBe(now);
     expect(input).toMatchObject({
@@ -637,6 +679,28 @@ describe('previewFleetInvoice', () => {
     });
     expect(preview.drivers).toHaveLength(1);
     expect(preview.excluded[0]).toMatchObject({ sessionId: 'ses_zero', reason: 'zero_cost' });
+  });
+});
+
+describe('previewFleetInvoice of a reverse charge fleet (review L5)', () => {
+  it('shows the net and no tax, as the issued invoice bills (OD-14)', async () => {
+    h.state.fleet = { ...fleetRow, reverse_charge: true };
+    h.state.candidates = [candidateRow(candidate())];
+    const preview = await previewFleetInvoice('flt_1', '2026-09');
+    expect(preview).toMatchObject({
+      reverseCharge: true,
+      netCents: 1000,
+      taxCents: 0,
+      totalCents: 1000,
+    });
+    expect(preview.drivers[0]).toMatchObject({ netCents: 1000, taxCents: 0, totalCents: 1000 });
+  });
+
+  it('keeps the tax of a fleet without reverse charge', async () => {
+    h.state.fleet = { ...fleetRow, reverse_charge: false };
+    h.state.candidates = [candidateRow(candidate())];
+    const preview = await previewFleetInvoice('flt_1', '2026-09');
+    expect(preview).toMatchObject({ reverseCharge: false, taxCents: 190, totalCents: 1190 });
   });
 });
 

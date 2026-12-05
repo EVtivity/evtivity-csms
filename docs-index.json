@@ -125,6 +125,11 @@
     "description": "Manage driver accounts, tokens, vehicles, and notification preferences."
   },
   {
+    "path": "/docs/csms/e-invoicing",
+    "title": "E-Invoicing",
+    "description": "Structured EN 16931 e-invoices (ZUGFeRD, Factur-X, XRechnung, Peppol BIS, PINT) made from issued invoices, sent by email and offered for download."
+  },
+  {
     "path": "/docs/csms/firmware-updates",
     "title": "Firmware Updates",
     "description": "Create firmware update campaigns to roll out new firmware versions to groups of charging stations, and send signed firmware updates."
@@ -138,6 +143,26 @@
     "path": "/docs/csms/free-vend",
     "title": "Free Vend",
     "description": "Enable free charging at a site without driver identification or payment."
+  },
+  {
+    "path": "/docs/csms/invoice-line-table",
+    "title": "Invoice Line Table",
+    "description": "Choose the columns of the invoice line table, their order, widths, alignment and number formats, what the Description column prints, and a custom text column."
+  },
+  {
+    "path": "/docs/csms/invoice-numbering",
+    "title": "Invoice Numbering",
+    "description": "Set the invoice and credit note number patterns of a template, with date tokens, a counter, counter resets, and a start number."
+  },
+  {
+    "path": "/docs/csms/invoice-rules",
+    "title": "Invoice Rules",
+    "description": "The per-country invoice rules profiles that check every invoice template and every issued invoice for the content the law requires."
+  },
+  {
+    "path": "/docs/csms/invoice-templates",
+    "title": "Invoice Templates",
+    "description": "Shape the invoice and credit note PDFs with templates, assign them to fleets and drivers, and check each change in a live preview."
   },
   {
     "path": "/docs/csms/load-management",

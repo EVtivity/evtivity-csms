@@ -47,6 +47,7 @@ export interface TestRenderOptions {
   billTo?: FleetBillTo;
   servicePeriod?: { start: string; end: string } | null;
   letterhead?: Buffer | null;
+  reverseCharge?: boolean;
 }
 
 /** The snapshot an invoice issued with these settings would hold. */
@@ -113,6 +114,8 @@ export function testSnapshot(
     servicePeriod: options.servicePeriod ?? null,
     statusAtIssue: invoice.status === 'paid' ? 'paid' : 'issued',
     templateRevisionId: null,
+    reverseCharge: options.reverseCharge ?? false,
+    einvoice: null,
   };
 }
 

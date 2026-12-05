@@ -22,8 +22,11 @@ import {
   parseInvoiceDiscountRule,
 } from '@evtivity/lib';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
+import { isEInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
+import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import {
   insertInvoiceInTransaction,
+  reverseChargeLines,
   sessionCostBreakdown,
   sessionSummaryLines,
   type InvoiceTx,
@@ -31,6 +34,8 @@ import {
   type LineDraft,
   type SessionForInvoice,
 } from './invoice.service.js';
+import { generateIssuedEInvoice } from './einvoice-store.js';
+import { reverseChargeAtIssue } from './invoice-reverse-charge.js';
 import { isInvoiceLanguage } from './invoice-labels.js';
 import {
   billToFromDriver,
@@ -105,7 +110,7 @@ export function fleetInvoicePeriod(period: string, timeZone: string): FleetInvoi
  * `period_end`, noon of the period's last day in the timezone, or now when
  * that is still ahead (an on-demand invoice of the current month). Noon keeps
  * the date on the last day in any display timezone within 11 hours and on a
- * DST change day. The invoice number prefix (INV-YYYYMM) follows this date.
+ * DST change day. The date parts of the invoice number follow this date.
  */
 export function accountInvoiceDate(
   mode: InvoiceDateMode,
@@ -169,6 +174,22 @@ export interface FleetForInvoice {
   invoiceDateMode: InvoiceDateMode;
   /** The line discount of the fleet's account invoices, read under the fleet lock. */
   discount?: InvoiceDiscountRule | null;
+  /** Reverse charge on the fleet's own invoices, read under the fleet lock. */
+  reverseCharge?: boolean;
+  /** The e-invoice choice and buyer reference of the fleet's own invoices. */
+  einvoiceFormat?: EInvoiceFormatChoice;
+  einvoiceBuyerReference?: string | null;
+  /** The fleet's registered e-invoice endpoint (Peppol participant id), or null. */
+  einvoiceEndpoint?: { scheme: string; id: string } | null;
+  /** The first billing contact, the e-invoice's buyer electronic address. */
+  billingContactEmail?: string | null;
+}
+
+function endpointOfRow(
+  scheme: string | null,
+  id: string | null,
+): { scheme: string; id: string } | null {
+  return scheme != null && id != null ? { scheme, id } : null;
 }
 
 export function billToFromFleet(fleet: FleetForInvoice): FleetBillTo {
@@ -494,7 +515,9 @@ async function loadFleet(
     SELECT id, name, billing_legal_name, billing_street, billing_city, billing_state,
            billing_zip, billing_country, billing_tax_id, invoice_language, payment_terms_days,
            invoice_date_mode, invoice_discount_kind, invoice_discount_percent::text AS invoice_discount_percent,
-           invoice_discount_fixed_cents, invoice_discount_label
+           invoice_discount_fixed_cents, invoice_discount_label, reverse_charge, einvoice_format,
+           einvoice_buyer_reference, einvoice_endpoint_scheme, einvoice_endpoint_id,
+           billing_contact_emails[1] AS billing_contact_email
     FROM fleets WHERE id = ${fleetId}
     ${lock ? sql`FOR UPDATE` : sql``}
   `)) as unknown as Array<Record<string, unknown>>;
@@ -518,6 +541,13 @@ async function loadFleet(
     paymentTermsDays: row['payment_terms_days'] == null ? null : Number(row['payment_terms_days']),
     invoiceDateMode: row['invoice_date_mode'] === 'period_end' ? 'period_end' : 'run_date',
     discount: discountRuleOfRow(row),
+    reverseCharge: row['reverse_charge'] === true,
+    einvoiceFormat: isEInvoiceFormatChoice(row['einvoice_format'])
+      ? row['einvoice_format']
+      : 'auto',
+    einvoiceBuyerReference: text('einvoice_buyer_reference'),
+    einvoiceEndpoint: endpointOfRow(text('einvoice_endpoint_scheme'), text('einvoice_endpoint_id')),
+    billingContactEmail: text('billing_contact_email'),
   };
 }
 
@@ -831,6 +861,11 @@ export interface FleetInvoicePreview {
    */
   beforeDiscount: boolean;
   /**
+   * True for a reverse charge fleet: the amounts above and per driver are
+   * billed at 0 % on their net, as the issued invoice bills them (OD-14).
+   */
+  reverseCharge: boolean;
+  /**
    * Member invoices of the period: each driver with unbilled member-billed
    * sessions with a cost or a live member invoice of the period, ordered by
    * name. The totals above cover the fleet's own sessions only.
@@ -860,6 +895,21 @@ export async function previewFleetInvoice(
     findMemberPeriodInvoices(db, fleetId, bounds.periodStart),
   ]);
   const plan = planFleetInvoice(candidates, currency, timeZone);
+  // The fleet's own invoice of a reverse charge fleet bills each net at 0 % (OD-14)
+  // when the supply is cross-border, the rule the issue applies.
+  const { applies: reverseCharge } = await reverseChargeAtIssue(
+    db,
+    fleet.reverseCharge === true,
+    billToFromFleet(fleet).country,
+  );
+  const atZeroTax = <T extends { netCents: number; taxCents: number; totalCents: number }>(
+    amounts: T,
+  ): T => (reverseCharge ? { ...amounts, taxCents: 0, totalCents: amounts.netCents } : amounts);
+  const totals = atZeroTax({
+    netCents: plan.netCents,
+    taxCents: plan.taxCents,
+    totalCents: plan.totalCents,
+  });
   const members = await previewMembers(
     planFleetInvoice(memberCandidates, currency, timeZone).drivers,
     memberInvoices,
@@ -872,14 +922,13 @@ export async function previewFleetInvoice(
     currency,
     sessionCount: plan.sessions.length,
     energyWh: plan.energyWh,
-    netCents: plan.netCents,
-    taxCents: plan.taxCents,
-    totalCents: plan.totalCents,
-    drivers: plan.drivers,
+    ...totals,
+    drivers: plan.drivers.map(atZeroTax),
     excluded: plan.excluded.slice(0, FLEET_INVOICE_EXCLUDED_LIMIT),
     excludedCount: plan.excluded.length,
     existingInvoice,
     beforeDiscount: fleet.discount != null,
+    reverseCharge,
     members,
   };
 }
@@ -1122,7 +1171,7 @@ async function issueAccountInvoice(
   const sessionClaimGuard = accountClaimGuard(target);
 
   try {
-    return await db.transaction(async (tx: InvoiceTx) => {
+    const issued = await db.transaction(async (tx: InvoiceTx) => {
       // Generations of one fleet (fleet and member invoices alike) run one
       // after the other; the second sees the first's invoice and claimed sessions.
       const fleet = await loadFleet(tx, fleetId, true);
@@ -1146,34 +1195,53 @@ async function issueAccountInvoice(
       const billTo = driver != null ? billToFromDriver(driver) : billToFromFleet(fleet);
       const issuedLines = discountedLines(plan.lines, fleet.discount ?? null);
       const language = driver != null ? driver.language : fleet.invoiceLanguage;
-      const created: InvoiceWithLineItems = await insertInvoiceInTransaction(tx, {
-        driverId: driver?.id ?? null,
-        currency,
-        // The rule read under the fleet row lock above.
-        lines: issuedLines,
-        chargedCents: plan.totalCents,
-        status: 'issued',
-        paymentTermsDays: fleet.paymentTermsDays,
-        issuedAt: accountInvoiceDate(fleet.invoiceDateMode, bounds, timeZone, now),
-        fleet: {
-          fleetId,
-          periodStart: bounds.periodStart,
-          periodEnd: bounds.periodEnd,
-          billTo: { ...billTo },
-          language: isInvoiceLanguage(language) ? language : 'en',
-          memberBilled: driver != null,
+      const { reverseCharge: billedReverseCharge, ...created } = await insertInvoiceInTransaction(
+        tx,
+        {
+          driverId: driver?.id ?? null,
+          currency,
+          // The rule read under the fleet row lock above.
+          lines: issuedLines,
+          chargedCents: plan.totalCents,
+          status: 'issued',
+          paymentTermsDays: fleet.paymentTermsDays,
+          issuedAt: accountInvoiceDate(fleet.invoiceDateMode, bounds, timeZone, now),
+          fleet: {
+            fleetId,
+            periodStart: bounds.periodStart,
+            periodEnd: bounds.periodEnd,
+            billTo: { ...billTo },
+            language: isInvoiceLanguage(language) ? language : 'en',
+            memberBilled: driver != null,
+            reverseCharge: driver == null && fleet.reverseCharge === true,
+            einvoice:
+              driver == null
+                ? {
+                    format: fleet.einvoiceFormat ?? 'auto',
+                    buyerReference: fleet.einvoiceBuyerReference ?? null,
+                    buyerEndpoint: fleet.einvoiceEndpoint ?? null,
+                    buyerEmail: fleet.billingContactEmail ?? null,
+                  }
+                : null,
+          },
+          sessionClaimGuard,
         },
-        sessionClaimGuard,
-      });
+      );
       const result: FleetInvoiceResult = {
         ...created,
         // What each driver is billed on this invoice, after the discount.
-        drivers: driverTotalsOfLines(plan.drivers, issuedLines),
+        drivers: driverTotalsOfLines(
+          plan.drivers,
+          billedReverseCharge ? reverseChargeLines(issuedLines) : issuedLines,
+        ),
         excluded: plan.excluded.slice(0, FLEET_INVOICE_EXCLUDED_LIMIT),
         excludedCount: plan.excluded.length,
       };
       return result;
     });
+    // After the commit: a failed e-invoice never undoes or delays the issued invoice.
+    await generateIssuedEInvoice(issued.invoice.id);
+    return issued;
   } catch (err) {
     // The claim in insertInvoiceInTransaction found a session another invoice
     // took meanwhile (alreadyInvoicedError).

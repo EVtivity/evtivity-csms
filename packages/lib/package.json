@@ -119,11 +119,32 @@
     "./invoice-labels": {
       "import": "./src/invoice-labels.ts"
     },
+    "./invoice-line-description": {
+      "import": "./src/invoice-line-description.ts"
+    },
+    "./invoice-table-layout": {
+      "import": "./src/invoice-table-layout.ts"
+    },
     "./invoice-template-document": {
       "import": "./src/invoice-template-document.ts"
     },
     "./invoice-number-format": {
       "import": "./src/invoice-number-format.ts"
+    },
+    "./invoice-number-pattern": {
+      "import": "./src/invoice-number-pattern.ts"
+    },
+    "./einvoice-countries": {
+      "import": "./src/einvoice-countries.ts"
+    },
+    "./country": {
+      "import": "./src/country.ts"
+    },
+    "./vat-id-format": {
+      "import": "./src/vat-id-format.ts"
+    },
+    "./invoice-rules": {
+      "import": "./src/invoice-rules/index.ts"
     },
     "./invoice-rich-text": {
       "import": "./src/invoice-rich-text.ts"

@@ -157,6 +157,12 @@
     "./pdf-inspect": {
       "import": "./src/pdf-inspect.ts"
     },
+    "./invoice-reverse-charge": {
+      "import": "./src/invoice-reverse-charge.ts"
+    },
+    "./invoice-rules-guard": {
+      "import": "./src/invoice-rules-guard.ts"
+    },
     "./invoice-snapshot": {
       "import": "./src/invoice-snapshot.ts"
     },
@@ -165,6 +171,9 @@
     },
     "./invoice-render": {
       "import": "./src/invoice-render.ts"
+    },
+    "./einvoice-store": {
+      "import": "./src/einvoice-store.ts"
     },
     "./invoice-pdf-store": {
       "import": "./src/invoice-pdf-store.ts"

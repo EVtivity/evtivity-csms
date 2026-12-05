@@ -266,6 +266,7 @@ describe('GET /fleets/:id/billing/unbilled', () => {
     excludedCount: 1,
     existingInvoice: null,
     beforeDiscount: false,
+    reverseCharge: false,
     members: [
       {
         driverId: 'drv_000000000002',
@@ -872,6 +873,7 @@ describe('fleet users (access scope fleets)', () => {
       excludedCount: 1,
       existingInvoice: null,
       beforeDiscount: false,
+      reverseCharge: false,
       members: [
         {
           driverId: 'drv_000000000002',

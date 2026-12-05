@@ -42,6 +42,7 @@
     "octt:cs:1.6": "node --env-file-if-exists=.env --import tsx packages/octt/src/cs-cli.ts --version ocpp1.6",
     "test": "vitest run --config vitest.workspace.ts",
     "test:integration": "vitest run --config vitest.integration.ts",
+    "test:einvoice": "EINVOICE_VALIDATION=1 vitest run --config vitest.workspace.ts --project @evtivity/einvoice-validation",
     "test:release": "bash scripts/release-version.test.sh && bash scripts/release-build.test.sh",
     "lint": "node scripts/lint.mjs",
     "typecheck": "tsc -b && node scripts/typecheck-e2e.mjs",

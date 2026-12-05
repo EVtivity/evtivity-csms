@@ -30,6 +30,10 @@ import {
   useTemplateOptions,
 } from '@/components/invoice-template/use-template-options';
 import { FleetDiscountFields } from './FleetDiscountFields';
+import { FleetEInvoiceFields, FleetEInvoiceSummary } from './FleetEInvoiceFields';
+import type { EInvoiceForm } from './FleetEInvoiceFields';
+import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
+import { vatIdFormatProblem } from '@evtivity/lib/vat-id-format';
 
 /** The fleet billing profile as the API returns it on the fleet. */
 export interface FleetBillingProfile {
@@ -50,6 +54,11 @@ export interface FleetBillingProfile {
   invoiceDiscountPercent: string | null;
   invoiceDiscountFixedCents: number | null;
   invoiceDiscountLabel: string | null;
+  reverseCharge: boolean;
+  einvoiceFormat: EInvoiceFormatChoice;
+  einvoiceBuyerReference: string | null;
+  einvoiceEndpointScheme?: string | null;
+  einvoiceEndpointId?: string | null;
 }
 
 /** The date of the fleet's account invoices: the issue day or the last day of the billed month. */
@@ -84,6 +93,7 @@ interface FormState {
   invoiceDateMode: InvoiceDateMode;
   templateId: string;
   discount: DiscountForm;
+  einvoice: EInvoiceForm;
 }
 
 /** Splits the contacts field (one per line, or comma or semicolon separated). */
@@ -110,6 +120,13 @@ function toForm(fleet: FleetBillingProfileCardProps['fleet']): FormState {
     invoiceDateMode: fleet.invoiceDateMode === 'period_end' ? 'period_end' : 'run_date',
     templateId: fleet.invoiceTemplateId ?? '',
     discount: discountFormFrom(fleet),
+    einvoice: {
+      format: fleet.einvoiceFormat ?? 'auto',
+      buyerReference: fleet.einvoiceBuyerReference ?? '',
+      endpointScheme: fleet.einvoiceEndpointScheme ?? '',
+      endpointId: fleet.einvoiceEndpointId ?? '',
+      reverseCharge: fleet.reverseCharge === true,
+    },
   };
 }
 
@@ -153,7 +170,8 @@ export function FleetBillingProfileCard({
   });
 
   const contacts = parseContactEmails(form.contacts);
-  const errors: Partial<Record<'contacts' | 'paymentTerms', string>> = {};
+  const errors: Partial<Record<'contacts' | 'paymentTerms' | 'reverseCharge' | 'taxId', string>> =
+    {};
   if (contacts.some((e) => !EMAIL_PATTERN.test(e))) {
     errors.contacts = t('fleets.billingProfile.contactsInvalid');
   } else if (contacts.length > MAX_BILLING_CONTACTS) {
@@ -171,6 +189,23 @@ export function FleetBillingProfileCard({
     errors.paymentTerms = t('fleets.billingProfile.paymentTermsInvalid', {
       max: MAX_PAYMENT_TERMS_DAYS,
     });
+  }
+
+  // The API checks the same format when the VAT ID or the country is saved (OD-20).
+  const taxIdChanged =
+    form.taxId.trim() !== (fleet.billingTaxId ?? '') ||
+    form.country.trim() !== (fleet.billingCountry ?? '');
+  const taxIdFormat =
+    form.taxId.trim() !== '' ? vatIdFormatProblem(form.taxId, textOrNull(form.country)) : null;
+  if (taxIdChanged && taxIdFormat != null) {
+    errors.taxId =
+      taxIdFormat.billingCountry != null
+        ? t('fleets.billingProfile.taxIdCountryMismatch', { country: taxIdFormat.country })
+        : t('fleets.billingProfile.taxIdFormatInvalid', { country: taxIdFormat.country });
+  }
+
+  if (!managerMode && form.einvoice.reverseCharge && form.taxId.trim() === '') {
+    errors.reverseCharge = t('errors.FLEET_REVERSE_CHARGE_NEEDS_VAT_ID');
   }
 
   const discountInvalid = !managerMode && Object.keys(discount.errors).length > 0;
@@ -199,6 +234,10 @@ export function FleetBillingProfileCard({
       billingCountry: textOrNull(form.country),
       billingTaxId: textOrNull(form.taxId),
       invoiceLanguage: form.language,
+      einvoiceFormat: form.einvoice.format,
+      einvoiceBuyerReference: textOrNull(form.einvoice.buyerReference),
+      einvoiceEndpointScheme: textOrNull(form.einvoice.endpointScheme),
+      einvoiceEndpointId: textOrNull(form.einvoice.endpointId),
     };
     if (managerMode) {
       mutation.mutate(profile);
@@ -218,6 +257,9 @@ export function FleetBillingProfileCard({
     if (JSON.stringify(discount.rule) !== JSON.stringify(storedDiscountRule(fleet))) {
       body.invoiceDiscount = discount.rule;
     }
+    if (form.einvoice.reverseCharge !== (fleet.reverseCharge === true)) {
+      body.reverseCharge = form.einvoice.reverseCharge;
+    }
     mutation.mutate(body);
   }
 
@@ -226,6 +268,7 @@ export function FleetBillingProfileCard({
     label: string,
     maxLength: number,
     help?: string,
+    error?: string,
   ): React.JSX.Element => (
     <div className="space-y-2">
       <Label htmlFor={`billing-${key}`}>{label}</Label>
@@ -233,6 +276,7 @@ export function FleetBillingProfileCard({
         id={`billing-${key}`}
         value={form[key]}
         maxLength={maxLength}
+        className={error != null ? 'border-destructive' : undefined}
         aria-describedby={help != null ? `billing-${key}-help` : undefined}
         onChange={(e) => {
           set(key, e.target.value);
@@ -243,6 +287,7 @@ export function FleetBillingProfileCard({
           {help}
         </p>
       )}
+      {error != null && <p className="text-sm text-destructive">{error}</p>}
     </div>
   );
 
@@ -298,6 +343,7 @@ export function FleetBillingProfileCard({
               t('fleets.billingProfile.taxId'),
               50,
               managerMode ? t('fleets.billingProfile.taxIdHelp') : undefined,
+              hasSubmitted ? errors.taxId : undefined,
             )}
             {textField('street', t('fleets.billingProfile.street'), 255)}
             {textField('city', t('fleets.billingProfile.city'), 100)}
@@ -396,6 +442,14 @@ export function FleetBillingProfileCard({
               }}
             />
           )}
+          <FleetEInvoiceFields
+            value={form.einvoice}
+            onChange={(v) => {
+              set('einvoice', v);
+            }}
+            showReverseCharge={!managerMode}
+            reverseChargeError={hasSubmitted ? errors.reverseCharge : undefined}
+          />
           {!managerMode && (
             <FleetDiscountFields
               value={form.discount}
@@ -443,6 +497,16 @@ export function FleetBillingProfileCard({
             <dt className="text-muted-foreground">{t('fleets.billingProfile.invoiceLanguage')}</dt>
             <dd className="font-medium">{languageLabel}</dd>
           </div>
+          <FleetEInvoiceSummary
+            format={fleet.einvoiceFormat ?? 'auto'}
+            buyerReference={fleet.einvoiceBuyerReference ?? null}
+            endpoint={
+              fleet.einvoiceEndpointScheme != null && fleet.einvoiceEndpointId != null
+                ? `${fleet.einvoiceEndpointScheme}:${fleet.einvoiceEndpointId}`
+                : null
+            }
+            reverseCharge={managerMode ? null : fleet.reverseCharge === true}
+          />
           {!managerMode && (
             <>
               <div>

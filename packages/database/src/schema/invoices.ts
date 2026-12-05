@@ -134,10 +134,45 @@ export const invoices = pgTable(
  * invoice transaction increments its row, so a rolled-back invoice gives its
  * number back and the numbers have no gaps (GoBD). A sequence never rolls back.
  */
-export const invoiceNumberCounters = pgTable('invoice_number_counters', {
-  name: varchar('name', { length: 32 }).primaryKey(),
-  value: bigint('value', { mode: 'number' }).notNull(),
-});
+// A number series: a normalized pattern with its counter reset and start number.
+// Templates whose numbering is the same series share it; series are never deleted.
+export const invoiceNumberSeries = pgTable(
+  'invoice_number_series',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId('invoiceNumberSeries')),
+    pattern: varchar('pattern', { length: 100 }).notNull(),
+    reset: varchar('reset', { length: 16 }).notNull(),
+    startAt: bigint('start_at', { mode: 'number' }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_invoice_number_series_key').on(table.pattern, table.reset, table.startAt),
+    check(
+      'invoice_number_series_reset_check',
+      sql`${table.reset} IN ('never', 'yearly', 'monthly')`,
+    ),
+    check('invoice_number_series_start_at_check', sql`${table.startAt} >= 1`),
+  ],
+);
+
+// One counter per series and period ('' without a reset, else YYYY or YYYY-MM).
+// The rows 'invoice' and 'credit_note' are the counters of the two default series.
+export const invoiceNumberCounters = pgTable(
+  'invoice_number_counters',
+  {
+    name: varchar('name', { length: 32 }).primaryKey(),
+    value: bigint('value', { mode: 'number' }).notNull(),
+    seriesId: text('series_id')
+      .notNull()
+      .references(() => invoiceNumberSeries.id, { onDelete: 'restrict' }),
+    period: varchar('period', { length: 7 }).notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_invoice_number_counters_series_period').on(table.seriesId, table.period),
+  ],
+);
 
 export const invoiceLineItems = pgTable(
   'invoice_line_items',
@@ -238,6 +273,11 @@ export const invoiceSnapshots = pgTable(
     renderedPdfBucket: text('rendered_pdf_bucket'),
     renderedPdfKey: text('rendered_pdf_key'),
     renderedPdfSha256: varchar('rendered_pdf_sha256', { length: 64 }),
+    // Reverse charge decided at issue (the fleet's setting; a credit note copies it).
+    reverseCharge: boolean('reverse_charge').notNull().default(false),
+    // The e-invoice decided at issue: { format, reason, buyerReference, buyerEmail },
+    // null for none. A snapshot written before e-invoicing has none.
+    einvoice: jsonb('einvoice'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -246,4 +286,97 @@ export const invoiceSnapshots = pgTable(
       sql`${t.source} IN ('issue', 'backfill', 'first_render')`,
     ),
   ],
+);
+
+export const INVOICE_EINVOICE_FORMATS = [
+  'zugferd',
+  'xrechnung_cii',
+  'xrechnung_ubl',
+  'peppol_bis',
+  'pint_anz',
+  'pint_sg',
+  'jp_pint',
+] as const;
+
+/**
+ * The e-invoice files of an issued invoice, one per format, generated once and
+ * never changed, so every download returns the same bytes. Written only by
+ * einvoice-store.ts (services); a delete happens only with its invoice.
+ */
+export const invoiceEInvoices = pgTable(
+  'invoice_einvoices',
+  {
+    invoiceId: text('invoice_id')
+      .notNull()
+      .references(() => invoices.id, { onDelete: 'cascade' }),
+    format: varchar('format', { length: 16, enum: INVOICE_EINVOICE_FORMATS }).notNull(),
+    fileName: varchar('file_name', { length: 120 }).notNull(),
+    contentType: varchar('content_type', { length: 64 }).notNull(),
+    byteSize: integer('byte_size').notNull(),
+    sha256: varchar('sha256', { length: 64 }).notNull(),
+    bytes: bytea('bytes').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('uq_invoice_einvoices_invoice_format').on(t.invoiceId, t.format),
+    check(
+      'invoice_einvoices_format_check',
+      sql`${t.format} IN ('zugferd', 'xrechnung_cii', 'xrechnung_ubl', 'peppol_bis', 'pint_anz', 'pint_sg', 'jp_pint')`,
+    ),
+  ],
+);
+
+/** The kinds of invoice issue problems an operator must act on (review M4). */
+export const INVOICE_ISSUE_ALERT_KINDS = [
+  'rules_missing',
+  'exemption_note_missing',
+  'number_overlap',
+  'number_taken',
+  'numbering_invalid',
+  'reverse_charge_not_applied',
+] as const;
+export type InvoiceIssueAlertKind = (typeof INVOICE_ISSUE_ALERT_KINDS)[number];
+
+/**
+ * One row per refused or incomplete invoice issue, written on its own
+ * connection so a refused issue's rollback keeps it; the metrics collector
+ * counts them for the Grafana alert. Pruned after 30 days.
+ */
+export const invoiceIssueAlerts = pgTable(
+  'invoice_issue_alerts',
+  {
+    id: serial('id').primaryKey(),
+    kind: varchar('kind', { length: 40, enum: INVOICE_ISSUE_ALERT_KINDS }).notNull(),
+    invoiceNumber: varchar('invoice_number', { length: 100 }),
+    templateRevisionId: text('template_revision_id'),
+    details: jsonb('details').notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_invoice_issue_alerts_created_at').on(t.createdAt),
+    check(
+      'invoice_issue_alerts_kind_check',
+      sql`${t.kind} IN ('rules_missing', 'exemption_note_missing', 'number_overlap', 'number_taken', 'numbering_invalid', 'reverse_charge_not_applied')`,
+    ),
+  ],
+);
+
+/**
+ * The last failure of an issued invoice's decided e-invoice (review L3): its
+ * problems (empty for an error that may pass on a retry) and the release that
+ * tried. The daily retry skips a data problem until a new release runs.
+ */
+export const invoiceEInvoiceFailures = pgTable(
+  'invoice_einvoice_failures',
+  {
+    invoiceId: text('invoice_id')
+      .primaryKey()
+      .references(() => invoices.id, { onDelete: 'cascade' }),
+    format: varchar('format', { length: 16, enum: INVOICE_EINVOICE_FORMATS }).notNull(),
+    problems: text('problems').array().notNull().default([]),
+    release: varchar('release', { length: 40 }).notNull(),
+    attempts: integer('attempts').notNull().default(1),
+    lastFailedAt: timestamp('last_failed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_invoice_einvoice_failures_last_failed_at').on(t.lastFailedAt)],
 );

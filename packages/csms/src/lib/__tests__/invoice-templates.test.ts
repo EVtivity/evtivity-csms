@@ -23,15 +23,12 @@ describe('templateProblems', () => {
 });
 
 describe('describeTemplateCode', () => {
-  it('names the block of a hidden locked block', () => {
-    expect(describeTemplateCode('locked_block_hidden:totals', t)).toBe(
-      'invoiceTemplates.codes.locked_block_hidden[invoiceTemplates.blocks.totals]',
+  it('names the item of a missing or warned rules profile item', () => {
+    expect(describeTemplateCode('rules_missing:netPerRate', t)).toBe(
+      'invoiceTemplates.codes.rules_missing[invoiceTemplates.rules.items.netPerRate]',
     );
-  });
-
-  it('names the column of a missing locked column', () => {
-    expect(describeTemplateCode('locked_column_missing:net', t)).toBe(
-      'invoiceTemplates.codes.locked_column_missing[invoiceTemplates.columns.net]',
+    expect(describeTemplateCode('rules_warning:evseId', t)).toBe(
+      'invoiceTemplates.codes.rules_warning[invoiceTemplates.rules.items.evseId]',
     );
   });
 
@@ -47,6 +44,24 @@ describe('describeTemplateCode', () => {
   it('names the text field and language of a text problem', () => {
     expect(describeTemplateCode('unknown_variable:de.intro', t)).toBe(
       'invoiceTemplates.codes.unknown_variable[invoiceTemplates.textFields.intro (de)]',
+    );
+  });
+
+  it('names the column of a column too narrow, the custom column included', () => {
+    expect(describeTemplateCode('column_too_narrow:net', t)).toBe(
+      'invoiceTemplates.codes.column_too_narrow[invoiceTemplates.columns.net]',
+    );
+    expect(describeTemplateCode('column_too_narrow:custom', t)).toBe(
+      'invoiceTemplates.codes.column_too_narrow[invoiceTemplates.columns.custom]',
+    );
+  });
+
+  it('names the custom column caption and its cell text', () => {
+    expect(describeTemplateCode('label_empty:de.custom', t)).toBe(
+      'invoiceTemplates.codes.label_empty[invoiceTemplates.columns.custom (de)]',
+    );
+    expect(describeTemplateCode('unknown_variable:custom.text', t)).toBe(
+      'invoiceTemplates.codes.unknown_variable[invoiceTemplates.customColumn.text]',
     );
   });
 

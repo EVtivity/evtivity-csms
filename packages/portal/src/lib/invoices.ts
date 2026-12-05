@@ -50,6 +50,8 @@ export interface PortalInvoiceLine {
 export interface PortalInvoiceDetail extends PortalInvoice {
   billTo: Record<string, unknown> | null;
   creditReason: string | null;
+  /** The e-invoice decided at issue (ZUGFeRD or XRechnung); null for none. */
+  einvoiceFormat?: 'zugferd' | 'xrechnung_cii' | 'xrechnung_ubl' | null;
   lineItems: PortalInvoiceLine[];
   taxBreakdown: Array<{ taxRate: number; netCents: number; taxCents: number; grossCents: number }>;
   creditedInvoice: { id: string; invoiceNumber: string } | null;
@@ -101,6 +103,27 @@ export async function downloadInvoicePdf(invoice: {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
   link.download = `${invoice.invoiceNumber}.pdf`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+/**
+ * Downloads the e-invoice decided at issue (GET /v1/portal/invoices/:id/einvoice),
+ * named as the server names it.
+ */
+export async function downloadInvoiceEInvoice(invoice: {
+  id: string;
+  invoiceNumber: string;
+}): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/v1/portal/invoices/${invoice.id}/einvoice`, {
+    credentials: 'include',
+  });
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  const blob = await res.blob();
+  const named = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1];
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = named ?? `${invoice.invoiceNumber}-einvoice`;
   link.click();
   URL.revokeObjectURL(link.href);
 }

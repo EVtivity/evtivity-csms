@@ -7,6 +7,11 @@
 
 import { applyInvoiceDiscount, taxBreakdownWithGross } from '@evtivity/lib';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
+import {
+  defaultInvoiceColumn,
+  newCustomInvoiceColumn,
+} from '@evtivity/lib/invoice-template-document';
+import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceDetail } from '../../../invoice.service.js';
 import type { InvoiceLanguage } from '../../../invoice-labels.js';
 import type { FleetBillTo } from '../../../invoice-bill-to.js';
@@ -173,6 +178,46 @@ export interface GoldenCase {
   statusAtIssue: 'issued' | 'paid';
   /** Settings laid over GOLDEN_SETTINGS for this invoice. */
   settings?: Record<string, unknown>;
+  /** A change of the style's system document (column and description options). */
+  document?: (document: InvoiceTemplateDocument) => InvoiceTemplateDocument;
+}
+
+/** A charging session line with the session facts an issue copies onto it. */
+function factLine(n: number, net: number, rate = 0.19): LineItem {
+  const started = new Date(Date.UTC(2026, 4, 3 + n, 7 + n, 5 * n));
+  const ended = new Date(started.getTime() + (35 + n * 11) * 60_000);
+  const energyWh = 9_000 + n * 2_345;
+  return golLine(
+    'session',
+    net,
+    rate,
+    {
+      sessionDate: started.toISOString().slice(0, 10),
+      energyWh,
+      session: {
+        siteName: 'Harbour Depot',
+        stationName: `DEPOT-0${String(n)}`,
+        unitName: n % 2 === 0 ? 'Bay B' : null,
+        evseId: n,
+        connectorId: 1,
+        tokenLabel: `Card ${String(100 + n)}`,
+        driverName: 'Jana Weber',
+        startedAt: started.toISOString(),
+        endedAt: ended.toISOString(),
+        durationSeconds: (ended.getTime() - started.getTime()) / 1000,
+        energyWh,
+        pricePerKwh: '0.3925',
+        transactionId: `TX-${String(20_000 + n)}`,
+        tariffName: 'Standard AC',
+        components: { energy: net },
+      },
+    },
+    `ses_t${String(n)}`,
+  );
+}
+
+function factLines(): LineItem[] {
+  return [factLine(1, 1234), factLine(2, 2468), factLine(3, 987, 0.07)];
 }
 
 const PERIOD = { start: '2026-05-03T08:00:00.000Z', end: '2026-05-28T18:30:00.000Z' };
@@ -435,6 +480,81 @@ export function goldenCases(): GoldenCase[] {
       billTo: DRIVER_BILL_TO,
       servicePeriod: PERIOD,
       statusAtIssue: 'issued',
+    },
+    {
+      name: 'table-weights',
+      detail: detail({ number: 'INV-202606-0010', lines: factLines() }),
+      language: 'en',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      document: (d) => ({
+        ...d,
+        columns: [
+          { ...defaultInvoiceColumn('description'), width: 6 },
+          { ...defaultInvoiceColumn('quantity'), width: 2, align: 'center' },
+          {
+            ...defaultInvoiceColumn('energyKwh'),
+            width: 2,
+            format: { weight: 'regular', size: 'small', decimals: 3, showUnit: true },
+          },
+          {
+            ...defaultInvoiceColumn('pricePerKwh'),
+            width: 3,
+            format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+          },
+          {
+            ...defaultInvoiceColumn('taxRate'),
+            width: 2,
+            format: { weight: 'regular', size: 'normal', decimals: 1, showUnit: false },
+          },
+          {
+            ...defaultInvoiceColumn('net'),
+            width: 3,
+            format: { weight: 'bold', size: 'normal', decimals: 4, showUnit: true },
+          },
+          {
+            ...defaultInvoiceColumn('gross'),
+            width: 3,
+            align: 'left',
+            format: { weight: 'regular', size: 'normal', decimals: 0, showUnit: false },
+          },
+        ],
+      }),
+    },
+    {
+      name: 'custom-column',
+      detail: detail({ number: 'INV-202606-0011', lines: factLines(), driverLanguage: 'de' }),
+      language: 'de',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      document: (d) => ({
+        ...d,
+        columns: [
+          defaultInvoiceColumn('description'),
+          {
+            ...newCustomInvoiceColumn(),
+            label: { ...newCustomInvoiceColumn().label, de: 'VORGANG' },
+            text: '{{transactionId}} an {{station}}{{#if unit}} ({{unit}}){{/if}}, {{startTime}} bis {{endTime}}',
+          },
+          defaultInvoiceColumn('quantity'),
+          defaultInvoiceColumn('taxRate'),
+          defaultInvoiceColumn('net'),
+        ],
+      }),
+    },
+    {
+      name: 'description-parts',
+      detail: detail({ number: 'INV-202606-0012', lines: factLines() }),
+      language: 'en',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      document: (d) => ({
+        ...d,
+        description: { parts: ['date', 'station', 'energy', 'transactionId'], separator: ' | ' },
+      }),
     },
   ];
 }

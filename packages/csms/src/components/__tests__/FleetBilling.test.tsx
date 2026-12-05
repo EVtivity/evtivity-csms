@@ -410,6 +410,10 @@ describe('FleetBillingProfileCard', () => {
         billingCountry: 'DE',
         billingTaxId: null,
         invoiceLanguage: 'de',
+        einvoiceFormat: 'auto',
+        einvoiceBuyerReference: null,
+        einvoiceEndpointScheme: null,
+        einvoiceEndpointId: null,
         paymentTermsDays: null,
         autoInvoice: true,
         invoiceDateMode: 'period_end',
@@ -494,8 +498,79 @@ describe('FleetBillingProfileCard', () => {
         billingCountry: null,
         billingTaxId: 'DE987654321',
         invoiceLanguage: 'de',
+        einvoiceFormat: 'auto',
+        einvoiceBuyerReference: null,
+        einvoiceEndpointScheme: null,
+        einvoiceEndpointId: null,
       });
     });
+    // Reverse charge is an operator's tax decision.
+    expect(screen.queryByLabelText('fleets.billingProfile.einvoice.reverseCharge')).toBeNull();
+  });
+
+  it('saves the e-invoice format, buyer reference and reverse charge', async () => {
+    patchMock.mockResolvedValueOnce(fleet);
+    wrap(<FleetBillingProfileCard fleet={fleet} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.change(screen.getByLabelText('fleets.billingProfile.einvoice.format'), {
+      target: { value: 'xrechnung_cii' },
+    });
+    fireEvent.change(screen.getByLabelText('fleets.billingProfile.einvoice.buyerReference'), {
+      target: { value: ' 04011000-12345-34 ' },
+    });
+    fireEvent.click(screen.getByLabelText('fleets.billingProfile.einvoice.reverseCharge'));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/fleets/flt_1/billing-profile',
+        expect.objectContaining({
+          einvoiceFormat: 'xrechnung_cii',
+          einvoiceBuyerReference: '04011000-12345-34',
+          reverseCharge: true,
+        }),
+      );
+    });
+  });
+
+  it('refuses reverse charge without a VAT ID before sending', () => {
+    wrap(<FleetBillingProfileCard fleet={fleet} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.change(screen.getByLabelText('fleets.billingProfile.taxId'), {
+      target: { value: '' },
+    });
+    fireEvent.click(screen.getByLabelText('fleets.billingProfile.einvoice.reverseCharge'));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(screen.getByText('errors.FLEET_REVERSE_CHARGE_NEEDS_VAT_ID')).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a VAT ID that breaks its country format before sending (OD-20, review I2)', () => {
+    wrap(<FleetBillingProfileCard fleet={fleet} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.change(screen.getByLabelText('fleets.billingProfile.taxId'), {
+      target: { value: 'DE123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(screen.getByText(/fleets\.billingProfile\.taxIdFormatInvalid/)).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+  });
+
+  it('shows the saved e-invoice settings and reverse charge', () => {
+    wrap(
+      <FleetBillingProfileCard
+        fleet={{
+          ...fleet,
+          einvoiceFormat: 'zugferd',
+          einvoiceBuyerReference: 'PO-7',
+          reverseCharge: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('fleet-einvoice-format').textContent).toBe(
+      'fleets.billingProfile.einvoice.formats.zugferd',
+    );
+    expect(screen.getByText('PO-7')).toBeTruthy();
+    expect(screen.getByText('fleets.billingProfile.einvoice.reverseCharge')).toBeTruthy();
   });
 
   it('hides editing from a fleet manager without fleetBilling:write', () => {

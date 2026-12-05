@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
+import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDetail } from '@/lib/invoice-templates';
 
 const { putMock, getMock, wide, previewRequests } = vi.hoisted(() => ({
@@ -79,6 +80,8 @@ function template(overrides: Partial<InvoiceTemplateDetail> = {}): InvoiceTempla
     },
     warnings: [],
     zeroRateInUse: false,
+    companyCountry: 'DE',
+    companyCurrency: 'EUR',
     assignedFleets: 0,
     assignedDrivers: 0,
     ...overrides,
@@ -132,6 +135,36 @@ describe('TemplateEditor', () => {
     expect(putMock).not.toHaveBeenCalled();
   });
 
+  it('blocks Save on a missing item of the company country rules profile, only warns for General', () => {
+    const tpl = template();
+    tpl.currentRevision.document.blocks = tpl.currentRevision.document.blocks.map((b) =>
+      b.type === 'taxSummary' ? { ...b, visible: false } : b,
+    );
+    renderEditor(tpl);
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.name'), { target: { value: 'X' } });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    const problems = screen.getByTestId('template-problems');
+    expect(within(problems).getByText(/rules_missing/)).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+    cleanup();
+    const general = template({ companyCountry: 'US' });
+    general.currentRevision.document = tpl.currentRevision.document;
+    renderEditor(general);
+    expect(screen.queryByTestId('template-problems')).toBeNull();
+    expect(
+      within(screen.getByTestId('template-warnings')).getAllByText(/rules_warning/).length,
+    ).toBe(1);
+  });
+
+  it('checks the draft against the chosen rules profile in the Invoice Rules card', () => {
+    renderEditor();
+    expect(within(screen.getByTestId('rules-checklist')).getAllByRole('listitem')).toHaveLength(21);
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.rules.profile'), {
+      target: { value: 'general' },
+    });
+    expect(within(screen.getByTestId('rules-checklist')).getAllByRole('listitem')).toHaveLength(6);
+  });
+
   it('shows the problems a refused save returns', async () => {
     putMock.mockRejectedValue(
       new ApiError(400, {
@@ -162,6 +195,24 @@ describe('TemplateEditor', () => {
     expect(items).toHaveLength(1);
     expect(items[0]?.textContent).toContain('invoiceTemplates.languages.en');
     expect(items[0]?.textContent).toContain('invoiceTemplates.languages.zh-TW');
+  });
+
+  it('refuses Save with empty exemption notes under DE while 0 % tax is in use', () => {
+    renderEditor(template({ zeroRateInUse: true }));
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.name'), { target: { value: 'Z' } });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    expect(within(screen.getByTestId('template-problems')).getByText(/exemptionNote/)).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('rules-item-exemptionNote').dataset['status']).toBe('missing');
+  });
+
+  it('warns about the currency when an EU company bills in another currency', () => {
+    renderEditor(template({ companyCountry: 'FR', companyCurrency: 'USD' }));
+    expect(
+      within(screen.getByTestId('template-warnings')).getAllByText(/rules_warning/).length,
+    ).toBe(1);
+    expect(screen.getByTestId('rules-item-currency').dataset['status']).toBe('missing');
+    expect(screen.queryByTestId('template-problems')).toBeNull();
   });
 
   it('does not ask for exemption notes while no tariff bills at 0 % tax', () => {
@@ -211,6 +262,53 @@ describe('TemplateEditor', () => {
     wide.value = false;
     renderEditor();
     expect(screen.getByRole('tab', { name: 'invoiceTemplates.tabs.preview' })).toBeTruthy();
+  });
+
+  it('previews and saves the page number corner, seller and recipient fields', async () => {
+    putMock.mockResolvedValue(template());
+    renderEditor();
+    fireEvent.click(screen.getByLabelText('invoiceTemplates.pageNumberPositions.bottomLeft'));
+    fireEvent.change(
+      within(screen.getByTestId('invoice-seller-field-phone')).getByRole('combobox'),
+      { target: { value: 'footer' } },
+    );
+    fireEvent.click(
+      within(screen.getByTestId('invoice-recipient-field-email')).getByRole('checkbox'),
+    );
+    const previewed = (previewRequests.at(-1) as { document: InvoiceTemplateDocument }).document;
+    expect(previewed.pageNumber.position).toBe('bottomLeft');
+    expect(previewed.sellerFields.find((f) => f.field === 'phone')?.placement).toBe('footer');
+    expect(previewed.recipientFields.find((f) => f.field === 'email')?.visible).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    const [, body] = putMock.mock.calls[0] as [string, { document: InvoiceTemplateDocument }];
+    expect(body.document.pageNumber.position).toBe('bottomLeft');
+    expect(body.document.recipientFields.find((f) => f.field === 'email')?.visible).toBe(false);
+  });
+
+  it('previews and saves a column format and the description parts', async () => {
+    putMock.mockResolvedValue(template());
+    renderEditor();
+    const net = screen.getByTestId('invoice-column-net');
+    fireEvent.click(
+      within(net).getByRole('button', { name: /invoiceTemplates.columnFormat.title/ }),
+    );
+    fireEvent.click(within(net).getByLabelText('invoiceTemplates.columnFormat.bold'));
+    fireEvent.click(
+      within(screen.getByTestId('invoice-description-part-transactionId')).getByRole('checkbox'),
+    );
+    const previewed = (previewRequests.at(-1) as { document: InvoiceTemplateDocument }).document;
+    expect(previewed.columns.find((c) => c.key === 'net')?.format.weight).toBe('bold');
+    expect(previewed.description.parts).toContain('transactionId');
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    const [, body] = putMock.mock.calls[0] as [string, { document: InvoiceTemplateDocument }];
+    expect(body.document.columns.find((c) => c.key === 'net')?.format.weight).toBe('bold');
+    expect(body.document.description.parts).toContain('transactionId');
   });
 
   it('is read-only without write permission', () => {

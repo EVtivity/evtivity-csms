@@ -42,7 +42,11 @@ import { getUserAccessScope, type UserAccess } from '../lib/fleet-scope.js';
 export const invoiceListItem = z
   .object({
     id: z.string().describe('Invoice ID'),
-    invoiceNumber: z.string().describe('Human-readable invoice number, e.g. INV-202603-0042'),
+    invoiceNumber: z
+      .string()
+      .describe(
+        'Invoice or credit note number in the number pattern of its template, by default INV-YYYYMM-NNNN (invoices) and CN-YYYYMM-NNNN (credit notes), e.g. INV-202603-0042',
+      ),
     driverId: z.string().nullable().describe('Driver ID this invoice is billed to'),
     fleetId: z
       .string()
@@ -339,6 +343,23 @@ export const invoiceDetailItem = z
       .describe(
         'On a credited invoice: the credit note that credited it. Null otherwise. Present on the detail response.',
       ),
+    einvoice: z
+      .object({
+        format: z.enum(EINVOICE_FORMATS).describe('The e-invoice format decided at issue'),
+        status: z
+          .enum(['ready', 'missing'])
+          .describe(
+            'ready: stored and downloadable; missing: it could not be made yet (logged at error and retried daily, or made on download)',
+          ),
+        reason: z
+          .enum(['mandate', 'choice'])
+          .describe("mandate: the seller country requires it; choice: the customer's format"),
+      })
+      .nullable()
+      .optional()
+      .describe(
+        'The e-invoice decided at issue (fleet invoices: the country rules or the fleet choice). Null when the invoice has none. Present on the detail response.',
+      ),
     complianceProblems: z
       .array(z.enum(INVOICE_COMPLIANCE_PROBLEMS))
       .optional()
@@ -359,6 +380,14 @@ import {
 import type { InvoiceDetail, InvoiceWithLineItems } from '@evtivity/services/invoice.service';
 import { creditInvoice } from '@evtivity/services/credit-note.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
+import {
+  decidedEInvoiceFormat,
+  einvoiceStatus,
+  invoiceFileStem,
+} from '@evtivity/services/einvoice-store';
+import { INVOICE_DOWNLOADS_PER_MINUTE, perUserRateLimit } from '../lib/per-user-rate-limit.js';
+import { EINVOICE_FORMATS } from '@evtivity/lib/einvoice-countries';
+import { einvoiceQuery, sendEInvoice } from '../lib/einvoice-download.js';
 import { loadPdfBranding } from '@evtivity/services/pdf-branding';
 import {
   INVOICE_COMPLIANCE_PROBLEMS,
@@ -803,10 +832,15 @@ export function invoiceRoutes(app: FastifyInstance): void {
       }
 
       const { snapshot, ...detail } = withoutDriverContact(access, result);
+      const einvoice = await einvoiceStatus(result.invoice.id, snapshot);
       return {
         ...detail,
         lineItems: await withSessionLabels(result.lineItems),
         complianceProblems: await complianceOf(result.invoice, result.lineItems, snapshot),
+        einvoice:
+          einvoice != null && snapshot?.einvoice != null
+            ? { ...einvoice, reason: snapshot.einvoice.reason }
+            : null,
       };
     },
   );
@@ -1045,7 +1079,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         tags: ['Invoices'],
         summary: 'Credit an invoice with a credit note',
         description:
-          'Corrects an issued or paid invoice the GoBD way: the invoice is never changed; a credit note (kind credit_note, its own gap-free number CN-YYYYMM-NNNN) credits it in full with every line negated and references it. The invoice moves to credited and its charging sessions are released, so the next invoice bills them again; reservation fee charges stay billed. When the invoice was paid, the refund is made outside EVtivity. The credit is recorded in the invoice audit log (invoice_credited) and the driver gets the invoice.CreditNote notification; the credit note of a fleet invoice is emailed once with its PDF to the fleet billing contacts (invoice.FleetCreditNote) and releases the fleet sessions for the next fleet invoice; the credit note of a member invoice goes once with its PDF to the driver only (invoice.MemberCreditNote) and releases the sessions for the next member invoice of the driver. Returns 409 INVOICE_ALREADY_CREDITED for a credited invoice, 409 INVOICE_IS_CREDIT_NOTE for a credit note and 409 INVOICE_NOT_ISSUED for a draft or void invoice.',
+          'Corrects an issued or paid invoice the GoBD way: the invoice is never changed; a credit note (kind credit_note, its own gap-free number from the credit note pattern of the template, by default CN-YYYYMM-NNNN) credits it in full with every line negated and references it. The invoice moves to credited and its charging sessions are released, so the next invoice bills them again; reservation fee charges stay billed. When the invoice was paid, the refund is made outside EVtivity. The credit is recorded in the invoice audit log (invoice_credited) and the driver gets the invoice.CreditNote notification; the credit note of a fleet invoice is emailed once with its PDF to the fleet billing contacts (invoice.FleetCreditNote) and releases the fleet sessions for the next fleet invoice; the credit note of a member invoice goes once with its PDF to the driver only (invoice.MemberCreditNote) and releases the sessions for the next member invoice of the driver. Returns 409 INVOICE_ALREADY_CREDITED for a credited invoice, 409 INVOICE_IS_CREDIT_NOTE for a credit note and 409 INVOICE_NOT_ISSUED for a draft or void invoice.',
         operationId: 'createCreditNote',
         security: [{ bearerAuth: [] }],
         params: zodSchema(invoiceIdParams),
@@ -1239,7 +1273,10 @@ export function invoiceRoutes(app: FastifyInstance): void {
     '/invoices/:id/pdf',
     {
       onRequest: [authorize('payments:read')],
-      config: { fleetScope: true },
+      config: {
+        fleetScope: true,
+        rateLimit: perUserRateLimit('invoice-pdf', INVOICE_DOWNLOADS_PER_MINUTE),
+      },
       schema: {
         tags: ['Invoices'],
         summary: 'Download an invoice as a PDF',
@@ -1266,8 +1303,54 @@ export function invoiceRoutes(app: FastifyInstance): void {
 
       await reply
         .header('Content-Type', 'application/pdf')
-        .header('Content-Disposition', `attachment; filename="${result.invoice.invoiceNumber}.pdf"`)
+        .header(
+          'Content-Disposition',
+          `attachment; filename="${invoiceFileStem(result.invoice.invoiceNumber)}.pdf"`,
+        )
         .send(pdf);
+    },
+  );
+
+  // Download the e-invoice (ZUGFeRD PDF or XRechnung XML)
+  app.get(
+    '/invoices/:id/einvoice',
+    {
+      onRequest: [authorize('payments:read')],
+      config: {
+        fleetScope: true,
+        rateLimit: perUserRateLimit('invoice-einvoice', INVOICE_DOWNLOADS_PER_MINUTE),
+      },
+      schema: {
+        tags: ['Invoices'],
+        summary: 'Download the e-invoice of an invoice',
+        description:
+          'The EN 16931 e-invoice of an issued invoice or credit note: ZUGFeRD 2.5 / Factur-X 1.09 (EN 16931 profile, a PDF/A-3 with the CII XML attached as factur-x.xml), XRechnung 3.0 CII or XRechnung 3.0 UBL. Without `format` it answers the format decided at issue (the seller country rules or the fleet choice), else 404 EINVOICE_NOT_AVAILABLE. With `format` it answers that format for any issued invoice, for example an invoice issued before e-invoicing. The file is made once from the invoice snapshot and stored, so every download returns the same bytes. Missing invoice data (for example a seller or recipient country that is not a country, a missing VAT ID under reverse charge, the seller phone or the recipient email for XRechnung) answers 422 EINVOICE_DATA_INCOMPLETE with `details.problems`; the PDF invoice is not affected. Delivery to a Peppol network or an e-invoicing platform is outside EVtivity.',
+        operationId: 'downloadInvoiceEInvoice',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(invoiceIdParams),
+        querystring: zodSchema(einvoiceQuery),
+        response: {
+          404: errorWith('Invoice not found, or it has no e-invoice', [
+            ERROR_CODES.INVOICE_NOT_FOUND,
+            ERROR_CODES.EINVOICE_NOT_AVAILABLE,
+          ]),
+          422: errorWith('The invoice misses data the e-invoice needs', [
+            ERROR_CODES.EINVOICE_DATA_INCOMPLETE,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const access = await invoiceReader(request, reply);
+      if (access == null) return;
+      const { id } = request.params as z.infer<typeof invoiceIdParams>;
+      const { format: requested } = request.query as z.infer<typeof einvoiceQuery>;
+      const result = await getInvoice(id);
+      if (result == null || !invoiceReadable(access, result.invoice)) {
+        await reply.status(404).send({ error: 'Invoice not found', code: 'INVOICE_NOT_FOUND' });
+        return;
+      }
+      await sendEInvoice(reply, result, requested ?? decidedEInvoiceFormat(result.snapshot));
     },
   );
 
@@ -1301,9 +1384,17 @@ export function invoiceRoutes(app: FastifyInstance): void {
         .header('Content-Type', 'application/json')
         .header(
           'Content-Disposition',
-          `attachment; filename="${result.invoice.invoiceNumber}.json"`,
+          `attachment; filename="${invoiceFileStem(result.invoice.invoiceNumber)}.json"`,
         )
-        .send(withoutDriverContact(access, result));
+        .send(withoutSnapshot(withoutDriverContact(access, result)));
     },
   );
+}
+
+/** A detail without its stored snapshot (storage bucket, object key and source). */
+function withoutSnapshot<T extends object>(detail: T): Omit<T, 'snapshot'> {
+  return Object.fromEntries(Object.entries(detail).filter(([key]) => key !== 'snapshot')) as Omit<
+    T,
+    'snapshot'
+  >;
 }

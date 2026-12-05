@@ -295,6 +295,40 @@ describe('Settings routes', () => {
     expect(body).toHaveProperty('logo', 'logo.png');
   });
 
+  // Security review AZ-L2 (owner decision 2026-12-04).
+  it('GET /v1/portal/branding never returns the invoice seller, bank, tax or e-invoice settings', async () => {
+    const privateKeys = [
+      'company.iban',
+      'company.bic',
+      'company.bankAccountHolder',
+      'company.bankName',
+      'company.vatId',
+      'company.vatIdLabel',
+      'company.taxNumber',
+      'company.taxNumberLabel',
+      'company.registrationNumber',
+      'company.invoiceEmail',
+      'company.invoicePhone',
+      'company.einvoiceEndpointScheme',
+      'company.einvoiceEndpointId',
+      'company.weekStart',
+      'company.someFutureKey',
+    ];
+    setupDbResults([
+      { key: 'company.name', value: 'TestCo' },
+      { key: 'company.supportPhone', value: '+49 30 1234' },
+      ...privateKeys.map((key) => ({ key, value: 'secret-value' })),
+    ]);
+    const response = await app.inject({ method: 'GET', url: '/portal/branding' });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<Record<string, string>>();
+    expect(body).toMatchObject({ name: 'TestCo', supportPhone: '+49 30 1234' });
+    for (const key of privateKeys) {
+      expect(body, key).not.toHaveProperty(key.replace(/^company\./, ''));
+    }
+    expect(JSON.stringify(body)).not.toContain('secret-value');
+  });
+
   it('GET /v1/portal/branding falls back to PORTAL_URL when company.portalUrl is empty', async () => {
     const { config } = await import('../lib/config.js');
     for (const rows of [
@@ -1179,6 +1213,48 @@ describe('Settings routes', () => {
     });
     expect(response.statusCode).toBe(400);
     expect(response.json().code).toBe('VALIDATION_ERROR');
+  });
+
+  it.each([
+    ['Germany', 'DE'],
+    ['Deutschland', 'DE'],
+    ['de', 'DE'],
+    ['', ''],
+  ])(
+    'PUT /v1/settings/company.country stores %j as %j and clears the cache (M1)',
+    async (value, stored) => {
+      vi.mocked(db.insert).mockClear();
+      vi.mocked(clearSystemSettingsCache).mockClear();
+      setupDbResults([], [{ key: 'company.country', value: stored }]);
+      const response = await app.inject({
+        method: 'PUT',
+        url: '/settings/company.country',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { value },
+      });
+      expect(response.statusCode).toBe(200);
+      const insertChain = vi.mocked(db.insert).mock.results.at(-1)?.value as {
+        values: ReturnType<typeof vi.fn>;
+      };
+      expect(insertChain.values).toHaveBeenCalledWith({ key: 'company.country', value: stored });
+      expect(clearSystemSettingsCache).toHaveBeenCalled();
+    },
+  );
+
+  it('PUT /v1/settings/company.country refuses an unknown country (M1)', async () => {
+    vi.mocked(db.insert).mockClear();
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/settings/company.country',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value: 'Atlantis' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe('VALIDATION_ERROR');
+    expect(response.json().error).toBe(
+      'company.country must be empty or a country: an ISO 3166-1 code or a country name',
+    );
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
   it('PUT /v1/settings/company.taxBasis stores gross and clears the cache', async () => {

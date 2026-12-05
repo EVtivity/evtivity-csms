@@ -1,1 +1,1 @@
-{{companyName}} - The VAT ID of {{fleetName}} changed to {{#if taxIdRemoved}}none{{else}}{{newTaxId}}{{/if}}. It applies to invoices issued from now on.
+{{companyName}} - {{#if taxIdChanged}}The VAT ID of {{fleetName}} changed to {{#if taxIdRemoved}}none{{else}}{{newTaxId}}{{/if}}. {{/if}}{{#if countryChanged}}The billing country of {{fleetName}} changed to {{#if newCountry}}{{newCountry}}{{else}}none{{/if}}. {{/if}}It applies to invoices issued from now on.

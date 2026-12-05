@@ -354,6 +354,9 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /invoice-templates/preview-pdf': {
     allow: 'renders a preview PDF; stores nothing and changes no state',
   },
+  'POST /invoice-templates/numbering-check': {
+    allow: 'reads the number series for the editor; allocates nothing and changes no state',
+  },
   'POST /invoice-templates/letterheads/upload-url': {
     allow:
       'a presigned upload into quarantine; the template save that attaches the letterhead is audited',
@@ -1006,6 +1009,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'PATCH /portal/driver/billing-address': {
     audited: 'driver',
     service: 'api/src/services/driver-billing.service.ts',
+  },
+  'PATCH /portal/driver/einvoice': {
+    audited: 'driver',
+    service: 'api/src/services/driver-einvoice.service.ts',
   },
   'PATCH /portal/driver/password': { audited: 'driver' },
   'PATCH /portal/driver/webauthn/:id': {

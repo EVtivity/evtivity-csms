@@ -96,9 +96,36 @@ vi.mock('@evtivity/database', () => {
     invoices: h.table('invoices'),
     invoiceLineItems: h.table('invoiceLineItems'),
     chargingSessions: h.table('chargingSessions'),
-    allocateInvoiceNumber: vi.fn(() => Promise.resolve('CN-202606-0001')),
+    allocateInvoiceNumber: vi.fn(() =>
+      Promise.resolve({ number: 'CN-202606-0001', seriesId: 'ins_2', period: '', value: 1 }),
+    ),
   };
 });
+
+const templateMocks = vi.hoisted(() => ({
+  revision: {
+    id: 'ivr_custom',
+    templateId: 'ivt_custom',
+    revision: 3,
+    document: {
+      numbering: {
+        invoicePattern: 'RE-{SEQ}',
+        creditNotePattern: 'GS-{SEQ}',
+        reset: 'never',
+        startAt: 1,
+      },
+    },
+    letterheadSha256: null,
+  },
+}));
+const einvoiceStore = vi.hoisted(() => ({
+  generateIssuedEInvoice: vi.fn((_id: string) => Promise.resolve('none' as const)),
+}));
+vi.mock('../einvoice-store.js', () => einvoiceStore);
+
+vi.mock('../invoice-template.service.js', () => ({
+  resolveTemplateRevision: vi.fn(() => Promise.resolve(templateMocks.revision)),
+}));
 
 vi.mock('drizzle-orm', () => ({
   and: vi.fn(),
@@ -113,10 +140,14 @@ const snapshotMocks = vi.hoisted(() => ({
 }));
 vi.mock('../invoice-snapshot.js', () => snapshotMocks);
 
+const guardMocks = vi.hoisted(() => ({ assertInvoiceRulesMet: vi.fn() }));
+vi.mock('../invoice-rules-guard.js', () => guardMocks);
+
 vi.mock('../invoice.service.js', async () => {
   const { AppError } = await import('@evtivity/lib');
   return {
     creditNoteError: () => new AppError('This is a credit note', 409, 'INVOICE_IS_CREDIT_NOTE'),
+    insertNumbered: (_number: string, insert: () => Promise<unknown>) => insert(),
   };
 });
 
@@ -181,9 +212,23 @@ beforeEach(() => {
   h.state.lockedForUpdate = false;
 });
 
+const EINVOICE_SNAPSHOT = {
+  einvoice: { format: 'zugferd', reason: 'choice', buyerReference: null, buyerEmail: null },
+};
+
 describe('creditInvoice', () => {
+  it('makes the e-invoice of a driver credit note whose invoice had one (OD-16)', async () => {
+    snapshotMocks.writeCreditNoteSnapshot.mockResolvedValueOnce(EINVOICE_SNAPSHOT);
+    const result = await creditInvoice('inv_1', 'Wrong tariff');
+    expect(einvoiceStore.generateIssuedEInvoice).toHaveBeenCalledWith(
+      result?.creditNote.invoice.id,
+    );
+  });
+
   it('issues a credit note that mirrors every line negated and references the invoice', async () => {
     const result = await creditInvoice('inv_1', 'Wrong tariff');
+    // Its invoice decided on no e-invoice: no read after the commit.
+    expect(einvoiceStore.generateIssuedEInvoice).not.toHaveBeenCalled();
 
     const [note] = h.state.inserted['invoices'] ?? [];
     expect(note).toMatchObject({
@@ -220,11 +265,34 @@ describe('creditInvoice', () => {
       }),
     ]);
     expect(result?.creditNote.invoice.id).toBe('cn_1');
-    expect(vi.mocked(allocateInvoiceNumber)).toHaveBeenCalledWith(
+    expect(vi.mocked(allocateInvoiceNumber)).toHaveBeenCalledWith(expect.anything(), {
+      kind: 'credit_note',
+      numbering: templateMocks.revision.document.numbering,
+      issuedAt: expect.any(Date),
+      templateRevisionId: templateMocks.revision.id,
+    });
+    expect(snapshotMocks.writeCreditNoteSnapshot).toHaveBeenCalledWith(
       expect.anything(),
-      'credit_note',
-      expect.any(Date),
+      expect.objectContaining({ id: 'cn_1' }),
+      expect.anything(),
+      templateMocks.revision,
     );
+    expect(guardMocks.assertInvoiceRulesMet).toHaveBeenCalledWith({
+      invoiceId: 'cn_1',
+      invoiceNumber: expect.any(String),
+      templateRevisionId: 'ivr_custom',
+      document: templateMocks.revision.document,
+      snapshot: {},
+      invoice: result?.creditNote.invoice,
+      lines: result?.creditNote.lineItems,
+    });
+  });
+
+  it('fails the credit note when the template misses a required rules item', async () => {
+    guardMocks.assertInvoiceRulesMet.mockImplementationOnce(() => {
+      throw new Error('rules missing');
+    });
+    await expect(creditInvoice('inv_1', 'Wrong tariff')).rejects.toThrow('rules missing');
   });
 
   it('negates every amount of a discounted line and copies its frozen rule (review D-6)', async () => {
@@ -270,7 +338,11 @@ describe('creditInvoice', () => {
       billTo,
       language: 'de',
     });
+    snapshotMocks.writeCreditNoteSnapshot.mockResolvedValueOnce(EINVOICE_SNAPSHOT);
     const result = await creditInvoice('inv_1', 'Wrong tariff');
+    expect(einvoiceStore.generateIssuedEInvoice).toHaveBeenCalledWith(
+      result?.creditNote.invoice.id,
+    );
 
     const [note] = h.state.inserted['invoices'] ?? [];
     expect(note).toMatchObject({

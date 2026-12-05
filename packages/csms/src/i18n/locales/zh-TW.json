@@ -1346,6 +1346,9 @@
     "deleteImage": "刪除圖片",
     "simulator": "模擬器",
     "isSimulator": "模擬充電站",
+    "adoptSimulatorTitle": "標記為模擬器充電站？",
+    "adoptSimulatorDescription": "{{stationId}} 是真實充電站。標記為模擬器充電站後，模擬器將以新密碼用 {{stationId}} 的身分連線，真實充電站將無法再連線，且此處會接受模擬器測試司機的 RFID 卡。僅對未投入使用的充電站執行此操作。",
+    "adoptSimulatorConfirm": "標記為模擬器",
     "isSimulatorHelp": "模擬充電站由充電樁模擬器載入用於測試。",
     "usesUnits": "此充電樁有多個實體單元",
     "usesUnitsHelp": "如果一個 OCPP 充電樁由多個充電箱組成（例如主機和擴充機），請勾選此項。接著在 EVSE 與連接器分頁中將其 EVSE 分組為單元。只有在充電樁沒有單元時才能取消勾選。",
@@ -2613,6 +2616,7 @@
     "noVehicleResults": "找不到車輛",
     "addVehicleNote": "新增車輛時會同時將其所屬駕駛員新增到車隊。",
     "addDriverNote": "新增駕駛員時會同時將其車輛新增到車隊。",
+    "addDriverNeedsPayments": "此車隊按帳戶向成員計費，因此直接新增司機需要「付款」寫入權限。您仍可邀請司機。",
     "changePricingGroup": "更改",
     "bulkReservations": "批次預約",
     "newBulkReservation": "新增批次預約",
@@ -2707,7 +2711,33 @@
       "autoInvoice": "自動月度發票",
       "autoInvoiceHelp": "自車隊每月開立發票日（設定 > 支付 > 一般）起，每月作業為此車隊開立上月發票，並以電子郵件寄送給帳單聯絡人。",
       "updated": "帳單資料已更新",
-      "updateFailed": "無法更新帳單資料"
+      "updateFailed": "無法更新帳單資料",
+      "einvoice": {
+        "title": "電子發票",
+        "format": "電子發票格式",
+        "formats": {
+          "auto": "自動（依國家規則）",
+          "zugferd": "ZUGFeRD / Factur-X（PDF）",
+          "xrechnung_cii": "XRechnung（CII XML）",
+          "xrechnung_ubl": "XRechnung（UBL XML）",
+          "peppol_bis": "Peppol BIS Billing 3.0（UBL XML）",
+          "pint_anz": "PINT A-NZ（UBL XML）",
+          "pint_sg": "PINT SG（UBL XML）",
+          "jp_pint": "JP PINT（UBL XML）"
+        },
+        "formatHelp": "選擇自動時，當貴公司所在國家的法律要求為該車隊開立電子發票時會產生電子發票。選擇一種格式則每張車隊發票都會附上電子發票。",
+        "buyerReference": "買方參考號",
+        "buyerReferenceHelp": "車隊要求您註明的參考號，例如德國公部門採購方的 Leitweg-ID。留空時，電子發票註明車隊 ID。",
+        "endpoint": "電子發票端點",
+        "endpointScheme": "端點方案",
+        "endpointId": "端點 ID",
+        "endpointHelp": "車隊的 Peppol 參與者 ID：四位 EAS 代碼（例如 GLN 為 0088，比利時企業編號為 0208）與 ID。Peppol BIS 與 PINT 電子發票需要它；否則兩項皆留空。",
+        "reverseCharge": "反向課稅",
+        "reverseChargeHelp": "車隊的發票不含加值稅，並註明由車隊繳納。需要車隊的加值稅號。無論費率收取何種稅，每一行均以其淨額按 0 % 計費。",
+        "deliveryNote": "EVtivity 以電子郵件寄送電子發票並提供下載。透過 Peppol 網路或電子發票平台的傳送由您自行負責。"
+      },
+      "taxIdFormatInvalid": "此加值稅號不符合 {{country}} 的格式。請檢查國家前綴和位數。",
+      "taxIdCountryMismatch": "此加值稅號以 {{country}} 開頭，與帳單國家不符。請檢查加值稅號或帳單國家。"
     },
     "creditLimit": {
       "title": "信用額度",
@@ -2786,7 +2816,8 @@
         "description": "車隊發票開立後會顯示在這裡：開啟自動月度發票後由每月執行開立，或在未開立發票的工作階段中使用產生發票。",
         "fleetUser": "營運商開立車隊發票後會顯示在這裡，通常每月一次。"
       },
-      "excludedShownOf": "顯示 {{count}} 個未計入工作階段中的前 {{shown}} 個。"
+      "excludedShownOf": "顯示 {{count}} 個未計入工作階段中的前 {{shown}} 個。",
+      "reverseChargePreview": "反向課稅：金額為按 0 % 稅率計算的淨額，與發票開立的金額一致。加值稅由客戶申報。"
     },
     "bookingStatus": {
       "scheduled": "已排定",
@@ -3616,6 +3647,8 @@
     "companyState": "省 / 州",
     "companyZip": "郵政編碼",
     "companyCountry": "國家",
+    "companyCountryNone": "未設定",
+    "companyCountryUnknown": "已儲存的國家「{{value}}」不是已知國家。請從清單中選擇國家。",
     "companyPortalUrl": "駕駛員入口網站網址",
     "companyPortalUrlHint": "顯示為營運商登入頁面連結的網址。",
     "companyLogo": "標誌",
@@ -3648,6 +3681,11 @@
     "invoiceSellerRegistrationNumber": "公司登記字號",
     "invoiceSellerEmail": "發票聯絡電子郵件",
     "invoiceSellerPhone": "發票聯絡電話",
+    "invoiceSellerEndpointScheme": "電子發票端點方案",
+    "invoiceSellerEndpointSchemeHelp": "您的 Peppol 註冊的四位 EAS 代碼，例如 0088（GLN）、9930（德國加值稅號）或 0151（澳洲 ABN）。Peppol BIS 與 PINT 電子發票需要此代碼。",
+    "invoiceSellerEndpointId": "電子發票端點 ID",
+    "invoiceSellerEndpointIdHelp": "您在該方案中的識別碼，與您在 Peppol 存取點註冊的一致。",
+    "invoiceSellerEndpointSchemeInvalid": "請輸入四位數的 EAS 代碼。",
     "invoiceSellerInvalid": "請使用一行，最多 {{max}} 個字元。",
     "invoiceSellerEmailInvalid": "請輸入有效的電子郵件地址，或留空。",
     "invoiceSellerSaved": "發票開立方資訊已儲存",
@@ -4790,7 +4828,7 @@
       "fleet.UsageLimitWarning": "車隊使用限制預警",
       "fleet.UsageLimitReached": "車隊已達到使用限制",
       "fleet.InvoiceRunFailed": "車隊每月開立發票失敗",
-      "fleet.BillingTaxIdChanged": "車隊統一編號已變更",
+      "fleet.BillingTaxIdChanged": "車隊統一編號或帳單國家已變更",
       "fleet.DepartureAtRisk": "出發有風險",
       "fleet.DepartureMissed": "出發目標未達成",
       "invoice.FleetInvoice": "車隊發票已開立",
@@ -5426,10 +5464,18 @@
     "SITE_SIMULATION_RUNNING": "此充電站已有模擬正在執行。",
     "SITE_SIMULATION_UNAVAILABLE": "此充電站現在無法執行模擬。",
     "INVOICE_TEMPLATE_NOT_FOUND": "找不到發票範本",
+    "INVOICE_NUMBER_PATTERN_OVERLAP": "此編號格式可能產生另一個編號序列或範本已使用的編號。請選擇其他格式。",
+    "INVOICE_NUMBER_TAKEN": "此發票編號已被使用，因此未建立發票。請檢查發票範本的編號格式。",
+    "INVOICE_NUMBERING_INVALID": "發票範本的編號格式已無效，因此未開立發票。請開啟範本並以有效的編號格式儲存。",
+    "INVOICE_RULES_MISSING": "發票範本缺少其所在國家發票規則要求的內容，因此未開立發票。請開啟範本並查看其規則清單。",
+    "EINVOICE_DATA_INCOMPLETE": "由於缺少必填資料（例如賣方或買受人的國家代碼、地址或加值稅號），無法產生電子發票。PDF 發票不受影響。",
+    "EINVOICE_NOT_AVAILABLE": "此發票沒有該格式的電子發票。",
+    "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "反向課稅需要車隊的加值稅號。請先填寫加值稅號，再開啟反向課稅。",
     "INVOICE_TEMPLATE_ARCHIVED": "發票範本已封存。請先還原再修改。",
     "INVOICE_TEMPLATE_IN_USE": "該發票範本是預設範本、系統範本或已指派給車隊或駕駛員，無法封存。",
     "INVOICE_LETTERHEAD_REJECTED": "信紙被拒絕。請上傳一到兩頁 A4 的 PDF，不得包含表單、連結、指令碼、附件或加密。",
-    "INVOICE_LETTERHEAD_TOO_LARGE": "信紙 PDF 超過 2 MB。"
+    "INVOICE_LETTERHEAD_TOO_LARGE": "信紙 PDF 超過 2 MB。",
+    "FLEET_REVERSE_CHARGE_LOCKED": "此車隊已開啟反向課稅，只有營運方可以變更其帳單國家或加值稅號。"
   },
   "logs": {
     "title": "日誌",
@@ -7404,7 +7450,31 @@
     },
     "discountRow": "折扣：{{label}}",
     "listSubtotal": "折扣前小計",
-    "discountsTotal": "折扣"
+    "discountsTotal": "折扣",
+    "einvoice": {
+      "title": "電子發票",
+      "ready": "已就緒",
+      "missing": "缺少",
+      "missingHelp": "電子發票尚未產生，系統每天會重試。下載即可查看缺少哪些資料。",
+      "reasons": {
+        "mandate": "法律要求",
+        "choice": "客戶要求"
+      },
+      "download": "下載電子發票",
+      "downloadAs": "下載為",
+      "none": "此發票沒有電子發票。您仍可選擇一種格式下載。",
+      "downloadFailed": "無法下載電子發票",
+      "deliveryNote": "EVtivity 以電子郵件寄送電子發票並提供下載。透過 Peppol 網路或電子發票平台的傳送由您自行負責。",
+      "formats": {
+        "zugferd": "ZUGFeRD / Factur-X (PDF)",
+        "xrechnung_cii": "XRechnung (CII XML)",
+        "xrechnung_ubl": "XRechnung (UBL XML)",
+        "peppol_bis": "Peppol BIS Billing 3.0（UBL XML）",
+        "pint_anz": "PINT A-NZ（UBL XML）",
+        "pint_sg": "PINT SG（UBL XML）",
+        "jp_pint": "JP PINT（UBL XML）"
+      }
+    }
   },
   "authFooter": {
     "privacyPolicy": "隱私政策",
@@ -8775,10 +8845,21 @@
       "blocks": "內文區塊",
       "blocksHelp": "頁首下方各區塊的順序。顯示或隱藏一個區塊，並上下移動它。",
       "columns": "明細表欄位",
-      "columnsHelp": "明細表的欄位，4 到 10 欄，依序排列。描述、數量、稅率和金額一律列印。",
+      "columnsHelp": "明細表的欄，2 到 10 欄，依順序排列。發票規則會檢查明細表保留了您所在國家要求的內容。開啟「格式」可設定欄的寬度、對齊方式、文字和數字格式以及標題。",
       "labels": "標籤",
       "labelsHelp": "各語言在發票上列印的措辭。恢復預設可還原標準措辭。",
-      "texts": "文字"
+      "texts": "文字",
+      "sellerFields": "開票方資訊",
+      "sellerFieldsHelp": "依序列印在公司名稱下方的資訊。可顯示或隱藏每一項、上移或下移，或改為列印在頁尾。",
+      "recipientFields": "收票方資訊",
+      "recipientFieldsHelp": "依序列印在收票方名稱下方的資訊。可顯示或隱藏每一項，並上移或下移。名稱一律列印。",
+      "pageNumber": "頁碼",
+      "numbering": "發票編號",
+      "numberingHelp": "發票和貸項通知單編號的組成方式。格式、重設方式和起始編號都相同的範本共用一個計數器，因此兩個範本不會產生相同的編號。",
+      "descriptionParts": "描述內容",
+      "descriptionPartsHelp": "「描述」欄為每列列印的內容，依順序以分隔符號連接。空白的部分不列印。",
+      "rules": "發票規則",
+      "rulesHelp": "此範本在編輯時即時對照的發票內容規則。缺少「必要」項目會阻止儲存和開立發票。「建議」項目只會發出警告。每個項目都註明其法律依據。"
     },
     "accentColor": "強調色",
     "accentColorHelp": "現代樣式中標題、表頭和頂部色條的顏色。",
@@ -8847,8 +8928,6 @@
       "closingText": "結尾文字",
       "creditNoteReference": "貸項通知單說明"
     },
-    "lockedBlock": "§ 14 UStG 要求：此區塊一律列印。",
-    "lockedColumn": "§ 14 UStG 要求：此欄一律列印。",
     "showBlock": "顯示 {{name}}",
     "moveUp": "上移",
     "moveDown": "下移",
@@ -8879,7 +8958,8 @@
       "tax": "稅額",
       "gross": "含稅金額",
       "transactionId": "交易",
-      "tariff": "費率"
+      "tariff": "費率",
+      "custom": "自訂文字"
     },
     "showColumn": "列印 {{name}}",
     "language": "發票語言",
@@ -8898,7 +8978,7 @@
     },
     "footerHelp": "留空：列印 設定 > 公司 中的 PDF 頁尾。",
     "zeroRateNote": "0% 稅率免稅說明",
-    "zeroRateNoteHelp": "當某行稅率為 0% 時列印在稅額明細下方，例如適用的免稅規定。",
+    "zeroRateNoteHelp": "在每張含 0% 明細的發票上列印：位於稅額彙總下方；稅額彙總隱藏時位於明細表下方。請註明適用的免稅依據。在歐盟、德國、澳洲和加拿大，沒有此說明的含 0% 明細的發票不會開立。",
     "insertVariable": "插入變數",
     "variables": {
       "customerName": "客戶名稱",
@@ -8915,8 +8995,6 @@
     "problemsTitle": "儲存前請修正",
     "warningsTitle": "請檢查",
     "codes": {
-      "locked_block_hidden": "{{subject}} 一律列印，無法隱藏。",
-      "locked_column_missing": "{{subject}} 欄一律列印，無法移除。",
       "seller_details_need_letterhead": "只有設定了信紙，開立方資訊才能交由信紙列印。",
       "unknown_variable": "{{subject}} 使用了不存在的變數。",
       "raw_variable": "{{subject}} 使用了三層大括號的變數，請使用兩層。",
@@ -8929,7 +9007,21 @@
       "label_empty": "{{subject}} 為空。每個標籤都會列印，必須填寫文字。",
       "zero_rate_note_empty": "部分啟用的費率按 0% 稅率計費，以下語言的 0% 稅率免稅說明為空：{{subject}}。",
       "din_preset_unverified": "DIN 5008 位置尚未對照標準核實。",
-      "seller_details_on_letterhead": "開立方資訊由信紙列印：請確認信紙包含名稱、地址和稅號。"
+      "seller_details_on_letterhead": "開立方資訊由信紙列印：請確認信紙包含名稱、地址和稅號。",
+      "numbering_empty": "{{subject}}為空。",
+      "numbering_invalid_character": "{{subject}}包含不允許的字元。只能使用字母、數字和 - _ / .，不能有空格。",
+      "numbering_unknown_token": "{{subject}}包含未知或未閉合的預留位置。請使用 {YYYY}、{YY}、{MM}、{DD} 以及 {SEQ} 或 {SEQ:1} 到 {SEQ:10}。",
+      "numbering_sequence_missing": "{{subject}}需要計數器預留位置 {SEQ}。",
+      "numbering_sequence_repeated": "{{subject}}只能包含一次計數器預留位置 {SEQ}。",
+      "numbering_too_long": "以最長取值計算，{{subject}}可能超過 50 個字元。",
+      "numbering_reset_needs_year": "計數器重設時，{{subject}}需要 {YYYY} 或 {YY}。",
+      "numbering_reset_needs_month": "計數器每月重設時，{{subject}}需要 {MM}。",
+      "numbering_start_invalid": "起始編號必須是 1 到 999,999,999 之間的整數。",
+      "numbering_patterns_overlap": "發票格式和貸項通知單格式可能產生相同的編號。請使用不同的格式，或兩者使用同一格式。",
+      "column_too_narrow": "在此寬度下，{{subject}}欄太窄。請為其設定更大的寬度，或為其他欄設定更小的寬度。",
+      "custom_text_empty": "「自訂文字」欄需要儲存格文字。",
+      "rules_missing": "發票規則要求：{{subject}}。",
+      "rules_warning": "發票規則建議：{{subject}}。"
     },
     "preview": {
       "title": "即時預覽",
@@ -8966,6 +9058,196 @@
       "fleetHelp": "此車隊及其成員發票使用的範本。已開立的發票保留原範本。",
       "driverHelp": "此駕駛員發票使用的範本。已開立的發票保留原範本。",
       "saveFailed": "無法變更發票範本。"
+    },
+    "pageNumberPosition": "頁碼位置",
+    "pageNumberPositionHelp": "每頁列印「第 1 頁，共 2 頁」的角落。底部的頁碼位於頁尾下方。",
+    "pageNumberPositions": {
+      "topLeft": "左上",
+      "topRight": "右上",
+      "bottomLeft": "左下",
+      "bottomRight": "右下"
+    },
+    "sellerFields": {
+      "address": "地址",
+      "vatId": "加值稅號",
+      "taxNumber": "稅籍編號",
+      "registrationNumber": "登記編號",
+      "email": "發票電子郵件",
+      "phone": "發票電話"
+    },
+    "sellerFieldPlacement": "{{name}}的列印位置",
+    "sellerFieldPlacements": {
+      "seller": "開票方區塊",
+      "footer": "頁尾"
+    },
+    "recipientFields": {
+      "street": "街道",
+      "postalCodeCity": "郵遞區號與城市",
+      "state": "州或省",
+      "country": "國家",
+      "email": "電子郵件",
+      "taxId": "加值稅號",
+      "viaFleet": "付款車隊"
+    },
+    "showField": "列印{{name}}",
+    "numbering": {
+      "invoicePattern": "發票編號格式",
+      "creditNotePattern": "貸項通知單編號格式",
+      "patternHelp": "字母、數字和 - _ / .，以及預留位置 {YYYY}（年）、{YY}（兩位年份）、{MM}（月）、{DD}（日）和恰好一個 {SEQ} 或 {SEQ:n}（計數器，補零到 n 位）。以最長取值計算最多 50 個字元。",
+      "insertToken": "在{{field}}中插入 {{token}}",
+      "reset": "計數器重設",
+      "resets": {
+        "never": "從不",
+        "yearly": "每年",
+        "monthly": "每月"
+      },
+      "resetHelp": "計數器何時重新開始。每年重設時兩種格式都需要 {YYYY} 或 {YY}，每月重設需要年份預留位置和 {MM}，這樣編號不會重複。",
+      "startAt": "起始編號",
+      "startAtHelp": "新編號序列以及每次重設後每個新週期的第一個計數值，取值 1 到 999,999,999。",
+      "nextInvoice": "下一個發票編號：",
+      "nextCreditNote": "下一個貸項通知單編號：",
+      "overlap": "{{example}} 可能同時由 {{pattern}} 和 {{otherPattern}} 產生。請選擇不會重複其他範本或先前編號序列編號的格式。已開立過編號的格式會保留其重設週期和起始編號：如需變更其中任一項，請選擇其他格式。",
+      "checkFailed": "無法檢查編號設定。請再試一次。"
+    },
+    "columnFormat": {
+      "title": "{{name}} 的格式",
+      "summary": "寬度 {{width}}，{{align}}",
+      "width": "寬度",
+      "widthAuto": "自動",
+      "widthHelp": "「自動」保持標準寬度。1 到 10 的寬度依權重分配表格：寬度為 4 的欄是寬度為 2 的欄的兩倍。只要有一欄設定了寬度，每個「自動」欄都依其標準權重計算。",
+      "narrower": "更窄",
+      "wider": "更寬",
+      "resetWidth": "自動寬度",
+      "align": "對齊方式",
+      "aligns": {
+        "left": "靠左",
+        "center": "置中",
+        "right": "靠右"
+      },
+      "bold": "粗體",
+      "boldHelp": "勾選此項後，該欄的儲存格以粗體列印。",
+      "size": "文字大小",
+      "sizes": {
+        "normal": "一般",
+        "small": "小"
+      },
+      "decimals": "小數位數",
+      "decimalsStandard": "標準",
+      "decimalsHelp": "金額的小數位數絕不少於貨幣使用的位數。",
+      "showUnit": "顯示單位",
+      "showUnitHelp": "勾選此項後，數值旁會列印貨幣符號、百分號或 kWh。",
+      "caption": "欄標題（{{language}}）"
+    },
+    "customColumn": {
+      "text": "儲存格文字",
+      "textHelp": "在每一列中列印。可插入該列資料的變數，例如 {{transactionId}}。若該列沒有此資料，變數為空白。"
+    },
+    "lineVariables": {
+      "transactionId": "交易 ID",
+      "site": "充電站",
+      "station": "充電樁",
+      "unit": "單元",
+      "evse": "EVSE",
+      "connector": "插頭",
+      "energyKwh": "電量（kWh）",
+      "tariff": "費率",
+      "driver": "駕駛員",
+      "token": "RFID 卡",
+      "startDate": "開始日期",
+      "startTime": "開始時間",
+      "endDate": "結束日期",
+      "endTime": "結束時間"
+    },
+    "descriptionParts": {
+      "summary": "項目（類型、日期和電量）",
+      "place": "充電站和充電樁（車隊發票）",
+      "date": "日期",
+      "energy": "電量（kWh）",
+      "site": "充電站",
+      "station": "充電樁",
+      "unit": "單元",
+      "evse": "EVSE",
+      "connector": "插頭",
+      "transactionId": "交易 ID",
+      "tariff": "費率",
+      "driver": "駕駛員",
+      "token": "RFID 卡"
+    },
+    "showPart": "列印{{name}}",
+    "descriptionSeparator": "分隔符號",
+    "descriptionSeparatorHelp": "列印在各部分之間，最多 10 個字元（含空格）。",
+    "rules": {
+      "profile": "規則設定檔",
+      "profiles": {
+        "auto": "自動（{{country}}）",
+        "autoNone": "自動（未設定公司國家）",
+        "eu": "歐盟",
+        "de": "德國",
+        "gb": "英國",
+        "au": "澳洲",
+        "ca": "加拿大",
+        "general": "一般（僅警告）"
+      },
+      "resolved": "檢查依據：{{profile}}",
+      "checklist": "檢查清單",
+      "status": {
+        "shown": "已顯示",
+        "missing": "缺少",
+        "conditional": "開立時檢查",
+        "notRequired": "不需要"
+      },
+      "severity": {
+        "refuse": "必要",
+        "warn": "建議"
+      },
+      "source": "依據：{{source}}",
+      "conditions": {
+        "always": "一律",
+        "fullInvoice": "含稅總額超過 {{limit}}，或適用反向課稅",
+        "fullInvoiceZero": "含稅總額超過 {{limit}}、含 0% 明細或適用反向課稅",
+        "businessFullInvoice": "企業收件人且含稅總額超過 {{limit}}，或適用反向課稅",
+        "smallInvoice": "含稅總額不超過 {{limit}}",
+        "atLeast": "含稅總額達 {{limit}} 起",
+        "reverseCharge": "反向課稅發票",
+        "zeroRateLine": "含 0% 明細的發票",
+        "zeroRateLineAtLeast": "含 0% 明細且含稅總額達 {{limit}} 起的發票",
+        "foreignCurrency": "以其他貨幣開立的發票",
+        "creditNote": "折讓單"
+      },
+      "items": {
+        "sellerName": "銷售方名稱",
+        "sellerAddress": "銷售方地址",
+        "sellerTaxId": "銷售方加值稅號或稅籍編號",
+        "sellerVatId": "銷售方加值稅號",
+        "buyerName": "收件人名稱",
+        "buyerAddress": "收件人地址",
+        "buyerTaxId": "收件人加值稅號",
+        "invoiceNumber": "發票號碼",
+        "issueDate": "開立日期",
+        "serviceDate": "服務日期",
+        "serviceType": "供應類型（含摘要的描述欄）",
+        "quantity": "數量（數量欄或電量欄，或描述中的電量）",
+        "unitPrice": "單價（單價欄或每 kWh 價格欄）",
+        "netPerRate": "依稅率的淨額（稅額彙總）",
+        "netPerLine": "每列淨額及未稅合計",
+        "taxRate": "稅率",
+        "taxAmount": "稅額",
+        "grossTotal": "總計（合計區塊）",
+        "exemptionNote": "0% 明細的免稅說明",
+        "taxStatusPerLine": "每列的稅務狀態（稅率欄或免稅說明）",
+        "reverseChargeNote": "反向課稅說明",
+        "currency": "以本國貨幣表示的稅額",
+        "taxInvoiceTitle": "標題 \"Tax Invoice\"",
+        "paymentTerms": "付款條件（付款資訊）",
+        "creditNoteReference": "被折讓發票的參照",
+        "evseId": "EVSE ID",
+        "businessLocation": "充電地點（充電站或充電樁）"
+      },
+      "recipientTaxIdNote": "反向課稅發票需要收件人加值稅號：隱藏時將拒絕開立。"
+    },
+    "exemptionNoteMissing": {
+      "title": "缺少免稅說明",
+      "body": "有一個有效費率以 0 % 稅率計費，而以下範本開立的發票至少在一種語言中缺少其發票規則要求的免稅說明：{{templates}}。發票仍會開立，且每張都會觸發營運商警示。請開啟每個範本，並在每種發票語言中加入該說明。"
     }
   }
 }

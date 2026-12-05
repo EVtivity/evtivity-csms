@@ -158,7 +158,7 @@ export async function activateDriverPortal(
     // Same error as a bad token, so the response does not reveal account state.
     const [driver] = await tx
       .update(drivers)
-      .set({ passwordHash, emailVerified: true, updatedAt: now })
+      .set({ passwordHash, emailVerified: true, emailSetByOperator: false, updatedAt: now })
       .where(
         and(
           eq(drivers.id, token.driverId),
@@ -213,7 +213,7 @@ export async function setFirstPasswordFromInvitation(
 ): Promise<boolean> {
   const [driver] = await tx
     .update(drivers)
-    .set({ passwordHash, emailVerified: true, updatedAt: now })
+    .set({ passwordHash, emailVerified: true, emailSetByOperator: false, updatedAt: now })
     .where(and(eq(drivers.id, driverId), isNull(drivers.passwordHash), eq(drivers.isActive, true)))
     .returning({ id: drivers.id });
   if (driver == null) return false;

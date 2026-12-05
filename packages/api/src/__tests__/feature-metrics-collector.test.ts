@@ -18,6 +18,14 @@ vi.mock('@evtivity/database', () => ({
   db: { execute: (q: MockSql) => mockExecute(sqlText(q)) },
   isVdv463Enabled: () => mockInterfaceOn(),
   operatorStationSql: (alias: string) => `${alias}.is_conformance = false`,
+  INVOICE_ISSUE_ALERT_KINDS: [
+    'rules_missing',
+    'exemption_note_missing',
+    'number_overlap',
+    'number_taken',
+    'numbering_invalid',
+    'reverse_charge_not_applied',
+  ],
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -199,6 +207,43 @@ describe('collectFeatureMetrics', () => {
       no_reply: 0,
       pending: 0,
     });
+  });
+
+  it('counts invoice issue problems by kind and failing e-invoices by reason (review M4)', async () => {
+    answer([
+      [
+        'FROM invoice_issue_alerts',
+        [
+          { kind: 'rules_missing', count: 2 },
+          { kind: 'exemption_note_missing', count: 5 },
+        ],
+      ],
+      [
+        'FROM invoice_einvoice_failures',
+        [
+          { reason: 'buyer_country_code', count: 3 },
+          { reason: 'error', count: 1 },
+        ],
+      ],
+    ]);
+    await collectFeatureMetrics();
+    // Every kind exports, so an alert reads 0 rather than no data.
+    expect(await series(m.invoiceIssueProblemsLastHour, 'kind')).toEqual({
+      rules_missing: 2,
+      exemption_note_missing: 5,
+      number_overlap: 0,
+      number_taken: 0,
+      numbering_invalid: 0,
+      reverse_charge_not_applied: 0,
+    });
+    expect(await series(m.einvoicesFailing, 'reason')).toEqual({
+      buyer_country_code: 3,
+      error: 1,
+    });
+    answer([]);
+    await collectFeatureMetrics();
+    expect(await series(m.einvoicesFailing, 'reason')).toEqual({});
+    expect((await series(m.invoiceIssueProblemsLastHour, 'kind'))['rules_missing']).toBe(0);
   });
 
   it('keeps the previous values and logs when a query fails', async () => {

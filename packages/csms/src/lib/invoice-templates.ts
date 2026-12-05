@@ -4,13 +4,13 @@
 import type { TFunction } from 'i18next';
 import { INVOICE_LABELS, INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
+import { INVOICE_RULE_ITEM_KEYS } from '@evtivity/lib/invoice-rules';
+import type { InvoiceRuleItemKey } from '@evtivity/lib/invoice-rules';
 import {
-  INVOICE_BLOCKS,
   SESSION_TABLE_COLUMNS,
   flattenInvoiceLabels,
 } from '@evtivity/lib/invoice-template-document';
 import type {
-  InvoiceBlock,
   InvoiceStyle,
   InvoiceTemplateDocument,
   SessionTableColumn,
@@ -26,6 +26,8 @@ export interface InvoiceTemplateSummary {
   revision: number | null;
   style: InvoiceStyle | null;
   updatedAt: string;
+  /** Issues invoices, an active tariff bills at 0 % and an exemption note its rules need is empty (OD-17). */
+  exemptionNoteMissing?: boolean;
 }
 
 /** An invoice template with its current revision (GET /v1/invoice-templates/:id). */
@@ -39,6 +41,10 @@ export interface InvoiceTemplateDetail extends InvoiceTemplateSummary {
   warnings: string[];
   /** An active tariff bills at 0 % tax, so the editor asks for the exemption notes. */
   zeroRateInUse: boolean;
+  /** The company country, which picks the rules profile of a template on `auto`. */
+  companyCountry: string | null;
+  /** The company currency, which the currency item of the rules profile checks. */
+  companyCurrency: string;
   assignedFleets: number;
   assignedDrivers: number;
 }
@@ -80,19 +86,26 @@ export function describeTemplateCode(code: string, t: TFunction): string {
 }
 
 const TEXT_FIELDS = ['intro', 'closing', 'footer'] as const;
+const TABLE_COLUMN_KEYS = [...SESSION_TABLE_COLUMNS, 'custom'] as const;
+const NUMBERING_FIELDS = ['invoicePattern', 'creditNotePattern', 'startAt'] as const;
+type NumberingField = (typeof NUMBERING_FIELDS)[number];
 type TextField = (typeof TEXT_FIELDS)[number];
 
 function subjectLabel(rule: string, subject: string, t: TFunction): string {
   if (subject === '') return '';
-  if (rule === 'locked_block_hidden' && (INVOICE_BLOCKS as readonly string[]).includes(subject)) {
-    return t(`invoiceTemplates.blocks.${subject as InvoiceBlock}`);
+  if (rule.startsWith('numbering_') && (NUMBERING_FIELDS as readonly string[]).includes(subject)) {
+    return t(`invoiceTemplates.numbering.${subject as NumberingField}`);
   }
   if (
-    rule === 'locked_column_missing' &&
-    (SESSION_TABLE_COLUMNS as readonly string[]).includes(subject)
+    (rule === 'rules_missing' || rule === 'rules_warning') &&
+    (INVOICE_RULE_ITEM_KEYS as readonly string[]).includes(subject)
   ) {
-    return t(`invoiceTemplates.columns.${subject as SessionTableColumn}`);
+    return t(`invoiceTemplates.rules.items.${subject as InvoiceRuleItemKey}`);
   }
+  if (rule === 'column_too_narrow' && (TABLE_COLUMN_KEYS as readonly string[]).includes(subject)) {
+    return t(`invoiceTemplates.columns.${subject as SessionTableColumn | 'custom'}`);
+  }
+  if (subject === 'custom.text') return t('invoiceTemplates.customColumn.text');
   // The languages whose exemption note is empty: "en,de".
   if (rule === 'zero_rate_note_empty') {
     return subject
@@ -108,6 +121,9 @@ function subjectLabel(rule: string, subject: string, t: TFunction): string {
   if (rule === 'label_empty') {
     const dot = subject.indexOf('.');
     const language = subject.slice(0, dot);
+    if (subject.slice(dot + 1) === 'custom') {
+      return `${t('invoiceTemplates.columns.custom')} (${language})`;
+    }
     if (dot > 0 && (INVOICE_LANGUAGES as readonly string[]).includes(language)) {
       const flat: Partial<Record<string, string>> = flattenInvoiceLabels(
         INVOICE_LABELS[language as InvoiceLanguage],

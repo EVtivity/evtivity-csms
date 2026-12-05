@@ -190,6 +190,7 @@ export function StationInfoTab({
   });
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [adoptConfirmOpen, setAdoptConfirmOpen] = useState(false);
 
   const deleteMutation = useMutation({
     mutationFn: () => api.delete<Station>(`/v1/stations/${stationId}`),
@@ -239,6 +240,16 @@ export function StationInfoTab({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(simErrors).length > 0) return;
+    // Marking a real station as a simulator hands its identity to the simulator
+    // (security review OO-I3): the operator confirms it first.
+    if (isSimulator && !station.isSimulator) {
+      setAdoptConfirmOpen(true);
+      return;
+    }
+    saveStation();
+  }
+
+  function saveStation(): void {
     updateMutation.mutate({
       ...simChanges(),
       ...(model !== '' && station.modelReported !== true ? { model } : {}),
@@ -575,6 +586,18 @@ export function StationInfoTab({
           }}
         />
       )}
+      <ConfirmDialog
+        open={adoptConfirmOpen}
+        onOpenChange={setAdoptConfirmOpen}
+        title={t('stations.adoptSimulatorTitle')}
+        description={t('stations.adoptSimulatorDescription', { stationId: station.stationId })}
+        confirmLabel={t('stations.adoptSimulatorConfirm')}
+        isPending={updateMutation.isPending}
+        onConfirm={() => {
+          setAdoptConfirmOpen(false);
+          saveStation();
+        }}
+      />
       <ConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}

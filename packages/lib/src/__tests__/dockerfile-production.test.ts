@@ -66,6 +66,22 @@ describe('production Dockerfiles', () => {
     }
   });
 
+  // Security review PL-I1 and PL-I3.
+  it('keeps the test-only e-invoice validator fetch out of every image', () => {
+    const ignored = readFileSync(join(ROOT, '.dockerignore'), 'utf8').split('\n');
+    expect(ignored).toContain('scripts/einvoice-validators.*');
+  });
+
+  it('removes the frontend PDF preview and its native canvas from the runtime images', () => {
+    for (const pkg of IMAGES) {
+      const runtime = runtimeStage(dockerfile(pkg));
+      if (!/npm ci --omit=dev/.test(runtime)) continue;
+      expect(runtime, pkg).toMatch(
+        /^RUN npm ci --omit=dev[^\n]* && rm -rf node_modules\/pdfjs-dist node_modules\/@napi-rs$/m,
+      );
+    }
+  });
+
   it('keeps local env files, seed configs and test certificates out of the build context', () => {
     const ignored = readFileSync(join(ROOT, '.dockerignore'), 'utf8').split('\n');
     // A package-level env file too.

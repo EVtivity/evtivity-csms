@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
 import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-region';
 import { invalidateAutochargeCaches } from '../lib/autocharge-invalidation.js';
-import { eq, like, or, inArray } from 'drizzle-orm';
+import { eq, like, inArray } from 'drizzle-orm';
 import {
   db,
   getReservationSettings,
@@ -100,6 +100,7 @@ import {
   isStationMessageLanguage,
   STATION_MESSAGE_LANGUAGES,
   isTaxBasis,
+  toIso3166Alpha2,
   isDistanceUnit,
   isUiLanguage,
   isValidTimezone,
@@ -179,6 +180,38 @@ import {
 
 /** The SVG drawn in the center of station QR codes. */
 const QR_CODE_ICON_KEY = 'company.qrCodeIcon';
+
+/**
+ * The settings GET /v1/portal/branding returns to anyone: what the portal,
+ * the CSMS sign-in page and the mobile app show. Invoice seller, bank, tax
+ * and e-invoice settings are left out, also a company.* key added later
+ * (security review AZ-L2).
+ */
+export const PUBLIC_BRANDING_KEYS = [
+  'company.name',
+  'company.logo',
+  'company.favicon',
+  'company.theme',
+  'company.themeColor',
+  'company.ogImage',
+  'company.metaDescription',
+  'company.metaKeywords',
+  'company.contactEmail',
+  'company.supportEmail',
+  'company.supportPhone',
+  'company.street',
+  'company.city',
+  'company.state',
+  'company.zip',
+  'company.country',
+  'company.portalUrl',
+  'company.chargerColorAc',
+  'company.chargerColorDc',
+  'marketing.gtagCsms',
+  'marketing.gtagPortal',
+  QR_CODE_ICON_KEY,
+] as const;
+const PUBLIC_BRANDING_KEY_SET = new Set<string>(PUBLIC_BRANDING_KEYS);
 
 const NOTIFICATION_SETTINGS_KEY_PREFIXES = ['smtp.', 'twilio.', 'email.', 'company.'];
 const NOTIFICATION_SETTINGS_EXACT_KEYS = new Set(['system.timezone']);
@@ -305,6 +338,7 @@ const COMPANY_CURRENCY_KEY = 'company.currency';
 const COMPANY_PRICE_DISPLAY_KEY = 'company.priceDisplay';
 const STATION_MESSAGE_LANGUAGE_KEY = 'stationMessage.language';
 const COMPANY_TAX_BASIS_KEY = 'company.taxBasis';
+const COMPANY_COUNTRY_KEY = 'company.country';
 
 // Keys read through the cached getters in @evtivity/database system-settings.
 function isCachedSystemSetting(key: string): boolean {
@@ -314,6 +348,7 @@ function isCachedSystemSetting(key: string): boolean {
     key === 'company.supportPhone' ||
     key === COMPANY_PRICE_DISPLAY_KEY ||
     key === COMPANY_TAX_BASIS_KEY ||
+    key === COMPANY_COUNTRY_KEY ||
     key === COMPANY_WEEK_START_KEY ||
     key === INVOICE_EPC_QR_ENABLED_KEY ||
     key === SYSTEM_TIMEZONE_KEY ||
@@ -378,6 +413,13 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
     return isStationMessageLanguage(value) ? { value } : null;
   }
   if (key === COMPANY_TAX_BASIS_KEY) return isTaxBasis(value) ? { value } : null;
+  // The company country is stored as its ISO 3166-1 alpha-2 code (a name is converted).
+  if (key === COMPANY_COUNTRY_KEY) {
+    if (typeof value !== 'string') return null;
+    if (value.trim() === '') return { value: '' };
+    const code = toIso3166Alpha2(value);
+    return code != null ? { value: code } : null;
+  }
   if (key === COMPANY_WEEK_START_KEY) return isWeekStart(value) ? { value } : null;
   // The defaults of new drivers (Settings > Company).
   if (key === SYSTEM_TIMEZONE_KEY) {
@@ -780,6 +822,12 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (key === COMPANY_PRICE_DISPLAY_KEY) return invalidPriceDisplayError;
   if (key === EMAIL_WRAPPER_TEMPLATE_KEY) return invalidEmailWrapperError;
   if (key === COMPANY_TAX_BASIS_KEY) return invalidTaxBasisError;
+  if (key === COMPANY_COUNTRY_KEY) {
+    return {
+      error: `${key} must be empty or a country: an ISO 3166-1 code or a country name`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (key === COMPANY_WEEK_START_KEY) {
     return { error: `${key} must be one of: ${WEEK_STARTS.join(', ')}`, code: 'VALIDATION_ERROR' };
   }
@@ -1044,7 +1092,7 @@ export function settingsRoutes(app: FastifyInstance): void {
             z
               .record(z.string(), z.string())
               .describe(
-                'Public branding values. Every company.* and marketing.* setting under its key without the prefix (for example name, logo, favicon), currency, priceDisplay, taxBasis, portalUrl (company.portalUrl, else the PORTAL_URL the API runs with), chargerColorAc and chargerColorDc (the #rrggbb front plate colors of AC and DC chargers in the 3D site layout, company.themeColor or #2563eb when unset), and qrCodeIcon (the SVG drawn in the center of station QR codes, absent when none is set). Values that are not strings are returned as an empty string',
+                'Public branding values, an allowed list under each key without the prefix: name, logo, favicon, theme, themeColor, ogImage, metaDescription, metaKeywords, the contact and support email and phone, the postal address (street, city, state, zip, country), gtagCsms and gtagPortal (marketing.*), plus currency, priceDisplay, taxBasis, portalUrl (company.portalUrl, else the PORTAL_URL the API runs with), chargerColorAc and chargerColorDc (the #rrggbb front plate colors of AC and DC chargers in the 3D site layout, company.themeColor or #2563eb when unset), and qrCodeIcon (the SVG drawn in the center of station QR codes, absent when none is set). Values that are not strings are returned as an empty string',
               ),
           ),
         },
@@ -1054,15 +1102,10 @@ export function settingsRoutes(app: FastifyInstance): void {
       const rows = await db
         .select()
         .from(settings)
-        .where(
-          or(
-            like(settings.key, 'company.%'),
-            like(settings.key, 'marketing.%'),
-            eq(settings.key, QR_CODE_ICON_KEY),
-          ),
-        );
+        .where(inArray(settings.key, [...PUBLIC_BRANDING_KEYS]));
       const result: Record<string, string> = {};
       for (const row of rows) {
+        if (!PUBLIC_BRANDING_KEY_SET.has(row.key)) continue;
         // The QR code icon is printed on every station, so it is public.
         const shortKey =
           row.key === QR_CODE_ICON_KEY

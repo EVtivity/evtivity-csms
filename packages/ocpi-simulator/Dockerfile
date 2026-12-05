@@ -56,7 +56,7 @@ WORKDIR /app
 
 COPY --from=manifests /app/ ./
 
-RUN npm ci --omit=dev --ignore-scripts
+RUN npm ci --omit=dev --ignore-scripts && rm -rf node_modules/pdfjs-dist node_modules/@napi-rs
 COPY --from=manifests /real/ ./
 
 COPY --from=build /app/dist/ocpi-simulator.mjs dist/ocpi-simulator.mjs

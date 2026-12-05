@@ -461,13 +461,16 @@ describe('Settings routes - full coverage', () => {
     it('converts non-string values to empty string', async () => {
       setupDbResults([
         { key: 'company.theme', value: 123 },
+        { key: 'company.supportEmail', value: true },
+        // Not a public branding key (security review AZ-L2): never returned.
         { key: 'company.active', value: true },
       ]);
       const res = await app.inject({ method: 'GET', url: '/portal/branding' });
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.theme).toBe('');
-      expect(body.active).toBe('');
+      expect(body.supportEmail).toBe('');
+      expect(body).not.toHaveProperty('active');
     });
 
     it('works without auth token (public endpoint)', async () => {

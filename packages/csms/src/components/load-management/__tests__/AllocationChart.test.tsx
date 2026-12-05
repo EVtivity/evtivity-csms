@@ -108,7 +108,7 @@ describe('buildAllocationChartData', () => {
         points: [
           {
             t: new Date(T0 + i * 60_000).toISOString(),
-            limitKw: 10 + i,
+            limitKw: 20 - i,
             reason: 'station_share',
             reply: 'accepted',
           },
@@ -119,17 +119,55 @@ describe('buildAllocationChartData', () => {
     const series = buildAllocationChartData(items, end, (s) => s.stationOcppId, 'Other', 3);
     expect(series.map((s) => s.name)).toEqual(['CS-0', 'CS-1', 'Other']);
     expect(series[0]?.data).toEqual([
-      { x: T0, y: 10 },
-      { x: end, y: 10 },
+      { x: T0, y: 20 },
+      { x: end, y: 20 },
     ]);
     expect(series[0]?.points[1]).toBeNull();
-    // Other sums CS-2 (from T0+2min) and CS-3 (from T0+3min) as steps.
+    // Other sums CS-2 (18 kW from T0+2min) and CS-3 (17 kW from T0+3min) as steps.
     expect(series[2]?.data).toEqual([
-      { x: T0 + 120_000, y: 12 },
-      { x: T0 + 180_000, y: 25 },
-      { x: end, y: 25 },
+      { x: T0 + 120_000, y: 18 },
+      { x: T0 + 180_000, y: 35 },
+      { x: end, y: 35 },
     ]);
     expect(series[2]?.other).toBe(true);
+  });
+
+  it('names the series with the highest peak limits, not the first in the log', () => {
+    const peaks = [2, 0, 9, 4, 7];
+    const items = peaks.map((peak, i) =>
+      item({
+        key: `evse:sta_1:${String(i + 1)}`,
+        stationOcppId: `EVSE-${String(i + 1)}`,
+        points: [
+          { t: new Date(T0).toISOString(), limitKw: 1, reason: 'station_share', reply: 'accepted' },
+          {
+            t: new Date(T0 + 60_000).toISOString(),
+            limitKw: peak,
+            reason: 'station_share',
+            reply: 'accepted',
+          },
+        ],
+      }),
+    );
+    const end = T0 + 600_000;
+    const series = buildAllocationChartData(items, end, (s) => s.stationOcppId, 'Other', 3);
+    // EVSE 3 (9 kW) and EVSE 5 (7 kW) are named, in their EVSE order; the rest go to Other.
+    expect(series.map((s) => s.name)).toEqual(['EVSE-3', 'EVSE-5', 'Other']);
+    expect(series[2]?.data.at(-1)).toEqual({ x: end, y: 2 + 0 + 4 });
+  });
+
+  it('keeps the route order between series of the same peak', () => {
+    const items = ['A', 'B', 'C'].map((name) =>
+      item({
+        key: `station:${name}`,
+        stationOcppId: name,
+        points: [
+          { t: new Date(T0).toISOString(), limitKw: 5, reason: 'station_share', reply: 'accepted' },
+        ],
+      }),
+    );
+    const series = buildAllocationChartData(items, T0 + 60_000, (s) => s.stationOcppId, 'Other', 2);
+    expect(series.map((s) => s.name)).toEqual(['A', 'Other']);
   });
 });
 

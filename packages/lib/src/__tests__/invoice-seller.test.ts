@@ -3,6 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  COMPANY_EINVOICE_ENDPOINT_ID_KEY,
+  COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
   COMPANY_INVOICE_EMAIL_KEY,
   COMPANY_INVOICE_PHONE_KEY,
   COMPANY_REGISTRATION_NUMBER_KEY,
@@ -19,7 +21,7 @@ import {
 } from '../invoice-seller.js';
 
 describe('invoice seller settings', () => {
-  it('lists the seven seller keys', () => {
+  it('lists the nine seller keys', () => {
     expect(INVOICE_SELLER_SETTING_KEYS).toEqual([
       COMPANY_VAT_ID_KEY,
       COMPANY_VAT_ID_LABEL_KEY,
@@ -28,6 +30,8 @@ describe('invoice seller settings', () => {
       COMPANY_REGISTRATION_NUMBER_KEY,
       COMPANY_INVOICE_EMAIL_KEY,
       COMPANY_INVOICE_PHONE_KEY,
+      COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY,
+      COMPANY_EINVOICE_ENDPOINT_ID_KEY,
     ]);
     expect(COMPANY_VAT_ID_KEY).toBe('company.vatId');
     expect(COMPANY_TAX_NUMBER_KEY).toBe('company.taxNumber');
@@ -69,11 +73,27 @@ describe('invoice seller settings', () => {
 
   it('accepts a value at the length limit and rejects one over it', () => {
     for (const key of INVOICE_SELLER_SETTING_KEYS) {
-      if (key === COMPANY_INVOICE_EMAIL_KEY || key === COMPANY_VAT_ID_KEY) continue;
+      if (
+        key === COMPANY_INVOICE_EMAIL_KEY ||
+        key === COMPANY_VAT_ID_KEY ||
+        key === COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY
+      ) {
+        continue;
+      }
       const max = INVOICE_SELLER_MAX_LENGTHS[key];
       expect(normalizeInvoiceSellerSetting(key, 'x'.repeat(max))).toBe('x'.repeat(max));
       expect(normalizeInvoiceSellerSetting(key, 'x'.repeat(max + 1))).toBeNull();
     }
+  });
+
+  it('takes an e-invoice endpoint scheme of four digits only', () => {
+    expect(normalizeInvoiceSellerSetting(COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, ' 0088 ')).toBe(
+      '0088',
+    );
+    expect(normalizeInvoiceSellerSetting(COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, '')).toBe('');
+    expect(normalizeInvoiceSellerSetting(COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, 'EM')).toBeNull();
+    expect(normalizeInvoiceSellerSetting(COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, '088')).toBeNull();
+    expect(normalizeInvoiceSellerSetting(COMPANY_EINVOICE_ENDPOINT_SCHEME_KEY, '00888')).toBeNull();
   });
 
   it('rejects line breaks, control characters and non-strings', () => {

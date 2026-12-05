@@ -9,3 +9,5 @@ packages/css/test-certs/
 *.log
 coverage
 .DS_Store
+# The e-invoice validator fetch is for the test suite only, never in an image.
+scripts/einvoice-validators.*

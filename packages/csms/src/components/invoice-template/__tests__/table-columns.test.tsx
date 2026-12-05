@@ -1,0 +1,212 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  DEFAULT_INVOICE_DOCUMENTS,
+  defaultInvoiceColumn,
+  newCustomInvoiceColumn,
+} from '@evtivity/lib/invoice-template-document';
+import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      typeof opts?.['name'] === 'string' ? `${key}:${opts['name']}` : key,
+  }),
+}));
+
+import { ColumnList } from '../ColumnList';
+import { DescriptionPartsField } from '../DescriptionPartsField';
+
+afterEach(cleanup);
+
+const doc = (): InvoiceTemplateDocument => structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic);
+
+function lastDocument(onChange: ReturnType<typeof vi.fn>): InvoiceTemplateDocument {
+  return onChange.mock.calls.at(-1)?.[0] as InvoiceTemplateDocument;
+}
+
+/** Renders the list and opens the Format section of one column. */
+function openFormat(document: InvoiceTemplateDocument, key: string) {
+  const onChange = vi.fn();
+  render(<ColumnList document={document} onChange={onChange} />);
+  const row = screen.getByTestId(`invoice-column-${key}`);
+  fireEvent.click(
+    within(row).getByRole('button', { name: new RegExp(`invoiceTemplates.columnFormat.title`) }),
+  );
+  return { onChange, row };
+}
+
+describe('ColumnList', () => {
+  it('adds a column at the end with its standard format and removes one', () => {
+    const onChange = vi.fn();
+    render(<ColumnList document={doc()} onChange={onChange} />);
+    fireEvent.click(within(screen.getByTestId('invoice-column-tariff')).getByRole('checkbox'));
+    expect(lastDocument(onChange).columns.at(-1)).toEqual(defaultInvoiceColumn('tariff'));
+    fireEvent.click(within(screen.getByTestId('invoice-column-unitPrice')).getByRole('checkbox'));
+    expect(lastDocument(onChange).columns.map((c) => c.key)).not.toContain('unitPrice');
+  });
+
+  it('adds the custom text column with a caption in every language', () => {
+    const onChange = vi.fn();
+    render(<ColumnList document={doc()} onChange={onChange} />);
+    fireEvent.click(within(screen.getByTestId('invoice-column-custom')).getByRole('checkbox'));
+    expect(lastDocument(onChange).columns.at(-1)).toEqual(newCustomInvoiceColumn());
+  });
+
+  it('moves a column with its format', () => {
+    const document = doc();
+    document.columns[1] = { ...defaultInvoiceColumn('quantity'), width: 3, align: 'center' };
+    const onChange = vi.fn();
+    render(<ColumnList document={document} onChange={onChange} />);
+    const quantity = screen.getByTestId('invoice-column-quantity');
+    fireEvent.click(within(quantity).getByRole('button', { name: 'invoiceTemplates.moveUp' }));
+    expect(lastDocument(onChange).columns[0]).toEqual({
+      ...defaultInvoiceColumn('quantity'),
+      width: 3,
+      align: 'center',
+    });
+  });
+
+  it('keeps at least 2 columns', () => {
+    const document = doc();
+    document.columns = [defaultInvoiceColumn('tariff'), defaultInvoiceColumn('site')];
+    render(<ColumnList document={document} onChange={vi.fn()} />);
+    expect(
+      within(screen.getByTestId('invoice-column-tariff')).getByRole('checkbox'),
+    ).toHaveProperty('disabled', true);
+  });
+
+  it('steps the width up from Auto to the standard weight and back to Auto', () => {
+    const { onChange, row } = openFormat(doc(), 'description');
+    expect(within(row).getByTestId('invoice-column-description-width').textContent).toBe(
+      'invoiceTemplates.columnFormat.widthAuto',
+    );
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'invoiceTemplates.columnFormat.wider' }),
+    );
+    expect(lastDocument(onChange).columns[0]?.width).toBe(10);
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'invoiceTemplates.columnFormat.narrower' }),
+    );
+    expect(lastDocument(onChange).columns[0]?.width).toBe(9);
+  });
+
+  it('stops the width at 1 and 10 and resets it to Auto', () => {
+    const narrow = doc();
+    narrow.columns[1] = { ...defaultInvoiceColumn('quantity'), width: 1 };
+    const { onChange, row } = openFormat(narrow, 'quantity');
+    expect(
+      within(row).getByRole('button', { name: 'invoiceTemplates.columnFormat.narrower' }),
+    ).toHaveProperty('disabled', true);
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'invoiceTemplates.columnFormat.resetWidth' }),
+    );
+    expect(lastDocument(onChange).columns[1]?.width).toBe('auto');
+    cleanup();
+    const wide = doc();
+    wide.columns[1] = { ...defaultInvoiceColumn('quantity'), width: 10 };
+    const opened = openFormat(wide, 'quantity');
+    expect(
+      within(opened.row).getByRole('button', { name: 'invoiceTemplates.columnFormat.wider' }),
+    ).toHaveProperty('disabled', true);
+  });
+
+  it('sets the alignment, bold and small text of a column', () => {
+    const { onChange, row } = openFormat(doc(), 'net');
+    fireEvent.click(within(row).getByLabelText('invoiceTemplates.columnFormat.aligns.center'));
+    expect(lastDocument(onChange).columns[4]?.align).toBe('center');
+    fireEvent.click(within(row).getByLabelText('invoiceTemplates.columnFormat.bold'));
+    expect(lastDocument(onChange).columns[4]?.format.weight).toBe('bold');
+    fireEvent.change(within(row).getByLabelText('invoiceTemplates.columnFormat.size'), {
+      target: { value: 'small' },
+    });
+    expect(lastDocument(onChange).columns[4]?.format.size).toBe('small');
+  });
+
+  it('offers decimals and the unit on number columns only', () => {
+    const { onChange, row } = openFormat(doc(), 'net');
+    fireEvent.change(within(row).getByLabelText('invoiceTemplates.columnFormat.decimals'), {
+      target: { value: '3' },
+    });
+    expect(lastDocument(onChange).columns[4]?.format.decimals).toBe(3);
+    fireEvent.click(within(row).getByLabelText('invoiceTemplates.columnFormat.showUnit'));
+    expect(lastDocument(onChange).columns[4]?.format.showUnit).toBe(false);
+    cleanup();
+    const description = openFormat(doc(), 'description');
+    expect(
+      within(description.row).queryByLabelText('invoiceTemplates.columnFormat.decimals'),
+    ).toBeNull();
+    expect(
+      within(description.row).queryByLabelText('invoiceTemplates.columnFormat.showUnit'),
+    ).toBeNull();
+  });
+
+  it('edits the caption of a column in the template labels of each language', () => {
+    const { onChange, row } = openFormat(doc(), 'net');
+    fireEvent.change(row.querySelector('#invoice-column-net-caption-de') as Element, {
+      target: { value: 'NETTO' },
+    });
+    const next = lastDocument(onChange);
+    expect(next.labels.de['columns.net']).toBe('NETTO');
+    expect(next.labels.en['columns.net']).toBe(
+      DEFAULT_INVOICE_DOCUMENTS.classic.labels.en['columns.net'],
+    );
+  });
+
+  it('edits the custom caption and inserts a line variable into the cell text', () => {
+    const document = doc();
+    document.columns.push({ ...newCustomInvoiceColumn(), text: 'Ref ' });
+    const { onChange, row } = openFormat(document, 'custom');
+    fireEvent.change(row.querySelector('#invoice-column-custom-caption-es') as Element, {
+      target: { value: 'NOTA' },
+    });
+    const captioned = lastDocument(onChange).columns.at(-1);
+    expect(captioned?.key === 'custom' ? captioned.label.es : null).toBe('NOTA');
+    fireEvent.change(
+      within(row).getByRole('combobox', { name: /invoiceTemplates.insertVariable/ }),
+      { target: { value: 'station' } },
+    );
+    const inserted = lastDocument(onChange).columns.at(-1);
+    expect(inserted?.key === 'custom' ? inserted.text : null).toBe('Ref {{station}}');
+  });
+});
+
+describe('DescriptionPartsField', () => {
+  it('adds a part at the end, removes one and keeps the last one', () => {
+    const onChange = vi.fn();
+    render(<DescriptionPartsField document={doc()} onChange={onChange} />);
+    fireEvent.click(
+      within(screen.getByTestId('invoice-description-part-transactionId')).getByRole('checkbox'),
+    );
+    expect(lastDocument(onChange).description.parts).toEqual(['summary', 'place', 'transactionId']);
+    fireEvent.click(
+      within(screen.getByTestId('invoice-description-part-place')).getByRole('checkbox'),
+    );
+    expect(lastDocument(onChange).description.parts).toEqual(['summary']);
+    cleanup();
+    const one = doc();
+    one.description = { parts: ['date'], separator: ' · ' };
+    render(<DescriptionPartsField document={one} onChange={vi.fn()} />);
+    expect(
+      within(screen.getByTestId('invoice-description-part-date')).getByRole('checkbox'),
+    ).toHaveProperty('disabled', true);
+  });
+
+  it('moves a part and sets the separator', () => {
+    const onChange = vi.fn();
+    render(<DescriptionPartsField document={doc()} onChange={onChange} />);
+    fireEvent.click(
+      within(screen.getByTestId('invoice-description-part-place')).getByRole('button', {
+        name: 'invoiceTemplates.moveUp',
+      }),
+    );
+    expect(lastDocument(onChange).description.parts).toEqual(['place', 'summary']);
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.descriptionSeparator'), {
+      target: { value: ' | ' },
+    });
+    expect(lastDocument(onChange).description.separator).toBe(' | ');
+  });
+});

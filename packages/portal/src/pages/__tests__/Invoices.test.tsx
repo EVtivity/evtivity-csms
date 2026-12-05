@@ -6,7 +6,8 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
-const { getMock, downloadMock, toastMock } = vi.hoisted(() => ({
+const { getMock, downloadMock, einvoiceDownloadMock, toastMock } = vi.hoisted(() => ({
+  einvoiceDownloadMock: vi.fn(),
   getMock: vi.fn(),
   downloadMock: vi.fn(),
   toastMock: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/invoices', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices')>()),
   downloadInvoicePdf: downloadMock,
+  downloadInvoiceEInvoice: einvoiceDownloadMock,
 }));
 
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
@@ -205,6 +207,19 @@ describe('InvoiceDetail', () => {
     getMock.mockRejectedValue(new ApiError(404, { code: 'INVOICE_NOT_FOUND' }));
     renderAt('/account/invoices/inv_other');
     expect(await screen.findByText('invoices.notFound')).toBeDefined();
+  });
+
+  it('offers the e-invoice only when the invoice has one', async () => {
+    getMock.mockResolvedValue({ ...detail, einvoiceFormat: 'zugferd' });
+    einvoiceDownloadMock.mockResolvedValue(undefined);
+    renderAt('/account/invoices/1');
+    fireEvent.click(await screen.findByTestId('invoice-download-einvoice'));
+    expect(einvoiceDownloadMock).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }));
+    cleanup();
+    getMock.mockResolvedValue({ ...detail, einvoiceFormat: null });
+    renderAt('/account/invoices/1');
+    await screen.findByTestId('invoice-download-pdf');
+    expect(screen.queryByTestId('invoice-download-einvoice')).toBeNull();
   });
 
   it('toasts when the PDF download fails', async () => {

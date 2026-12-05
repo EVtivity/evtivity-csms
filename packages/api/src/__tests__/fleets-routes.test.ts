@@ -1183,6 +1183,46 @@ describe('Fleet routes - handler logic', () => {
       );
     });
 
+    // Security review AF-M1 (owner decision 2026-12-04).
+    it('refuses adding a member to an account-billing fleet without payments:write', async () => {
+      heldPayments.read = false;
+      try {
+        mockFleetService.getFleet.mockResolvedValue({
+          id: VALID_FLEET_ID,
+          name: 'Fleet 1',
+          accountBillingEnabled: true,
+        });
+        const refused = await app.inject({
+          method: 'POST',
+          url: `/fleets/${VALID_FLEET_ID}/drivers`,
+          headers: { authorization: 'Bearer ' + token },
+          payload: { driverId: 'drv_000000000001' },
+        });
+        expect(refused.statusCode).toBe(403);
+        expect(refused.json().code).toBe('INSUFFICIENT_PERMISSIONS');
+        expect(mockFleetService.addDriverToFleet).not.toHaveBeenCalled();
+
+        mockFleetService.getFleet.mockResolvedValue({
+          id: VALID_FLEET_ID,
+          name: 'Fleet 1',
+          accountBillingEnabled: false,
+        });
+        mockFleetService.addDriverToFleet.mockResolvedValue({
+          fleetId: VALID_FLEET_ID,
+          driverId: 'drv_000000000001',
+        });
+        const plain = await app.inject({
+          method: 'POST',
+          url: `/fleets/${VALID_FLEET_ID}/drivers`,
+          headers: { authorization: 'Bearer ' + token },
+          payload: { driverId: 'drv_000000000001' },
+        });
+        expect(plain.statusCode).toBe(201);
+      } finally {
+        heldPayments.read = true;
+      }
+    });
+
     it('returns 400 for missing driverId', async () => {
       const response = await app.inject({
         method: 'POST',

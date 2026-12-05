@@ -349,8 +349,9 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   startFirmwareCampaign: N,
   updateConfigTemplate: W,
   updateFirmwareCampaign: N,
-  // Fleets
-  addFleetDriver: W,
+  // Fleets: membership decides whose account a driver charges on (fleet
+  // account billing and fleet pricing), a person's decision in the CSMS.
+  addFleetDriver: N,
   // Departures (route-aware charging): a wrong confirmed change costs a charging
   // plan, not money or access. Bulk import and schedule delete never.
   cancelDeparture: W,
@@ -425,6 +426,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   createCreditNote: N,
   createSessionInvoice: N,
   downloadInvoice: N,
+  downloadInvoiceEInvoice: N,
   downloadInvoicePdf: N,
   getInvoice: R,
   getInvoiceNeighbors: N,
@@ -738,6 +740,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // Invoice templates (features/invoice-templates.md): the layout of every
   // issued invoice; no route is a tool, reads and the preview included.
   archiveInvoiceTemplate: N,
+  checkInvoiceTemplateNumbering: N,
   confirmInvoiceLetterhead: N,
   createInvoiceLetterheadUploadUrl: N,
   createInvoiceTemplate: N,
@@ -835,6 +838,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   portalSetupMfa: N,
   portalUpdateNotificationPreferences: N,
   portalUpdateBillingAddress: N,
+  portalUpdateEInvoiceOptIn: N,
   portalUpdateProfile: N,
   portalGetAvatar: N,
   portalSetAvatar: N,
@@ -855,6 +859,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   portalGuestStopCharging: N,
   portalGuestValidateQrCode: N,
   // Portal Invoices
+  portalDownloadInvoiceEInvoice: N,
   portalDownloadInvoicePdf: N,
   portalGetInvoice: N,
   portalListInvoices: N,
@@ -1459,8 +1464,6 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   listConfigTemplates: true,
   pushConfigTemplate: false,
   updateConfigTemplate: false,
-  // Fleets
-  addFleetDriver: false,
   // Departures: reads for remote agents, writes in chat only.
   cancelDeparture: false,
   createFleetDeparture: false,
