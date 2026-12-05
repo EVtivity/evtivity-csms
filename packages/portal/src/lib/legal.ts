@@ -100,7 +100,7 @@ export function namedOwedLegalDocuments(
     return {
       ...o,
       name: isSystemLegalDocumentKey(o.key)
-        ? legalNameFor(SYSTEM_LEGAL_DOCUMENT_NAMES[o.key], lang)
+        ? legalNameFor(SYSTEM_LEGAL_DOCUMENT_NAMES[o.key], lang, o.key)
         : o.key,
     };
   });

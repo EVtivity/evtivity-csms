@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import { API_BASE_URL } from './config';
 import { ApiError } from './api';
 
@@ -50,8 +51,8 @@ export interface PortalInvoiceLine {
 export interface PortalInvoiceDetail extends PortalInvoice {
   billTo: Record<string, unknown> | null;
   creditReason: string | null;
-  /** The e-invoice decided at issue (ZUGFeRD or XRechnung); null for none. */
-  einvoiceFormat?: 'zugferd' | 'xrechnung_cii' | 'xrechnung_ubl' | null;
+  /** The e-invoice frozen at issue (the default e-invoice format then); null for none. */
+  einvoiceFormat?: EInvoiceFormat | null;
   lineItems: PortalInvoiceLine[];
   taxBreakdown: Array<{ taxRate: number; netCents: number; taxCents: number; grossCents: number }>;
   creditedInvoice: { id: string; invoiceNumber: string } | null;

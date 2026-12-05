@@ -38,6 +38,18 @@ describe('einvoice store', () => {
         einvoice: { format: 'zugferd', reason: 'choice', buyerReference: null, buyerEmail: null },
       }),
     ).toBe('zugferd');
+    // A default that did not apply to the invoice gives no file.
+    expect(
+      decidedEInvoiceFormat({
+        einvoice: {
+          format: 'zugferd',
+          reason: 'not_applicable',
+          notApplicable: 'buyer_country',
+          buyerReference: null,
+          buyerEmail: null,
+        },
+      }),
+    ).toBeNull();
   });
 
   it('never throws when the generation after an issue fails, and logs at error', async () => {

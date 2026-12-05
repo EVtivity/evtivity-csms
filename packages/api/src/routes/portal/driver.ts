@@ -86,7 +86,6 @@ import {
 import { verifyRecoveryCodesPasskey } from '../../lib/webauthn-http.js';
 import { recordAuthAudit } from '../../lib/auth-audit.js';
 import { updateDriverBillingAddress } from '../../services/driver-billing.service.js';
-import { setDriverEInvoiceOptIn } from '../../services/driver-einvoice.service.js';
 import {
   driverBillingAddressBody,
   driverBillingAddressItem,
@@ -213,18 +212,6 @@ const changePasswordBody = z.object({
   currentPassword: z.string().min(1),
   newPassword: newPasswordSchema,
 });
-
-const driverEInvoiceBody = z.object({
-  einvoiceOptIn: z
-    .boolean()
-    .describe('True: the driver invoices issued from now on come with an e-invoice'),
-});
-
-const driverEInvoiceItem = z
-  .object({
-    einvoiceOptIn: z.boolean().describe('Whether the driver asked for e-invoices'),
-  })
-  .loose();
 
 export function portalDriverRoutes(app: FastifyInstance): void {
   app.patch(
@@ -541,35 +528,6 @@ export function portalDriverRoutes(app: FastifyInstance): void {
       }
       const body = request.body as z.infer<typeof driverBillingAddressBody>;
       return updateDriverBillingAddress(driverId, body, {
-        actor: getAuditActor(request),
-        log: request.log,
-      });
-    },
-  );
-
-  app.patch(
-    '/portal/driver/einvoice',
-    {
-      onRequest: [app.authenticateDriver],
-      schema: {
-        tags: ['Portal Driver'],
-        summary: 'Opt in to or out of e-invoices',
-        description:
-          'Sets whether the invoices issued to the driver from now on come with an e-invoice (an EN 16931 file, ZUGFeRD unless the seller country names another format). Issued invoices keep their decision. A change is audited; a request that changes nothing is not.',
-        operationId: 'portalUpdateEInvoiceOptIn',
-        security: [{ bearerAuth: [] }],
-        body: zodSchema(driverEInvoiceBody),
-        response: {
-          200: itemResponse(driverEInvoiceItem),
-          404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
-          409: errorWith('The driver was erased', [ERROR_CODES.DRIVER_ERASED]),
-        },
-      },
-    },
-    async (request) => {
-      const { driverId } = request.user as DriverJwtPayload;
-      const body = request.body as z.infer<typeof driverEInvoiceBody>;
-      return setDriverEInvoiceOptIn(driverId, body.einvoiceOptIn, {
         actor: getAuditActor(request),
         log: request.log,
       });

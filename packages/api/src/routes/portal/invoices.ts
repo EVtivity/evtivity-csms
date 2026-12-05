@@ -451,7 +451,7 @@ export function portalInvoiceRoutes(app: FastifyInstance): void {
         await reply.status(404).send(invoiceNotFound);
         return;
       }
-      await sendEInvoice(reply, detail, decidedEInvoiceFormat(detail.snapshot));
+      await sendEInvoice(reply, detail);
     },
   );
 }

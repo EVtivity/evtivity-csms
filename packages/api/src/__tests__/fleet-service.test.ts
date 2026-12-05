@@ -772,7 +772,6 @@ describe('fleet billing profile', () => {
     invoiceDiscountFixedCents: null,
     invoiceDiscountLabel: null,
     reverseCharge: false,
-    einvoiceFormat: 'auto',
     einvoiceBuyerReference: null,
     einvoiceEndpointScheme: null,
     einvoiceEndpointId: null,
@@ -998,15 +997,12 @@ describe('fleet billing profile', () => {
     expect(mockWriteAudit).not.toHaveBeenCalled();
   });
 
-  it('merges the e-invoice format and a trimmed buyer reference', () => {
+  it('merges a trimmed buyer reference and no e-invoice format (ED-4)', () => {
     const next = mergeBillingProfile(profile, {
-      einvoiceFormat: 'xrechnung_ubl',
       einvoiceBuyerReference: ' 04011000-12345-34 ',
     });
-    expect(next).toMatchObject({
-      einvoiceFormat: 'xrechnung_ubl',
-      einvoiceBuyerReference: '04011000-12345-34',
-    });
+    expect(next).toMatchObject({ einvoiceBuyerReference: '04011000-12345-34' });
+    expect(next).not.toHaveProperty('einvoiceFormat');
     expect(mergeBillingProfile(next, { einvoiceBuyerReference: '' }).einvoiceBuyerReference).toBe(
       null,
     );

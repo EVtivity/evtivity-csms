@@ -43,6 +43,15 @@ vi.mock('@/components/SystemInfoDialog', () => ({ SystemInfoDialog: () => null }
 vi.mock('@/components/settings/CompanySettings', () => ({
   CompanySettings: () => <div data-testid="company-panel" />,
 }));
+vi.mock('@/components/settings/PdfBrandingSettings', () => ({
+  PdfBrandingSettings: () => <div data-testid="pdf-branding-panel" />,
+}));
+vi.mock('@/components/settings/InvoiceSellerSettings', () => ({
+  InvoiceSellerSettings: () => <div data-testid="invoice-seller-panel" />,
+}));
+vi.mock('@/components/settings/InvoicePaymentSettings', () => ({
+  InvoicePaymentSettings: () => <div data-testid="invoice-payment-panel" />,
+}));
 vi.mock('@/components/settings/UpdateCheckSettings', () => ({
   UpdateCheckSettings: ({ canWrite }: { canWrite: boolean }) => (
     <div data-testid="update-check-panel" data-can-write={String(canWrite)} />
@@ -100,5 +109,15 @@ describe('Settings System tab', () => {
     renderAt('/settings?tab=system');
     expect(screen.queryByRole('tab', { name: 'settings.systemTab' })).toBeNull();
     expect(screen.queryByTestId('update-check-panel')).toBeNull();
+  });
+});
+
+describe('Settings Company tab', () => {
+  it('keeps PDF Branding and leaves the invoice seller and payment cards to Payment', () => {
+    renderAt('/settings?tab=company');
+    expect(screen.getByTestId('company-panel')).toBeTruthy();
+    expect(screen.getByTestId('pdf-branding-panel')).toBeTruthy();
+    expect(screen.queryByTestId('invoice-seller-panel')).toBeNull();
+    expect(screen.queryByTestId('invoice-payment-panel')).toBeNull();
   });
 });

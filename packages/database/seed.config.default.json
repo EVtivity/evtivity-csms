@@ -73,6 +73,7 @@
     "invoice.epcQrEnabled": true,
     "invoice.paymentQrFallback": "",
     "invoice.attachPdfToDriverEmail": false,
+    "invoice.einvoiceDefaultFormat": "",
     "fleet.invoiceRunDay": 1,
     "pdf.logo": "",
     "pdf.footer": "www.evtivity.com",

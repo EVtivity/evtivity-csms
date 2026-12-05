@@ -74,6 +74,7 @@ vi.mock('../LabelsFields', () => ({
 }));
 
 import { TemplateEditor } from '../TemplateEditor';
+import { EDITOR_SECTIONS, type EditorSection } from '../editor-sections';
 import { ApiError } from '@/lib/api';
 
 function template(overrides: Partial<InvoiceTemplateDetail> = {}): InvoiceTemplateDetail {
@@ -102,13 +103,22 @@ function template(overrides: Partial<InvoiceTemplateDetail> = {}): InvoiceTempla
   };
 }
 
-function renderEditor(tpl = template(), canWrite = true): void {
+function sectionToggle(id: EditorSection): HTMLElement {
+  const toggle = within(screen.getByTestId(`template-section-${id}`)).getAllByRole('button')[0];
+  if (toggle == null) throw new Error(`no toggle for ${id}`);
+  return toggle;
+}
+
+/** Every section starts closed; most tests open them all first. */
+function renderEditor(tpl = template(), canWrite = true, openSections = true): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <TemplateEditor template={tpl} canWrite={canWrite} />
     </QueryClientProvider>,
   );
+  if (!openSections) return;
+  for (const id of EDITOR_SECTIONS) fireEvent.click(sectionToggle(id));
 }
 
 afterEach(() => {
@@ -213,10 +223,11 @@ describe('TemplateEditor', () => {
 
   it('shows warnings without blocking Save', () => {
     const tpl = template();
-    tpl.currentRevision.document.addressPreset = 'din5008A';
+    tpl.currentRevision.letterheadSha256 = 'a'.repeat(64);
+    tpl.currentRevision.document.letterheadCarriesSellerDetails = true;
     renderEditor(tpl);
     expect(
-      within(screen.getByTestId('template-warnings')).getByText(/din_preset_unverified/),
+      within(screen.getByTestId('template-warnings')).getByText(/seller_details_on_letterhead/),
     ).toBeTruthy();
   });
 
@@ -484,5 +495,110 @@ describe('TemplateEditor', () => {
     await screen.findByTestId('template-problems');
     expect(screen.queryByTestId('template-preview-problems')).toBeNull();
     expect(screen.getAllByText(/column_too_narrow/)).toHaveLength(1);
+  });
+});
+
+describe('TemplateEditor sections', () => {
+  const expanded = (id: EditorSection): string | null =>
+    sectionToggle(id).getAttribute('aria-expanded');
+
+  it('starts every section below the Invoice Language card closed and opens one on click', () => {
+    renderEditor(template(), true, false);
+    for (const id of EDITOR_SECTIONS) expect(expanded(id)).toBe('false');
+    expect(screen.queryByLabelText('invoiceTemplates.name')).toBeNull();
+    expect(screen.queryByTestId('texts')).toBeNull();
+    // The language card and the preview stay as they were.
+    expect(document.getElementById('invoice-template-language')).not.toBeNull();
+    expect(screen.getByTestId('live-preview')).toBeTruthy();
+    fireEvent.click(sectionToggle('texts'));
+    expect(expanded('texts')).toBe('true');
+    expect(screen.getByTestId('texts')).toBeTruthy();
+    expect(expanded('style')).toBe('false');
+    fireEvent.click(sectionToggle('texts'));
+    expect(screen.queryByTestId('texts')).toBeNull();
+  });
+
+  it('lets a reader without write permission open a section', () => {
+    renderEditor(template(), false, false);
+    // A browser fires no click on a disabled button, so the header must stay enabled.
+    expect(sectionToggle('style').matches(':disabled')).toBe(false);
+    fireEvent.click(sectionToggle('style'));
+    expect(screen.getByLabelText('invoiceTemplates.name').matches(':disabled')).toBe(true);
+  });
+
+  it('marks a closed section with the problems and warnings of the picked language', () => {
+    const tpl = template();
+    tpl.currentRevision.letterheadSha256 = 'a'.repeat(64);
+    tpl.currentRevision.document.letterheadCarriesSellerDetails = true;
+    tpl.currentRevision.document.labels.de.title = ' ';
+    tpl.currentRevision.document.numbering.invoicePattern = 'INV';
+    renderEditor(tpl, true, false);
+    const style = screen.getByTestId('template-section-style-marker');
+    expect(style.textContent).toContain('languagePicker.warnings:{"count":1}');
+    expect(style.textContent).not.toContain('languagePicker.problems');
+    const numbering = screen.getByTestId('template-section-numbering-marker');
+    expect(numbering.textContent).toContain('languagePicker.problems:{"count":1}');
+    // The blank German label counts only while German is picked.
+    expect(screen.queryByTestId('template-section-texts-marker')).toBeNull();
+    fireEvent.change(document.getElementById('invoice-template-language') as HTMLElement, {
+      target: { value: 'de' },
+    });
+    expect(screen.getByTestId('template-section-texts-marker').textContent).toContain(
+      'languagePicker.problems:{"count":1}',
+    );
+    expect(screen.queryByTestId('template-section-columns-marker')).toBeNull();
+  });
+
+  it('marks the columns section with a width problem of the live preview', () => {
+    renderEditor(template(), true, false);
+    act(() => {
+      preview.onProblems?.(['column_too_narrow:net']);
+    });
+    expect(screen.getByTestId('template-section-columns-marker').textContent).toContain(
+      'languagePicker.problems:{"count":1}',
+    );
+  });
+
+  it('opens the sections that hold the problems of a refused save', () => {
+    const tpl = template();
+    tpl.currentRevision.document.letterheadCarriesSellerDetails = true;
+    tpl.currentRevision.document.numbering.invoicePattern = 'INV';
+    renderEditor(tpl, true, false);
+    // Save is off until a change; Enter in a field submits the form the same way.
+    const form = screen.getByRole('button', { name: /common.save/ }).closest('form');
+    if (form == null) throw new Error('no form');
+    fireEvent.submit(form);
+    expect(putMock).not.toHaveBeenCalled();
+    expect(expanded('style')).toBe('true');
+    expect(expanded('numbering')).toBe('true');
+    expect(expanded('texts')).toBe('false');
+    expect(expanded('columns')).toBe('false');
+  });
+
+  it('opens the style section for a missing name', () => {
+    renderEditor(template(), true, false);
+    fireEvent.click(sectionToggle('style'));
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.name'), { target: { value: ' ' } });
+    fireEvent.click(sectionToggle('style'));
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    expect(expanded('style')).toBe('true');
+    expect(screen.getByText('invoiceTemplates.nameRequired')).toBeTruthy();
+  });
+
+  it('opens the section that holds a problem the server refused', async () => {
+    putMock.mockRejectedValue(
+      new ApiError(400, {
+        code: 'VALIDATION_ERROR',
+        details: { problems: ['column_too_narrow:net'] },
+      }),
+    );
+    renderEditor(template(), true, false);
+    fireEvent.click(sectionToggle('style'));
+    fireEvent.change(screen.getByLabelText('invoiceTemplates.name'), { target: { value: 'Z' } });
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(expanded('columns')).toBe('true');
+    });
+    expect(expanded('numbering')).toBe('false');
   });
 });

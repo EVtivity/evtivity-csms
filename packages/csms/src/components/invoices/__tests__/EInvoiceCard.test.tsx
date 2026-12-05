@@ -36,19 +36,29 @@ describe('EInvoiceCard', () => {
     render(
       <EInvoiceCard
         invoice={invoice}
-        einvoice={{ format: 'xrechnung_ubl', status: 'ready', reason: 'mandate' }}
+        einvoice={{ format: 'xrechnung_ubl', status: 'ready', reason: 'default' }}
       />,
     );
     expect(screen.getByText('invoices.einvoice.ready')).toBeTruthy();
-    expect(screen.getByText('invoices.einvoice.reasons.mandate')).toBeTruthy();
+    expect(screen.getByText('invoices.einvoice.reasons.default')).toBeTruthy();
     expect(screen.getByText('invoices.einvoice.deliveryNote')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'invoices.einvoice.download' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/v1/invoices/inv_1/einvoice?format=xrechnung_ubl'),
+        expect.stringMatching(/\/v1\/invoices\/inv_1\/einvoice$/),
         { credentials: 'include' },
       );
     });
+  });
+
+  it('keeps the reason of an invoice issued by an earlier build', () => {
+    render(
+      <EInvoiceCard
+        invoice={invoice}
+        einvoice={{ format: 'zugferd', status: 'ready', reason: 'mandate' }}
+      />,
+    );
+    expect(screen.getByText('invoices.einvoice.reasons.mandate')).toBeTruthy();
   });
 
   it('says a missing e-invoice is retried', () => {
@@ -62,27 +72,28 @@ describe('EInvoiceCard', () => {
     expect(screen.getByText('invoices.einvoice.missingHelp')).toBeTruthy();
   });
 
-  it('offers another format for an invoice without one and shows a refusal', async () => {
+  it('offers no download and no other format for an invoice without one (ED-2)', () => {
+    render(<EInvoiceCard invoice={invoice} einvoice={null} />);
+    expect(screen.getByText('invoices.einvoice.none')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByText('invoices.einvoice.downloadAs')).toBeNull();
+  });
+
+  it('shows a refused download', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ error: 'Seller country missing', code: 'EINVOICE_DATA_INCOMPLETE' }),
-        {
-          status: 422,
-        },
+        { status: 422 },
       ),
     );
-    render(<EInvoiceCard invoice={invoice} einvoice={null} />);
-    expect(screen.getByText('invoices.einvoice.none')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('invoices.einvoice.downloadAs'), {
-      target: { value: 'xrechnung_cii' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /invoices.einvoice.downloadAs: / }));
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('format=xrechnung_cii'),
-        expect.anything(),
-      );
-    });
+    render(
+      <EInvoiceCard
+        invoice={invoice}
+        einvoice={{ format: 'zugferd', status: 'missing', reason: 'default' }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'invoices.einvoice.download' }));
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith(
         // The test i18n has no catalog, so the helper falls back to the API text.

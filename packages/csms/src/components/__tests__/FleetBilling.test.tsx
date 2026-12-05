@@ -410,7 +410,6 @@ describe('FleetBillingProfileCard', () => {
         billingCountry: 'DE',
         billingTaxId: null,
         invoiceLanguage: 'de',
-        einvoiceFormat: 'auto',
         einvoiceBuyerReference: null,
         einvoiceEndpointScheme: null,
         einvoiceEndpointId: null,
@@ -498,7 +497,6 @@ describe('FleetBillingProfileCard', () => {
         billingCountry: null,
         billingTaxId: 'DE987654321',
         invoiceLanguage: 'de',
-        einvoiceFormat: 'auto',
         einvoiceBuyerReference: null,
         einvoiceEndpointScheme: null,
         einvoiceEndpointId: null,
@@ -508,13 +506,11 @@ describe('FleetBillingProfileCard', () => {
     expect(screen.queryByLabelText('fleets.billingProfile.einvoice.reverseCharge')).toBeNull();
   });
 
-  it('saves the e-invoice format, buyer reference and reverse charge', async () => {
+  it('saves the buyer reference and reverse charge, and offers no e-invoice format (ED-4)', async () => {
     patchMock.mockResolvedValueOnce(fleet);
     wrap(<FleetBillingProfileCard fleet={fleet} />);
     fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
-    fireEvent.change(screen.getByLabelText('fleets.billingProfile.einvoice.format'), {
-      target: { value: 'xrechnung_cii' },
-    });
+    expect(screen.queryByLabelText('fleets.billingProfile.einvoice.format')).toBeNull();
     fireEvent.change(screen.getByLabelText('fleets.billingProfile.einvoice.buyerReference'), {
       target: { value: ' 04011000-12345-34 ' },
     });
@@ -524,12 +520,12 @@ describe('FleetBillingProfileCard', () => {
       expect(patchMock).toHaveBeenCalledWith(
         '/v1/fleets/flt_1/billing-profile',
         expect.objectContaining({
-          einvoiceFormat: 'xrechnung_cii',
           einvoiceBuyerReference: '04011000-12345-34',
           reverseCharge: true,
         }),
       );
     });
+    expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('einvoiceFormat');
   });
 
   it('refuses reverse charge without a VAT ID before sending', () => {
@@ -560,15 +556,12 @@ describe('FleetBillingProfileCard', () => {
       <FleetBillingProfileCard
         fleet={{
           ...fleet,
-          einvoiceFormat: 'zugferd',
           einvoiceBuyerReference: 'PO-7',
           reverseCharge: true,
         }}
       />,
     );
-    expect(screen.getByTestId('fleet-einvoice-format').textContent).toBe(
-      'fleets.billingProfile.einvoice.formats.zugferd',
-    );
+    expect(screen.queryByTestId('fleet-einvoice-format')).toBeNull();
     expect(screen.getByText('PO-7')).toBeTruthy();
     expect(screen.getByText('fleets.billingProfile.einvoice.reverseCharge')).toBeTruthy();
   });

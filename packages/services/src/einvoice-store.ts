@@ -31,8 +31,8 @@ import { resolvePdfLogo } from './pdf-branding.js';
  * The single writer of `invoice_einvoices` and `invoice_einvoice_failures`:
  * the e-invoice format decided at issue is generated once from the snapshot
  * and frozen lines and stored, so every download and email returns the same
- * bytes. Another format is generated for a download and never stored, and a
- * void invoice gets no new stored file (review L2). A failure never touches
+ * bytes. No other format is ever stored, and a void invoice gets no new
+ * stored file (review L2). A failure never touches
  * the issued invoice or its PDF: it is logged at error, its problems are
  * recorded, nothing is stored, and the daily retry tries again (a data
  * problem only once a new release runs, review L3).
@@ -158,8 +158,8 @@ async function readStored(invoiceId: string, format: EInvoiceFormat): Promise<EI
  * The e-invoice of an issued invoice in a format. The format decided at issue
  * is read from storage, else generated from the snapshot (written on first
  * render when the invoice has none) and stored; two concurrent first
- * generations store one file and both return it. Any other format, and every
- * format of a void invoice, is generated and returned without storing.
+ * generations store one file and both return it. A format that was not
+ * decided, and every format of a void invoice, is returned without storing.
  */
 export async function einvoiceFile(
   detail: InvoiceDetail,
@@ -231,7 +231,10 @@ async function recordEInvoiceFailure(
 export function decidedEInvoiceFormat(
   snapshot: Pick<StoredInvoiceSnapshot, 'einvoice'> | null,
 ): EInvoiceFormat | null {
-  return snapshot?.einvoice?.format ?? null;
+  const einvoice = snapshot?.einvoice;
+  // A default that cannot apply to the invoice by its nature gives no file (no failure).
+  if (einvoice == null || einvoice.reason === 'not_applicable') return null;
+  return einvoice.format;
 }
 
 /**
@@ -343,6 +346,7 @@ export async function retryMissingEInvoices(
   const release = processVersion();
   const missing = and(
     isNotNull(invoiceSnapshots.einvoice),
+    sql`${invoiceSnapshots.einvoice}->>'reason' IS DISTINCT FROM 'not_applicable'`,
     notInArray(invoices.status, ['draft', 'void']),
     sql`NOT EXISTS (SELECT 1 FROM invoice_einvoices e WHERE e.invoice_id = ${invoiceSnapshots.invoiceId} AND e.format = ${invoiceSnapshots.einvoice}->>'format')`,
   );

@@ -176,6 +176,23 @@ describe('portal legal routes', () => {
       ]);
     });
 
+    it('names a document without an English name by its first name, else by its key', async () => {
+      const docs: Map<string, Record<string, unknown>> = versions();
+      const rules = docs.get('charging-rules');
+      if (rules == null) throw new Error('fixture');
+      docs.set('charging-rules', { ...rules, names: { zh: '充电规则', 'zh-TW': '充電規則' } });
+      docs.set('privacy_policy', { ...(docs.get('privacy_policy') ?? rules), names: {} });
+      mocks.current.mockResolvedValue(docs);
+      const en = await app.inject({ method: 'GET', url: '/portal/legal/current?lang=en' });
+      expect(en.json().documents.map((d: { name: string }) => d.name)).toEqual([
+        'Terms of Service',
+        '充电规则',
+        'privacy_policy',
+      ]);
+      const tw = await app.inject({ method: 'GET', url: '/portal/legal/current?lang=zh-TW' });
+      expect(tw.json().documents[1].name).toBe('充電規則');
+    });
+
     it('answers 503 when the documents cannot be read', async () => {
       mocks.current.mockRejectedValue(new Error('down'));
       const res = await app.inject({ method: 'GET', url: '/portal/legal/current' });

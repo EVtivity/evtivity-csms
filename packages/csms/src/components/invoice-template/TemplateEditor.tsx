@@ -34,6 +34,8 @@ import type { InvoiceTemplateDetail } from '@/lib/invoice-templates';
 import { BlockList } from './BlockList';
 import { ColumnList } from './ColumnList';
 import { DescriptionPartsField } from './DescriptionPartsField';
+import { EditorSectionCard } from './EditorSectionCard';
+import { countBySection, sectionOfCode, type EditorSection } from './editor-sections';
 import {
   InvoiceLanguagePicker,
   languageIssueCounts,
@@ -160,6 +162,11 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
       queryClient.setQueryData([...INVOICE_TEMPLATES_KEY, template.id], saved);
       void queryClient.invalidateQueries({ queryKey: INVOICE_TEMPLATES_KEY });
     },
+    onError: (err) => {
+      // A save the server refused opens the sections that hold its problems.
+      const refused = err instanceof ApiError ? templateProblems(err.body) : null;
+      if (refused != null) openSectionsOf(refused.map(sectionOfCode));
+    },
   });
 
   const update = (next: Partial<Draft>): void => {
@@ -205,10 +212,61 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
   const otherWarnings = otherLanguagesWith('warnings', counts, language, t);
   const shownPreviewProblems = previewProblems.filter((p) => !(serverProblems ?? []).includes(p));
 
+  // Every section starts closed on each visit; its header marks the problems
+  // and warnings of the picked language, so a closed section hides none.
+  const [openSections, setOpenSections] = useState<ReadonlySet<EditorSection>>(new Set());
+  const languageProblems = [
+    ...new Set([
+      ...codesFor(problemSplit, language),
+      ...(serverSplit == null ? [] : codesFor(serverSplit, language)),
+      ...previewProblems,
+    ]),
+  ];
+  const problemCounts = countBySection(languageProblems);
+  const warningCounts = countBySection(codesFor(warningSplit, language));
+  const openSectionsOf = (sections: readonly (EditorSection | null)[]): void => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      for (const section of sections) if (section != null) next.add(section);
+      return next;
+    });
+  };
+  const sectionProps = (
+    id: EditorSection,
+  ): {
+    id: EditorSection;
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    problems: number;
+    warnings: number;
+    disabled: boolean;
+  } => ({
+    id,
+    disabled,
+    open: openSections.has(id),
+    onOpenChange: (open) => {
+      setOpenSections((prev) => {
+        const next = new Set(prev);
+        if (open) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    },
+    problems: problemCounts[id] ?? 0,
+    warnings: warningCounts[id] ?? 0,
+  });
+
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (nameError != null || problems.length > 0) return;
+    if (nameError != null || problems.length > 0) {
+      // A refused save opens the sections that hold its problems.
+      openSectionsOf([
+        ...(nameError != null ? (['style'] as const) : []),
+        ...codesFor(problemSplit, language).map(sectionOfCode),
+      ]);
+      return;
+    }
     save.mutate();
   }
 
@@ -231,173 +289,146 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
           />
         </CardContent>
       </Card>
-      <fieldset disabled={disabled} className="min-w-0 space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.style')}</CardTitle>
-            <CardDescription>
-              {t('invoiceTemplates.revisionValue', { revision: template.currentRevision.revision })}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            {!template.isSystem && (
-              <div className="space-y-2">
-                <Label htmlFor="invoice-template-name">{t('invoiceTemplates.name')}</Label>
-                <Input
-                  id="invoice-template-name"
-                  value={draft.name}
-                  className={hasSubmitted && nameError != null ? 'border-destructive' : ''}
-                  onChange={(e) => {
-                    update({ name: e.target.value });
-                  }}
-                />
-                {hasSubmitted && nameError != null && (
-                  <p className="text-sm text-destructive">{nameError}</p>
-                )}
-              </div>
-            )}
-            <StyleFields
-              document={draft.document}
-              onChange={setDocument}
-              letterheadSha256={draft.letterheadSha256}
-              onLetterheadChange={(sha) => {
-                update({ letterheadSha256: sha });
-              }}
-              language={language}
-              currency={currency ?? 'EUR'}
-              disabled={disabled}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.rules')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.rulesHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <RulesProfileField
-              document={draft.document}
-              companyCountry={template.companyCountry}
-              onChange={setDocument}
-              disabled={disabled}
-            />
-            <RulesChecklist
-              document={draft.document}
-              companyCountry={template.companyCountry}
-              facts={facts}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.blocks')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.blocksHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <BlockList document={draft.document} onChange={setDocument} disabled={disabled} />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.columns')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.columnsHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ColumnList
-              document={draft.document}
-              onChange={setDocument}
-              language={language}
-              disabled={disabled}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.descriptionParts')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.descriptionPartsHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <DescriptionPartsField
-              document={draft.document}
-              onChange={setDocument}
-              disabled={disabled}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.sellerFields')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.sellerFieldsHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <SellerFieldsList
-              document={draft.document}
-              onChange={setDocument}
-              disabled={disabled}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.recipientFields')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.recipientFieldsHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <RecipientFieldsList
-              document={draft.document}
-              onChange={setDocument}
-              disabled={disabled}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.pageNumber')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <PageNumberField document={draft.document} onChange={setDocument} disabled={disabled} />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.numbering')}</CardTitle>
-            <CardDescription>{t('invoiceTemplates.sections.numberingHelp')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <NumberingFields
-              document={draft.document}
-              onChange={setDocument}
-              templateId={template.id}
-              disabled={disabled}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('invoiceTemplates.sections.texts')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <TextsFields
-              document={draft.document}
-              onChange={setDocument}
-              language={language}
-              disabled={disabled}
-            />
+      <div className="min-w-0 space-y-6">
+        <EditorSectionCard
+          {...sectionProps('style')}
+          title={t('invoiceTemplates.sections.style')}
+          description={t('invoiceTemplates.revisionValue', {
+            revision: template.currentRevision.revision,
+          })}
+        >
+          {!template.isSystem && (
             <div className="space-y-2">
-              <h3 className="text-base font-semibold">{t('invoiceTemplates.sections.labels')}</h3>
-              <p className="text-xs text-muted-foreground">
-                {t('invoiceTemplates.sections.labelsHelp')}
-              </p>
-              <LabelsFields
-                document={draft.document}
-                onChange={setDocument}
-                language={language}
-                disabled={disabled}
+              <Label htmlFor="invoice-template-name">{t('invoiceTemplates.name')}</Label>
+              <Input
+                id="invoice-template-name"
+                value={draft.name}
+                className={hasSubmitted && nameError != null ? 'border-destructive' : ''}
+                onChange={(e) => {
+                  update({ name: e.target.value });
+                }}
               />
+              {hasSubmitted && nameError != null && (
+                <p className="text-sm text-destructive">{nameError}</p>
+              )}
             </div>
-          </CardContent>
-        </Card>
-      </fieldset>
+          )}
+          <StyleFields
+            document={draft.document}
+            onChange={setDocument}
+            letterheadSha256={draft.letterheadSha256}
+            onLetterheadChange={(sha) => {
+              update({ letterheadSha256: sha });
+            }}
+            language={language}
+            currency={currency ?? 'EUR'}
+            disabled={disabled}
+          />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('rules')}
+          title={t('invoiceTemplates.sections.rules')}
+          description={t('invoiceTemplates.sections.rulesHelp')}
+        >
+          <RulesProfileField
+            document={draft.document}
+            companyCountry={template.companyCountry}
+            onChange={setDocument}
+            disabled={disabled}
+          />
+          <RulesChecklist
+            document={draft.document}
+            companyCountry={template.companyCountry}
+            facts={facts}
+          />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('blocks')}
+          title={t('invoiceTemplates.sections.blocks')}
+          description={t('invoiceTemplates.sections.blocksHelp')}
+        >
+          <BlockList document={draft.document} onChange={setDocument} disabled={disabled} />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('columns')}
+          title={t('invoiceTemplates.sections.columns')}
+          description={t('invoiceTemplates.sections.columnsHelp')}
+        >
+          <ColumnList
+            document={draft.document}
+            onChange={setDocument}
+            language={language}
+            disabled={disabled}
+          />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('descriptionParts')}
+          title={t('invoiceTemplates.sections.descriptionParts')}
+          description={t('invoiceTemplates.sections.descriptionPartsHelp')}
+        >
+          <DescriptionPartsField
+            document={draft.document}
+            onChange={setDocument}
+            disabled={disabled}
+          />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('sellerFields')}
+          title={t('invoiceTemplates.sections.sellerFields')}
+          description={t('invoiceTemplates.sections.sellerFieldsHelp')}
+        >
+          <SellerFieldsList document={draft.document} onChange={setDocument} disabled={disabled} />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('recipientFields')}
+          title={t('invoiceTemplates.sections.recipientFields')}
+          description={t('invoiceTemplates.sections.recipientFieldsHelp')}
+        >
+          <RecipientFieldsList
+            document={draft.document}
+            onChange={setDocument}
+            disabled={disabled}
+          />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('pageNumber')}
+          title={t('invoiceTemplates.sections.pageNumber')}
+        >
+          <PageNumberField document={draft.document} onChange={setDocument} disabled={disabled} />
+        </EditorSectionCard>
+        <EditorSectionCard
+          {...sectionProps('numbering')}
+          title={t('invoiceTemplates.sections.numbering')}
+          description={t('invoiceTemplates.sections.numberingHelp')}
+        >
+          <NumberingFields
+            document={draft.document}
+            onChange={setDocument}
+            templateId={template.id}
+            disabled={disabled}
+          />
+        </EditorSectionCard>
+        <EditorSectionCard {...sectionProps('texts')} title={t('invoiceTemplates.sections.texts')}>
+          <TextsFields
+            document={draft.document}
+            onChange={setDocument}
+            language={language}
+            disabled={disabled}
+          />
+          <div className="space-y-2">
+            <h3 className="text-base font-semibold">{t('invoiceTemplates.sections.labels')}</h3>
+            <p className="text-xs text-muted-foreground">
+              {t('invoiceTemplates.sections.labelsHelp')}
+            </p>
+            <LabelsFields
+              document={draft.document}
+              onChange={setDocument}
+              language={language}
+              disabled={disabled}
+            />
+          </div>
+        </EditorSectionCard>
+      </div>
       {hasSubmitted && problems.length > 0 && (
         <CodeList
           codes={codesFor(problemSplit, language)}

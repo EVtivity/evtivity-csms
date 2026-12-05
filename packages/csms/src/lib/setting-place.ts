@@ -9,6 +9,7 @@ const PLACES: ReadonlyArray<[(key: string) => boolean, readonly string[]]> = [
     (k) =>
       k === 'invoice.paymentTermsDays' ||
       k === 'invoice.attachPdfToDriverEmail' ||
+      k === 'invoice.einvoiceDefaultFormat' ||
       k === 'fleet.invoiceRunDay',
     ['settings.payment'],
   ],

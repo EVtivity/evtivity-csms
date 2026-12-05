@@ -36,6 +36,8 @@ vi.mock('@/components/EntityHistoryTab', () => ({
   ),
 }));
 vi.mock('@/components/entity-nav-buttons', () => ({ EntityNavButtons: () => null }));
+const printMock = vi.hoisted(() => ({ printPdf: vi.fn() }));
+vi.mock('@/lib/print-pdf', () => printMock);
 
 import { InvoiceDetail } from '../InvoiceDetail';
 
@@ -91,14 +93,8 @@ function renderPage(id = 'inv_1'): void {
   );
 }
 
-const PRINT_LOGO = 'data:image/png;base64,iVBORw0KGgo=';
-
 function mockInvoice(data: Record<string, unknown>): void {
   h.get.mockImplementation((path: string) => {
-    if (path === '/v1/invoices/print-logo') return Promise.resolve({ logo: PRINT_LOGO });
-    if (path === '/v1/portal/branding') {
-      return Promise.resolve({ name: 'Acme Charging', logo: 'data:image/png;base64,COMPANY' });
-    }
     return path.startsWith('/v1/invoices/') ? Promise.resolve(data) : Promise.resolve({});
   });
 }
@@ -457,24 +453,51 @@ describe('InvoiceDetail', () => {
     expect(await screen.findByText('invoices.markPaidDescription')).toBeDefined();
   });
 
-  it('shows the PDF logo only in the print layout, not the company logo', async () => {
+  it('prints the invoice PDF, the file Download saves, never the page (PR-1)', async () => {
     mockInvoice(detail());
-    renderPage();
-
-    const logo = await screen.findByTestId('invoice-print-logo');
-    expect(logo.getAttribute('src')).toBe(PRINT_LOGO);
-    expect(logo.classList.contains('print-only')).toBe(true);
-    expect(logo.getAttribute('alt')).toBe('Acme Charging');
-    expect(h.get).toHaveBeenCalledWith('/v1/invoices/print-logo');
-    expect(document.querySelector('img[src="data:image/png;base64,COMPANY"]')).toBeNull();
-    expect(document.querySelectorAll('.invoice-print-area img')).toHaveLength(1);
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('%PDF-1.7')));
+    vi.stubGlobal('fetch', fetchMock);
+    const pagePrint = vi.fn();
+    vi.stubGlobal('print', pagePrint);
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'invoices.print' }));
+      await waitFor(() => {
+        expect(printMock.printPdf).toHaveBeenCalledTimes(1);
+      });
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/v1\/invoices\/inv_1\/pdf$/), {
+        credentials: 'include',
+      });
+      const printed = printMock.printPdf.mock.calls[0]?.[0] as Blob;
+      expect(await printed.text()).toBe('%PDF-1.7');
+      expect(pagePrint).not.toHaveBeenCalled();
+      expect(h.get).not.toHaveBeenCalledWith('/v1/invoices/print-logo');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
-  it('shows no company name heading next to the logo or above the invoice', async () => {
+  it('shows a failed print and opens no print dialog', async () => {
     mockInvoice(detail());
-    renderPage();
-
-    await screen.findByTestId('invoice-print-logo');
-    expect(screen.queryByText('Acme Charging')).toBeNull();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ error: 'nope', code: 'INVOICE_NOT_FOUND' }), {
+            status: 404,
+          }),
+        ),
+      ),
+    );
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'invoices.print' }));
+      await waitFor(() => {
+        expect(h.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive' }));
+      });
+      expect(printMock.printPdf).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

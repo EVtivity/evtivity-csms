@@ -465,16 +465,28 @@ describe('legal document routes', () => {
       expect(published).toEqual([]);
     });
 
-    it('refuses names without English before any write', async () => {
+    it('refuses a rename that removes the last name before any write', async () => {
       const res = await inject('PATCH', '/legal-documents/charging-rules', {
-        names: { de: 'Hausordnung' },
+        names: { en: '', de: '  ' },
       });
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({
         code: 'VALIDATION_ERROR',
-        details: { problems: ['name_english_required'] },
+        details: { problems: ['name_required'] },
       });
       expect(mocks.update).not.toHaveBeenCalled();
+    });
+
+    it('renames to a name in one language other than English', async () => {
+      const res = await inject('PATCH', '/legal-documents/charging-rules', {
+        names: { de: 'Hausordnung' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(mocks.update).toHaveBeenCalledWith(
+        'charging-rules',
+        expect.objectContaining({ names: { de: 'Hausordnung' } }),
+        expect.anything(),
+      );
     });
 
     it('answers 409 LEGAL_DOCUMENT_ARCHIVED for a requirement change of an archived document', async () => {

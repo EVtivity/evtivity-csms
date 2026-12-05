@@ -12,6 +12,8 @@ interface CollapsibleProps {
   /** Short text after the title; wraps under it when the row is too narrow, never truncated. */
   summary?: React.ReactNode;
   defaultOpen?: boolean;
+  /** Controlled open state: the parent owns it and updates it from `onOpenChange`. */
+  open?: boolean;
   /** Called when the user opens or closes it (for lazy loading the content). */
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -29,12 +31,14 @@ export function Collapsible({
   title,
   summary,
   defaultOpen = false,
+  open: controlledOpen,
   onOpenChange,
   className,
   'data-testid': testId,
   children,
 }: CollapsibleProps): React.JSX.Element {
-  const [open, setOpen] = useState(defaultOpen);
+  const [ownOpen, setOwnOpen] = useState(defaultOpen);
+  const open = controlledOpen ?? ownOpen;
   const contentId = useId();
   return (
     <div className={cn('min-w-0', className)} data-testid={testId}>
@@ -47,7 +51,7 @@ export function Collapsible({
         aria-controls={contentId}
         onClick={() => {
           const next = !open;
-          setOpen(next);
+          setOwnOpen(next);
           onOpenChange?.(next);
         }}
       >

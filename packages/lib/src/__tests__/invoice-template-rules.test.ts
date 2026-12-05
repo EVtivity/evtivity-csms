@@ -224,12 +224,12 @@ describe('invoice template save rules', () => {
     }
   });
 
-  it('warns on an empty zero rate note and a DIN preset', () => {
+  it('warns on an empty zero rate note, never on a DIN preset', () => {
     expect(contrastOnWhite('#000000')).toBeCloseTo(21, 0);
     expect(contrastOnWhite('#ffffff')).toBeCloseTo(1, 5);
     const doc = { ...copy(), accentColor: '#ffff00', addressPreset: 'din5008A' as const };
     const warnings = templateSaveWarnings(doc, 'DE', ZERO);
-    expect(warnings).toContain('din_preset_unverified');
+    expect(warnings.some((w) => w.startsWith('din_'))).toBe(false);
     expect(warnings).toContain('zero_rate_note_empty:en,de,es,zh,zh-TW');
     const fine = copy();
     for (const language of ['en', 'de', 'es', 'zh', 'zh-TW'] as const) {

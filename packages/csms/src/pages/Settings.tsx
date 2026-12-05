@@ -15,9 +15,7 @@ import { useQrIcon } from '@/hooks/use-qr-icon';
 import type { Permission } from '@evtivity/lib/permissions';
 import { useAuth, hasPermissionCheck, useHasAllSiteAccess, useIsFleetUser } from '@/lib/auth';
 import { CompanySettings } from '@/components/settings/CompanySettings';
-import { InvoiceSellerSettings } from '@/components/settings/InvoiceSellerSettings';
 import { SmartChargingDefaultsSettings } from '@/components/settings/SmartChargingDefaultsSettings';
-import { InvoicePaymentSettings } from '@/components/settings/InvoicePaymentSettings';
 import { PdfBrandingSettings } from '@/components/settings/PdfBrandingSettings';
 import { UpdateCheckSettings } from '@/components/settings/UpdateCheckSettings';
 import { MarketingSettings } from '@/components/settings/MarketingSettings';
@@ -40,6 +38,7 @@ import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { stationMessageStateLabel } from '@/components/settings/StationMessageSettings';
 import { auditEntityLabel } from '@/lib/audit-labels';
 import { legalAuditField, legalDocumentNameOfKey } from '@/lib/legal-documents';
+import type { LegalDocumentNames } from '@evtivity/lib/legal-documents';
 import { FirmwareCampaigns } from '@/pages/FirmwareCampaigns';
 import { ConfigTemplates } from '@/pages/ConfigTemplates';
 import { SmartChargingTemplates } from '@/pages/SmartChargingTemplates';
@@ -235,8 +234,6 @@ export function Settings(): React.JSX.Element {
         {tabVisible('company') && (
           <TabsContent value="company" className="space-y-6">
             <CompanySettings settings={settings} svgDataUri={svgDataUri} hasIcon={hasIcon} />
-            <InvoiceSellerSettings settings={settings} />
-            <InvoicePaymentSettings settings={settings} />
             <PdfBrandingSettings settings={settings} />
           </TabsContent>
         )}
@@ -382,9 +379,14 @@ export function Settings(): React.JSX.Element {
                   className: 'text-sm font-medium',
                   render: (row) => {
                     if (row.entityType === 'legal_document') {
+                      // The names a create or rename row carries, else the key.
+                      const names =
+                        (row.after as { names?: LegalDocumentNames } | null)?.names ??
+                        (row.before as { names?: LegalDocumentNames } | null)?.names;
                       return `${auditEntityLabel(t, row.entityType)}: ${legalDocumentNameOfKey(
                         row.entityIdSnapshot,
                         i18n.language,
+                        names,
                       )}`;
                     }
                     if (row.entityType === 'station_message_template') {

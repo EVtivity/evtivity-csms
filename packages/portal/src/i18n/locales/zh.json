@@ -1125,7 +1125,7 @@
     "INVOICE_NUMBERING_INVALID": "发票模板的编号格式已无效，因此未开具发票。请打开模板并使用有效的编号格式保存。",
     "INVOICE_RULES_MISSING": "发票模板缺少其所在国家发票规则要求的内容，因此未开具发票。请打开模板并查看其规则清单。",
     "EINVOICE_DATA_INCOMPLETE": "由于缺少必填数据（例如卖方或收票方的国家代码、地址或增值税号），无法生成电子发票。PDF 发票不受影响。",
-    "EINVOICE_NOT_AVAILABLE": "此发票没有该格式的电子发票。",
+    "EINVOICE_NOT_AVAILABLE": "此发票没有电子发票。",
     "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "反向征收需要车队的增值税号。请先填写增值税号，再开启反向征收。",
     "INVOICE_TEMPLATE_ARCHIVED": "发票模板已归档。请先恢复再修改。",
     "INVOICE_TEMPLATE_IN_USE": "该发票模板是默认模板、系统模板或已分配给车队或驾驶员，无法归档。",
@@ -1145,6 +1145,8 @@
     "required": "此字段为必填项",
     "email": "请输入有效的邮箱地址",
     "minLength": "至少需要 {{min}} 个字符",
+    "maxLength": "最多 {{max}} 个字符",
+    "phone": "请输入有效的电话号码。不带国家代码的号码会使用公司所在国家的代码，例如 +49 151 23456789。",
     "passwordNeeds": "密码要求：",
     "passwordMissing": "密码不符合以下要求：{{rules}}",
     "passwordRuleMet": "已满足",
@@ -1790,14 +1792,6 @@
     "createAndJoin": "创建账户并加入",
     "firstNameRequired": "请输入您的名字。",
     "lastNameRequired": "请输入您的姓氏。"
-  },
-  "einvoice": {
-    "title": "电子发票",
-    "description": "每张发票同时以电子发票形式提供：内含发票数据的 PDF，会计软件可以读取。",
-    "optIn": "向我发送电子发票",
-    "help": "适用于从现在起开具的发票。电子发票可在发票页面下载。",
-    "updated": "电子发票设置已保存",
-    "updateFailed": "无法保存电子发票设置"
   },
   "legal": {
     "title": "法律信息",

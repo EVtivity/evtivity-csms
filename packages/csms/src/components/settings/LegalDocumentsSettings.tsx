@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
-import { useTranslation } from 'react-i18next';
 import { LegalDocumentList } from '@/components/legal/LegalDocumentList';
 import { LegalDocumentPanel } from '@/components/legal/LegalDocumentPanel';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -22,7 +21,6 @@ import {
  * editor when `sub` names its key.
  */
 export function LegalDocumentsSettings(): React.JSX.Element {
-  const { t } = useTranslation();
   const canWrite = useHasPermission('legalDocuments:write');
   const [sub, setSub] = useTab('', 'sub');
   const { data, isLoading, isError, refetch } = useQuery({
@@ -45,7 +43,6 @@ export function LegalDocumentsSettings(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">{t('legalDocuments.description')}</p>
       {selected == null ? (
         <LegalDocumentList documents={data.data} canWrite={canWrite} onOpen={setSub} />
       ) : (

@@ -64,7 +64,6 @@ import {
 } from '../lib/response-schemas.js';
 
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { EINVOICE_FORMAT_CHOICES } from '@evtivity/lib/einvoice-countries';
 import { INVOICE_LANGUAGES } from '@evtivity/services/invoice-labels';
 import { avatarItem } from '../lib/avatar-item.js';
 import { tokenActorOf } from '../services/token.service.js';
@@ -98,11 +97,6 @@ const billingProfileFields = {
     .boolean()
     .describe(
       "Reverse charge: the fleet's own invoices bill no VAT, print the reverse charge note and both VAT IDs, and state VAT category AE in the e-invoice. Needs billingTaxId; every line is billed at 0 % on its net",
-    ),
-  einvoiceFormat: z
-    .enum(EINVOICE_FORMAT_CHOICES)
-    .describe(
-      "E-invoice of the fleet's own invoices: auto (made when the seller country requires it), zugferd (ZUGFeRD / Factur-X EN 16931 PDF), xrechnung_cii, xrechnung_ubl, peppol_bis (Peppol BIS Billing 3.0), pint_anz, pint_sg or jp_pint (Peppol PINT)",
     ),
   einvoiceBuyerReference: z
     .string()
@@ -566,12 +560,6 @@ const fleetBillingProfileBody = z.object({
     .optional()
     .describe(
       'Reverse charge on the fleet invoices; needs billingTaxId (400 FLEET_REVERSE_CHARGE_NEEDS_VAT_ID). Operators only',
-    ),
-  einvoiceFormat: z
-    .enum(EINVOICE_FORMAT_CHOICES)
-    .optional()
-    .describe(
-      'E-invoice of the fleet invoices: auto, zugferd, xrechnung_cii, xrechnung_ubl, peppol_bis, pint_anz, pint_sg or jp_pint',
     ),
   einvoiceBuyerReference: optionalText(100, 'E-invoice buyer reference (BT-10, Leitweg-ID)'),
   einvoiceEndpointScheme: optionalText(

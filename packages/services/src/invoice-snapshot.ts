@@ -37,8 +37,13 @@ import {
   normalizePaymentQrFallback,
   normalizePdfFooter,
 } from '@evtivity/lib';
-import { einvoiceOptInFormat, einvoiceRequirement } from '@evtivity/lib/einvoice-countries';
-import type { EInvoiceFormat, EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
+import {
+  EINVOICE_NETWORK_FORMATS,
+  INVOICE_EINVOICE_DEFAULT_FORMAT_KEY,
+  einvoiceDefaultFormat,
+} from '@evtivity/lib/einvoice-countries';
+import { toIso3166Alpha2 } from '@evtivity/lib/country';
+import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import type { InvoiceNumberFormat } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceLanguage } from './invoice-labels.js';
 import { billToFromDriver } from './invoice-bill-to.js';
@@ -105,20 +110,46 @@ export interface InvoiceServicePeriod {
   end: string;
 }
 
-/** A fleet's e-invoice settings an issue reads. */
-export interface FleetEInvoiceChoice {
-  format: EInvoiceFormatChoice;
+/** A fleet's e-invoice buyer details an issue reads. */
+export interface FleetEInvoiceBuyer {
   buyerReference: string | null;
   buyerEmail: string | null;
   /** The fleet's registered e-invoice endpoint (Peppol participant id), or null. */
   buyerEndpoint?: { scheme: string; id: string } | null;
 }
 
+/**
+ * Why the default format cannot apply to an invoice: a driver or member invoice
+ * without a known buyer country (EN 16931 needs it), or a network format for a
+ * buyer without a registered endpoint.
+ */
+export type EInvoiceNotApplicable = 'buyer_country' | 'buyer_endpoint';
+
+/** Whether the default format can apply to an invoice; the cause when it cannot. */
+export function einvoiceNotApplicable(
+  format: EInvoiceFormat,
+  buyer: {
+    consumer: boolean;
+    country: string | null;
+    endpoint: { scheme: string; id: string } | null;
+  },
+): EInvoiceNotApplicable | null {
+  if (buyer.consumer && toIso3166Alpha2(buyer.country) == null) return 'buyer_country';
+  if (EINVOICE_NETWORK_FORMATS.has(format) && buyer.endpoint == null) return 'buyer_endpoint';
+  return null;
+}
+
 /** The e-invoice an issue decided on, frozen with the snapshot. */
 export interface InvoiceSnapshotEInvoice {
   format: EInvoiceFormat;
-  /** `mandate`: the seller country's rules required it; `choice`: the customer asked for it. */
-  reason: 'mandate' | 'choice';
+  /**
+   * `default`: the default format of the invoice settings. `not_applicable`: the
+   * default cannot apply to this invoice by its nature, so it gets no e-invoice.
+   * `mandate` and `choice` name the decisions of earlier builds.
+   */
+  reason: 'default' | 'not_applicable' | 'mandate' | 'choice';
+  /** Why the default did not apply (reason `not_applicable` only). */
+  notApplicable?: EInvoiceNotApplicable;
   /** BT-10, the customer's reference (Leitweg-ID); null uses the customer id. */
   buyerReference: string | null;
   /** BT-49, the customer's electronic address (the first billing contact). */
@@ -158,6 +189,8 @@ export interface SnapshotSources {
   payment: Omit<InvoiceSnapshotPayment, 'paymentTermsDays'>;
   footer: string;
   logo: LogoSource | null;
+  /** The default e-invoice format (`invoice.einvoiceDefaultFormat`), null for none. */
+  einvoiceDefaultFormat: EInvoiceFormat | null;
 }
 
 /** The per-invoice facts the issuing code knows. */
@@ -202,6 +235,7 @@ export const SNAPSHOT_SETTING_KEYS: readonly string[] = [
   COMPANY_BANK_NAME_KEY,
   INVOICE_EPC_QR_ENABLED_KEY,
   INVOICE_PAYMENT_QR_FALLBACK_KEY,
+  INVOICE_EINVOICE_DEFAULT_FORMAT_KEY,
   PDF_LOGO_KEY,
   PDF_FOOTER_KEY,
 ];
@@ -294,6 +328,7 @@ export function readSnapshotSourcesFromSettings(values: Record<string, unknown>)
     },
     footer: footer ?? '',
     logo: logoSourceFromSetting(values[PDF_LOGO_KEY]),
+    einvoiceDefaultFormat: einvoiceDefaultFormat(values[INVOICE_EINVOICE_DEFAULT_FORMAT_KEY]),
   };
 }
 
@@ -481,14 +516,10 @@ export interface IssueSnapshotInput {
         /** A fleet invoice addressed to the fleet (a business); false for a member invoice. */
         business: boolean;
         reverseCharge: boolean;
-        /** The fleet's e-invoice choice; null for a member invoice. */
-        einvoice: FleetEInvoiceChoice | null;
+        /** The fleet's e-invoice buyer details; null for a member invoice. */
+        einvoice: FleetEInvoiceBuyer | null;
       }
     | undefined;
-  /** The invoice row's currency, gross total and issue time, for the e-invoice decision. */
-  currency: string;
-  totalCents: number;
-  issuedAt: Date;
   status: 'issued' | 'paid';
   paymentTermsDays: number;
   sessionIds: readonly string[];
@@ -511,22 +542,17 @@ export async function writeIssueSnapshot(
   const revision = input.revision;
   let language: InvoiceLanguage;
   let billTo: FleetBillTo;
-  // A driver or member invoice of a driver who opted in to e-invoices (OD-16, OD-18).
-  let driverEInvoice: { format: EInvoiceFormat; buyerEmail: string | null } | null = null;
+  // A driver or member invoice: the driver's email is the e-invoice buyer address.
+  let driverEmail: string | null = null;
   if (input.fleet != null) {
     language = invoiceLanguageAtIssue(input.fleet.language);
     billTo = input.fleet.billTo as unknown as FleetBillTo;
     if (!input.fleet.business && input.driverId != null) {
       const [member] = await tx
-        .select({ email: drivers.email, einvoiceOptIn: drivers.einvoiceOptIn })
+        .select({ email: drivers.email })
         .from(drivers)
         .where(eq(drivers.id, input.driverId));
-      if (member?.einvoiceOptIn === true) {
-        driverEInvoice = {
-          format: einvoiceOptInFormat(sources.seller.country),
-          buyerEmail: member.email,
-        };
-      }
+      driverEmail = member?.email ?? null;
     }
   } else {
     const [driver] =
@@ -544,18 +570,12 @@ export async function writeIssueSnapshot(
               billingState: drivers.billingState,
               billingZip: drivers.billingZip,
               billingCountry: drivers.billingCountry,
-              einvoiceOptIn: drivers.einvoiceOptIn,
             })
             .from(drivers)
             .where(eq(drivers.id, input.driverId))
         : [];
     language = invoiceLanguageAtIssue(driver?.language);
-    if (driver?.einvoiceOptIn === true) {
-      driverEInvoice = {
-        format: einvoiceOptInFormat(sources.seller.country),
-        buyerEmail: driver.email,
-      };
-    }
+    driverEmail = driver?.email ?? null;
     billTo =
       driver != null
         ? billToFromDriver(driver)
@@ -574,15 +594,23 @@ export async function writeIssueSnapshot(
     input.feeDates,
   );
   const fleet = input.fleet;
-  const decision = einvoiceRequirement({
-    sellerCountry: sources.seller.country,
-    buyer: fleet?.business === true ? 'business' : 'consumer',
-    buyerCountry: billTo.country,
-    issuedAt: input.issuedAt,
-    currency: input.currency,
-    grossCents: input.totalCents,
-    choice: fleet?.einvoice?.format ?? driverEInvoice?.format ?? null,
-  });
+  // The fleet's own invoice names the fleet as buyer; a member or driver invoice the driver.
+  const buyer = fleet?.business === true ? fleet.einvoice : null;
+  const format = sources.einvoiceDefaultFormat;
+  const notApplicable =
+    format != null
+      ? einvoiceNotApplicable(format, {
+          consumer: fleet?.business !== true,
+          country: billTo.country,
+          endpoint: buyer?.buyerEndpoint ?? null,
+        })
+      : null;
+  if (format != null && notApplicable != null) {
+    logger.info(
+      { invoiceId: input.invoiceId, format, notApplicable },
+      'Default e-invoice format does not apply to this invoice, issuing it without one',
+    );
+  }
   const data = buildInvoiceSnapshot(sources, {
     language,
     numberFormat: revision.document.numberFormat,
@@ -593,16 +621,15 @@ export async function writeIssueSnapshot(
     templateRevisionId: revision.id,
     reverseCharge: fleet?.business === true && fleet.reverseCharge,
     einvoice:
-      decision.format != null && decision.reason !== 'none'
+      format != null
         ? {
-            format: decision.format,
-            reason: decision.reason,
-            buyerReference: fleet?.einvoice?.buyerReference ?? null,
-            buyerEmail: fleet?.einvoice?.buyerEmail ?? driverEInvoice?.buyerEmail ?? null,
+            format,
+            reason: notApplicable != null ? 'not_applicable' : 'default',
+            ...(notApplicable != null ? { notApplicable } : {}),
+            buyerReference: buyer?.buyerReference ?? null,
+            buyerEmail: buyer != null ? buyer.buyerEmail : driverEmail,
             // Only when set, so a decision without an endpoint keeps its earlier shape.
-            ...(fleet?.einvoice?.buyerEndpoint != null
-              ? { buyerEndpoint: fleet.einvoice.buyerEndpoint }
-              : {}),
+            ...(buyer?.buyerEndpoint != null ? { buyerEndpoint: buyer.buyerEndpoint } : {}),
           }
         : null,
   });

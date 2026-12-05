@@ -28,6 +28,8 @@ import { percentError, preAuthAmountError } from './payment-amount-validation';
 import { PRE_AUTH_AMOUNT_MAX_CENTS, PRE_AUTH_AMOUNT_MIN_CENTS } from '@evtivity/lib/currency';
 import { PrepaidSettings } from './PrepaidSettings';
 import { InvoiceSettings } from './InvoiceSettings';
+import { InvoiceSellerSettings } from './InvoiceSellerSettings';
+import { InvoicePaymentSettings } from './InvoicePaymentSettings';
 import { PaymentProviderSettings } from './PaymentProviderSettings';
 import { InvoiceTemplatesCard } from '@/components/invoice-template/InvoiceTemplatesCard';
 import { SitePayoutAccountCard } from './SitePayoutAccountCard';
@@ -126,6 +128,10 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   const canReadInvoiceTemplates = useHasPermission('settings.invoiceTemplates:read');
   const showInvoicesTab = canReadSystemSettings || (canReadInvoiceTemplates && hasAllSiteAccess);
   const systemSettingsReadOnly = !(hasAllSiteAccess && canWriteSystemSettings);
+  // The invoice seller and payment details are company-wide settings
+  // (settings.system:*) that a site-restricted user never reads: shown with
+  // settings.system:read and all-site access, editable with settings.system:write.
+  const showInvoiceCompanyCards = canReadSystemSettings && hasAllSiteAccess;
 
   const [paymentSubTab, setPaymentSubTab] = useTab(
     hasAllSiteAccess ? 'general' : canReadSystemSettings ? 'prepaid' : 'siteConfigs',
@@ -436,6 +442,8 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
           {canReadSystemSettings && (
             <InvoiceSettings settings={settings} readOnly={systemSettingsReadOnly} />
           )}
+          {showInvoiceCompanyCards && <InvoiceSellerSettings settings={settings} />}
+          {showInvoiceCompanyCards && <InvoicePaymentSettings settings={settings} />}
           <InvoiceTemplatesCard />
         </TabsContent>
       )}

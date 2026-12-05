@@ -32,6 +32,7 @@ function versionOne(): Record<string, unknown> {
   delete stored['numbering'];
   delete stored['description'];
   delete stored['rulesProfile'];
+  delete stored['printFoldMarks'];
   return {
     ...stored,
     columns: (stored['columns'] as { key: string }[]).map((c) => c.key),
@@ -328,6 +329,29 @@ describe('invoice template document', () => {
 });
 
 describe('invoice template document version 2', () => {
+  it('prints no fold marks by default and reads a document saved before the option', () => {
+    expect(DEFAULT_INVOICE_DOCUMENTS.classic.printFoldMarks).toBe(false);
+    expect(DEFAULT_INVOICE_DOCUMENTS.modern.printFoldMarks).toBe(false);
+    const stored = copy() as unknown as Record<string, unknown>;
+    delete stored['printFoldMarks'];
+    const parsed = parseInvoiceTemplateDocument(stored);
+    expect(parsed.ok && parsed.document.printFoldMarks).toBe(false);
+    const on = parseInvoiceTemplateDocument({ ...copy(), printFoldMarks: true });
+    expect(on.ok && on.document.printFoldMarks).toBe(true);
+    expect(parseInvoiceTemplateDocument({ ...copy(), printFoldMarks: 'yes' }).ok).toBe(false);
+    const v1 = parseInvoiceTemplateDocument(versionOne());
+    expect(v1.ok && v1.document.printFoldMarks).toBe(false);
+    expect(parseInvoiceTemplateDocument({ ...versionOne(), printFoldMarks: true }).ok).toBe(false);
+  });
+
+  it('has a number label in every invoice language', () => {
+    expect(INVOICE_TEMPLATE_LABEL_KEYS).toContain('documentNumber');
+    for (const language of INVOICE_LANGUAGES) {
+      expect(INVOICE_LABELS[language].documentNumber.trim()).not.toBe('');
+    }
+    expect(INVOICE_LABELS.de.documentNumber).toBe('Nummer');
+  });
+
   it("the defaults are version 2 with page numbers top right and today's field order", () => {
     expect(INVOICE_TEMPLATE_DOCUMENT_VERSION).toBe(2);
     const doc = DEFAULT_INVOICE_DOCUMENTS.classic;

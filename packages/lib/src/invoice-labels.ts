@@ -50,6 +50,8 @@ export interface InvoiceLabels {
   creditNoteTitle: string;
   billedTo: string;
   from: string;
+  /** The invoice or credit note number row of the DIN 5008 information block. */
+  documentNumber: string;
   status: string;
   issued: string;
   due: string;
@@ -156,6 +158,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     creditNoteTitle: 'CREDIT NOTE',
     billedTo: 'BILLED TO',
     from: 'FROM',
+    documentNumber: 'Number',
     status: 'Status',
     issued: 'Issued',
     due: 'Due',
@@ -260,6 +263,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     creditNoteTitle: 'STORNORECHNUNG',
     billedTo: 'RECHNUNGSEMPFÄNGER',
     from: 'RECHNUNGSSTELLER',
+    documentNumber: 'Nummer',
     status: 'Status',
     issued: 'Rechnungsdatum',
     due: 'Fällig am',
@@ -367,6 +371,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     creditNoteTitle: 'NOTA DE CRÉDITO',
     billedTo: 'FACTURADO A',
     from: 'EMISOR',
+    documentNumber: 'Número',
     status: 'Estado',
     issued: 'Emitida',
     due: 'Vencimiento',
@@ -472,6 +477,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     creditNoteTitle: '贷项通知单',
     billedTo: '账单对象',
     from: '开票方',
+    documentNumber: '编号',
     status: '状态',
     issued: '开具日期',
     due: '到期日',
@@ -575,6 +581,7 @@ export const INVOICE_LABELS: Record<InvoiceLanguage, InvoiceLabels> = {
     creditNoteTitle: '貸項通知單',
     billedTo: '帳單對象',
     from: '開立方',
+    documentNumber: '編號',
     status: '狀態',
     issued: '開立日期',
     due: '到期日',

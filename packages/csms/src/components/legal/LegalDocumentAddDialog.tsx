@@ -4,10 +4,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toUiLanguage } from '@evtivity/lib/languages';
 import {
+  LEGAL_DOCUMENT_NAME_MAX_LENGTH,
   isReservedLegalDocumentKey,
   isValidLegalDocumentKey,
-  normalizeLegalNames,
   type LegalDocumentNames,
 } from '@evtivity/lib/legal-documents';
 import { CreateButton } from '@/components/create-button';
@@ -23,32 +24,38 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { LANGUAGES } from '@/components/ui/language-select';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { legalNameErrors } from '@/lib/legal-document-names';
 import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentProblemMessages,
-  legalKeyFromName,
+  suggestLegalKey,
 } from '@/lib/legal-documents';
-import { LegalDocumentNamesFields } from './LegalDocumentNamesFields';
 
 /**
- * Adds a document: its names and its key. The key follows the English name
- * until the operator edits it, and never changes after the save.
+ * Adds a document with exactly two required fields: its name in the user's UI
+ * language (English when the UI language is none of the five) and its key.
+ * The other languages are set later with Rename. The key follows the name's
+ * suggestion until the operator edits it, and never changes after the save.
  */
 export function LegalDocumentAddDialog({
   open,
   onOpenChange,
   onCreated,
+  takenKeys,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (key: string) => void;
+  /** Every document's key, archived ones included: a key is never reused. */
+  takenKeys: readonly string[];
 }): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const [names, setNames] = useState<LegalDocumentNames>({});
+  const language = toUiLanguage(i18n.language);
+  const languageLabel = LANGUAGES.find((l) => l.code === language)?.label ?? language;
+  const [name, setName] = useState('');
   const [key, setKey] = useState('');
   const [keyEdited, setKeyEdited] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -66,7 +73,7 @@ export function LegalDocumentAddDialog({
 
   function changeOpen(next: boolean): void {
     if (!next) {
-      setNames({});
+      setName('');
       setKey('');
       setKeyEdited(false);
       setHasSubmitted(false);
@@ -75,15 +82,22 @@ export function LegalDocumentAddDialog({
     onOpenChange(next);
   }
 
-  const nameErrors = legalNameErrors(names, t);
+  const nameError =
+    name.trim() === ''
+      ? t('validation.required')
+      : name.trim().length > LEGAL_DOCUMENT_NAME_MAX_LENGTH
+        ? t('validation.maxLength', { max: LEGAL_DOCUMENT_NAME_MAX_LENGTH })
+        : null;
   const keyError =
     key === ''
       ? t('validation.required')
       : isReservedLegalDocumentKey(key)
         ? t('legalDocuments.documents.keyReserved')
-        : isValidLegalDocumentKey(key)
-          ? null
-          : t('legalDocuments.documents.keyInvalid');
+        : !isValidLegalDocumentKey(key)
+          ? t('legalDocuments.documents.keyInvalid')
+          : takenKeys.includes(key)
+            ? t('legalDocuments.documents.keyTaken')
+            : null;
   const problems = mutation.isError ? legalDocumentProblemMessages(mutation.error, t) : [];
 
   return (
@@ -97,21 +111,30 @@ export function LegalDocumentAddDialog({
           onSubmit={(e) => {
             e.preventDefault();
             setHasSubmitted(true);
-            if (Object.keys(nameErrors).length > 0 || keyError != null) return;
-            mutation.mutate({ key, names: normalizeLegalNames(names) });
+            if (nameError != null || keyError != null) return;
+            mutation.mutate({ key, names: { [language]: name.trim() } });
           }}
         >
           <DialogBody className="space-y-4">
-            <LegalDocumentNamesFields
-              idPrefix="legal-add"
-              names={names}
-              errors={hasSubmitted ? nameErrors : {}}
-              onChange={(next) => {
-                setNames(next);
-                if (!keyEdited) setKey(legalKeyFromName(next.en ?? ''));
-                mutation.reset();
-              }}
-            />
+            <div className="space-y-2">
+              <Label htmlFor="legal-add-name">
+                {t('legalDocuments.documents.nameIn', { language: languageLabel })}
+              </Label>
+              <Input
+                id="legal-add-name"
+                value={name}
+                aria-invalid={hasSubmitted && nameError != null}
+                className={hasSubmitted && nameError != null ? 'border-destructive' : ''}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (!keyEdited) setKey(suggestLegalKey(e.target.value, takenKeys));
+                  mutation.reset();
+                }}
+              />
+              {hasSubmitted && nameError != null && (
+                <p className="text-sm text-destructive">{nameError}</p>
+              )}
+            </div>
             <div className="space-y-2">
               <Label htmlFor="legal-add-key">{t('legalDocuments.documents.key')}</Label>
               <Input

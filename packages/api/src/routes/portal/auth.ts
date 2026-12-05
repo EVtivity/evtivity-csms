@@ -161,11 +161,6 @@ const portalDriverMe = portalDriverItem
         'The bill-to block of the invoices a fleet addresses to the driver (PATCH /v1/portal/driver/billing-address); null while Fleets is off',
       ),
     avatar: avatarItem,
-    einvoiceOptIn: z
-      .boolean()
-      .describe(
-        'Whether the driver asked for an e-invoice with each driver invoice (PATCH /v1/portal/driver/einvoice)',
-      ),
     legalOwed: z
       .array(owedItem)
       .describe(
@@ -1110,7 +1105,6 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           ...driverSessionColumns,
           ...driverBillingAddressColumns,
           ...driverAvatarColumns,
-          einvoiceOptIn: drivers.einvoiceOptIn,
         })
         .from(drivers)
         .where(eq(drivers.id, driverId));

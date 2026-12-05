@@ -99,7 +99,7 @@ const templateDetail = templateSummary
     warnings: z
       .array(z.string())
       .describe(
-        'What the current revision keeps but the operator should know (rules_warning:<item> for a warn item of its invoice rules profile, empty exemption notes while a tariff bills at 0 % tax, unverified DIN 5008 preset, seller details on the letterhead)',
+        'What the current revision keeps but the operator should know (rules_warning:<item> for a warn item of its invoice rules profile, empty exemption notes while a tariff bills at 0 % tax, seller details on the letterhead)',
       ),
     zeroRateInUse: z
       .boolean()

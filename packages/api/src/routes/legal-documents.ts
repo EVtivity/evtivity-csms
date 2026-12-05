@@ -846,7 +846,7 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
                 .object({
                   problems: z
                     .array(z.string())
-                    .describe('name_english_required or name_too_long:<language>'),
+                    .describe('name_required or name_too_long:<language>'),
                 })
                 .loose()
                 .describe('Why the names were refused'),
@@ -871,7 +871,7 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
         const problems = legalNamesProblems(names);
         if (problems.length > 0) {
           await reply.status(400).send({
-            error: 'The document needs an English name',
+            error: 'The document needs a name in at least one language',
             code: 'VALIDATION_ERROR',
             details: { problems },
           });

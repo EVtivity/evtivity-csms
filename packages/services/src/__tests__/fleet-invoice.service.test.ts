@@ -82,6 +82,8 @@ vi.mock('@evtivity/database', () => ({
 
 const einvoiceStore = vi.hoisted(() => ({
   generateIssuedEInvoice: vi.fn((_id: string) => Promise.resolve('none' as const)),
+  decidedEInvoiceFormat: (s: { einvoice?: { format: string; reason?: string } | null } | null) =>
+    s?.einvoice != null && s.einvoice.reason !== 'not_applicable' ? s.einvoice.format : null,
 }));
 vi.mock('../einvoice-store.js', () => einvoiceStore);
 // The seller is in France, so the German bill-to fleets of these tests are cross-border.

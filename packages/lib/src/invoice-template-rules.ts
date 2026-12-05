@@ -183,7 +183,6 @@ export function templateSaveWarnings(
   if (facts.zeroRateTariffActive && emptyNotes.length > 0) {
     warnings.push(`zero_rate_note_empty:${emptyNotes.join(',')}`);
   }
-  if (document.addressPreset !== 'standard') warnings.push('din_preset_unverified');
   if (document.letterheadCarriesSellerDetails) warnings.push('seller_details_on_letterhead');
   return warnings;
 }

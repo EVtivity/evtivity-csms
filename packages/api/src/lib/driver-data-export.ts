@@ -3,6 +3,8 @@
 
 import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { toUiLanguage } from '@evtivity/lib/languages';
+import { legalNameFor, type LegalDocumentNames } from '@evtivity/lib/legal-documents';
 import {
   chargingSessions,
   chargingStations,
@@ -57,7 +59,6 @@ const profileItem = z
     emailVerified: z.boolean().describe('Whether the email address is verified'),
     mfaEnabled: z.boolean().describe('Whether two-factor authentication is on'),
     mfaMethod: z.string().nullable().describe('The two-factor method, or null'),
-    einvoiceOptIn: z.boolean().describe('Whether invoices also come as e-invoices'),
     billingAddress: z
       .object({
         name: z.string().nullable().describe('Bill-to name'),
@@ -178,7 +179,11 @@ const legalAcceptanceItem = z
       .describe(
         'The key of the document (terms_of_service, privacy_policy or one the operator added)',
       ),
-    documentName: z.string().describe('The English name of the document'),
+    documentName: z
+      .string()
+      .describe(
+        "The document name in the driver's language, else English, else the first name present, else the key",
+      ),
     versionNumber: z.number().describe('Version number'),
     kind: z.string().describe('accepted or acknowledged'),
     channel: z.string().describe('Where it was given'),
@@ -342,7 +347,7 @@ export async function buildDriverDataExport(
     db
       .select({
         documentKey: legalDocuments.key,
-        documentName: sql<string>`coalesce(${legalDocuments.names}->>'en', ${legalDocuments.key})`,
+        documentNames: legalDocuments.names,
         versionNumber: legalDocumentVersions.number,
         kind: driverLegalAcceptances.kind,
         channel: driverLegalAcceptances.channel,
@@ -438,7 +443,6 @@ export async function buildDriverDataExport(
       emailVerified: driver.emailVerified,
       mfaEnabled: driver.mfaEnabled,
       mfaMethod: driver.mfaMethod,
-      einvoiceOptIn: driver.einvoiceOptIn,
       billingAddress: {
         name: driver.billingName,
         street: driver.billingStreet,
@@ -516,8 +520,18 @@ export async function buildDriverDataExport(
         enabled: e.enabled,
       })),
     },
-    legalAcceptances: acceptanceRows.map((a) => ({
-      ...a,
+    legalAcceptances: acceptanceRows.map(({ documentNames, ...a }) => ({
+      documentKey: a.documentKey,
+      documentName: legalNameFor(
+        documentNames as LegalDocumentNames,
+        toUiLanguage(driver.language),
+        a.documentKey,
+      ),
+      versionNumber: a.versionNumber,
+      kind: a.kind,
+      channel: a.channel,
+      ipAddress: a.ipAddress,
+      userAgent: a.userAgent,
       acceptedAt: a.acceptedAt.toISOString(),
     })),
     supportCases: cases.map((c) => ({

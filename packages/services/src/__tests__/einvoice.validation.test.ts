@@ -140,6 +140,22 @@ beforeAll(async () => {
   writeFileSync(headPath, headPdf);
   pdfs.set('fleet-by-driver-letterhead', headPath);
 
+  // DIN 5008 Form A and Form B first pages, with fold marks, as PDF/A-3.
+  for (const preset of ['din5008A', 'din5008B'] as const) {
+    const din = modelInput(goldenCase('fleet-by-driver'));
+    const dinPdf = await renderZugferdPdf({
+      detail: din.detail,
+      snapshot: din.snapshot,
+      document: { ...din.document, addressPreset: preset, printFoldMarks: true },
+      logo: null,
+      xml: writeEInvoiceXml(buildEInvoiceModel(din), 'zugferd'),
+      createdAt: new Date('2026-06-04T12:00:00Z'),
+    });
+    const dinPath = join(out, `fleet-by-driver-${preset}.zugferd.pdf`);
+    writeFileSync(dinPath, dinPdf);
+    pdfs.set(`fleet-by-driver-${preset}`, dinPath);
+  }
+
   // Each template font, with italic and underlined cells, embeds its own files; an INR
   // invoice prints the rupee sign, which Open Sans lacks (it falls back to Noto Sans).
   for (const font of FONT_FAMILIES) {
@@ -278,6 +294,19 @@ describe('ZUGFeRD 2.5.2 EN 16931 XML (Mustang)', () => {
     expect(result.pdfValid).toBe(true);
     expect(result.valid).toBe(true);
   }, 60_000);
+
+  it.each(['din5008A', 'din5008B'])(
+    'fleet-by-driver on a DIN 5008 %s template with fold marks is valid PDF/A-3',
+    (preset) => {
+      const path = pdfs.get(`fleet-by-driver-${preset}`) ?? '';
+      expect(pdfContent(readFileSync(path)).text).toContain('Northwind Logistics GmbH');
+      const result = mustangValidate(dir, path);
+      expect(unexpected(result.messages)).toEqual([]);
+      expect(result.pdfValid).toBe(true);
+      expect(result.valid).toBe(true);
+    },
+    60_000,
+  );
 
   it('refuses a file without its seller', () => {
     const model = buildEInvoiceModel(modelInput(goldenCase('fleet-by-driver')));

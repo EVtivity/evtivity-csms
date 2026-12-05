@@ -20,6 +20,7 @@ import { layoutInvoiceColumns } from '@evtivity/lib/invoice-table-layout';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { plainRichText } from '@evtivity/lib/invoice-rich-text';
 import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
+import { DIN5008_PRESETS, mmToPt } from '@evtivity/lib/invoice-din5008';
 import { billToDetailLines, smallInvoiceApplies } from '../invoice-layout-renderer.js';
 import { sanitizeLetterheadPdf } from '../invoice-letterhead.js';
 import { pdfContent, pdfObjects, pdfTextRuns, pdfTextStyles } from './helpers/pdf-text.js';
@@ -320,6 +321,15 @@ describe('invoice layout renderer', () => {
       });
       const elapsed = performance.now() - started;
       expect(elapsed, 'render budget 500 ms').toBeLessThan(500);
+      const dinStarted = performance.now();
+      await renderTestInvoice(c.detail, {
+        settings: GOLDEN_SETTINGS,
+        letterhead: sanitized.pdf,
+        payment: BANK,
+        document: doc({ addressPreset: 'din5008B', printFoldMarks: true }),
+      });
+      const dinElapsed = performance.now() - dinStarted;
+      expect(dinElapsed, 'DIN 5008 render budget 500 ms').toBeLessThan(500);
     },
     30_000,
   );
@@ -523,8 +533,8 @@ describe('line table columns', () => {
   });
 });
 
-/** Stroked paths on each page: pdfkit draws an underline as one stroked line. */
-function strokesPerPage(pdf: Buffer): number[] {
+/** The content stream of each page. */
+function pageStreams(pdf: Buffer): string[] {
   const objects = pdfObjects(pdf);
   const kids = [...objects.values()]
     .map((o) => /\/Type \/Pages[\s\S]*?\/Kids \[([^\]]*)\]/.exec(o.dict)?.[1])
@@ -532,10 +542,201 @@ function strokesPerPage(pdf: Buffer): number[] {
   return [...(kids ?? '').matchAll(/(\d+) 0 R/g)].map((ref) => {
     const page = objects.get(Number(ref[1]));
     const contents = /\/Contents (\d+) 0 R/.exec(page?.dict ?? '')?.[1];
-    const stream = objects.get(Number(contents))?.stream?.toString('latin1') ?? '';
-    return [...stream.matchAll(/(^|\n)S\n/g)].length;
+    return objects.get(Number(contents))?.stream?.toString('latin1') ?? '';
   });
 }
+
+/** Stroked paths on each page: pdfkit draws an underline as one stroked line. */
+function strokesPerPage(pdf: Buffer): number[] {
+  return pageStreams(pdf).map((stream) => [...stream.matchAll(/(^|\n)S\n/g)].length);
+}
+
+interface PdfBox {
+  x: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Images drawn on a page, in points from the top left corner. */
+function imageBoxes(stream: string): PdfBox[] {
+  return [...stream.matchAll(/([\d.]+) 0 0 -([\d.]+) (-?[\d.]+) (-?[\d.]+) cm\n\/\w+ Do/g)].map(
+    (m) => {
+      const height = Number(m[2]);
+      return { x: Number(m[3]), top: Number(m[4]) - height, width: Number(m[1]), height };
+    },
+  );
+}
+
+/** Straight horizontal lines drawn on a page: x from, x to and y from the top. */
+function horizontalLines(stream: string): Array<{ x1: number; x2: number; y: number }> {
+  return [...stream.matchAll(/(-?[\d.]+) (-?[\d.]+) m\n(-?[\d.]+) (-?[\d.]+) l\n/g)]
+    .filter((m) => m[2] === m[4])
+    .map((m) => ({ x1: Number(m[1]), x2: Number(m[3]), y: Number(m[2]) }));
+}
+
+const A4_HEIGHT = 841.89;
+
+/** A text run's baseline in points from the top of the page. */
+function fromTop(run: PdfTextRun): number {
+  return A4_HEIGHT - run.y;
+}
+
+describe('DIN 5008 first page', () => {
+  // A logo four times as tall as wide: unscaled it would fill the 60 pt logo height.
+  const TALL_LOGO = `data:image/svg+xml;base64,${Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="400" viewBox="0 0 100 400"><rect width="100" height="400" fill="#123456"/></svg>',
+  ).toString('base64')}`;
+  const c = goldenCase('driver-aggregated-en');
+
+  async function renderDin(
+    document: InvoiceTemplateDocument,
+    detail: GoldenCase['detail'] = c.detail,
+  ): Promise<Buffer> {
+    return renderTestInvoice(detail, {
+      settings: { ...GOLDEN_SETTINGS, 'pdf.logo': TALL_LOGO },
+      billTo: c.billTo,
+      servicePeriod: c.servicePeriod,
+      document,
+    });
+  }
+
+  function run(runs: PdfTextRun[], text: string): PdfTextRun {
+    const found = runs.find((r) => r.text === text);
+    if (found == null) throw new Error(`no text ${text}`);
+    return found;
+  }
+
+  for (const [preset, style] of [
+    ['din5008A', 'classic'],
+    ['din5008B', 'classic'],
+    ['din5008A', 'modern'],
+    ['din5008B', 'modern'],
+  ] as const) {
+    it(`lays out the ${preset} first page in the ${style} style`, async () => {
+      const din = DIN5008_PRESETS[preset];
+      const document = {
+        ...structuredClone(DEFAULT_INVOICE_DOCUMENTS[style]),
+        addressPreset: preset,
+      };
+      const pdf = await renderDin(document);
+      const [first] = pageStreams(pdf);
+      const runs = pdfTextRuns(pdf)[0] ?? [];
+      const fieldLeft = mmToPt(din.addressLeftMm);
+      const fieldTop = mmToPt(din.addressTopMm);
+      const fieldBottom = fieldTop + mmToPt(din.addressHeightMm);
+      const fieldRight = fieldLeft + mmToPt(din.addressWidthMm);
+
+      // The logo is scaled down to fit the letterhead, 8 mm from the top, above the field.
+      const [logo, ...others] = imageBoxes(first ?? '');
+      expect(others).toEqual([]);
+      expect(logo?.top).toBeCloseTo(mmToPt(8), 1);
+      expect((logo?.top ?? 0) + (logo?.height ?? 0)).toBeLessThanOrEqual(
+        mmToPt(din.letterheadHeightMm - 3) + 0.01,
+      );
+      expect(logo?.width).toBeCloseTo((logo?.height ?? 0) / 4, 1);
+
+      // The return address line in the top zone of the field, the recipient in the address zone.
+      const sender = run(runs, 'Acme Charging GmbH · Hauptstrasse 1 · 10115 Berlin · DE');
+      expect(sender.x).toBeCloseTo(fieldLeft, 1);
+      expect(fromTop(sender)).toBeGreaterThan(fieldTop);
+      expect(fromTop(sender)).toBeLessThan(fieldTop + mmToPt(5));
+      const recipient = ['Jana Weber', 'Lindenweg 4', '14467 Potsdam'].map((t) => run(runs, t));
+      for (const line of recipient) {
+        expect(line.x).toBeCloseTo(fieldLeft, 1);
+        expect(fromTop(line)).toBeGreaterThan(fieldTop + mmToPt(din.addressZoneOffsetMm));
+        expect(fromTop(line)).toBeLessThan(fieldBottom);
+      }
+
+      // The invoice details in the information block right of the field, from its top.
+      const numberLabel = run(runs, 'Number');
+      const numberValue = run(runs, 'INV-202606-0001');
+      expect(numberLabel.x).toBeCloseTo(mmToPt(din.infoLeftMm), 1);
+      expect(numberValue.x).toBeGreaterThan(fieldRight);
+      expect(fromTop(numberValue)).toBeCloseTo(fromTop(numberLabel), 1);
+      const sellerName = runs.find((r) => r.text === 'Acme Charging GmbH' && r.x > fieldRight);
+      expect(fromTop(sellerName ?? sender)).toBeGreaterThan(mmToPt(din.infoTopMm));
+      expect(fromTop(sellerName ?? sender)).toBeLessThan(mmToPt(din.infoTopMm) + 12);
+      for (const label of ['Status', 'Issued', 'Service period', 'Due']) {
+        const infoLeft = mmToPt(din.infoLeftMm);
+        expect(runs.some((r) => r.text === label && Math.abs(r.x - infoLeft) < 0.05)).toBe(true);
+      }
+      // The header no longer prints the number at the top right.
+      expect(runs.filter((r) => r.text === 'INV-202606-0001')).toHaveLength(1);
+
+      // The body, title first, starts below the address field.
+      const title = run(runs, 'INVOICE');
+      expect(title.x).toBeCloseTo(50, 1);
+      expect(fromTop(title)).toBeGreaterThan(fieldBottom);
+      expect(fromTop(title)).toBeGreaterThan(fromTop(run(runs, 'Jun 18, 2026')));
+      expect(fromTop(run(runs, 'DESCRIPTION'))).toBeGreaterThan(fromTop(title));
+
+      // No fold marks unless the template asks for them.
+      expect(horizontalLines(first ?? '').filter((l) => l.x1 < 20)).toEqual([]);
+    });
+  }
+
+  it('prints the fold marks and the hole mark of each form on the left edge', async () => {
+    for (const preset of ['din5008A', 'din5008B'] as const) {
+      const din = DIN5008_PRESETS[preset];
+      const pdf = await renderDin(doc({ addressPreset: preset, printFoldMarks: true }));
+      const marks = horizontalLines(pageStreams(pdf)[0] ?? '').filter((l) => l.x1 < 20);
+      expect(marks.map((l) => Math.round(((l.y * 25.4) / 72) * 10) / 10)).toEqual([
+        ...din.foldMarksMm,
+        din.holeMarkMm,
+      ]);
+      for (const mark of marks) expect(mark.x1).toBeCloseTo(mmToPt(3), 1);
+      expect(marks.map((l) => Math.round(((l.x2 * 25.4) / 72) * 10) / 10)).toEqual([7, 7, 10]);
+    }
+    expect(DIN5008_PRESETS.din5008A.foldMarksMm).toEqual([87, 192]);
+    expect(DIN5008_PRESETS.din5008B.foldMarksMm).toEqual([105, 210]);
+    expect(DIN5008_PRESETS.din5008A.holeMarkMm).toBe(148.5);
+    expect(DIN5008_PRESETS.din5008A.verified).toBe(true);
+    expect(DIN5008_PRESETS.din5008B.verified).toBe(true);
+  });
+
+  it('keeps the normal layout on later pages', async () => {
+    const long = goldenCase('long-40-lines');
+    const render = (document: InvoiceTemplateDocument): Promise<Buffer> =>
+      renderTestInvoice(long.detail, {
+        settings: GOLDEN_SETTINGS,
+        billTo: long.billTo,
+        servicePeriod: long.servicePeriod,
+        document,
+      });
+    const standard = await render(doc());
+    const din = await render(doc({ addressPreset: 'din5008B', printFoldMarks: true }));
+    const standardPages = pdfTextRuns(standard);
+    const dinPages = pdfTextRuns(din);
+    const dinStreams = pageStreams(din);
+    expect(dinPages.length).toBeGreaterThan(1);
+    for (let i = 1; i < dinPages.length; i++) {
+      const runs = dinPages[i] ?? [];
+      expect(runs.some((r) => r.text.startsWith('Acme Charging GmbH ·'))).toBe(false);
+      expect(runs.some((r) => r.text === 'Number')).toBe(false);
+      expect(imageBoxes(dinStreams[i] ?? '')).toEqual([]);
+      expect(horizontalLines(dinStreams[i] ?? '').filter((l) => l.x1 < 20)).toEqual([]);
+      // The table header starts where it does on a later page of the standard layout.
+      const header = runs.find((r) => r.text === 'DESCRIPTION');
+      const standardHeader = standardPages[1]?.find((r) => r.text === 'DESCRIPTION');
+      expect(header?.y).toBeCloseTo(standardHeader?.y ?? 0, 3);
+    }
+  });
+
+  it('keeps the standard layout without a DIN form, the fold marks option ignored', async () => {
+    const pdf = await renderDin(doc({ printFoldMarks: true }));
+    const [first] = pageStreams(pdf);
+    const runs = pdfTextRuns(pdf)[0] ?? [];
+    const [logo] = imageBoxes(first ?? '');
+    expect(logo?.top).toBeCloseTo(50, 1);
+    expect(logo?.height).toBeCloseTo(60, 1);
+    expect(horizontalLines(first ?? '').filter((l) => l.x1 < 20)).toEqual([]);
+    expect(runs.some((r) => r.text === 'Number')).toBe(false);
+    const title = run(runs, 'INVOICE');
+    expect(fromTop(title)).toBeLessThan(80);
+    expect(fromTop(run(runs, 'INV-202606-0001'))).toBeLessThan(100);
+  });
+});
 
 describe('column style', () => {
   const weights = goldenCase('table-weights');

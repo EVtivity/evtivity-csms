@@ -36,6 +36,16 @@ const BRANDING: PdfBranding = {
   footer: '',
 };
 
+/**
+ * The bytes of the stream a `/Length N ... stream` match opens, read by its
+ * /Length: compressed data can end in a CR, which a `\r?\nendstream` pattern
+ * takes as the line end and cuts off (the stream then fails to inflate).
+ */
+function streamData(raw: string, m: RegExpExecArray | RegExpMatchArray): Buffer {
+  const start = (m.index ?? 0) + m[0].length;
+  return Buffer.from(raw.slice(start, start + Number(m[1])), 'latin1');
+}
+
 /** BaseFont names and inflated content streams of a PDF, as latin1 text. */
 function pdfParts(pdf: Buffer): { fonts: string[]; streams: string } {
   const raw = pdf.toString('latin1');
@@ -43,8 +53,8 @@ function pdfParts(pdf: Buffer): { fonts: string[]; streams: string } {
     (m[1] ?? '').replace(/^[A-Z]{6}\+/, ''),
   );
   const streams: string[] = [];
-  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    const data = Buffer.from(m[1] ?? '', 'latin1');
+  for (const m of raw.matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)) {
+    const data = streamData(raw, m);
     try {
       streams.push(inflateSync(data).toString('latin1'));
     } catch {

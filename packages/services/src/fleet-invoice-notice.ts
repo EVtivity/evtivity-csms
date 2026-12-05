@@ -166,7 +166,7 @@ export async function dispatchMemberInvoiceNotice(
   deps: AccountInvoiceSendDeps,
 ): Promise<NotificationDelivery[]> {
   const branding = await invoiceEmailBrandingOrDefault(detail, logger);
-  // The e-invoice of a driver who opted in replaces or joins the PDF (security review PP-I1).
+  // The e-invoice frozen at issue replaces or joins the PDF (security review PP-I1).
   const files = await invoiceEmailAttachments(
     detail,
     pdfAttachment(detail.invoice.invoiceNumber, pdf),

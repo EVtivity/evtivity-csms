@@ -8,6 +8,7 @@ import {
   SYSTEM_LEGAL_DOCUMENT_NAMES,
   isReservedLegalDocumentKey,
   isSystemLegalDocumentKey,
+  isValidLegalDocumentKey,
   legalNameFor,
   type LegalDocumentKey,
   type LegalDocumentNames,
@@ -80,19 +81,31 @@ export interface LegalPublishImpact {
   nextVersion: number;
 }
 
-/** The name of a document in the UI language, else English. */
-export function legalDocumentName(names: LegalDocumentNames, language: string): string {
-  return legalNameFor(names, toUiLanguage(language));
+/**
+ * The name of a document in the UI language, else English, else the first
+ * name present, else its key (`legalNameFor`, the rule of every reader).
+ */
+export function legalDocumentName(
+  names: LegalDocumentNames,
+  language: string,
+  key: string,
+): string {
+  return legalNameFor(names, toUiLanguage(language), key);
 }
 
 /**
  * The name of a document known only by its key (an audit row): the fixed name
  * of a system document, else the key itself.
  */
-export function legalDocumentNameOfKey(key: string, language: string): string {
-  return isSystemLegalDocumentKey(key)
-    ? legalDocumentName(SYSTEM_LEGAL_DOCUMENT_NAMES[key], language)
-    : key;
+export function legalDocumentNameOfKey(
+  key: string,
+  language: string,
+  names?: LegalDocumentNames | null,
+): string {
+  if (isSystemLegalDocumentKey(key)) {
+    return legalDocumentName(SYSTEM_LEGAL_DOCUMENT_NAMES[key], language, key);
+  }
+  return legalDocumentName(names ?? {}, language, key);
 }
 
 /**
@@ -127,6 +140,21 @@ export function legalKeyFromName(name: string): string {
     .slice(0, LEGAL_DOCUMENT_KEY_MAX_LENGTH)
     .replace(/-+$/, '');
   return isReservedLegalDocumentKey(slug) ? `${slug}-2` : slug;
+}
+
+/**
+ * The key the Add Document dialog suggests for a name: its slug, else (a name
+ * with no Latin letters, for example a Chinese one) `document-<n>` with the
+ * smallest n no document holds, archived ones included. Empty for no name.
+ */
+export function suggestLegalKey(name: string, takenKeys: readonly string[]): string {
+  if (name.trim() === '') return '';
+  const slug = legalKeyFromName(name);
+  if (isValidLegalDocumentKey(slug)) return slug;
+  const taken = new Set(takenKeys);
+  let n = 1;
+  while (taken.has(`document-${String(n)}`)) n += 1;
+  return `document-${String(n)}`;
 }
 
 /** The active keys in their order with one key moved one place up or down. */
@@ -199,7 +227,7 @@ export function legalDocumentProblemMessages(err: unknown, t: TFunction): string
           return t('legalDocuments.documents.keyReserved');
         case 'key_taken':
           return t('legalDocuments.documents.keyTaken');
-        case 'name_english_required':
+        case 'name_required':
           return t('legalDocuments.documents.nameRequired');
         case 'name_too_long':
           return t('legalDocuments.documents.nameTooLong', { language: lang ?? '' });

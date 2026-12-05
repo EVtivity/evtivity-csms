@@ -352,13 +352,15 @@ export const invoiceDetailItem = z
             'ready: stored and downloadable; missing: it could not be made yet (logged at error and retried daily, or made on download)',
           ),
         reason: z
-          .enum(['mandate', 'choice'])
-          .describe("mandate: the seller country requires it; choice: the customer's format"),
+          .enum(['default', 'mandate', 'choice'])
+          .describe(
+            "default: the default e-invoice format of the invoice settings; mandate and choice: invoices issued by earlier builds (the seller country's mandate, the customer's format)",
+          ),
       })
       .nullable()
       .optional()
       .describe(
-        'The e-invoice decided at issue (fleet invoices: the country rules or the fleet choice). Null when the invoice has none. Present on the detail response.',
+        'The e-invoice frozen on the invoice at issue (the default e-invoice format of the invoice settings). Null when the invoice has none. Present on the detail response.',
       ),
     complianceProblems: z
       .array(z.enum(INVOICE_COMPLIANCE_PROBLEMS))
@@ -380,15 +382,10 @@ import {
 import type { InvoiceDetail, InvoiceWithLineItems } from '@evtivity/services/invoice.service';
 import { creditInvoice } from '@evtivity/services/credit-note.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
-import {
-  decidedEInvoiceFormat,
-  einvoiceStatus,
-  invoiceFileStem,
-} from '@evtivity/services/einvoice-store';
+import { einvoiceStatus, invoiceFileStem } from '@evtivity/services/einvoice-store';
 import { INVOICE_DOWNLOADS_PER_MINUTE, perUserRateLimit } from '../lib/per-user-rate-limit.js';
 import { EINVOICE_FORMATS } from '@evtivity/lib/einvoice-countries';
-import { einvoiceQuery, sendEInvoice } from '../lib/einvoice-download.js';
-import { loadPdfBranding } from '@evtivity/services/pdf-branding';
+import { sendEInvoice } from '../lib/einvoice-download.js';
 import {
   INVOICE_COMPLIANCE_PROBLEMS,
   invoiceComplianceProblems,
@@ -702,22 +699,6 @@ function withoutDriverContact<
     invoice: { ...result.invoice, paymentReference: null, metadata: null },
     driver: result.driver == null ? null : { ...result.driver, email: null },
   };
-}
-
-const printLogoResponse = z
-  .object({
-    logo: z
-      .string()
-      .describe(
-        'The PDF logo as a data URI: data:image/png;base64,... (an SVG logo is rasterized as for the PDF) or data:image/jpeg;base64,...',
-      ),
-  })
-  .loose();
-
-/** PNG or JPEG bytes (as loadPdfBranding returns them) as a data URI. */
-function imageDataUri(bytes: Buffer): string {
-  const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
-  return `data:image/${isJpeg ? 'jpeg' : 'png'};base64,${bytes.toString('base64')}`;
 }
 
 const invoiceNotFound = errorWith('Invoice not found, or the user is restricted to some sites', [
@@ -1245,29 +1226,6 @@ export function invoiceRoutes(app: FastifyInstance): void {
     },
   );
 
-  // The PDF logo for the printed invoice page
-  app.get(
-    '/invoices/print-logo',
-    {
-      onRequest: [authorize('payments:read')],
-      config: { fleetScope: true },
-      schema: {
-        tags: ['Invoices'],
-        summary: 'Get the logo of the printed invoice',
-        description:
-          'The logo the invoice PDF draws (pdf.logo, or the default logo when it is empty or unusable), as a PNG or JPEG data URI, so the printed invoice page shows the same image as the PDF. The CSMS shows it only in the print layout. Invoices span sites, so a user restricted to some sites gets 404 INVOICE_NOT_FOUND; a fleet user gets it to print its fleet invoices.',
-        operationId: 'getInvoicePrintLogo',
-        security: [{ bearerAuth: [] }],
-        response: { 200: zodSchema(printLogoResponse), 404: invoiceNotFound },
-      },
-    },
-    async (request, reply) => {
-      if ((await invoiceReader(request, reply)) == null) return;
-      const { logo } = await loadPdfBranding();
-      return { logo: imageDataUri(logo) };
-    },
-  );
-
   // Download invoice as a PDF
   app.get(
     '/invoices/:id/pdf',
@@ -1324,11 +1282,10 @@ export function invoiceRoutes(app: FastifyInstance): void {
         tags: ['Invoices'],
         summary: 'Download the e-invoice of an invoice',
         description:
-          'The EN 16931 e-invoice of an issued invoice or credit note: ZUGFeRD 2.5 / Factur-X 1.09 (EN 16931 profile, a PDF/A-3 with the CII XML attached as factur-x.xml), XRechnung 3.0 CII or XRechnung 3.0 UBL. Without `format` it answers the format decided at issue (the seller country rules or the fleet choice), else 404 EINVOICE_NOT_AVAILABLE. With `format` it answers that format for any issued invoice, for example an invoice issued before e-invoicing. The file is made once from the invoice snapshot and stored, so every download returns the same bytes. Missing invoice data (for example a seller or recipient country that is not a country, a missing VAT ID under reverse charge, the seller phone or the recipient email for XRechnung) answers 422 EINVOICE_DATA_INCOMPLETE with `details.problems`; the PDF invoice is not affected. Delivery to a Peppol network or an e-invoicing platform is outside EVtivity.',
+          'The EN 16931 e-invoice of an issued invoice or credit note: ZUGFeRD 2.5 / Factur-X 1.09 (EN 16931 profile, a PDF/A-3 with the CII XML attached as factur-x.xml), XRechnung 3.0 CII, XRechnung 3.0 UBL, Peppol BIS Billing 3.0, PINT A-NZ, PINT SG or JP PINT. It answers the format frozen on the invoice at issue (the default e-invoice format of the invoice settings, `invoice.einvoiceDefaultFormat`), else 404 EINVOICE_NOT_AVAILABLE. The file is made once from the invoice snapshot and stored, so every download returns the same bytes. Missing invoice data (for example a seller or recipient country that is not a country, a missing VAT ID under reverse charge, the seller phone or the recipient email for XRechnung) answers 422 EINVOICE_DATA_INCOMPLETE with `details.problems`; the PDF invoice is not affected. Delivery to a Peppol network or an e-invoicing platform is outside EVtivity.',
         operationId: 'downloadInvoiceEInvoice',
         security: [{ bearerAuth: [] }],
         params: zodSchema(invoiceIdParams),
-        querystring: zodSchema(einvoiceQuery),
         response: {
           404: errorWith('Invoice not found, or it has no e-invoice', [
             ERROR_CODES.INVOICE_NOT_FOUND,
@@ -1344,13 +1301,12 @@ export function invoiceRoutes(app: FastifyInstance): void {
       const access = await invoiceReader(request, reply);
       if (access == null) return;
       const { id } = request.params as z.infer<typeof invoiceIdParams>;
-      const { format: requested } = request.query as z.infer<typeof einvoiceQuery>;
       const result = await getInvoice(id);
       if (result == null || !invoiceReadable(access, result.invoice)) {
         await reply.status(404).send({ error: 'Invoice not found', code: 'INVOICE_NOT_FOUND' });
         return;
       }
-      await sendEInvoice(reply, result, requested ?? decidedEInvoiceFormat(result.snapshot));
+      await sendEInvoice(reply, result);
     },
   );
 

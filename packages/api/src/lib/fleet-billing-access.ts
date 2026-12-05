@@ -89,7 +89,6 @@ export const FLEET_MANAGER_PROFILE_FIELDS = [
   'billingCountry',
   'billingTaxId',
   'invoiceLanguage',
-  'einvoiceFormat',
   'einvoiceBuyerReference',
   'einvoiceEndpointScheme',
   'einvoiceEndpointId',

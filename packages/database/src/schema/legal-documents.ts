@@ -33,7 +33,7 @@ export const legalDocuments = pgTable(
       .primaryKey()
       .$defaultFn(() => createId('legalDocument')),
     key: varchar('key', { length: 48 }).notNull(),
-    /** The name per portal language, English required. */
+    /** The name per portal language, at least one (CHECK `legal_documents_names_check`). */
     names: jsonb('names').notNull(),
     /** Terms of Service and Privacy Policy: never archived, key and name fixed. */
     system: boolean('system').notNull().default(false),
@@ -62,6 +62,10 @@ export const legalDocuments = pgTable(
     check(
       'legal_documents_system_active_check',
       sql`NOT (${t.system} AND ${t.archivedAt} IS NOT NULL)`,
+    ),
+    check(
+      'legal_documents_names_check',
+      sql`jsonb_typeof(${t.names}) = 'object' AND (btrim(coalesce(${t.names}->>'en', '')) <> '' OR btrim(coalesce(${t.names}->>'de', '')) <> '' OR btrim(coalesce(${t.names}->>'es', '')) <> '' OR btrim(coalesce(${t.names}->>'zh', '')) <> '' OR btrim(coalesce(${t.names}->>'zh-TW', '')) <> '')`,
     ),
   ],
 );

@@ -249,13 +249,28 @@ export function StyleFields({
               </option>
             ))}
           </Select>
-          {document.addressPreset !== 'standard' && (
-            <p className="text-sm text-warning-text">
-              {t('invoiceTemplates.addressPresetUnverified')}
-            </p>
-          )}
         </div>
       </div>
+
+      {document.addressPreset !== 'standard' && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="invoice-fold-marks"
+              checked={document.printFoldMarks}
+              disabled={disabled}
+              aria-describedby="invoice-fold-marks-help"
+              onChange={(e) => {
+                set('printFoldMarks', e.target.checked);
+              }}
+            />
+            <Label htmlFor="invoice-fold-marks">{t('invoiceTemplates.printFoldMarks')}</Label>
+          </div>
+          <p id="invoice-fold-marks-help" className="text-xs text-muted-foreground">
+            {t('invoiceTemplates.printFoldMarksHelp')}
+          </p>
+        </div>
+      )}
 
       <div className="space-y-1">
         <div className="flex items-center gap-2">

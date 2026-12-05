@@ -336,6 +336,28 @@ describe('Portal auth routes - handler logic', () => {
       expect(response.statusCode).toBe(400);
     });
 
+    it('names the phone field in the 400 of a number that does not parse', async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: {
+          firstName: 'John',
+          lastName: 'Doe',
+          email: 'john@example.com',
+          password: 'TestPassword1',
+          phone: '123-123-1231',
+        },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: 'Enter a valid phone number, with its country code (such as +49 151 23456789)',
+        code: 'VALIDATION_ERROR',
+        details: {
+          phone: 'Enter a valid phone number, with its country code (such as +49 151 23456789)',
+        },
+      });
+    });
+
     it('returns 400 with short password', async () => {
       const response = await app.inject({
         method: 'POST',
@@ -876,7 +898,6 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
-          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({
@@ -917,7 +938,6 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
-          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({
@@ -955,7 +975,6 @@ describe('Portal auth routes - handler logic', () => {
           billingState: null,
           billingZip: '10115',
           billingCountry: 'Germany',
-          einvoiceOptIn: true,
         },
       ]);
       const response = await app.inject({
@@ -974,7 +993,7 @@ describe('Portal auth routes - handler logic', () => {
         billingCountry: 'Germany',
       });
       expect(body).not.toHaveProperty('billingCity');
-      expect(body.einvoiceOptIn).toBe(true);
+      expect(body).not.toHaveProperty('einvoiceOptIn');
     });
 
     it('returns no billing address while Fleets is off', async () => {
@@ -1002,7 +1021,6 @@ describe('Portal auth routes - handler logic', () => {
             billingState: null,
             billingZip: '10115',
             billingCountry: 'Germany',
-            einvoiceOptIn: false,
           },
         ]);
         const response = await app.inject({
@@ -1036,7 +1054,6 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
-          einvoiceOptIn: false,
         },
       ]);
       vi.mocked(resolveAccountBilling).mockResolvedValueOnce({
@@ -1231,7 +1248,6 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
-          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({
@@ -1348,7 +1364,6 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
-          einvoiceOptIn: false,
         },
       ]);
       const response = await csrfApp.inject({
@@ -1393,7 +1408,6 @@ describe('Portal auth routes - handler logic', () => {
           emailVerified: true,
           createdAt: '2024-01-01',
           ...NO_BILLING_ADDRESS,
-          einvoiceOptIn: false,
         },
       ]);
       const response = await app.inject({

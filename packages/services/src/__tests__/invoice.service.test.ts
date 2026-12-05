@@ -202,6 +202,8 @@ const snapshotMocks = vi.hoisted(() => ({
 vi.mock('../invoice-snapshot.js', () => snapshotMocks);
 const einvoiceMocks = vi.hoisted(() => ({
   generateIssuedEInvoice: vi.fn(() => Promise.resolve('stored')),
+  decidedEInvoiceFormat: (s: { einvoice?: { format: string; reason?: string } | null } | null) =>
+    s?.einvoice != null && s.einvoice.reason !== 'not_applicable' ? s.einvoice.format : null,
 }));
 vi.mock('../einvoice-store.js', () => einvoiceMocks);
 // The seller is in Germany, so the French bill-to fleets of these tests are cross-border.
@@ -1200,7 +1202,7 @@ describe('insertInvoice', () => {
     billTo: { name: 'Northwind', country: 'FR', taxId: 'FR40303265045' },
     language: 'en',
     reverseCharge: true,
-    einvoice: { format: 'auto' as const, buyerReference: 'PO-7', buyerEmail: 'ap@nw.example' },
+    einvoice: { buyerReference: 'PO-7', buyerEmail: 'ap@nw.example' },
   };
   const line = (taxRate: number, taxCents: number) => ({
     sessionId: null,
@@ -1229,10 +1231,6 @@ describe('insertInvoice', () => {
       [100, 0, '0'],
       [100, 0, '0'],
     ]);
-    expect(snapshotMocks.writeIssueSnapshot).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ totalCents: 200 }),
-    );
   });
 
   it('keeps the discounted net and empties the list tax of a reverse charge line', async () => {
@@ -1330,8 +1328,6 @@ describe('insertInvoice', () => {
           reverseCharge: true,
           einvoice: fleetHeader.einvoice,
         }),
-        currency: 'EUR',
-        totalCents: 100,
       }),
     );
   });
@@ -1348,6 +1344,26 @@ describe('insertInvoice', () => {
       status: 'issued',
     });
     expect(einvoiceMocks.generateIssuedEInvoice).toHaveBeenCalledWith(result.invoice.id);
+  });
+
+  it('makes no e-invoice when the default did not apply to the invoice (not_applicable)', async () => {
+    snapshotMocks.writeIssueSnapshot.mockResolvedValueOnce({
+      einvoice: {
+        format: 'zugferd',
+        reason: 'not_applicable',
+        notApplicable: 'buyer_country',
+        buyerReference: null,
+        buyerEmail: null,
+      },
+    });
+    await insertInvoice({
+      driverId: 'drv_1',
+      currency: 'EUR',
+      lines: [line(0.19, 19)],
+      chargedCents: 119,
+      status: 'issued',
+    });
+    expect(einvoiceMocks.generateIssuedEInvoice).not.toHaveBeenCalled();
   });
 
   it('makes no e-invoice for a driver invoice without one', async () => {

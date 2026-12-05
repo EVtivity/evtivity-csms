@@ -25,12 +25,22 @@ async function generateInvoicePdf(d: InvoiceDetail): Promise<Buffer> {
   return renderTestInvoice(d);
 }
 
+/**
+ * The bytes of the stream a `/Length N ... stream` match opens, read by its
+ * /Length: compressed data can end in a CR, which a `\r?\nendstream` pattern
+ * takes as the line end and cuts off (the stream then fails to inflate).
+ */
+function streamData(raw: string, m: RegExpExecArray | RegExpMatchArray): Buffer {
+  const start = (m.index ?? 0) + m[0].length;
+  return Buffer.from(raw.slice(start, start + Number(m[1])), 'latin1');
+}
+
 /** Uncompressed page content streams joined, decoded as WinAnsi (latin1) bytes. */
 function pdfText(pdf: Buffer): string {
   const raw = pdf.toString('latin1');
   const parts: string[] = [];
-  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    let data = Buffer.from(m[1] ?? '', 'latin1');
+  for (const m of raw.matchAll(/\/Length (\d+)[^>]*>>\s*stream\r?\n/g)) {
+    let data = streamData(raw, m);
     try {
       data = inflateSync(data);
     } catch {

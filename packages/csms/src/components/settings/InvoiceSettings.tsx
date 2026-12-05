@@ -5,12 +5,18 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY } from '@evtivity/lib/invoice-payment';
+import {
+  EINVOICE_FORMATS,
+  INVOICE_EINVOICE_DEFAULT_FORMAT_KEY,
+  einvoiceDefaultFormat,
+} from '@evtivity/lib/einvoice-countries';
 import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
@@ -29,6 +35,8 @@ interface InvoiceSettingsValues {
   days: number;
   runDay: number;
   attachPdf: boolean;
+  /** The default e-invoice format, `''` for none. */
+  einvoiceFormat: string;
 }
 
 function parseWholeNumber(text: string, min: number, max: number): number | null {
@@ -44,8 +52,9 @@ interface Props {
 }
 
 /**
- * Invoice settings: the days from issue to the due date of a new invoice, and
- * the day of the month from which the monthly run invoices fleets.
+ * Invoice settings: the days from issue to the due date of a new invoice, the
+ * day of the month from which the monthly run invoices fleets, the PDF on
+ * driver invoice emails, and the e-invoice format every new invoice gets.
  */
 export function InvoiceSettings({ settings, readOnly = false }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -59,13 +68,14 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
       days: String(typeof stored === 'number' ? stored : DEFAULT_PAYMENT_TERMS_DAYS),
       runDay: String(typeof storedRunDay === 'number' ? storedRunDay : DEFAULT_RUN_DAY),
       attachPdf: settings?.[INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY] === true,
+      einvoiceFormat: einvoiceDefaultFormat(settings?.[INVOICE_EINVOICE_DEFAULT_FORMAT_KEY]) ?? '',
     };
   }, [settings]);
   const [form, setForm, takeNextLoad] = useLoadedValues(loaded, () => {
     setError(null);
     setRunDayError(null);
   });
-  const { days, runDay, attachPdf } = form;
+  const { days, runDay, attachPdf, einvoiceFormat } = form;
   const setDays = (value: string): void => {
     setForm((prev) => ({ ...prev, days: value }));
   };
@@ -79,6 +89,9 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
       await api.put(`/v1/settings/${RUN_DAY_KEY}`, { value: values.runDay });
       await api.put(`/v1/settings/${INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY}`, {
         value: values.attachPdf,
+      });
+      await api.put(`/v1/settings/${INVOICE_EINVOICE_DEFAULT_FORMAT_KEY}`, {
+        value: values.einvoiceFormat,
       });
     },
     onSuccess: () => {
@@ -100,7 +113,7 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
     if (daysValue == null || runDayValue == null) return;
     const sent = form;
     mutation.mutate(
-      { days: daysValue, runDay: runDayValue, attachPdf },
+      { days: daysValue, runDay: runDayValue, attachPdf, einvoiceFormat },
       {
         onSuccess: () => {
           takeNextLoad(sent);
@@ -185,6 +198,34 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
                 {t('settings.invoiceAttachPdfHelp')}
               </p>
             </div>
+          </div>
+
+          <div className="space-y-2 sm:max-w-sm">
+            <Label htmlFor="invoice-einvoice-default-format" className="leading-6">
+              {t('settings.invoiceEInvoiceDefaultFormat')}
+            </Label>
+            <Select
+              id="invoice-einvoice-default-format"
+              value={einvoiceFormat}
+              disabled={readOnly}
+              aria-describedby="invoice-einvoice-default-format-help"
+              onChange={(e) => {
+                setForm((prev) => ({
+                  ...prev,
+                  einvoiceFormat: einvoiceDefaultFormat(e.target.value) ?? '',
+                }));
+              }}
+            >
+              <option value="">{t('settings.invoiceEInvoiceDefaultFormatNone')}</option>
+              {EINVOICE_FORMATS.map((format) => (
+                <option key={format} value={format}>
+                  {t(`invoices.einvoice.formats.${format}`)}
+                </option>
+              ))}
+            </Select>
+            <p id="invoice-einvoice-default-format-help" className="text-xs text-muted-foreground">
+              {t('settings.invoiceEInvoiceDefaultFormatHelp')}
+            </p>
           </div>
 
           {readOnly ? (

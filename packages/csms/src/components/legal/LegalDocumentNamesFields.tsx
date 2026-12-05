@@ -9,8 +9,9 @@ import { Label } from '@/components/ui/label';
 import { LANGUAGES } from '@/components/ui/language-select';
 
 /**
- * The name of a document in each UI language: English is required, the
- * others are optional and fall back to the English name.
+ * The name of a document in each UI language (the Rename dialog). At least
+ * one language holds a name; a reader without a name in their language sees
+ * English, else the first name present, else the key.
  */
 export function LegalDocumentNamesFields({
   idPrefix,

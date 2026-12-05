@@ -41,12 +41,11 @@ describe('AI tool policy and catalog', () => {
   });
 
   // Security review AF-M1 and AF-L1 (owner decision 2026-12-04).
-  it('never offers fleet membership, the e-invoice downloads or the driver opt-in as a tool', () => {
+  it('never offers fleet membership or the e-invoice downloads as a tool', () => {
     for (const op of [
       'addFleetDriver',
       'downloadInvoiceEInvoice',
       'portalDownloadInvoiceEInvoice',
-      'portalUpdateEInvoiceOptIn',
     ]) {
       expect(toolPolicy(op).exposure, op).toBe('never');
       expect(AI_TOOL_POLICY[op], op).toBeDefined();

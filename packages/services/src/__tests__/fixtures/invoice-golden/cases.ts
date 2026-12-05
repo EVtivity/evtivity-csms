@@ -591,5 +591,30 @@ export function goldenCases(): GoldenCase[] {
         description: { parts: ['date', 'station', 'energy', 'transactionId'], separator: ' | ' },
       }),
     },
+    {
+      name: 'din-form-a',
+      detail: detail({ number: 'INV-202606-0013', lines: aggregatedLines(), driverLanguage: 'de' }),
+      language: 'de',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      settings: { 'pdf.logo': TALL_LOGO },
+      document: (d) => ({ ...d, addressPreset: 'din5008A', printFoldMarks: true }),
+    },
+    {
+      name: 'din-form-b',
+      detail: detail({ number: 'INV-202606-0014', lines: longLines }),
+      language: 'en',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      settings: { 'pdf.logo': TALL_LOGO },
+      document: (d) => ({ ...d, addressPreset: 'din5008B' }),
+    },
   ];
 }
+
+/** A logo four times as tall as wide, which the DIN 5008 letterhead must scale down. */
+const TALL_LOGO = `data:image/svg+xml;base64,${Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="400" viewBox="0 0 100 400"><rect width="100" height="400" fill="#123456"/></svg>',
+).toString('base64')}`;

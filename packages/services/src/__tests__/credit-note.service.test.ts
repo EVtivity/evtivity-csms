@@ -120,6 +120,8 @@ const templateMocks = vi.hoisted(() => ({
 }));
 const einvoiceStore = vi.hoisted(() => ({
   generateIssuedEInvoice: vi.fn((_id: string) => Promise.resolve('none' as const)),
+  decidedEInvoiceFormat: (s: { einvoice?: { format: string; reason?: string } | null } | null) =>
+    s?.einvoice != null && s.einvoice.reason !== 'not_applicable' ? s.einvoice.format : null,
 }));
 vi.mock('../einvoice-store.js', () => einvoiceStore);
 
@@ -223,6 +225,14 @@ describe('creditInvoice', () => {
     expect(einvoiceStore.generateIssuedEInvoice).toHaveBeenCalledWith(
       result?.creditNote.invoice.id,
     );
+  });
+
+  it('makes no e-invoice for the credit note of an invoice the default did not apply to', async () => {
+    snapshotMocks.writeCreditNoteSnapshot.mockResolvedValueOnce({
+      einvoice: { ...EINVOICE_SNAPSHOT.einvoice, reason: 'not_applicable' },
+    });
+    await creditInvoice('inv_1', 'Wrong tariff');
+    expect(einvoiceStore.generateIssuedEInvoice).not.toHaveBeenCalled();
   });
 
   it('issues a credit note that mirrors every line negated and references the invoice', async () => {

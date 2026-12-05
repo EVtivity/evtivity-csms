@@ -179,6 +179,12 @@ describe('LegalAcceptanceGate', () => {
     expect(await screen.findByTestId('legal-acceptance-step')).toBeTruthy();
     expect(screen.queryByText('portal home')).toBeNull();
     expect(screen.getByText('Terms text')).toBeTruthy();
+    // The step's boxes are the shared checkbox as is: no layout class on the input.
+    const boxes = screen
+      .getByTestId('legal-acceptance-step')
+      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(boxes.length).toBeGreaterThan(0);
+    for (const box of boxes) expect(box.className).not.toMatch(/(^|\s)-?(m|mt|mb|ml|mr|mx|my)-/);
 
     fireEvent.click(screen.getByRole('button', { name: 'legal.continue' }));
     expect(screen.getByText('legal.acceptRequired')).toBeTruthy();
@@ -323,10 +329,30 @@ describe('LegalAcceptanceGate', () => {
     const leave = await screen.findByTestId('legal-step-leave');
     expect(leave.textContent).toContain('accountData.leaveTitle');
     expect(screen.getByRole('button', { name: 'accountData.download' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'accountData.delete' }));
+    const deleteButton = screen.getByRole('button', { name: 'accountData.delete' });
+    await waitFor(() => {
+      expect(deleteButton.hasAttribute('disabled')).toBe(false);
+    });
+    fireEvent.click(deleteButton);
     expect(await screen.findByTestId('factor-proof')).toBeTruthy();
     expect(getMock).toHaveBeenCalledWith('/v1/portal/driver/account/deletion');
     expect(screen.queryByText('portal home')).toBeNull();
+  });
+
+  it('disables Delete Account on the legal step while a blocker is listed', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/v1/portal/driver/account/deletion'
+          ? { proofKinds: ['password'], codeMethod: null, blockers: ['DRIVER_HAS_UNPAID_BALANCE'] }
+          : legal(true, false),
+      ),
+    );
+    renderGate();
+    const inline = await screen.findByTestId('account-delete-blocked-inline');
+    expect(inline.textContent).toContain('accountData.blockers.DRIVER_HAS_UNPAID_BALANCE');
+    expect(
+      screen.getByRole('button', { name: 'accountData.delete' }).hasAttribute('disabled'),
+    ).toBe(true);
   });
 
   it('keeps the portal closed when the documents cannot be read', async () => {

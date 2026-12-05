@@ -28,7 +28,7 @@ export const LEGAL_DOCUMENT_PATHS = {
 } as const satisfies Record<SystemLegalDocumentKey, string>;
 export type LegalDocumentPath = (typeof LEGAL_DOCUMENT_PATHS)[SystemLegalDocumentKey];
 
-/** A document name per portal language; English is required. */
+/** A document name per portal language; at least one language holds a name. */
 export type LegalDocumentNames = Partial<Record<UiLanguage, string>>;
 
 /** The names of the system documents in every portal language. */
@@ -137,11 +137,14 @@ export function normalizeLegalNames(names: LegalDocumentNames): LegalDocumentNam
   return out;
 }
 
-/** Why the names cannot be stored: `name_english_required`, `name_too_long:<lang>`. */
+/**
+ * Why the names cannot be stored: `name_required` (no language holds a name),
+ * `name_too_long:<lang>`. Any one language is enough (owner request 2026-12-05).
+ */
 export function legalNamesProblems(names: LegalDocumentNames): string[] {
   const problems: string[] = [];
   const normalized = normalizeLegalNames(names);
-  if (normalized.en == null) problems.push('name_english_required');
+  if (Object.keys(normalized).length === 0) problems.push('name_required');
   for (const lang of UI_LANGUAGES) {
     const name = normalized[lang];
     if (name != null && name.length > LEGAL_DOCUMENT_NAME_MAX_LENGTH) {
@@ -151,10 +154,14 @@ export function legalNamesProblems(names: LegalDocumentNames): string[] {
   return problems;
 }
 
-/** The name a reader of `lang` sees: that language, else English, else the first one. */
-export function legalNameFor(names: LegalDocumentNames, lang: UiLanguage): string {
+/**
+ * The name a reader of `lang` sees, the one rule of every reader: that
+ * language, else English, else the first name present in language order,
+ * else the document key.
+ */
+export function legalNameFor(names: LegalDocumentNames, lang: UiLanguage, key: string): string {
   const normalized = normalizeLegalNames(names);
-  return normalized[lang] ?? normalized.en ?? Object.values(normalized)[0] ?? '';
+  return normalized[lang] ?? normalized.en ?? Object.values(normalized)[0] ?? key;
 }
 
 /** The texts with every language that holds only whitespace left out, in language order. */

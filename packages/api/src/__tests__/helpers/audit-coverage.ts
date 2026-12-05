@@ -1050,10 +1050,6 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'driver',
     service: 'api/src/services/driver-billing.service.ts',
   },
-  'PATCH /portal/driver/einvoice': {
-    audited: 'driver',
-    service: 'api/src/services/driver-einvoice.service.ts',
-  },
   'PATCH /portal/driver/password': { audited: 'driver' },
   'PATCH /portal/driver/webauthn/:id': {
     audited: 'driver',

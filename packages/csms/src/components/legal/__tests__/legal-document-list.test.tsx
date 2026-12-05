@@ -16,7 +16,9 @@ vi.mock('react-i18next', () => ({
           ? `${key}:${String(opts['document'])}`
           : opts != null && 'path' in opts
             ? `${key}:${String(opts['path'])}`
-            : key,
+            : opts != null && 'language' in opts
+              ? `${key}:${String(opts['language'])}`
+              : key,
     i18n: { language: 'de' },
   }),
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -271,48 +273,103 @@ describe('Legal Documents list', () => {
 });
 
 describe('Add Document', () => {
-  it('suggests the key from the English name, keeps an edited key and sends key and names', async () => {
+  const NAME = 'legalDocuments.documents.nameIn:Deutsch';
+
+  it('has exactly two fields, the name in the UI language and the key', async () => {
+    serve([TERMS, PRIVACY]);
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByRole('textbox')).toHaveLength(2);
+    expect(within(dialog).getByLabelText(NAME)).toBeTruthy();
+    expect(within(dialog).getByLabelText('legalDocuments.documents.key')).toBeTruthy();
+    expect(within(dialog).queryByLabelText('legalDocuments.documents.nameEnglish')).toBeNull();
+  });
+
+  it('suggests the key from the name, keeps an edited key and sends the name in the UI language', async () => {
     serve([TERMS, PRIVACY]);
     api.post.mockResolvedValue({ id: 'ldc_x', key: 'site-rules', names: {}, sortOrder: 2 });
     renderAt('?tab=content');
     fireEvent.click(await screen.findByTestId('legal-add-document'));
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
-      target: { value: 'Charging Rules' },
+    fireEvent.change(within(dialog).getByLabelText(NAME), {
+      target: { value: 'Laderegeln' },
     });
     const key = within(dialog).getByLabelText<HTMLInputElement>('legalDocuments.documents.key');
-    expect(key.value).toBe('charging-rules');
+    expect(key.value).toBe('laderegeln');
     expect(
-      within(dialog).getByText('legalDocuments.documents.keyHelp:/legal/charging-rules'),
+      within(dialog).getByText('legalDocuments.documents.keyHelp:/legal/laderegeln'),
     ).toBeTruthy();
     fireEvent.change(key, { target: { value: 'site-rules' } });
-    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
-      target: { value: 'House Rules ' },
+    fireEvent.change(within(dialog).getByLabelText(NAME), {
+      target: { value: 'Standortregeln ' },
     });
     expect(key.value).toBe('site-rules');
-    const german = document.getElementById('legal-add-name-de');
-    if (german == null) throw new Error('German name field missing');
-    fireEvent.change(german, { target: { value: 'Standortregeln' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/v1/legal-documents', {
         key: 'site-rules',
-        names: { en: 'House Rules', de: 'Standortregeln' },
+        names: { de: 'Standortregeln' },
       });
     });
   });
 
-  it('requires the English name and a valid key before it sends', async () => {
+  it('suggests document-<n> for a name without Latin letters, skipping taken keys', async () => {
+    serve([TERMS, PRIVACY, summary({ key: 'document-1', sortOrder: 2 })]);
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(NAME), { target: { value: '充电规则' } });
+    const key = within(dialog).getByLabelText<HTMLInputElement>('legalDocuments.documents.key');
+    expect(key.value).toBe('document-2');
+  });
+
+  it('requires the name before it sends', async () => {
     serve([TERMS, PRIVACY]);
     renderAt('?tab=content');
     fireEvent.click(await screen.findByTestId('legal-add-document'));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.key'), {
-      target: { value: 'Bad Key' },
+      target: { value: 'house-rules' },
     });
+    fireEvent.change(within(dialog).getByLabelText(NAME), { target: { value: '   ' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
+    expect(within(dialog).getAllByText('validation.required')).toHaveLength(1);
+    expect(within(dialog).getByLabelText(NAME).getAttribute('aria-invalid')).toBe('true');
+    // Only the submit with a name sends: the empty one before it sent nothing.
+    api.post.mockResolvedValue({ id: 'ldc_x', key: 'house-rules', names: {}, sortOrder: 2 });
+    fireEvent.change(within(dialog).getByLabelText(NAME), { target: { value: 'Hausordnung' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledTimes(1);
+    });
+    expect(api.post).toHaveBeenCalledWith('/v1/legal-documents', {
+      key: 'house-rules',
+      names: { de: 'Hausordnung' },
+    });
+  });
+
+  it('requires a key that is present, valid and free before it sends', async () => {
+    serve([
+      TERMS,
+      PRIVACY,
+      summary({ key: 'old-rules', sortOrder: 2, archivedAt: '2026-12-01T00:00:00Z' }),
+    ]);
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(NAME), { target: { value: 'Regeln' } });
+    const key = within(dialog).getByLabelText('legalDocuments.documents.key');
+    const submit = within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ });
+    fireEvent.change(key, { target: { value: '' } });
+    fireEvent.click(submit);
     expect(within(dialog).getByText('validation.required')).toBeTruthy();
+    expect(key.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(key, { target: { value: 'Bad Key' } });
     expect(within(dialog).getByText('legalDocuments.documents.keyInvalid')).toBeTruthy();
+    // An archived document's key is never reused.
+    fireEvent.change(key, { target: { value: 'old-rules' } });
+    expect(within(dialog).getByText('legalDocuments.documents.keyTaken')).toBeTruthy();
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -321,7 +378,7 @@ describe('Add Document', () => {
     renderAt('?tab=content');
     fireEvent.click(await screen.findByTestId('legal-add-document'));
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
+    fireEvent.change(within(dialog).getByLabelText(NAME), {
       target: { value: 'Terms of Service' },
     });
     const keyInput = within(dialog).getByLabelText<HTMLInputElement>(
@@ -345,7 +402,7 @@ describe('Add Document', () => {
     renderAt('?tab=content');
     fireEvent.click(await screen.findByTestId('legal-add-document'));
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
+    fireEvent.change(within(dialog).getByLabelText(NAME), {
       target: { value: 'Rules' },
     });
     const submit = within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ });
@@ -421,6 +478,19 @@ describe('Archived documents', () => {
 });
 
 describe('Document editor', () => {
+  it('describes the documents in the list card only, not above a document', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    renderAt('?tab=content');
+    const title = await screen.findByText('legalDocuments.documents.title');
+    const card = title.closest('[class*="rounded"]') ?? title.parentElement?.parentElement;
+    expect(within(card as HTMLElement).getByText('legalDocuments.description')).toBeTruthy();
+    expect(screen.getAllByText('legalDocuments.description')).toHaveLength(1);
+    cleanup();
+    renderAt('?tab=content&sub=charging-rules');
+    await screen.findByTestId('wysiwyg');
+    expect(screen.queryByText('legalDocuments.description')).toBeNull();
+  });
+
   it('opens a document from its row by key and goes back to the list', async () => {
     serve([TERMS, PRIVACY, RULES]);
     renderAt('?tab=content');
@@ -457,6 +527,29 @@ describe('Document editor', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith('/v1/legal-documents/charging-rules', {
         names: { en: 'Station Rules', de: 'Laderegeln' },
+      });
+    });
+    cleanup();
+    renderAt('?tab=content&sub=charging-rules');
+    fireEvent.click(await screen.findByRole('button', { name: /legalDocuments.documents.rename/ }));
+    const again = screen.getByRole('dialog');
+    // Every language can be set; the last name cannot be removed.
+    for (const code of ['en', 'de', 'es', 'zh', 'zh-TW']) {
+      const field = document.getElementById(`legal-rename-name-${code}`);
+      if (field == null) throw new Error(`name field ${code} missing`);
+      fireEvent.change(field, { target: { value: '' } });
+    }
+    api.patch.mockClear();
+    fireEvent.click(within(again).getByRole('button', { name: /common.save/ }));
+    expect(within(again).getByText('legalDocuments.documents.nameRequired')).toBeTruthy();
+    expect(api.patch).not.toHaveBeenCalled();
+    const spanish = document.getElementById('legal-rename-name-es');
+    if (spanish == null) throw new Error('Spanish name field missing');
+    fireEvent.change(spanish, { target: { value: 'Reglas' } });
+    fireEvent.click(within(again).getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/v1/legal-documents/charging-rules', {
+        names: { es: 'Reglas' },
       });
     });
     cleanup();

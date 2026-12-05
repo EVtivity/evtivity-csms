@@ -101,9 +101,34 @@ describe('StyleFields', () => {
     expect(screen.getByTestId('number-format-example').textContent).toContain("1'234.56");
   });
 
-  it('marks the DIN 5008 presets unverified', () => {
+  it('shows no unverified note for a DIN 5008 preset', () => {
     renderFields({ addressPreset: 'din5008A' });
-    expect(screen.getByText('invoiceTemplates.addressPresetUnverified')).toBeTruthy();
+    expect(screen.queryByText('invoiceTemplates.addressPresetUnverified')).toBeNull();
+  });
+
+  it('offers Print Fold Marks only with a DIN 5008 form, unchecked by default', () => {
+    renderFields();
+    expect(screen.queryByLabelText('invoiceTemplates.printFoldMarks')).toBeNull();
+    cleanup();
+    const { onChange } = renderFields({ addressPreset: 'din5008B' });
+    const box = screen.getByLabelText('invoiceTemplates.printFoldMarks');
+    expect(box).toHaveProperty('checked', false);
+    expect(box.getAttribute('aria-describedby')).toBe('invoice-fold-marks-help');
+    expect(screen.getByText('invoiceTemplates.printFoldMarksHelp').id).toBe(
+      'invoice-fold-marks-help',
+    );
+    fireEvent.click(box);
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ addressPreset: 'din5008B', printFoldMarks: true }),
+    );
+    cleanup();
+    const unchecking = renderFields({ addressPreset: 'din5008A', printFoldMarks: true });
+    const checked = screen.getByLabelText('invoiceTemplates.printFoldMarks');
+    expect(checked).toHaveProperty('checked', true);
+    fireEvent.click(checked);
+    expect(unchecking.onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ printFoldMarks: false }),
+    );
   });
 
   it('allows seller details on the letterhead only with a letterhead', () => {

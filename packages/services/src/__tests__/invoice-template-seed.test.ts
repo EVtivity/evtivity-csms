@@ -12,6 +12,7 @@ import {
   DEFAULT_INVOICE_DOCUMENTS,
   parseInvoiceTemplateDocument,
 } from '@evtivity/lib/invoice-template-document';
+import { readStoredDocument } from '../invoice-template.service.js';
 
 const migration = readFileSync(
   new URL('../../../database/src/migrations/0492_release_0_1_53.sql', import.meta.url),
@@ -45,14 +46,9 @@ describe('system invoice templates in the release migration', () => {
     const [standard, modern] = revisions;
     expect(standard?.document['version']).toBe(1);
     expect(modern?.document['version']).toBe(1);
-    expect(parseInvoiceTemplateDocument(standard?.document)).toEqual({
-      ok: true,
-      document: DEFAULT_INVOICE_DOCUMENTS.classic,
-    });
-    expect(parseInvoiceTemplateDocument(modern?.document)).toEqual({
-      ok: true,
-      document: DEFAULT_INVOICE_DOCUMENTS.modern,
-    });
+    // Labels added after the first ship are left out of revision 1 and read from the defaults.
+    expect(readStoredDocument(standard?.document)).toEqual(DEFAULT_INVOICE_DOCUMENTS.classic);
+    expect(readStoredDocument(modern?.document)).toEqual(DEFAULT_INVOICE_DOCUMENTS.modern);
   });
 
   it('revision 2 of Standard and Modern holds DEFAULT_INVOICE_DOCUMENTS', () => {
@@ -76,8 +72,8 @@ describe('system invoice templates in the release migration', () => {
     }
   });
 
-  it('every seeded document passes the document schema', () => {
-    for (const { document } of seededRevisions()) {
+  it('every version 2 seeded document passes the document schema', () => {
+    for (const { document } of seededRevisions().slice(2)) {
       expect(parseInvoiceTemplateDocument(document).ok).toBe(true);
     }
   });

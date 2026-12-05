@@ -1125,7 +1125,7 @@
     "INVOICE_NUMBERING_INVALID": "The number pattern of the invoice template is no longer valid, so no invoice was issued. Open the template and save it with a valid number pattern.",
     "INVOICE_RULES_MISSING": "The invoice template misses what the invoice rules of its country require, so no invoice was issued. Open the template and check its rules list.",
     "EINVOICE_DATA_INCOMPLETE": "The e-invoice could not be created because required data is missing, for example the country code, address or VAT ID of the seller or recipient. The PDF invoice is not affected.",
-    "EINVOICE_NOT_AVAILABLE": "This invoice has no e-invoice in that format.",
+    "EINVOICE_NOT_AVAILABLE": "This invoice has no e-invoice.",
     "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "Reverse charge needs the fleet's VAT ID. Enter the VAT ID, then turn reverse charge on.",
     "INVOICE_TEMPLATE_ARCHIVED": "The invoice template is archived. Restore it before you change it.",
     "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
@@ -1145,6 +1145,8 @@
     "required": "This field is required",
     "email": "Enter a valid email address",
     "minLength": "Must be at least {{min}} characters",
+    "maxLength": "Must be at most {{max}} characters",
+    "phone": "Enter a valid phone number. A number without a country code takes the company country's code, for example +49 151 23456789.",
     "passwordNeeds": "Password needs:",
     "passwordMissing": "Password needs {{rules}}.",
     "passwordRuleMet": "met",
@@ -1791,14 +1793,6 @@
     "createAndJoin": "Create Account and Join",
     "firstNameRequired": "Enter your first name.",
     "lastNameRequired": "Enter your last name."
-  },
-  "einvoice": {
-    "title": "E-Invoices",
-    "description": "Get each of your invoices also as an e-invoice: a PDF with the invoice data inside, which accounting software can read.",
-    "optIn": "Send me e-invoices",
-    "help": "Applies to invoices issued from now on. You download the e-invoice from the invoice page.",
-    "updated": "E-invoice setting saved",
-    "updateFailed": "The e-invoice setting could not be saved"
   },
   "legal": {
     "title": "Legal Information",

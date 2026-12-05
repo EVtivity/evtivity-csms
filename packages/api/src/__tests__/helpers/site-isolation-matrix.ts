@@ -1737,13 +1737,6 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
   c(
     'GET',
-    '/invoices/print-logo',
-    'payments:read',
-    () => '/invoices/print-logo',
-    'INVOICE_NOT_FOUND',
-  ),
-  c(
-    'GET',
     '/invoices/:id/pdf',
     'payments:read',
     (f) => `/invoices/${f.invoice}/pdf`,
@@ -6551,13 +6544,6 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
     url: (_w, fx) => `/invoices/${fx.invoice}/download`,
     other: unreadableInvoices('/download'),
     shows: (_w, fx) => [fx.invoice],
-  },
-  {
-    method: 'GET',
-    path: '/invoices/print-logo',
-    perm: 'payments:read',
-    url: () => '/invoices/print-logo',
-    other: [],
   },
   {
     method: 'GET',

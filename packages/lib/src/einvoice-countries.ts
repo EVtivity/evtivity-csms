@@ -36,9 +36,11 @@ export const EINVOICE_NETWORK_FORMATS: ReadonlySet<EInvoiceFormat> = new Set([
   'jp_pint',
 ]);
 
-/** A customer's e-invoice choice: `auto` lets the country rules decide. */
-export const EINVOICE_FORMAT_CHOICES = ['auto', ...EINVOICE_FORMATS] as const;
-export type EInvoiceFormatChoice = (typeof EINVOICE_FORMAT_CHOICES)[number];
+/**
+ * The setting with the e-invoice format every invoice issued from now on gets
+ * (Settings > Payment > Invoices): a format of EINVOICE_FORMATS, or `""` for none.
+ */
+export const INVOICE_EINVOICE_DEFAULT_FORMAT_KEY = 'invoice.einvoiceDefaultFormat';
 
 /** Every format a country names, including those a later release adds. */
 export type EInvoiceModule =
@@ -577,88 +579,7 @@ export function isEInvoiceFormat(value: unknown): value is EInvoiceFormat {
   return typeof value === 'string' && (EINVOICE_FORMATS as readonly string[]).includes(value);
 }
 
-export function isEInvoiceFormatChoice(value: unknown): value is EInvoiceFormatChoice {
-  return (
-    typeof value === 'string' && (EINVOICE_FORMAT_CHOICES as readonly string[]).includes(value)
-  );
-}
-
-/** What the issue knows when it decides on an e-invoice. */
-export interface EInvoiceRequirementFacts {
-  sellerCountry: string | null;
-  buyer: 'business' | 'consumer';
-  buyerCountry: string | null;
-  issuedAt: Date;
-  currency: string;
-  /** Gross total in cents; a credit note's negative total counts by its size. */
-  grossCents: number;
-  /** The customer's choice; null when the customer has none (consumers). */
-  choice: EInvoiceFormatChoice | null;
-}
-
-export interface EInvoiceRequirement {
-  format: EInvoiceFormat | null;
-  reason: 'mandate' | 'choice' | 'none';
-  /** The country row whose mandate applies. */
-  rowId: string | null;
-}
-
-function localDate(at: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(at);
-}
-
-function mandateApplies(r: EInvoiceCountryRow, facts: EInvoiceRequirementFacts): boolean {
-  const mandate = r.mandate;
-  if (mandate == null || facts.buyer !== 'business') return false;
-  // An unknown buyer country counts as domestic: the file then names the gap.
-  const seller = toIso3166Alpha2(facts.sellerCountry);
-  const buyer = toIso3166Alpha2(facts.buyerCountry);
-  if (buyer != null && buyer !== seller) return false;
-  if (localDate(facts.issuedAt, mandate.timeZone) < mandate.from) return false;
-  const limit = mandate.smallInvoiceLimit;
-  if (
-    limit != null &&
-    facts.currency.toUpperCase() === limit.currency &&
-    Math.abs(facts.grossCents) <= limit.grossCents
-  ) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Whether an invoice gets an e-invoice and in which format: the customer's
- * format when it chose one, else the first format this release makes of the
- * seller country's mandate. A mandate this release has no module for gives no
- * file (the country row says so to the operator).
- */
-export function einvoiceRequirement(facts: EInvoiceRequirementFacts): EInvoiceRequirement {
-  const chosen = facts.choice != null && facts.choice !== 'auto' ? facts.choice : null;
-  for (const r of einvoiceCountryRows(facts.sellerCountry)) {
-    if (!mandateApplies(r, facts)) continue;
-    const module = r.modules.find(isEInvoiceFormat) ?? null;
-    if (module == null) continue;
-    return { format: chosen ?? module, reason: 'mandate', rowId: r.id };
-  }
-  if (chosen != null) return { format: chosen, reason: 'choice', rowId: null };
-  return { format: null, reason: 'none', rowId: null };
-}
-
-/**
- * The format of a driver's e-invoice opt-in: the first format this release
- * makes that the seller country names and that needs no network endpoint (a
- * driver has none), else ZUGFeRD (a PDF any reader opens, with the EN 16931 XML
- * inside).
- */
-export function einvoiceOptInFormat(sellerCountry: string | null | undefined): EInvoiceFormat {
-  for (const r of einvoiceCountryRows(sellerCountry)) {
-    const module = r.modules.find((m) => isEInvoiceFormat(m) && !EINVOICE_NETWORK_FORMATS.has(m));
-    if (module != null && isEInvoiceFormat(module)) return module;
-  }
-  return 'zugferd';
+/** The stored default e-invoice format, or null for none (an unknown value is none). */
+export function einvoiceDefaultFormat(value: unknown): EInvoiceFormat | null {
+  return isEInvoiceFormat(value) ? value : null;
 }

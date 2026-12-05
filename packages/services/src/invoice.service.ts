@@ -46,11 +46,11 @@ import { resolveTemplateRevision } from './invoice-template.service.js';
 import { loadSessionDetails } from './invoice-line-sessions.js';
 import type { InvoiceLineSessionDetails } from './invoice-line-sessions.js';
 import type {
-  FleetEInvoiceChoice,
+  FleetEInvoiceBuyer,
   InvoiceSnapshotData,
   StoredInvoiceSnapshot,
 } from './invoice-snapshot.js';
-import { generateIssuedEInvoice } from './einvoice-store.js';
+import { decidedEInvoiceFormat, generateIssuedEInvoice } from './einvoice-store.js';
 
 const logger = createLogger('invoice-service');
 
@@ -423,8 +423,8 @@ export interface FleetInvoiceHeader {
    * (`decideReverseCharge`).
    */
   reverseCharge?: boolean;
-  /** The fleet's e-invoice settings (fleet invoices only). */
-  einvoice?: FleetEInvoiceChoice | null;
+  /** The fleet's e-invoice buyer details (fleet invoices only). */
+  einvoice?: FleetEInvoiceBuyer | null;
 }
 
 /** The transaction an invoice is inserted in. */
@@ -466,8 +466,8 @@ export async function insertInvoice(input: InsertInvoiceInput): Promise<InvoiceW
   const { snapshot, ...created } = await db.transaction((tx) =>
     insertInvoiceWithSnapshot(tx, input),
   );
-  // After the commit: an e-invoice the driver opted in to never undoes or delays the invoice.
-  if (snapshot.einvoice != null) await generateIssuedEInvoice(created.invoice.id);
+  // After the commit: making the e-invoice never undoes or delays the invoice.
+  if (decidedEInvoiceFormat(snapshot) != null) await generateIssuedEInvoice(created.invoice.id);
   return created;
 }
 
@@ -669,9 +669,6 @@ async function insertInvoiceWithSnapshot(
             einvoice: business ? (input.fleet.einvoice ?? null) : null,
           }
         : undefined,
-    currency: invoice.currency,
-    totalCents: invoice.totalCents,
-    issuedAt: now,
     status,
     paymentTermsDays: termsDays,
     sessionIds,

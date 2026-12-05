@@ -203,19 +203,31 @@ export function readStoredDocument(raw: unknown): InvoiceTemplateDocument {
     record['style'] === 'modern'
       ? DEFAULT_INVOICE_DOCUMENTS.modern
       : DEFAULT_INVOICE_DOCUMENTS.classic;
-  const merged: Record<string, unknown> = structuredClone(base);
-  for (const [key, value] of Object.entries(record)) {
-    if (key === 'labels' || key === 'texts') {
-      const own = merged[key] as Record<string, Record<string, unknown>>;
-      for (const [language, entries] of Object.entries((value ?? {}) as Record<string, unknown>)) {
+  const withTextDefaults = (target: Record<string, unknown>): void => {
+    for (const key of ['labels', 'texts'] as const) {
+      const own = structuredClone(base[key]) as Record<string, Record<string, unknown>>;
+      for (const [language, entries] of Object.entries(
+        (record[key] ?? {}) as Record<string, unknown>,
+      )) {
         if (own[language] != null && entries != null && typeof entries === 'object') {
           own[language] = { ...own[language], ...(entries as Record<string, unknown>) };
         }
       }
-    } else if (key !== 'version' && key in merged) {
+      target[key] = own;
+    }
+  };
+  // A document of either version that only lacks a newer label keeps every other field as stored.
+  const ownVersion: Record<string, unknown> = { ...record };
+  withTextDefaults(ownVersion);
+  const first = parseInvoiceTemplateDocument(ownVersion);
+  if (first.ok) return first.document;
+  const merged: Record<string, unknown> = structuredClone(base);
+  for (const [key, value] of Object.entries(record)) {
+    if (key !== 'labels' && key !== 'texts' && key !== 'version' && key in merged) {
       merged[key] = value;
     }
   }
+  withTextDefaults(merged);
   const second = parseInvoiceTemplateDocument(merged);
   return second.ok ? second.document : base;
 }

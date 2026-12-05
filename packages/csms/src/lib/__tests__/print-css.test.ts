@@ -38,23 +38,6 @@ describe('print utility classes', () => {
     expect(css.length).toBeGreaterThan(1000);
   });
 
-  it('hides .print-only everywhere except print', () => {
-    const rules = mediaBlocks('not print')
-      .map((block) => ruleBody(block, '.print-only'))
-      .filter((body) => body != null);
-    expect(rules).toHaveLength(1);
-    expect(rules[0]).toMatch(/display:\s*none\s*!important/);
-  });
-
-  it('never hides .print-only in the print layout', () => {
-    for (const block of mediaBlocks('print')) {
-      expect(ruleBody(block, '.print-only')).toBeNull();
-    }
-    // Outside any media query it would hide the logo in print too.
-    const topLevel = css.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g, '');
-    expect(ruleBody(topLevel, '.print-only')).toBeNull();
-  });
-
   it('prints no address after an app link', () => {
     for (const block of mediaBlocks('print')) {
       expect(ruleBody(block, 'a[href]::after')).toBeNull();
@@ -62,25 +45,7 @@ describe('print utility classes', () => {
     }
   });
 
-  it('prints links in the invoice as plain text', () => {
-    const after = mediaBlocks('print')
-      .map((block) => ruleBody(block, '.invoice-print-area a::after'))
-      .filter((body) => body != null);
-    expect(after).toHaveLength(1);
-    expect(after[0]).toMatch(/content:\s*none\s*!important/);
-    const link = mediaBlocks('print')
-      .map((block) => ruleBody(block, '.invoice-print-area a'))
-      .filter((body) => body != null);
-    expect(link).toHaveLength(1);
-    expect(link[0]).toMatch(/color:\s*inherit\s*!important/);
-    expect(link[0]).toMatch(/text-decoration:\s*none\s*!important/);
-  });
-
-  it('hides .print-hidden in the print layout', () => {
-    const rules = mediaBlocks('print')
-      .map((block) => ruleBody(block, '.print-hidden'))
-      .filter((body) => body != null);
-    expect(rules.length).toBeGreaterThan(0);
-    expect(rules[0]).toMatch(/display:\s*none\s*!important/);
+  it('has no invoice print layout: the invoice Print button prints its PDF', () => {
+    expect(css).not.toMatch(/invoice-print-area|\.print-only|\.print-hidden/);
   });
 });

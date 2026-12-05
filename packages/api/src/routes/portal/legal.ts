@@ -183,7 +183,7 @@ export function portalLegalRoutes(app: FastifyInstance): void {
           documents: [...map.values()].map((doc) => ({
             key: doc.key,
             type: doc.key,
-            name: legalNameFor(doc.names, lang),
+            name: legalNameFor(doc.names, lang, doc.key),
             system: doc.system,
             requirement: doc.requirement,
             current:
@@ -235,7 +235,7 @@ export function portalLegalRoutes(app: FastifyInstance): void {
             return {
               key: doc.key,
               type: doc.key,
-              name: legalNameFor(doc.names, lang),
+              name: legalNameFor(doc.names, lang, doc.key),
               system: doc.system,
               requirement: doc.requirement,
               current:

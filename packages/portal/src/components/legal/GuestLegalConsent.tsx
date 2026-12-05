@@ -100,17 +100,19 @@ export function GuestLegalConsent({ legal }: { legal: GuestLegalState }): React.
   return (
     <div className="space-y-1" data-testid="guest-legal-consent">
       <div className="flex items-start gap-2">
-        <Checkbox
-          id="guest-legal-consent"
-          className="mt-0.5"
-          checked={legal.accepted}
-          error={missing}
-          aria-invalid={missing ? true : undefined}
-          onChange={(e) => {
-            legal.setAccepted(e.target.checked);
-            if (e.target.checked) legal.setShowError(false);
-          }}
-        />
+        {/* Centers the box on the first label line; Checkbox takes no layout classes. */}
+        <span className="flex h-5 shrink-0 items-center">
+          <Checkbox
+            id="guest-legal-consent"
+            checked={legal.accepted}
+            error={missing}
+            aria-invalid={missing ? true : undefined}
+            onChange={(e) => {
+              legal.setAccepted(e.target.checked);
+              if (e.target.checked) legal.setShowError(false);
+            }}
+          />
+        </span>
         <label htmlFor="guest-legal-consent" className="text-sm leading-5">
           {label}
         </label>

@@ -47,7 +47,6 @@ import {
   parseInvoiceDiscountRule,
 } from '@evtivity/lib';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
-import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import { assertAssignableTemplate } from '@evtivity/services/invoice-template.service';
 import {
   notifyAccountBillingChange,
@@ -432,8 +431,6 @@ export interface FleetBillingProfile {
   invoiceDiscountLabel: string | null;
   /** Reverse charge on the fleet's own invoices (needs the VAT ID in billingTaxId). */
   reverseCharge: boolean;
-  /** The e-invoice of the fleet's own invoices: auto (the country rules) or a format. */
-  einvoiceFormat: EInvoiceFormatChoice;
   /** The buyer reference of the e-invoice (BT-10), such as a Leitweg-ID. */
   einvoiceBuyerReference: string | null;
   /** The fleet's registered e-invoice endpoint (BT-49): an EAS scheme of four digits and the id. */
@@ -495,7 +492,6 @@ const PROFILE_KEYS = [
   'invoiceDiscountFixedCents',
   'invoiceDiscountLabel',
   'reverseCharge',
-  'einvoiceFormat',
   'einvoiceBuyerReference',
   'einvoiceEndpointScheme',
   'einvoiceEndpointId',
@@ -549,7 +545,6 @@ export function mergeBillingProfile(
   if (patch.invoiceDateMode !== undefined) next.invoiceDateMode = patch.invoiceDateMode;
   if (patch.invoiceTemplateId !== undefined) next.invoiceTemplateId = patch.invoiceTemplateId;
   if (patch.reverseCharge !== undefined) next.reverseCharge = patch.reverseCharge;
-  if (patch.einvoiceFormat !== undefined) next.einvoiceFormat = patch.einvoiceFormat;
   if (patch.invoiceDiscount !== undefined) {
     const rule =
       patch.invoiceDiscount == null ? null : parseInvoiceDiscountRule(patch.invoiceDiscount);

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { toUiLanguage } from '@evtivity/lib/languages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,8 +13,9 @@ import { CardContent, CardHeader } from '@/components/ui/card';
 import { AuthLayout } from '@/components/AuthLayout';
 import { useAuth } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
-import { getApiErrorCode } from '@/lib/api';
+import { getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
 import { useRecaptchaToken } from '@/hooks/use-recaptcha-token';
+import { usePhoneInput } from '@/hooks/use-phone-input';
 import { useRegistrationStatus } from '@/hooks/use-registration-enabled';
 import { ErrorState, LoadingState } from '@/components/ui/content-state';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
@@ -25,6 +27,25 @@ import { AvatarField, type GeneratedAvatarChoice } from '@/components/account/Av
 import { LegalConsentCheckboxes } from '@/components/legal/LegalConsentCheckboxes';
 import { legalAcceptancesFor, useCurrentLegalVersions } from '@/lib/legal';
 
+const NAME_MAX_LENGTH = 100;
+const EMAIL_MAX_LENGTH = 255;
+
+/**
+ * The field errors of a VALIDATION_ERROR reply that names a register field
+ * (`details.phone`, or the field of a schema refusal), in the portal's words,
+ * so a refusal shows under its field instead of the bare generic text.
+ */
+function registerFieldErrors(err: unknown, t: TFunction): Record<string, string> {
+  const details = getApiErrorFieldDetails(err);
+  const errors: Record<string, string> = {};
+  if (details['phone'] != null) errors['phone'] = t('validation.phone');
+  if (details['email'] != null) errors['email'] = t('validation.email');
+  for (const name of ['firstName', 'lastName']) {
+    if (details[name] != null) errors[name] = t('validation.maxLength', { max: NAME_MAX_LENGTH });
+  }
+  return errors;
+}
+
 export function Register(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const passwordPolicy = usePasswordPolicy();
@@ -35,10 +56,18 @@ export function Register(): React.JSX.Element {
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [phone, setPhone] = useState('');
+  const phone = usePhoneInput('');
   // A generated avatar chosen here is stored with the new account; a photo needs a sign-in.
   const [avatar, setAvatar] = useState<GeneratedAvatarChoice | null>(null);
   const [error, setError] = useState('');
+  // Fields the API refused (VALIDATION_ERROR details), shown under each field until an edit.
+  const [serverFieldErrors, setServerFieldErrors] = useState<Record<string, string>>({});
+  const clearServerError = (field: string): void => {
+    setServerFieldErrors((prev) => {
+      if (prev[field] == null) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== field));
+    });
+  };
   const [loading, setLoading] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // The rules a WEAK_PASSWORD reply named. Translated at render, cleared on edit.
@@ -55,11 +84,22 @@ export function Register(): React.JSX.Element {
   const [legalChecked, setLegalChecked] = useState<ReadonlySet<string>>(new Set());
 
   function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = {};
+    const errors: Record<string, string> = { ...serverFieldErrors };
     if (firstName.trim() === '') errors['firstName'] = t('validation.required');
+    else if (firstName.length > NAME_MAX_LENGTH) {
+      errors['firstName'] = t('validation.maxLength', { max: NAME_MAX_LENGTH });
+    }
     if (lastName.trim() === '') errors['lastName'] = t('validation.required');
+    else if (lastName.length > NAME_MAX_LENGTH) {
+      errors['lastName'] = t('validation.maxLength', { max: NAME_MAX_LENGTH });
+    }
     if (email.trim() === '') errors['email'] = t('validation.required');
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors['email'] = t('validation.email');
+    else if (email.length > EMAIL_MAX_LENGTH) {
+      errors['email'] = t('validation.maxLength', { max: EMAIL_MAX_LENGTH });
+    }
+    // The API's rule (a valid number, sent in E.164), with the company country for a national number.
+    if (phone.invalid) errors['phone'] = t('validation.phone');
     if (password === '') errors['password'] = t('validation.required');
     else {
       const rulesError = passwordRulesMessage(
@@ -94,7 +134,7 @@ export function Register(): React.JSX.Element {
         lastName,
         email,
         password,
-        ...(phone !== '' ? { phone } : {}),
+        ...(phone.toSend !== '' ? { phone: phone.toSend } : {}),
         // The new account keeps the language the visitor uses in the portal.
         language: toUiLanguage(i18n.language),
         ...(avatar != null ? { avatar } : {}),
@@ -104,7 +144,9 @@ export function Register(): React.JSX.Element {
       setSubmittedEmail(email);
     } catch (err: unknown) {
       const code = getApiErrorCode(err);
-      if (code === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
+      const fieldErrors = code === 'VALIDATION_ERROR' ? registerFieldErrors(err, t) : {};
+      if (Object.keys(fieldErrors).length > 0) setServerFieldErrors(fieldErrors);
+      else if (code === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
       else if (code === 'LEGAL_ACCEPTANCE_REQUIRED' || code === 'LEGAL_DOCUMENT_VERSION_STALE') {
         // A version was published while the form was open (400 before the insert, 409 when
         // the publish won the race, LA-L6): show the new documents unchecked.
@@ -195,6 +237,7 @@ export function Register(): React.JSX.Element {
                 value={firstName}
                 onChange={(e) => {
                   setFirstName(e.target.value);
+                  clearServerError('firstName');
                 }}
                 className={
                   hasSubmitted && validationErrors['firstName'] ? 'border-destructive' : ''
@@ -214,6 +257,7 @@ export function Register(): React.JSX.Element {
                 value={lastName}
                 onChange={(e) => {
                   setLastName(e.target.value);
+                  clearServerError('lastName');
                 }}
                 className={hasSubmitted && validationErrors['lastName'] ? 'border-destructive' : ''}
               />
@@ -233,6 +277,7 @@ export function Register(): React.JSX.Element {
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
+                clearServerError('email');
               }}
               className={hasSubmitted && validationErrors['email'] ? 'border-destructive' : ''}
             />
@@ -248,11 +293,18 @@ export function Register(): React.JSX.Element {
               id="phone"
               type="tel"
               autoComplete="off"
-              value={phone}
+              value={phone.value}
+              aria-invalid={hasSubmitted && validationErrors['phone'] ? true : undefined}
+              className={hasSubmitted && validationErrors['phone'] ? 'border-destructive' : ''}
               onChange={(e) => {
-                setPhone(e.target.value);
+                phone.onChange(e.target.value);
+                clearServerError('phone');
               }}
+              onBlur={phone.onBlur}
             />
+            {hasSubmitted && validationErrors['phone'] && (
+              <p className="text-xs text-destructive">{validationErrors['phone']}</p>
+            )}
           </div>
           <div className="space-y-2">
             <label htmlFor="password" className="block text-sm font-medium leading-6">

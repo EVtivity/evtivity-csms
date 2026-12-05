@@ -12,6 +12,7 @@ import {
   legalDocumentWarnings,
   legalKeyFromName,
   moveLegalDocumentKey,
+  suggestLegalKey,
   type LegalDocumentDetail,
 } from '../legal-documents';
 
@@ -86,11 +87,26 @@ describe('moveLegalDocumentKey', () => {
 });
 
 describe('names', () => {
-  it('reads the name in the UI language, else English, and system names by key', () => {
-    expect(legalDocumentName(CUSTOM.names, 'de')).toBe('Laderegeln');
-    expect(legalDocumentName(CUSTOM.names, 'es')).toBe('Charging Rules');
+  it('reads the name in the UI language, else English, else the first, else the key', () => {
+    expect(legalDocumentName(CUSTOM.names, 'de', CUSTOM.key)).toBe('Laderegeln');
+    expect(legalDocumentName(CUSTOM.names, 'es', CUSTOM.key)).toBe('Charging Rules');
+    expect(legalDocumentName({ zh: '充电规则' }, 'fr', 'rules')).toBe('充电规则');
+    expect(legalDocumentName({}, 'de', 'rules')).toBe('rules');
     expect(legalDocumentNameOfKey('privacy_policy', 'de')).toBe('Datenschutzerklärung');
     expect(legalDocumentNameOfKey('charging-rules', 'de')).toBe('charging-rules');
+    // An audit row that carries the names shows them.
+    expect(legalDocumentNameOfKey('charging-rules', 'de', { de: 'Laderegeln' })).toBe('Laderegeln');
+  });
+});
+
+describe('suggestLegalKey', () => {
+  it('suggests the slug of a Latin name and document-<n> for a name without one', () => {
+    expect(suggestLegalKey('', [])).toBe('');
+    expect(suggestLegalKey('Laderegeln', [])).toBe('laderegeln');
+    expect(suggestLegalKey('充电规则', [])).toBe('document-1');
+    expect(suggestLegalKey('充電規則', ['document-1', 'document-2'])).toBe('document-3');
+    expect(suggestLegalKey('!!!', ['document-2'])).toBe('document-1');
+    expect(isValidLegalDocumentKey(suggestLegalKey('利用規約', []))).toBe(true);
   });
 });
 

@@ -11,7 +11,12 @@ const { getMock, postMock, putMock, toastMock, permission } = vi.hoisted(() => (
   postMock: vi.fn(),
   putMock: vi.fn(),
   toastMock: vi.fn(),
-  permission: { canWrite: true, canWriteProvider: true, hasAllSiteAccess: true },
+  permission: {
+    canWrite: true,
+    canWriteProvider: true,
+    canReadSystem: true,
+    hasAllSiteAccess: true,
+  },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -48,8 +53,13 @@ vi.mock('@/lib/config', () => ({ API_BASE_URL: 'https://api.example.com' }));
 vi.mock('@/lib/auth', () => ({
   // canWrite: payments:write (site configs) and settings.system:*. canWriteProvider:
   // settings.payment:write (Stripe, Adyen and the provider selection).
+  // canReadSystem: settings.system:read.
   useHasPermission: (perm: string) =>
-    perm === 'settings.payment:write' ? permission.canWriteProvider : permission.canWrite,
+    perm === 'settings.payment:write'
+      ? permission.canWriteProvider
+      : perm === 'settings.system:read'
+        ? permission.canReadSystem
+        : permission.canWrite,
   useHasAllSiteAccess: () => permission.hasAllSiteAccess,
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
@@ -65,6 +75,12 @@ vi.mock('../settings/PaymentProviderSettings', () => ({
 }));
 vi.mock('../settings/PrepaidSettings', () => ({ PrepaidSettings: () => <div>prepaid-card</div> }));
 vi.mock('../settings/InvoiceSettings', () => ({ InvoiceSettings: () => <div>invoice-card</div> }));
+vi.mock('../settings/InvoiceSellerSettings', () => ({
+  InvoiceSellerSettings: () => <div>seller-card</div>,
+}));
+vi.mock('../settings/InvoicePaymentSettings', () => ({
+  InvoicePaymentSettings: () => <div>invoice-payment-card</div>,
+}));
 vi.mock('../invoice-template/InvoiceTemplatesCard', () => ({
   InvoiceTemplatesCard: () => <div>templates-card</div>,
 }));
@@ -210,6 +226,7 @@ afterEach(() => {
   toastMock.mockReset();
   permission.canWrite = true;
   permission.canWriteProvider = true;
+  permission.canReadSystem = true;
   permission.hasAllSiteAccess = true;
   stripeSettings = STRIPE_SETTINGS_WITH_SECRETS;
   siteConfig = SITE_CONFIG;
@@ -260,6 +277,50 @@ describe('PaymentSettings sub-tabs', () => {
     expect(await screen.findByText('invoice-card')).toBeTruthy();
     expect(screen.getByText('templates-card')).toBeTruthy();
     expect(screen.queryByText('prepaid-card')).toBeNull();
+  });
+
+  it('shows the invoice seller and payment cards above the templates on the Invoices tab', async () => {
+    mockGets();
+    renderSettings('/settings?sub=invoices');
+    const order = [
+      await screen.findByText('invoice-card'),
+      screen.getByText('seller-card'),
+      screen.getByText('invoice-payment-card'),
+      screen.getByText('templates-card'),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      const prev = order[i - 1];
+      const next = order[i];
+      if (prev === undefined || next === undefined) throw new Error('missing card');
+      expect(prev.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('keeps the invoice seller and payment cards off the other tabs', async () => {
+    mockGets();
+    renderSettings('/settings?sub=prepaid');
+    expect(await screen.findByText('prepaid-card')).toBeTruthy();
+    expect(screen.queryByText('seller-card')).toBeNull();
+    expect(screen.queryByText('invoice-payment-card')).toBeNull();
+  });
+
+  it('hides the invoice seller and payment cards from a site-restricted user', async () => {
+    permission.hasAllSiteAccess = false;
+    mockGets();
+    renderSettings('/settings?sub=invoices');
+    expect(await screen.findByText('invoice-card')).toBeTruthy();
+    expect(screen.queryByText('seller-card')).toBeNull();
+    expect(screen.queryByText('invoice-payment-card')).toBeNull();
+  });
+
+  it('hides the invoice seller and payment cards without settings.system:read', async () => {
+    permission.canReadSystem = false;
+    mockGets();
+    renderSettings('/settings?sub=invoices');
+    expect(await screen.findByText('templates-card')).toBeTruthy();
+    expect(screen.queryByText('invoice-card')).toBeNull();
+    expect(screen.queryByText('seller-card')).toBeNull();
+    expect(screen.queryByText('invoice-payment-card')).toBeNull();
   });
 
   it('opens the Payment Terminals tab from its link', async () => {

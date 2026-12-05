@@ -99,7 +99,7 @@ export function DriverLegalTab({
                 data.documents.map((doc) => (
                   <TableRow key={doc.key} data-testid={`driver-legal-${doc.key}`}>
                     <TableCell className="font-medium">
-                      {legalDocumentName(doc.names, i18n.language)}
+                      {legalDocumentName(doc.names, i18n.language, doc.key)}
                     </TableCell>
                     <TableCell>
                       {doc.currentVersion == null
@@ -165,7 +165,7 @@ export function DriverLegalTab({
                   <TableRow key={row.id}>
                     <TableCell>{formatDateTime(row.acceptedAt, timezone)}</TableCell>
                     <TableCell data-testid={`driver-legal-history-${String(row.id)}`}>
-                      {legalDocumentName(row.documentNames, i18n.language)}
+                      {legalDocumentName(row.documentNames, i18n.language, row.documentKey)}
                       {row.documentArchived && (
                         <>
                           {' '}

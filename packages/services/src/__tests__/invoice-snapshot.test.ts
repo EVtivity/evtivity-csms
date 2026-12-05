@@ -6,10 +6,12 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   buildInvoiceSnapshot,
+  einvoiceNotApplicable,
   invoiceLanguageAtIssue,
   logoDataUri,
   logoSourceFromSetting,
   readSnapshotSourcesFromSettings,
+  SNAPSHOT_SETTING_KEYS,
   widenServicePeriod,
 } from '../invoice-snapshot.js';
 import { billToFromDriver } from '../invoice-bill-to.js';
@@ -170,6 +172,47 @@ describe('invoice snapshot', () => {
       readSnapshotSourcesFromSettings({ 'invoice.paymentQrFallback': 'http://x' }).payment
         .qrFallback,
     ).toBe('');
+  });
+
+  it('reads the default e-invoice format in the issue transaction, none when unset (ED-1)', () => {
+    expect(
+      readSnapshotSourcesFromSettings({ 'invoice.einvoiceDefaultFormat': 'xrechnung_ubl' })
+        .einvoiceDefaultFormat,
+    ).toBe('xrechnung_ubl');
+    expect(
+      readSnapshotSourcesFromSettings({ 'invoice.einvoiceDefaultFormat': '' })
+        .einvoiceDefaultFormat,
+    ).toBeNull();
+    expect(readSnapshotSourcesFromSettings({}).einvoiceDefaultFormat).toBeNull();
+    expect(SNAPSHOT_SETTING_KEYS).toContain('invoice.einvoiceDefaultFormat');
+  });
+
+  it('applies the default unless the invoice cannot carry it by its nature', () => {
+    const endpoint = { scheme: '0208', id: '0123456749' };
+    // A driver or member invoice needs a known buyer country.
+    expect(
+      einvoiceNotApplicable('zugferd', { consumer: true, country: null, endpoint: null }),
+    ).toBe('buyer_country');
+    expect(
+      einvoiceNotApplicable('zugferd', { consumer: true, country: 'Atlantis', endpoint: null }),
+    ).toBe('buyer_country');
+    expect(
+      einvoiceNotApplicable('zugferd', { consumer: true, country: 'Germany', endpoint: null }),
+    ).toBeNull();
+    // A fleet invoice without a country should get the file: it fails visibly instead.
+    expect(
+      einvoiceNotApplicable('xrechnung_cii', { consumer: false, country: null, endpoint: null }),
+    ).toBeNull();
+    // A network format needs the buyer's registered endpoint.
+    expect(
+      einvoiceNotApplicable('peppol_bis', { consumer: false, country: 'BE', endpoint: null }),
+    ).toBe('buyer_endpoint');
+    expect(
+      einvoiceNotApplicable('pint_sg', { consumer: true, country: 'SG', endpoint: null }),
+    ).toBe('buyer_endpoint');
+    expect(einvoiceNotApplicable('peppol_bis', { consumer: false, country: 'BE', endpoint })).toBe(
+      null,
+    );
   });
 
   it('decodes base64 and percent-encoded logos and rebuilds the data URI', () => {

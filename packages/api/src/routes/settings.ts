@@ -12,6 +12,11 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
 import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-region';
+import {
+  EINVOICE_FORMATS,
+  INVOICE_EINVOICE_DEFAULT_FORMAT_KEY,
+  isEInvoiceFormat,
+} from '@evtivity/lib/einvoice-countries';
 import { invalidateAutochargeCaches } from '../lib/autocharge-invalidation.js';
 import { eq, like, inArray } from 'drizzle-orm';
 import {
@@ -488,6 +493,9 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   if (key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY) {
     return typeof value === 'boolean' ? { value } : null;
   }
+  if (key === INVOICE_EINVOICE_DEFAULT_FORMAT_KEY) {
+    return value === '' || isEInvoiceFormat(value) ? { value } : null;
+  }
   if (key === INVOICE_PAYMENT_QR_FALLBACK_KEY) {
     const fallback = normalizePaymentQrFallback(value);
     return fallback != null ? { value: fallback } : null;
@@ -808,6 +816,12 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   }
   if (isInvoiceSellerSettingKey(key)) return invalidInvoiceSellerError(key);
   if (isInvoicePaymentSettingKey(key)) return invalidInvoicePaymentError(key);
+  if (key === INVOICE_EINVOICE_DEFAULT_FORMAT_KEY) {
+    return {
+      error: `${key} must be empty (no e-invoice) or one of ${EINVOICE_FORMATS.join(', ')}`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (key === INVOICE_PAYMENT_QR_FALLBACK_KEY) {
     return {
       error: `${key} must be one line of text or an https:// URL of at most ${String(PAYMENT_QR_FALLBACK_MAX_LENGTH)} characters with the variables {invoiceNumber}, {amount} and {currency} only`,
@@ -912,7 +926,8 @@ function clearCachesForKey(key: string): void {
   if (
     key === INVOICE_PAYMENT_TERMS_DAYS_KEY ||
     key === FLEET_INVOICE_RUN_DAY_KEY ||
-    key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY
+    key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY ||
+    key === INVOICE_EINVOICE_DEFAULT_FORMAT_KEY
   ) {
     clearInvoiceSettingsCache();
   }
@@ -1394,7 +1409,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         await reply.status(404).send(notFound);
         return;
       }
-      const name = legalNameFor(doc.names, lang);
+      const name = legalNameFor(doc.names, lang, doc.key);
       if (doc.current == null) {
         return {
           key,

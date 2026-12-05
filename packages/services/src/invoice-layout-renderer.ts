@@ -48,6 +48,9 @@ const PAGE_WIDTH = 595.28; // A4 portrait width in points
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 const LOGO_MAX_WIDTH = 160;
 const LOGO_MAX_HEIGHT = 60;
+/** DIN 5008 first page: the logo box starts 8 mm from the top and ends 3 mm above the address field. */
+const DIN_LOGO_TOP_MM = 8;
+const DIN_LOGO_GAP_MM = 3;
 /** Lowest y of the page content with the default bottom margin. */
 const PAGE_BOTTOM = 760;
 
@@ -623,27 +626,37 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
   if (style === 'modern') {
     doc.rect(0, 0, PAGE_WIDTH, mmToPt(3)).fill(accent);
   }
+  // DIN 5008 fits the logo into the letterhead above the address field.
+  const logoTop = din == null ? pageTop : mmToPt(DIN_LOGO_TOP_MM);
+  const logoHeight =
+    din == null
+      ? LOGO_MAX_HEIGHT
+      : Math.min(LOGO_MAX_HEIGHT, mmToPt(din.letterheadHeightMm - DIN_LOGO_GAP_MM) - logoTop);
   try {
-    doc.image(logo, logoX, pageTop, { fit: [LOGO_MAX_WIDTH, LOGO_MAX_HEIGHT] });
+    doc.image(logo, logoX, logoTop, { fit: [LOGO_MAX_WIDTH, logoHeight] });
   } catch (err) {
     logger.warn({ err }, 'pdfkit rejected the PDF logo, using the default logo');
-    doc.image(defaultPdfLogoPng(), logoX, pageTop, { fit: [LOGO_MAX_WIDTH, LOGO_MAX_HEIGHT] });
+    doc.image(defaultPdfLogoPng(), logoX, logoTop, { fit: [LOGO_MAX_WIDTH, logoHeight] });
   }
   const headerBottom = pageTop + LOGO_MAX_HEIGHT;
-  const titleAlign = style === 'modern' && document.logoPosition === 'right' ? 'left' : 'right';
-  doc
-    .fontSize(20)
-    .font(fonts.bold)
-    .fillColor(style === 'modern' ? accent : COLOR_TEXT)
-    .text(isCreditNote ? labels.creditNoteTitle : labels.title, MARGIN, pageTop, {
-      width: CONTENT_WIDTH,
-      align: titleAlign,
-    });
-  doc
-    .fontSize(11)
-    .font(fonts.regular)
-    .fillColor(COLOR_MUTED)
-    .text(invoice.invoiceNumber, MARGIN, pageTop + 26, { width: CONTENT_WIDTH, align: titleAlign });
+  const titleText = isCreditNote ? labels.creditNoteTitle : labels.title;
+  const titleColor = style === 'modern' ? accent : COLOR_TEXT;
+  if (din == null) {
+    const titleAlign = style === 'modern' && document.logoPosition === 'right' ? 'left' : 'right';
+    doc
+      .fontSize(20)
+      .font(fonts.bold)
+      .fillColor(titleColor)
+      .text(titleText, MARGIN, pageTop, { width: CONTENT_WIDTH, align: titleAlign });
+    doc
+      .fontSize(11)
+      .font(fonts.regular)
+      .fillColor(COLOR_MUTED)
+      .text(invoice.invoiceNumber, MARGIN, pageTop + 26, {
+        width: CONTENT_WIDTH,
+        align: titleAlign,
+      });
+  }
 
   // Bill-to block (the snapshot's recipient) and the seller block.
   const billTo = readBillTo(snapshot.billTo);
@@ -796,7 +809,7 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     }
     const infoX = mmToPt(din.infoLeftMm);
     const infoWidth = mmToPt(din.infoWidthMm);
-    let infoY = Math.max(mmToPt(din.infoTopMm), headerBottom + 6);
+    let infoY = mmToPt(din.infoTopMm);
     if (showSeller) {
       doc.fontSize(9).font(sellerFonts.bold).fillColor(COLOR_TEXT);
       if (doc.heightOfString(seller.name, { width: infoWidth }) > 40) {
@@ -813,26 +826,40 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
       }
       infoY += 6;
     }
-    for (const [label, value] of metaRows) {
+    const infoRows: Array<[string, string]> = [
+      [labels.documentNumber, invoice.invoiceNumber],
+      ...metaRows,
+    ];
+    const infoFonts = textFonts(infoRows.map(([, v]) => v).join('\n'));
+    for (const [label, value] of infoRows) {
       doc.fontSize(8).font(fonts.regular).fillColor(COLOR_MUTED).text(label, infoX, infoY, {
         width: 70,
       });
       doc
         .fontSize(8)
-        .font(metaFonts.bold)
+        .font(infoFonts.bold)
         .fillColor(COLOR_TEXT)
         .text(value, infoX + 70, infoY, { width: infoWidth - 70 });
       infoY += Math.max(11, doc.heightOfString(value, { width: infoWidth - 70 }) + 2);
     }
-    // Fold and hole marks on the left edge.
-    for (const mark of [...din.foldMarksMm, din.holeMarkMm]) {
-      const markY = mmToPt(mark);
-      doc
-        .moveTo(mmToPt(3), markY)
-        .lineTo(mmToPt(mark === din.holeMarkMm ? 10 : 7), markY)
-        .stroke(COLOR_LINE);
+    if (document.printFoldMarks) {
+      // Fold marks and the longer hole mark on the left edge.
+      for (const mark of [...din.foldMarksMm, din.holeMarkMm]) {
+        const markY = mmToPt(mark);
+        doc
+          .moveTo(mmToPt(3), markY)
+          .lineTo(mmToPt(mark === din.holeMarkMm ? 10 : 7), markY)
+          .stroke(COLOR_LINE);
+      }
     }
+    // The body starts below the address field and the information block, title first.
     y = Math.max(windowBottom, infoY) + 20;
+    doc
+      .fontSize(20)
+      .font(textFonts(titleText).bold)
+      .fillColor(titleColor)
+      .text(titleText, MARGIN, y, { width: CONTENT_WIDTH });
+    y += doc.heightOfString(titleText, { width: CONTENT_WIDTH }) + 14;
   }
 
   // Body blocks in document order; the invoice rules profile decides at save and issue what must show.

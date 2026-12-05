@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { LANGUAGES } from '@/components/ui/language-select';
 import { useAuth } from '@/lib/auth';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
+import { usePhoneInput } from '@/hooks/use-phone-input';
 import { getErrorMessage } from '@/lib/error-message';
 import { TIMEZONE_OPTIONS } from '@/lib/timezone';
 import { useCompanyPriceDisplay } from '@/hooks/use-price-display';
@@ -55,7 +56,9 @@ export function AccountPersonalInfo(): React.JSX.Element {
 
   const [firstName, setFirstName] = useState(driver?.firstName ?? '');
   const [lastName, setLastName] = useState(driver?.lastName ?? '');
-  const [phone, setPhone] = useState(driver?.phone ?? '');
+  const phone = usePhoneInput(driver?.phone);
+  // A refusal of the number by the server, shown under the field until an edit.
+  const [phoneServerError, setPhoneServerError] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState(driver?.language ?? 'en');
   const [selectedTimezone, setSelectedTimezone] = useState(driver?.timezone ?? 'America/New_York');
   const [selectedTheme, setSelectedTheme] = useState<'light' | 'dark'>(authTheme);
@@ -84,7 +87,8 @@ export function AccountPersonalInfo(): React.JSX.Element {
 
   // SMS codes go to this number: changing it with a factor on the account needs a confirmation.
   const phoneNeedsProof =
-    comparablePhone(phone) !== comparablePhone(driver?.phone) && phoneChangeNeedsProof(mfaStatus);
+    comparablePhone(phone.toSend) !== comparablePhone(driver?.phone) &&
+    phoneChangeNeedsProof(mfaStatus);
 
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   async function handleProfileUpdate(e: React.FormEvent): Promise<void> {
@@ -92,6 +96,7 @@ export function AccountPersonalInfo(): React.JSX.Element {
     setProfileMsg('');
     setProfileSaved(false);
     setHasSubmitted(true);
+    if (phone.invalid) return;
     if (phoneNeedsProof && phoneExtras == null) return;
     const extras = phoneNeedsProof && phoneExtras != null ? phoneExtras : {};
     setProfileLoading(true);
@@ -102,7 +107,7 @@ export function AccountPersonalInfo(): React.JSX.Element {
       await api.patch('/v1/portal/driver/profile', {
         firstName,
         lastName,
-        phone,
+        phone: phone.toSend,
         language: selectedLanguage,
         timezone: selectedTimezone,
         themePreference: selectedTheme,
@@ -135,11 +140,18 @@ export function AccountPersonalInfo(): React.JSX.Element {
       if ('proof' in extras || 'phoneVerification' in extras) {
         setPhoneRejection(proofRejection(err));
       }
-      setProfileMsg(getErrorMessage(err, t, 'profile.profileUpdateFailed'));
+      if (
+        getApiErrorCode(err) === 'VALIDATION_ERROR' &&
+        getApiErrorFieldDetails(err)['phone'] != null
+      ) {
+        setPhoneServerError(true);
+      } else setProfileMsg(getErrorMessage(err, t, 'profile.profileUpdateFailed'));
     } finally {
       setProfileLoading(false);
     }
   }
+
+  const phoneError = (hasSubmitted && phone.invalid) || phoneServerError;
 
   return (
     <form onSubmit={(e) => void handleProfileUpdate(e)} className="space-y-4">
@@ -187,14 +199,20 @@ export function AccountPersonalInfo(): React.JSX.Element {
         </label>
         <Input
           id="acctPhone"
-          value={phone}
+          type="tel"
+          value={phone.value}
+          aria-invalid={phoneError ? true : undefined}
+          className={phoneError ? 'border-destructive' : ''}
           onChange={(e) => {
-            setPhone(e.target.value);
+            phone.onChange(e.target.value);
+            setPhoneServerError(false);
           }}
+          onBlur={phone.onBlur}
         />
-        {phoneNeedsProof && mfaStatus != null && (
+        {phoneError && <p className="text-xs text-destructive">{t('validation.phone')}</p>}
+        {phoneNeedsProof && mfaStatus != null && !phone.invalid && (
           <PhoneChangeProof
-            phone={phone}
+            phone={phone.toSend}
             status={mfaStatus}
             onChange={onPhoneExtras}
             rejection={phoneRejection}

@@ -34,10 +34,14 @@ export function readPhoneInput(value: string | null | undefined): PhoneInput {
   return phone == null ? { kind: 'invalid' } : { kind: 'number', phone };
 }
 
-/** The 400 reply of a phone number that does not parse. */
+const INVALID_PHONE_MESSAGE =
+  'Enter a valid phone number, with its country code (such as +49 151 23456789)';
+
+/** The 400 reply of a phone number that does not parse; `details` names the field for forms. */
 export const INVALID_PHONE_REPLY = {
-  error: 'Enter a valid phone number, with its country code (such as +49 151 23456789)',
+  error: INVALID_PHONE_MESSAGE,
   code: 'VALIDATION_ERROR',
+  details: { phone: INVALID_PHONE_MESSAGE },
 } as const;
 
 /** The value to store for a read phone input (undefined: leave it). */

@@ -662,6 +662,7 @@ async function seed(): Promise<void> {
     'invoice.epcQrEnabled': true,
     'invoice.paymentQrFallback': '',
     'invoice.attachPdfToDriverEmail': false,
+    'invoice.einvoiceDefaultFormat': '',
     'fleet.invoiceRunDay': 1,
     // Every generated PDF: '' is the default EVtivity logo; '' as a footer prints none.
     'pdf.logo': '',

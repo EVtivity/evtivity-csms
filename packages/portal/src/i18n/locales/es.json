@@ -1125,7 +1125,7 @@
     "INVOICE_NUMBERING_INVALID": "El patrón de numeración de la plantilla de factura ya no es válido, por lo que no se emitió ninguna factura. Abra la plantilla y guárdela con un patrón de numeración válido.",
     "INVOICE_RULES_MISSING": "A la plantilla de factura le falta lo que exigen las reglas de factura de su país, por lo que no se emitió ninguna factura. Abra la plantilla y revise su lista de reglas.",
     "EINVOICE_DATA_INCOMPLETE": "No se pudo crear la factura electrónica porque faltan datos obligatorios, por ejemplo el código de país, la dirección o el NIF-IVA del vendedor o del destinatario. La factura en PDF no se ve afectada.",
-    "EINVOICE_NOT_AVAILABLE": "Esta factura no tiene factura electrónica en ese formato.",
+    "EINVOICE_NOT_AVAILABLE": "Esta factura no tiene factura electrónica.",
     "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "La inversión del sujeto pasivo necesita el NIF-IVA de la flota. Introduzca el NIF-IVA y active después la inversión del sujeto pasivo.",
     "INVOICE_TEMPLATE_ARCHIVED": "La plantilla de factura está archivada. Restáurela antes de modificarla.",
     "INVOICE_TEMPLATE_IN_USE": "La plantilla de factura es la predeterminada, una plantilla del sistema o está asignada a una flota o conductor, por lo que no se puede archivar.",
@@ -1145,6 +1145,8 @@
     "required": "Este campo es obligatorio",
     "email": "Ingrese una dirección de correo electrónico válida",
     "minLength": "Debe tener al menos {{min}} caracteres",
+    "maxLength": "Debe tener como máximo {{max}} caracteres",
+    "phone": "Ingrese un número de teléfono válido. Un número sin código de país recibe el código del país de la empresa, por ejemplo +49 151 23456789.",
     "passwordNeeds": "La contraseña necesita:",
     "passwordMissing": "La contraseña necesita {{rules}}.",
     "passwordRuleMet": "cumplido",
@@ -1791,14 +1793,6 @@
     "createAndJoin": "Crear cuenta y unirse",
     "firstNameRequired": "Introduzca su nombre.",
     "lastNameRequired": "Introduzca su apellido."
-  },
-  "einvoice": {
-    "title": "Facturas electrónicas",
-    "description": "Reciba cada una de sus facturas también como factura electrónica: un PDF con los datos de la factura dentro, que el software de contabilidad puede leer.",
-    "optIn": "Enviarme facturas electrónicas",
-    "help": "Se aplica a las facturas emitidas a partir de ahora. La factura electrónica se descarga en la página de la factura.",
-    "updated": "Ajuste de factura electrónica guardado",
-    "updateFailed": "No se pudo guardar el ajuste de factura electrónica"
   },
   "legal": {
     "title": "Información legal",

@@ -13,7 +13,7 @@ import { AppError } from '@evtivity/lib';
 import { creditNoteError, insertNumbered } from './invoice.service.js';
 import type { InvoiceWithLineItems } from './invoice.service.js';
 import { assertInvoiceRulesMet } from './invoice-rules-guard.js';
-import { generateIssuedEInvoice } from './einvoice-store.js';
+import { decidedEInvoiceFormat, generateIssuedEInvoice } from './einvoice-store.js';
 import { ensureInvoiceSnapshot, writeCreditNoteSnapshot } from './invoice-snapshot.js';
 import { resolveTemplateRevision } from './invoice-template.service.js';
 
@@ -179,7 +179,7 @@ export async function creditInvoice(
 
     const creditedSnapshot = await ensureInvoiceSnapshot(before, tx);
     const snapshot = await writeCreditNoteSnapshot(tx, creditNote, creditedSnapshot, revision);
-    decided.einvoice = snapshot.einvoice != null;
+    decided.einvoice = decidedEInvoiceFormat(snapshot) != null;
     assertInvoiceRulesMet({
       invoiceId: creditNote.id,
       invoiceNumber,

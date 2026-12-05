@@ -32,6 +32,7 @@ import { ApiError } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { invoiceDiscountTotals, isDiscountedLine, lineListNet } from '@/lib/invoice-discount';
 import { getErrorMessage } from '@/lib/error-message';
+import { printPdf } from '@/lib/print-pdf';
 import { formatCents, formatTaxPercent } from '@/lib/formatting';
 import { describeInvoiceLine } from '@/lib/invoice-lines';
 import { formatPeriodMonth, groupLinesByDriver, readBillTo } from '@/lib/fleet-invoice';
@@ -130,12 +131,17 @@ const CREDIT_REASON_MAX = 500;
 const HEADER_ACTION_CLASS = 'h-11 grow sm:h-10 sm:grow-0';
 const PAYMENT_REFERENCE_MAX = 200;
 
-async function downloadInvoicePdf(invoice: { id: string; invoiceNumber: string }): Promise<void> {
+/** The invoice PDF, the same file the Download and Print buttons use. */
+async function fetchInvoicePdf(invoice: { id: string }): Promise<Blob> {
   const res = await fetch(`${API_BASE_URL}/v1/invoices/${invoice.id}/pdf`, {
     credentials: 'include',
   });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-  const blob = await res.blob();
+  return res.blob();
+}
+
+async function downloadInvoicePdf(invoice: { id: string; invoiceNumber: string }): Promise<void> {
+  const blob = await fetchInvoicePdf(invoice);
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
   link.download = `${invoice.invoiceNumber}.pdf`;
@@ -171,20 +177,6 @@ export function InvoiceDetail(): React.JSX.Element {
     queryKey: ['invoices', id],
     queryFn: () => api.get<InvoiceDetailData>(`/v1/invoices/${id ?? ''}`),
     enabled: id != null,
-  });
-
-  // Public branding (company.* without the prefix), readable without settings permissions.
-  const { data: branding } = useQuery({
-    queryKey: ['branding'],
-    queryFn: () => api.get<Record<string, string>>('/v1/portal/branding'),
-  });
-  const companyName =
-    branding?.['name'] != null && branding['name'] !== '' ? branding['name'] : 'EVtivity';
-  // The logo the invoice PDF draws (pdf.logo or the default), shown only when printed.
-  const { data: printLogo } = useQuery({
-    queryKey: ['invoice-print-logo'],
-    queryFn: () => api.get<{ logo: string }>('/v1/invoices/print-logo'),
-    staleTime: 60_000,
   });
 
   const voidMutation = useMutation({
@@ -335,6 +327,14 @@ export function InvoiceDetail(): React.JSX.Element {
     });
   }
 
+  function handlePrint(): void {
+    void fetchInvoicePdf(invoice)
+      .then(printPdf)
+      .catch((err: unknown) => {
+        toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      });
+  }
+
   function renderLine(item: InvoiceLineItem, index: number): React.JSX.Element {
     const row = (
       <TableRow
@@ -422,23 +422,14 @@ export function InvoiceDetail(): React.JSX.Element {
               `invoices.status.${invoice.status}` as never,
             )}
           </Badge>
-          <div className="print-hidden ml-auto">
+          <div className="ml-auto">
             {!isFleetUser && (
               <EntityNavButtons resource="invoices" basePath="/invoices" currentId={id} />
             )}
           </div>
         </div>
-        <div
-          className="print-hidden flex flex-wrap items-start gap-2"
-          data-testid="invoice-actions"
-        >
-          <Button
-            variant="outline"
-            className={HEADER_ACTION_CLASS}
-            onClick={() => {
-              window.print();
-            }}
-          >
+        <div className="flex flex-wrap items-start gap-2" data-testid="invoice-actions">
+          <Button variant="outline" className={HEADER_ACTION_CLASS} onClick={handlePrint}>
             <Printer className="mr-2 h-4 w-4" />
             {t('invoices.print')}
           </Button>
@@ -610,16 +601,7 @@ export function InvoiceDetail(): React.JSX.Element {
 
       <EInvoiceCard invoice={invoice} einvoice={data.einvoice} />
 
-      <div className="invoice-print-area space-y-6">
-        {printLogo != null && (
-          <img
-            src={printLogo.logo}
-            alt={companyName}
-            data-testid="invoice-print-logo"
-            className="print-only h-12 w-auto max-w-[200px] object-contain"
-          />
-        )}
-
+      <div className="space-y-6">
         <Card>
           <CardHeader>
             <CardTitle>
@@ -958,7 +940,7 @@ export function InvoiceDetail(): React.JSX.Element {
       </div>
 
       {canReadAudit && (
-        <section className="print-hidden rounded-lg border bg-card text-card-foreground shadow-xs">
+        <section className="rounded-lg border bg-card text-card-foreground shadow-xs">
           <h2>
             <button
               type="button"

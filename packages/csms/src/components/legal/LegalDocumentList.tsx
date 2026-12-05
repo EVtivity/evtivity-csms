@@ -12,7 +12,7 @@ import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { RestoreIconButton } from '@/components/restore-icon-button';
 import { RetireIconButton } from '@/components/retire-icon-button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible } from '@/components/ui/collapsible';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
@@ -56,7 +56,8 @@ export function LegalDocumentList({
   const active = documents.filter((doc) => doc.archivedAt == null);
   const archived = documents.filter((doc) => doc.archivedAt != null);
   const atLimit = active.length >= LEGAL_DOCUMENT_ACTIVE_LIMIT;
-  const nameOf = (doc: LegalDocumentSummary): string => legalDocumentName(doc.names, i18n.language);
+  const nameOf = (doc: LegalDocumentSummary): string =>
+    legalDocumentName(doc.names, i18n.language, doc.key);
 
   function invalidate(): void {
     void queryClient.invalidateQueries({ queryKey: LEGAL_DOCUMENTS_KEY });
@@ -94,7 +95,10 @@ export function LegalDocumentList({
     <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle>{t('legalDocuments.documents.title')}</CardTitle>
+          <div className="space-y-1.5">
+            <CardTitle>{t('legalDocuments.documents.title')}</CardTitle>
+            <CardDescription>{t('legalDocuments.description')}</CardDescription>
+          </div>
           {canWrite && (
             <CreateButton
               label={t('legalDocuments.documents.add')}
@@ -251,7 +255,12 @@ export function LegalDocumentList({
 
       {canWrite && (
         <>
-          <LegalDocumentAddDialog open={adding} onOpenChange={setAdding} onCreated={onOpen} />
+          <LegalDocumentAddDialog
+            open={adding}
+            onOpenChange={setAdding}
+            onCreated={onOpen}
+            takenKeys={documents.map((doc) => doc.key)}
+          />
           <ConfirmDialog
             open={archiving != null}
             onOpenChange={(open) => {

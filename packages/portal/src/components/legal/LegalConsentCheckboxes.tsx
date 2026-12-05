@@ -42,16 +42,18 @@ export function LegalConsentCheckboxes({
         return (
           <div key={doc.key} className="space-y-1">
             <div className="flex items-start gap-2">
-              <Checkbox
-                id={id}
-                className="mt-0.5"
-                checked={checked.has(doc.versionId)}
-                error={missing}
-                aria-invalid={missing ? true : undefined}
-                onChange={(e) => {
-                  onChange(doc.versionId, e.target.checked);
-                }}
-              />
+              {/* Centers the box on the first label line; Checkbox takes no layout classes. */}
+              <span className="flex h-5 shrink-0 items-center">
+                <Checkbox
+                  id={id}
+                  checked={checked.has(doc.versionId)}
+                  error={missing}
+                  aria-invalid={missing ? true : undefined}
+                  onChange={(e) => {
+                    onChange(doc.versionId, e.target.checked);
+                  }}
+                />
+              </span>
               <label htmlFor={id} className="text-sm leading-5">
                 {doc.requirement === 'accept'
                   ? t('legal.acceptPrefix')

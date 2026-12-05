@@ -127,7 +127,7 @@
   {
     "path": "/docs/csms/e-invoicing",
     "title": "E-Invoicing",
-    "description": "Structured EN 16931 e-invoices (ZUGFeRD, Factur-X, XRechnung, Peppol BIS, PINT) made from issued invoices, sent by email and offered for download."
+    "description": "Structured EN 16931 e-invoices (ZUGFeRD, Factur-X, XRechnung, Peppol BIS, PINT) in one default format, made from issued invoices, sent by email and offered for download."
   },
   {
     "path": "/docs/csms/firmware-updates",

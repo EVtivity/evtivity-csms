@@ -1067,10 +1067,10 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DRIVER_CREATE_FAILED: 'Failed to create driver',
   DRIVER_ERASED: 'The driver was erased',
   DRIVER_HAS_ACTIVE_SESSION: 'The driver has an active charging session',
-  DRIVER_HAS_OPEN_PAYMENT_HOLD:
-    'A payment of the driver is still open. Try again once it is settled.',
-  DRIVER_HAS_UNPAID_BALANCE: 'The driver has an unpaid invoice',
-  DRIVER_HAS_UNSETTLED_CHARGES: 'The driver has charges that are not settled yet',
+  DRIVER_HAS_OPEN_PAYMENT_HOLD: 'A payment is still open. Try again once it is settled.',
+  DRIVER_HAS_UNPAID_BALANCE: 'You have an unpaid invoice. Pay it before you delete your account.',
+  DRIVER_HAS_UNSETTLED_CHARGES:
+    'Some of your charges are not settled yet. Delete your account once they are paid.',
   DRIVER_INACTIVE: 'Driver is inactive',
   DRIVER_NOT_FLEET_MEMBER: 'The driver is no longer a member of the fleet',
   DRIVER_NOT_FOUND: 'Driver not found',
@@ -1085,7 +1085,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DUPLICATE_STATION_ID: 'Station ID already exists',
   EINVOICE_DATA_INCOMPLETE:
     'The e-invoice could not be created because required data is missing, for example the country code, address or VAT ID of the seller or recipient. The PDF invoice is not affected.',
-  EINVOICE_NOT_AVAILABLE: 'This invoice has no e-invoice in that format.',
+  EINVOICE_NOT_AVAILABLE: 'This invoice has no e-invoice.',
   ELECTRICITY_RATE_NOT_FOUND: 'Electricity rate not found',
   EMAID_PREFIX_NOT_CONFIGURED: 'Set the eMAID country code and provider ID first',
   EMAIL_NOT_CONFIGURED: 'Email provider not configured',

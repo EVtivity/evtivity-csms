@@ -80,7 +80,7 @@ const createBadRequest = badRequestWith(
           .array(z.string())
           .optional()
           .describe(
-            'key_invalid, key_reserved, key_taken, name_english_required or name_too_long:<language>',
+            'key_invalid, key_reserved, key_taken, name_required or name_too_long:<language>',
           ),
         limit: z.number().int().optional().describe('With LEGAL_DOCUMENT_LIMIT: the limit'),
       })
@@ -135,7 +135,7 @@ export function legalDocumentSetRoutes(app: FastifyInstance): void {
         await reply.status(400).send({
           error: reserved
             ? `The key ${body.key} is reserved for the public page of a system document`
-            : 'The document needs a valid key and an English name',
+            : 'The document needs a valid key and a name in at least one language',
           code: 'VALIDATION_ERROR',
           details: { problems },
         });

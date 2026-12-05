@@ -49,7 +49,7 @@ describe('resolveAuditEntityNames', () => {
     expect(rows.map((r) => r.entityName)).toEqual(['Downtown Garage', 'Downtown Garage', 'CS-001']);
   });
 
-  it('legal_document resolves by document id to the English name, else the key (AZ15-L1)', async () => {
+  it('legal_document resolves by document id to the English name, else the first name, else the key (AZ15-L1)', async () => {
     execute.mockResolvedValueOnce([{ id: 'ldc_abc123def456', name: 'Charging Rules' }]);
     const rows = [
       row('legal_document', 'ldc_abc123def456', { entityIdSnapshot: 'charging_rules' }),
@@ -58,7 +58,9 @@ describe('resolveAuditEntityNames', () => {
     expect(rows[0]?.entityName).toBe('Charging Rules');
     const query = new PgDialect().sqlToQuery(execute.mock.calls[0]?.[0] as SQL);
     expect(query.sql).toContain('FROM legal_documents WHERE id IN');
-    expect(query.sql).toContain("COALESCE(NULLIF(names->>'en', ''), key)");
+    expect(query.sql.replace(/\s+/g, ' ')).toContain(
+      "COALESCE(NULLIF(btrim(names->>'en'), ''), NULLIF(btrim(names->>'de'), ''), NULLIF(btrim(names->>'es'), ''), NULLIF(btrim(names->>'zh'), ''), NULLIF(btrim(names->>'zh-TW'), ''), key)",
+    );
     expect(query.sql).not.toMatch(/\btype\b/);
     expect(query.params).toEqual(['ldc_abc123def456']);
   });

@@ -4,9 +4,9 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Save, Send, Trash2 } from 'lucide-react';
+import { RefreshCw, Send, Trash2 } from 'lucide-react';
 import { isUiLanguage, type UiLanguage } from '@evtivity/lib/languages';
-import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveButton } from '@/components/save-button';
 import { SavedMessage, useSavedToast } from '@/components/saved-message';
 import { WysiwygEditor } from '@/components/wysiwyg-editor';
 import { Button } from '@/components/ui/button';
@@ -198,22 +198,14 @@ export function LegalDraftEditor({
 
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
+            <SaveButton
               type="button"
-              variant="outline"
-              className="relative gap-1.5"
-              disabled={save.isPending}
+              isPending={save.isPending}
+              label={t('legalDocuments.editor.saveDraft')}
               onClick={() => {
                 save.mutate(values);
               }}
-            >
-              <ButtonPendingLabel pending={save.isPending}>
-                <span className="inline-flex items-center gap-1.5">
-                  <Save className="h-4 w-4" />
-                  {t('legalDocuments.editor.saveDraft')}
-                </span>
-              </ButtonPendingLabel>
-            </Button>
+            />
             {doc.hasDraft && (
               <Button
                 type="button"

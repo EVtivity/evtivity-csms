@@ -138,21 +138,31 @@ describe('legal document set routes', () => {
       expect(published).toEqual(ANNOUNCED);
     });
 
-    it('refuses a key that is not a lower-case slug and names without English', async () => {
+    it('refuses a key that is not a lower-case slug and names in no language', async () => {
       for (const key of ['Charging Rules', 'rules--x', '9rules', 'a']) {
         const res = await inject('POST', '/legal-documents', { key, names: { en: 'R' } });
         expect(res.statusCode).toBe(400);
       }
-      const noEnglish = await inject('POST', '/legal-documents', {
-        key: 'charging-rules',
-        names: { de: 'Laderegeln' },
-      });
-      expect(noEnglish.statusCode).toBe(400);
-      expect(noEnglish.json()).toMatchObject({
-        code: 'VALIDATION_ERROR',
-        details: { problems: ['name_english_required'] },
-      });
+      for (const names of [{}, { en: '  ', de: '' }]) {
+        const noName = await inject('POST', '/legal-documents', { key: 'charging-rules', names });
+        expect(noName.statusCode).toBe(400);
+        expect(noName.json()).toMatchObject({
+          code: 'VALIDATION_ERROR',
+          details: { problems: ['name_required'] },
+        });
+      }
       expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a document with only a German name', async () => {
+      const res = await inject('POST', '/legal-documents', {
+        key: 'hausordnung',
+        names: { de: 'Hausordnung' },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(mocks.create).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'hausordnung', names: { de: 'Hausordnung' } }),
+      );
     });
 
     it('answers 400 LEGAL_DOCUMENT_LIMIT with the limit when 20 documents are active', async () => {

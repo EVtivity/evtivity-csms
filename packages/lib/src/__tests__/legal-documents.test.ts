@@ -58,19 +58,30 @@ describe('legal documents', () => {
     expect(legalTemplateFor('privacy_policy')).toEqual(defaultLegalTexts('privacy_policy'));
   });
 
-  it('requires an English name, trims names and refuses a name over the limit', () => {
+  it('requires a name in any one language, trims names and refuses a name over the limit', () => {
     expect(normalizeLegalNames({ en: ' Rules ', de: '  ' })).toEqual({ en: 'Rules' });
     expect(legalNamesProblems({ en: 'Rules' })).toEqual([]);
-    expect(legalNamesProblems({ de: 'Regeln' })).toEqual(['name_english_required']);
+    expect(legalNamesProblems({ de: 'Regeln' })).toEqual([]);
+    expect(legalNamesProblems({ 'zh-TW': '規則' })).toEqual([]);
+    expect(legalNamesProblems({})).toEqual(['name_required']);
+    expect(legalNamesProblems({ en: '  ', de: '' })).toEqual(['name_required']);
     expect(
       legalNamesProblems({ en: 'Rules', es: 'x'.repeat(LEGAL_DOCUMENT_NAME_MAX_LENGTH + 1) }),
     ).toEqual(['name_too_long:es']);
   });
 
-  it('shows the name in the reader language, else English', () => {
-    expect(legalNameFor({ en: 'Rules', de: 'Regeln' }, 'de')).toBe('Regeln');
-    expect(legalNameFor({ en: 'Rules' }, 'zh-TW')).toBe('Rules');
-    expect(legalNameFor(SYSTEM_LEGAL_DOCUMENT_NAMES.privacy_policy, 'zh-TW')).toBe('隱私權政策');
+  it('shows the name in the reader language, else English, else the first, else the key', () => {
+    expect(legalNameFor({ en: 'Rules', de: 'Regeln' }, 'de', 'rules')).toBe('Regeln');
+    expect(legalNameFor({ en: 'Rules', de: 'Regeln' }, 'zh-TW', 'rules')).toBe('Rules');
+    expect(legalNameFor({ en: 'Rules' }, 'zh-TW', 'rules')).toBe('Rules');
+    // Without English: the first name in language order (en, de, es, zh, zh-TW).
+    expect(legalNameFor({ zh: '规则', es: 'Reglas' }, 'de', 'rules')).toBe('Reglas');
+    expect(legalNameFor({ 'zh-TW': '規則' }, 'en', 'rules')).toBe('規則');
+    expect(legalNameFor({ en: '  ' }, 'en', 'rules')).toBe('rules');
+    expect(legalNameFor({}, 'de', 'rules')).toBe('rules');
+    expect(
+      legalNameFor(SYSTEM_LEGAL_DOCUMENT_NAMES.privacy_policy, 'zh-TW', 'privacy_policy'),
+    ).toBe('隱私權政策');
   });
 
   it('drops blank languages and keeps the language order', () => {

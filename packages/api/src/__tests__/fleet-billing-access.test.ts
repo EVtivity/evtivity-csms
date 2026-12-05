@@ -105,12 +105,9 @@ describe('refuseSiteRestrictedFleetMembership', () => {
 });
 
 describe('fleet manager profile fields', () => {
-  it('lets a fleet manager choose the e-invoice, never reverse charge', () => {
+  it('lets a fleet manager set the e-invoice buyer reference, never reverse charge', () => {
     expect(
-      fieldsOutsideFleetManagerProfile({
-        einvoiceFormat: 'xrechnung_cii',
-        einvoiceBuyerReference: '04011000-12345-34',
-      }),
+      fieldsOutsideFleetManagerProfile({ einvoiceBuyerReference: '04011000-12345-34' }),
     ).toEqual([]);
     expect(fieldsOutsideFleetManagerProfile({ reverseCharge: true })).toEqual(['reverseCharge']);
   });

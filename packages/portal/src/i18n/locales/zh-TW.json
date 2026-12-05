@@ -1125,7 +1125,7 @@
     "INVOICE_NUMBERING_INVALID": "發票範本的編號格式已無效，因此未開立發票。請開啟範本並以有效的編號格式儲存。",
     "INVOICE_RULES_MISSING": "發票範本缺少其所在國家發票規則要求的內容，因此未開立發票。請開啟範本並查看其規則清單。",
     "EINVOICE_DATA_INCOMPLETE": "由於缺少必填資料（例如賣方或買受人的國家代碼、地址或加值稅號），無法產生電子發票。PDF 發票不受影響。",
-    "EINVOICE_NOT_AVAILABLE": "此發票沒有該格式的電子發票。",
+    "EINVOICE_NOT_AVAILABLE": "此發票沒有電子發票。",
     "FLEET_REVERSE_CHARGE_NEEDS_VAT_ID": "反向課稅需要車隊的加值稅號。請先填寫加值稅號，再開啟反向課稅。",
     "INVOICE_TEMPLATE_ARCHIVED": "發票範本已封存。請先還原再修改。",
     "INVOICE_TEMPLATE_IN_USE": "該發票範本是預設範本、系統範本或已指派給車隊或駕駛員，無法封存。",
@@ -1145,6 +1145,8 @@
     "required": "此欄位為必填項",
     "email": "請輸入有效的電子郵件",
     "minLength": "至少需要 {{min}} 個字元",
+    "maxLength": "最多 {{max}} 個字元",
+    "phone": "請輸入有效的電話號碼。沒有國碼的號碼會使用公司所在國家的國碼，例如 +49 151 23456789。",
     "passwordNeeds": "密碼要求：",
     "passwordMissing": "密碼不符合以下要求：{{rules}}",
     "passwordRuleMet": "已符合",
@@ -1790,14 +1792,6 @@
     "createAndJoin": "建立帳戶並加入",
     "firstNameRequired": "請輸入您的名字。",
     "lastNameRequired": "請輸入您的姓氏。"
-  },
-  "einvoice": {
-    "title": "電子發票",
-    "description": "每張發票同時以電子發票形式提供：內含發票資料的 PDF，會計軟體可以讀取。",
-    "optIn": "寄送電子發票給我",
-    "help": "適用於從現在起開立的發票。電子發票可在發票頁面下載。",
-    "updated": "電子發票設定已儲存",
-    "updateFailed": "無法儲存電子發票設定"
   },
   "legal": {
     "title": "法律資訊",

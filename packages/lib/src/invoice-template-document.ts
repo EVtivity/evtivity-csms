@@ -350,6 +350,8 @@ export const invoiceTemplateDocumentSchema = z
       }),
     description: descriptionSchema,
     rulesProfile: z.enum(INVOICE_RULES_CHOICES),
+    // Default false: documents saved before the fold marks option parse unchanged.
+    printFoldMarks: z.boolean().default(false),
   })
   .strict();
 
@@ -453,7 +455,13 @@ export function newCustomInvoiceColumn(): InvoiceCustomColumn {
 /** The version 2 fields as version 1 printed them. */
 function versionTwoDefaults(): Pick<
   InvoiceTemplateDocument,
-  'pageNumber' | 'sellerFields' | 'recipientFields' | 'numbering' | 'description' | 'rulesProfile'
+  | 'pageNumber'
+  | 'sellerFields'
+  | 'recipientFields'
+  | 'numbering'
+  | 'description'
+  | 'rulesProfile'
+  | 'printFoldMarks'
 > {
   return {
     description: {
@@ -465,6 +473,7 @@ function versionTwoDefaults(): Pick<
     sellerFields: DEFAULT_SELLER_FIELDS.map((f) => ({ ...f })),
     recipientFields: DEFAULT_RECIPIENT_FIELDS.map((f) => ({ ...f })),
     rulesProfile: 'auto',
+    printFoldMarks: false,
   };
 }
 

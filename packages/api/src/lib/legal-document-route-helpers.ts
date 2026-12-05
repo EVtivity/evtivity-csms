@@ -24,7 +24,7 @@ export const keyParams = z.object({
     ),
 });
 
-/** A document name per portal language; English is required. */
+/** A document name per portal language; at least one language holds a name. */
 export const namesSchema = z
   .object(
     Object.fromEntries(
@@ -34,11 +34,13 @@ export const namesSchema = z
           .string()
           .max(LEGAL_DOCUMENT_NAME_MAX_LENGTH)
           .optional()
-          .describe(`Name in ${lang}; leave out or empty to show the English name`),
+          .describe(`Name in ${lang}; leave out or empty to show another language's name`),
       ]),
     ),
   )
-  .describe('The document name per portal language (en, de, es, zh, zh-TW); English is required');
+  .describe(
+    'The document name per portal language (en, de, es, zh, zh-TW); at least one language is required',
+  );
 
 export const namesItem = z
   .record(z.string(), z.string())

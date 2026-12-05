@@ -27,6 +27,10 @@ vi.mock('@/lib/api', () => {
     ApiError,
     getApiErrorCode: (err: unknown) =>
       err instanceof ApiError ? ((err.body as { code?: string } | null)?.code ?? null) : null,
+    getApiErrorFieldDetails: (err: unknown) =>
+      err instanceof ApiError
+        ? ((err.body as { details?: Record<string, string> } | null)?.details ?? {})
+        : {},
   };
 });
 
@@ -533,6 +537,72 @@ describe('Register', () => {
           }),
         );
       });
+    });
+  });
+
+  describe('phone number', () => {
+    // Every GET answers the features, and the branding the company country.
+    function mockCountry(country: string): void {
+      getMock.mockImplementation((path: string) =>
+        Promise.resolve(
+          path === '/v1/portal/branding'
+            ? { country }
+            : { registrationEnabled: true, recaptchaEnabled: false, recaptchaSiteKey: '' },
+        ),
+      );
+    }
+
+    it('names an invalid phone number at the field and sends nothing', async () => {
+      mockCountry('US');
+      await renderPage();
+      fill('Abcdefghijk1');
+      fireEvent.change(screen.getByLabelText('auth.phoneOptional'), {
+        target: { value: '123-123-1231' },
+      });
+      await submitWhenReady();
+      expect(await screen.findByText('validation.phone')).toBeTruthy();
+      expect(screen.getByLabelText('auth.phoneOptional').getAttribute('aria-invalid')).toBe('true');
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it('gives a national number the company country code and sends it in E.164', async () => {
+      mockCountry('DE');
+      registerMock.mockResolvedValue(undefined);
+      await renderPage();
+      fill('Abcdefghijk1');
+      const field = screen.getByLabelText<HTMLInputElement>('auth.phoneOptional');
+      await waitFor(() => {
+        fireEvent.change(field, { target: { value: '030 1234567' } });
+        fireEvent.blur(field);
+        expect(field.value).toBe('+49 30 1234567');
+      });
+      await submitWhenReady();
+      await waitFor(() => {
+        expect(registerMock).toHaveBeenCalledWith(
+          expect.objectContaining({ phone: '+49301234567' }),
+        );
+      });
+    });
+
+    it('shows a phone number the server refused at the field, not the generic error', async () => {
+      mockCountry('US');
+      registerMock.mockRejectedValue(
+        new ApiError(400, {
+          error: 'Enter a valid phone number',
+          code: 'VALIDATION_ERROR',
+          details: { phone: 'Enter a valid phone number' },
+        }),
+      );
+      await renderPage();
+      fill('Abcdefghijk1');
+      await submitWhenReady();
+      expect(await screen.findByText('validation.phone')).toBeTruthy();
+      expect(screen.queryByText('translated:errors.VALIDATION_ERROR')).toBeNull();
+      // An edit of the number clears the refusal.
+      fireEvent.change(screen.getByLabelText('auth.phoneOptional'), {
+        target: { value: '+1 201 555 0123' },
+      });
+      expect(screen.queryByText('validation.phone')).toBeNull();
     });
   });
 });

@@ -75,8 +75,8 @@ export async function invoiceEmailBrandingOrDefault(
 /**
  * What a driver invoice or credit note email (invoice.Sent, invoice.CreditNote)
  * carries beyond its text: the branding, the PDF when the
- * invoice.attachPdfToDriverEmail setting is on, and the e-invoice decided at
- * issue for a driver who opted in (security review PP-I1; a ZUGFeRD file is the
+ * invoice.attachPdfToDriverEmail setting is on, and the e-invoice frozen at
+ * issue in the default format (security review PP-I1; a ZUGFeRD file is the
  * PDF too). A PDF that cannot be rendered fails the send, so the email never
  * goes out without the PDF it promises; an e-invoice that cannot be made is
  * left out with an error log.

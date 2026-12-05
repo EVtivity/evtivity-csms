@@ -88,10 +88,6 @@ vi.mock('@evtivity/services/invoice-pdf.service', () => ({
   generateInvoicePdf: vi.fn(),
 }));
 
-vi.mock('@evtivity/services/pdf-branding', () => ({
-  loadPdfBranding: vi.fn(),
-}));
-
 vi.mock('@evtivity/services/template-dirs', () => ({ ALL_TEMPLATES_DIRS: [] }));
 vi.mock('@evtivity/services/fleet-invoice-notice', () => ({
   sendAccountInvoiceEmail: vi.fn().mockResolvedValue({ status: 'sent', recipients: 1 }),
@@ -130,11 +126,9 @@ import {
 import { creditInvoice } from '@evtivity/services/credit-note.service';
 import { sendAccountInvoiceEmail } from '@evtivity/services/fleet-invoice-notice';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
-import { loadPdfBranding } from '@evtivity/services/pdf-branding';
 import { wasInvoiceSent, writeInvoiceSentAudit } from '@evtivity/services/invoice-audit';
 import { registerAuth } from '../plugins/auth.js';
 import { invoiceRoutes } from '../routes/invoices.js';
-import { resetFleetScopeMock, setMockUserAccess } from './helpers/fleet-scope-mock.js';
 
 function invoiceRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -934,94 +928,8 @@ describe('POST /invoices/:id/send', () => {
   });
 });
 
-describe('GET /invoices/print-logo', () => {
-  let app: FastifyInstance;
-  let token: string;
-
-  // PNG and JPEG file signatures, enough for the data URI type.
-  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
-
-  beforeAll(async () => {
-    app = await buildApp();
-    token = app.jwt.sign({ userId: 'usr_000000000001', roleId: 'rol_000000000001' });
-  });
-
-  afterAll(async () => {
-    userSiteIds = null;
-    await app.close();
-  });
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    heldPermissions = new Set(['payments:read']);
-    userSiteIds = null;
-  });
-
-  function getLogo() {
-    return app.inject({
-      method: 'GET',
-      url: '/invoices/print-logo',
-      headers: { authorization: `Bearer ${token}` },
-    });
-  }
-
-  it('returns the PDF logo as a PNG data URI, behind payments:read', async () => {
-    vi.mocked(loadPdfBranding).mockResolvedValue({ logo: PNG, isDefaultLogo: true, footer: '' });
-
-    const res = await getLogo();
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ logo: `data:image/png;base64,${PNG.toString('base64')}` });
-    expect(authorizedPermissions.has('payments:read')).toBe(true);
-    expect(getInvoice).not.toHaveBeenCalled();
-  });
-
-  it('keeps a JPEG logo a JPEG', async () => {
-    vi.mocked(loadPdfBranding).mockResolvedValue({ logo: JPEG, isDefaultLogo: false, footer: '' });
-
-    const res = await getLogo();
-
-    expect(res.json()).toEqual({ logo: `data:image/jpeg;base64,${JPEG.toString('base64')}` });
-  });
-
-  it('answers 403 without payments:read', async () => {
-    heldPermissions = new Set();
-
-    const res = await getLogo();
-
-    expect(res.statusCode).toBe(403);
-    expect(loadPdfBranding).not.toHaveBeenCalled();
-  });
-
-  it('answers 404 INVOICE_NOT_FOUND for a site-restricted user', async () => {
-    userSiteIds = ['sit_000000000001'];
-
-    const res = await getLogo();
-
-    expect(res.statusCode).toBe(404);
-    expect(res.json()).toEqual({ error: 'Invoice not found', code: 'INVOICE_NOT_FOUND' });
-    expect(loadPdfBranding).not.toHaveBeenCalled();
-  });
-
-  it('gives a fleet user the logo, so its fleet invoices print', async () => {
-    // A fleet user has no sites.
-    userSiteIds = [];
-    setMockUserAccess('usr_000000000001', { kind: 'fleets', fleetIds: ['flt_000000000001'] });
-    vi.mocked(loadPdfBranding).mockResolvedValue({ logo: PNG, isDefaultLogo: true, footer: '' });
-    try {
-      const res = await getLogo();
-
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ logo: `data:image/png;base64,${PNG.toString('base64')}` });
-    } finally {
-      resetFleetScopeMock();
-    }
-  });
-});
-
 describe('invoice routes open to fleet users', () => {
-  it('marks exactly the fleet invoice reads and the print logo as fleet scope', () => {
+  it('marks exactly the fleet invoice reads as fleet scope', () => {
     const scoped: string[] = [];
     const probe = Fastify();
     probe.addHook('onRoute', (route) => {
@@ -1037,7 +945,6 @@ describe('invoice routes open to fleet users', () => {
         'GET /invoices/:id/download',
         'GET /invoices/:id/einvoice',
         'GET /invoices/:id/pdf',
-        'GET /invoices/print-logo',
       ].sort(),
     );
   });

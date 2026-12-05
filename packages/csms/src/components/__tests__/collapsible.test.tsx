@@ -31,6 +31,27 @@ describe('Collapsible', () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
+  it('follows the open state its parent controls', () => {
+    const onOpenChange = vi.fn();
+    const view = render(
+      <Collapsible title="Texts" open={false} onOpenChange={onOpenChange}>
+        <p>fields</p>
+      </Collapsible>,
+    );
+    const trigger = screen.getByRole('button', { name: /Texts/ });
+    fireEvent.click(trigger);
+    // The parent decides: it asked to open, but the prop still says closed.
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(screen.queryByText('fields')).toBeNull();
+    view.rerender(
+      <Collapsible title="Texts" open onOpenChange={onOpenChange}>
+        <p>fields</p>
+      </Collapsible>,
+    );
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('fields')).toBeTruthy();
+  });
+
   it('wraps a long summary under the title instead of cutting it off (375 px phones)', () => {
     render(
       <Collapsible title="Site Context" summary="3 stations offline at detection, 1 now">

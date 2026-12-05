@@ -14,6 +14,7 @@ describe('settingPlace', () => {
     expect(settingPlace('system.timezone')).toEqual(['settings.companyInfo']);
     expect(settingPlace('invoice.epcQrEnabled')).toEqual(['settings.companyInfo']);
     expect(settingPlace('invoice.paymentTermsDays')).toEqual(['settings.payment']);
+    expect(settingPlace('invoice.einvoiceDefaultFormat')).toEqual(['settings.payment']);
     expect(settingPlace('payments.preAuthAmountCents')).toEqual(['settings.payment']);
     expect(settingPlace('security.mfa.required')).toEqual(['settings.security']);
     expect(settingPlace('sso.enabled')).toEqual(['settings.security']);

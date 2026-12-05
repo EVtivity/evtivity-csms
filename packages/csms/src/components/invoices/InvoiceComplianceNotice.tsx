@@ -32,11 +32,7 @@ export function InvoiceComplianceNotice({ problems, scope }: Props): React.JSX.E
   const { t } = useTranslation();
   if (problems.length === 0) return null;
   return (
-    <Alert
-      variant="warning"
-      className="print-hidden items-start"
-      data-testid="invoice-compliance-notice"
-    >
+    <Alert variant="warning" className="items-start" data-testid="invoice-compliance-notice">
       <AlertTriangle className="mt-0.5" />
       <div>
         <AlertTitle>

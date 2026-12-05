@@ -69,7 +69,7 @@ export function LegalDocumentPanel({
 
   const archived = data.archivedAt != null;
   const canWrite = hasWrite && !archived;
-  const name = legalDocumentName(data.names, i18n.language);
+  const name = legalDocumentName(data.names, i18n.language, data.key);
 
   return (
     <div className="space-y-6">

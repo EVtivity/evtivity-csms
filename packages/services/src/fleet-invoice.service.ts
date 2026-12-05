@@ -22,8 +22,6 @@ import {
   parseInvoiceDiscountRule,
 } from '@evtivity/lib';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
-import { isEInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
-import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import {
   insertInvoiceInTransaction,
   reverseChargeLines,
@@ -176,8 +174,7 @@ export interface FleetForInvoice {
   discount?: InvoiceDiscountRule | null;
   /** Reverse charge on the fleet's own invoices, read under the fleet lock. */
   reverseCharge?: boolean;
-  /** The e-invoice choice and buyer reference of the fleet's own invoices. */
-  einvoiceFormat?: EInvoiceFormatChoice;
+  /** The e-invoice buyer reference (BT-10) of the fleet's own invoices. */
   einvoiceBuyerReference?: string | null;
   /** The fleet's registered e-invoice endpoint (Peppol participant id), or null. */
   einvoiceEndpoint?: { scheme: string; id: string } | null;
@@ -515,7 +512,7 @@ async function loadFleet(
     SELECT id, name, billing_legal_name, billing_street, billing_city, billing_state,
            billing_zip, billing_country, billing_tax_id, invoice_language, payment_terms_days,
            invoice_date_mode, invoice_discount_kind, invoice_discount_percent::text AS invoice_discount_percent,
-           invoice_discount_fixed_cents, invoice_discount_label, reverse_charge, einvoice_format,
+           invoice_discount_fixed_cents, invoice_discount_label, reverse_charge,
            einvoice_buyer_reference, einvoice_endpoint_scheme, einvoice_endpoint_id,
            billing_contact_emails[1] AS billing_contact_email
     FROM fleets WHERE id = ${fleetId}
@@ -542,9 +539,6 @@ async function loadFleet(
     invoiceDateMode: row['invoice_date_mode'] === 'period_end' ? 'period_end' : 'run_date',
     discount: discountRuleOfRow(row),
     reverseCharge: row['reverse_charge'] === true,
-    einvoiceFormat: isEInvoiceFormatChoice(row['einvoice_format'])
-      ? row['einvoice_format']
-      : 'auto',
     einvoiceBuyerReference: text('einvoice_buyer_reference'),
     einvoiceEndpoint: endpointOfRow(text('einvoice_endpoint_scheme'), text('einvoice_endpoint_id')),
     billingContactEmail: text('billing_contact_email'),
@@ -1217,7 +1211,6 @@ async function issueAccountInvoice(
             einvoice:
               driver == null
                 ? {
-                    format: fleet.einvoiceFormat ?? 'auto',
                     buyerReference: fleet.einvoiceBuyerReference ?? null,
                     buyerEndpoint: fleet.einvoiceEndpoint ?? null,
                     buyerEmail: fleet.billingContactEmail ?? null,

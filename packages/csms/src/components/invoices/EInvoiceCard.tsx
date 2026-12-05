@@ -4,23 +4,21 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download } from 'lucide-react';
-import { EINVOICE_FORMATS } from '@evtivity/lib/einvoice-countries';
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { getErrorMessage } from '@/lib/error-message';
 
-/** The e-invoice an issue decided on, as GET /v1/invoices/:id answers it. */
+/** The e-invoice frozen at issue, as GET /v1/invoices/:id answers it. */
 export interface InvoiceEInvoice {
   format: EInvoiceFormat;
   status: 'ready' | 'missing';
-  reason: 'mandate' | 'choice';
+  /** `mandate` and `choice` name the decisions of invoices issued by earlier builds. */
+  reason: 'default' | 'mandate' | 'choice';
 }
 
 export interface EInvoiceCardProps {
@@ -33,12 +31,12 @@ function fileNameOf(res: Response, fallback: string): string {
   return /filename="([^"]+)"/.exec(header)?.[1] ?? fallback;
 }
 
-/** Downloads the stored e-invoice of an invoice in a format (made on the first download). */
+/** Downloads the e-invoice frozen on an invoice at issue (made on the first download). */
 export async function downloadEInvoice(
   invoice: { id: string; invoiceNumber: string },
   format: EInvoiceFormat,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/v1/invoices/${invoice.id}/einvoice?format=${format}`, {
+  const res = await fetch(`${API_BASE_URL}/v1/invoices/${invoice.id}/einvoice`, {
     credentials: 'include',
   });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
@@ -50,11 +48,10 @@ export async function downloadEInvoice(
   URL.revokeObjectURL(link.href);
 }
 
-/** The invoice's e-invoice: its state and downloads in the decided or another format. */
+/** The invoice's e-invoice: its state and one download in the format frozen at issue. */
 export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [format, setFormat] = useState<EInvoiceFormat>(einvoice?.format ?? 'zugferd');
   const [pending, setPending] = useState(false);
   if (invoice.status === 'draft') return null;
 
@@ -73,7 +70,7 @@ export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JS
   }
 
   return (
-    <Card className="print-hidden" data-testid="invoice-einvoice">
+    <Card data-testid="invoice-einvoice">
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle>{t('invoices.einvoice.title')}</CardTitle>
         {einvoice != null && (
@@ -105,35 +102,6 @@ export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JS
         ) : (
           <p className="text-muted-foreground">{t('invoices.einvoice.none')}</p>
         )}
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-0 flex-1 space-y-2 sm:max-w-xs">
-            <Label htmlFor="einvoice-format">{t('invoices.einvoice.downloadAs')}</Label>
-            <Select
-              id="einvoice-format"
-              value={format}
-              onChange={(e) => {
-                setFormat(EINVOICE_FORMATS.find((f) => f === e.target.value) ?? 'zugferd');
-              }}
-            >
-              {EINVOICE_FORMATS.map((f) => (
-                <option key={f} value={f}>
-                  {t(`invoices.einvoice.formats.${f}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <Button
-            variant="outline"
-            disabled={pending}
-            aria-label={`${t('invoices.einvoice.downloadAs')}: ${t(`invoices.einvoice.formats.${format}`)}`}
-            onClick={() => {
-              download(format);
-            }}
-          >
-            <Download className="h-4 w-4" />
-            {t('invoices.download')}
-          </Button>
-        </div>
         <p className="text-xs text-muted-foreground">{t('invoices.einvoice.deliveryNote')}</p>
       </CardContent>
     </Card>

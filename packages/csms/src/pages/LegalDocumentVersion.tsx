@@ -53,7 +53,9 @@ export function LegalDocumentVersion(): React.JSX.Element {
   if (!valid) return <NotFound />;
   const backTo = legalDocumentSettingsPath(key);
   const documentName =
-    documentQuery.data == null ? key : legalDocumentName(documentQuery.data.names, i18n.language);
+    documentQuery.data == null
+      ? key
+      : legalDocumentName(documentQuery.data.names, i18n.language, key);
   if (isLoading) return <LoadingLogo />;
   if (isError || data == null) {
     return (

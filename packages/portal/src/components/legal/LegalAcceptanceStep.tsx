@@ -91,19 +91,21 @@ export function LegalAcceptanceStep({ legal }: { legal: DriverLegal }): React.JS
                   dangerouslySetInnerHTML={{ __html: safeLegalHtml(doc.current.html) }}
                 />
                 <div className="flex items-start gap-2">
-                  <Checkbox
-                    id={id}
-                    className="mt-0.5"
-                    checked={checked.has(versionId)}
-                    error={missing}
-                    aria-invalid={missing ? true : undefined}
-                    onChange={(e) => {
-                      const next = new Set(checked);
-                      if (e.target.checked) next.add(versionId);
-                      else next.delete(versionId);
-                      setChecked(next);
-                    }}
-                  />
+                  {/* Centers the box on the first label line; Checkbox takes no layout classes. */}
+                  <span className="flex h-5 shrink-0 items-center">
+                    <Checkbox
+                      id={id}
+                      checked={checked.has(versionId)}
+                      error={missing}
+                      aria-invalid={missing ? true : undefined}
+                      onChange={(e) => {
+                        const next = new Set(checked);
+                        if (e.target.checked) next.add(versionId);
+                        else next.delete(versionId);
+                        setChecked(next);
+                      }}
+                    />
+                  </span>
                   <label htmlFor={id} className="text-sm leading-5">
                     {doc.requirement === 'accept'
                       ? t('legal.acceptDocument', { document: doc.name })

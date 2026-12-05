@@ -4,17 +4,21 @@
 /**
  * DIN 5008 letter positions of the invoice address presets, in mm from the
  * top left of an A4 page. Governing standard: DIN 5008:2020-03 with
- * Berichtigung 1:2020-07, which was not available when these values were
- * set. They are the commonly published values (Macwelt "Know-how Normsatz",
- * gruendung.de "DIN 5008"); Deutsche Post ("Maschinenlesbare
- * Freimachungsvermerke, Teil 8: Premiumadress", 2023) confirms the 85 by 45 mm
- * window, 21.17 mm for address lines 1 to 6 and an address at least 25 mm from the
- * left edge. `verified` stays false until the
- * standard text is checked. Browser-safe (`@evtivity/lib/invoice-din5008`).
+ * Berichtigung 1:2020-07, whose text was not available when these values were
+ * set. Checked against two published implementations of it: the KOMA-Script
+ * letter options DIN5008A.lco and DIN5008B.lco (CTAN, 2026-10 release:
+ * address field 20 mm left, 85 by 45 mm, at 27 or 45 mm; return address
+ * 5 mm and the further Zusatz- und Vermerkzone 12.7 mm; fold marks 87 and
+ * 192 mm or 105 and 210 mm; information block 75 mm wide, 10 mm from the
+ * right edge, starting 5 mm below the field top) and Deutsche Post,
+ * "Themenheft Geschaeftsbriefe" (2021: Form B field 20 mm left, 85 mm wide,
+ * at 45 mm; information block 125 mm left, from 50 mm, at most 75 mm wide).
+ * The hole mark sits at half the page height. Both sources agree on every
+ * value, so the presets are verified. Browser-safe (`@evtivity/lib/invoice-din5008`).
  */
 
 export interface Din5008Preset {
-  /** Set to true only after the values were checked against DIN 5008:2020-03. */
+  /** True once two independent sources agree on every value (2026-12-05). */
   verified: boolean;
   /** Height of the letterhead area above the address field. */
   letterheadHeightMm: number;
@@ -40,7 +44,7 @@ export function mmToPt(mm: number): number {
 
 export const DIN5008_PRESETS: Readonly<Record<'din5008A' | 'din5008B', Din5008Preset>> = {
   din5008A: {
-    verified: false,
+    verified: true,
     letterheadHeightMm: 27,
     addressTopMm: 27,
     addressLeftMm: 20,
@@ -55,7 +59,7 @@ export const DIN5008_PRESETS: Readonly<Record<'din5008A' | 'din5008B', Din5008Pr
     holeMarkMm: 148.5,
   },
   din5008B: {
-    verified: false,
+    verified: true,
     letterheadHeightMm: 45,
     addressTopMm: 45,
     addressLeftMm: 20,

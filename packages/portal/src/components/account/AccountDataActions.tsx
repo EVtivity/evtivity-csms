@@ -45,13 +45,17 @@ export function AccountDataActions(): React.JSX.Element {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
 
+  // Read when the section renders, so a blocker disables Delete Account before
+  // the dialog opens; read again when the dialog opens.
   const status = useQuery({
     queryKey: ACCOUNT_DELETION_KEY,
     queryFn: () => api.get<AccountDeletionStatus>('/v1/portal/driver/account/deletion'),
-    enabled: open,
     staleTime: 0,
   });
   const blockers = status.data?.blockers ?? [];
+  // The button enables only once the status says nothing blocks the deletion.
+  // A failed read keeps it enabled: the dialog shows the error and reads again.
+  const deleteDisabled = status.isPending || blockers.length > 0;
   // Prepaid credit does not stop the deletion (owner decision), but the driver is told it is lost.
   const prepaid = status.data?.prepaidBalance ?? null;
 
@@ -93,6 +97,7 @@ export function AccountDataActions(): React.JSX.Element {
 
   function changeOpen(next: boolean): void {
     setOpen(next);
+    if (next) void status.refetch();
     if (!next) {
       setProof(null);
       setRejection(null);
@@ -126,6 +131,8 @@ export function AccountDataActions(): React.JSX.Element {
         <Button
           variant="destructive"
           className="w-full sm:w-auto"
+          disabled={deleteDisabled}
+          aria-describedby={blockers.length > 0 ? 'account-delete-blocked' : undefined}
           onClick={() => {
             changeOpen(true);
           }}
@@ -133,6 +140,20 @@ export function AccountDataActions(): React.JSX.Element {
           <Trash2 className="mr-2 h-4 w-4" />
           {t('accountData.delete')}
         </Button>
+        {blockers.length > 0 && (
+          <div
+            id="account-delete-blocked"
+            className="space-y-1"
+            data-testid="account-delete-blocked-inline"
+          >
+            <p className="text-sm font-medium text-destructive">{t('accountData.deleteBlocked')}</p>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-destructive">
+              {blockers.map((b) => (
+                <li key={b}>{t(`accountData.blockers.${b}`)}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <ConfirmDialog
         open={open}

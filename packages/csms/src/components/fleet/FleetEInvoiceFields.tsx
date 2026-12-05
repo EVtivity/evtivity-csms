@@ -2,19 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { EINVOICE_FORMAT_CHOICES } from '@evtivity/lib/einvoice-countries';
-import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
 
 export const EINVOICE_BUYER_REFERENCE_MAX = 100;
 export const EINVOICE_ENDPOINT_ID_MAX = 100;
 
 export interface EInvoiceForm {
-  format: EInvoiceFormatChoice;
   buyerReference: string;
   /** EAS scheme of the fleet's registered endpoint (four digits), '' for none. */
   endpointScheme: string;
@@ -31,7 +27,7 @@ export interface FleetEInvoiceFieldsProps {
   reverseChargeError?: string | undefined;
 }
 
-/** The e-invoice format, buyer reference and reverse charge of the fleet billing profile form. */
+/** The e-invoice buyer reference, endpoint and reverse charge of the fleet billing profile form. */
 export function FleetEInvoiceFields({
   value,
   onChange,
@@ -43,29 +39,6 @@ export function FleetEInvoiceFields({
     <fieldset className="space-y-4" data-testid="fleet-einvoice-fields">
       <legend className="text-sm font-medium">{t('fleets.billingProfile.einvoice.title')}</legend>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-        <div className="space-y-2">
-          <Label htmlFor="billing-einvoice-format">
-            {t('fleets.billingProfile.einvoice.format')}
-          </Label>
-          <Select
-            id="billing-einvoice-format"
-            value={value.format}
-            aria-describedby="billing-einvoice-format-help"
-            onChange={(e) => {
-              const format = EINVOICE_FORMAT_CHOICES.find((f) => f === e.target.value) ?? 'auto';
-              onChange({ ...value, format });
-            }}
-          >
-            {EINVOICE_FORMAT_CHOICES.map((format) => (
-              <option key={format} value={format}>
-                {t(`fleets.billingProfile.einvoice.formats.${format}`)}
-              </option>
-            ))}
-          </Select>
-          <p id="billing-einvoice-format-help" className="text-xs text-muted-foreground">
-            {t('fleets.billingProfile.einvoice.formatHelp')}
-          </p>
-        </div>
         <div className="space-y-2">
           <Label htmlFor="billing-einvoice-reference">
             {t('fleets.billingProfile.einvoice.buyerReference')}
@@ -150,7 +123,6 @@ export function FleetEInvoiceFields({
 }
 
 export interface FleetEInvoiceSummaryProps {
-  format: EInvoiceFormatChoice;
   buyerReference: string | null;
   /** The registered endpoint as "scheme:id", or null. */
   endpoint?: string | null;
@@ -159,7 +131,6 @@ export interface FleetEInvoiceSummaryProps {
 
 /** The read-only rows of the e-invoice settings; reverse charge only when the caller shows it. */
 export function FleetEInvoiceSummary({
-  format,
   buyerReference,
   endpoint,
   reverseCharge,
@@ -167,12 +138,6 @@ export function FleetEInvoiceSummary({
   const { t } = useTranslation();
   return (
     <>
-      <div>
-        <dt className="text-muted-foreground">{t('fleets.billingProfile.einvoice.format')}</dt>
-        <dd className="font-medium" data-testid="fleet-einvoice-format">
-          {t(`fleets.billingProfile.einvoice.formats.${format}`)}
-        </dd>
-      </div>
       <div>
         <dt className="text-muted-foreground">
           {t('fleets.billingProfile.einvoice.buyerReference')}

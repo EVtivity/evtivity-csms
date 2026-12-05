@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toUiLanguage } from '@evtivity/lib/languages';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   normalizeLegalNames,
@@ -39,7 +40,7 @@ export function LegalDocumentRenameDialog({
   documentKey: LegalDocumentKey;
   names: LegalDocumentNames;
 }): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const savedToast = useSavedToast();
   const [names, setNames] = useState<LegalDocumentNames>(loadedNames);
@@ -63,7 +64,8 @@ export function LegalDocumentRenameDialog({
     onOpenChange(next);
   }
 
-  const errors = legalNameErrors(names, t);
+  // Every language can be set here; at least one keeps a name.
+  const errors = legalNameErrors(names, t, toUiLanguage(i18n.language));
   const problems = mutation.isError ? legalDocumentProblemMessages(mutation.error, t) : [];
 
   return (

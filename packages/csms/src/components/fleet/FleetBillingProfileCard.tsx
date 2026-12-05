@@ -32,7 +32,6 @@ import {
 import { FleetDiscountFields } from './FleetDiscountFields';
 import { FleetEInvoiceFields, FleetEInvoiceSummary } from './FleetEInvoiceFields';
 import type { EInvoiceForm } from './FleetEInvoiceFields';
-import type { EInvoiceFormatChoice } from '@evtivity/lib/einvoice-countries';
 import { vatIdFormatProblem } from '@evtivity/lib/vat-id-format';
 
 /** The fleet billing profile as the API returns it on the fleet. */
@@ -55,7 +54,6 @@ export interface FleetBillingProfile {
   invoiceDiscountFixedCents: number | null;
   invoiceDiscountLabel: string | null;
   reverseCharge: boolean;
-  einvoiceFormat: EInvoiceFormatChoice;
   einvoiceBuyerReference: string | null;
   einvoiceEndpointScheme?: string | null;
   einvoiceEndpointId?: string | null;
@@ -121,7 +119,6 @@ function toForm(fleet: FleetBillingProfileCardProps['fleet']): FormState {
     templateId: fleet.invoiceTemplateId ?? '',
     discount: discountFormFrom(fleet),
     einvoice: {
-      format: fleet.einvoiceFormat ?? 'auto',
       buyerReference: fleet.einvoiceBuyerReference ?? '',
       endpointScheme: fleet.einvoiceEndpointScheme ?? '',
       endpointId: fleet.einvoiceEndpointId ?? '',
@@ -234,7 +231,6 @@ export function FleetBillingProfileCard({
       billingCountry: textOrNull(form.country),
       billingTaxId: textOrNull(form.taxId),
       invoiceLanguage: form.language,
-      einvoiceFormat: form.einvoice.format,
       einvoiceBuyerReference: textOrNull(form.einvoice.buyerReference),
       einvoiceEndpointScheme: textOrNull(form.einvoice.endpointScheme),
       einvoiceEndpointId: textOrNull(form.einvoice.endpointId),
@@ -498,7 +494,6 @@ export function FleetBillingProfileCard({
             <dd className="font-medium">{languageLabel}</dd>
           </div>
           <FleetEInvoiceSummary
-            format={fleet.einvoiceFormat ?? 'auto'}
             buyerReference={fleet.einvoiceBuyerReference ?? null}
             endpoint={
               fleet.einvoiceEndpointScheme != null && fleet.einvoiceEndpointId != null
