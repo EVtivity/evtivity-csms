@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/payment-terminals",
-  "version": "0.1.53-beta.16",
+  "version": "0.1.53-beta.17",
   "private": true,
   "type": "module",
   "exports": {
