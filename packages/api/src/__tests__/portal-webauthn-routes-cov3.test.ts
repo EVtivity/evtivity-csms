@@ -680,7 +680,7 @@ describe('Driver passkey routes', () => {
         expect.anything(),
         'mfa.VerificationCode',
         expect.objectContaining({ email: 'jane@example.com' }),
-        { code: '123456' },
+        { code: '123456', forAccountDeletion: false },
         ['templates'],
       );
     });

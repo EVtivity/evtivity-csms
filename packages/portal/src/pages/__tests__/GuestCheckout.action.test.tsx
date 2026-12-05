@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { GuestPaymentProps, GuestPayResult, PaymentProviderModule } from '@/payments/types';
 
@@ -13,6 +14,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { get: getMock, post: postMock } };
 });
+
+// Nothing to accept: these tests cover the payment flow (GuestCheckout.legal.test.tsx the checkbox).
+vi.mock('@/lib/legal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/legal')>()),
+  useCurrentLegalVersions: () => ({
+    query: { data: { documents: [], owed: [] }, isLoading: false, isError: false, error: null },
+    owed: [],
+  }),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -110,12 +120,16 @@ describe('GuestCheckout with a 3D Secure step', () => {
       })
       .mockResolvedValueOnce({ status: 'started', sessionToken: 'tok_3ds' });
     render(
-      <MemoryRouter initialEntries={['/charge/CS-1/1/checkout']}>
-        <Routes>
-          <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
-          <Route path="/guest-session/:token" element={<p>guest session page</p>} />
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter initialEntries={['/charge/CS-1/1/checkout']}>
+          <Routes>
+            <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
+            <Route path="/guest-session/:token" element={<p>guest session page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     fireEvent.change(await screen.findByLabelText('guest.emailForReceipt'), {
@@ -134,6 +148,7 @@ describe('GuestCheckout with a 3D Secure step', () => {
       },
       guestEmail: 'guest@example.com',
       language: 'en',
+      legalAcceptances: [],
     });
     expect(postMock).toHaveBeenNthCalledWith(2, '/v1/portal/guest/payment-details/tok_3ds', {
       details: { details: { threeDSResult: 'r' } },

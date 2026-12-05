@@ -719,7 +719,10 @@
     "DRIVER_CREATE_FAILED": "Error al crear el conductor",
     "DRIVER_NOT_FOUND": "Conductor no encontrado",
     "DRIVER_ERASED": "Los datos del conductor se han borrado",
-    "DRIVER_HAS_ACTIVE_SESSION": "El conductor tiene una sesión de carga activa",
+    "DRIVER_HAS_ACTIVE_SESSION": "Tiene una sesión de carga en curso. Inténtelo de nuevo cuando haya terminado.",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "Hay un pago pendiente. Inténtelo de nuevo cuando se haya liquidado.",
+    "DRIVER_HAS_UNPAID_BALANCE": "Tiene una factura sin pagar. Páguela antes de eliminar su cuenta.",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "Algunos de sus cargos aún no están liquidados. Elimine su cuenta cuando estén pagados.",
     "DRIVER_INACTIVE": "El conductor está inactivo",
     "DUPLICATE_ALERT_RULE": "Ya existe una regla de alerta para este componente y esta variable",
     "DUPLICATE_API_KEY_NAME": "Ya existe una clave API con este nombre",
@@ -1128,7 +1131,15 @@
     "INVOICE_TEMPLATE_IN_USE": "La plantilla de factura es la predeterminada, una plantilla del sistema o está asignada a una flota o conductor, por lo que no se puede archivar.",
     "INVOICE_LETTERHEAD_REJECTED": "Se rechazó el membrete. Suba un PDF de una o dos páginas A4 sin formularios, enlaces, scripts, adjuntos ni cifrado.",
     "INVOICE_LETTERHEAD_TOO_LARGE": "El PDF del membrete supera los 2 MB.",
-    "FLEET_REVERSE_CHARGE_LOCKED": "La inversión del sujeto pasivo está activa para esta flota, por lo que solo un operador puede cambiar su país de facturación o su NIF-IVA."
+    "FLEET_REVERSE_CHARGE_LOCKED": "La inversión del sujeto pasivo está activa para esta flota, por lo que solo un operador puede cambiar su país de facturación o su NIF-IVA.",
+    "LEGAL_DOCUMENT_ARCHIVED": "El documento legal está archivado. Restáurelo antes de cambiarlo.",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "Otro usuario cambió este borrador después de que lo abriera. Vuelva a cargar el borrador y haga sus cambios de nuevo.",
+    "LEGAL_ACCEPTANCE_REQUIRED": "Acepte o confirme los documentos legales para continuar.",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "No se pueden comprobar los documentos legales en este momento. Inténtelo de nuevo en breve.",
+    "LEGAL_DOCUMENT_VERSION_STALE": "Se publicó una versión más reciente del documento. Léala y responda de nuevo.",
+    "LEGAL_DOCUMENT_LIMIT": "Puede haber como máximo 20 documentos legales activos. Archive uno primero.",
+    "LEGAL_DOCUMENT_NOT_FOUND": "No se encontró el documento legal.",
+    "LEGAL_DOCUMENT_SYSTEM": "Los Términos del servicio y la Política de privacidad no se pueden archivar ni cambiar de nombre."
   },
   "validation": {
     "required": "Este campo es obligatorio",
@@ -1788,5 +1799,59 @@
     "help": "Se aplica a las facturas emitidas a partir de ahora. La factura electrónica se descarga en la página de la factura.",
     "updated": "Ajuste de factura electrónica guardado",
     "updateFailed": "No se pudo guardar el ajuste de factura electrónica"
+  },
+  "legal": {
+    "title": "Información legal",
+    "stepTitle": "Revise los documentos legales",
+    "stepDescription": "Antes de continuar, acepte o confirme la versión actual de cada documento. La carga con su tarjeta RFID no se ve afectada.",
+    "version": "Versión {{number}}",
+    "versionPublished": "Versión {{number}}, publicada el {{date}}",
+    "acceptDocument": "Acepto los {{document}}.",
+    "acknowledgeDocument": "He leído la {{document}}.",
+    "acceptPrefix": "Acepto los",
+    "acknowledgePrefix": "He leído la",
+    "acceptRequired": "Acepte este documento para continuar.",
+    "acknowledgeRequired": "Confirme que ha leído este documento para continuar.",
+    "continue": "Continuar",
+    "acceptFailed": "No se pudo guardar su respuesta. Inténtelo de nuevo.",
+    "notAnswered": "Sin responder",
+    "answered": {
+      "accepted": "Aceptó la versión {{number}} el {{date}}",
+      "acknowledged": "Confirmó la versión {{number}} el {{date}}"
+    },
+    "readFullText": "Leer el texto completo",
+    "nonePublished": "Todavía no hay documentos legales publicados.",
+    "guestConsentAccept": "Acepto los documentos legales enlazados abajo.",
+    "guestConsentAcknowledge": "He leído los documentos legales enlazados abajo.",
+    "guestConsentBoth": "Acepto los documentos que debo aceptar y he leído los documentos que debo leer, enlazados abajo.",
+    "guestToAccept": "Para aceptar:",
+    "guestToRead": "Para leer:",
+    "guestConsentRequired": "Acepte los documentos legales para iniciar la carga."
+  },
+  "accountData": {
+    "title": "Sus Datos y Su Cuenta",
+    "download": "Descargar Mis Datos",
+    "downloadDescription": "Descargue una copia de sus datos como archivo JSON: su cuenta, vehículos, tarjetas RFID, sesiones de carga, facturas, métodos de pago guardados, preferencias de notificación, respuestas a documentos legales y casos de soporte.",
+    "downloadFailed": "No se pudieron descargar sus datos. Inténtelo de nuevo.",
+    "delete": "Eliminar Cuenta",
+    "deleteDescription": "Elimine su cuenta y sus datos personales. No se puede deshacer.",
+    "deleteTitle": "¿Eliminar Su Cuenta?",
+    "deleteConsequences": "Se eliminan su nombre, correo electrónico, teléfono, dirección de facturación, vehículos, métodos de pago guardados y claves de acceso, sus tarjetas RFID dejan de funcionar y se cierra su sesión en todos los dispositivos. Las sesiones de carga, facturas y registros de pago se conservan sin sus datos personales, como exige la ley.",
+    "deleteIrreversible": "No se puede deshacer. Descargue primero sus datos si desea una copia.",
+    "deleteConfirm": "Eliminar Mi Cuenta",
+    "deleteProof": "Confirme que es usted.",
+    "deleteBlocked": "Su cuenta no se puede eliminar en este momento:",
+    "blockers": {
+      "DRIVER_HAS_ACTIVE_SESSION": "Hay una sesión de carga en curso. Deténgala primero.",
+      "DRIVER_HAS_OPEN_PAYMENT_HOLD": "Hay un pago pendiente. Inténtelo de nuevo cuando se haya liquidado.",
+      "DRIVER_HAS_UNPAID_BALANCE": "Tiene una factura sin pagar. Páguela primero.",
+      "DRIVER_HAS_UNSETTLED_CHARGES": "Algunos cargos aún no están liquidados. Espere a que estén pagados."
+    },
+    "deleted": "Su cuenta se ha eliminado.",
+    "deleteFailed": "No se pudo eliminar su cuenta. Inténtelo de nuevo.",
+    "loadFailed": "No se pudo cargar esta información. Cierre el diálogo e inténtelo de nuevo.",
+    "leaveTitle": "¿No Desea Aceptar?",
+    "leaveDescription": "En su lugar, puede descargar sus datos o eliminar su cuenta.",
+    "prepaidBalanceLost": "Sus tarjetas RFID tienen {{amount}} de saldo prepago. Este saldo se pierde al eliminar su cuenta y no se reembolsa."
   }
 }

@@ -263,6 +263,21 @@
     "./languages": {
       "import": "./src/languages.ts"
     },
+    "./legal-documents": {
+      "import": "./src/legal-documents.ts"
+    },
+    "./legal-acceptance": {
+      "import": "./src/legal-acceptance.ts"
+    },
+    "./legal-default-content": {
+      "import": "./src/legal-default-content.ts"
+    },
+    "./legal-placeholders": {
+      "import": "./src/legal-placeholders.ts"
+    },
+    "./legal-html": {
+      "import": "./src/legal-html.ts"
+    },
     "./driver-defaults": {
       "import": "./src/driver-defaults.ts"
     },

@@ -29,6 +29,8 @@ export const ID_PREFIXES = {
   invoiceTemplate: 'ivt',
   invoiceTemplateRevision: 'ivr',
   invoiceNumberSeries: 'ins',
+  legalDocument: 'ldc',
+  legalDocumentVersion: 'ldv',
   ocpiPartner: 'opr',
   report: 'rpt',
   firmwareCampaign: 'fwc',

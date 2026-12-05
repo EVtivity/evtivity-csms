@@ -2,7 +2,7 @@
 
 import * as esbuild from 'esbuild';
 import { resolve, dirname } from 'path';
-import { readFileSync, readdirSync } from 'fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { statSync } from 'fs';
 
@@ -81,24 +81,66 @@ export const embedWasmPlugin = {
   },
 };
 
-// Invoice templates set to Noto Sans read the font files from the services
-// package in development. In the bundles they are embedded (binary loader).
-const NOTO_SANS_BYTES_MODULE = resolve(root, 'packages/services/src/noto-sans-font-bytes.ts');
+// The invoice fonts (packages/services/assets/fonts/<family>/*.ttf) are read
+// from the package in development. In the bundles every file is embedded as a
+// base64 string and decoded only when a family is first used.
+const INVOICE_FONT_BYTES_MODULE = resolve(root, 'packages/services/src/invoice-font-bytes.ts');
+const INVOICE_FONTS_DIR = resolve(root, 'packages/services/assets/fonts');
 
-export const embedNotoSansFontsPlugin = {
-  name: 'embed-noto-sans-fonts',
+export function embeddedInvoiceFonts() {
+  const files = {};
+  for (const family of readdirSync(INVOICE_FONTS_DIR).sort()) {
+    const dir = resolve(INVOICE_FONTS_DIR, family);
+    if (!statSync(dir).isDirectory()) continue;
+    for (const name of readdirSync(dir)
+      .filter((n) => n.endsWith('.ttf'))
+      .sort()) {
+      files[`${family}/${name}`] = readFileSync(resolve(dir, name)).toString('base64');
+    }
+  }
+  // Fail the build early when the committed fonts are missing.
+  if (Object.keys(files).length === 0)
+    throw new Error('No invoice fonts in packages/services/assets/fonts');
+  return files;
+}
+
+// The generated font module is about 14 MB of base64. A linked source map would
+// carry it again in sourcesContent, which every process loads with
+// --enable-source-maps, so it is left out of the map (security review PL-I1).
+export function dropEmbeddedFontSources(mapFile) {
+  if (!existsSync(mapFile)) return false;
+  const map = JSON.parse(readFileSync(mapFile, 'utf8'));
+  if (!Array.isArray(map.sources) || !Array.isArray(map.sourcesContent)) return false;
+  let changed = false;
+  map.sources.forEach((source, i) => {
+    if (/(^|\/)invoice-font-bytes\.ts$/.test(source) && map.sourcesContent[i] != null) {
+      map.sourcesContent[i] = null;
+      changed = true;
+    }
+  });
+  if (changed) writeFileSync(mapFile, JSON.stringify(map));
+  return changed;
+}
+
+export const embedInvoiceFontsPlugin = {
+  name: 'embed-invoice-fonts',
   setup(build) {
-    build.onLoad({ filter: /noto-sans-font-bytes\.ts$/ }, (args) => {
-      if (args.path !== NOTO_SANS_BYTES_MODULE) return undefined;
-      // Fail the build early when the committed fonts are missing.
-      readFileSync(resolve(root, 'packages/services/assets/fonts/NotoSans-Regular.ttf'));
-      readFileSync(resolve(root, 'packages/services/assets/fonts/NotoSans-Bold.ttf'));
+    build.onEnd((result) => {
+      const { outfile, sourcemap, write } = build.initialOptions;
+      if (result.errors.length > 0 || outfile == null || sourcemap == null || sourcemap === false)
+        return;
+      if (write === false) return;
+      dropEmbeddedFontSources(`${outfile}.map`);
+    });
+    build.onLoad({ filter: /invoice-font-bytes\.ts$/ }, (args) => {
+      if (args.path !== INVOICE_FONT_BYTES_MODULE) return undefined;
       return {
         contents:
-          "import regular from '../assets/fonts/NotoSans-Regular.ttf';\n" +
-          "import bold from '../assets/fonts/NotoSans-Bold.ttf';\n" +
-          'export function getNotoSansFontBytes(): { regular: Buffer; bold: Buffer } {\n' +
-          '  return { regular: Buffer.from(regular), bold: Buffer.from(bold) };\n' +
+          `const FILES: Record<string, string> = ${JSON.stringify(embeddedInvoiceFonts())};\n` +
+          'export function readInvoiceFontFile(path: string): Buffer {\n' +
+          '  const data = FILES[path];\n' +
+          '  if (data == null) throw new Error(`Invoice font file not embedded: ${path}`);\n' +
+          "  return Buffer.from(data, 'base64');\n" +
           '}\n',
         loader: 'ts',
         resolveDir: dirname(args.path),
@@ -270,9 +312,9 @@ async function main() {
         embedWasmPlugin,
         embedOcppSchemasPlugin,
         embedOcttSchemasPlugin,
-        embedNotoSansFontsPlugin,
+        embedInvoiceFontsPlugin,
       ],
-      loader: { '.wasm': 'binary', '.ttf': 'binary' },
+      loader: { '.wasm': 'binary' },
       banner: { js: BANNER },
     });
 

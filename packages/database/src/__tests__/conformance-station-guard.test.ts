@@ -41,6 +41,8 @@ const BY_ID_ONLY = new Set([
   'api/src/lib/css-pairing.ts',
   // The station of a departure's requested EVSE, by the EVSE id.
   'api/src/lib/departure-views.ts',
+  // A driver's own sessions name their station by the session's station id.
+  'api/src/lib/driver-data-export.ts',
   'api/src/lib/fleet-operation-scope.ts',
   'api/src/lib/pricing-events.ts',
   'api/src/lib/remote-start-timeout.ts',
@@ -75,6 +77,8 @@ const BY_ID_ONLY = new Set([
   'api/src/routes/station-sim.ts',
   'api/src/routes/support-cases.ts',
   'api/src/services/ai/engine/explain-context.ts',
+  // An erased driver's own reservations name their station by the reservation's station id.
+  'api/src/services/driver-erasure.service.ts',
   'api/src/services/free-vend.service.ts',
   'api/src/services/session-rebill.service.ts',
   'api/src/services/station-unit.service.ts',

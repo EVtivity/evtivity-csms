@@ -147,7 +147,7 @@
   {
     "path": "/docs/csms/invoice-line-table",
     "title": "Invoice Line Table",
-    "description": "Choose the columns of the invoice line table, their order, widths, alignment and number formats, what the Description column prints, and a custom text column."
+    "description": "Choose the columns of the invoice line table, their order, widths, alignment, text style and number formats, what the Description column prints, and a custom text column."
   },
   {
     "path": "/docs/csms/invoice-numbering",
@@ -163,6 +163,11 @@
     "path": "/docs/csms/invoice-templates",
     "title": "Invoice Templates",
     "description": "Shape the invoice and credit note PDFs with templates, assign them to fleets and drivers, and check each change in a live preview."
+  },
+  {
+    "path": "/docs/csms/legal-documents",
+    "title": "Legal Documents",
+    "description": "Publish versions of the Terms of Service and the Privacy Policy, choose what drivers must do with each, and see who accepted which version."
   },
   {
     "path": "/docs/csms/load-management",
@@ -237,7 +242,7 @@
   {
     "path": "/docs/csms/settings",
     "title": "Settings",
-    "description": "Configure company info, marketing, content, notifications, sustainability, payments, integrations, security, API keys, firmware, station configurations, smart charging, AI, data retention, and system."
+    "description": "Configure company info, marketing, legal documents, notifications, sustainability, payments, integrations, security, API keys, firmware, station configurations, smart charging, AI, data retention, and system."
   },
   {
     "path": "/docs/csms/sims",
@@ -527,7 +532,7 @@
   {
     "path": "/docs/mobile-app/guide/account-and-settings",
     "title": "Account and Settings",
-    "description": "Manage your profile, security, notification channels, language, units, and legal information."
+    "description": "Manage your profile, security, notification channels, language, units, legal information, and your data."
   },
   {
     "path": "/docs/mobile-app/guide/activity-and-statements",
@@ -547,7 +552,7 @@
   {
     "path": "/docs/mobile-app/guide/getting-started",
     "title": "Getting Started",
-    "description": "Create an account, sign in, recover your password, and secure the app with MFA and biometrics."
+    "description": "Create an account, sign in, answer the legal documents, recover your password, and secure the app with MFA and biometrics."
   },
   {
     "path": "/docs/mobile-app/guide/overview",
@@ -622,7 +627,7 @@
   {
     "path": "/docs/portal/account",
     "title": "Account Settings",
-    "description": "Manage your avatar, personal info, security, notification preferences, and favorites."
+    "description": "Manage your avatar, personal info, security, notification preferences, favorites, legal documents, and your data."
   },
   {
     "path": "/docs/portal/activity",
@@ -653,6 +658,11 @@
     "path": "/docs/portal/invoices",
     "title": "Invoices",
     "description": "View your invoices and credit notes, including the monthly invoices your fleet addresses to you, and download each as a PDF."
+  },
+  {
+    "path": "/docs/portal/legal-documents",
+    "title": "Legal Documents",
+    "description": "Accept or acknowledge the Terms of Service and the Privacy Policy after sign-in, and read them at any time in Legal Information."
   },
   {
     "path": "/docs/portal/location-detail",
@@ -693,6 +703,11 @@
     "path": "/docs/portal/vehicles",
     "title": "Vehicles",
     "description": "Add vehicles to your account for estimated miles driven, and charge by plugging in with Autocharge."
+  },
+  {
+    "path": "/docs/portal/your-data",
+    "title": "Your Data and Account",
+    "description": "Download a copy of your data and delete your driver account in the portal."
   },
   {
     "path": "/docs/simulator/actions",

@@ -5,17 +5,20 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
-import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
-import { templateSaveProblems, templateSaveWarnings } from '@evtivity/lib/invoice-template-rules';
+import {
+  splitTemplateCodesByLanguage,
+  templateSaveProblems,
+  templateSaveWarnings,
+} from '@evtivity/lib/invoice-template-rules';
+import type { TemplateCodesByLanguage } from '@evtivity/lib/invoice-template-rules';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -31,6 +34,11 @@ import type { InvoiceTemplateDetail } from '@/lib/invoice-templates';
 import { BlockList } from './BlockList';
 import { ColumnList } from './ColumnList';
 import { DescriptionPartsField } from './DescriptionPartsField';
+import {
+  InvoiceLanguagePicker,
+  languageIssueCounts,
+  otherLanguagesWith,
+} from './InvoiceLanguagePicker';
 import { LabelsFields, uiInvoiceLanguage } from './LabelsFields';
 import { LivePdfPreview } from './LivePdfPreview';
 import { NumberingFields } from './NumberingFields';
@@ -58,21 +66,37 @@ function CodeList({
   codes,
   title,
   tone,
+  otherLanguages = '',
+  testId = tone === 'destructive' ? 'template-problems' : 'template-warnings',
 }: {
   codes: string[];
   title: string;
   tone: 'destructive' | 'warning';
+  /** The other invoice languages with codes of this kind, named with their counts. */
+  otherLanguages?: string;
+  testId?: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const testId = tone === 'destructive' ? 'template-problems' : 'template-warnings';
   const list = (
     <div className="min-w-0 space-y-1">
       <p className="font-medium">{title}</p>
-      <ul className="list-disc pl-4">
-        {codes.map((code) => (
-          <li key={code}>{describeTemplateCode(code, t)}</li>
-        ))}
-      </ul>
+      {codes.length > 0 && (
+        <ul className="list-disc pl-4">
+          {codes.map((code) => (
+            <li key={code}>{describeTemplateCode(code, t)}</li>
+          ))}
+        </ul>
+      )}
+      {otherLanguages !== '' && (
+        <p data-testid={`${testId}-other-languages`}>
+          {t(
+            tone === 'destructive'
+              ? 'invoiceTemplates.languagePicker.otherProblems'
+              : 'invoiceTemplates.languagePicker.otherWarnings',
+            { languages: otherLanguages },
+          )}
+        </p>
+      )}
     </div>
   );
   return tone === 'destructive' ? (
@@ -88,10 +112,18 @@ function CodeList({
   );
 }
 
+/** The codes the editor shows for the picked language: the language-free ones and its own. */
+function codesFor(split: TemplateCodesByLanguage, language: InvoiceLanguage): string[] {
+  return [...split.general, ...split.byLanguage[language]];
+}
+
 /**
  * The template editor: the whole document as a draft, saved as a new
  * revision. Problems the save rules find block Save; warnings do not. The live
  * preview renders the draft beside the form from `lg`, behind a tab below it.
+ * One invoice language picker (at the top and in the preview header) drives
+ * every per-language field and the preview; the problems and warnings of the
+ * other languages show as counts in the pickers and under the lists.
  */
 export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -112,6 +144,8 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
   );
   const [draft, setDraft] = useState<Draft>(baseline);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  // Column width problems the server measured on the last live preview render.
+  const [previewProblems, setPreviewProblems] = useState<string[]>([]);
   const preview = usePreviewSource();
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
 
@@ -156,6 +190,20 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
   const warnings = templateSaveWarnings(draft.document, template.companyCountry, facts);
   const serverProblems = save.error instanceof ApiError ? templateProblems(save.error.body) : null;
   const disabled = !canWrite || template.archivedAt != null;
+  const problemSplit = splitTemplateCodesByLanguage(problems, draft.document);
+  const warningSplit = splitTemplateCodesByLanguage(warnings, draft.document);
+  const serverSplit =
+    serverProblems == null ? null : splitTemplateCodesByLanguage(serverProblems, draft.document);
+  const counts = languageIssueCounts(
+    splitTemplateCodesByLanguage(
+      [...new Set([...problems, ...(serverProblems ?? [])])],
+      draft.document,
+    ),
+    warningSplit,
+  );
+  const otherProblems = otherLanguagesWith('problems', counts, language, t);
+  const otherWarnings = otherLanguagesWith('warnings', counts, language, t);
+  const shownPreviewProblems = previewProblems.filter((p) => !(serverProblems ?? []).includes(p));
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
@@ -166,6 +214,23 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
 
   const form = (
     <form onSubmit={handleSubmit} noValidate className="min-w-0 space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('invoiceTemplates.languagePicker.title')}</CardTitle>
+          <CardDescription id="invoice-template-language-help">
+            {t('invoiceTemplates.languagePicker.help')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <InvoiceLanguagePicker
+            id="invoice-template-language"
+            value={language}
+            onChange={setLanguage}
+            counts={counts}
+            describedBy="invoice-template-language-help"
+          />
+        </CardContent>
+      </Card>
       <fieldset disabled={disabled} className="min-w-0 space-y-6">
         <Card>
           <CardHeader>
@@ -238,7 +303,12 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
             <CardDescription>{t('invoiceTemplates.sections.columnsHelp')}</CardDescription>
           </CardHeader>
           <CardContent>
-            <ColumnList document={draft.document} onChange={setDocument} disabled={disabled} />
+            <ColumnList
+              document={draft.document}
+              onChange={setDocument}
+              language={language}
+              disabled={disabled}
+            />
           </CardContent>
         </Card>
         <Card>
@@ -307,22 +377,6 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
             <CardTitle>{t('invoiceTemplates.sections.texts')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="space-y-2">
-              <Label htmlFor="invoice-template-language">{t('invoiceTemplates.language')}</Label>
-              <Select
-                id="invoice-template-language"
-                value={language}
-                onChange={(e) => {
-                  setLanguage(e.target.value as InvoiceLanguage);
-                }}
-              >
-                {INVOICE_LANGUAGES.map((l) => (
-                  <option key={l} value={l}>
-                    {t(`invoiceTemplates.languages.${l}`)}
-                  </option>
-                ))}
-              </Select>
-            </div>
             <TextsFields
               document={draft.document}
               onChange={setDocument}
@@ -345,17 +399,36 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
         </Card>
       </fieldset>
       {hasSubmitted && problems.length > 0 && (
-        <CodeList codes={problems} title={t('invoiceTemplates.problemsTitle')} tone="destructive" />
-      )}
-      {serverProblems != null && (
         <CodeList
-          codes={serverProblems}
+          codes={codesFor(problemSplit, language)}
           title={t('invoiceTemplates.problemsTitle')}
           tone="destructive"
+          otherLanguages={otherProblems}
+        />
+      )}
+      {serverSplit != null && (
+        <CodeList
+          codes={codesFor(serverSplit, language)}
+          title={t('invoiceTemplates.problemsTitle')}
+          tone="destructive"
+          otherLanguages={otherProblems}
+        />
+      )}
+      {shownPreviewProblems.length > 0 && (
+        <CodeList
+          codes={shownPreviewProblems}
+          title={t('invoiceTemplates.previewProblemsTitle')}
+          tone="destructive"
+          testId="template-preview-problems"
         />
       )}
       {warnings.length > 0 && (
-        <CodeList codes={warnings} title={t('invoiceTemplates.warningsTitle')} tone="warning" />
+        <CodeList
+          codes={codesFor(warningSplit, language)}
+          title={t('invoiceTemplates.warningsTitle')}
+          tone="warning"
+          otherLanguages={otherWarnings}
+        />
       )}
       {save.isError && serverProblems == null && (
         <p className="text-sm text-destructive">
@@ -374,8 +447,19 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
 
   const previewPane = (
     <TabPanel title={t('invoiceTemplates.preview.title')} bodyClassName="space-y-4">
-      <PreviewSourcePicker state={preview} />
+      <PreviewSourcePicker
+        state={preview}
+        languagePicker={
+          <InvoiceLanguagePicker
+            id="invoice-preview-language"
+            value={language}
+            onChange={setLanguage}
+            counts={counts}
+          />
+        }
+      />
       <LivePdfPreview
+        onProblems={setPreviewProblems}
         request={
           preview.source == null
             ? null

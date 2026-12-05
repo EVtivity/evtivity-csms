@@ -36,6 +36,8 @@ export const AUDIT_READ_PERMISSION: Readonly<Partial<Record<AuditEntityType, Per
   depot_system: 'settings.integrations:read',
   // Template rows name the template revisions and the default changes.
   invoice_template: 'settings.invoiceTemplates:read',
+  // Legal document rows name the published versions and the requirement changes.
+  legal_document: 'legalDocuments:read',
 };
 
 /**

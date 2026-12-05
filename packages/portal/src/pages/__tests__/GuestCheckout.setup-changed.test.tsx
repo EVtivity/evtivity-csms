@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { GuestPaymentProps, PaymentProviderModule } from '@/payments/types';
 
@@ -17,6 +18,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { get: getMock, post: postMock } };
 });
+
+// Nothing to accept: these tests cover the payment flow (GuestCheckout.legal.test.tsx the checkbox).
+vi.mock('@/lib/legal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/legal')>()),
+  useCurrentLegalVersions: () => ({
+    query: { data: { documents: [], owed: [] }, isLoading: false, isError: false, error: null },
+    owed: [],
+  }),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => translation,
@@ -96,12 +106,16 @@ function chargerConfig(onBehalfOf: string | null): Record<string, unknown> {
 
 function renderCheckout(): void {
   render(
-    <MemoryRouter initialEntries={['/charge/CS-1/1/checkout']}>
-      <Routes>
-        <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
-        <Route path="/guest-session/:token" element={<p>guest session page</p>} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter initialEntries={['/charge/CS-1/1/checkout']}>
+        <Routes>
+          <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
+          <Route path="/guest-session/:token" element={<p>guest session page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -122,6 +136,7 @@ describe('GuestCheckout when the payment setup changed', () => {
       onBehalfOf: 'acct_site',
       guestEmail: 'guest@example.com',
       language: 'en',
+      legalAcceptances: [],
     });
   });
 

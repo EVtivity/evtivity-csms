@@ -6,12 +6,13 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 
 interface PreviewState {
   pdf: Uint8Array | null;
+  problems: string[];
   isUpdating: boolean;
   error: unknown;
 }
 
 const { state, getDocument } = vi.hoisted(() => {
-  const initial: PreviewState = { pdf: null, isUpdating: false, error: null };
+  const initial: PreviewState = { pdf: null, problems: [], isUpdating: false, error: null };
   return { state: initial, getDocument: vi.fn() };
 });
 
@@ -52,6 +53,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   state.pdf = null;
+  state.problems = [];
   state.isUpdating = false;
   state.error = null;
 });
@@ -89,5 +91,23 @@ describe('LivePdfPreview', () => {
         name: /invoiceTemplates.preview.download/,
       }),
     ).toHaveProperty('disabled', true);
+  });
+
+  it('reports the width problems of each preview, and none once they clear without a PDF', () => {
+    const onProblems = vi.fn();
+    getDocument.mockReturnValue(fakeDoc(1));
+    const { rerender } = render(
+      <LivePdfPreview request={{ document: {}, language: 'en' }} onProblems={onProblems} />,
+    );
+    state.pdf = new Uint8Array([1]);
+    state.problems = ['column_too_narrow:net'];
+    rerender(<LivePdfPreview request={{ document: {}, language: 'en' }} onProblems={onProblems} />);
+    expect(onProblems).toHaveBeenLastCalledWith(['column_too_narrow:net']);
+    // A failed first render of the next draft: no PDF, the problems cleared.
+    state.pdf = null;
+    state.problems = [];
+    state.error = new PreviewError(500, null, null);
+    rerender(<LivePdfPreview request={{ document: {}, language: 'en' }} onProblems={onProblems} />);
+    expect(onProblems).toHaveBeenLastCalledWith([]);
   });
 });

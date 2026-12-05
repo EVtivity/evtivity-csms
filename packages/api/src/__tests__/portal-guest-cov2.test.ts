@@ -50,6 +50,7 @@ function makeChain() {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   getGuestVelocityLimits: vi.fn(async () => ({ startsPerIpPerHour: 30, declinesPerIpPerHour: 5 })),
   isStationLevelUnavailable: (

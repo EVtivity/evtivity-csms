@@ -1063,6 +1063,17 @@ async function seed(): Promise<void> {
   // demo invoices, which keep the seller details they were issued with.
   const { seedDemoSellerTax } = await import('./seed-demo-seller-tax.js');
   if ((await seedDemoSellerTax(client)) > 0) console.log('  Set the demo company tax ID.');
+  // Before the demo marker check too, so a demo seeded earlier gets its documents on a rerun.
+  const { seedDemoLegalDocuments } = await import('./seed-demo-legal-documents.js');
+  const legalPublished = await seedDemoLegalDocuments();
+  if (legalPublished.length > 0) {
+    console.log(`  Published version 1 of the demo legal documents: ${legalPublished.join(', ')}.`);
+  }
+  const { seedDemoLegalRequirements } = await import('./seed-demo-legal-documents.js');
+  const legalRequired = await seedDemoLegalRequirements();
+  if (legalRequired.length > 0) {
+    console.log(`  Set the demo legal document requirements: ${legalRequired.join(', ')}.`);
+  }
 
   // The demo rows have no natural keys (random sessions, generated IDs), so
   // a second demo run would duplicate them instead of converging. CS-0003 is
@@ -1087,6 +1098,7 @@ async function seed(): Promise<void> {
     console.log(
       `  Demo fleet history: ${String(fleetHistory.sessions)} account sessions added, ${String(fleetHistory.skippedBudget)} left out under the credit cap.`,
     );
+    await seedDemoLegalAcceptancesStep();
     // Seeded invoices get the snapshot an upgraded install's invoices get.
     await backfillInvoiceSnapshots(client);
     console.log('Seed complete (demo data skipped).');
@@ -3993,10 +4005,20 @@ async function seed(): Promise<void> {
   console.log('  2 OCPI simulator partners (NL/SIM, DE/CPO; registration tokens printed above)');
   console.log('  Dashboard snapshots seeded for the last 14 days (see seedDashboardSnapshots).');
 
+  await seedDemoLegalAcceptancesStep();
   // Seeded invoices get the snapshot an upgraded install's invoices get.
   await backfillInvoiceSnapshots(client);
 
   await client.end();
+}
+
+/** Demo drivers answer version 1 of each legal document, so the demo portal is not blocked. */
+async function seedDemoLegalAcceptancesStep(): Promise<void> {
+  const { seedDemoDriverLegalAcceptances } = await import('./lib/legal-acceptances.js');
+  const written = await seedDemoDriverLegalAcceptances();
+  if (written > 0) {
+    console.log(`  ${String(written)} demo driver legal acceptances of version 1 recorded.`);
+  }
 }
 
 seed().catch((err: unknown) => {

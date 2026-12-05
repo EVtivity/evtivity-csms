@@ -40,6 +40,13 @@ describe('account replies are never cached', () => {
     }
   });
 
+  it('marks the driver legal routes no-store and leaves /portal/legal/current cacheable (AUTH-L2)', () => {
+    expect(isAccountRoute('/v1/portal/legal')).toBe(true);
+    expect(isAccountRoute('/v1/portal/legal/accept')).toBe(true);
+    expect(isAccountRoute('/v1/portal/legal/current')).toBe(false);
+    expect(isAccountRoute('/v1/portal/legalx')).toBe(false);
+  });
+
   it('sends no-store on an account route and keeps a header a route set', async () => {
     const app = Fastify();
     registerAccountNoStore(app);

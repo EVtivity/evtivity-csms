@@ -2190,7 +2190,42 @@
     "distanceUnitHelp": "Se usa para las distancias en el portal del conductor y la app.",
     "timezoneHelp": "Se usa para las horas en el portal del conductor, la app y las notificaciones.",
     "simulatorOnly": "Solo simulador",
-    "simulatorOnlyHint": "Un conductor de prueba del simulador: sus tarjetas RFID solo cargan en estaciones simuladas, nunca en estaciones reales ni en redes de socios."
+    "simulatorOnlyHint": "Un conductor de prueba del simulador: sus tarjetas RFID solo cargan en estaciones simuladas, nunca en estaciones reales ni en redes de socios.",
+    "legal": {
+      "tab": "Legal",
+      "title": "Documentos legales",
+      "document": "Documento",
+      "currentVersion": "Versión actual",
+      "lastAnswer": "Última respuesta",
+      "status": "Estado",
+      "notPublished": "No publicado",
+      "never": "Nunca",
+      "answer": {
+        "accepted": "Aceptó la versión {{number}} el {{time}}",
+        "acknowledged": "Confirmó la versión {{number}} el {{time}}"
+      },
+      "owed": "Pendiente",
+      "notRequired": "No requerido",
+      "archived": "Archivado",
+      "upToDate": "Al día",
+      "history": "Historial de aceptaciones",
+      "time": "Hora",
+      "version": "Versión",
+      "kind": "Respuesta",
+      "channel": "Dónde",
+      "ipAddress": "Dirección IP",
+      "userAgent": "Agente de usuario",
+      "noHistory": "Este conductor no ha aceptado ni confirmado ninguna versión.",
+      "kinds": {
+        "accepted": "Aceptado",
+        "acknowledged": "Confirmado"
+      },
+      "channels": {
+        "registration": "Registro",
+        "portal": "Portal del conductor",
+        "app": "Aplicación móvil"
+      }
+    }
   },
   "transactions": {
     "title": "Transacciones",
@@ -2434,7 +2469,8 @@
         "invoiceTemplates": "Plantillas de factura"
       },
       "aiUsage": "Uso de IA",
-      "aiMcp": "Acceso MCP"
+      "aiMcp": "Acceso MCP",
+      "legalDocuments": "Documentos Legales"
     },
     "securityTab": "Seguridad",
     "mfaTitle": "Autenticación Multifactor",
@@ -4060,12 +4096,9 @@
     "sentryEnvironment": "Entorno",
     "sentryEnvironmentHint": "Nombre del entorno enviado a Sentry (ej. production, staging).",
     "sentrySaveFailed": "Error al guardar la configuración de Sentry.",
-    "content": "Contenido",
     "privacyPolicy": "Política de privacidad",
     "termsOfService": "Términos del servicio",
     "language": "Idioma",
-    "contentSaved": "Contenido guardado.",
-    "contentSaveFailed": "Error al guardar contenido.",
     "payment": "Pago",
     "paymentSubTabStripe": "Stripe",
     "paymentSubTabSiteConfigs": "Configuraciones de sitio",
@@ -4844,6 +4877,7 @@
       "security.FactorRemoved": "Método de inicio de sesión eliminado",
       "security.RecoveryCodesRegenerated": "Nuevos códigos de recuperación",
       "security.RecoveryCodeUsed": "Código de recuperación usado",
+      "security.DataExported": "Datos de la cuenta descargados",
       "security.PhoneChanged": "Número de teléfono cambiado",
       "security.EmailChanged": "Dirección de correo electrónico cambiada",
       "security.ApiKeyCreated": "Clave API creada",
@@ -5067,6 +5101,9 @@
     "DRIVER_NOT_FOUND": "Conductor no encontrado",
     "DRIVER_ERASED": "Los datos del conductor se han borrado",
     "DRIVER_HAS_ACTIVE_SESSION": "El conductor tiene una sesión de carga activa",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "Hay un pago pendiente. Inténtelo de nuevo cuando se haya liquidado.",
+    "DRIVER_HAS_UNPAID_BALANCE": "Tiene una factura sin pagar. Páguela antes de eliminar su cuenta.",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "Algunos de sus cargos aún no están liquidados. Elimine su cuenta cuando estén pagados.",
     "DRIVER_INACTIVE": "El conductor está inactivo",
     "DUPLICATE_ALERT_RULE": "Ya existe una regla de alerta para este componente y esta variable",
     "DUPLICATE_API_KEY_NAME": "Ya existe una clave API con este nombre",
@@ -5476,7 +5513,15 @@
     "INVOICE_TEMPLATE_IN_USE": "La plantilla de factura es la predeterminada, una plantilla del sistema o está asignada a una flota o conductor, por lo que no se puede archivar.",
     "INVOICE_LETTERHEAD_REJECTED": "Se rechazó el membrete. Suba un PDF de una o dos páginas A4 sin formularios, enlaces, scripts, adjuntos ni cifrado.",
     "INVOICE_LETTERHEAD_TOO_LARGE": "El PDF del membrete supera los 2 MB.",
-    "FLEET_REVERSE_CHARGE_LOCKED": "La inversión del sujeto pasivo está activa para esta flota, por lo que solo un operador puede cambiar su país de facturación o su NIF-IVA."
+    "FLEET_REVERSE_CHARGE_LOCKED": "La inversión del sujeto pasivo está activa para esta flota, por lo que solo un operador puede cambiar su país de facturación o su NIF-IVA.",
+    "LEGAL_DOCUMENT_ARCHIVED": "El documento legal está archivado. Restáurelo antes de cambiarlo.",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "Otro usuario cambió este borrador después de que lo abriera. Vuelva a cargar el borrador y haga sus cambios de nuevo.",
+    "LEGAL_ACCEPTANCE_REQUIRED": "Acepte o confirme los documentos legales para continuar.",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "No se pueden comprobar los documentos legales en este momento. Inténtelo de nuevo en breve.",
+    "LEGAL_DOCUMENT_VERSION_STALE": "Se publicó una versión más reciente del documento. Léala y responda de nuevo.",
+    "LEGAL_DOCUMENT_LIMIT": "Como máximo puede haber 20 documentos legales activos. Archive uno primero.",
+    "LEGAL_DOCUMENT_NOT_FOUND": "No se encontró el documento legal.",
+    "LEGAL_DOCUMENT_SYSTEM": "Los Términos del servicio y la Política de privacidad no se pueden archivar ni cambiar de nombre."
   },
   "logs": {
     "title": "Registros",
@@ -7171,7 +7216,18 @@
       "archived": "Archivada",
       "default_changed": "Predeterminada cambiada",
       "restored": "Restaurada",
-      "revision_created": "Versión guardada"
+      "revision_created": "Versión guardada",
+      "draft_discarded": "Borrador descartado",
+      "draft_saved": "Borrador guardado",
+      "requirement_changed": "Requisito cambiado",
+      "version_published": "Versión publicada",
+      "document_created": "Documento añadido",
+      "document_renamed": "Documento renombrado",
+      "document_reordered": "Orden de documentos cambiado",
+      "document_archived": "Documento archivado",
+      "document_unarchived": "Documento desarchivado",
+      "legal_accepted": "Documento legal aceptado",
+      "data_exported": "Datos exportados"
     },
     "entities": {
       "site": "Sitio",
@@ -7212,7 +7268,8 @@
       "payment_terminal": "Terminal de pago",
       "vehicle_departure": "Salida de vehículo",
       "depot_system": "Sistema de depósito de autobuses",
-      "invoice_template": "Plantilla de factura"
+      "invoice_template": "Plantilla de factura",
+      "legal_document": "Documento legal"
     },
     "actors": {
       "operator": "Operador",
@@ -8867,9 +8924,20 @@
     "font": "Fuente",
     "fonts": {
       "helvetica": "Helvetica",
-      "notoSans": "Noto Sans"
+      "notoSans": "Noto Sans",
+      "inter": "Inter",
+      "roboto": "Roboto",
+      "openSans": "Open Sans",
+      "ibmPlexSans": "IBM Plex Sans",
+      "notoSerif": "Noto Serif",
+      "sourceSerif4": "Source Serif 4",
+      "merriweather": "Merriweather"
     },
-    "fontHelp": "Noto Sans también imprime letras latinas extendidas, griegas y cirílicas. Las facturas en chino usan siempre Noto Sans CJK.",
+    "fontGroups": {
+      "sansSerif": "Sin serifa",
+      "serif": "Con serifa"
+    },
+    "fontHelp": "Helvetica imprime solo letras de Europa occidental. Las demás fuentes imprimen también letras latinas extendidas, griegas y cirílicas. Merriweather no tiene letras griegas, por lo que el texto griego se imprime en Noto Sans. Las facturas en chino usan siempre Noto Sans CJK.",
     "numberFormat": "Formato numérico",
     "numberFormats": {
       "language": "Según el idioma de la factura",
@@ -8964,6 +9032,17 @@
     },
     "showColumn": "Imprimir {{name}}",
     "language": "Idioma de la factura",
+    "languagePicker": {
+      "title": "Idioma de la factura",
+      "help": "Las etiquetas, los textos, los títulos de columna y la vista previa en vivo muestran este idioma. Al cambiar se conservan los cambios de todos los idiomas, y Guardar los guarda todos.",
+      "problems_one": "{{count}} problema",
+      "problems_other": "{{count}} problemas",
+      "warnings_one": "{{count}} advertencia",
+      "warnings_other": "{{count}} advertencias",
+      "marked": "{{language}} ({{issues}})",
+      "otherProblems": "Otros idiomas de la factura también necesitan correcciones: {{languages}}. Elija el idioma en la parte superior del editor.",
+      "otherWarnings": "Otros idiomas de la factura también tienen advertencias: {{languages}}."
+    },
     "languages": {
       "en": "Inglés",
       "de": "Alemán",
@@ -8994,6 +9073,7 @@
     },
     "saveFailed": "No se pudo guardar la plantilla.",
     "problemsTitle": "Corrija esto antes de guardar",
+    "previewProblemsTitle": "La vista previa en vivo encontró problemas que impiden guardar",
     "warningsTitle": "Compruebe",
     "codes": {
       "seller_details_need_letterhead": "Los datos del emisor solo pueden dejarse al membrete cuando hay un membrete configurado.",
@@ -9115,7 +9195,7 @@
       "summary": "Ancho {{width}}, {{align}}",
       "width": "Ancho",
       "widthAuto": "Automático",
-      "widthHelp": "Automático mantiene el ancho estándar. Un ancho de 1 a 10 reparte la tabla por peso: una columna de 4 es el doble de ancha que una de 2. Cuando una columna tiene ancho, cada columna en Automático cuenta con su peso estándar.",
+      "widthHelp": "Automático ajusta la columna al mayor de su título y su valor más ancho en la factura. Un ancho de 1 a 10 reparte por peso el espacio que dejan las columnas en Automático: una columna de 4 es el doble de ancha que una de 2.",
       "narrower": "Más estrecha",
       "wider": "Más ancha",
       "resetWidth": "Ancho automático",
@@ -9127,6 +9207,10 @@
       },
       "bold": "Negrita",
       "boldHelp": "Marque esta casilla para imprimir en negrita las celdas de la columna.",
+      "italic": "Cursiva",
+      "italicHelp": "Marque esta casilla para imprimir en cursiva las celdas de la columna. Las facturas en chino las imprimen en redonda porque la fuente china no tiene cursiva.",
+      "underline": "Subrayado",
+      "underlineHelp": "Marque esta casilla para subrayar el texto de las celdas de la columna.",
       "size": "Tamaño del texto",
       "sizes": {
         "normal": "Normal",
@@ -9249,6 +9333,124 @@
     "exemptionNoteMissing": {
       "title": "Falta la nota de exención",
       "body": "Una tarifa activa factura con 0 % de impuesto, y estas plantillas emiten facturas sin la nota de exención que sus reglas de factura exigen en al menos un idioma: {{templates}}. Las facturas se emiten igualmente y cada una genera una alerta para el operador. Abra cada plantilla y añada la nota en cada idioma de factura."
+    }
+  },
+  "legalDocuments": {
+    "tab": "Documentos legales",
+    "description": "Los documentos legales que los conductores ven en el portal y en la aplicación: los Términos del servicio, la Política de privacidad y los documentos que usted añada. Cada publicación añade una versión nueva, y una versión publicada nunca cambia.",
+    "documents": {
+      "title": "Documentos",
+      "add": "Añadir documento",
+      "addTitle": "Añadir documento",
+      "nameEnglish": "Nombre (inglés)",
+      "nameIn": "Nombre ({{language}})",
+      "namesHelp": "Los conductores que leen en un idioma sin nombre ven el nombre en inglés.",
+      "key": "Clave",
+      "keyHelp": "La clave es la dirección de la página pública {{path}}. Nunca cambia después de guardar. Use letras minúsculas y dígitos, con un solo guion o guion bajo entre palabras.",
+      "keyInvalid": "Use de 2 a 48 letras minúsculas y dígitos, empezando por una letra, con un solo guion o guion bajo entre palabras.",
+      "keyReserved": "Esta clave es la dirección de la página de Términos del servicio o de Política de privacidad. Elija otra clave.",
+      "keyTaken": "Otro documento ya usa esta clave, incluidos los documentos archivados. Elija otra clave.",
+      "nameRequired": "Introduzca el nombre en inglés.",
+      "nameTooLong": "El nombre en {{language}} es demasiado largo. Use como máximo 100 caracteres.",
+      "currentVersion": "Versión actual",
+      "notPublished": "No publicado",
+      "draftBadge": "Borrador",
+      "moveUp": "Subir",
+      "moveDown": "Bajar",
+      "archive": "Archivar",
+      "archiveTitle": "Archivar documento",
+      "archiveDescription": "Los conductores dejan de ver \"{{document}}\" y no se les pide que lo acepten o confirmen su lectura. Sus versiones y las respuestas de los conductores se conservan, y puede desarchivarlo más adelante.",
+      "archivedTitle": "Documentos archivados",
+      "archivedCount_one": "{{count}} documento",
+      "archivedCount_other": "{{count}} documentos",
+      "unarchive": "Desarchivar",
+      "unarchiveTitle": "Desarchivar documento",
+      "unarchiveDescription": "\"{{document}}\" vuelve en último lugar del orden, y los conductores lo ven de nuevo con sus versiones y respuestas.",
+      "limitReached": "Como máximo puede haber 20 documentos activos. Archive un documento antes de añadir otro.",
+      "allDocuments": "Todos los documentos",
+      "rename": "Cambiar nombre",
+      "renameTitle": "Cambiar nombre del documento",
+      "archivedNotice": "Este documento está archivado. Los conductores no lo ven y no se les pregunta por él. Sus versiones se conservan aquí para sus registros."
+    },
+    "current": {
+      "none": "Aún no hay ninguna versión publicada. Los conductores ven la plantilla integrada hasta que publique una.",
+      "noneCustom": "Aún no hay ninguna versión publicada. Los conductores no ven este documento hasta que publique una.",
+      "published": "Versión {{number}}, publicada el {{time}} por {{name}}"
+    },
+    "requirement": {
+      "title": "Requisito para conductores",
+      "label": "Los conductores deben",
+      "options": {
+        "none": "Solo mostrar",
+        "acknowledge": "Confirmar su lectura",
+        "accept": "Aceptarlo"
+      },
+      "help": {
+        "none": "Los conductores pueden leer el documento, pero nunca se les pide que lo acepten o confirmen su lectura.",
+        "acknowledge": "Los conductores confirman que han leído el documento antes de usar el portal o la aplicación.",
+        "accept": "Los conductores aceptan el documento antes de usar el portal o la aplicación."
+      },
+      "confirmTitle": "Cambiar el requisito para conductores",
+      "confirmDescription": "El requisito pasa a ser \"{{requirement}}\". Se pregunta a todos los conductores que no hayan respondido a la versión actual, o que solo hayan confirmado su lectura cuando ahora deben aceptarla.",
+      "confirm": "Cambiar requisito",
+      "defaultHelp": "Todos los documentos empiezan en \"{{none}}\": los dos documentos integrados en instalaciones nuevas y actualizaciones, y cada documento que añada. Cambiar a \"{{acknowledge}}\" o \"{{accept}}\" pregunta a los conductores en su próximo inicio de sesión o inicio de la aplicación."
+    },
+    "editor": {
+      "title": "Borrador",
+      "draftSaved": "Borrador guardado el {{time}}. Los conductores no lo ven hasta que lo publique.",
+      "noDraft": "No hay ningún borrador guardado. El editor parte de la versión actual.",
+      "fallbackEnglish": "Este idioma no tiene texto. Los conductores que leen en este idioma ven el texto en inglés.",
+      "saveDraft": "Guardar borrador",
+      "discardDraft": "Descartar borrador",
+      "publish": "Publicar",
+      "englishRequired": "Añada el texto en inglés antes de publicar. Cada idioma sin texto muestra el texto en inglés.",
+      "reload": "Volver a cargar el borrador",
+      "discardTitle": "Descartar borrador",
+      "discardDescription": "Se elimina el borrador guardado. La versión publicada no cambia."
+    },
+    "publish": {
+      "title": "Publicar versión",
+      "description": "Publicar la versión {{version}} de {{document}}.",
+      "changeNote": "Nota de cambios",
+      "changeNoteHelp": "Indique qué ha cambiado. La nota aparece en el historial de versiones.",
+      "renewal": "Conductores",
+      "renewalRequired": "Los conductores deben aceptar de nuevo",
+      "renewalMinor": "Cambio menor, no se pregunta a los conductores",
+      "confirm": "Publicar"
+    },
+    "impact": {
+      "minor": "No se pregunta a los conductores. El texto nuevo se aplica a todos los conductores de inmediato.",
+      "driversAsked_one": "Se pedirá a {{formatted}} conductor activo que acepte o confirme la lectura de este documento en su próximo inicio de sesión o apertura de la aplicación.",
+      "driversAsked_other": "Se pedirá a {{formatted}} conductores activos que acepten o confirmen la lectura de este documento en su próximo inicio de sesión o apertura de la aplicación.",
+      "countFailed": "No se pudo cargar el número de conductores a los que se preguntará.",
+      "blocked": "Hasta que respondan, el portal y la aplicación quedan bloqueados para ellos. La carga con una tarjeta RFID continúa.",
+      "irreversible": "Esto no se puede deshacer. Una versión posterior solo puede sustituirla por una nueva."
+    },
+    "versions": {
+      "title": "Versiones",
+      "version": "Versión",
+      "versionNumber": "Versión {{number}}",
+      "publishedAt": "Publicada",
+      "publishedBy": "Publicada por",
+      "renewal": "Conductores",
+      "renewalRequired": "Se pregunta de nuevo",
+      "renewalMinor": "Cambio menor",
+      "changeNote": "Nota de cambios",
+      "empty": "Aún no hay ninguna versión publicada.",
+      "system": "Sistema",
+      "acceptedDrivers": "Aceptada por"
+    },
+    "version": {
+      "title": "{{document}}, versión {{number}}"
+    },
+    "placeholders": {
+      "templateShown": "No hay ninguna versión publicada. La página pública muestra la plantilla integrada y no se pide a los conductores que acepten nada hasta que publique una versión.",
+      "unpublished": "No hay ninguna versión publicada. Los conductores no ven este documento y no se les pide que acepten nada hasta que publique una versión.",
+      "inCurrent": "La versión publicada aún contiene marcadores de la plantilla: {{placeholders}}. Sustitúyalos por los datos de su empresa y publique una nueva versión.",
+      "inDraft": "El borrador aún contiene marcadores de la plantilla: {{placeholders}}. Sustitúyalos antes de publicar.",
+      "publishWarning": "El texto aún contiene estos marcadores de la plantilla. Los conductores los verán tal como están escritos.",
+      "confirm": "Publicar con los marcadores",
+      "confirmRequired": "Confirme que quiere publicar los marcadores o sustitúyalos primero."
     }
   }
 }

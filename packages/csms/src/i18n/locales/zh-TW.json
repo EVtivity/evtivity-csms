@@ -1347,7 +1347,7 @@
     "simulator": "模擬器",
     "isSimulator": "模擬充電站",
     "adoptSimulatorTitle": "標記為模擬器充電站？",
-    "adoptSimulatorDescription": "{{stationId}} 是真實充電站。標記為模擬器充電站後，模擬器將以新密碼用 {{stationId}} 的身分連線，真實充電站將無法再連線，且此處會接受模擬器測試司機的 RFID 卡。僅對未投入使用的充電站執行此操作。",
+    "adoptSimulatorDescription": "{{stationId}} 是真實充電樁。標記為模擬器充電樁後，模擬器將以新密碼用 {{stationId}} 的身分連線，真實充電樁將無法再連線，且此處會接受模擬器測試駕駛員的 RFID 卡。僅對未投入使用的充電樁執行此操作。",
     "adoptSimulatorConfirm": "標記為模擬器",
     "isSimulatorHelp": "模擬充電站由充電樁模擬器載入用於測試。",
     "usesUnits": "此充電樁有多個實體單元",
@@ -2190,7 +2190,42 @@
     "distanceUnitHelp": "用於駕駛員入口網站和應用程式中的距離。",
     "timezoneHelp": "用於駕駛員入口網站、應用程式和通知中的時間。",
     "simulatorOnly": "僅限模擬器",
-    "simulatorOnlyHint": "模擬器測試駕駛員：其 RFID 卡只能在模擬充電樁充電，不能在真實充電樁或合作夥伴網路充電。"
+    "simulatorOnlyHint": "模擬器測試駕駛員：其 RFID 卡只能在模擬充電樁充電，不能在真實充電樁或合作夥伴網路充電。",
+    "legal": {
+      "tab": "法律",
+      "title": "法律文件",
+      "document": "文件",
+      "currentVersion": "目前版本",
+      "lastAnswer": "最近回覆",
+      "status": "狀態",
+      "notPublished": "未發布",
+      "never": "從未",
+      "answer": {
+        "accepted": "於 {{time}} 接受了第 {{number}} 版",
+        "acknowledged": "於 {{time}} 確認了第 {{number}} 版"
+      },
+      "owed": "待處理",
+      "notRequired": "無需處理",
+      "archived": "已封存",
+      "upToDate": "已是最新",
+      "history": "接受紀錄",
+      "time": "時間",
+      "version": "版本",
+      "kind": "回覆",
+      "channel": "管道",
+      "ipAddress": "IP 位址",
+      "userAgent": "使用者代理",
+      "noHistory": "此駕駛員尚未接受或確認任何版本。",
+      "kinds": {
+        "accepted": "已接受",
+        "acknowledged": "已確認"
+      },
+      "channels": {
+        "registration": "註冊",
+        "portal": "駕駛員入口",
+        "app": "行動應用程式"
+      }
+    }
   },
   "transactions": {
     "title": "交易記錄",
@@ -2434,7 +2469,8 @@
         "invoiceTemplates": "發票範本"
       },
       "aiUsage": "AI 用量",
-      "aiMcp": "MCP 存取"
+      "aiMcp": "MCP 存取",
+      "legalDocuments": "法律文件"
     },
     "securityTab": "安全",
     "mfaTitle": "多重身分驗證",
@@ -2616,7 +2652,7 @@
     "noVehicleResults": "找不到車輛",
     "addVehicleNote": "新增車輛時會同時將其所屬駕駛員新增到車隊。",
     "addDriverNote": "新增駕駛員時會同時將其車輛新增到車隊。",
-    "addDriverNeedsPayments": "此車隊按帳戶向成員計費，因此直接新增司機需要「付款」寫入權限。您仍可邀請司機。",
+    "addDriverNeedsPayments": "此車隊按帳戶向成員計費，因此直接新增駕駛員需要「付款」寫入權限。您仍可邀請駕駛員。",
     "changePricingGroup": "更改",
     "bulkReservations": "批次預約",
     "newBulkReservation": "新增批次預約",
@@ -4059,12 +4095,9 @@
     "sentryEnvironment": "環境",
     "sentryEnvironmentHint": "傳送到 Sentry 的環境名稱（例如 production、staging）。",
     "sentrySaveFailed": "儲存 Sentry 設定失敗。",
-    "content": "內容",
-    "privacyPolicy": "隱私政策",
+    "privacyPolicy": "隱私權政策",
     "termsOfService": "服務條款",
     "language": "語言",
-    "contentSaved": "內容已儲存。",
-    "contentSaveFailed": "內容儲存失敗。",
     "payment": "支付",
     "paymentSubTabStripe": "Stripe",
     "paymentSubTabSiteConfigs": "充電站設定",
@@ -4843,6 +4876,7 @@
       "security.FactorRemoved": "已移除登入方式",
       "security.RecoveryCodesRegenerated": "新的復原碼",
       "security.RecoveryCodeUsed": "已使用復原碼",
+      "security.DataExported": "帳戶資料已下載",
       "security.PhoneChanged": "手機號碼已變更",
       "security.EmailChanged": "電子郵件地址已變更",
       "security.ApiKeyCreated": "已建立 API 金鑰",
@@ -5066,6 +5100,9 @@
     "DRIVER_NOT_FOUND": "找不到駕駛員",
     "DRIVER_ERASED": "駕駛員資料已被清除",
     "DRIVER_HAS_ACTIVE_SESSION": "駕駛員有進行中的充電工作階段",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "仍有未完成的付款。請在付款結算後重試。",
+    "DRIVER_HAS_UNPAID_BALANCE": "您有未付款的發票。請在刪除帳戶前付款。",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "您有部分費用尚未結清。請在付清後再刪除帳戶。",
     "DRIVER_INACTIVE": "駕駛員已停用",
     "DUPLICATE_ALERT_RULE": "此元件和變數的警示規則已存在",
     "DUPLICATE_API_KEY_NAME": "已存在相同名稱的 API 金鑰",
@@ -5475,7 +5512,15 @@
     "INVOICE_TEMPLATE_IN_USE": "該發票範本是預設範本、系統範本或已指派給車隊或駕駛員，無法封存。",
     "INVOICE_LETTERHEAD_REJECTED": "信紙被拒絕。請上傳一到兩頁 A4 的 PDF，不得包含表單、連結、指令碼、附件或加密。",
     "INVOICE_LETTERHEAD_TOO_LARGE": "信紙 PDF 超過 2 MB。",
-    "FLEET_REVERSE_CHARGE_LOCKED": "此車隊已開啟反向課稅，只有營運方可以變更其帳單國家或加值稅號。"
+    "FLEET_REVERSE_CHARGE_LOCKED": "此車隊已開啟反向課稅，只有營運方可以變更其帳單國家或加值稅號。",
+    "LEGAL_DOCUMENT_ARCHIVED": "此法律文件已封存。請先取消封存後再修改。",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "您開啟此草稿後，另一位使用者變更了它。請重新載入草稿，然後再次進行變更。",
+    "LEGAL_ACCEPTANCE_REQUIRED": "請接受或確認法律文件後繼續。",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "暫時無法檢查法律文件，請稍後再試。",
+    "LEGAL_DOCUMENT_VERSION_STALE": "此文件已發布新版本，請閱讀後重新確認。",
+    "LEGAL_DOCUMENT_LIMIT": "最多可有 20 份有效的法律文件。請先封存一份。",
+    "LEGAL_DOCUMENT_NOT_FOUND": "找不到法律文件。",
+    "LEGAL_DOCUMENT_SYSTEM": "服務條款和隱私權政策不能封存或重新命名。"
   },
   "logs": {
     "title": "日誌",
@@ -7170,7 +7215,18 @@
       "archived": "已封存",
       "default_changed": "預設已變更",
       "restored": "已還原",
-      "revision_created": "已儲存版本"
+      "revision_created": "已儲存版本",
+      "draft_discarded": "已捨棄草稿",
+      "draft_saved": "已儲存草稿",
+      "requirement_changed": "已變更要求",
+      "version_published": "已發布版本",
+      "document_created": "已新增文件",
+      "document_renamed": "已重新命名文件",
+      "document_reordered": "已變更文件順序",
+      "document_archived": "已封存文件",
+      "document_unarchived": "已取消封存文件",
+      "legal_accepted": "已接受法律文件",
+      "data_exported": "已匯出資料"
     },
     "entities": {
       "site": "充電站",
@@ -7211,7 +7267,8 @@
       "payment_terminal": "支付終端機",
       "vehicle_departure": "車輛出發",
       "depot_system": "巴士車場系統",
-      "invoice_template": "發票範本"
+      "invoice_template": "發票範本",
+      "legal_document": "法律文件"
     },
     "actors": {
       "operator": "營運商",
@@ -7477,7 +7534,7 @@
     }
   },
   "authFooter": {
-    "privacyPolicy": "隱私政策",
+    "privacyPolicy": "隱私權政策",
     "termsOfService": "服務條款",
     "allRightsReserved": "{{year}} {{name}} 版權所有",
     "recaptchaProtected": "受 reCAPTCHA 保護。",
@@ -8866,9 +8923,20 @@
     "font": "字型",
     "fonts": {
       "helvetica": "Helvetica",
-      "notoSans": "Noto Sans"
+      "notoSans": "Noto Sans",
+      "inter": "Inter",
+      "roboto": "Roboto",
+      "openSans": "Open Sans",
+      "ibmPlexSans": "IBM Plex Sans",
+      "notoSerif": "Noto Serif",
+      "sourceSerif4": "Source Serif 4",
+      "merriweather": "Merriweather"
     },
-    "fontHelp": "Noto Sans 也可列印擴充拉丁、希臘和西里爾字母。中文發票一律使用 Noto Sans CJK。",
+    "fontGroups": {
+      "sansSerif": "無襯線",
+      "serif": "襯線"
+    },
+    "fontHelp": "Helvetica 僅列印西歐字母。其他所有字型還可列印擴充拉丁、希臘和西里爾字母。Merriweather 沒有希臘字母，因此希臘文以 Noto Sans 列印。中文發票一律使用 Noto Sans CJK。",
     "numberFormat": "數字格式",
     "numberFormats": {
       "language": "與發票語言一致",
@@ -8963,6 +9031,15 @@
     },
     "showColumn": "列印 {{name}}",
     "language": "發票語言",
+    "languagePicker": {
+      "title": "發票語言",
+      "help": "標籤、文字、欄標題和即時預覽顯示此語言。切換時會保留所有語言的變更，儲存時會儲存所有語言。",
+      "problems_other": "{{count}} 個問題",
+      "warnings_other": "{{count}} 個警告",
+      "marked": "{{language}}（{{issues}}）",
+      "otherProblems": "其他發票語言也需要修正：{{languages}}。請在編輯器頂部選擇該語言。",
+      "otherWarnings": "其他發票語言也有警告：{{languages}}。"
+    },
     "languages": {
       "en": "英語",
       "de": "德語",
@@ -8993,6 +9070,7 @@
     },
     "saveFailed": "無法儲存範本。",
     "problemsTitle": "儲存前請修正",
+    "previewProblemsTitle": "即時預覽發現了會導致無法儲存的問題",
     "warningsTitle": "請檢查",
     "codes": {
       "seller_details_need_letterhead": "只有設定了信紙，開立方資訊才能交由信紙列印。",
@@ -9114,7 +9192,7 @@
       "summary": "寬度 {{width}}，{{align}}",
       "width": "寬度",
       "widthAuto": "自動",
-      "widthHelp": "「自動」保持標準寬度。1 到 10 的寬度依權重分配表格：寬度為 4 的欄是寬度為 2 的欄的兩倍。只要有一欄設定了寬度，每個「自動」欄都依其標準權重計算。",
+      "widthHelp": "「自動」使欄寬配合其標題與發票上最寬數值中較寬的一個。1 到 10 的寬度依權重分配「自動」欄剩餘的空間：寬度為 4 的欄是寬度為 2 的欄的兩倍。",
       "narrower": "更窄",
       "wider": "更寬",
       "resetWidth": "自動寬度",
@@ -9126,6 +9204,10 @@
       },
       "bold": "粗體",
       "boldHelp": "勾選此項後，該欄的儲存格以粗體列印。",
+      "italic": "斜體",
+      "italicHelp": "勾選此項後，該欄的儲存格以斜體列印。中文字型沒有斜體，因此中文發票以正體列印。",
+      "underline": "底線",
+      "underlineHelp": "勾選此項後，為該欄儲存格的文字加上底線。",
       "size": "文字大小",
       "sizes": {
         "normal": "一般",
@@ -9248,6 +9330,123 @@
     "exemptionNoteMissing": {
       "title": "缺少免稅說明",
       "body": "有一個有效費率以 0 % 稅率計費，而以下範本開立的發票至少在一種語言中缺少其發票規則要求的免稅說明：{{templates}}。發票仍會開立，且每張都會觸發營運商警示。請開啟每個範本，並在每種發票語言中加入該說明。"
+    }
+  },
+  "legalDocuments": {
+    "tab": "法律文件",
+    "description": "駕駛員在入口網站和應用程式中看到的法律文件：服務條款、隱私權政策以及您新增的文件。每次發布都會新增一個版本，已發布的版本永不變更。",
+    "documents": {
+      "title": "文件",
+      "add": "新增文件",
+      "addTitle": "新增文件",
+      "nameEnglish": "名稱（英文）",
+      "nameIn": "名稱（{{language}}）",
+      "namesHelp": "使用沒有名稱的語言閱讀的駕駛員會看到英文名稱。",
+      "key": "索引鍵",
+      "keyHelp": "索引鍵是公開頁面 {{path}} 的網址。儲存後永不變更。請使用小寫字母和數字，單字之間以單一連字號或底線分隔。",
+      "keyInvalid": "請使用 2 到 48 個小寫字母和數字，以字母開頭，單字之間以單一連字號或底線分隔。",
+      "keyReserved": "此索引鍵是服務條款或隱私權政策頁面的位址。請選擇其他索引鍵。",
+      "keyTaken": "另一份文件（包括已封存的文件）已在使用此索引鍵。請選擇其他索引鍵。",
+      "nameRequired": "請輸入英文名稱。",
+      "nameTooLong": "{{language}} 名稱過長。最多使用 100 個字元。",
+      "currentVersion": "目前版本",
+      "notPublished": "未發布",
+      "draftBadge": "草稿",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "archive": "封存",
+      "archiveTitle": "封存文件",
+      "archiveDescription": "駕駛員將不再看到「{{document}}」，也不會被要求接受或確認已閱讀。其版本和駕駛員的回應將被保留，您之後可以取消封存。",
+      "archivedTitle": "已封存的文件",
+      "archivedCount_one": "{{count}} 份文件",
+      "archivedCount_other": "{{count}} 份文件",
+      "unarchive": "取消封存",
+      "unarchiveTitle": "取消封存文件",
+      "unarchiveDescription": "「{{document}}」將回到順序的最後，駕駛員將再次看到它及其版本和回應。",
+      "limitReached": "最多可有 20 份有效文件。請先封存一份文件，再新增文件。",
+      "allDocuments": "所有文件",
+      "rename": "重新命名",
+      "renameTitle": "重新命名文件",
+      "archivedNotice": "此文件已封存。駕駛員看不到它，也不會被詢問。其版本保留在此處供您存檔。"
+    },
+    "current": {
+      "none": "尚未發布任何版本。在您發布版本之前，駕駛員看到的是內建範本。",
+      "noneCustom": "尚未發布任何版本。在您發布版本之前，駕駛員看不到此文件。",
+      "published": "版本 {{number}}，由 {{name}} 於 {{time}} 發布"
+    },
+    "requirement": {
+      "title": "駕駛員要求",
+      "label": "駕駛員必須",
+      "options": {
+        "none": "僅顯示",
+        "acknowledge": "確認已閱讀",
+        "accept": "接受"
+      },
+      "help": {
+        "none": "駕駛員可以閱讀該文件，但從不會被要求接受或確認已閱讀。",
+        "acknowledge": "駕駛員在使用入口網站或應用程式之前確認已閱讀該文件。",
+        "accept": "駕駛員在使用入口網站或應用程式之前同意該文件。"
+      },
+      "confirmTitle": "變更駕駛員要求",
+      "confirmDescription": "要求將變為「{{requirement}}」。所有尚未回應目前版本的駕駛員，以及現在必須接受但僅確認已閱讀的駕駛員，都會被詢問。",
+      "confirm": "變更要求",
+      "defaultHelp": "每份文件皆從「{{none}}」開始：新安裝和升級時的兩份內建文件，以及您新增的每份文件。切換為「{{acknowledge}}」或「{{accept}}」後，駕駛員將在下次登入或啟動應用程式時被詢問。"
+    },
+    "editor": {
+      "title": "草稿",
+      "draftSaved": "草稿已於 {{time}} 儲存。在您發布之前，駕駛員看不到它。",
+      "noDraft": "沒有已儲存的草稿。編輯器從目前版本開始。",
+      "fallbackEnglish": "此語言沒有文字。使用此語言閱讀的駕駛員會看到英文文字。",
+      "saveDraft": "儲存草稿",
+      "discardDraft": "捨棄草稿",
+      "publish": "發布",
+      "englishRequired": "發布前請新增英文文字。每種沒有文字的語言都會顯示英文文字。",
+      "reload": "重新載入草稿",
+      "discardTitle": "捨棄草稿",
+      "discardDescription": "已儲存的草稿將被刪除。已發布的版本不會變更。"
+    },
+    "publish": {
+      "title": "發布版本",
+      "description": "發布{{document}}的版本 {{version}}。",
+      "changeNote": "變更說明",
+      "changeNoteHelp": "說明變更了什麼。該說明顯示在版本歷程中。",
+      "renewal": "駕駛員",
+      "renewalRequired": "駕駛員必須重新接受",
+      "renewalMinor": "小幅變更，不詢問駕駛員",
+      "confirm": "發布"
+    },
+    "impact": {
+      "minor": "不會詢問駕駛員。新文字立即適用於所有駕駛員。",
+      "driversAsked_other": "{{formatted}} 位活躍駕駛員將在下次登入或啟動應用程式時被要求接受或確認已閱讀此文件。",
+      "countFailed": "無法載入將被詢問的駕駛員數量。",
+      "blocked": "在他們回應之前，入口網站和應用程式對他們保持鎖定。使用 RFID 卡充電不受影響。",
+      "irreversible": "此操作無法復原。之後的版本只能以新版本取代它。"
+    },
+    "versions": {
+      "title": "版本",
+      "version": "版本",
+      "versionNumber": "版本 {{number}}",
+      "publishedAt": "發布時間",
+      "publishedBy": "發布者",
+      "renewal": "駕駛員",
+      "renewalRequired": "重新詢問",
+      "renewalMinor": "小幅變更",
+      "changeNote": "變更說明",
+      "empty": "尚未發布任何版本。",
+      "system": "系統",
+      "acceptedDrivers": "接受人數"
+    },
+    "version": {
+      "title": "{{document}}，版本 {{number}}"
+    },
+    "placeholders": {
+      "templateShown": "尚未發布任何版本。公開頁面顯示內建範本，在您發布版本之前，不會要求駕駛員接受任何內容。",
+      "unpublished": "尚未發布任何版本。在您發布版本之前，駕駛員看不到此文件，也不會被要求接受任何內容。",
+      "inCurrent": "已發布的版本仍包含範本預留位置：{{placeholders}}。請替換為您的公司資訊並發布新版本。",
+      "inDraft": "草稿仍包含範本預留位置：{{placeholders}}。請在發布前替換。",
+      "publishWarning": "文字仍包含以下範本預留位置，駕駛員將看到原樣文字。",
+      "confirm": "帶預留位置發布",
+      "confirmRequired": "請確認要發布這些預留位置，或先替換它們。"
     }
   }
 }

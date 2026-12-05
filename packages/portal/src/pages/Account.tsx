@@ -18,6 +18,8 @@ import {
   ChevronRight,
   LogOut,
   Users,
+  Scale,
+  Database,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -179,6 +181,18 @@ export function Account(): React.JSX.Element {
 
       <Card className="overflow-hidden p-0">
         <Row icon={<Star className="h-5 w-5" />} title={t('favorites.title')} to="/favorites" />
+        <Row
+          icon={<Scale className="h-5 w-5" />}
+          title={t('legal.title')}
+          to="/account/legal"
+          divider
+        />
+        <Row
+          icon={<Database className="h-5 w-5" />}
+          title={t('accountData.title')}
+          to="/account/data"
+          divider
+        />
         {supportEnabled !== false && (
           <Row
             icon={<LifeBuoy className="h-5 w-5" />}

@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { eq, and, gt, isNull, isNotNull, or } from 'drizzle-orm';
 import argon2 from 'argon2';
@@ -25,7 +25,16 @@ import {
   driverAuditLog,
   getDriverDefaults,
   isFleetEnabled,
+  owedLegalDocumentsForDriver,
+  owedLegalDocumentsForNewcomer,
+  recordRegistrationLegalAcceptances,
+  LegalAcceptanceRequiredError,
 } from '@evtivity/database';
+import {
+  uncoveredLegalDocuments,
+  type LegalAcceptanceInput,
+  type OwedLegalDocument,
+} from '@evtivity/lib/legal-acceptance';
 import { drivers, userTokens } from '@evtivity/database';
 import {
   dispatchDriverNotification,
@@ -53,7 +62,19 @@ import {
 } from '../../lib/password-validation.js';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { itemResponse, successResponse, errorWith } from '../../lib/response-schemas.js';
+import {
+  itemResponse,
+  successResponse,
+  errorWith,
+  errorResponse,
+  badRequestWith,
+} from '../../lib/response-schemas.js';
+import { owedForClients, owedItem } from '../../lib/legal-owed-item.js';
+import {
+  legalAcceptanceRequiredFields,
+  legalAcceptancesBody,
+  legalAnswersInput,
+} from '../../lib/legal-acceptances-body.js';
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { checkRecaptcha } from '../../lib/recaptcha-check.js';
 import { driverBillingAddressItem } from '../../lib/driver-billing-address-schema.js';
@@ -145,6 +166,11 @@ const portalDriverMe = portalDriverItem
       .describe(
         'Whether the driver asked for an e-invoice with each driver invoice (PATCH /v1/portal/driver/einvoice)',
       ),
+    legalOwed: z
+      .array(owedItem)
+      .describe(
+        'The legal documents the driver must accept or acknowledge (POST /v1/portal/legal/accept) before any other driver route answers; empty when nothing is owed',
+      ),
   })
   .loose();
 
@@ -226,6 +252,7 @@ const registerBody = z.object({
     .describe(
       'A generated avatar chosen on the registration form, stored with the new account (a photo can be uploaded after the first sign-in)',
     ),
+  legalAcceptances: legalAcceptancesBody,
 });
 
 const loginBody = z.object({
@@ -310,6 +337,37 @@ function notifyRegistrationAttempt(
   });
 }
 
+/**
+ * Refuses a registration whose legal answers do not cover every owed
+ * document: 409 LEGAL_DOCUMENT_VERSION_STALE with the current versions when
+ * each owed document was answered but a newer version was published since the
+ * form loaded (the client reloads the checkboxes), else 400
+ * LEGAL_ACCEPTANCE_REQUIRED. Returns whether it answered.
+ */
+async function refuseUnansweredLegalDocuments(
+  reply: FastifyReply,
+  owed: readonly OwedLegalDocument[],
+  given: readonly LegalAcceptanceInput[],
+): Promise<boolean> {
+  const unanswered = uncoveredLegalDocuments(owed, given);
+  if (unanswered.length === 0) return false;
+  if (unanswered.every((doc) => given.some((g) => g.documentKey === doc.key))) {
+    await reply.status(409).send({
+      error:
+        'A legal document was updated while you registered. Read and answer the current version.',
+      code: 'LEGAL_DOCUMENT_VERSION_STALE',
+      details: { owed: owedForClients(owed) },
+    });
+    return true;
+  }
+  await reply.status(400).send({
+    error: 'Accept or acknowledge the legal documents to continue',
+    code: 'LEGAL_ACCEPTANCE_REQUIRED',
+    details: { owed: owedForClients(unanswered) },
+  });
+  return true;
+}
+
 export function portalAuthRoutes(app: FastifyInstance): void {
   app.post(
     '/portal/auth/attest/challenge',
@@ -378,20 +436,28 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         tags: ['Portal Auth'],
         summary: 'Register a new driver account',
         description:
-          'Answers 202 { success: true } for a new and for an existing email alike, so the answer does not reveal whether an account exists, and signs nobody in. A new email gets a driver row (registrationSource=portal, argon2 password) and a verification email; the driver signs in after opening the link. An existing email (active or not, with or without portal access) changes nothing and gets driver.RegistrationAttempt, an email with the sign-in and password reset links. Verifies the reCAPTCHA token when enabled (web) or the device attestation (mobile apps). Returns 400 WEAK_PASSWORD, 400 VALIDATION_ERROR for a phone number that does not parse (stored in E.164), an avatar off the allow-list or a language that is not a UI language, 429 PHONE_REGISTRATION_LIMITED when the phone number was used in three portal registrations in the last 24 hours, and 403 if portal registration is disabled by settings.',
+          'Answers 202 { success: true } for a new and for an existing email alike, so the answer does not reveal whether an account exists, and signs nobody in. A new email gets a driver row (registrationSource=portal, argon2 password) and a verification email; the driver signs in after opening the link. An existing email (active or not, with or without portal access) changes nothing and gets driver.RegistrationAttempt, an email with the sign-in and password reset links. Verifies the reCAPTCHA token when enabled (web) or the device attestation (mobile apps). legalAcceptances must hold the current version of every owed legal document (GET /v1/portal/legal/current), else 400 LEGAL_ACCEPTANCE_REQUIRED with details.owed, or 409 LEGAL_DOCUMENT_VERSION_STALE with the current versions in details.owed when every owed document was answered but a newer version was published since the form loaded (reload the checkboxes); the answers are recorded with the new account in one transaction (503 LEGAL_ACCEPTANCE_UNAVAILABLE when the documents cannot be read). A version published in the moments after the answer leaves the new account without answers: it answers the current versions at its first sign-in. Returns 400 WEAK_PASSWORD, 400 VALIDATION_ERROR for a phone number that does not parse (stored in E.164), an avatar off the allow-list or a language that is not a UI language, 429 PHONE_REGISTRATION_LIMITED when the phone number was used in three portal registrations in the last 24 hours, and 403 if portal registration is disabled by settings.',
         operationId: 'portalRegister',
         security: [],
         body: zodSchema(registerBody),
         response: {
           202: successResponse,
-          400: errorWith(
-            'Weak password, invalid phone number or avatar',
-            [ERROR_CODES.WEAK_PASSWORD, ERROR_CODES.VALIDATION_ERROR],
-            weakPasswordFields,
+          400: badRequestWith(
+            'Weak password, invalid phone number or avatar, or a legal document not accepted',
+            [ERROR_CODES.WEAK_PASSWORD, ERROR_CODES.LEGAL_ACCEPTANCE_REQUIRED],
+            { ...weakPasswordFields, ...legalAcceptanceRequiredFields },
           ),
           403: errorWith('Forbidden', [
             ERROR_CODES.PORTAL_REGISTRATION_DISABLED,
             ERROR_CODES.ATTESTATION_FAILED,
+          ]),
+          409: errorWith(
+            'A legal document was published since the form loaded',
+            [ERROR_CODES.LEGAL_DOCUMENT_VERSION_STALE],
+            legalAcceptanceRequiredFields,
+          ),
+          503: errorWith('The legal documents cannot be read right now', [
+            ERROR_CODES.LEGAL_ACCEPTANCE_UNAVAILABLE,
           ]),
           429: errorWith('Too many registrations with this phone number', [
             ERROR_CODES.PHONE_REGISTRATION_LIMITED,
@@ -467,8 +533,43 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         return;
       }
 
+      // Every owed legal document must be answered with its current version.
+      // Checked before the email lookup, so its answer says nothing about the email.
+      let owedAtRegistration: OwedLegalDocument[];
+      try {
+        owedAtRegistration = await owedLegalDocumentsForNewcomer();
+      } catch (err) {
+        request.log.warn({ err }, 'Legal documents read failed, refusing the registration');
+        await reply.status(503).send({
+          error: 'The legal documents cannot be checked right now. Try again shortly.',
+          code: 'LEGAL_ACCEPTANCE_UNAVAILABLE',
+        });
+        return;
+      }
+      const legalAcceptances = legalAnswersInput(body.legalAcceptances);
+      if (await refuseUnansweredLegalDocuments(reply, owedAtRegistration, legalAcceptances)) {
+        return;
+      }
+
       // Hashed for a known email too, so both answers take the same time.
       const passwordHash = await argon2.hash(body.password);
+
+      // Read the documents again right before the answer: a version published
+      // while the password was hashed answers 409 with the current versions
+      // (LA-L6) instead of a 202 for an account the insert would refuse.
+      try {
+        owedAtRegistration = await owedLegalDocumentsForNewcomer();
+      } catch (err) {
+        request.log.warn({ err }, 'Legal documents read failed, refusing the registration');
+        await reply.status(503).send({
+          error: 'The legal documents cannot be checked right now. Try again shortly.',
+          code: 'LEGAL_ACCEPTANCE_UNAVAILABLE',
+        });
+        return;
+      }
+      if (await refuseUnansweredLegalDocuments(reply, owedAtRegistration, legalAcceptances)) {
+        return;
+      }
 
       // Case-insensitive exact match so jane@x.com cannot register again as Jane@x.com.
       const [existing] = await db
@@ -496,31 +597,65 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         // the time zone and distance unit start at the company defaults
         // (Settings > Company). The driver changes them in Account.
         const defaults = await getDriverDefaults();
+        const newDriverRow = {
+          firstName: body.firstName,
+          lastName: body.lastName,
+          email: body.email,
+          phone,
+          passwordHash,
+          registrationSource: 'portal' as const,
+          language: body.language ?? defaults.language,
+          timezone: defaults.timezone,
+          distanceUnit: defaults.distanceUnit,
+        };
         let driver;
         try {
-          [driver] = await db
-            .insert(drivers)
-            .values({
-              firstName: body.firstName,
-              lastName: body.lastName,
-              email: body.email,
-              phone,
-              passwordHash,
-              registrationSource: 'portal',
-              language: body.language ?? defaults.language,
-              timezone: defaults.timezone,
-              distanceUnit: defaults.distanceUnit,
-            })
-            .returning(driverSessionColumns);
+          // The account and its legal answers in one transaction: an answer
+          // that is no longer current (a version published since the check
+          // above) rolls the account back.
+          driver = await db.transaction(async (tx) => {
+            const [created] = await tx
+              .insert(drivers)
+              .values(newDriverRow)
+              .returning(driverSessionColumns);
+            if (created == null) throw new Error('The driver insert returned no row');
+            await recordRegistrationLegalAcceptances(tx, created.id, legalAcceptances, {
+              channel: 'registration',
+              ipAddress: request.ip,
+              userAgent: request.headers['user-agent'] ?? null,
+            });
+            return created;
+          });
         } catch (err) {
           // The email lookup above is non-transactional, so two concurrent
           // registrations with the same email both reach this INSERT. The partial
           // unique index on LOWER(email) (migration 0052) makes the loser 23505:
           // it was answered like any other existing email.
-          if (pgErrorCode(err) === PG_UNIQUE_VIOLATION) return;
-          throw err;
+          if (!(err instanceof LegalAcceptanceRequiredError)) {
+            if (pgErrorCode(err) === PG_UNIQUE_VIOLATION) return;
+            throw err;
+          }
+          // A version was published in the moments between the check right
+          // before the answer and this insert. The person was told to check
+          // their email, so the account is created without answers: like an
+          // invited driver, it answers the current versions at its first
+          // sign-in (the guard refuses every other route until then).
+          request.log.warn(
+            { owed: err.owed.map((o) => o.versionId) },
+            'A legal document was published during the registration; the account answers at its first sign-in',
+          );
+          try {
+            const [created] = await db
+              .insert(drivers)
+              .values(newDriverRow)
+              .returning(driverSessionColumns);
+            if (created == null) throw new Error('The driver insert returned no row');
+            driver = created;
+          } catch (retryErr) {
+            if (pgErrorCode(retryErr) === PG_UNIQUE_VIOLATION) return;
+            throw retryErr;
+          }
         }
-        if (driver == null) throw new Error('The driver insert returned no row');
 
         await writeAudit(
           { table: driverAuditLog, idColumn: 'driver_id' },
@@ -946,11 +1081,29 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(portalDriverMe),
           404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
+          503: {
+            ...errorResponse,
+            description:
+              'What the driver owes cannot be read right now (LEGAL_ACCEPTANCE_UNAVAILABLE)',
+          },
         },
       },
     },
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
+
+      let legalOwed: OwedLegalDocument[];
+      try {
+        legalOwed = await owedLegalDocumentsForDriver(driverId);
+      } catch (err) {
+        // Fail closed: the portal cannot tell whether the step is due.
+        request.log.warn({ err, driverId }, 'Legal acceptance read failed for /me');
+        await reply.status(503).send({
+          error: 'The legal documents cannot be checked right now. Try again shortly.',
+          code: 'LEGAL_ACCEPTANCE_UNAVAILABLE',
+        });
+        return;
+      }
 
       const [row] = await db
         .select({
@@ -982,6 +1135,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
       ]);
       return {
         ...driver,
+        legalOwed: owedForClients(legalOwed),
         billing: toDriverBilling(await resolveAccountBilling(client, driverId)),
         billingAddress: fleetOn
           ? {

@@ -76,6 +76,9 @@ const BUILT_IN_GROUPS = [
   { resource: 'aiUsage', kind: 'page' },
   // MCP server access for API keys (`AI_MCP_USE_PERMISSION`).
   { resource: 'aiMcp', kind: 'page' },
+  // The driver legal documents: read the versions, write publishes a version
+  // or changes what drivers must do with a document.
+  { resource: 'legalDocuments', kind: 'page' },
   { resource: 'settings.system', kind: 'settings' },
   { resource: 'settings.notification', kind: 'settings' },
   { resource: 'settings.payment', kind: 'settings' },
@@ -111,6 +114,7 @@ const OPERATOR_DEFAULTS: readonly Permission[] = [
   'sessions:write',
   'drivers:read',
   'drivers:write',
+  'legalDocuments:read',
   'fleets:read',
   'fleets:write',
   'fleetCards:read',
@@ -160,6 +164,7 @@ const VIEWER_DEFAULTS: readonly Permission[] = [
   'sites:read',
   'sessions:read',
   'drivers:read',
+  'legalDocuments:read',
   'fleets:read',
   'fleetCards:read',
   'reservations:read',

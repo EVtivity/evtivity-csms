@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import {
   INVOICE_ADDRESS_PRESETS,
   INVOICE_FONTS,
+  INVOICE_SERIF_FONTS,
   INVOICE_LETTERHEAD_MARGIN_MAX_MM,
   INVOICE_LOGO_POSITIONS,
   INVOICE_NUMBER_FORMATS,
@@ -93,6 +94,12 @@ function MarginField({
   );
 }
 
+/** The font picker lists the sans-serif families first, then the serif ones. */
+const FONT_GROUPS = [
+  { key: 'sansSerif', fonts: INVOICE_FONTS.filter((f) => !INVOICE_SERIF_FONTS.includes(f)) },
+  { key: 'serif', fonts: INVOICE_FONTS.filter((f) => INVOICE_SERIF_FONTS.includes(f)) },
+] as const;
+
 /** Style, colors, font, number format, positions, profiles and the letterhead of a template. */
 export function StyleFields({
   document,
@@ -169,10 +176,14 @@ export function StyleFields({
               set('font', e.target.value as InvoiceTemplateDocument['font']);
             }}
           >
-            {INVOICE_FONTS.map((f) => (
-              <option key={f} value={f}>
-                {t(`invoiceTemplates.fonts.${f}`)}
-              </option>
+            {FONT_GROUPS.map((group) => (
+              <optgroup key={group.key} label={t(`invoiceTemplates.fontGroups.${group.key}`)}>
+                {group.fonts.map((f) => (
+                  <option key={f} value={f}>
+                    {t(`invoiceTemplates.fonts.${f}`)}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </Select>
           <p className="text-xs text-muted-foreground">{t('invoiceTemplates.fontHelp')}</p>

@@ -1053,7 +1053,7 @@ CREATE TABLE IF NOT EXISTS "invoice_snapshots" (
 );
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_asset_immutable() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   RAISE EXCEPTION 'invoice assets are immutable' USING ERRCODE = 'P0001';
 END $$;
@@ -1064,7 +1064,7 @@ CREATE TRIGGER invoice_assets_immutable BEFORE UPDATE OR DELETE ON invoice_asset
   FOR EACH ROW EXECUTE FUNCTION public.evtivity_invoice_asset_immutable();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_snapshot_immutable() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF TG_OP = 'UPDATE'
      AND OLD.rendered_pdf_key IS NULL
@@ -1135,7 +1135,7 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_template_revision_immutable() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   RAISE EXCEPTION 'invoice template revisions are immutable' USING ERRCODE = 'P0001';
 END $$;
@@ -1163,7 +1163,7 @@ UPDATE "invoice_templates" SET "current_revision_id" = 'ivr_000000000002'
 WHERE "id" = 'ivt_000000000002' AND "current_revision_id" IS NULL;
 --> statement-breakpoint
 INSERT INTO "invoice_template_revisions" ("id", "template_id", "revision", "document")
-SELECT 'ivr_000000000003', 'ivt_000000000001', 2, '{"version":2,"style":"classic","accentColor":"#0f172a","font":"helvetica","numberFormat":"language","logoPosition":"left","addressPreset":"standard","blocks":[{"type":"introText","visible":true},{"type":"sessionTable","visible":true},{"type":"taxSummary","visible":true},{"type":"totals","visible":true},{"type":"creditNoteReference","visible":true},{"type":"paymentDetails","visible":true},{"type":"paymentQr","visible":true},{"type":"closingText","visible":true}],"columns":[{"key":"description","width":"auto","align":"left","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false}},{"key":"quantity","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false}},{"key":"unitPrice","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true}},{"key":"taxRate","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true}},{"key":"net","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true}}],"labels":{"en":{"title":"INVOICE","creditNoteTitle":"CREDIT NOTE","billedTo":"BILLED TO","from":"FROM","status":"Status","issued":"Issued","due":"Due","statuses.draft":"Draft","statuses.issued":"Issued","statuses.paid":"Paid","statuses.void":"Void","statuses.credited":"Credited","creditsInvoice":"Credits invoice","creditedBy":"Credit note","reason":"Reason","creditNotePaidNote":"The credited invoice was paid. The amount is refunded separately.","period":"Period","taxId":"VAT ID: {id}","sellerVatId":"VAT ID: {id}","sellerTaxNumber":"Tax ID: {id}","registrationNumber":"Registration no.: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Unknown driver","fleetCards":"Fleet RFID Cards","viaFleet":"Charged on account of {fleet}","description":"DESCRIPTION","quantity":"QTY","unitPrice":"UNIT PRICE","taxRate":"TAX RATE","taxRateValue":"{rate}%","amount":"AMOUNT","taxSummary":"TAX SUMMARY","netAmount":"Net amount","tax":"Tax","grossAmount":"Gross amount","subtotal":"Subtotal (net)","totalTax":"Total tax","total":"Total","amountsNote":"Unit prices and amounts exclude tax.","kinds.energy":"Energy","kinds.time":"Charging time","kinds.sessionFee":"Session fee","kinds.idleFee":"Idle fee","kinds.reservationFee":"Reservation fee","kinds.cancellationFee":"Reservation cancellation fee","kinds.noShowFee":"Reservation no-show fee","session":"Charging session {date} ({kwh} kWh)","segment":"Segment {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"PAYMENT INFORMATION","paymentAccountHolder":"Account holder","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Payment reference","paymentTransfer":"Please transfer {amount} by {date}, quoting the payment reference {reference}.","paymentTransferNoDue":"Please transfer {amount}, quoting the payment reference {reference}.","paymentQrHint":"Scan with your banking app to pay by SEPA transfer.","paymentPaid":"Paid on {date}. No payment is due.","paymentPaidByCard":"Paid by card on {date}. No payment is due.","paymentCreditNote":"No payment is due. The amount is refunded or offset against open invoices.","servicePeriod":"Service period","discountRow":"Discount: {label}","discountsTotal":"Discounts","listSubtotal":"Subtotal before discounts","pageNumber":"Page {page} of {pages}","paymentQrFallbackHint":"Scan the QR code to pay.","columns.description":"DESCRIPTION","columns.date":"DATE","columns.startTime":"START","columns.endTime":"END","columns.duration":"DURATION","columns.site":"SITE","columns.station":"STATION","columns.unit":"UNIT","columns.evse":"EVSE","columns.connector":"CONNECTOR","columns.token":"RFID CARD","columns.driver":"DRIVER","columns.energyKwh":"KWH","columns.pricePerKwh":"PRICE/KWH","columns.quantity":"QTY","columns.unitPrice":"UNIT PRICE","columns.energyFee":"ENERGY","columns.timeFee":"TIME","columns.sessionFee":"SESSION FEE","columns.idleFee":"IDLE FEE","columns.net":"AMOUNT","columns.taxRate":"TAX RATE","columns.tax":"TAX","columns.gross":"GROSS","columns.transactionId":"TRANSACTION","columns.tariff":"TARIFF"},"de":{"title":"RECHNUNG","creditNoteTitle":"STORNORECHNUNG","billedTo":"RECHNUNGSEMPFÄNGER","from":"RECHNUNGSSTELLER","status":"Status","issued":"Rechnungsdatum","due":"Fällig am","statuses.draft":"Entwurf","statuses.issued":"Ausgestellt","statuses.paid":"Bezahlt","statuses.void":"Storniert","statuses.credited":"Storniert (Stornorechnung)","creditsInvoice":"Zu Rechnung","creditedBy":"Stornorechnung","reason":"Grund","creditNotePaidNote":"Die stornierte Rechnung wurde bezahlt. Der Betrag wird gesondert erstattet.","period":"Zeitraum","taxId":"USt-IdNr.: {id}","sellerVatId":"USt-IdNr.: {id}","sellerTaxNumber":"Steuernummer: {id}","registrationNumber":"Registernummer: {id}","driverSubtotal":"Zwischensumme {driver}","unknownDriver":"Unbekannter Fahrer","fleetCards":"RFID-Karten der Flotte","viaFleet":"Abgerechnet über das Konto von {fleet}","description":"BESCHREIBUNG","quantity":"MENGE","unitPrice":"EINZELPREIS","taxRate":"STEUERSATZ","taxRateValue":"{rate} %","amount":"BETRAG","taxSummary":"STEUERAUFSTELLUNG","netAmount":"Nettobetrag","tax":"Steuer","grossAmount":"Bruttobetrag","subtotal":"Zwischensumme (netto)","totalTax":"Steuer gesamt","total":"Gesamtbetrag","amountsNote":"Einzelpreise und Beträge ohne Steuer.","kinds.energy":"Energie","kinds.time":"Ladezeit","kinds.sessionFee":"Gebühr pro Vorgang","kinds.idleFee":"Standgebühr","kinds.reservationFee":"Reservierungsgebühr","kinds.cancellationFee":"Stornogebühr Reservierung","kinds.noShowFee":"Gebühr für nicht genutzte Reservierung","session":"Ladevorgang {date} ({kwh} kWh)","segment":"Abschnitt {n}: {label}","idleFeeMinutes":"{label}, {minutes} Min.","paymentInformation":"ZAHLUNGSINFORMATIONEN","paymentAccountHolder":"Kontoinhaber","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Verwendungszweck","paymentTransfer":"Bitte überweisen Sie {amount} bis zum {date} unter Angabe des Verwendungszwecks {reference}.","paymentTransferNoDue":"Bitte überweisen Sie {amount} unter Angabe des Verwendungszwecks {reference}.","paymentQrHint":"Mit der Banking-App scannen, um per SEPA-Überweisung zu bezahlen.","paymentPaid":"Bezahlt am {date}. Es ist keine Zahlung fällig.","paymentPaidByCard":"Am {date} per Karte bezahlt. Es ist keine Zahlung fällig.","paymentCreditNote":"Es ist keine Zahlung fällig. Der Betrag wird erstattet oder mit offenen Rechnungen verrechnet.","servicePeriod":"Leistungszeitraum","discountRow":"Rabatt: {label}","discountsTotal":"Rabatte","listSubtotal":"Zwischensumme vor Rabatten","pageNumber":"Seite {page} von {pages}","paymentQrFallbackHint":"QR-Code scannen, um zu bezahlen.","columns.description":"BESCHREIBUNG","columns.date":"DATUM","columns.startTime":"BEGINN","columns.endTime":"ENDE","columns.duration":"DAUER","columns.site":"STANDORT","columns.station":"LADESTATION","columns.unit":"EINHEIT","columns.evse":"EVSE","columns.connector":"ANSCHLUSS","columns.token":"RFID-KARTE","columns.driver":"FAHRER","columns.energyKwh":"KWH","columns.pricePerKwh":"PREIS/KWH","columns.quantity":"MENGE","columns.unitPrice":"EINZELPREIS","columns.energyFee":"ENERGIE","columns.timeFee":"ZEIT","columns.sessionFee":"STARTGEBÜHR","columns.idleFee":"BLOCKIERGEBÜHR","columns.net":"BETRAG","columns.taxRate":"STEUERSATZ","columns.tax":"STEUER","columns.gross":"BRUTTO","columns.transactionId":"TRANSAKTION","columns.tariff":"TARIF"},"es":{"title":"FACTURA","creditNoteTitle":"NOTA DE CRÉDITO","billedTo":"FACTURADO A","from":"EMISOR","status":"Estado","issued":"Emitida","due":"Vencimiento","statuses.draft":"Borrador","statuses.issued":"Emitida","statuses.paid":"Pagada","statuses.void":"Anulada","statuses.credited":"Acreditada","creditsInvoice":"Acredita la factura","creditedBy":"Nota de crédito","reason":"Motivo","creditNotePaidNote":"La factura acreditada fue pagada. El importe se reembolsa por separado.","period":"Periodo","taxId":"NIF/CIF: {id}","sellerVatId":"NIF-IVA: {id}","sellerTaxNumber":"Identificación fiscal: {id}","registrationNumber":"N.º de registro: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Conductor desconocido","fleetCards":"Tarjetas RFID de la flota","viaFleet":"Cargado a la cuenta de {fleet}","description":"DESCRIPCIÓN","quantity":"CANT.","unitPrice":"PRECIO UNITARIO","taxRate":"TIPO IMPOSITIVO","taxRateValue":"{rate} %","amount":"IMPORTE","taxSummary":"DESGLOSE DE IMPUESTOS","netAmount":"Base imponible","tax":"Impuesto","grossAmount":"Importe bruto","subtotal":"Subtotal (base imponible)","totalTax":"Total impuestos","total":"Total","amountsNote":"Los precios unitarios y los importes no incluyen impuestos.","kinds.energy":"Energía","kinds.time":"Tiempo de carga","kinds.sessionFee":"Tarifa por sesión","kinds.idleFee":"Tarifa de inactividad","kinds.reservationFee":"Tarifa de reserva","kinds.cancellationFee":"Tarifa de cancelación de reserva","kinds.noShowFee":"Tarifa por reserva no utilizada","session":"Sesión de carga {date} ({kwh} kWh)","segment":"Tramo {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"INFORMACIÓN DE PAGO","paymentAccountHolder":"Titular de la cuenta","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Banco","paymentReference":"Referencia de pago","paymentTransfer":"Transfiera {amount} antes del {date} indicando la referencia de pago {reference}.","paymentTransferNoDue":"Transfiera {amount} indicando la referencia de pago {reference}.","paymentQrHint":"Escanee el código con su app bancaria para pagar por transferencia SEPA.","paymentPaid":"Pagada el {date}. No hay ningún pago pendiente.","paymentPaidByCard":"Pagada con tarjeta el {date}. No hay ningún pago pendiente.","paymentCreditNote":"No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.","servicePeriod":"Período del servicio","discountRow":"Descuento: {label}","discountsTotal":"Descuentos","listSubtotal":"Subtotal antes de descuentos","pageNumber":"Página {page} de {pages}","paymentQrFallbackHint":"Escanee el código QR para pagar.","columns.description":"DESCRIPCIÓN","columns.date":"FECHA","columns.startTime":"INICIO","columns.endTime":"FIN","columns.duration":"DURACIÓN","columns.site":"UBICACIÓN","columns.station":"ESTACIÓN","columns.unit":"UNIDAD","columns.evse":"EVSE","columns.connector":"CONECTOR","columns.token":"TARJETA RFID","columns.driver":"CONDUCTOR","columns.energyKwh":"KWH","columns.pricePerKwh":"PRECIO/KWH","columns.quantity":"CANT.","columns.unitPrice":"PRECIO UNITARIO","columns.energyFee":"ENERGÍA","columns.timeFee":"TIEMPO","columns.sessionFee":"TARIFA DE SESIÓN","columns.idleFee":"TARIFA DE INACTIVIDAD","columns.net":"IMPORTE","columns.taxRate":"TIPO IMPOSITIVO","columns.tax":"IMPUESTO","columns.gross":"BRUTO","columns.transactionId":"TRANSACCIÓN","columns.tariff":"TARIFA"},"zh":{"title":"发票","creditNoteTitle":"贷项通知单","billedTo":"账单对象","from":"开票方","status":"状态","issued":"开具日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已开具","statuses.paid":"已支付","statuses.void":"已作废","statuses.credited":"已贷记","creditsInvoice":"对应发票","creditedBy":"贷项通知单","reason":"原因","creditNotePaidNote":"被贷记的发票已支付。款项将另行退还。","period":"账期","taxId":"税号：{id}","sellerVatId":"增值税号：{id}","sellerTaxNumber":"税号：{id}","registrationNumber":"注册号：{id}","driverSubtotal":"{driver} 小计","unknownDriver":"未知驾驶员","fleetCards":"车队 RFID 卡","viaFleet":"通过 {fleet} 账户计费","description":"描述","quantity":"数量","unitPrice":"单价","taxRate":"税率","taxRateValue":"{rate}%","amount":"金额","taxSummary":"税额明细","netAmount":"不含税金额","tax":"税额","grossAmount":"含税金额","subtotal":"小计（不含税）","totalTax":"税额合计","total":"合计","amountsNote":"单价和金额均不含税。","kinds.energy":"电量","kinds.time":"充电时长","kinds.sessionFee":"每次会话费用","kinds.idleFee":"闲置费","kinds.reservationFee":"预约保留费","kinds.cancellationFee":"预约取消费","kinds.noShowFee":"预约未到场费","session":"充电会话 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分钟","paymentInformation":"付款信息","paymentAccountHolder":"账户持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"银行","paymentReference":"付款备注","paymentTransfer":"请于 {date} 前转账 {amount}，并注明付款备注 {reference}。","paymentTransferNoDue":"请转账 {amount}，并注明付款备注 {reference}。","paymentQrHint":"使用银行应用扫描二维码，通过 SEPA 转账付款。","paymentPaid":"已于 {date} 付款，无需再付款。","paymentPaidByCard":"已于 {date} 通过银行卡付款，无需再付款。","paymentCreditNote":"无需付款。该金额将退还或与未结发票抵销。","servicePeriod":"服务期间","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小计","pageNumber":"第 {page} 页，共 {pages} 页","paymentQrFallbackHint":"扫描二维码付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"开始","columns.endTime":"结束","columns.duration":"时长","columns.site":"站点","columns.station":"充电桩","columns.unit":"单元","columns.evse":"EVSE","columns.connector":"接口","columns.token":"RFID 卡","columns.driver":"驾驶员","columns.energyKwh":"千瓦时","columns.pricePerKwh":"每千瓦时价格","columns.quantity":"数量","columns.unitPrice":"单价","columns.energyFee":"电量费","columns.timeFee":"时长费","columns.sessionFee":"启动费","columns.idleFee":"占位费","columns.net":"金额","columns.taxRate":"税率","columns.tax":"税额","columns.gross":"含税金额","columns.transactionId":"交易","columns.tariff":"资费"},"zh-TW":{"title":"發票","creditNoteTitle":"貸項通知單","billedTo":"帳單對象","from":"開立方","status":"狀態","issued":"開立日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已開立","statuses.paid":"已付款","statuses.void":"已作廢","statuses.credited":"已貸記","creditsInvoice":"對應發票","creditedBy":"貸項通知單","reason":"原因","creditNotePaidNote":"被貸記的發票已付款。款項將另行退還。","period":"帳期","taxId":"統一編號：{id}","sellerVatId":"加值稅號：{id}","sellerTaxNumber":"稅號：{id}","registrationNumber":"登記字號：{id}","driverSubtotal":"{driver} 小計","unknownDriver":"未知駕駛員","fleetCards":"車隊 RFID 卡","viaFleet":"透過 {fleet} 帳戶計費","description":"描述","quantity":"數量","unitPrice":"單價","taxRate":"稅率","taxRateValue":"{rate}%","amount":"金額","taxSummary":"稅額明細","netAmount":"未稅金額","tax":"稅額","grossAmount":"含稅金額","subtotal":"小計（未稅）","totalTax":"稅額合計","total":"合計","amountsNote":"單價與金額均未稅。","kinds.energy":"電量","kinds.time":"充電時長","kinds.sessionFee":"每次會話費用","kinds.idleFee":"閒置費","kinds.reservationFee":"預約保留費","kinds.cancellationFee":"預約取消費","kinds.noShowFee":"預約未到場費","session":"充電會話 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分鐘","paymentInformation":"付款資訊","paymentAccountHolder":"帳戶持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"銀行","paymentReference":"付款備註","paymentTransfer":"請於 {date} 前轉帳 {amount}，並註明付款備註 {reference}。","paymentTransferNoDue":"請轉帳 {amount}，並註明付款備註 {reference}。","paymentQrHint":"使用銀行應用程式掃描 QR 碼，以 SEPA 轉帳付款。","paymentPaid":"已於 {date} 付款，無需再付款。","paymentPaidByCard":"已於 {date} 以卡片付款，無需再付款。","paymentCreditNote":"無需付款。該金額將退還或與未結發票抵銷。","servicePeriod":"服務期間","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小計","pageNumber":"第 {page} 頁，共 {pages} 頁","paymentQrFallbackHint":"掃描 QR 碼付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"開始","columns.endTime":"結束","columns.duration":"時長","columns.site":"站點","columns.station":"充電樁","columns.unit":"單元","columns.evse":"EVSE","columns.connector":"插頭","columns.token":"RFID 卡","columns.driver":"駕駛員","columns.energyKwh":"千瓦時","columns.pricePerKwh":"每千瓦時價格","columns.quantity":"數量","columns.unitPrice":"單價","columns.energyFee":"電量費","columns.timeFee":"時長費","columns.sessionFee":"啟動費","columns.idleFee":"佔位費","columns.net":"金額","columns.taxRate":"稅率","columns.tax":"稅額","columns.gross":"含稅金額","columns.transactionId":"交易","columns.tariff":"費率"}},"texts":{"en":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"de":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"es":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh-TW":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""}},"smallInvoiceProfile":false,"letterheadCarriesSellerDetails":false,"letterheadTopMm":0,"letterheadBottomMm":0,"description":{"parts":["summary","place"],"separator":" · "},"pageNumber":{"position":"topRight"},"numbering":{"invoicePattern":"INV-{YYYY}{MM}-{SEQ:4}","creditNotePattern":"CN-{YYYY}{MM}-{SEQ:4}","reset":"never","startAt":1},"sellerFields":[{"field":"address","visible":true,"placement":"seller"},{"field":"vatId","visible":true,"placement":"seller"},{"field":"taxNumber","visible":true,"placement":"seller"},{"field":"registrationNumber","visible":true,"placement":"seller"},{"field":"email","visible":true,"placement":"seller"},{"field":"phone","visible":true,"placement":"seller"}],"recipientFields":[{"field":"street","visible":true},{"field":"postalCodeCity","visible":true},{"field":"state","visible":true},{"field":"country","visible":true},{"field":"email","visible":true},{"field":"taxId","visible":true},{"field":"viaFleet","visible":true}],"rulesProfile":"auto"}'::jsonb
+SELECT 'ivr_000000000003', 'ivt_000000000001', 2, '{"version":2,"style":"classic","accentColor":"#0f172a","font":"helvetica","numberFormat":"language","logoPosition":"left","addressPreset":"standard","blocks":[{"type":"introText","visible":true},{"type":"sessionTable","visible":true},{"type":"taxSummary","visible":true},{"type":"totals","visible":true},{"type":"creditNoteReference","visible":true},{"type":"paymentDetails","visible":true},{"type":"paymentQr","visible":true},{"type":"closingText","visible":true}],"columns":[{"key":"description","width":"auto","align":"left","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false,"italic":false,"underline":false}},{"key":"quantity","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false,"italic":false,"underline":false}},{"key":"unitPrice","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true,"italic":false,"underline":false}},{"key":"taxRate","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true,"italic":false,"underline":false}},{"key":"net","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true,"italic":false,"underline":false}}],"labels":{"en":{"title":"INVOICE","creditNoteTitle":"CREDIT NOTE","billedTo":"BILLED TO","from":"FROM","status":"Status","issued":"Issued","due":"Due","statuses.draft":"Draft","statuses.issued":"Issued","statuses.paid":"Paid","statuses.void":"Void","statuses.credited":"Credited","creditsInvoice":"Credits invoice","creditedBy":"Credit note","reason":"Reason","creditNotePaidNote":"The credited invoice was paid. The amount is refunded separately.","period":"Period","taxId":"VAT ID: {id}","sellerVatId":"VAT ID: {id}","sellerTaxNumber":"Tax ID: {id}","registrationNumber":"Registration no.: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Unknown driver","fleetCards":"Fleet RFID Cards","viaFleet":"Charged on account of {fleet}","description":"DESCRIPTION","quantity":"QTY","unitPrice":"UNIT PRICE","taxRate":"TAX RATE","taxRateValue":"{rate}%","amount":"AMOUNT","taxSummary":"TAX SUMMARY","netAmount":"Net amount","tax":"Tax","grossAmount":"Gross amount","subtotal":"Subtotal (net)","totalTax":"Total tax","total":"Total","amountsNote":"Unit prices and amounts exclude tax.","kinds.energy":"Energy","kinds.time":"Charging time","kinds.sessionFee":"Session fee","kinds.idleFee":"Idle fee","kinds.reservationFee":"Reservation fee","kinds.cancellationFee":"Reservation cancellation fee","kinds.noShowFee":"Reservation no-show fee","session":"Charging session {date} ({kwh} kWh)","segment":"Segment {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"PAYMENT INFORMATION","paymentAccountHolder":"Account holder","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Payment reference","paymentTransfer":"Please transfer {amount} by {date}, quoting the payment reference {reference}.","paymentTransferNoDue":"Please transfer {amount}, quoting the payment reference {reference}.","paymentQrHint":"Scan with your banking app to pay by SEPA transfer.","paymentPaid":"Paid on {date}. No payment is due.","paymentPaidByCard":"Paid by card on {date}. No payment is due.","paymentCreditNote":"No payment is due. The amount is refunded or offset against open invoices.","servicePeriod":"Service period","discountRow":"Discount: {label}","discountsTotal":"Discounts","listSubtotal":"Subtotal before discounts","pageNumber":"Page {page} of {pages}","paymentQrFallbackHint":"Scan the QR code to pay.","columns.description":"DESCRIPTION","columns.date":"DATE","columns.startTime":"START","columns.endTime":"END","columns.duration":"DURATION","columns.site":"SITE","columns.station":"STATION","columns.unit":"UNIT","columns.evse":"EVSE","columns.connector":"CONNECTOR","columns.token":"RFID CARD","columns.driver":"DRIVER","columns.energyKwh":"KWH","columns.pricePerKwh":"PRICE/KWH","columns.quantity":"QTY","columns.unitPrice":"UNIT PRICE","columns.energyFee":"ENERGY","columns.timeFee":"TIME","columns.sessionFee":"SESSION FEE","columns.idleFee":"IDLE FEE","columns.net":"AMOUNT","columns.taxRate":"TAX RATE","columns.tax":"TAX","columns.gross":"GROSS","columns.transactionId":"TRANSACTION","columns.tariff":"TARIFF"},"de":{"title":"RECHNUNG","creditNoteTitle":"STORNORECHNUNG","billedTo":"RECHNUNGSEMPFÄNGER","from":"RECHNUNGSSTELLER","status":"Status","issued":"Rechnungsdatum","due":"Fällig am","statuses.draft":"Entwurf","statuses.issued":"Ausgestellt","statuses.paid":"Bezahlt","statuses.void":"Storniert","statuses.credited":"Storniert (Stornorechnung)","creditsInvoice":"Zu Rechnung","creditedBy":"Stornorechnung","reason":"Grund","creditNotePaidNote":"Die stornierte Rechnung wurde bezahlt. Der Betrag wird gesondert erstattet.","period":"Zeitraum","taxId":"USt-IdNr.: {id}","sellerVatId":"USt-IdNr.: {id}","sellerTaxNumber":"Steuernummer: {id}","registrationNumber":"Registernummer: {id}","driverSubtotal":"Zwischensumme {driver}","unknownDriver":"Unbekannter Fahrer","fleetCards":"RFID-Karten der Flotte","viaFleet":"Abgerechnet über das Konto von {fleet}","description":"BESCHREIBUNG","quantity":"MENGE","unitPrice":"EINZELPREIS","taxRate":"STEUERSATZ","taxRateValue":"{rate} %","amount":"BETRAG","taxSummary":"STEUERAUFSTELLUNG","netAmount":"Nettobetrag","tax":"Steuer","grossAmount":"Bruttobetrag","subtotal":"Zwischensumme (netto)","totalTax":"Steuer gesamt","total":"Gesamtbetrag","amountsNote":"Einzelpreise und Beträge ohne Steuer.","kinds.energy":"Energie","kinds.time":"Ladezeit","kinds.sessionFee":"Gebühr pro Vorgang","kinds.idleFee":"Standgebühr","kinds.reservationFee":"Reservierungsgebühr","kinds.cancellationFee":"Stornogebühr Reservierung","kinds.noShowFee":"Gebühr für nicht genutzte Reservierung","session":"Ladevorgang {date} ({kwh} kWh)","segment":"Abschnitt {n}: {label}","idleFeeMinutes":"{label}, {minutes} Min.","paymentInformation":"ZAHLUNGSINFORMATIONEN","paymentAccountHolder":"Kontoinhaber","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Verwendungszweck","paymentTransfer":"Bitte überweisen Sie {amount} bis zum {date} unter Angabe des Verwendungszwecks {reference}.","paymentTransferNoDue":"Bitte überweisen Sie {amount} unter Angabe des Verwendungszwecks {reference}.","paymentQrHint":"Mit der Banking-App scannen, um per SEPA-Überweisung zu bezahlen.","paymentPaid":"Bezahlt am {date}. Es ist keine Zahlung fällig.","paymentPaidByCard":"Am {date} per Karte bezahlt. Es ist keine Zahlung fällig.","paymentCreditNote":"Es ist keine Zahlung fällig. Der Betrag wird erstattet oder mit offenen Rechnungen verrechnet.","servicePeriod":"Leistungszeitraum","discountRow":"Rabatt: {label}","discountsTotal":"Rabatte","listSubtotal":"Zwischensumme vor Rabatten","pageNumber":"Seite {page} von {pages}","paymentQrFallbackHint":"QR-Code scannen, um zu bezahlen.","columns.description":"BESCHREIBUNG","columns.date":"DATUM","columns.startTime":"BEGINN","columns.endTime":"ENDE","columns.duration":"DAUER","columns.site":"STANDORT","columns.station":"LADESTATION","columns.unit":"EINHEIT","columns.evse":"EVSE","columns.connector":"ANSCHLUSS","columns.token":"RFID-KARTE","columns.driver":"FAHRER","columns.energyKwh":"KWH","columns.pricePerKwh":"PREIS/KWH","columns.quantity":"MENGE","columns.unitPrice":"EINZELPREIS","columns.energyFee":"ENERGIE","columns.timeFee":"ZEIT","columns.sessionFee":"STARTGEBÜHR","columns.idleFee":"BLOCKIERGEBÜHR","columns.net":"BETRAG","columns.taxRate":"STEUERSATZ","columns.tax":"STEUER","columns.gross":"BRUTTO","columns.transactionId":"TRANSAKTION","columns.tariff":"TARIF"},"es":{"title":"FACTURA","creditNoteTitle":"NOTA DE CRÉDITO","billedTo":"FACTURADO A","from":"EMISOR","status":"Estado","issued":"Emitida","due":"Vencimiento","statuses.draft":"Borrador","statuses.issued":"Emitida","statuses.paid":"Pagada","statuses.void":"Anulada","statuses.credited":"Acreditada","creditsInvoice":"Acredita la factura","creditedBy":"Nota de crédito","reason":"Motivo","creditNotePaidNote":"La factura acreditada fue pagada. El importe se reembolsa por separado.","period":"Periodo","taxId":"NIF/CIF: {id}","sellerVatId":"NIF-IVA: {id}","sellerTaxNumber":"Identificación fiscal: {id}","registrationNumber":"N.º de registro: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Conductor desconocido","fleetCards":"Tarjetas RFID de la flota","viaFleet":"Cargado a la cuenta de {fleet}","description":"DESCRIPCIÓN","quantity":"CANT.","unitPrice":"PRECIO UNITARIO","taxRate":"TIPO IMPOSITIVO","taxRateValue":"{rate} %","amount":"IMPORTE","taxSummary":"DESGLOSE DE IMPUESTOS","netAmount":"Base imponible","tax":"Impuesto","grossAmount":"Importe bruto","subtotal":"Subtotal (base imponible)","totalTax":"Total impuestos","total":"Total","amountsNote":"Los precios unitarios y los importes no incluyen impuestos.","kinds.energy":"Energía","kinds.time":"Tiempo de carga","kinds.sessionFee":"Tarifa por sesión","kinds.idleFee":"Tarifa de inactividad","kinds.reservationFee":"Tarifa de reserva","kinds.cancellationFee":"Tarifa de cancelación de reserva","kinds.noShowFee":"Tarifa por reserva no utilizada","session":"Sesión de carga {date} ({kwh} kWh)","segment":"Tramo {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"INFORMACIÓN DE PAGO","paymentAccountHolder":"Titular de la cuenta","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Banco","paymentReference":"Referencia de pago","paymentTransfer":"Transfiera {amount} antes del {date} indicando la referencia de pago {reference}.","paymentTransferNoDue":"Transfiera {amount} indicando la referencia de pago {reference}.","paymentQrHint":"Escanee el código con su app bancaria para pagar por transferencia SEPA.","paymentPaid":"Pagada el {date}. No hay ningún pago pendiente.","paymentPaidByCard":"Pagada con tarjeta el {date}. No hay ningún pago pendiente.","paymentCreditNote":"No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.","servicePeriod":"Período del servicio","discountRow":"Descuento: {label}","discountsTotal":"Descuentos","listSubtotal":"Subtotal antes de descuentos","pageNumber":"Página {page} de {pages}","paymentQrFallbackHint":"Escanee el código QR para pagar.","columns.description":"DESCRIPCIÓN","columns.date":"FECHA","columns.startTime":"INICIO","columns.endTime":"FIN","columns.duration":"DURACIÓN","columns.site":"UBICACIÓN","columns.station":"ESTACIÓN","columns.unit":"UNIDAD","columns.evse":"EVSE","columns.connector":"CONECTOR","columns.token":"TARJETA RFID","columns.driver":"CONDUCTOR","columns.energyKwh":"KWH","columns.pricePerKwh":"PRECIO/KWH","columns.quantity":"CANT.","columns.unitPrice":"PRECIO UNITARIO","columns.energyFee":"ENERGÍA","columns.timeFee":"TIEMPO","columns.sessionFee":"TARIFA DE SESIÓN","columns.idleFee":"TARIFA DE INACTIVIDAD","columns.net":"IMPORTE","columns.taxRate":"TIPO IMPOSITIVO","columns.tax":"IMPUESTO","columns.gross":"BRUTO","columns.transactionId":"TRANSACCIÓN","columns.tariff":"TARIFA"},"zh":{"title":"发票","creditNoteTitle":"贷项通知单","billedTo":"账单对象","from":"开票方","status":"状态","issued":"开具日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已开具","statuses.paid":"已支付","statuses.void":"已作废","statuses.credited":"已贷记","creditsInvoice":"对应发票","creditedBy":"贷项通知单","reason":"原因","creditNotePaidNote":"被贷记的发票已支付。款项将另行退还。","period":"账期","taxId":"税号：{id}","sellerVatId":"增值税号：{id}","sellerTaxNumber":"税号：{id}","registrationNumber":"注册号：{id}","driverSubtotal":"{driver} 小计","unknownDriver":"未知驾驶员","fleetCards":"车队 RFID 卡","viaFleet":"通过 {fleet} 账户计费","description":"描述","quantity":"数量","unitPrice":"单价","taxRate":"税率","taxRateValue":"{rate}%","amount":"金额","taxSummary":"税额明细","netAmount":"不含税金额","tax":"税额","grossAmount":"含税金额","subtotal":"小计（不含税）","totalTax":"税额合计","total":"合计","amountsNote":"单价和金额均不含税。","kinds.energy":"电量","kinds.time":"充电时长","kinds.sessionFee":"每次会话费用","kinds.idleFee":"闲置费","kinds.reservationFee":"预约保留费","kinds.cancellationFee":"预约取消费","kinds.noShowFee":"预约未到场费","session":"充电会话 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分钟","paymentInformation":"付款信息","paymentAccountHolder":"账户持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"银行","paymentReference":"付款备注","paymentTransfer":"请于 {date} 前转账 {amount}，并注明付款备注 {reference}。","paymentTransferNoDue":"请转账 {amount}，并注明付款备注 {reference}。","paymentQrHint":"使用银行应用扫描二维码，通过 SEPA 转账付款。","paymentPaid":"已于 {date} 付款，无需再付款。","paymentPaidByCard":"已于 {date} 通过银行卡付款，无需再付款。","paymentCreditNote":"无需付款。该金额将退还或与未结发票抵销。","servicePeriod":"服务期间","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小计","pageNumber":"第 {page} 页，共 {pages} 页","paymentQrFallbackHint":"扫描二维码付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"开始","columns.endTime":"结束","columns.duration":"时长","columns.site":"站点","columns.station":"充电桩","columns.unit":"单元","columns.evse":"EVSE","columns.connector":"接口","columns.token":"RFID 卡","columns.driver":"驾驶员","columns.energyKwh":"千瓦时","columns.pricePerKwh":"每千瓦时价格","columns.quantity":"数量","columns.unitPrice":"单价","columns.energyFee":"电量费","columns.timeFee":"时长费","columns.sessionFee":"启动费","columns.idleFee":"占位费","columns.net":"金额","columns.taxRate":"税率","columns.tax":"税额","columns.gross":"含税金额","columns.transactionId":"交易","columns.tariff":"资费"},"zh-TW":{"title":"發票","creditNoteTitle":"貸項通知單","billedTo":"帳單對象","from":"開立方","status":"狀態","issued":"開立日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已開立","statuses.paid":"已付款","statuses.void":"已作廢","statuses.credited":"已貸記","creditsInvoice":"對應發票","creditedBy":"貸項通知單","reason":"原因","creditNotePaidNote":"被貸記的發票已付款。款項將另行退還。","period":"帳期","taxId":"統一編號：{id}","sellerVatId":"加值稅號：{id}","sellerTaxNumber":"稅號：{id}","registrationNumber":"登記字號：{id}","driverSubtotal":"{driver} 小計","unknownDriver":"未知駕駛員","fleetCards":"車隊 RFID 卡","viaFleet":"透過 {fleet} 帳戶計費","description":"描述","quantity":"數量","unitPrice":"單價","taxRate":"稅率","taxRateValue":"{rate}%","amount":"金額","taxSummary":"稅額明細","netAmount":"未稅金額","tax":"稅額","grossAmount":"含稅金額","subtotal":"小計（未稅）","totalTax":"稅額合計","total":"合計","amountsNote":"單價與金額均未稅。","kinds.energy":"電量","kinds.time":"充電時長","kinds.sessionFee":"每次會話費用","kinds.idleFee":"閒置費","kinds.reservationFee":"預約保留費","kinds.cancellationFee":"預約取消費","kinds.noShowFee":"預約未到場費","session":"充電會話 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分鐘","paymentInformation":"付款資訊","paymentAccountHolder":"帳戶持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"銀行","paymentReference":"付款備註","paymentTransfer":"請於 {date} 前轉帳 {amount}，並註明付款備註 {reference}。","paymentTransferNoDue":"請轉帳 {amount}，並註明付款備註 {reference}。","paymentQrHint":"使用銀行應用程式掃描 QR 碼，以 SEPA 轉帳付款。","paymentPaid":"已於 {date} 付款，無需再付款。","paymentPaidByCard":"已於 {date} 以卡片付款，無需再付款。","paymentCreditNote":"無需付款。該金額將退還或與未結發票抵銷。","servicePeriod":"服務期間","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小計","pageNumber":"第 {page} 頁，共 {pages} 頁","paymentQrFallbackHint":"掃描 QR 碼付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"開始","columns.endTime":"結束","columns.duration":"時長","columns.site":"站點","columns.station":"充電樁","columns.unit":"單元","columns.evse":"EVSE","columns.connector":"插頭","columns.token":"RFID 卡","columns.driver":"駕駛員","columns.energyKwh":"千瓦時","columns.pricePerKwh":"每千瓦時價格","columns.quantity":"數量","columns.unitPrice":"單價","columns.energyFee":"電量費","columns.timeFee":"時長費","columns.sessionFee":"啟動費","columns.idleFee":"佔位費","columns.net":"金額","columns.taxRate":"稅率","columns.tax":"稅額","columns.gross":"含稅金額","columns.transactionId":"交易","columns.tariff":"費率"}},"texts":{"en":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"de":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"es":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh-TW":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""}},"smallInvoiceProfile":false,"letterheadCarriesSellerDetails":false,"letterheadTopMm":0,"letterheadBottomMm":0,"description":{"parts":["summary","place"],"separator":" · "},"pageNumber":{"position":"topRight"},"numbering":{"invoicePattern":"INV-{YYYY}{MM}-{SEQ:4}","creditNotePattern":"CN-{YYYY}{MM}-{SEQ:4}","reset":"never","startAt":1},"sellerFields":[{"field":"address","visible":true,"placement":"seller"},{"field":"vatId","visible":true,"placement":"seller"},{"field":"taxNumber","visible":true,"placement":"seller"},{"field":"registrationNumber","visible":true,"placement":"seller"},{"field":"email","visible":true,"placement":"seller"},{"field":"phone","visible":true,"placement":"seller"}],"recipientFields":[{"field":"street","visible":true},{"field":"postalCodeCity","visible":true},{"field":"state","visible":true},{"field":"country","visible":true},{"field":"email","visible":true},{"field":"taxId","visible":true},{"field":"viaFleet","visible":true}],"rulesProfile":"auto"}'::jsonb
 WHERE EXISTS (SELECT 1 FROM "invoice_templates" WHERE "id" = 'ivt_000000000001' AND "current_revision_id" = 'ivr_000000000001')
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
@@ -1172,7 +1172,7 @@ WHERE "id" = 'ivt_000000000001' AND "current_revision_id" = 'ivr_000000000001'
   AND EXISTS (SELECT 1 FROM "invoice_template_revisions" WHERE "id" = 'ivr_000000000003');
 --> statement-breakpoint
 INSERT INTO "invoice_template_revisions" ("id", "template_id", "revision", "document")
-SELECT 'ivr_000000000004', 'ivt_000000000002', 2, '{"version":2,"style":"modern","accentColor":"#2563eb","font":"helvetica","numberFormat":"language","logoPosition":"left","addressPreset":"standard","blocks":[{"type":"introText","visible":true},{"type":"sessionTable","visible":true},{"type":"taxSummary","visible":true},{"type":"totals","visible":true},{"type":"creditNoteReference","visible":true},{"type":"paymentDetails","visible":true},{"type":"paymentQr","visible":true},{"type":"closingText","visible":true}],"columns":[{"key":"description","width":"auto","align":"left","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false}},{"key":"quantity","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false}},{"key":"unitPrice","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true}},{"key":"taxRate","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true}},{"key":"net","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true}}],"labels":{"en":{"title":"INVOICE","creditNoteTitle":"CREDIT NOTE","billedTo":"BILLED TO","from":"FROM","status":"Status","issued":"Issued","due":"Due","statuses.draft":"Draft","statuses.issued":"Issued","statuses.paid":"Paid","statuses.void":"Void","statuses.credited":"Credited","creditsInvoice":"Credits invoice","creditedBy":"Credit note","reason":"Reason","creditNotePaidNote":"The credited invoice was paid. The amount is refunded separately.","period":"Period","taxId":"VAT ID: {id}","sellerVatId":"VAT ID: {id}","sellerTaxNumber":"Tax ID: {id}","registrationNumber":"Registration no.: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Unknown driver","fleetCards":"Fleet RFID Cards","viaFleet":"Charged on account of {fleet}","description":"DESCRIPTION","quantity":"QTY","unitPrice":"UNIT PRICE","taxRate":"TAX RATE","taxRateValue":"{rate}%","amount":"AMOUNT","taxSummary":"TAX SUMMARY","netAmount":"Net amount","tax":"Tax","grossAmount":"Gross amount","subtotal":"Subtotal (net)","totalTax":"Total tax","total":"Total","amountsNote":"Unit prices and amounts exclude tax.","kinds.energy":"Energy","kinds.time":"Charging time","kinds.sessionFee":"Session fee","kinds.idleFee":"Idle fee","kinds.reservationFee":"Reservation fee","kinds.cancellationFee":"Reservation cancellation fee","kinds.noShowFee":"Reservation no-show fee","session":"Charging session {date} ({kwh} kWh)","segment":"Segment {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"PAYMENT INFORMATION","paymentAccountHolder":"Account holder","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Payment reference","paymentTransfer":"Please transfer {amount} by {date}, quoting the payment reference {reference}.","paymentTransferNoDue":"Please transfer {amount}, quoting the payment reference {reference}.","paymentQrHint":"Scan with your banking app to pay by SEPA transfer.","paymentPaid":"Paid on {date}. No payment is due.","paymentPaidByCard":"Paid by card on {date}. No payment is due.","paymentCreditNote":"No payment is due. The amount is refunded or offset against open invoices.","servicePeriod":"Service period","discountRow":"Discount: {label}","discountsTotal":"Discounts","listSubtotal":"Subtotal before discounts","pageNumber":"Page {page} of {pages}","paymentQrFallbackHint":"Scan the QR code to pay.","columns.description":"DESCRIPTION","columns.date":"DATE","columns.startTime":"START","columns.endTime":"END","columns.duration":"DURATION","columns.site":"SITE","columns.station":"STATION","columns.unit":"UNIT","columns.evse":"EVSE","columns.connector":"CONNECTOR","columns.token":"RFID CARD","columns.driver":"DRIVER","columns.energyKwh":"KWH","columns.pricePerKwh":"PRICE/KWH","columns.quantity":"QTY","columns.unitPrice":"UNIT PRICE","columns.energyFee":"ENERGY","columns.timeFee":"TIME","columns.sessionFee":"SESSION FEE","columns.idleFee":"IDLE FEE","columns.net":"AMOUNT","columns.taxRate":"TAX RATE","columns.tax":"TAX","columns.gross":"GROSS","columns.transactionId":"TRANSACTION","columns.tariff":"TARIFF"},"de":{"title":"RECHNUNG","creditNoteTitle":"STORNORECHNUNG","billedTo":"RECHNUNGSEMPFÄNGER","from":"RECHNUNGSSTELLER","status":"Status","issued":"Rechnungsdatum","due":"Fällig am","statuses.draft":"Entwurf","statuses.issued":"Ausgestellt","statuses.paid":"Bezahlt","statuses.void":"Storniert","statuses.credited":"Storniert (Stornorechnung)","creditsInvoice":"Zu Rechnung","creditedBy":"Stornorechnung","reason":"Grund","creditNotePaidNote":"Die stornierte Rechnung wurde bezahlt. Der Betrag wird gesondert erstattet.","period":"Zeitraum","taxId":"USt-IdNr.: {id}","sellerVatId":"USt-IdNr.: {id}","sellerTaxNumber":"Steuernummer: {id}","registrationNumber":"Registernummer: {id}","driverSubtotal":"Zwischensumme {driver}","unknownDriver":"Unbekannter Fahrer","fleetCards":"RFID-Karten der Flotte","viaFleet":"Abgerechnet über das Konto von {fleet}","description":"BESCHREIBUNG","quantity":"MENGE","unitPrice":"EINZELPREIS","taxRate":"STEUERSATZ","taxRateValue":"{rate} %","amount":"BETRAG","taxSummary":"STEUERAUFSTELLUNG","netAmount":"Nettobetrag","tax":"Steuer","grossAmount":"Bruttobetrag","subtotal":"Zwischensumme (netto)","totalTax":"Steuer gesamt","total":"Gesamtbetrag","amountsNote":"Einzelpreise und Beträge ohne Steuer.","kinds.energy":"Energie","kinds.time":"Ladezeit","kinds.sessionFee":"Gebühr pro Vorgang","kinds.idleFee":"Standgebühr","kinds.reservationFee":"Reservierungsgebühr","kinds.cancellationFee":"Stornogebühr Reservierung","kinds.noShowFee":"Gebühr für nicht genutzte Reservierung","session":"Ladevorgang {date} ({kwh} kWh)","segment":"Abschnitt {n}: {label}","idleFeeMinutes":"{label}, {minutes} Min.","paymentInformation":"ZAHLUNGSINFORMATIONEN","paymentAccountHolder":"Kontoinhaber","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Verwendungszweck","paymentTransfer":"Bitte überweisen Sie {amount} bis zum {date} unter Angabe des Verwendungszwecks {reference}.","paymentTransferNoDue":"Bitte überweisen Sie {amount} unter Angabe des Verwendungszwecks {reference}.","paymentQrHint":"Mit der Banking-App scannen, um per SEPA-Überweisung zu bezahlen.","paymentPaid":"Bezahlt am {date}. Es ist keine Zahlung fällig.","paymentPaidByCard":"Am {date} per Karte bezahlt. Es ist keine Zahlung fällig.","paymentCreditNote":"Es ist keine Zahlung fällig. Der Betrag wird erstattet oder mit offenen Rechnungen verrechnet.","servicePeriod":"Leistungszeitraum","discountRow":"Rabatt: {label}","discountsTotal":"Rabatte","listSubtotal":"Zwischensumme vor Rabatten","pageNumber":"Seite {page} von {pages}","paymentQrFallbackHint":"QR-Code scannen, um zu bezahlen.","columns.description":"BESCHREIBUNG","columns.date":"DATUM","columns.startTime":"BEGINN","columns.endTime":"ENDE","columns.duration":"DAUER","columns.site":"STANDORT","columns.station":"LADESTATION","columns.unit":"EINHEIT","columns.evse":"EVSE","columns.connector":"ANSCHLUSS","columns.token":"RFID-KARTE","columns.driver":"FAHRER","columns.energyKwh":"KWH","columns.pricePerKwh":"PREIS/KWH","columns.quantity":"MENGE","columns.unitPrice":"EINZELPREIS","columns.energyFee":"ENERGIE","columns.timeFee":"ZEIT","columns.sessionFee":"STARTGEBÜHR","columns.idleFee":"BLOCKIERGEBÜHR","columns.net":"BETRAG","columns.taxRate":"STEUERSATZ","columns.tax":"STEUER","columns.gross":"BRUTTO","columns.transactionId":"TRANSAKTION","columns.tariff":"TARIF"},"es":{"title":"FACTURA","creditNoteTitle":"NOTA DE CRÉDITO","billedTo":"FACTURADO A","from":"EMISOR","status":"Estado","issued":"Emitida","due":"Vencimiento","statuses.draft":"Borrador","statuses.issued":"Emitida","statuses.paid":"Pagada","statuses.void":"Anulada","statuses.credited":"Acreditada","creditsInvoice":"Acredita la factura","creditedBy":"Nota de crédito","reason":"Motivo","creditNotePaidNote":"La factura acreditada fue pagada. El importe se reembolsa por separado.","period":"Periodo","taxId":"NIF/CIF: {id}","sellerVatId":"NIF-IVA: {id}","sellerTaxNumber":"Identificación fiscal: {id}","registrationNumber":"N.º de registro: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Conductor desconocido","fleetCards":"Tarjetas RFID de la flota","viaFleet":"Cargado a la cuenta de {fleet}","description":"DESCRIPCIÓN","quantity":"CANT.","unitPrice":"PRECIO UNITARIO","taxRate":"TIPO IMPOSITIVO","taxRateValue":"{rate} %","amount":"IMPORTE","taxSummary":"DESGLOSE DE IMPUESTOS","netAmount":"Base imponible","tax":"Impuesto","grossAmount":"Importe bruto","subtotal":"Subtotal (base imponible)","totalTax":"Total impuestos","total":"Total","amountsNote":"Los precios unitarios y los importes no incluyen impuestos.","kinds.energy":"Energía","kinds.time":"Tiempo de carga","kinds.sessionFee":"Tarifa por sesión","kinds.idleFee":"Tarifa de inactividad","kinds.reservationFee":"Tarifa de reserva","kinds.cancellationFee":"Tarifa de cancelación de reserva","kinds.noShowFee":"Tarifa por reserva no utilizada","session":"Sesión de carga {date} ({kwh} kWh)","segment":"Tramo {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"INFORMACIÓN DE PAGO","paymentAccountHolder":"Titular de la cuenta","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Banco","paymentReference":"Referencia de pago","paymentTransfer":"Transfiera {amount} antes del {date} indicando la referencia de pago {reference}.","paymentTransferNoDue":"Transfiera {amount} indicando la referencia de pago {reference}.","paymentQrHint":"Escanee el código con su app bancaria para pagar por transferencia SEPA.","paymentPaid":"Pagada el {date}. No hay ningún pago pendiente.","paymentPaidByCard":"Pagada con tarjeta el {date}. No hay ningún pago pendiente.","paymentCreditNote":"No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.","servicePeriod":"Período del servicio","discountRow":"Descuento: {label}","discountsTotal":"Descuentos","listSubtotal":"Subtotal antes de descuentos","pageNumber":"Página {page} de {pages}","paymentQrFallbackHint":"Escanee el código QR para pagar.","columns.description":"DESCRIPCIÓN","columns.date":"FECHA","columns.startTime":"INICIO","columns.endTime":"FIN","columns.duration":"DURACIÓN","columns.site":"UBICACIÓN","columns.station":"ESTACIÓN","columns.unit":"UNIDAD","columns.evse":"EVSE","columns.connector":"CONECTOR","columns.token":"TARJETA RFID","columns.driver":"CONDUCTOR","columns.energyKwh":"KWH","columns.pricePerKwh":"PRECIO/KWH","columns.quantity":"CANT.","columns.unitPrice":"PRECIO UNITARIO","columns.energyFee":"ENERGÍA","columns.timeFee":"TIEMPO","columns.sessionFee":"TARIFA DE SESIÓN","columns.idleFee":"TARIFA DE INACTIVIDAD","columns.net":"IMPORTE","columns.taxRate":"TIPO IMPOSITIVO","columns.tax":"IMPUESTO","columns.gross":"BRUTO","columns.transactionId":"TRANSACCIÓN","columns.tariff":"TARIFA"},"zh":{"title":"发票","creditNoteTitle":"贷项通知单","billedTo":"账单对象","from":"开票方","status":"状态","issued":"开具日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已开具","statuses.paid":"已支付","statuses.void":"已作废","statuses.credited":"已贷记","creditsInvoice":"对应发票","creditedBy":"贷项通知单","reason":"原因","creditNotePaidNote":"被贷记的发票已支付。款项将另行退还。","period":"账期","taxId":"税号：{id}","sellerVatId":"增值税号：{id}","sellerTaxNumber":"税号：{id}","registrationNumber":"注册号：{id}","driverSubtotal":"{driver} 小计","unknownDriver":"未知驾驶员","fleetCards":"车队 RFID 卡","viaFleet":"通过 {fleet} 账户计费","description":"描述","quantity":"数量","unitPrice":"单价","taxRate":"税率","taxRateValue":"{rate}%","amount":"金额","taxSummary":"税额明细","netAmount":"不含税金额","tax":"税额","grossAmount":"含税金额","subtotal":"小计（不含税）","totalTax":"税额合计","total":"合计","amountsNote":"单价和金额均不含税。","kinds.energy":"电量","kinds.time":"充电时长","kinds.sessionFee":"每次会话费用","kinds.idleFee":"闲置费","kinds.reservationFee":"预约保留费","kinds.cancellationFee":"预约取消费","kinds.noShowFee":"预约未到场费","session":"充电会话 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分钟","paymentInformation":"付款信息","paymentAccountHolder":"账户持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"银行","paymentReference":"付款备注","paymentTransfer":"请于 {date} 前转账 {amount}，并注明付款备注 {reference}。","paymentTransferNoDue":"请转账 {amount}，并注明付款备注 {reference}。","paymentQrHint":"使用银行应用扫描二维码，通过 SEPA 转账付款。","paymentPaid":"已于 {date} 付款，无需再付款。","paymentPaidByCard":"已于 {date} 通过银行卡付款，无需再付款。","paymentCreditNote":"无需付款。该金额将退还或与未结发票抵销。","servicePeriod":"服务期间","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小计","pageNumber":"第 {page} 页，共 {pages} 页","paymentQrFallbackHint":"扫描二维码付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"开始","columns.endTime":"结束","columns.duration":"时长","columns.site":"站点","columns.station":"充电桩","columns.unit":"单元","columns.evse":"EVSE","columns.connector":"接口","columns.token":"RFID 卡","columns.driver":"驾驶员","columns.energyKwh":"千瓦时","columns.pricePerKwh":"每千瓦时价格","columns.quantity":"数量","columns.unitPrice":"单价","columns.energyFee":"电量费","columns.timeFee":"时长费","columns.sessionFee":"启动费","columns.idleFee":"占位费","columns.net":"金额","columns.taxRate":"税率","columns.tax":"税额","columns.gross":"含税金额","columns.transactionId":"交易","columns.tariff":"资费"},"zh-TW":{"title":"發票","creditNoteTitle":"貸項通知單","billedTo":"帳單對象","from":"開立方","status":"狀態","issued":"開立日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已開立","statuses.paid":"已付款","statuses.void":"已作廢","statuses.credited":"已貸記","creditsInvoice":"對應發票","creditedBy":"貸項通知單","reason":"原因","creditNotePaidNote":"被貸記的發票已付款。款項將另行退還。","period":"帳期","taxId":"統一編號：{id}","sellerVatId":"加值稅號：{id}","sellerTaxNumber":"稅號：{id}","registrationNumber":"登記字號：{id}","driverSubtotal":"{driver} 小計","unknownDriver":"未知駕駛員","fleetCards":"車隊 RFID 卡","viaFleet":"透過 {fleet} 帳戶計費","description":"描述","quantity":"數量","unitPrice":"單價","taxRate":"稅率","taxRateValue":"{rate}%","amount":"金額","taxSummary":"稅額明細","netAmount":"未稅金額","tax":"稅額","grossAmount":"含稅金額","subtotal":"小計（未稅）","totalTax":"稅額合計","total":"合計","amountsNote":"單價與金額均未稅。","kinds.energy":"電量","kinds.time":"充電時長","kinds.sessionFee":"每次會話費用","kinds.idleFee":"閒置費","kinds.reservationFee":"預約保留費","kinds.cancellationFee":"預約取消費","kinds.noShowFee":"預約未到場費","session":"充電會話 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分鐘","paymentInformation":"付款資訊","paymentAccountHolder":"帳戶持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"銀行","paymentReference":"付款備註","paymentTransfer":"請於 {date} 前轉帳 {amount}，並註明付款備註 {reference}。","paymentTransferNoDue":"請轉帳 {amount}，並註明付款備註 {reference}。","paymentQrHint":"使用銀行應用程式掃描 QR 碼，以 SEPA 轉帳付款。","paymentPaid":"已於 {date} 付款，無需再付款。","paymentPaidByCard":"已於 {date} 以卡片付款，無需再付款。","paymentCreditNote":"無需付款。該金額將退還或與未結發票抵銷。","servicePeriod":"服務期間","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小計","pageNumber":"第 {page} 頁，共 {pages} 頁","paymentQrFallbackHint":"掃描 QR 碼付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"開始","columns.endTime":"結束","columns.duration":"時長","columns.site":"站點","columns.station":"充電樁","columns.unit":"單元","columns.evse":"EVSE","columns.connector":"插頭","columns.token":"RFID 卡","columns.driver":"駕駛員","columns.energyKwh":"千瓦時","columns.pricePerKwh":"每千瓦時價格","columns.quantity":"數量","columns.unitPrice":"單價","columns.energyFee":"電量費","columns.timeFee":"時長費","columns.sessionFee":"啟動費","columns.idleFee":"佔位費","columns.net":"金額","columns.taxRate":"稅率","columns.tax":"稅額","columns.gross":"含稅金額","columns.transactionId":"交易","columns.tariff":"費率"}},"texts":{"en":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"de":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"es":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh-TW":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""}},"smallInvoiceProfile":false,"letterheadCarriesSellerDetails":false,"letterheadTopMm":0,"letterheadBottomMm":0,"description":{"parts":["summary","place"],"separator":" · "},"pageNumber":{"position":"topRight"},"numbering":{"invoicePattern":"INV-{YYYY}{MM}-{SEQ:4}","creditNotePattern":"CN-{YYYY}{MM}-{SEQ:4}","reset":"never","startAt":1},"sellerFields":[{"field":"address","visible":true,"placement":"seller"},{"field":"vatId","visible":true,"placement":"seller"},{"field":"taxNumber","visible":true,"placement":"seller"},{"field":"registrationNumber","visible":true,"placement":"seller"},{"field":"email","visible":true,"placement":"seller"},{"field":"phone","visible":true,"placement":"seller"}],"recipientFields":[{"field":"street","visible":true},{"field":"postalCodeCity","visible":true},{"field":"state","visible":true},{"field":"country","visible":true},{"field":"email","visible":true},{"field":"taxId","visible":true},{"field":"viaFleet","visible":true}],"rulesProfile":"auto"}'::jsonb
+SELECT 'ivr_000000000004', 'ivt_000000000002', 2, '{"version":2,"style":"modern","accentColor":"#2563eb","font":"helvetica","numberFormat":"language","logoPosition":"left","addressPreset":"standard","blocks":[{"type":"introText","visible":true},{"type":"sessionTable","visible":true},{"type":"taxSummary","visible":true},{"type":"totals","visible":true},{"type":"creditNoteReference","visible":true},{"type":"paymentDetails","visible":true},{"type":"paymentQr","visible":true},{"type":"closingText","visible":true}],"columns":[{"key":"description","width":"auto","align":"left","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false,"italic":false,"underline":false}},{"key":"quantity","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":false,"italic":false,"underline":false}},{"key":"unitPrice","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true,"italic":false,"underline":false}},{"key":"taxRate","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true,"italic":false,"underline":false}},{"key":"net","width":"auto","align":"right","format":{"weight":"regular","size":"normal","decimals":null,"showUnit":true,"italic":false,"underline":false}}],"labels":{"en":{"title":"INVOICE","creditNoteTitle":"CREDIT NOTE","billedTo":"BILLED TO","from":"FROM","status":"Status","issued":"Issued","due":"Due","statuses.draft":"Draft","statuses.issued":"Issued","statuses.paid":"Paid","statuses.void":"Void","statuses.credited":"Credited","creditsInvoice":"Credits invoice","creditedBy":"Credit note","reason":"Reason","creditNotePaidNote":"The credited invoice was paid. The amount is refunded separately.","period":"Period","taxId":"VAT ID: {id}","sellerVatId":"VAT ID: {id}","sellerTaxNumber":"Tax ID: {id}","registrationNumber":"Registration no.: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Unknown driver","fleetCards":"Fleet RFID Cards","viaFleet":"Charged on account of {fleet}","description":"DESCRIPTION","quantity":"QTY","unitPrice":"UNIT PRICE","taxRate":"TAX RATE","taxRateValue":"{rate}%","amount":"AMOUNT","taxSummary":"TAX SUMMARY","netAmount":"Net amount","tax":"Tax","grossAmount":"Gross amount","subtotal":"Subtotal (net)","totalTax":"Total tax","total":"Total","amountsNote":"Unit prices and amounts exclude tax.","kinds.energy":"Energy","kinds.time":"Charging time","kinds.sessionFee":"Session fee","kinds.idleFee":"Idle fee","kinds.reservationFee":"Reservation fee","kinds.cancellationFee":"Reservation cancellation fee","kinds.noShowFee":"Reservation no-show fee","session":"Charging session {date} ({kwh} kWh)","segment":"Segment {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"PAYMENT INFORMATION","paymentAccountHolder":"Account holder","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Payment reference","paymentTransfer":"Please transfer {amount} by {date}, quoting the payment reference {reference}.","paymentTransferNoDue":"Please transfer {amount}, quoting the payment reference {reference}.","paymentQrHint":"Scan with your banking app to pay by SEPA transfer.","paymentPaid":"Paid on {date}. No payment is due.","paymentPaidByCard":"Paid by card on {date}. No payment is due.","paymentCreditNote":"No payment is due. The amount is refunded or offset against open invoices.","servicePeriod":"Service period","discountRow":"Discount: {label}","discountsTotal":"Discounts","listSubtotal":"Subtotal before discounts","pageNumber":"Page {page} of {pages}","paymentQrFallbackHint":"Scan the QR code to pay.","columns.description":"DESCRIPTION","columns.date":"DATE","columns.startTime":"START","columns.endTime":"END","columns.duration":"DURATION","columns.site":"SITE","columns.station":"STATION","columns.unit":"UNIT","columns.evse":"EVSE","columns.connector":"CONNECTOR","columns.token":"RFID CARD","columns.driver":"DRIVER","columns.energyKwh":"KWH","columns.pricePerKwh":"PRICE/KWH","columns.quantity":"QTY","columns.unitPrice":"UNIT PRICE","columns.energyFee":"ENERGY","columns.timeFee":"TIME","columns.sessionFee":"SESSION FEE","columns.idleFee":"IDLE FEE","columns.net":"AMOUNT","columns.taxRate":"TAX RATE","columns.tax":"TAX","columns.gross":"GROSS","columns.transactionId":"TRANSACTION","columns.tariff":"TARIFF"},"de":{"title":"RECHNUNG","creditNoteTitle":"STORNORECHNUNG","billedTo":"RECHNUNGSEMPFÄNGER","from":"RECHNUNGSSTELLER","status":"Status","issued":"Rechnungsdatum","due":"Fällig am","statuses.draft":"Entwurf","statuses.issued":"Ausgestellt","statuses.paid":"Bezahlt","statuses.void":"Storniert","statuses.credited":"Storniert (Stornorechnung)","creditsInvoice":"Zu Rechnung","creditedBy":"Stornorechnung","reason":"Grund","creditNotePaidNote":"Die stornierte Rechnung wurde bezahlt. Der Betrag wird gesondert erstattet.","period":"Zeitraum","taxId":"USt-IdNr.: {id}","sellerVatId":"USt-IdNr.: {id}","sellerTaxNumber":"Steuernummer: {id}","registrationNumber":"Registernummer: {id}","driverSubtotal":"Zwischensumme {driver}","unknownDriver":"Unbekannter Fahrer","fleetCards":"RFID-Karten der Flotte","viaFleet":"Abgerechnet über das Konto von {fleet}","description":"BESCHREIBUNG","quantity":"MENGE","unitPrice":"EINZELPREIS","taxRate":"STEUERSATZ","taxRateValue":"{rate} %","amount":"BETRAG","taxSummary":"STEUERAUFSTELLUNG","netAmount":"Nettobetrag","tax":"Steuer","grossAmount":"Bruttobetrag","subtotal":"Zwischensumme (netto)","totalTax":"Steuer gesamt","total":"Gesamtbetrag","amountsNote":"Einzelpreise und Beträge ohne Steuer.","kinds.energy":"Energie","kinds.time":"Ladezeit","kinds.sessionFee":"Gebühr pro Vorgang","kinds.idleFee":"Standgebühr","kinds.reservationFee":"Reservierungsgebühr","kinds.cancellationFee":"Stornogebühr Reservierung","kinds.noShowFee":"Gebühr für nicht genutzte Reservierung","session":"Ladevorgang {date} ({kwh} kWh)","segment":"Abschnitt {n}: {label}","idleFeeMinutes":"{label}, {minutes} Min.","paymentInformation":"ZAHLUNGSINFORMATIONEN","paymentAccountHolder":"Kontoinhaber","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Bank","paymentReference":"Verwendungszweck","paymentTransfer":"Bitte überweisen Sie {amount} bis zum {date} unter Angabe des Verwendungszwecks {reference}.","paymentTransferNoDue":"Bitte überweisen Sie {amount} unter Angabe des Verwendungszwecks {reference}.","paymentQrHint":"Mit der Banking-App scannen, um per SEPA-Überweisung zu bezahlen.","paymentPaid":"Bezahlt am {date}. Es ist keine Zahlung fällig.","paymentPaidByCard":"Am {date} per Karte bezahlt. Es ist keine Zahlung fällig.","paymentCreditNote":"Es ist keine Zahlung fällig. Der Betrag wird erstattet oder mit offenen Rechnungen verrechnet.","servicePeriod":"Leistungszeitraum","discountRow":"Rabatt: {label}","discountsTotal":"Rabatte","listSubtotal":"Zwischensumme vor Rabatten","pageNumber":"Seite {page} von {pages}","paymentQrFallbackHint":"QR-Code scannen, um zu bezahlen.","columns.description":"BESCHREIBUNG","columns.date":"DATUM","columns.startTime":"BEGINN","columns.endTime":"ENDE","columns.duration":"DAUER","columns.site":"STANDORT","columns.station":"LADESTATION","columns.unit":"EINHEIT","columns.evse":"EVSE","columns.connector":"ANSCHLUSS","columns.token":"RFID-KARTE","columns.driver":"FAHRER","columns.energyKwh":"KWH","columns.pricePerKwh":"PREIS/KWH","columns.quantity":"MENGE","columns.unitPrice":"EINZELPREIS","columns.energyFee":"ENERGIE","columns.timeFee":"ZEIT","columns.sessionFee":"STARTGEBÜHR","columns.idleFee":"BLOCKIERGEBÜHR","columns.net":"BETRAG","columns.taxRate":"STEUERSATZ","columns.tax":"STEUER","columns.gross":"BRUTTO","columns.transactionId":"TRANSAKTION","columns.tariff":"TARIF"},"es":{"title":"FACTURA","creditNoteTitle":"NOTA DE CRÉDITO","billedTo":"FACTURADO A","from":"EMISOR","status":"Estado","issued":"Emitida","due":"Vencimiento","statuses.draft":"Borrador","statuses.issued":"Emitida","statuses.paid":"Pagada","statuses.void":"Anulada","statuses.credited":"Acreditada","creditsInvoice":"Acredita la factura","creditedBy":"Nota de crédito","reason":"Motivo","creditNotePaidNote":"La factura acreditada fue pagada. El importe se reembolsa por separado.","period":"Periodo","taxId":"NIF/CIF: {id}","sellerVatId":"NIF-IVA: {id}","sellerTaxNumber":"Identificación fiscal: {id}","registrationNumber":"N.º de registro: {id}","driverSubtotal":"Subtotal {driver}","unknownDriver":"Conductor desconocido","fleetCards":"Tarjetas RFID de la flota","viaFleet":"Cargado a la cuenta de {fleet}","description":"DESCRIPCIÓN","quantity":"CANT.","unitPrice":"PRECIO UNITARIO","taxRate":"TIPO IMPOSITIVO","taxRateValue":"{rate} %","amount":"IMPORTE","taxSummary":"DESGLOSE DE IMPUESTOS","netAmount":"Base imponible","tax":"Impuesto","grossAmount":"Importe bruto","subtotal":"Subtotal (base imponible)","totalTax":"Total impuestos","total":"Total","amountsNote":"Los precios unitarios y los importes no incluyen impuestos.","kinds.energy":"Energía","kinds.time":"Tiempo de carga","kinds.sessionFee":"Tarifa por sesión","kinds.idleFee":"Tarifa de inactividad","kinds.reservationFee":"Tarifa de reserva","kinds.cancellationFee":"Tarifa de cancelación de reserva","kinds.noShowFee":"Tarifa por reserva no utilizada","session":"Sesión de carga {date} ({kwh} kWh)","segment":"Tramo {n}: {label}","idleFeeMinutes":"{label}, {minutes} min","paymentInformation":"INFORMACIÓN DE PAGO","paymentAccountHolder":"Titular de la cuenta","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"Banco","paymentReference":"Referencia de pago","paymentTransfer":"Transfiera {amount} antes del {date} indicando la referencia de pago {reference}.","paymentTransferNoDue":"Transfiera {amount} indicando la referencia de pago {reference}.","paymentQrHint":"Escanee el código con su app bancaria para pagar por transferencia SEPA.","paymentPaid":"Pagada el {date}. No hay ningún pago pendiente.","paymentPaidByCard":"Pagada con tarjeta el {date}. No hay ningún pago pendiente.","paymentCreditNote":"No hay ningún pago pendiente. El importe se reembolsa o se compensa con facturas pendientes.","servicePeriod":"Período del servicio","discountRow":"Descuento: {label}","discountsTotal":"Descuentos","listSubtotal":"Subtotal antes de descuentos","pageNumber":"Página {page} de {pages}","paymentQrFallbackHint":"Escanee el código QR para pagar.","columns.description":"DESCRIPCIÓN","columns.date":"FECHA","columns.startTime":"INICIO","columns.endTime":"FIN","columns.duration":"DURACIÓN","columns.site":"UBICACIÓN","columns.station":"ESTACIÓN","columns.unit":"UNIDAD","columns.evse":"EVSE","columns.connector":"CONECTOR","columns.token":"TARJETA RFID","columns.driver":"CONDUCTOR","columns.energyKwh":"KWH","columns.pricePerKwh":"PRECIO/KWH","columns.quantity":"CANT.","columns.unitPrice":"PRECIO UNITARIO","columns.energyFee":"ENERGÍA","columns.timeFee":"TIEMPO","columns.sessionFee":"TARIFA DE SESIÓN","columns.idleFee":"TARIFA DE INACTIVIDAD","columns.net":"IMPORTE","columns.taxRate":"TIPO IMPOSITIVO","columns.tax":"IMPUESTO","columns.gross":"BRUTO","columns.transactionId":"TRANSACCIÓN","columns.tariff":"TARIFA"},"zh":{"title":"发票","creditNoteTitle":"贷项通知单","billedTo":"账单对象","from":"开票方","status":"状态","issued":"开具日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已开具","statuses.paid":"已支付","statuses.void":"已作废","statuses.credited":"已贷记","creditsInvoice":"对应发票","creditedBy":"贷项通知单","reason":"原因","creditNotePaidNote":"被贷记的发票已支付。款项将另行退还。","period":"账期","taxId":"税号：{id}","sellerVatId":"增值税号：{id}","sellerTaxNumber":"税号：{id}","registrationNumber":"注册号：{id}","driverSubtotal":"{driver} 小计","unknownDriver":"未知驾驶员","fleetCards":"车队 RFID 卡","viaFleet":"通过 {fleet} 账户计费","description":"描述","quantity":"数量","unitPrice":"单价","taxRate":"税率","taxRateValue":"{rate}%","amount":"金额","taxSummary":"税额明细","netAmount":"不含税金额","tax":"税额","grossAmount":"含税金额","subtotal":"小计（不含税）","totalTax":"税额合计","total":"合计","amountsNote":"单价和金额均不含税。","kinds.energy":"电量","kinds.time":"充电时长","kinds.sessionFee":"每次会话费用","kinds.idleFee":"闲置费","kinds.reservationFee":"预约保留费","kinds.cancellationFee":"预约取消费","kinds.noShowFee":"预约未到场费","session":"充电会话 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分钟","paymentInformation":"付款信息","paymentAccountHolder":"账户持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"银行","paymentReference":"付款备注","paymentTransfer":"请于 {date} 前转账 {amount}，并注明付款备注 {reference}。","paymentTransferNoDue":"请转账 {amount}，并注明付款备注 {reference}。","paymentQrHint":"使用银行应用扫描二维码，通过 SEPA 转账付款。","paymentPaid":"已于 {date} 付款，无需再付款。","paymentPaidByCard":"已于 {date} 通过银行卡付款，无需再付款。","paymentCreditNote":"无需付款。该金额将退还或与未结发票抵销。","servicePeriod":"服务期间","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小计","pageNumber":"第 {page} 页，共 {pages} 页","paymentQrFallbackHint":"扫描二维码付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"开始","columns.endTime":"结束","columns.duration":"时长","columns.site":"站点","columns.station":"充电桩","columns.unit":"单元","columns.evse":"EVSE","columns.connector":"接口","columns.token":"RFID 卡","columns.driver":"驾驶员","columns.energyKwh":"千瓦时","columns.pricePerKwh":"每千瓦时价格","columns.quantity":"数量","columns.unitPrice":"单价","columns.energyFee":"电量费","columns.timeFee":"时长费","columns.sessionFee":"启动费","columns.idleFee":"占位费","columns.net":"金额","columns.taxRate":"税率","columns.tax":"税额","columns.gross":"含税金额","columns.transactionId":"交易","columns.tariff":"资费"},"zh-TW":{"title":"發票","creditNoteTitle":"貸項通知單","billedTo":"帳單對象","from":"開立方","status":"狀態","issued":"開立日期","due":"到期日","statuses.draft":"草稿","statuses.issued":"已開立","statuses.paid":"已付款","statuses.void":"已作廢","statuses.credited":"已貸記","creditsInvoice":"對應發票","creditedBy":"貸項通知單","reason":"原因","creditNotePaidNote":"被貸記的發票已付款。款項將另行退還。","period":"帳期","taxId":"統一編號：{id}","sellerVatId":"加值稅號：{id}","sellerTaxNumber":"稅號：{id}","registrationNumber":"登記字號：{id}","driverSubtotal":"{driver} 小計","unknownDriver":"未知駕駛員","fleetCards":"車隊 RFID 卡","viaFleet":"透過 {fleet} 帳戶計費","description":"描述","quantity":"數量","unitPrice":"單價","taxRate":"稅率","taxRateValue":"{rate}%","amount":"金額","taxSummary":"稅額明細","netAmount":"未稅金額","tax":"稅額","grossAmount":"含稅金額","subtotal":"小計（未稅）","totalTax":"稅額合計","total":"合計","amountsNote":"單價與金額均未稅。","kinds.energy":"電量","kinds.time":"充電時長","kinds.sessionFee":"每次會話費用","kinds.idleFee":"閒置費","kinds.reservationFee":"預約保留費","kinds.cancellationFee":"預約取消費","kinds.noShowFee":"預約未到場費","session":"充電會話 {date}（{kwh} kWh）","segment":"第 {n} 段：{label}","idleFeeMinutes":"{label}，{minutes} 分鐘","paymentInformation":"付款資訊","paymentAccountHolder":"帳戶持有人","paymentIban":"IBAN","paymentBic":"BIC","paymentBank":"銀行","paymentReference":"付款備註","paymentTransfer":"請於 {date} 前轉帳 {amount}，並註明付款備註 {reference}。","paymentTransferNoDue":"請轉帳 {amount}，並註明付款備註 {reference}。","paymentQrHint":"使用銀行應用程式掃描 QR 碼，以 SEPA 轉帳付款。","paymentPaid":"已於 {date} 付款，無需再付款。","paymentPaidByCard":"已於 {date} 以卡片付款，無需再付款。","paymentCreditNote":"無需付款。該金額將退還或與未結發票抵銷。","servicePeriod":"服務期間","discountRow":"折扣：{label}","discountsTotal":"折扣","listSubtotal":"折扣前小計","pageNumber":"第 {page} 頁，共 {pages} 頁","paymentQrFallbackHint":"掃描 QR 碼付款。","columns.description":"描述","columns.date":"日期","columns.startTime":"開始","columns.endTime":"結束","columns.duration":"時長","columns.site":"站點","columns.station":"充電樁","columns.unit":"單元","columns.evse":"EVSE","columns.connector":"插頭","columns.token":"RFID 卡","columns.driver":"駕駛員","columns.energyKwh":"千瓦時","columns.pricePerKwh":"每千瓦時價格","columns.quantity":"數量","columns.unitPrice":"單價","columns.energyFee":"電量費","columns.timeFee":"時長費","columns.sessionFee":"啟動費","columns.idleFee":"佔位費","columns.net":"金額","columns.taxRate":"稅率","columns.tax":"稅額","columns.gross":"含稅金額","columns.transactionId":"交易","columns.tariff":"費率"}},"texts":{"en":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"de":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"es":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""},"zh-TW":{"intro":[],"closing":[],"footer":[],"zeroRateNote":""}},"smallInvoiceProfile":false,"letterheadCarriesSellerDetails":false,"letterheadTopMm":0,"letterheadBottomMm":0,"description":{"parts":["summary","place"],"separator":" · "},"pageNumber":{"position":"topRight"},"numbering":{"invoicePattern":"INV-{YYYY}{MM}-{SEQ:4}","creditNotePattern":"CN-{YYYY}{MM}-{SEQ:4}","reset":"never","startAt":1},"sellerFields":[{"field":"address","visible":true,"placement":"seller"},{"field":"vatId","visible":true,"placement":"seller"},{"field":"taxNumber","visible":true,"placement":"seller"},{"field":"registrationNumber","visible":true,"placement":"seller"},{"field":"email","visible":true,"placement":"seller"},{"field":"phone","visible":true,"placement":"seller"}],"recipientFields":[{"field":"street","visible":true},{"field":"postalCodeCity","visible":true},{"field":"state","visible":true},{"field":"country","visible":true},{"field":"email","visible":true},{"field":"taxId","visible":true},{"field":"viaFleet","visible":true}],"rulesProfile":"auto"}'::jsonb
 WHERE EXISTS (SELECT 1 FROM "invoice_templates" WHERE "id" = 'ivt_000000000002' AND "current_revision_id" = 'ivr_000000000002')
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
@@ -1423,7 +1423,7 @@ ALTER TABLE "invoice_line_items" ADD CONSTRAINT "invoice_line_items_discount_che
 );
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_line_item_frozen() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF (NEW.quantity, NEW.unit_price_cents, NEW.total_cents, NEW.tax_cents, NEW.tax_rate,
       NEW.list_net_cents, NEW.list_tax_cents, NEW.discount_cents, NEW.discount_kind,
@@ -1453,18 +1453,32 @@ ALTER TABLE "fleets" ADD CONSTRAINT "fleets_invoice_discount_check" CHECK (
   OR ("invoice_discount_kind" = 'fixed' AND "invoice_discount_fixed_cents" > 0 AND "invoice_discount_percent" IS NULL AND "invoice_discount_label" IS NOT NULL AND length(btrim("invoice_discount_label")) BETWEEN 1 AND 100)
 );
 --> statement-breakpoint
+-- The integration test cleanup lifts the invoice and legal evidence triggers by
+-- setting evtivity.invoice_test_cleanup for its own transaction. Any session can
+-- set a custom setting, so it counts only in the integration test database.
+CREATE OR REPLACE FUNCTION public.evtivity_test_cleanup_allowed() RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
+  SELECT CASE
+    WHEN coalesce(current_setting('evtivity.invoice_test_cleanup', true), '') = 'on'
+      AND current_database() = 'evtivity_test'
+      AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'evtivity_test_cleanup')
+    THEN pg_catalog.pg_has_role(current_user, 'evtivity_test_cleanup', 'MEMBER')
+    ELSE false
+  END
+$$;
+--> statement-breakpoint
 -- Whether an invoice's document is final: it exists, is not a draft, and was
 -- not inserted by the current transaction (the issue inserts the invoice, its
--- lines and its snapshot together). The integration test cleanup sets
--- evtivity.invoice_test_cleanup for its own transaction; product code never does.
+-- lines and its snapshot together). The integration test cleanup lifts it
+-- (evtivity_test_cleanup_allowed); product code never does.
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_is_final(p_invoice_id text) RETURNS boolean
-LANGUAGE plpgsql STABLE AS $$
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  IF current_setting('evtivity.invoice_test_cleanup', true) = 'on' THEN
+  IF public.evtivity_test_cleanup_allowed() THEN
     RETURN false;
   END IF;
   RETURN EXISTS (
-    SELECT 1 FROM invoices i
+    SELECT 1 FROM public.invoices i
     WHERE i.id = p_invoice_id
       AND i.status <> 'draft'
       AND i.xmin::text <> (pg_current_xact_id()::xid)::text
@@ -1475,7 +1489,7 @@ END $$;
 -- document prints (amounts, discount, description, metadata, invoice). A
 -- delete that cascades from the invoice row passes: the invoice is gone.
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_line_item_frozen() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF public.evtivity_invoice_is_final(NEW.invoice_id) THEN
@@ -1513,7 +1527,7 @@ CREATE TRIGGER invoice_line_items_frozen BEFORE INSERT OR UPDATE OR DELETE ON in
 --> statement-breakpoint
 -- A snapshot is deleted only with its invoice (the cascade) or for a draft.
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_snapshot_immutable() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
     IF public.evtivity_invoice_is_final(OLD.invoice_id) THEN
@@ -1537,7 +1551,7 @@ CREATE TRIGGER invoice_snapshots_immutable BEFORE UPDATE OR DELETE ON invoice_sn
 -- The header of a final invoice: its number, kind, currency, issue date and
 -- totals never change; status, payment and send markers still move.
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_header_frozen() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF (NEW.invoice_number, NEW.kind, NEW.currency, NEW.issued_at,
       NEW.subtotal_cents, NEW.tax_cents, NEW.total_cents)
@@ -1546,7 +1560,7 @@ BEGIN
       OLD.subtotal_cents, OLD.tax_cents, OLD.total_cents)
      AND OLD.status <> 'draft'
      AND OLD.xmin::text <> (pg_current_xact_id()::xid)::text
-     AND coalesce(current_setting('evtivity.invoice_test_cleanup', true), '') <> 'on' THEN
+     AND NOT public.evtivity_test_cleanup_allowed() THEN
     RAISE EXCEPTION 'the number and amounts of an issued invoice are frozen' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;
@@ -1560,12 +1574,12 @@ CREATE TRIGGER invoices_header_frozen BEFORE UPDATE ON invoices
 -- Assets stay immutable; a letterhead nothing references may be deleted (the
 -- invoice-letterhead-prune cron removes uploads no template revision kept).
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_asset_immutable() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF TG_OP = 'DELETE'
      AND OLD.kind = 'letterhead'
-     AND NOT EXISTS (SELECT 1 FROM invoice_template_revisions r WHERE r.letterhead_sha256 = OLD.sha256)
-     AND NOT EXISTS (SELECT 1 FROM invoice_snapshots s WHERE s.logo_sha256 = OLD.sha256) THEN
+     AND NOT EXISTS (SELECT 1 FROM public.invoice_template_revisions r WHERE r.letterhead_sha256 = OLD.sha256)
+     AND NOT EXISTS (SELECT 1 FROM public.invoice_snapshots s WHERE s.logo_sha256 = OLD.sha256) THEN
     RETURN OLD;
   END IF;
   RAISE EXCEPTION 'invoice assets are immutable' USING ERRCODE = 'P0001';
@@ -1712,7 +1726,7 @@ ALTER TABLE "invoice_einvoices" ADD CONSTRAINT "invoice_einvoices_format_check"
 --> statement-breakpoint
 -- A stored e-invoice never changes; it is deleted only with its invoice (the cascade) or a draft's.
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_einvoice_immutable() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF TG_OP = 'DELETE' AND NOT public.evtivity_invoice_is_final(OLD.invoice_id) THEN
     RETURN OLD;
@@ -1810,9 +1824,9 @@ END $$;
 -- Security review PL-L2: row triggers do not fire on TRUNCATE, so each immutable
 -- invoice table also refuses a TRUNCATE (also one that a CASCADE reaches).
 CREATE OR REPLACE FUNCTION public.evtivity_invoice_no_truncate() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  IF current_setting('evtivity.invoice_test_cleanup', true) = 'on' THEN
+  IF public.evtivity_test_cleanup_allowed() THEN
     RETURN NULL;
   END IF;
   RAISE EXCEPTION '% is immutable and cannot be truncated', TG_TABLE_NAME USING ERRCODE = 'P0001';
@@ -1838,3 +1852,419 @@ DROP TRIGGER IF EXISTS invoice_einvoices_no_truncate ON invoice_einvoices;
 CREATE TRIGGER invoice_einvoices_no_truncate BEFORE TRUNCATE ON invoice_einvoices
   FOR EACH STATEMENT EXECUTE FUNCTION public.evtivity_invoice_no_truncate();
 -- end of security review block O
+--> statement-breakpoint
+-- v0.1.53 legal documents, block P (plan 2026-12-05-driver-legal-acceptance, Stages 1 and 5):
+-- legal documents become versioned records: the two system documents (Terms of
+-- Service, Privacy Policy) and the documents operators add, each with a stable
+-- key; each driver's acceptances are recorded per version. Every table is new and small.
+--
+-- A database that ran an earlier build of this block holds the documents keyed
+-- by their type. Its three tables are set aside under a _pre5 name (their
+-- constraints, index and sequence released), the tables are created in their
+-- current shape below, and every document, version and answer is copied over
+-- with its id, then the old tables are dropped. Rebuilding instead of altering
+-- gives the columns the same order as a fresh install.
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'legal_documents' AND column_name = 'type'
+  ) THEN
+    ALTER TABLE "driver_legal_acceptances"
+      DROP CONSTRAINT IF EXISTS "driver_legal_acceptances_version_fk",
+      DROP CONSTRAINT IF EXISTS "driver_legal_acceptances_driver_id_drivers_id_fk",
+      DROP CONSTRAINT IF EXISTS "uq_driver_legal_acceptances_driver_version_kind",
+      DROP CONSTRAINT IF EXISTS "uq_driver_legal_acceptances_driver_version",
+      DROP CONSTRAINT IF EXISTS "driver_legal_acceptances_pkey";
+    DROP INDEX IF EXISTS "idx_driver_legal_acceptances_version";
+    ALTER TABLE "legal_document_versions"
+      DROP CONSTRAINT IF EXISTS "legal_document_versions_document_type_legal_documents_type_fk",
+      DROP CONSTRAINT IF EXISTS "uq_legal_document_versions_number",
+      DROP CONSTRAINT IF EXISTS "uq_legal_document_versions_id_type",
+      DROP CONSTRAINT IF EXISTS "legal_document_versions_pkey";
+    ALTER TABLE "legal_documents" DROP CONSTRAINT IF EXISTS "legal_documents_pkey";
+    ALTER SEQUENCE "driver_legal_acceptances_id_seq" RENAME TO "driver_legal_acceptances_pre5_id_seq";
+    ALTER TABLE "driver_legal_acceptances" RENAME TO "driver_legal_acceptances_pre5";
+    ALTER TABLE "legal_document_versions" RENAME TO "legal_document_versions_pre5";
+    ALTER TABLE "legal_documents" RENAME TO "legal_documents_pre5";
+    -- The earliest builds of this block had no revision column (review LOW-1).
+    ALTER TABLE "legal_documents_pre5" ADD COLUMN IF NOT EXISTS "revision" integer DEFAULT 0 NOT NULL;
+  END IF;
+END $$;
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "legal_documents" (
+  "id" text PRIMARY KEY NOT NULL,
+  "key" varchar(48) NOT NULL,
+  "names" jsonb NOT NULL,
+  "system" boolean DEFAULT false NOT NULL,
+  "sort_order" integer DEFAULT 0 NOT NULL,
+  "archived_at" timestamp with time zone,
+  "requirement" varchar(16) DEFAULT 'none' NOT NULL,
+  "draft_text" jsonb,
+  "draft_updated_at" timestamp with time zone,
+  "draft_updated_by" text,
+  "revision" integer DEFAULT 0 NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+-- Raised by every change drivers can see, so a cached reader can tell its copy
+-- is stale (review LA-L2).
+ALTER TABLE "legal_documents" ADD COLUMN IF NOT EXISTS "revision" integer DEFAULT 0 NOT NULL;
+--> statement-breakpoint
+-- Every document an operator adds starts as Show Only (owner decision OD-12).
+ALTER TABLE "legal_documents" ALTER COLUMN "requirement" SET DEFAULT 'none';
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "legal_documents" ADD CONSTRAINT "uq_legal_documents_key" UNIQUE ("key");
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+ALTER TABLE "legal_documents" DROP CONSTRAINT IF EXISTS "legal_documents_key_check";
+--> statement-breakpoint
+-- The public paths of the system documents are reserved: the content route maps
+-- them to the system document, so no other document may take them as its key
+-- (security case 690). The system documents keep their own keys.
+ALTER TABLE "legal_documents" ADD CONSTRAINT "legal_documents_key_check"
+  CHECK (char_length("key") BETWEEN 2 AND 48 AND "key" ~ '^[a-z][a-z0-9]*([-_][a-z0-9]+)*$'
+    AND "key" NOT IN ('terms-of-service', 'privacy-policy'));
+--> statement-breakpoint
+ALTER TABLE "legal_documents" DROP CONSTRAINT IF EXISTS "legal_documents_requirement_check";
+--> statement-breakpoint
+ALTER TABLE "legal_documents" ADD CONSTRAINT "legal_documents_requirement_check"
+  CHECK ("requirement" IN ('none', 'acknowledge', 'accept'));
+--> statement-breakpoint
+ALTER TABLE "legal_documents" DROP CONSTRAINT IF EXISTS "legal_documents_system_active_check";
+--> statement-breakpoint
+-- The two system documents are never archived.
+ALTER TABLE "legal_documents" ADD CONSTRAINT "legal_documents_system_active_check"
+  CHECK (NOT ("system" AND "archived_at" IS NOT NULL));
+--> statement-breakpoint
+-- Both system documents start as Show Only (owner decision OD-11): nobody is
+-- asked until an operator sets Acknowledge or Accept.
+INSERT INTO "legal_documents" ("id", "key", "names", "system", "sort_order", "requirement") VALUES
+  ('ldc_000000000001', 'terms_of_service',
+   '{"en":"Terms of Service","de":"Nutzungsbedingungen","es":"Términos del servicio","zh":"服务条款","zh-TW":"服務條款"}'::jsonb,
+   true, 0, 'none'),
+  ('ldc_000000000002', 'privacy_policy',
+   '{"en":"Privacy Policy","de":"Datenschutzerklärung","es":"Política de privacidad","zh":"隐私政策","zh-TW":"隱私權政策"}'::jsonb,
+   true, 1, 'none')
+ON CONFLICT DO NOTHING;
+--> statement-breakpoint
+-- A document is archived, never deleted, and its id, key and system flag never
+-- change, so every record and link that names it stays valid.
+CREATE OR REPLACE FUNCTION public.evtivity_legal_document_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF public.evtivity_test_cleanup_allowed() THEN
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'legal documents are archived, never deleted' USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW."id" IS DISTINCT FROM OLD."id" OR NEW."key" IS DISTINCT FROM OLD."key"
+     OR NEW."system" IS DISTINCT FROM OLD."system" THEN
+    RAISE EXCEPTION 'the id, key and system flag of a legal document never change' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS legal_documents_guard ON legal_documents;
+--> statement-breakpoint
+CREATE TRIGGER legal_documents_guard BEFORE UPDATE OR DELETE ON legal_documents
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_legal_document_guard();
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS legal_documents_no_truncate ON legal_documents;
+--> statement-breakpoint
+CREATE TRIGGER legal_documents_no_truncate BEFORE TRUNCATE ON legal_documents
+  FOR EACH STATEMENT EXECUTE FUNCTION public.evtivity_invoice_no_truncate();
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "legal_document_versions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "document_id" text NOT NULL,
+  "number" integer NOT NULL,
+  "texts" jsonb NOT NULL,
+  "requires_renewal" boolean NOT NULL,
+  "change_note" text,
+  "published_by_user_id" text,
+  "published_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "legal_document_versions" ADD CONSTRAINT "uq_legal_document_versions_number"
+    UNIQUE ("document_id", "number");
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "legal_document_versions" ADD CONSTRAINT "uq_legal_document_versions_id_document"
+    UNIQUE ("id", "document_id");
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "legal_document_versions" ADD CONSTRAINT "legal_document_versions_document_id_legal_documents_id_fk"
+    FOREIGN KEY ("document_id") REFERENCES "legal_documents"("id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+ALTER TABLE "legal_document_versions" DROP CONSTRAINT IF EXISTS "legal_document_versions_number_check";
+--> statement-breakpoint
+ALTER TABLE "legal_document_versions" ADD CONSTRAINT "legal_document_versions_number_check"
+  CHECK ("number" >= 1);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "driver_legal_acceptances" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "driver_id" text NOT NULL,
+  "document_id" text NOT NULL,
+  "version_id" text NOT NULL,
+  "kind" varchar(16) NOT NULL,
+  "channel" varchar(16) NOT NULL,
+  "ip_address" varchar(64),
+  "user_agent" varchar(255),
+  "accepted_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "uq_driver_legal_acceptances_driver_version_kind" UNIQUE ("driver_id", "version_id", "kind")
+);
+--> statement-breakpoint
+-- One answer per driver, version and kind: a driver who acknowledged a version
+-- agrees to it again with a second row once its requirement becomes Accept (OD-10).
+ALTER TABLE "driver_legal_acceptances" DROP CONSTRAINT IF EXISTS "uq_driver_legal_acceptances_driver_version";
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "uq_driver_legal_acceptances_driver_version_kind"
+    UNIQUE ("driver_id", "version_id", "kind");
+EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "driver_legal_acceptances_driver_id_drivers_id_fk"
+    FOREIGN KEY ("driver_id") REFERENCES "drivers"("id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+  ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "driver_legal_acceptances_version_fk"
+    FOREIGN KEY ("version_id", "document_id")
+    REFERENCES "legal_document_versions"("id", "document_id") ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+-- The rows of a database set aside above: each document's requirement, draft
+-- and revision, every version and every answer with its id, time and evidence.
+-- The audit rows named the document by its type, which is now its key.
+DO $$ BEGIN
+  IF to_regclass('public.legal_documents_pre5') IS NOT NULL THEN
+    UPDATE "legal_documents" d SET
+      "requirement" = o."requirement",
+      "draft_text" = o."draft_text",
+      "draft_updated_at" = o."draft_updated_at",
+      "draft_updated_by" = o."draft_updated_by",
+      "revision" = o."revision",
+      "created_at" = o."created_at",
+      "updated_at" = o."updated_at"
+    FROM "legal_documents_pre5" o WHERE d."key" = o."type";
+    INSERT INTO "legal_document_versions"
+      ("id", "document_id", "number", "texts", "requires_renewal", "change_note", "published_by_user_id", "published_at")
+    SELECT o."id", d."id", o."number", o."texts", o."requires_renewal", o."change_note", o."published_by_user_id", o."published_at"
+    FROM "legal_document_versions_pre5" o JOIN "legal_documents" d ON d."key" = o."document_type";
+    INSERT INTO "driver_legal_acceptances"
+      ("id", "driver_id", "document_id", "version_id", "kind", "channel", "ip_address", "user_agent", "accepted_at")
+    SELECT o."id", o."driver_id", d."id", o."version_id", o."kind", o."channel", o."ip_address", o."user_agent", o."accepted_at"
+    FROM "driver_legal_acceptances_pre5" o JOIN "legal_documents" d ON d."key" = o."document_type";
+    PERFORM setval(
+      pg_get_serial_sequence('public.driver_legal_acceptances', 'id'),
+      greatest((SELECT max("id") FROM "driver_legal_acceptances"), 1),
+      (SELECT max("id") FROM "driver_legal_acceptances") IS NOT NULL
+    );
+    UPDATE "legal_document_audit_log" a SET "legal_document_id" = d."id"
+      FROM "legal_documents" d WHERE a."legal_document_id" = d."key";
+    DROP TABLE "driver_legal_acceptances_pre5";
+    DROP TABLE "legal_document_versions_pre5";
+    DROP TABLE "legal_documents_pre5";
+  END IF;
+END $$;
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_driver_legal_acceptances_version" ON "driver_legal_acceptances" ("version_id");
+--> statement-breakpoint
+ALTER TABLE "driver_legal_acceptances" DROP CONSTRAINT IF EXISTS "driver_legal_acceptances_kind_check";
+--> statement-breakpoint
+ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "driver_legal_acceptances_kind_check"
+  CHECK ("kind" IN ('accepted', 'acknowledged'));
+--> statement-breakpoint
+ALTER TABLE "driver_legal_acceptances" DROP CONSTRAINT IF EXISTS "driver_legal_acceptances_channel_check";
+--> statement-breakpoint
+ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "driver_legal_acceptances_channel_check"
+  CHECK ("channel" IN ('registration', 'portal', 'app'));
+--> statement-breakpoint
+-- A published version never changes; a fix is a new version.
+CREATE OR REPLACE FUNCTION public.evtivity_legal_version_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF public.evtivity_test_cleanup_allowed() THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'published legal document versions are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS legal_document_versions_immutable ON legal_document_versions;
+--> statement-breakpoint
+CREATE TRIGGER legal_document_versions_immutable BEFORE UPDATE OR DELETE ON legal_document_versions
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_legal_version_immutable();
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS legal_document_versions_no_truncate ON legal_document_versions;
+--> statement-breakpoint
+CREATE TRIGGER legal_document_versions_no_truncate BEFORE TRUNCATE ON legal_document_versions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.evtivity_invoice_no_truncate();
+--> statement-breakpoint
+-- An acceptance is evidence: never changed or deleted. The driver erasure only
+-- clears the IP address and the user agent and keeps everything else.
+CREATE OR REPLACE FUNCTION public.evtivity_legal_acceptance_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF public.evtivity_test_cleanup_allowed() THEN
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE'
+     AND NEW."ip_address" IS NULL AND NEW."user_agent" IS NULL
+     AND ROW(NEW."id", NEW."driver_id", NEW."document_id", NEW."version_id", NEW."kind", NEW."channel", NEW."accepted_at")
+       IS NOT DISTINCT FROM
+         ROW(OLD."id", OLD."driver_id", OLD."document_id", OLD."version_id", OLD."kind", OLD."channel", OLD."accepted_at") THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'driver legal acceptances are immutable' USING ERRCODE = 'P0001';
+END $$;
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS driver_legal_acceptances_immutable ON driver_legal_acceptances;
+--> statement-breakpoint
+CREATE TRIGGER driver_legal_acceptances_immutable BEFORE UPDATE OR DELETE ON driver_legal_acceptances
+  FOR EACH ROW EXECUTE FUNCTION public.evtivity_legal_acceptance_immutable();
+--> statement-breakpoint
+DROP TRIGGER IF EXISTS driver_legal_acceptances_no_truncate ON driver_legal_acceptances;
+--> statement-breakpoint
+CREATE TRIGGER driver_legal_acceptances_no_truncate BEFORE TRUNCATE ON driver_legal_acceptances
+  FOR EACH STATEMENT EXECUTE FUNCTION public.evtivity_invoice_no_truncate();
+--> statement-breakpoint
+DO $$ BEGIN
+  CREATE TYPE "legal_document_audit_action" AS ENUM ('version_published', 'requirement_changed', 'draft_saved', 'draft_discarded', 'document_created', 'document_renamed', 'document_reordered', 'document_archived', 'document_unarchived');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+--> statement-breakpoint
+-- Operators create, rename, reorder, archive and bring back documents (Stage 5).
+ALTER TYPE "legal_document_audit_action" ADD VALUE IF NOT EXISTS 'document_created';
+--> statement-breakpoint
+ALTER TYPE "legal_document_audit_action" ADD VALUE IF NOT EXISTS 'document_renamed';
+--> statement-breakpoint
+ALTER TYPE "legal_document_audit_action" ADD VALUE IF NOT EXISTS 'document_reordered';
+--> statement-breakpoint
+ALTER TYPE "legal_document_audit_action" ADD VALUE IF NOT EXISTS 'document_archived';
+--> statement-breakpoint
+ALTER TYPE "legal_document_audit_action" ADD VALUE IF NOT EXISTS 'document_unarchived';
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "legal_document_audit_log" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "legal_document_id" text,
+  "legal_document_id_snapshot" text NOT NULL,
+  "action" "legal_document_audit_action" NOT NULL,
+  "actor" "audit_actor" NOT NULL,
+  "actor_user_id" text,
+  "actor_driver_id" text,
+  "actor_api_key_id" text,
+  "actor_label" varchar(100),
+  "before" jsonb,
+  "after" jsonb,
+  "notes" text,
+  "via_ai" jsonb,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_legal_document_audit_entity_id" ON "legal_document_audit_log" ("legal_document_id");
+--> statement-breakpoint
+-- A database that ran an earlier build of this block holds the old defaults
+-- (Terms accept, Privacy Policy acknowledge): move a document still at its old
+-- default to Show Only unless someone set its requirement (an audit row).
+UPDATE "legal_documents" d SET "requirement" = 'none', "revision" = d."revision" + 1
+WHERE ((d."key" = 'terms_of_service' AND d."requirement" = 'accept')
+    OR (d."key" = 'privacy_policy' AND d."requirement" = 'acknowledge'))
+  AND NOT EXISTS (
+    SELECT 1 FROM "legal_document_audit_log" a
+    WHERE a."legal_document_id_snapshot" = d."key" AND a."action" = 'requirement_changed'
+  );
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_legal_document_audit_created_at" ON "legal_document_audit_log" ("created_at");
+--> statement-breakpoint
+-- The stored content settings of each document become its version 1, published
+-- by the system without renewal; no acceptance is written (drivers answer v1 at
+-- their next sign-in once an operator sets a requirement). A document with a version already is left alone, and the
+-- old keys are removed, so a rerun moves nothing. An install that never saved a
+-- text gets no version and keeps showing the built-in template until the
+-- operator publishes one.
+INSERT INTO "legal_document_versions" ("id", "document_id", "number", "texts", "requires_renewal")
+SELECT d."id", d."document_id", 1, t."texts", false
+FROM (VALUES
+  ('ldv_000000000001', 'ldc_000000000001', 'content.termsOfService.'),
+  ('ldv_000000000002', 'ldc_000000000002', 'content.privacyPolicy.')
+) AS d("id", "document_id", "prefix")
+CROSS JOIN LATERAL (
+  SELECT jsonb_object_agg(substr(s."key", length(d."prefix") + 1), s."value") AS "texts"
+  FROM "settings" s
+  WHERE s."key" IN (d."prefix" || 'en', d."prefix" || 'de', d."prefix" || 'es', d."prefix" || 'zh', d."prefix" || 'zh-TW')
+    AND jsonb_typeof(s."value") = 'string'
+    AND btrim(s."value" #>> '{}') <> ''
+) t
+WHERE t."texts" IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM "legal_document_versions" v WHERE v."document_id" = d."document_id")
+ON CONFLICT DO NOTHING;
+--> statement-breakpoint
+DELETE FROM "settings" WHERE "key" LIKE 'content.termsOfService.%' OR "key" LIKE 'content.privacyPolicy.%';
+--> statement-breakpoint
+-- The legal documents permission: granted once to the users who edited the
+-- content settings before (settings.system:write: read and write), to those who
+-- could read them (settings.system:read: read) and to the operator and viewer
+-- role users (read, their role default), only while no user holds
+-- legalDocuments:read, so a rerun never grants it back. Admin role users get
+-- both on every run, as sync-admin-permissions does.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "user_permissions" WHERE "permission" = 'legalDocuments:read') THEN
+    INSERT INTO "user_permissions" ("user_id", "permission")
+    SELECT up."user_id", p."permission"
+    FROM "user_permissions" up
+    CROSS JOIN (VALUES ('legalDocuments:read'), ('legalDocuments:write')) AS p("permission")
+    WHERE up."permission" = 'settings.system:write'
+    ON CONFLICT ("user_id", "permission") DO NOTHING;
+    INSERT INTO "user_permissions" ("user_id", "permission")
+    SELECT up."user_id", 'legalDocuments:read'
+    FROM "user_permissions" up
+    WHERE up."permission" = 'settings.system:read'
+    ON CONFLICT ("user_id", "permission") DO NOTHING;
+    INSERT INTO "user_permissions" ("user_id", "permission")
+    SELECT u."id", 'legalDocuments:read'
+    FROM "users" u
+    JOIN "roles" r ON r."id" = u."role_id" AND r."name" IN ('operator', 'viewer')
+    ON CONFLICT ("user_id", "permission") DO NOTHING;
+  END IF;
+END $$;
+--> statement-breakpoint
+INSERT INTO "user_permissions" ("user_id", "permission")
+SELECT u."id", p."permission"
+FROM "users" u
+JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'admin'
+CROSS JOIN (VALUES ('legalDocuments:read'), ('legalDocuments:write')) AS p("permission")
+ON CONFLICT ("user_id", "permission") DO NOTHING;
+--> statement-breakpoint
+-- A driver's answer to a legal document version is audited on the driver.
+ALTER TYPE "driver_audit_action" ADD VALUE IF NOT EXISTS 'legal_accepted';
+--> statement-breakpoint
+-- A driver's download of the own data is audited on the driver.
+ALTER TYPE "driver_audit_action" ADD VALUE IF NOT EXISTS 'data_exported';
+--> statement-breakpoint
+-- The legal document versions a guest accepted at checkout, written once with
+-- the guest session (Stage 2). Null for a guest session started before this.
+ALTER TABLE "guest_sessions" ADD COLUMN IF NOT EXISTS "legal_acceptances" jsonb;
+-- end of legal documents block P
+--> statement-breakpoint
+-- Security review PL-L1: the text masking functions of v0.1.48 resolve names
+-- with pg_temp last too, like every evtivity_* function this file defines.
+ALTER FUNCTION public.evtivity_mask_url_passwords(text) SET search_path = pg_catalog, public, pg_temp;
+--> statement-breakpoint
+ALTER FUNCTION public.evtivity_mask_url_passwords_jsonb(jsonb) SET search_path = pg_catalog, public, pg_temp;

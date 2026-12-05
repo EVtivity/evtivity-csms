@@ -4,13 +4,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const fontBytes = vi.hoisted(() => ({ missing: false }));
-vi.mock('../noto-sans-font-bytes.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../noto-sans-font-bytes.js')>();
+vi.mock('../invoice-font-bytes.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../invoice-font-bytes.js')>();
   return {
     ...actual,
-    getNotoSansFontBytes: () => {
+    readInvoiceFontFile: (path: string) => {
       if (fontBytes.missing) throw new Error('missing');
-      return actual.getNotoSansFontBytes();
+      return actual.readInvoiceFontFile(path);
     },
   };
 });
@@ -74,6 +74,30 @@ describe('renderZugferdPdf', () => {
     // PDF/A embeds every font: no standard Helvetica.
     expect(pdf).not.toContain('/BaseFont /Helvetica');
     expect(pdf).toContain('NotoSans');
+  });
+
+  it('embeds the template font family and its italic face, never Helvetica', async () => {
+    const input = modelInput(goldenCase('fleet-by-driver'));
+    const pdf = (
+      await renderZugferdPdf({
+        detail: input.detail,
+        snapshot: input.snapshot,
+        document: {
+          ...input.document,
+          font: 'inter',
+          columns: input.document.columns.map((c) => ({
+            ...c,
+            format: { ...c.format, italic: c.key === 'net' },
+          })),
+        },
+        logo: null,
+        xml: writeEInvoiceXml(buildEInvoiceModel(input), 'zugferd'),
+        createdAt: new Date('2026-06-04T12:00:00Z'),
+      })
+    ).toString('latin1');
+    expect(pdf).toMatch(/\/BaseFont \/[A-Z]{6}\+Inter-Regular/);
+    expect(pdf).toMatch(/\/BaseFont \/[A-Z]{6}\+Inter-Italic/);
+    expect(pdf).not.toContain('/BaseFont /Helvetica');
   });
 
   it('prints the seller details itself, without the letterhead', async () => {

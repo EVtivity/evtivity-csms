@@ -28,9 +28,11 @@ import { createInvoiceCellText } from './invoice-table-cells.js';
 import type { InvoiceLabels } from './invoice-labels.js';
 import { invoicePaymentBlock } from './invoice-payment-block.js';
 import type { InvoicePaymentBlock } from './invoice-payment-block.js';
-import { LATIN_FONTS, registerPdfFonts, registerPdfTextFonts } from './cjk-fonts.js';
-import type { PdfFonts } from './cjk-fonts.js';
-import { registerNotoSansFonts } from './noto-sans-fonts.js';
+import { registerInvoiceFonts, registerInvoiceTextFonts } from './invoice-fonts.js';
+import type { InvoicePdfFonts } from './invoice-fonts.js';
+import { groupLinesByDriver, prepareLineTable } from './invoice-line-table.js';
+import { uniformTableRow } from './invoice-table-rows.js';
+import type { InvoiceTableRow } from './invoice-table-rows.js';
 import {
   defaultPdfLogoPng,
   drawPdfFooter,
@@ -58,6 +60,9 @@ const COLOR_RULE_LIGHT = '#e2e8f0';
 export const INVOICE_ROW_BAND_COLOR = '#f5f7fa';
 
 type LineItem = InvoiceDetail['lineItems'][number];
+
+export { groupLinesByDriver };
+export type { DriverLineGroup } from './invoice-line-table.js';
 
 /** What the renderer reads of an invoice besides its snapshot. */
 export type InvoiceRenderDetail = Pick<
@@ -91,7 +96,7 @@ export interface InvoicePdfAAttachment {
   createdAt: Date;
 }
 
-/** PDF/A forbids fonts that are not embedded, so a copy without Noto Sans is not made. */
+/** PDF/A forbids fonts that are not embedded, so a copy without its font files is not made. */
 export class InvoicePdfAFontsMissingError extends Error {
   constructor() {
     super('The fonts a PDF/A invoice embeds are missing; no ZUGFeRD copy is made');
@@ -350,45 +355,6 @@ export function formatPeriod(periodStart: string | null, locale: string): string
   }).format(parsed);
 }
 
-/** A driver's lines on a fleet invoice. */
-export interface DriverLineGroup {
-  driverId: string | null;
-  driverName: string;
-  /** The sessions of the fleet's RFID cards no member held. */
-  fleetCards: boolean;
-  items: LineItem[];
-  /** Sum of the lines' net amounts. */
-  netCents: number;
-}
-
-/**
- * The lines of a fleet invoice grouped by the driver in their metadata, in
- * the order the invoice lists them (the invoice is issued grouped by driver).
- */
-export function groupLinesByDriver(lineItems: LineItem[]): DriverLineGroup[] {
-  const groups: DriverLineGroup[] = [];
-  const byKey = new Map<string, DriverLineGroup>();
-  for (const item of lineItems) {
-    const meta =
-      item.metadata != null && typeof item.metadata === 'object'
-        ? (item.metadata as Record<string, unknown>)
-        : {};
-    const driverId = typeof meta['driverId'] === 'string' ? meta['driverId'] : null;
-    const driverName = typeof meta['driverName'] === 'string' ? meta['driverName'] : '';
-    const fleetCards = driverId == null && meta['fleetCard'] === true;
-    const key = driverId ?? (fleetCards ? 'fleet-cards' : '');
-    let group = byKey.get(key);
-    if (group == null) {
-      group = { driverId, driverName, fleetCards, items: [], netCents: 0 };
-      byKey.set(key, group);
-      groups.push(group);
-    }
-    group.items.push(item);
-    group.netCents += item.totalCents;
-  }
-  return groups;
-}
-
 function formatDate(value: Date | string | null, locale: string): string {
   if (value == null) return '—';
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -471,6 +437,56 @@ function richTextPlain(text: RichText): string {
     .join('\n');
 }
 
+/** The text of each line table cell in the invoice language and number format. */
+function invoiceCellText(
+  input: InvoiceLayoutInput,
+  labels: InvoiceLabels,
+): ReturnType<typeof createInvoiceCellText> {
+  const { invoice } = input.detail;
+  const { language, numberFormat: format } = input.snapshot;
+  return createInvoiceCellText({
+    invoiceId: invoice.id,
+    currency: invoice.currency,
+    language,
+    format,
+    labels,
+    document: input.document,
+    formatters: {
+      date: (iso) => formatDate(iso, labels.locale),
+      time: (iso) => formatTime(iso, labels.locale),
+      kwh: (wh) => `${formatInvoiceNumber(wh / 1000, 2, language, format)} kWh`,
+    },
+  });
+}
+
+/**
+ * The natural width of each line table column of an invoice, as the renderer
+ * measures it: the widest of its header and every value it prints, in the
+ * fonts of the PDF/A copy when `pdfA` is true (Noto Sans for Helvetica).
+ */
+export function measureInvoiceTableColumns(
+  input: InvoiceLayoutInput,
+  pdfA = input.pdfA != null,
+): number[] {
+  const { detail, snapshot, document } = input;
+  const language = snapshot.language;
+  const labels = applyInvoiceLabels(INVOICE_LABELS[language], document.labels[language]);
+  const doc = new PDFDocument({ size: 'A4' });
+  const fonts = registerInvoiceFonts(doc, document.font, language, pdfA);
+  return prepareLineTable({
+    doc,
+    textFonts: (text) => registerInvoiceTextFonts(doc, fonts, text),
+    document,
+    language,
+    labels,
+    money: (cents) =>
+      formatInvoiceAmount(cents, detail.invoice.currency, language, snapshot.numberFormat),
+    cellText: invoiceCellText(input, labels),
+    lineItems: detail.lineItems,
+    isFleetInvoice: detail.invoice.fleetId != null && !detail.invoice.memberBilled,
+  }).natural;
+}
+
 /**
  * Renders an invoice or credit note from its snapshot, the template document
  * and the stored lines. Reads nothing else: no settings, no live state.
@@ -522,13 +538,9 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     },
     ...(pdfA != null ? { pdfVersion: '1.7' as const, subset: 'PDF/A-3b' as const } : {}),
   });
-  const baseFonts: PdfFonts =
-    document.font === 'notoSans' || pdfA != null
-      ? registerNotoSansFonts(doc, language)
-      : registerPdfFonts(doc, language);
-  if (pdfA != null && baseFonts === LATIN_FONTS) throw new InvoicePdfAFontsMissingError();
-  const fonts = baseFonts;
-  const textFonts = (text: string): PdfFonts => registerPdfTextFonts(doc, fonts, text);
+  const fonts = registerInvoiceFonts(doc, document.font, language, pdfA != null);
+  if (pdfA != null && !fonts.embedded) throw new InvoicePdfAFontsMissingError();
+  const textFonts = (text: string): InvoicePdfFonts => registerInvoiceTextFonts(doc, fonts, text);
 
   const showSeller = !document.letterheadCarriesSellerDetails;
   const footerSellerLine = showSeller
@@ -833,8 +845,6 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
       block.type === 'paragraph' ? block.children : block.items.flatMap((i) => i.children),
     );
     const blockFonts = textFonts(runs.map(fill).join('\n'));
-    const italic = blockFonts === LATIN_FONTS ? 'Helvetica-Oblique' : blockFonts.regular;
-    const boldItalic = blockFonts === LATIN_FONTS ? 'Helvetica-BoldOblique' : blockFonts.bold;
     const writeRuns = (prefix: string, children: RichTextRun[]): void => {
       y = ensure(y, 16);
       const indent = prefix === '' ? 0 : 14;
@@ -854,11 +864,11 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
       runs.forEach((run, i) => {
         const font =
           run.bold === true && run.italic === true
-            ? boldItalic
+            ? blockFonts.boldItalic
             : run.bold === true
               ? blockFonts.bold
               : run.italic === true
-                ? italic
+                ? blockFonts.italic
                 : blockFonts.regular;
         doc
           .font(font)
@@ -887,112 +897,74 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     y += 6;
   };
 
-  const columns = document.columns;
-  const itemColumns = layoutInvoiceColumns(columns, CONTENT_WIDTH);
-  const headerLabels = columns.map((c) =>
-    c.key === 'custom' ? c.label[language] : labels.columns[c.key],
-  );
-  const netIndex = columns.findIndex((c) => c.key === 'net');
-  const cellText = createInvoiceCellText({
-    invoiceId: invoice.id,
-    currency: invoice.currency,
-    language,
-    format,
-    labels,
+  const table = prepareLineTable({
+    doc,
+    textFonts,
     document,
-    formatters: {
-      date: (iso) => date(iso),
-      time: (iso) => formatTime(iso, labels.locale),
-      kwh: (wh) => `${formatInvoiceNumber(wh / 1000, 2, language, format)} kWh`,
-    },
+    language,
+    labels,
+    money,
+    cellText: invoiceCellText(input, labels),
+    lineItems,
+    isFleetInvoice,
   });
-  // Cells print regular at 10 pt unless the column's format says bold or small.
-  const styledCells = columns.some(
-    (c) => c.format.weight !== 'regular' || c.format.size !== 'normal',
-  );
+  const itemColumns = layoutInvoiceColumns(document.columns, table.natural, CONTENT_WIDTH);
 
-  type CellStyle = { font: string; size: number };
-  const rowHeight = (cols: Column[], values: string[], styles?: CellStyle[]): number => {
+  const rowHeight = (cols: Column[], row: InvoiceTableRow): number => {
     let height = 0;
     cols.forEach((col, i) => {
-      const style = styles?.[i];
+      const style = row.styles[i];
       if (style != null) doc.font(style.font).fontSize(style.size);
-      height = Math.max(height, doc.heightOfString(values[i] ?? '', { width: col.width }));
+      height = Math.max(height, doc.heightOfString(row.values[i] ?? '', { width: col.width }));
     });
     return Math.max(16, height + 4);
   };
-  const drawRow = (
-    cols: Column[],
-    values: string[],
-    rowY: number,
-    styles?: CellStyle[],
-  ): number => {
+  const drawRow = (cols: Column[], row: InvoiceTableRow, rowY: number): number => {
     cols.forEach((col, i) => {
-      const style = styles?.[i];
+      const style = row.styles[i];
       if (style != null) doc.font(style.font).fontSize(style.size);
-      doc.text(values[i] ?? '', MARGIN + col.x, rowY, { width: col.width, align: col.align });
+      doc.text(row.values[i] ?? '', MARGIN + col.x, rowY, {
+        width: col.width,
+        align: col.align,
+        underline: style?.underline === true,
+      });
     });
-    return rowHeight(cols, values, styles);
+    return rowHeight(cols, row);
   };
   const drawTableHeader = (): void => {
-    doc
-      .fontSize(9)
-      .font(fonts.bold)
-      .fillColor(style === 'modern' ? accent : COLOR_MUTED);
-    y += drawRow(itemColumns, headerLabels, y);
+    doc.fillColor(style === 'modern' ? accent : COLOR_MUTED);
+    y += drawRow(itemColumns, table.header, y);
     drawRule(y - 4, MARGIN, style === 'modern' ? accent : COLOR_LINE);
   };
 
   const drawItem = (item: LineItem, index: number): void => {
     y = ensure(y, 30);
     if (y === pageTop && index > 0) drawTableHeader();
-    const values = columns.map((c) => cellText(item, c));
-    const rowFonts = textFonts(values.join('\n'));
-    doc.font(rowFonts.regular).fontSize(10);
-    const styles = styledCells
-      ? columns.map((c) => ({
-          font: c.format.weight === 'bold' ? rowFonts.bold : rowFonts.regular,
-          size: c.format.size === 'small' ? 9 : 10,
-        }))
-      : undefined;
-    const height = rowHeight(itemColumns, values, styles);
+    const line = table.lines.get(item);
+    if (line == null) return;
+    const height = rowHeight(itemColumns, line.row);
     if (style === 'classic' && index % 2 === 1) {
       // The band spans the row's text plus half the row gap above and below.
       doc.rect(MARGIN - 4, y - 2, CONTENT_WIDTH + 8, height).fill(INVOICE_ROW_BAND_COLOR);
     }
     doc.fillColor(COLOR_TEXT);
-    y += drawRow(itemColumns, values, y, styles);
-    if (item.discountKind != null && item.discountCents !== 0 && item.discountLabel != null) {
+    y += drawRow(itemColumns, line.row, y);
+    if (line.discount != null) {
       y = ensure(y, 16);
-      const discountValues = columns.map((c, i) =>
-        c.key === 'description'
-          ? labels.discountRow.replace('{label}', item.discountLabel ?? '')
-          : i === netIndex
-            ? money(-item.discountCents)
-            : '',
-      );
-      doc
-        .font(textFonts(discountValues.join('\n')).regular)
-        .fontSize(9)
-        .fillColor(COLOR_MUTED);
-      y += drawRow(itemColumns, discountValues, y);
+      doc.fillColor(COLOR_MUTED);
+      y += drawRow(itemColumns, line.discount, y);
     }
     if (style === 'modern') drawRule(y - 2, MARGIN, COLOR_RULE_LIGHT);
   };
 
   const drawSessionTable = (): void => {
     drawTableHeader();
-    if (isFleetInvoice) {
+    if (table.groups != null) {
       // A fleet invoice lists each driver's sessions under the driver, with a
       // net subtotal per driver; the tax summary below covers the whole invoice.
-      for (const group of groupLinesByDriver(lineItems)) {
+      for (const { group, name, subtotal } of table.groups) {
         y = ensure(y, 50);
         if (y === pageTop) drawTableHeader();
-        const name = group.fleetCards
-          ? labels.fleetCards
-          : group.driverName !== ''
-            ? group.driverName
-            : labels.unknownDriver;
         doc
           .font(textFonts(name).bold)
           .fontSize(10)
@@ -1004,19 +976,8 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
         });
         y = ensure(y, 20);
         drawRule(y - 2, MARGIN + CONTENT_WIDTH / 2);
-        const subtotal = labels.driverSubtotal.replace('{driver}', name);
-        doc.font(textFonts(subtotal).bold).fontSize(10).fillColor(COLOR_TEXT);
-        y += drawRow(
-          itemColumns,
-          columns.map((c, i) =>
-            c.key === 'description' || (i === 0 && netIndex !== 0)
-              ? subtotal
-              : i === netIndex
-                ? money(group.netCents)
-                : '',
-          ),
-          y,
-        );
+        doc.fillColor(COLOR_TEXT);
+        y += drawRow(itemColumns, subtotal, y);
         y += 6;
       }
     } else {
@@ -1060,15 +1021,25 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     doc.fillColor(COLOR_MUTED);
     y += drawRow(
       summaryColumns,
-      [labels.taxRate, labels.netAmount, labels.tax, labels.grossAmount],
+      uniformTableRow(
+        [labels.taxRate, labels.netAmount, labels.tax, labels.grossAmount],
+        fonts.bold,
+        9,
+      ),
       y,
     );
     drawRule(y - 4);
     doc.font(fonts.regular).fontSize(10).fillColor(COLOR_TEXT);
     for (const line of taxBreakdown) {
+      const values = [
+        rate(line.taxRate),
+        money(line.netCents),
+        money(line.taxCents),
+        money(line.grossCents),
+      ];
       y += drawRow(
         summaryColumns,
-        [rate(line.taxRate), money(line.netCents), money(line.taxCents), money(line.grossCents)],
+        uniformTableRow(values, textFonts(values.join('\n')).regular, 10),
         y,
       );
     }
@@ -1103,6 +1074,7 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     const amountX = 400;
     const totalsLabelWidth = CONTENT_WIDTH / 2 - amountWidth;
     for (const [label, value, bold] of totalRows) {
+      const valueFonts = textFonts(value);
       doc
         .fontSize(bold ? 12 : 10)
         .font(bold ? fonts.bold : fonts.regular)
@@ -1110,7 +1082,7 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
         .text(label, totalsX, y, { width: totalsLabelWidth });
       doc
         .fontSize(bold ? 12 : 10)
-        .font(bold ? fonts.bold : fonts.regular)
+        .font(bold ? valueFonts.bold : valueFonts.regular)
         .fillColor(COLOR_TEXT)
         .text(value, MARGIN + amountX, y, { width: amountWidth, align: 'right' });
       y += bold ? 20 : 16;

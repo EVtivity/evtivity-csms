@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef, useState } from 'react';
+import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
 import { API_BASE_URL } from '@/lib/config';
 import { ApiError } from '@/lib/api';
 
@@ -35,11 +36,25 @@ function csrfToken(): string | null {
   return match?.[1] ?? null;
 }
 
-/** POSTs the preview request and returns the PDF bytes. */
+/** A rendered preview: the PDF bytes and the column width problems a save would refuse. */
+export interface PreviewPdf {
+  pdf: Uint8Array;
+  problems: string[];
+}
+
+/** The codes of the preview problems header, empty when it is missing or empty. */
+export function previewProblems(header: string | null): string[] {
+  return (header ?? '')
+    .split(',')
+    .map((code) => code.trim())
+    .filter((code) => code !== '');
+}
+
+/** POSTs the preview request and returns the PDF bytes with the width problems. */
 export async function fetchPreviewPdf(
   request: LivePdfRequest,
   signal: AbortSignal,
-): Promise<Uint8Array> {
+): Promise<PreviewPdf> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/pdf',
@@ -62,12 +77,22 @@ export async function fetchPreviewPdf(
       Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
     );
   }
-  return new Uint8Array(await res.arrayBuffer());
+  return {
+    pdf: new Uint8Array(await res.arrayBuffer()),
+    problems: previewProblems(res.headers.get(INVOICE_PREVIEW_PROBLEMS_HEADER)),
+  };
 }
+
+const NO_PROBLEMS: string[] = [];
 
 export interface LivePdfState {
   /** The last PDF that rendered; kept on screen while the next one renders or fails. */
   pdf: Uint8Array | null;
+  /**
+   * The column width problems of the last PDF that rendered (`column_too_narrow:<key>`),
+   * cleared when a render fails or the request is null.
+   */
+  problems: string[];
   /** A newer request is waiting or in flight. */
   isUpdating: boolean;
   /** The last failure, cleared by the next success. */
@@ -76,7 +101,7 @@ export interface LivePdfState {
 
 interface Options {
   debounceMs?: number;
-  fetcher?: (request: LivePdfRequest, signal: AbortSignal) => Promise<Uint8Array>;
+  fetcher?: (request: LivePdfRequest, signal: AbortSignal) => Promise<PreviewPdf>;
 }
 
 /**
@@ -88,14 +113,22 @@ interface Options {
 export function useLivePdf(request: LivePdfRequest | null, options: Options = {}): LivePdfState {
   const debounceMs = options.debounceMs ?? LIVE_PDF_DEBOUNCE_MS;
   const fetcher = options.fetcher ?? fetchPreviewPdf;
-  const [state, setState] = useState<LivePdfState>({ pdf: null, isUpdating: false, error: null });
+  const [state, setState] = useState<LivePdfState>({
+    pdf: null,
+    problems: NO_PROBLEMS,
+    isUpdating: false,
+    error: null,
+  });
   const key = request == null ? null : JSON.stringify(request);
   const blockedUntil = useRef(0);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
   useEffect(() => {
-    if (key == null) return;
+    if (key == null) {
+      setState((prev) => (prev.problems.length === 0 ? prev : { ...prev, problems: NO_PROBLEMS }));
+      return;
+    }
     const body = JSON.parse(key) as LivePdfRequest;
     const controller = new AbortController();
     setState((prev) => ({ ...prev, isUpdating: true }));
@@ -103,16 +136,16 @@ export function useLivePdf(request: LivePdfRequest | null, options: Options = {}
     const timer = setTimeout(() => {
       fetcherRef
         .current(body, controller.signal)
-        .then((pdf) => {
+        .then(({ pdf, problems }) => {
           if (controller.signal.aborted) return;
-          setState({ pdf, isUpdating: false, error: null });
+          setState({ pdf, problems, isUpdating: false, error: null });
         })
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
           if (err instanceof PreviewError && err.status === 429) {
             blockedUntil.current = Date.now() + (err.retryAfterSeconds ?? 60) * 1000;
           }
-          setState((prev) => ({ ...prev, isUpdating: false, error: err }));
+          setState((prev) => ({ ...prev, problems: NO_PROBLEMS, isUpdating: false, error: err }));
         });
     }, wait);
     return () => {

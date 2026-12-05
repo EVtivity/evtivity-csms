@@ -21,7 +21,7 @@ import { InvoicePaymentSettings } from '@/components/settings/InvoicePaymentSett
 import { PdfBrandingSettings } from '@/components/settings/PdfBrandingSettings';
 import { UpdateCheckSettings } from '@/components/settings/UpdateCheckSettings';
 import { MarketingSettings } from '@/components/settings/MarketingSettings';
-import { ContentSettings } from '@/components/settings/ContentSettings';
+import { LegalDocumentsSettings } from '@/components/settings/LegalDocumentsSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { SustainabilitySettings } from '@/components/settings/SustainabilitySettings';
 import { PaymentSettings } from '@/components/settings/PaymentSettings';
@@ -39,6 +39,7 @@ import { DataRetentionSettings } from '@/components/settings/DataRetentionSettin
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { stationMessageStateLabel } from '@/components/settings/StationMessageSettings';
 import { auditEntityLabel } from '@/lib/audit-labels';
+import { legalAuditField, legalDocumentNameOfKey } from '@/lib/legal-documents';
 import { FirmwareCampaigns } from '@/pages/FirmwareCampaigns';
 import { ConfigTemplates } from '@/pages/ConfigTemplates';
 import { SmartChargingTemplates } from '@/pages/SmartChargingTemplates';
@@ -50,7 +51,7 @@ import { Conformance } from '@/pages/Conformance';
 const TAB_PERMISSIONS: Record<string, Permission> = {
   company: 'settings.system:read',
   marketing: 'settings.system:read',
-  content: 'settings.system:read',
+  content: 'legalDocuments:read',
   notification: 'settings.notification:read',
   sustainability: 'settings.system:read',
   payment: 'settings.payment:read',
@@ -109,7 +110,7 @@ function formatSettingValue(value: unknown): string {
 }
 
 export function Settings(): React.JSX.Element {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const permissions = useAuth((s) => s.permissions);
   const hasAllSiteAccess = useHasAllSiteAccess();
   const isFleetUser = useIsFleetUser();
@@ -189,7 +190,7 @@ export function Settings(): React.JSX.Element {
             <TabsTrigger value="marketing">{t('settings.marketing')}</TabsTrigger>
           )}
           {tabVisible('content') && (
-            <TabsTrigger value="content">{t('settings.content')}</TabsTrigger>
+            <TabsTrigger value="content">{t('legalDocuments.tab')}</TabsTrigger>
           )}
           {tabVisible('notification') && (
             <TabsTrigger value="notification">{t('settings.notification')}</TabsTrigger>
@@ -248,7 +249,7 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('content') && (
           <TabsContent value="content">
-            <ContentSettings />
+            <LegalDocumentsSettings />
           </TabsContent>
         )}
 
@@ -374,12 +375,18 @@ export function Settings(): React.JSX.Element {
             <EntityHistoryTab
               entityType="setting"
               entityId={null}
-              relatedEntityTypes={['station_message_template']}
+              relatedEntityTypes={['station_message_template', 'legal_document']}
               extraColumns={[
                 {
                   header: t('audit.settingKey'),
                   className: 'text-sm font-medium',
                   render: (row) => {
+                    if (row.entityType === 'legal_document') {
+                      return `${auditEntityLabel(t, row.entityType)}: ${legalDocumentNameOfKey(
+                        row.entityIdSnapshot,
+                        i18n.language,
+                      )}`;
+                    }
                     if (row.entityType === 'station_message_template') {
                       const language = (row.after as { language?: string } | null)?.language;
                       return `${auditEntityLabel(t, row.entityType)}: ${stationMessageStateLabel(t, row.entityIdSnapshot)}${language != null ? ` (${language})` : ''}`;
@@ -393,8 +400,14 @@ export function Settings(): React.JSX.Element {
                   header: t('audit.change'),
                   className: 'text-xs',
                   render: (row) => {
-                    // A setting row holds `value`, a station message template row `body`.
-                    const field = row.entityType === 'station_message_template' ? 'body' : 'value';
+                    // A setting row holds `value`, a station message template row `body`,
+                    // a legal document row the requirement, the version number or the draft languages.
+                    const field =
+                      row.entityType === 'station_message_template'
+                        ? 'body'
+                        : row.entityType === 'legal_document'
+                          ? legalAuditField(row.action)
+                          : 'value';
                     const before = row.before as Record<string, unknown> | null;
                     const after = row.after as Record<string, unknown> | null;
                     return (

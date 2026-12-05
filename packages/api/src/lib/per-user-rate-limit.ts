@@ -5,13 +5,14 @@ import type { FastifyRequest } from 'fastify';
 
 /**
  * A route rate limit counted per signed-in operator or driver (else per IP)
- * over one minute, for routes that render or build a file on request. The
- * limiter runs after the route's authentication, so the caller is known.
+ * over one minute (or `timeWindow`), for routes that render or build a file
+ * on request. The limiter runs after the route's authentication, so the
+ * caller is known.
  */
-export function perUserRateLimit(scope: string, max: number) {
+export function perUserRateLimit(scope: string, max: number, timeWindow = '1 minute') {
   return {
     max,
-    timeWindow: '1 minute',
+    timeWindow,
     keyGenerator: (request: FastifyRequest): string => {
       const user = request.user as { userId?: string; driverId?: string } | undefined;
       const caller =

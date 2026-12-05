@@ -50,6 +50,7 @@ function makeChain() {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   // AC and DC tariffs: the charging kind readers (tested in the database package).
   loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
   startChargingKinds: vi.fn(() => Promise.resolve([null])),
@@ -78,15 +79,10 @@ vi.mock('@evtivity/database', async () => ({
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
-    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        select: vi.fn(() => makeChain()),
-        insert: vi.fn(() => makeChain()),
-        update: vi.fn(() => makeChain()),
-        delete: vi.fn(() => makeChain()),
-      };
-      return fn(tx);
-    }),
+    // The transaction runs on the same mocks, so a test reads its inserts from db.insert.
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn((await import('@evtivity/database')).db),
+    ),
   },
   chargingStations: {},
   evses: {},
@@ -637,6 +633,27 @@ describe('Portal guest routes - handler logic', () => {
       expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
     });
 
+    it('answers 400 LEGAL_ACCEPTANCE_REQUIRED when a version was published before the paid insert (LA-L3)', async () => {
+      vi.mocked(isStationChargingFree).mockResolvedValue(false);
+      setupStartRows();
+      const owed = [
+        { key: 'terms_of_service', versionId: 'ldv_t2', versionNumber: 2, requirement: 'accept' },
+      ];
+      mockAuthorizeGuestHold.mockResolvedValueOnce({ outcome: 'legal_required', owed });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/start/CS-001/1',
+        payload: { paymentMethodId: 'pm_test', guestEmail: 'guest@example.com' },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({
+        code: 'LEGAL_ACCEPTANCE_REQUIRED',
+        details: { owed },
+      });
+      expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+      expect(mockCountGuestDecline).not.toHaveBeenCalled();
+    });
+
     it('answers 409 PAYMENT_SETUP_CHANGED when the payout account changed after the page loaded', async () => {
       vi.mocked(isStationChargingFree).mockResolvedValue(false);
       setupStartRows();
@@ -774,6 +791,7 @@ describe('Portal guest routes - handler logic', () => {
           maxCostCents: 9000,
           maxEnergyWh: 20000,
           maxTimeSeconds: null,
+          legalAnswers: [],
           expiresAt: expect.any(Date),
         },
         CTX,
@@ -952,6 +970,132 @@ describe('Portal guest routes - handler logic', () => {
           idToken: { idToken: response.json().sessionToken as string, type: 'Central' },
         }),
       );
+    });
+
+    function freeStationResults(): void {
+      setupDbResults(
+        [
+          {
+            id: 'sta_000000000001',
+            stationId: 'CS-001',
+            siteId: null,
+            isOnline: true,
+            onboardingStatus: 'accepted',
+            ocppProtocol: 'ocpp2.1',
+          },
+        ],
+        [{ id: 'evs_000000000001' }],
+        [{ status: 'available' }],
+        [],
+        [],
+        [{ freeVendEnabled: false }],
+      );
+      vi.mocked(isStationChargingFree).mockResolvedValue(true);
+    }
+
+    function captureTransaction(): { insert: ReturnType<typeof vi.fn> } {
+      const tx = {
+        select: vi.fn(() => makeChain()),
+        insert: vi.fn(() => makeChain()),
+        update: vi.fn(() => makeChain()),
+        delete: vi.fn(() => makeChain()),
+      };
+      vi.mocked(db.transaction).mockImplementationOnce((async (
+        fn: (t: unknown) => Promise<unknown>,
+      ) => fn(tx)) as never);
+      return tx;
+    }
+
+    it('stores the legal versions the guest accepted with the free session, checked in its transaction', async () => {
+      const database = await import('@evtivity/database');
+      const record = [
+        {
+          documentKey: 'terms_of_service',
+          versionId: 'ldv_t1',
+          versionNumber: 1,
+          kind: 'accepted',
+        },
+      ];
+      vi.mocked(database.guestLegalAcceptanceRecord).mockResolvedValue(record as never);
+      freeStationResults();
+      const tx = captureTransaction();
+      const answers = [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }];
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/start/CS-001/1',
+        payload: { legalAcceptances: answers },
+      });
+      expect(response.statusCode).toBe(200);
+      // The early check, then the check under the documents' locks in the insert's transaction.
+      expect(database.guestLegalAcceptanceRecord).toHaveBeenCalledWith(answers);
+      expect(database.guestLegalAcceptanceRecord).toHaveBeenCalledWith(answers, tx);
+      const insertChain = tx.insert.mock.results[0]?.value as {
+        values: ReturnType<typeof vi.fn>;
+      };
+      expect(insertChain.values).toHaveBeenCalledWith(
+        expect.objectContaining({ legalAcceptances: record }),
+      );
+      vi.mocked(database.guestLegalAcceptanceRecord).mockReset();
+    });
+
+    it('refuses a free start whose version was replaced after the early check (LA-L3)', async () => {
+      const database = await import('@evtivity/database');
+      const owed = [
+        { key: 'terms_of_service', versionId: 'ldv_t2', versionNumber: 2, requirement: 'accept' },
+      ];
+      vi.mocked(database.guestLegalAcceptanceRecord)
+        .mockResolvedValueOnce([] as never)
+        .mockRejectedValueOnce(new database.LegalAcceptanceRequiredError(owed as never));
+      freeStationResults();
+      const tx = captureTransaction();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/start/CS-001/1',
+        payload: { legalAcceptances: [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }] },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({
+        code: 'LEGAL_ACCEPTANCE_REQUIRED',
+        details: { owed },
+      });
+      expect(tx.insert).not.toHaveBeenCalled();
+      expect(vi.mocked(sendOcppCommandAndWait)).not.toHaveBeenCalled();
+    });
+
+    it('refuses a checkout without the legal answer before any station lookup', async () => {
+      const database = await import('@evtivity/database');
+      const owed = [
+        { key: 'terms_of_service', versionId: 'ldv_t1', versionNumber: 1, requirement: 'accept' },
+      ];
+      vi.mocked(database.guestLegalAcceptanceRecord).mockRejectedValueOnce(
+        new database.LegalAcceptanceRequiredError(owed as never),
+      );
+      vi.mocked(db.select).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/start/CS-001/1',
+        payload: {},
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: 'Accept or acknowledge the legal documents to continue',
+        code: 'LEGAL_ACCEPTANCE_REQUIRED',
+        // Each owed document with its key again as type, for older clients.
+        details: { owed: [{ ...owed[0], type: 'terms_of_service' }] },
+      });
+      expect(db.select).not.toHaveBeenCalled();
+    });
+
+    it('refuses a checkout with 503 when the documents cannot be read', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.guestLegalAcceptanceRecord).mockRejectedValueOnce(new Error('down'));
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/start/CS-001/1',
+        payload: {},
+      });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ code: 'LEGAL_ACCEPTANCE_UNAVAILABLE' });
     });
 
     it('returns 400 with invalid email', async () => {

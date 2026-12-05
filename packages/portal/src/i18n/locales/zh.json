@@ -719,7 +719,10 @@
     "DRIVER_CREATE_FAILED": "创建驾驶员失败",
     "DRIVER_NOT_FOUND": "未找到驾驶员",
     "DRIVER_ERASED": "驾驶员数据已被清除",
-    "DRIVER_HAS_ACTIVE_SESSION": "驾驶员有正在进行的充电会话",
+    "DRIVER_HAS_ACTIVE_SESSION": "您有正在进行的充电会话。请在会话结束后重试。",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "仍有未完成的付款。请在付款结算后重试。",
+    "DRIVER_HAS_UNPAID_BALANCE": "您有未支付的发票。请在删除账户前付款。",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "您有部分费用尚未结清。请在付清后再删除账户。",
     "DRIVER_INACTIVE": "驾驶员已停用",
     "DUPLICATE_ALERT_RULE": "此组件和变量的告警规则已存在",
     "DUPLICATE_API_KEY_NAME": "已存在同名的 API 密钥",
@@ -1128,7 +1131,15 @@
     "INVOICE_TEMPLATE_IN_USE": "该发票模板是默认模板、系统模板或已分配给车队或驾驶员，无法归档。",
     "INVOICE_LETTERHEAD_REJECTED": "信笺被拒绝。请上传一到两页 A4 的 PDF，不得包含表单、链接、脚本、附件或加密。",
     "INVOICE_LETTERHEAD_TOO_LARGE": "信笺 PDF 超过 2 MB。",
-    "FLEET_REVERSE_CHARGE_LOCKED": "此车队已开启反向征收，只有运营方可以更改其账单国家或增值税号。"
+    "FLEET_REVERSE_CHARGE_LOCKED": "此车队已开启反向征收，只有运营方可以更改其账单国家或增值税号。",
+    "LEGAL_DOCUMENT_ARCHIVED": "该法律文件已归档。请先恢复后再修改。",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "您打开此草稿后，另一位用户更改了它。请重新加载草稿，然后再次进行更改。",
+    "LEGAL_ACCEPTANCE_REQUIRED": "请接受或确认法律文件后继续。",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "暂时无法检查法律文件，请稍后重试。",
+    "LEGAL_DOCUMENT_VERSION_STALE": "该文件已发布新版本，请阅读后重新确认。",
+    "LEGAL_DOCUMENT_LIMIT": "最多只能有 20 份有效的法律文件。请先归档一份。",
+    "LEGAL_DOCUMENT_NOT_FOUND": "未找到法律文件。",
+    "LEGAL_DOCUMENT_SYSTEM": "服务条款和隐私政策不能归档或重命名。"
   },
   "validation": {
     "required": "此字段为必填项",
@@ -1787,5 +1798,59 @@
     "help": "适用于从现在起开具的发票。电子发票可在发票页面下载。",
     "updated": "电子发票设置已保存",
     "updateFailed": "无法保存电子发票设置"
+  },
+  "legal": {
+    "title": "法律信息",
+    "stepTitle": "查看法律文件",
+    "stepDescription": "继续之前，请接受或确认以下每份文件的当前版本。使用 RFID 卡充电不受影响。",
+    "version": "第 {{number}} 版",
+    "versionPublished": "第 {{number}} 版，发布于 {{date}}",
+    "acceptDocument": "我接受{{document}}。",
+    "acknowledgeDocument": "我已阅读{{document}}。",
+    "acceptPrefix": "我接受",
+    "acknowledgePrefix": "我已阅读",
+    "acceptRequired": "请接受此文件后继续。",
+    "acknowledgeRequired": "请确认已阅读此文件后继续。",
+    "continue": "继续",
+    "acceptFailed": "无法保存您的答复，请重试。",
+    "notAnswered": "未答复",
+    "answered": {
+      "accepted": "您于 {{date}} 接受了第 {{number}} 版",
+      "acknowledged": "您于 {{date}} 确认了第 {{number}} 版"
+    },
+    "readFullText": "阅读全文",
+    "nonePublished": "尚未发布任何法律文件。",
+    "guestConsentAccept": "我接受下方链接的法律文件。",
+    "guestConsentAcknowledge": "我已阅读下方链接的法律文件。",
+    "guestConsentBoth": "我接受需接受的文件，并已阅读需阅读的文件（均链接在下方）。",
+    "guestToAccept": "需接受：",
+    "guestToRead": "需阅读：",
+    "guestConsentRequired": "请接受法律文件后开始充电。"
+  },
+  "accountData": {
+    "title": "您的数据和账户",
+    "download": "下载我的数据",
+    "downloadDescription": "以 JSON 文件下载您的数据副本：账户、车辆、RFID 卡、充电会话、发票、已保存的付款方式、通知偏好、法律文件答复和支持案例。",
+    "downloadFailed": "无法下载您的数据。请重试。",
+    "delete": "删除账户",
+    "deleteDescription": "删除您的账户和个人数据。此操作无法撤销。",
+    "deleteTitle": "删除您的账户？",
+    "deleteConsequences": "您的姓名、电子邮件地址、电话号码、账单地址、车辆、已保存的付款方式和通行密钥将被删除，您的 RFID 卡将停止工作，您将在所有设备上退出登录。按照法律要求，充电会话、发票和付款记录将保留，但不含您的个人数据。",
+    "deleteIrreversible": "此操作无法撤销。如需副本，请先下载您的数据。",
+    "deleteConfirm": "删除我的账户",
+    "deleteProof": "请确认是您本人。",
+    "deleteBlocked": "您的账户目前无法删除：",
+    "blockers": {
+      "DRIVER_HAS_ACTIVE_SESSION": "有充电会话正在进行。请先停止。",
+      "DRIVER_HAS_OPEN_PAYMENT_HOLD": "仍有未完成的付款。请在付款结算后重试。",
+      "DRIVER_HAS_UNPAID_BALANCE": "您有未支付的发票。请先付款。",
+      "DRIVER_HAS_UNSETTLED_CHARGES": "部分费用尚未结清。请等待付清后再操作。"
+    },
+    "deleted": "您的账户已删除。",
+    "deleteFailed": "无法删除您的账户。请重试。",
+    "loadFailed": "无法加载此信息。请关闭对话框后重试。",
+    "leaveTitle": "不想接受？",
+    "leaveDescription": "您可以改为下载您的数据或删除您的账户。",
+    "prepaidBalanceLost": "您的 RFID 卡有 {{amount}} 的预付余额。删除账户后，该余额将丢失且不予退还。"
   }
 }

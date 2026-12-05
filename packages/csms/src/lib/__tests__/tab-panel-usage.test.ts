@@ -41,7 +41,6 @@ const NOT_DETAIL_TABS: Record<string, string> = {
   'components/settings/IntegrationsSettings.tsx': 'settings sub-tabs',
   'components/settings/PaymentSettings.tsx': 'settings sub-tabs',
   'components/settings/NotificationSettings.tsx': 'settings sub-tabs',
-  'components/settings/ContentSettings.tsx': 'settings sub-tabs',
   'components/settings/OcppDataPlanSettings.tsx': 'settings sub-tabs',
   'components/settings/ApiKeysSettings.tsx': 'settings sub-tabs',
   'components/settings/AiSettings.tsx': 'settings sub-tabs',

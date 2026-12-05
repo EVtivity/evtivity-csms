@@ -32,6 +32,7 @@ import { DriverDetailsTab } from '@/components/driver/DriverDetailsTab';
 import type { PortalAccess } from '@/components/driver/DriverPortalAccessCard';
 import type { DriverBilling } from '@/components/driver/DriverBillingCard';
 import { DriverInvoicesTab } from '@/components/driver/DriverInvoicesTab';
+import { DriverLegalTab } from '@/components/driver/DriverLegalTab';
 import { DriverPaymentMethodsTab } from '@/components/driver/DriverPaymentMethodsTab';
 import { DriverPricingTab } from '@/components/driver/DriverPricingTab';
 import { DriverReservationsTab } from '@/components/driver/DriverReservationsTab';
@@ -74,6 +75,7 @@ export function DriverDetail(): React.JSX.Element {
   const canReadPayments = useHasPermission('payments:read');
   const hasAllSiteAccess = useHasAllSiteAccess();
   const canReadInvoices = canReadPayments && hasAllSiteAccess;
+  const canReadLegal = useHasPermission('legalDocuments:read');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
@@ -188,6 +190,7 @@ export function DriverDetail(): React.JSX.Element {
           )}
           <TabsTrigger value="authorize-log">{t('tokens.authorizeLog')}</TabsTrigger>
           <TabsTrigger value="pricing">{t('drivers.pricing')}</TabsTrigger>
+          {canReadLegal && <TabsTrigger value="legal">{t('drivers.legal.tab')}</TabsTrigger>}
           {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
         </TabsList>
 
@@ -297,6 +300,12 @@ export function DriverDetail(): React.JSX.Element {
         </TabsContent>
 
         <DriverPricingTab driverId={id ?? ''} />
+
+        {canReadLegal && (
+          <TabsContent value="legal">
+            <DriverLegalTab driverId={id ?? ''} timezone={timezone} />
+          </TabsContent>
+        )}
 
         <TabsContent value="history">
           <EntityHistoryTab entityType="driver" entityId={id ?? ''} />

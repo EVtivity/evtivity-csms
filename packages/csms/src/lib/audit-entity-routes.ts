@@ -3,6 +3,7 @@
 
 import type { Permission } from '@evtivity/lib/permissions';
 import type { AUDIT_ENTITY_TYPES } from '@/lib/audit-labels';
+import { legalDocumentSettingsPath } from '@/lib/legal-documents';
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
 
@@ -11,6 +12,8 @@ export interface AuditEntityRoute {
   path: (id: string) => string;
   /** The permission the page needs; Go to Entity shows only with it. */
   permission: Permission;
+  /** `path` takes the audit row's `entityIdSnapshot` (a stable key) instead of its `entityId`. */
+  bySnapshot?: true;
 }
 
 const byId =
@@ -76,6 +79,12 @@ export const AUDIT_ENTITY_ROUTES: Record<AuditEntityType, AuditEntityRoute | nul
   invoice_template: {
     path: byId('/settings/invoice-templates'),
     permission: 'settings.invoiceTemplates:read',
+  },
+  // The audit row's id is the document id; its snapshot is the key the page opens by.
+  legal_document: {
+    path: (key) => legalDocumentSettingsPath(key),
+    permission: 'legalDocuments:read',
+    bySnapshot: true,
   },
 };
 

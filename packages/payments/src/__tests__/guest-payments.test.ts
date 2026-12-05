@@ -83,8 +83,22 @@ const m = vi.hoisted(() => {
   };
 });
 
+const legal = vi.hoisted(() => {
+  class LegalAcceptanceRequiredError extends Error {
+    constructor(readonly owed: unknown[]) {
+      super('legal');
+    }
+  }
+  return { LegalAcceptanceRequiredError, record: vi.fn() };
+});
+
 vi.mock('@evtivity/database', () => ({
-  db: m.db,
+  db: {
+    ...m.db,
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(m.db),
+  },
+  guestLegalAcceptanceRecord: legal.record,
+  LegalAcceptanceRequiredError: legal.LegalAcceptanceRequiredError,
   client: { __client: true },
   getCompanyCurrency: m.getCompanyCurrency,
   getPlatformFeePercent: m.getPlatformFeePercent,
@@ -1339,7 +1353,32 @@ describe('authorizeGuestHold', () => {
       maxCostCents: 5000,
       maxEnergyWh: 20000,
       maxTimeSeconds: 3600,
+      // No legal answers passed: the row stores none.
+      legalAcceptances: null,
     });
+  });
+
+  it('stores the legal answers checked in the insert transaction (LA-L3)', async () => {
+    const record = [{ documentKey: 'terms_of_service', versionId: 'ldv_t1', versionNumber: 1 }];
+    legal.record.mockResolvedValueOnce(record);
+    const answers = [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }];
+    await authorizeGuestHold({ ...input, legalAnswers: answers }, deps);
+    expect(legal.record).toHaveBeenCalledWith(answers, m.db);
+    expect(m.inserts[0]?.values['legalAcceptances']).toEqual(record);
+  });
+
+  it('cancels the hold and stores nothing when a version was published before the insert (LA-L3)', async () => {
+    const owed = [{ key: 'terms_of_service', versionId: 'ldv_t2', versionNumber: 2 }];
+    legal.record.mockRejectedValueOnce(new legal.LegalAcceptanceRequiredError(owed));
+    const outcome = await authorizeGuestHold(
+      { ...input, legalAnswers: [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }] },
+      deps,
+    );
+    expect(outcome).toEqual({ outcome: 'legal_required', owed });
+    expect(m.inserts).toHaveLength(0);
+    expect(provider.cancelHold).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentId: 'pi_new' }),
+    );
   });
 
   it("stores the guest's checkout language on the guest session", async () => {

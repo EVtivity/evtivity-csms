@@ -13,6 +13,7 @@ import {
   accentHidesText,
   contrastOnWhite,
   invoiceTextRunProblem,
+  splitTemplateCodesByLanguage,
   templateSaveProblems,
   templateSaveWarnings,
 } from '../invoice-template-rules.js';
@@ -113,11 +114,9 @@ describe('invoice template save rules', () => {
     expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual(['rules_missing:serviceType']);
   });
 
-  it('refuses a weighted column below its minimum width', () => {
+  it('leaves the column width check to the measured save check', () => {
     const doc = copy();
     doc.columns = doc.columns.map((c) => ({ ...c, width: c.key === 'description' ? 1 : 10 }));
-    expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual(['column_too_narrow:description']);
-    doc.columns = doc.columns.map((c) => ({ ...c, width: c.key === 'description' ? 6 : 2 }));
     expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual([]);
   });
 
@@ -265,5 +264,74 @@ describe('invoice template save rules', () => {
     expect(templateSaveWarnings(copy(), 'FR', usd)).toEqual(['rules_warning:currency']);
     expect(templateSaveWarnings(copy(), 'GB', NONE)).toEqual(['rules_warning:currency']);
     expect(templateSaveWarnings(copy(), 'GB', { ...NONE, currency: 'GBP' })).toEqual([]);
+  });
+});
+
+describe('splitTemplateCodesByLanguage', () => {
+  function withNotes(empty: readonly string[]): InvoiceTemplateDocument {
+    const document = copy();
+    for (const language of ['en', 'de', 'es', 'zh', 'zh-TW'] as const) {
+      document.texts[language].zeroRateNote = empty.includes(language) ? ' ' : 'Exempt';
+    }
+    return document;
+  }
+
+  it('files labels, captions and text problems under their language', () => {
+    const split = splitTemplateCodesByLanguage(
+      [
+        'label_empty:de.title',
+        'label_empty:zh-TW.custom',
+        'unknown_variable:es.intro',
+        'unknown_variable:custom.text',
+        'accent_low_contrast',
+        'column_too_narrow:net',
+        'numbering_empty:invoicePattern',
+      ],
+      withNotes([]),
+    );
+    expect(split.general).toEqual([
+      'unknown_variable:custom.text',
+      'accent_low_contrast',
+      'column_too_narrow:net',
+      'numbering_empty:invoicePattern',
+    ]);
+    expect(split.byLanguage).toEqual({
+      en: [],
+      de: ['label_empty:de.title'],
+      es: ['unknown_variable:es.intro'],
+      zh: [],
+      'zh-TW': ['label_empty:zh-TW.custom'],
+    });
+  });
+
+  it('gives every language of an empty exemption note warning its own code', () => {
+    const split = splitTemplateCodesByLanguage(['zero_rate_note_empty:en,zh'], withNotes([]));
+    expect(split.general).toEqual([]);
+    expect(split.byLanguage.en).toEqual(['zero_rate_note_empty:en']);
+    expect(split.byLanguage.zh).toEqual(['zero_rate_note_empty:zh']);
+    expect(split.byLanguage.de).toEqual([]);
+  });
+
+  it('files the exemption note rules items under each language whose note is empty', () => {
+    const split = splitTemplateCodesByLanguage(
+      ['rules_missing:exemptionNote', 'rules_warning:taxStatusPerLine', 'rules_missing:quantity'],
+      withNotes(['de', 'es']),
+    );
+    expect(split.general).toEqual(['rules_missing:quantity']);
+    expect(split.byLanguage.de).toEqual([
+      'rules_missing:exemptionNote',
+      'rules_warning:taxStatusPerLine',
+    ]);
+    expect(split.byLanguage.es).toEqual(split.byLanguage.de);
+    expect(split.byLanguage.en).toEqual([]);
+  });
+
+  it('files the tax invoice title under English and keeps unknown subjects general', () => {
+    const split = splitTemplateCodesByLanguage(
+      ['rules_missing:taxInvoiceTitle', 'label_empty:fr.title', 'rules_missing:exemptionNote'],
+      withNotes([]),
+    );
+    expect(split.byLanguage.en).toEqual(['rules_missing:taxInvoiceTitle']);
+    expect(split.general).toEqual(['label_empty:fr.title', 'rules_missing:exemptionNote']);
   });
 });

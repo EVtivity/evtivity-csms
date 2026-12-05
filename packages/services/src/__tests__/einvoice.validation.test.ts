@@ -8,7 +8,7 @@
 // `npm run test:einvoice` (Java 11 or later); the validators are fetched by
 // scripts/einvoice-validators.mjs into a cache, never committed.
 
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,9 @@ vi.mock('../pdf-fonts.js', async (importOriginal) => ({
 }));
 
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
+import { INVOICE_FONTS } from '@evtivity/lib/invoice-template-document';
+import type { InvoiceFontFamily } from '../invoice-fonts.js';
+import { pdfContent } from './helpers/pdf-text.js';
 import { buildEInvoiceModel } from '../einvoice/model.js';
 import { writeEInvoiceXml } from '../einvoice/formats.js';
 import { renderZugferdPdf } from '../einvoice/zugferd.js';
@@ -62,6 +65,20 @@ function unexpected(messages: ValidatorMessage[]): ValidatorMessage[] {
       m.level !== 'notice',
   );
 }
+
+const FONT_FAMILIES = INVOICE_FONTS.filter((f): f is InvoiceFontFamily => f !== 'helvetica');
+
+/** The PostScript name prefix of each family's embedded subsets. */
+const FONT_POSTSCRIPT: Record<InvoiceFontFamily, string> = {
+  notoSans: 'NotoSans',
+  inter: 'Inter',
+  roboto: 'Roboto',
+  openSans: 'OpenSans',
+  ibmPlexSans: 'IBMPlexSans',
+  notoSerif: 'NotoSerif',
+  sourceSerif4: 'SourceSerif4',
+  merriweather: 'Merriweather',
+};
 
 interface Generated {
   name: string;
@@ -122,6 +139,34 @@ beforeAll(async () => {
   const headPath = join(out, 'fleet-by-driver-letterhead.zugferd.pdf');
   writeFileSync(headPath, headPdf);
   pdfs.set('fleet-by-driver-letterhead', headPath);
+
+  // Each template font, with italic and underlined cells, embeds its own files; an INR
+  // invoice prints the rupee sign, which Open Sans lacks (it falls back to Noto Sans).
+  for (const font of FONT_FAMILIES) {
+    const base = goldenCase('fleet-by-driver');
+    const inr = modelInput({
+      ...base,
+      detail: { ...base.detail, invoice: { ...base.detail.invoice, currency: 'INR' } },
+    });
+    const fontPdf = await renderZugferdPdf({
+      detail: inr.detail,
+      snapshot: inr.snapshot,
+      document: {
+        ...inr.document,
+        font,
+        columns: inr.document.columns.map((c) => ({
+          ...c,
+          format: { ...c.format, italic: true, underline: c.key === 'net' },
+        })),
+      },
+      logo: null,
+      xml: writeEInvoiceXml(buildEInvoiceModel(inr), 'zugferd'),
+      createdAt: new Date('2026-06-04T12:00:00Z'),
+    });
+    const fontPath = join(out, `fleet-by-driver-inr-${font}.zugferd.pdf`);
+    writeFileSync(fontPath, fontPdf);
+    pdfs.set(`fleet-by-driver-inr-${font}`, fontPath);
+  }
 
   // A file without its buyer reference (BT-10, BR-DE-15) shows the validator refuses.
   const broken = join(out, 'broken.xrechnung_ubl.xml');
@@ -210,6 +255,22 @@ describe('ZUGFeRD 2.5.2 EN 16931 XML (Mustang)', () => {
       expect(result.valid).toBe(true);
     }, 60_000);
   }
+
+  it.each(FONT_FAMILIES)(
+    'fleet-by-driver in INR, font %s, with italic and underlined cells is valid PDF/A-3',
+    (font) => {
+      const path = pdfs.get(`fleet-by-driver-inr-${font}`) ?? '';
+      const pdf = readFileSync(path);
+      expect(pdf.toString('latin1')).toContain(`+${FONT_POSTSCRIPT[font]}-`);
+      expect(pdfContent(pdf).missingGlyphs).toEqual([]);
+      expect(pdfContent(pdf).text).toContain('₹');
+      const result = mustangValidate(dir, path);
+      expect(unexpected(result.messages)).toEqual([]);
+      expect(result.pdfValid).toBe(true);
+      expect(result.valid).toBe(true);
+    },
+    60_000,
+  );
 
   it('fleet-by-driver with a letterhead stays valid PDF/A-3 with valid EN 16931 XML (OD-19)', () => {
     const result = mustangValidate(dir, pdfs.get('fleet-by-driver-letterhead') ?? '');

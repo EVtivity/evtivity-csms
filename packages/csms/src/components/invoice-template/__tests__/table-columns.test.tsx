@@ -9,18 +9,31 @@ import {
   newCustomInvoiceColumn,
 } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
+import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
+import { INVOICE_COLUMN_START_WEIGHT } from '@evtivity/lib/invoice-table-layout';
+import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
+
+const i18nState = vi.hoisted(() => ({ language: 'en' }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) =>
-      typeof opts?.['name'] === 'string' ? `${key}:${opts['name']}` : key,
+    t: (key: string, opts?: Record<string, unknown>) => {
+      if (typeof opts?.['name'] === 'string') return `${key}:${opts['name']}`;
+      if (typeof opts?.['count'] === 'number') return `${key}#${String(opts['count'])}`;
+      if (typeof opts?.['languages'] === 'string') return `${key}:${opts['languages']}`;
+      return key;
+    },
+    i18n: i18nState,
   }),
 }));
 
 import { ColumnList } from '../ColumnList';
 import { DescriptionPartsField } from '../DescriptionPartsField';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  i18nState.language = 'en';
+});
 
 const doc = (): InvoiceTemplateDocument => structuredClone(DEFAULT_INVOICE_DOCUMENTS.classic);
 
@@ -28,10 +41,14 @@ function lastDocument(onChange: ReturnType<typeof vi.fn>): InvoiceTemplateDocume
   return onChange.mock.calls.at(-1)?.[0] as InvoiceTemplateDocument;
 }
 
-/** Renders the list and opens the Format section of one column. */
-function openFormat(document: InvoiceTemplateDocument, key: string) {
+/** Renders the list in one invoice language and opens the Format section of one column. */
+function openFormat(
+  document: InvoiceTemplateDocument,
+  key: string,
+  language: InvoiceLanguage = 'en',
+) {
   const onChange = vi.fn();
-  render(<ColumnList document={document} onChange={onChange} />);
+  render(<ColumnList document={document} onChange={onChange} language={language} />);
   const row = screen.getByTestId(`invoice-column-${key}`);
   fireEvent.click(
     within(row).getByRole('button', { name: new RegExp(`invoiceTemplates.columnFormat.title`) }),
@@ -42,7 +59,7 @@ function openFormat(document: InvoiceTemplateDocument, key: string) {
 describe('ColumnList', () => {
   it('adds a column at the end with its standard format and removes one', () => {
     const onChange = vi.fn();
-    render(<ColumnList document={doc()} onChange={onChange} />);
+    render(<ColumnList document={doc()} onChange={onChange} language="en" />);
     fireEvent.click(within(screen.getByTestId('invoice-column-tariff')).getByRole('checkbox'));
     expect(lastDocument(onChange).columns.at(-1)).toEqual(defaultInvoiceColumn('tariff'));
     fireEvent.click(within(screen.getByTestId('invoice-column-unitPrice')).getByRole('checkbox'));
@@ -51,7 +68,7 @@ describe('ColumnList', () => {
 
   it('adds the custom text column with a caption in every language', () => {
     const onChange = vi.fn();
-    render(<ColumnList document={doc()} onChange={onChange} />);
+    render(<ColumnList document={doc()} onChange={onChange} language="en" />);
     fireEvent.click(within(screen.getByTestId('invoice-column-custom')).getByRole('checkbox'));
     expect(lastDocument(onChange).columns.at(-1)).toEqual(newCustomInvoiceColumn());
   });
@@ -60,7 +77,7 @@ describe('ColumnList', () => {
     const document = doc();
     document.columns[1] = { ...defaultInvoiceColumn('quantity'), width: 3, align: 'center' };
     const onChange = vi.fn();
-    render(<ColumnList document={document} onChange={onChange} />);
+    render(<ColumnList document={document} onChange={onChange} language="en" />);
     const quantity = screen.getByTestId('invoice-column-quantity');
     fireEvent.click(within(quantity).getByRole('button', { name: 'invoiceTemplates.moveUp' }));
     expect(lastDocument(onChange).columns[0]).toEqual({
@@ -73,13 +90,13 @@ describe('ColumnList', () => {
   it('keeps at least 2 columns', () => {
     const document = doc();
     document.columns = [defaultInvoiceColumn('tariff'), defaultInvoiceColumn('site')];
-    render(<ColumnList document={document} onChange={vi.fn()} />);
+    render(<ColumnList document={document} onChange={vi.fn()} language="en" />);
     expect(
       within(screen.getByTestId('invoice-column-tariff')).getByRole('checkbox'),
     ).toHaveProperty('disabled', true);
   });
 
-  it('steps the width up from Auto to the standard weight and back to Auto', () => {
+  it('steps the width from Auto to one above or below the start weight', () => {
     const { onChange, row } = openFormat(doc(), 'description');
     expect(within(row).getByTestId('invoice-column-description-width').textContent).toBe(
       'invoiceTemplates.columnFormat.widthAuto',
@@ -87,11 +104,11 @@ describe('ColumnList', () => {
     fireEvent.click(
       within(row).getByRole('button', { name: 'invoiceTemplates.columnFormat.wider' }),
     );
-    expect(lastDocument(onChange).columns[0]?.width).toBe(10);
+    expect(lastDocument(onChange).columns[0]?.width).toBe(INVOICE_COLUMN_START_WEIGHT + 1);
     fireEvent.click(
       within(row).getByRole('button', { name: 'invoiceTemplates.columnFormat.narrower' }),
     );
-    expect(lastDocument(onChange).columns[0]?.width).toBe(9);
+    expect(lastDocument(onChange).columns[0]?.width).toBe(INVOICE_COLUMN_START_WEIGHT - 1);
   });
 
   it('stops the width at 1 and 10 and resets it to Auto', () => {
@@ -126,6 +143,45 @@ describe('ColumnList', () => {
     expect(lastDocument(onChange).columns[4]?.format.size).toBe('small');
   });
 
+  it('sets italic and underline beside bold, each with its help text', () => {
+    const { onChange, row } = openFormat(doc(), 'quantity');
+    const italic = within(row).getByLabelText('invoiceTemplates.columnFormat.italic');
+    const underline = within(row).getByLabelText('invoiceTemplates.columnFormat.underline');
+    expect(italic).toHaveProperty('checked', false);
+    expect(underline).toHaveProperty('checked', false);
+    expect(italic.getAttribute('aria-describedby')).toBe('invoice-column-quantity-italic-help');
+    expect(within(row).getByText('invoiceTemplates.columnFormat.italicHelp')).toBeTruthy();
+    expect(within(row).getByText('invoiceTemplates.columnFormat.underlineHelp')).toBeTruthy();
+    fireEvent.click(italic);
+    expect(lastDocument(onChange).columns[1]?.format).toMatchObject({
+      italic: true,
+      underline: false,
+      weight: 'regular',
+    });
+    fireEvent.click(underline);
+    expect(lastDocument(onChange).columns[1]?.format).toMatchObject({
+      italic: false,
+      underline: true,
+    });
+  });
+
+  it('shows a saved italic and underlined column checked', () => {
+    const styled = doc();
+    styled.columns[1] = {
+      ...defaultInvoiceColumn('quantity'),
+      format: { ...defaultInvoiceColumn('quantity').format, italic: true, underline: true },
+    };
+    const { row } = openFormat(styled, 'quantity');
+    expect(within(row).getByLabelText('invoiceTemplates.columnFormat.italic')).toHaveProperty(
+      'checked',
+      true,
+    );
+    expect(within(row).getByLabelText('invoiceTemplates.columnFormat.underline')).toHaveProperty(
+      'checked',
+      true,
+    );
+  });
+
   it('offers decimals and the unit on number columns only', () => {
     const { onChange, row } = openFormat(doc(), 'net');
     fireEvent.change(within(row).getByLabelText('invoiceTemplates.columnFormat.decimals'), {
@@ -145,7 +201,7 @@ describe('ColumnList', () => {
   });
 
   it('edits the caption of a column in the template labels of each language', () => {
-    const { onChange, row } = openFormat(doc(), 'net');
+    const { onChange, row } = openFormat(doc(), 'net', 'de');
     fireEvent.change(row.querySelector('#invoice-column-net-caption-de') as Element, {
       target: { value: 'NETTO' },
     });
@@ -159,7 +215,7 @@ describe('ColumnList', () => {
   it('edits the custom caption and inserts a line variable into the cell text', () => {
     const document = doc();
     document.columns.push({ ...newCustomInvoiceColumn(), text: 'Ref ' });
-    const { onChange, row } = openFormat(document, 'custom');
+    const { onChange, row } = openFormat(document, 'custom', 'es');
     fireEvent.change(row.querySelector('#invoice-column-custom-caption-es') as Element, {
       target: { value: 'NOTA' },
     });
@@ -208,5 +264,39 @@ describe('DescriptionPartsField', () => {
       target: { value: ' | ' },
     });
     expect(lastDocument(onChange).description.separator).toBe(' | ');
+  });
+});
+
+describe('ColumnCaptionFields', () => {
+  it('shows only the caption of the language the editor edits, whatever the UI language', () => {
+    i18nState.language = 'de';
+    const { row } = openFormat(doc(), 'net', 'es');
+    expect(row.querySelector('#invoice-column-net-caption-es')).not.toBeNull();
+    for (const language of ['en', 'de', 'zh', 'zh-TW']) {
+      expect(row.querySelector(`#invoice-column-net-caption-${language}`)).toBeNull();
+    }
+    expect(within(row).queryByRole('button', { name: /Languages/ })).toBeNull();
+  });
+
+  it('shows the stored caption of that language with its standard wording as placeholder', () => {
+    const document = doc();
+    document.labels.zh['columns.net'] = 'NET ZH';
+    const { row } = openFormat(document, 'net', 'zh');
+    const input = row.querySelector<HTMLInputElement>('#invoice-column-net-caption-zh');
+    expect(input?.value).toBe('NET ZH');
+    expect(input?.placeholder).toBe(INVOICE_LABELS.zh.columns.net);
+  });
+
+  it('shows the custom caption of the picked language without a missing caption note', () => {
+    const document = doc();
+    document.columns.push({
+      ...newCustomInvoiceColumn(),
+      label: { en: 'Note', de: 'Notiz', es: ' ', zh: '', 'zh-TW': '備註' },
+    });
+    const { row } = openFormat(document, 'custom', 'de');
+    expect(row.querySelector<HTMLInputElement>('#invoice-column-custom-caption-de')?.value).toBe(
+      'Notiz',
+    );
+    expect(within(row).queryByRole('status')).toBeNull();
   });
 });

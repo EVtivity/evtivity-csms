@@ -6,6 +6,7 @@ import type { SQL } from 'drizzle-orm';
 import {
   chargingSessions,
   db,
+  drivers,
   driverTokens,
   getCompanyCurrency,
   paymentAuditLog,
@@ -105,30 +106,59 @@ export interface HoldRecordInput {
   providerState?: ProviderState | null;
 }
 
-/** A placed hold. Null when the session already has a record (unique per session). */
+/** A driver hold refused because the driver was deactivated or erased meanwhile. */
+export class HoldDriverInactiveError extends Error {
+  constructor(driverId: string) {
+    super(`Driver ${driverId} is no longer active; the hold is not recorded`);
+    this.name = 'HoldDriverInactiveError';
+  }
+}
+
+/**
+ * A placed hold. Null when the session already has a record (unique per
+ * session). A driver hold takes the driver row FOR KEY SHARE and is refused
+ * for a driver no longer active or erased: the erasure locks the row FOR
+ * UPDATE first, so either the erasure waits and then sees this hold as a
+ * blocker, or this insert waits and then finds the erased stub (the caller
+ * cancels the hold at the provider). KEY SHARE does not wait for other
+ * driver updates.
+ */
 export async function recordHold(
   input: HoldRecordInput,
   audit: PaymentAuditContext,
 ): Promise<number | null> {
-  const [row] = await db
-    .insert(paymentRecords)
-    .values({
-      sessionId: input.sessionId,
-      driverId: input.driverId,
-      sitePaymentConfigId: input.sitePaymentConfigId,
-      ...providerIds(input.provider, {
-        paymentId: input.paymentId,
-        customerId: input.customerId,
-        methodId: input.methodId,
-      }),
-      paymentSource: input.source,
-      currency: input.currency,
-      preAuthAmountCents: input.preAuthAmountCents,
-      ...(input.providerState != null ? { providerState: input.providerState } : {}),
-      status: 'pre_authorized',
-    })
-    .onConflictDoNothing({ target: paymentRecords.sessionId })
-    .returning({ id: paymentRecords.id });
+  const row = await db.transaction(async (tx) => {
+    if (input.driverId != null) {
+      const [driver] = await tx
+        .select({ id: drivers.id })
+        .from(drivers)
+        .where(
+          and(eq(drivers.id, input.driverId), eq(drivers.isActive, true), isNull(drivers.erasedAt)),
+        )
+        .for('key share');
+      if (driver == null) throw new HoldDriverInactiveError(input.driverId);
+    }
+    const [inserted] = await tx
+      .insert(paymentRecords)
+      .values({
+        sessionId: input.sessionId,
+        driverId: input.driverId,
+        sitePaymentConfigId: input.sitePaymentConfigId,
+        ...providerIds(input.provider, {
+          paymentId: input.paymentId,
+          customerId: input.customerId,
+          methodId: input.methodId,
+        }),
+        paymentSource: input.source,
+        currency: input.currency,
+        preAuthAmountCents: input.preAuthAmountCents,
+        ...(input.providerState != null ? { providerState: input.providerState } : {}),
+        status: 'pre_authorized',
+      })
+      .onConflictDoNothing({ target: paymentRecords.sessionId })
+      .returning({ id: paymentRecords.id });
+    return inserted;
+  });
   if (row == null) return null;
   await auditPayment(audit, row.id, 'pre_authorized', {
     before: null,

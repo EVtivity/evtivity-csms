@@ -365,6 +365,38 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     allow:
       'stores the sanitized letterhead as an unreferenced asset; the template save that attaches it is audited',
   },
+  'PUT /legal-documents/:key/draft': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'DELETE /legal-documents/:key/draft': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'POST /legal-documents/:key/versions': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'PATCH /legal-documents/:key': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'POST /legal-documents': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'PUT /legal-documents/order': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'POST /legal-documents/:key/archive': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
+  'POST /legal-documents/:key/unarchive': {
+    audited: 'legal_document',
+    service: 'database/src/lib/legal-documents.ts',
+  },
   'POST /depot-systems': {
     audited: 'depot_system',
     service: 'api/src/services/depot-system.service.ts',
@@ -604,6 +636,14 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /pnc/settings/local-ca/cpo-sub-ca': { audited: 'setting' },
   'POST /pnc/settings/test-provider': { allow: 'connection test, no stored state' },
   'POST /portal/access-logs': { allow: 'is the access log itself' },
+  'POST /portal/driver/account/delete': {
+    audited: 'driver',
+    service: 'api/src/services/driver-erasure.service.ts',
+  },
+  'POST /portal/legal/accept': {
+    audited: 'driver',
+    service: 'database/src/lib/legal-acceptances.ts',
+  },
   'POST /portal/auth/fleet-invitation': {
     allow: 'reads an invitation by its emailed token, changes nothing',
   },

@@ -16,7 +16,7 @@ import { PricingDisplay } from '@/components/PricingDisplay';
 import { usePriceDisplay } from '@/hooks/use-price-display';
 import type { PricingInfo } from '@/components/PricingDisplay';
 import { EvPlugAnimation } from '@/components/EvPlugAnimation';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode } from '@/lib/api';
 import { ChargerHeading } from '@/components/ChargerHeading';
 import { PortCard } from '@/components/PortCard';
 import { getErrorMessage } from '@/lib/error-message';
@@ -30,6 +30,12 @@ import { evseDisplayStatus } from '@evtivity/lib/evse-status';
 import { loginPathFor } from '@/lib/return-path';
 import { GuestAccountPrompt } from '@/components/GuestAccountPrompt';
 import { ErrorState } from '@/components/ui/content-state';
+import {
+  GuestLegalConsent,
+  guestLegalReady,
+  useGuestLegalState,
+} from '@/components/legal/GuestLegalConsent';
+import { legalAcceptancesFor } from '@/lib/legal';
 
 interface ChargerInfo {
   stationId: string;
@@ -123,6 +129,8 @@ export function ChargerLanding(): React.JSX.Element {
 
   const [freeStartLoading, setFreeStartLoading] = useState(false);
   const [freeStartError, setFreeStartError] = useState('');
+  // A free guest start answers the owed legal documents like the paid checkout (OD-3).
+  const { legal, query: legalVersions } = useGuestLegalState();
   const { isCheckingStatus, showEvWarning, setShowEvWarning, runWithCableCheck } = useCableCheck();
 
   async function handleFreeStart(): Promise<void> {
@@ -133,10 +141,19 @@ export function ChargerLanding(): React.JSX.Element {
       const extras = await guestStartExtras(stationId, evseId, i18n.language);
       const result = await api.post<{ sessionToken: string }>(
         `/v1/portal/guest/start/${stationId}/${evseId}`,
-        { ...qrTransactionLimits(searchParams), ...extras },
+        {
+          ...qrTransactionLimits(searchParams),
+          ...extras,
+          legalAcceptances: legalAcceptancesFor(legal.owed),
+        },
       );
       void navigate(`/guest-session/${result.sessionToken}`);
     } catch (err: unknown) {
+      // A version published since the page loaded: load the new ones, which show unchecked.
+      const code = getApiErrorCode(err);
+      if (code === 'LEGAL_ACCEPTANCE_REQUIRED' || code === 'LEGAL_DOCUMENT_VERSION_STALE') {
+        void legalVersions.refetch();
+      }
       setFreeStartError(getErrorMessage(err, t, 'guest.paymentFailed'));
     } finally {
       setFreeStartLoading(false);
@@ -145,6 +162,7 @@ export function ChargerLanding(): React.JSX.Element {
 
   async function handleFreeStartCheck(): Promise<void> {
     if (stationId == null || evseId == null) return;
+    if (!guestLegalReady(legal)) return;
     await runWithCableCheck(
       () => checkGuestConnectorStatus(stationId, evseId),
       () => handleFreeStart(),
@@ -330,19 +348,35 @@ export function ChargerLanding(): React.JSX.Element {
               {freeStartError !== '' && (
                 <p className="text-sm text-destructive">{freeStartError}</p>
               )}
-              {isFreeForGuest ? (
-                <Button
-                  className="w-full"
-                  size="lg"
-                  disabled={freeStartLoading || isCheckingStatus}
-                  onClick={() => void handleFreeStartCheck()}
-                >
-                  {isCheckingStatus
-                    ? t('charger.checkingStatus')
-                    : freeStartLoading
-                      ? t('guest.processing')
-                      : t('charger.startCharging')}
-                </Button>
+              {isFreeForGuest && legalVersions.isError ? (
+                // What a guest owes cannot be read: the free start waits, as the API does.
+                <ErrorState
+                  className="py-2"
+                  message={getErrorMessage(
+                    legalVersions.error,
+                    t,
+                    'errors.LEGAL_ACCEPTANCE_UNAVAILABLE',
+                  )}
+                  onRetry={() => {
+                    void legalVersions.refetch();
+                  }}
+                />
+              ) : isFreeForGuest ? (
+                <>
+                  <GuestLegalConsent legal={legal} />
+                  <Button
+                    className="w-full"
+                    size="lg"
+                    disabled={freeStartLoading || isCheckingStatus || legalVersions.isLoading}
+                    onClick={() => void handleFreeStartCheck()}
+                  >
+                    {isCheckingStatus
+                      ? t('charger.checkingStatus')
+                      : freeStartLoading
+                        ? t('guest.processing')
+                        : t('charger.startCharging')}
+                  </Button>
+                </>
               ) : paymentNotConfigured ? (
                 // No guest payment here: the guest charges with an account.
                 <GuestAccountPrompt />

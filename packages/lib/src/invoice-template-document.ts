@@ -36,7 +36,23 @@ import {
 
 export const INVOICE_TEMPLATE_DOCUMENT_VERSION = 2;
 export const INVOICE_STYLES = ['classic', 'modern'] as const;
-export const INVOICE_FONTS = ['helvetica', 'notoSans'] as const;
+export const INVOICE_FONTS = [
+  'helvetica',
+  'notoSans',
+  'inter',
+  'roboto',
+  'openSans',
+  'ibmPlexSans',
+  'notoSerif',
+  'sourceSerif4',
+  'merriweather',
+] as const;
+/** The fonts with serifs; the font picker lists them apart from the sans-serif ones. */
+export const INVOICE_SERIF_FONTS: readonly InvoiceFont[] = [
+  'notoSerif',
+  'sourceSerif4',
+  'merriweather',
+];
 export const INVOICE_NUMBER_FORMATS = [
   'language',
   'dotComma',
@@ -231,6 +247,9 @@ const columnFormatSchema = z
     size: z.enum(INVOICE_COLUMN_SIZES),
     decimals: z.number().int().min(0).max(INVOICE_COLUMN_MAX_DECIMALS).nullable(),
     showUnit: z.boolean(),
+    // Default false: documents saved before italic and underline existed parse unchanged.
+    italic: z.boolean().default(false),
+    underline: z.boolean().default(false),
   })
   .strict();
 
@@ -386,7 +405,7 @@ export const DEFAULT_SELLER_FIELDS: readonly InvoiceTemplateDocument['sellerFiel
 export const DEFAULT_RECIPIENT_FIELDS: readonly InvoiceTemplateDocument['recipientFields'][number][] =
   INVOICE_RECIPIENT_FIELDS.map((field) => ({ field, visible: true }));
 
-/** A column as version 1 printed it: its fixed width, alignment, weight, size, digits and unit. */
+/** A column as version 1 printed it: Auto width, its alignment, weight, size, digits and unit. */
 export function defaultInvoiceColumn(key: SessionTableColumn): InvoiceStandardColumn {
   return {
     key,
@@ -397,6 +416,8 @@ export function defaultInvoiceColumn(key: SessionTableColumn): InvoiceStandardCo
       size: 'normal',
       decimals: null,
       showUnit: UNIT_SHOWN_BY_DEFAULT.includes(key),
+      italic: false,
+      underline: false,
     },
   };
 }
@@ -416,7 +437,14 @@ export function newCustomInvoiceColumn(): InvoiceCustomColumn {
     key: INVOICE_CUSTOM_COLUMN,
     width: 'auto',
     align: 'left',
-    format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+    format: {
+      weight: 'regular',
+      size: 'normal',
+      decimals: null,
+      showUnit: false,
+      italic: false,
+      underline: false,
+    },
     label: { ...CUSTOM_COLUMN_LABELS },
     text: '{{transactionId}}',
   };

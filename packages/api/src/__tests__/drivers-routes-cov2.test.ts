@@ -936,6 +936,7 @@ describe('Driver routes (operator), uncovered paths', () => {
         tokenLabelsCleared: 2,
         fleetCardsReleased: 1,
         avatarRemoved: true,
+        reservationsCancelled: 1,
       });
       const res = await app.inject({
         method: 'POST',
@@ -951,6 +952,7 @@ describe('Driver routes (operator), uncovered paths', () => {
         tokensDeactivated: 3,
         tokenLabelsCleared: 2,
         avatarRemoved: true,
+        reservationsCancelled: 1,
       });
       expect(eraseDriverMock).toHaveBeenCalledWith(
         DRIVER_ID,

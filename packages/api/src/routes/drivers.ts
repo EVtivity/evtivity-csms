@@ -307,6 +307,11 @@ const driverErasureItem = z
     avatarRemoved: z
       .boolean()
       .describe('Whether an avatar was removed (an uploaded image is deleted from storage)'),
+    reservationsCancelled: z
+      .number()
+      .int()
+      .min(0)
+      .describe('Open reservations cancelled without a fee, so their connectors are free'),
   })
   .loose();
 

@@ -40,6 +40,13 @@ export interface Driver {
   priceDisplay: PriceDisplay | null;
   isActive: boolean;
   emailVerified: boolean;
+  /** From /me: the legal documents still to accept or acknowledge. */
+  legalOwed?: {
+    key: string;
+    versionId: string;
+    versionNumber: number;
+    requirement: string;
+  }[];
 }
 
 interface LoginResponse {
@@ -70,12 +77,16 @@ interface AuthState {
     language?: string;
     /** A generated avatar chosen on the form, stored with the new account. */
     avatar?: { style: 'avataaars'; seed: string; options: Record<string, string | number> };
+    /** The current version of every owed legal document the visitor checked. */
+    legalAcceptances?: { documentKey: string; versionId: string }[];
   }) => Promise<void>;
   completeMfaLogin: (driver: Driver) => Promise<void>;
   clearMfaPending: () => void;
   setMfaEnrollment: (state: MfaEnrollmentState) => void;
   clearMfaEnrollment: () => void;
   logout: () => Promise<void>;
+  /** Clears the signed-in state on this browser without a server call (the account is gone). */
+  endLocalSession: () => void;
   hydrate: () => void;
   retryConnection: () => void;
   setLanguage: (lang: string) => Promise<void>;
@@ -180,6 +191,10 @@ export const useAuth = create<AuthState>((set, get) => ({
       // Clear state even if the server call fails
       console.warn('Logout request failed, clearing the local session anyway', err);
     }
+    get().endLocalSession();
+  },
+
+  endLocalSession: () => {
     // Prevent auto-login from firing after logout
     sessionStorage.setItem('noAutoLogin', 'true');
     // Clear all portal localStorage keys

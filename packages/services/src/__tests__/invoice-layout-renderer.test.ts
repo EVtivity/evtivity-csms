@@ -11,6 +11,7 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
 
 import {
   DEFAULT_INVOICE_DOCUMENTS,
+  INVOICE_FONTS,
   defaultInvoiceColumn,
   newCustomInvoiceColumn,
 } from '@evtivity/lib/invoice-template-document';
@@ -21,7 +22,7 @@ import { plainRichText } from '@evtivity/lib/invoice-rich-text';
 import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
 import { billToDetailLines, smallInvoiceApplies } from '../invoice-layout-renderer.js';
 import { sanitizeLetterheadPdf } from '../invoice-letterhead.js';
-import { pdfContent, pdfTextRuns, pdfTextStyles } from './helpers/pdf-text.js';
+import { pdfContent, pdfObjects, pdfTextRuns, pdfTextStyles } from './helpers/pdf-text.js';
 import type { PdfTextRun } from './helpers/pdf-text.js';
 import { renderTestInvoice } from './helpers/render-invoice.js';
 import type { TestRenderOptions } from './helpers/render-invoice.js';
@@ -348,7 +349,8 @@ describe('line table columns', () => {
   it('splits the width by weight and keeps each column inside its box', async () => {
     const document = weights.document?.(doc()) ?? doc();
     const pdf = await render(weights, () => document);
-    const boxes = layoutInvoiceColumns(document.columns);
+    // Every column has a weight, so no measured width enters the layout.
+    const boxes = layoutInvoiceColumns(document.columns, []);
     const runs = pdfTextRuns(pdf)[0] ?? [];
     const header = (text: string) => runs.find((r) => r.text === text);
     const gross = boxes[6];
@@ -361,7 +363,7 @@ describe('line table columns', () => {
   it('centers a centered column and right-aligns by default', async () => {
     const document = weights.document?.(doc()) ?? doc();
     const pdf = await render(weights, () => document);
-    const box = layoutInvoiceColumns(document.columns)[1];
+    const box = layoutInvoiceColumns(document.columns, [])[1];
     const runs = (pdfTextRuns(pdf)[0] ?? []).filter((r) => r.text === '1');
     expect(runs.length).toBe(3);
     const center = MARGIN + (box?.x ?? 0) + (box?.width ?? 0) / 2;
@@ -399,16 +401,37 @@ describe('line table columns', () => {
         defaultInvoiceColumn('description'),
         {
           ...defaultInvoiceColumn('quantity'),
-          format: { weight: 'regular', size: 'normal', decimals: 2, showUnit: false },
+          format: {
+            weight: 'regular',
+            size: 'normal',
+            decimals: 2,
+            showUnit: false,
+            italic: false,
+            underline: false,
+          },
         },
         defaultInvoiceColumn('taxRate'),
         {
           ...defaultInvoiceColumn('tax'),
-          format: { weight: 'regular', size: 'normal', decimals: 0, showUnit: true },
+          format: {
+            weight: 'regular',
+            size: 'normal',
+            decimals: 0,
+            showUnit: true,
+            italic: false,
+            underline: false,
+          },
         },
         {
           ...defaultInvoiceColumn('net'),
-          format: { weight: 'regular', size: 'normal', decimals: 3, showUnit: false },
+          format: {
+            weight: 'regular',
+            size: 'normal',
+            decimals: 3,
+            showUnit: false,
+            italic: false,
+            underline: false,
+          },
         },
       ]),
     );
@@ -427,11 +450,25 @@ describe('line table columns', () => {
         defaultInvoiceColumn('quantity'),
         {
           ...defaultInvoiceColumn('energyKwh'),
-          format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+          format: {
+            weight: 'regular',
+            size: 'normal',
+            decimals: null,
+            showUnit: true,
+            italic: false,
+            underline: false,
+          },
         },
         {
           ...defaultInvoiceColumn('taxRate'),
-          format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+          format: {
+            weight: 'regular',
+            size: 'normal',
+            decimals: null,
+            showUnit: false,
+            italic: false,
+            underline: false,
+          },
         },
         defaultInvoiceColumn('net'),
       ]),
@@ -483,6 +520,142 @@ describe('line table columns', () => {
       description: { parts: ['transactionId', 'tariff', 'driver'], separator: ' / ' },
     }));
     expect(pdfContent(pdf).text).toContain('TX-20001 / Standard AC / Jana Weber');
+  });
+});
+
+/** Stroked paths on each page: pdfkit draws an underline as one stroked line. */
+function strokesPerPage(pdf: Buffer): number[] {
+  const objects = pdfObjects(pdf);
+  const kids = [...objects.values()]
+    .map((o) => /\/Type \/Pages[\s\S]*?\/Kids \[([^\]]*)\]/.exec(o.dict)?.[1])
+    .find((k) => k != null);
+  return [...(kids ?? '').matchAll(/(\d+) 0 R/g)].map((ref) => {
+    const page = objects.get(Number(ref[1]));
+    const contents = /\/Contents (\d+) 0 R/.exec(page?.dict ?? '')?.[1];
+    const stream = objects.get(Number(contents))?.stream?.toString('latin1') ?? '';
+    return [...stream.matchAll(/(^|\n)S\n/g)].length;
+  });
+}
+
+describe('column style', () => {
+  const weights = goldenCase('table-weights');
+  const ITALIC = /Italic|Oblique|-It$/;
+  const BOLD_ITALIC = /BoldItalic|BoldOblique|BoldIt$/;
+
+  function styled(
+    font: InvoiceTemplateDocument['font'],
+    italic: boolean,
+    underline: boolean,
+  ): InvoiceTemplateDocument {
+    const base = weights.document?.(doc()) ?? doc();
+    return {
+      ...base,
+      font,
+      columns: base.columns.map((c) =>
+        c.key === 'quantity'
+          ? { ...c, format: { ...c.format, italic, underline } }
+          : c.key === 'net'
+            ? { ...c, format: { ...c.format, weight: 'bold', italic } }
+            : c,
+      ),
+    };
+  }
+
+  async function renderStyled(document: InvoiceTemplateDocument): Promise<Buffer> {
+    return renderTestInvoice(weights.detail, {
+      settings: GOLDEN_SETTINGS,
+      billTo: weights.billTo,
+      servicePeriod: weights.servicePeriod,
+      document,
+    });
+  }
+
+  it.each(INVOICE_FONTS)('prints italic and underlined cells in %s', async (font) => {
+    const plain = await renderStyled(styled(font, false, false));
+    const pdf = await renderStyled(styled(font, true, true));
+    const styles = pdfTextStyles(pdf)[0] ?? [];
+    const quantity = styles.filter((s) => s.text === '1');
+    expect(quantity).toHaveLength(3);
+    for (const cell of quantity) {
+      expect(cell.font).toMatch(ITALIC);
+      expect(cell.font).not.toMatch(BOLD_ITALIC);
+    }
+    // The bold net column.
+    const net = styles.find((s) => s.text.endsWith('12.3400'));
+    expect(net?.font).toMatch(BOLD_ITALIC);
+    const description = styles.find((s) => s.text.startsWith('Charging session May 4'));
+    expect(description?.font).not.toMatch(ITALIC);
+    // The header keeps its own style.
+    const header = styles.find((s) => s.text === 'QTY' || s.text === 'QUANTITY');
+    expect(header?.font).not.toMatch(ITALIC);
+    // One underline per quantity cell, nothing else changes.
+    expect((strokesPerPage(pdf)[0] ?? 0) - (strokesPerPage(plain)[0] ?? 0)).toBe(3);
+    expect(pdfContent(pdf).missingGlyphs).toEqual([]);
+    const plainStyles = pdfTextStyles(plain)[0] ?? [];
+    expect(plainStyles.filter((s) => s.text === '1').every((s) => !ITALIC.test(s.font))).toBe(true);
+  });
+});
+
+describe('auto column widths', () => {
+  const MARGIN = 50;
+  const LONG_TARIFF = 'Premium Night Fleet Tariff 2026';
+
+  function longDetail(lastTariff: string): GoldenCase['detail'] {
+    const c = goldenCase('long-40-lines');
+    const lines = c.detail.lineItems.map((line, i) => ({
+      ...line,
+      metadata: {
+        ...(line.metadata as Record<string, unknown>),
+        session: { tariffName: i === c.detail.lineItems.length - 1 ? lastTariff : 'AC' },
+      },
+    }));
+    return { ...c.detail, lineItems: lines };
+  }
+
+  const columns = (): InvoiceTableColumn[] => [
+    defaultInvoiceColumn('description'),
+    defaultInvoiceColumn('connector'),
+    defaultInvoiceColumn('tariff'),
+    defaultInvoiceColumn('net'),
+  ];
+
+  async function renderLong(lastTariff: string): Promise<Buffer> {
+    return renderTestInvoice(longDetail(lastTariff), {
+      settings: GOLDEN_SETTINGS,
+      document: doc({ columns: columns() }),
+    });
+  }
+
+  it('measures every line on every page before the first one is drawn', async () => {
+    const pdf = await renderLong(LONG_TARIFF);
+    const pages = pdfTextRuns(pdf);
+    expect(pages.length).toBeGreaterThan(1);
+    const last = pages[pages.length - 1] ?? [];
+    // The widest value prints on the last page, on one line.
+    expect(last.some((r) => r.text === LONG_TARIFF)).toBe(true);
+    // Every page has the same columns: the tariff header starts at the same place.
+    const headerX = pages.map((runs) => runs.find((r) => r.text === 'TARIFF')?.x);
+    expect(new Set(headerX).size).toBe(1);
+    // A short value there gives the tariff column less room on the first page too.
+    const short = pdfTextRuns(await renderLong('AC'));
+    const shortX = short[0]?.find((r) => r.text === 'TARIFF')?.x ?? 0;
+    expect(shortX).toBeGreaterThan(headerX[0] ?? 0);
+  });
+
+  it('never wraps a header while the table fits', async () => {
+    const pdf = await renderLong('AC');
+    const caption = INVOICE_LABELS.en.columns.connector;
+    expect((pdfTextRuns(pdf)[0] ?? []).some((r) => r.text === caption)).toBe(true);
+  });
+
+  it('gives the description the room the other columns leave', async () => {
+    const pdf = await renderLong('AC');
+    const runs = pdfTextRuns(pdf)[0] ?? [];
+    const net = runs.find((r) => r.text === INVOICE_LABELS.en.columns.net);
+    // The net column is right aligned and ends at the right margin.
+    expect(net).toBeDefined();
+    const description = runs.find((r) => r.text === INVOICE_LABELS.en.columns.description);
+    expect(description?.x).toBeCloseTo(MARGIN, 1);
   });
 });
 
@@ -690,6 +863,25 @@ describe('seller and recipient fields', () => {
 });
 
 describe('operator text fonts', () => {
+  it('draws the rupee sign of an INR invoice in Open Sans with a real glyph', async () => {
+    // Open Sans has no U+20B9: every amount falls back to Noto Sans, never to .notdef.
+    const c = goldenCase('driver-aggregated-en');
+    const pdf = await renderTestInvoice(
+      { ...c.detail, invoice: { ...c.detail.invoice, currency: 'INR' } },
+      {
+        settings: GOLDEN_SETTINGS,
+        billTo: c.billTo,
+        servicePeriod: c.servicePeriod,
+        document: doc({ font: 'openSans' }),
+      },
+    );
+    const content = pdfContent(pdf);
+    expect(content.text).toContain('₹');
+    expect(content.missingGlyphs).toEqual([]);
+    expect(content.fonts.some((f) => /\+OpenSans/.test(f))).toBe(true);
+    expect(content.fonts.some((f) => /\+NotoSans/.test(f))).toBe(true);
+  });
+
   it('draws Łódź with Noto Sans in a Helvetica document, never a missing glyph', async () => {
     const c = goldenCases().find((x) => x.name === 'driver-aggregated-en');
     if (c == null) throw new Error('missing case');

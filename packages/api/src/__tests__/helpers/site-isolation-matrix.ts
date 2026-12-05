@@ -4026,6 +4026,116 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'SETTING_NOT_FOUND',
     { body: () => ({}) },
   ),
+  // Legal documents are company-wide configuration: all-site users only, a
+  // site-restricted actor gets 404 NOT_FOUND. The write controls change
+  // nothing the other entries read: a refused publish (no English text), the
+  // requirement the document already has, a draft save and its discard.
+  c('GET', '/legal-documents', 'legalDocuments:read', () => '/legal-documents', 'NOT_FOUND'),
+  c(
+    'GET',
+    '/legal-documents/:key',
+    'legalDocuments:read',
+    () => '/legal-documents/terms_of_service',
+    'NOT_FOUND',
+  ),
+  c(
+    'GET',
+    '/legal-documents/:key/versions',
+    'legalDocuments:read',
+    () => '/legal-documents/terms_of_service/versions',
+    'NOT_FOUND',
+  ),
+  c(
+    'GET',
+    '/legal-documents/:key/versions/:number',
+    'legalDocuments:read',
+    () => '/legal-documents/terms_of_service/versions/1',
+    'NOT_FOUND',
+    // The test database holds no published version.
+    { adminStatus: 404 },
+  ),
+  c(
+    'GET',
+    '/legal-documents/:key/publish-impact',
+    'legalDocuments:read',
+    () => '/legal-documents/terms_of_service/publish-impact?change=publish&requiresRenewal=true',
+    'NOT_FOUND',
+  ),
+  c(
+    'PUT',
+    '/legal-documents/:key/draft',
+    'legalDocuments:write',
+    () => '/legal-documents/privacy_policy/draft',
+    'NOT_FOUND',
+    { body: () => ({ texts: { en: '<p>Matrix draft</p>' }, baseUpdatedAt: null }) },
+  ),
+  c(
+    'DELETE',
+    '/legal-documents/:key/draft',
+    'legalDocuments:write',
+    () => '/legal-documents/privacy_policy/draft',
+    'NOT_FOUND',
+    { control: { order: 1 } },
+  ),
+  c(
+    'POST',
+    '/legal-documents/:key/versions',
+    'legalDocuments:write',
+    () => '/legal-documents/terms_of_service/versions',
+    'NOT_FOUND',
+    {
+      body: () => ({
+        texts: { de: '<p>Matrix</p>' },
+        requiresRenewal: false,
+        changeNote: 'Matrix',
+        baseUpdatedAt: null,
+        expectedNumber: 1,
+      }),
+      control: ctl(400, 'VALIDATION_ERROR', 'a version without an English text is refused'),
+    },
+  ),
+  c(
+    'PATCH',
+    '/legal-documents/:key',
+    'legalDocuments:write',
+    () => '/legal-documents/terms_of_service',
+    'NOT_FOUND',
+    { body: () => ({ requirement: 'accept' }) },
+  ),
+  c('POST', '/legal-documents', 'legalDocuments:write', () => '/legal-documents', 'NOT_FOUND', {
+    body: () => ({ key: 'matrix-rules', names: { en: '' } }),
+    control: ctl(400, 'VALIDATION_ERROR', 'a document without an English name is refused'),
+  }),
+  c(
+    'PUT',
+    '/legal-documents/order',
+    'legalDocuments:write',
+    () => '/legal-documents/order',
+    'NOT_FOUND',
+    {
+      body: () => ({ keys: ['privacy_policy'] }),
+      control: ctl(
+        400,
+        'VALIDATION_ERROR',
+        'an order that leaves out an active document is refused',
+      ),
+    },
+  ),
+  c(
+    'POST',
+    '/legal-documents/:key/archive',
+    'legalDocuments:write',
+    () => '/legal-documents/terms_of_service/archive',
+    'NOT_FOUND',
+    { control: ctl(400, 'LEGAL_DOCUMENT_SYSTEM', 'a system document is never archived') },
+  ),
+  c(
+    'POST',
+    '/legal-documents/:key/unarchive',
+    'legalDocuments:write',
+    () => '/legal-documents/privacy_policy/unarchive',
+    'NOT_FOUND',
+  ),
   // Invoice templates are company-wide configuration: all-site users only,
   // refused with 403 INSUFFICIENT_PERMISSIONS. The writes of the all-site admin
   // name a template that does not exist, so the matrix changes no template.
@@ -5865,6 +5975,8 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
       ['DELETE', '/drivers/:id/payment-methods/:pmId'],
       ['PATCH', '/drivers/:id/payment-methods/:pmId/default'],
       ['GET', '/drivers/:id/pnc-contracts'],
+      // OD-9: a driver's legal answers follow the driver page (legalDocuments:read on top).
+      ['GET', '/drivers/:id/legal-acceptances'],
       ['POST', '/drivers/:id/pnc-contracts'],
       ['POST', '/drivers/:id/pnc-contracts/:contractId/revoke'],
     ] as const

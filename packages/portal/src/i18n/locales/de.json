@@ -719,7 +719,10 @@
     "DRIVER_CREATE_FAILED": "Fahrer konnte nicht erstellt werden",
     "DRIVER_NOT_FOUND": "Fahrer nicht gefunden",
     "DRIVER_ERASED": "Die Daten des Fahrers wurden gelöscht",
-    "DRIVER_HAS_ACTIVE_SESSION": "Der Fahrer hat einen aktiven Ladevorgang",
+    "DRIVER_HAS_ACTIVE_SESSION": "Du hast einen laufenden Ladevorgang. Versuche es erneut, sobald er beendet ist.",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "Eine Zahlung ist noch offen. Versuche es erneut, sobald sie abgeschlossen ist.",
+    "DRIVER_HAS_UNPAID_BALANCE": "Du hast eine unbezahlte Rechnung. Bezahle sie, bevor du dein Konto löschst.",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "Einige Ihrer Zahlungen sind noch nicht abgerechnet. Löschen Sie Ihr Konto, sobald sie bezahlt sind.",
     "DRIVER_INACTIVE": "Fahrer ist inaktiv",
     "DUPLICATE_ALERT_RULE": "Für diese Komponente und Variable existiert bereits eine Alarmregel",
     "DUPLICATE_API_KEY_NAME": "Ein API-Schlüssel mit diesem Namen existiert bereits",
@@ -1128,7 +1131,15 @@
     "INVOICE_TEMPLATE_IN_USE": "Die Rechnungsvorlage ist die Standardvorlage, eine Systemvorlage oder einer Flotte oder einem Fahrer zugewiesen und kann nicht archiviert werden.",
     "INVOICE_LETTERHEAD_REJECTED": "Das Briefpapier wurde abgelehnt. Laden Sie ein PDF mit einer oder zwei A4-Seiten ohne Formulare, Links, Skripte, Anhänge oder Verschlüsselung hoch.",
     "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB.",
-    "FLEET_REVERSE_CHARGE_LOCKED": "Für diese Flotte ist Reverse Charge aktiv. Nur ein Betreiber kann daher ihr Rechnungsland oder ihre USt-IdNr. ändern."
+    "FLEET_REVERSE_CHARGE_LOCKED": "Für diese Flotte ist Reverse Charge aktiv. Nur ein Betreiber kann daher ihr Rechnungsland oder ihre USt-IdNr. ändern.",
+    "LEGAL_DOCUMENT_ARCHIVED": "Das rechtliche Dokument ist archiviert. Holen Sie es zurück, bevor Sie es ändern.",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "Ein anderer Benutzer hat diesen Entwurf geändert, nachdem Sie ihn geöffnet haben. Laden Sie den Entwurf neu und nehmen Sie Ihre Änderungen erneut vor.",
+    "LEGAL_ACCEPTANCE_REQUIRED": "Akzeptiere oder bestätige die rechtlichen Dokumente, um fortzufahren.",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "Die rechtlichen Dokumente können gerade nicht geprüft werden. Versuche es gleich noch einmal.",
+    "LEGAL_DOCUMENT_VERSION_STALE": "Eine neuere Version des Dokuments wurde veröffentlicht. Lies sie und antworte erneut.",
+    "LEGAL_DOCUMENT_LIMIT": "Höchstens 20 rechtliche Dokumente können aktiv sein. Archivieren Sie zuerst eines.",
+    "LEGAL_DOCUMENT_NOT_FOUND": "Rechtliches Dokument nicht gefunden.",
+    "LEGAL_DOCUMENT_SYSTEM": "Die Nutzungsbedingungen und die Datenschutzerklärung können nicht archiviert oder umbenannt werden."
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",
@@ -1788,5 +1799,59 @@
     "help": "Gilt für Rechnungen, die ab jetzt ausgestellt werden. Die E-Rechnung laden Sie auf der Rechnungsseite herunter.",
     "updated": "E-Rechnungs-Einstellung gespeichert",
     "updateFailed": "Die E-Rechnungs-Einstellung konnte nicht gespeichert werden"
+  },
+  "legal": {
+    "title": "Rechtliche Informationen",
+    "stepTitle": "Rechtliche Dokumente prüfen",
+    "stepDescription": "Bevor du fortfährst, akzeptiere oder bestätige die aktuelle Version jedes der folgenden Dokumente. Das Laden mit deiner RFID-Karte ist davon nicht betroffen.",
+    "version": "Version {{number}}",
+    "versionPublished": "Version {{number}}, veröffentlicht am {{date}}",
+    "acceptDocument": "Ich akzeptiere die {{document}}.",
+    "acknowledgeDocument": "Ich habe die {{document}} gelesen.",
+    "acceptPrefix": "Ich akzeptiere die",
+    "acknowledgePrefix": "Ich habe gelesen:",
+    "acceptRequired": "Akzeptiere dieses Dokument, um fortzufahren.",
+    "acknowledgeRequired": "Bestätige, dass du dieses Dokument gelesen hast, um fortzufahren.",
+    "continue": "Weiter",
+    "acceptFailed": "Deine Antwort konnte nicht gespeichert werden. Versuche es erneut.",
+    "notAnswered": "Nicht beantwortet",
+    "answered": {
+      "accepted": "Du hast Version {{number}} am {{date}} akzeptiert",
+      "acknowledged": "Du hast Version {{number}} am {{date}} bestätigt"
+    },
+    "readFullText": "Vollständigen Text lesen",
+    "nonePublished": "Es sind noch keine rechtlichen Dokumente veröffentlicht.",
+    "guestConsentAccept": "Ich akzeptiere die unten verlinkten rechtlichen Dokumente.",
+    "guestConsentAcknowledge": "Ich habe die unten verlinkten rechtlichen Dokumente gelesen.",
+    "guestConsentBoth": "Ich akzeptiere die zu akzeptierenden Dokumente und habe die zu lesenden Dokumente gelesen, beide unten verlinkt.",
+    "guestToAccept": "Zu akzeptieren:",
+    "guestToRead": "Zu lesen:",
+    "guestConsentRequired": "Akzeptiere die rechtlichen Dokumente, um den Ladevorgang zu starten."
+  },
+  "accountData": {
+    "title": "Deine Daten und dein Konto",
+    "download": "Meine Daten herunterladen",
+    "downloadDescription": "Lade eine Kopie deiner Daten als JSON-Datei herunter: dein Konto, Fahrzeuge, RFID-Karten, Ladevorgänge, Rechnungen, gespeicherte Zahlungsmethoden, Benachrichtigungseinstellungen, Antworten zu rechtlichen Dokumenten und Supportfälle.",
+    "downloadFailed": "Deine Daten konnten nicht heruntergeladen werden. Versuche es erneut.",
+    "delete": "Konto löschen",
+    "deleteDescription": "Lösche dein Konto und deine personenbezogenen Daten. Dies kann nicht rückgängig gemacht werden.",
+    "deleteTitle": "Dein Konto löschen?",
+    "deleteConsequences": "Dein Name, deine E-Mail-Adresse, Telefonnummer, Rechnungsadresse, Fahrzeuge, gespeicherten Zahlungsmethoden und Passkeys werden entfernt, deine RFID-Karten funktionieren nicht mehr und du wirst auf allen Geräten abgemeldet. Ladevorgänge, Rechnungen und Zahlungsdatensätze bleiben ohne deine personenbezogenen Daten erhalten, wie es das Gesetz verlangt.",
+    "deleteIrreversible": "Dies kann nicht rückgängig gemacht werden. Lade zuerst deine Daten herunter, wenn du eine Kopie möchtest.",
+    "deleteConfirm": "Mein Konto löschen",
+    "deleteProof": "Bestätige, dass du es bist.",
+    "deleteBlocked": "Dein Konto kann gerade nicht gelöscht werden:",
+    "blockers": {
+      "DRIVER_HAS_ACTIVE_SESSION": "Ein Ladevorgang läuft. Beende ihn zuerst.",
+      "DRIVER_HAS_OPEN_PAYMENT_HOLD": "Eine Zahlung ist noch offen. Versuche es erneut, sobald sie abgeschlossen ist.",
+      "DRIVER_HAS_UNPAID_BALANCE": "Du hast eine unbezahlte Rechnung. Bezahle sie zuerst.",
+      "DRIVER_HAS_UNSETTLED_CHARGES": "Einige Zahlungen sind noch nicht abgerechnet. Warten Sie, bis sie bezahlt sind."
+    },
+    "deleted": "Dein Konto wurde gelöscht.",
+    "deleteFailed": "Dein Konto konnte nicht gelöscht werden. Versuche es erneut.",
+    "loadFailed": "Diese Angaben konnten nicht geladen werden. Schließe den Dialog und versuche es erneut.",
+    "leaveTitle": "Du möchtest nicht zustimmen?",
+    "leaveDescription": "Du kannst stattdessen deine Daten herunterladen oder dein Konto löschen.",
+    "prepaidBalanceLost": "Deine RFID-Karten haben {{amount}} Prepaid-Guthaben. Es geht verloren, wenn du dein Konto löschst, und wird nicht erstattet."
   }
 }

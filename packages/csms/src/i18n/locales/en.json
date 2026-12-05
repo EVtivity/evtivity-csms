@@ -2190,7 +2190,42 @@
     "distanceUnitHelp": "Used for distances in the driver portal and app.",
     "timezoneHelp": "Used for times in the driver portal, the app and notifications.",
     "simulatorOnly": "Simulator Only",
-    "simulatorOnlyHint": "A simulator test driver: its RFID cards charge only at simulator stations, never at real stations or on partner networks."
+    "simulatorOnlyHint": "A simulator test driver: its RFID cards charge only at simulator stations, never at real stations or on partner networks.",
+    "legal": {
+      "tab": "Legal",
+      "title": "Legal Documents",
+      "document": "Document",
+      "currentVersion": "Current Version",
+      "lastAnswer": "Last Answer",
+      "status": "Status",
+      "notPublished": "Not published",
+      "never": "Never",
+      "answer": {
+        "accepted": "Accepted version {{number}} on {{time}}",
+        "acknowledged": "Acknowledged version {{number}} on {{time}}"
+      },
+      "owed": "Owed",
+      "notRequired": "Not Required",
+      "archived": "Archived",
+      "upToDate": "Up to Date",
+      "history": "Acceptance History",
+      "time": "Time",
+      "version": "Version",
+      "kind": "Answer",
+      "channel": "Where",
+      "ipAddress": "IP Address",
+      "userAgent": "User Agent",
+      "noHistory": "This driver has not accepted or acknowledged any version.",
+      "kinds": {
+        "accepted": "Accepted",
+        "acknowledged": "Acknowledged"
+      },
+      "channels": {
+        "registration": "Registration",
+        "portal": "Driver Portal",
+        "app": "Mobile App"
+      }
+    }
   },
   "transactions": {
     "title": "Transactions",
@@ -2434,7 +2469,8 @@
         "invoiceTemplates": "Invoice Templates"
       },
       "aiUsage": "AI Usage",
-      "aiMcp": "MCP Access"
+      "aiMcp": "MCP Access",
+      "legalDocuments": "Legal Documents"
     },
     "securityTab": "Security",
     "mfaTitle": "Multi-Factor Authentication",
@@ -4060,12 +4096,9 @@
     "sentryEnvironment": "Environment",
     "sentryEnvironmentHint": "Environment name sent to Sentry (e.g. production, staging).",
     "sentrySaveFailed": "Failed to save Sentry settings.",
-    "content": "Content",
     "privacyPolicy": "Privacy Policy",
     "termsOfService": "Terms of Service",
     "language": "Language",
-    "contentSaved": "Content saved.",
-    "contentSaveFailed": "Failed to save content.",
     "payment": "Payment",
     "paymentSubTabStripe": "Stripe",
     "paymentSubTabSiteConfigs": "Site Configurations",
@@ -4844,6 +4877,7 @@
       "security.FactorRemoved": "Sign-In Method Removed",
       "security.RecoveryCodesRegenerated": "New Recovery Codes",
       "security.RecoveryCodeUsed": "Recovery Code Used",
+      "security.DataExported": "Account Data Downloaded",
       "security.PhoneChanged": "Phone Number Changed",
       "security.EmailChanged": "Email Address Changed",
       "security.ApiKeyCreated": "API Key Created",
@@ -5067,6 +5101,9 @@
     "DRIVER_NOT_FOUND": "Driver not found",
     "DRIVER_ERASED": "The driver was erased",
     "DRIVER_HAS_ACTIVE_SESSION": "The driver has an active charging session",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "A payment is still open. Try again once it is settled.",
+    "DRIVER_HAS_UNPAID_BALANCE": "You have an unpaid invoice. Pay it before you delete your account.",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "Some of your charges are not settled yet. Delete your account once they are paid.",
     "DRIVER_INACTIVE": "Driver is inactive",
     "DUPLICATE_ALERT_RULE": "An alert rule for this component and variable already exists",
     "DUPLICATE_API_KEY_NAME": "An API key with this name already exists",
@@ -5476,7 +5513,15 @@
     "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
     "INVOICE_LETTERHEAD_REJECTED": "The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.",
     "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB.",
-    "FLEET_REVERSE_CHARGE_LOCKED": "Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID."
+    "FLEET_REVERSE_CHARGE_LOCKED": "Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID.",
+    "LEGAL_DOCUMENT_ARCHIVED": "The legal document is archived. Bring it back before changing it.",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "Another user changed this draft after you opened it. Reload the draft, then make your changes again.",
+    "LEGAL_ACCEPTANCE_REQUIRED": "Accept or acknowledge the legal documents to continue.",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "The legal documents cannot be checked right now. Try again shortly.",
+    "LEGAL_DOCUMENT_VERSION_STALE": "A newer version of the document was published. Read it and answer again.",
+    "LEGAL_DOCUMENT_LIMIT": "At most 20 legal documents can be active. Archive one first.",
+    "LEGAL_DOCUMENT_NOT_FOUND": "Legal document not found.",
+    "LEGAL_DOCUMENT_SYSTEM": "The Terms of Service and the Privacy Policy cannot be archived or renamed."
   },
   "logs": {
     "title": "Logs",
@@ -7171,7 +7216,18 @@
       "archived": "Archived",
       "default_changed": "Default changed",
       "restored": "Restored",
-      "revision_created": "Revision saved"
+      "revision_created": "Revision saved",
+      "draft_discarded": "Draft discarded",
+      "draft_saved": "Draft saved",
+      "requirement_changed": "Requirement changed",
+      "version_published": "Version published",
+      "document_created": "Document added",
+      "document_renamed": "Document renamed",
+      "document_reordered": "Document order changed",
+      "document_archived": "Document archived",
+      "document_unarchived": "Document unarchived",
+      "legal_accepted": "Legal document accepted",
+      "data_exported": "Data exported"
     },
     "entities": {
       "site": "Site",
@@ -7212,7 +7268,8 @@
       "payment_terminal": "Payment terminal",
       "vehicle_departure": "Vehicle departure",
       "depot_system": "Bus depot system",
-      "invoice_template": "Invoice Template"
+      "invoice_template": "Invoice Template",
+      "legal_document": "Legal Document"
     },
     "actors": {
       "operator": "Operator",
@@ -8867,9 +8924,20 @@
     "font": "Font",
     "fonts": {
       "helvetica": "Helvetica",
-      "notoSans": "Noto Sans"
+      "notoSans": "Noto Sans",
+      "inter": "Inter",
+      "roboto": "Roboto",
+      "openSans": "Open Sans",
+      "ibmPlexSans": "IBM Plex Sans",
+      "notoSerif": "Noto Serif",
+      "sourceSerif4": "Source Serif 4",
+      "merriweather": "Merriweather"
     },
-    "fontHelp": "Noto Sans also prints Latin Extended, Greek and Cyrillic letters. Chinese invoices always use Noto Sans CJK.",
+    "fontGroups": {
+      "sansSerif": "Sans-Serif",
+      "serif": "Serif"
+    },
+    "fontHelp": "Helvetica prints Western European letters only. Every other font also prints Latin Extended, Greek and Cyrillic letters. Merriweather has no Greek letters, so Greek text prints in Noto Sans. Chinese invoices always use Noto Sans CJK.",
     "numberFormat": "Number Format",
     "numberFormats": {
       "language": "As the Invoice Language",
@@ -8964,6 +9032,17 @@
     },
     "showColumn": "Print {{name}}",
     "language": "Invoice Language",
+    "languagePicker": {
+      "title": "Invoice Language",
+      "help": "Labels, texts, column captions and the live preview show this language. Switching keeps the changes of every language, and Save saves all of them.",
+      "problems_one": "{{count}} problem",
+      "problems_other": "{{count}} problems",
+      "warnings_one": "{{count}} warning",
+      "warnings_other": "{{count}} warnings",
+      "marked": "{{language}} ({{issues}})",
+      "otherProblems": "Other invoice languages need fixes too: {{languages}}. Pick the language at the top of the editor.",
+      "otherWarnings": "Other invoice languages have warnings too: {{languages}}."
+    },
     "languages": {
       "en": "English",
       "de": "German",
@@ -8994,6 +9073,7 @@
     },
     "saveFailed": "Could not save the template.",
     "problemsTitle": "Fix These Before Saving",
+    "previewProblemsTitle": "The Live Preview Found Problems a Save Refuses",
     "warningsTitle": "Please Check",
     "codes": {
       "seller_details_need_letterhead": "The seller details can be left to a letterhead only when a letterhead is set.",
@@ -9115,7 +9195,7 @@
       "summary": "Width {{width}}, {{align}}",
       "width": "Width",
       "widthAuto": "Auto",
-      "widthHelp": "Auto keeps the standard width. A width from 1 to 10 shares the table by weight: a column of 4 is twice as wide as a column of 2. Once one column has a width, each Auto column counts with its standard weight.",
+      "widthHelp": "Auto fits the column to the wider of its caption and its widest value on the invoice. A width from 1 to 10 shares the room the Auto columns leave by weight: a column of 4 is twice as wide as a column of 2.",
       "narrower": "Narrower",
       "wider": "Wider",
       "resetWidth": "Auto Width",
@@ -9127,6 +9207,10 @@
       },
       "bold": "Bold",
       "boldHelp": "Check this to print the column's cells in bold.",
+      "italic": "Italic",
+      "italicHelp": "Check this to print the column's cells in italics. Chinese invoices print them upright because the Chinese font has no italics.",
+      "underline": "Underline",
+      "underlineHelp": "Check this to underline the text of the column's cells.",
       "size": "Text Size",
       "sizes": {
         "normal": "Normal",
@@ -9249,6 +9333,124 @@
     "exemptionNoteMissing": {
       "title": "Exemption Note Missing",
       "body": "An active tariff bills at 0 % tax, and these templates issue invoices without the exemption note their invoice rules require in at least one language: {{templates}}. Invoices still issue, and each one raises an operator alert. Open each template and add the note in every invoice language."
+    }
+  },
+  "legalDocuments": {
+    "tab": "Legal Documents",
+    "description": "The legal documents drivers see in the portal and the app: the Terms of Service, the Privacy Policy and the documents you add. Each publish adds a new version, and a published version never changes.",
+    "documents": {
+      "title": "Documents",
+      "add": "Add Document",
+      "addTitle": "Add Document",
+      "nameEnglish": "Name (English)",
+      "nameIn": "Name ({{language}})",
+      "namesHelp": "Drivers who read in a language without a name see the English name.",
+      "key": "Key",
+      "keyHelp": "The key is the address of the public page {{path}}. It never changes after you save. Use lower-case letters and digits, with single hyphens or underscores between words.",
+      "keyInvalid": "Use 2 to 48 lower-case letters and digits, starting with a letter, with single hyphens or underscores between words.",
+      "keyReserved": "This key is the address of the Terms of Service or Privacy Policy page. Choose another key.",
+      "keyTaken": "Another document already uses this key, archived documents included. Choose another key.",
+      "nameRequired": "Enter the English name.",
+      "nameTooLong": "The name in {{language}} is too long. Use at most 100 characters.",
+      "currentVersion": "Current Version",
+      "notPublished": "Not published",
+      "draftBadge": "Draft",
+      "moveUp": "Move Up",
+      "moveDown": "Move Down",
+      "archive": "Archive",
+      "archiveTitle": "Archive Document",
+      "archiveDescription": "Drivers no longer see \"{{document}}\" and are not asked to accept or acknowledge it. Its versions and the drivers' answers are kept, and you can unarchive it later.",
+      "archivedTitle": "Archived Documents",
+      "archivedCount_one": "{{count}} document",
+      "archivedCount_other": "{{count}} documents",
+      "unarchive": "Unarchive",
+      "unarchiveTitle": "Unarchive Document",
+      "unarchiveDescription": "\"{{document}}\" comes back last in the order, and drivers see it again with its versions and answers.",
+      "limitReached": "At most 20 documents can be active. Archive a document before you add another one.",
+      "allDocuments": "All Documents",
+      "rename": "Rename",
+      "renameTitle": "Rename Document",
+      "archivedNotice": "This document is archived. Drivers do not see it and are not asked about it. Its versions stay here for your records."
+    },
+    "current": {
+      "none": "No version is published yet. Drivers see the built-in template until you publish one.",
+      "noneCustom": "No version is published yet. Drivers do not see this document until you publish one.",
+      "published": "Version {{number}}, published {{time}} by {{name}}"
+    },
+    "requirement": {
+      "title": "Driver Requirement",
+      "label": "Drivers Must",
+      "options": {
+        "none": "Show Only",
+        "acknowledge": "Acknowledge It",
+        "accept": "Accept It"
+      },
+      "help": {
+        "none": "Drivers can read the document, but they are never asked to accept or acknowledge it.",
+        "acknowledge": "Drivers confirm that they have read the document before they use the portal or the app.",
+        "accept": "Drivers agree to the document before they use the portal or the app."
+      },
+      "confirmTitle": "Change Driver Requirement",
+      "confirmDescription": "The requirement becomes \"{{requirement}}\". Every driver who has not answered the current version, or who only acknowledged it when it must now be accepted, is asked.",
+      "confirm": "Change Requirement",
+      "defaultHelp": "Every document starts at \"{{none}}\", the two built-in documents on new installs and upgrades and every document you add. Switching to \"{{acknowledge}}\" or \"{{accept}}\" asks drivers at their next sign-in or app start."
+    },
+    "editor": {
+      "title": "Draft",
+      "draftSaved": "Draft saved {{time}}. Drivers do not see it until you publish it.",
+      "noDraft": "No draft is saved. The editor starts from the current version.",
+      "fallbackEnglish": "This language has no text. Drivers who read in this language see the English text.",
+      "saveDraft": "Save Draft",
+      "discardDraft": "Discard Draft",
+      "publish": "Publish",
+      "englishRequired": "Add the English text before you publish. Every language without a text shows the English text.",
+      "reload": "Reload Draft",
+      "discardTitle": "Discard Draft",
+      "discardDescription": "The saved draft is deleted. The published version does not change."
+    },
+    "publish": {
+      "title": "Publish Version",
+      "description": "Publish version {{version}} of the {{document}}.",
+      "changeNote": "Change Note",
+      "changeNoteHelp": "Say what changed. The note is shown in the version history.",
+      "renewal": "Drivers",
+      "renewalRequired": "Drivers must accept again",
+      "renewalMinor": "Minor change, drivers are not asked",
+      "confirm": "Publish"
+    },
+    "impact": {
+      "minor": "Drivers are not asked. The new text applies to every driver at once.",
+      "driversAsked_one": "{{formatted}} active driver will be asked to accept or acknowledge this document at their next sign-in or app start.",
+      "driversAsked_other": "{{formatted}} active drivers will be asked to accept or acknowledge this document at their next sign-in or app start.",
+      "countFailed": "The number of drivers who will be asked could not be loaded.",
+      "blocked": "Until they answer, the portal and the app stay blocked for them. Charging with an RFID card continues.",
+      "irreversible": "This cannot be undone. A later version can only replace it with a new one."
+    },
+    "versions": {
+      "title": "Versions",
+      "version": "Version",
+      "versionNumber": "Version {{number}}",
+      "publishedAt": "Published",
+      "publishedBy": "Published By",
+      "renewal": "Drivers",
+      "renewalRequired": "Asked Again",
+      "renewalMinor": "Minor Change",
+      "changeNote": "Change Note",
+      "empty": "No version is published yet.",
+      "system": "System",
+      "acceptedDrivers": "Accepted By"
+    },
+    "version": {
+      "title": "{{document}}, Version {{number}}"
+    },
+    "placeholders": {
+      "templateShown": "No version is published. The public page shows the built-in template, and drivers are not asked to accept anything until you publish a version.",
+      "unpublished": "No version is published. Drivers do not see this document and are not asked to accept anything until you publish a version.",
+      "inCurrent": "The published version still contains template placeholders: {{placeholders}}. Replace them with your company details and publish a new version.",
+      "inDraft": "The draft still contains template placeholders: {{placeholders}}. Replace them before you publish.",
+      "publishWarning": "The text still contains these template placeholders. Drivers will see them as written.",
+      "confirm": "Publish with the placeholders",
+      "confirmRequired": "Confirm that you want to publish the placeholders, or replace them first."
     }
   }
 }

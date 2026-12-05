@@ -10,7 +10,8 @@ type Chain = Record<string, ReturnType<typeof vi.fn>> & { then: unknown };
 const chains: { kind: string; chain: Chain }[] = [];
 function makeChain(kind: string): Chain {
   const chain = {} as Chain;
-  for (const m of ['from', 'where', 'set', 'returning', 'limit']) chain[m] = vi.fn(() => chain);
+  for (const m of ['from', 'where', 'set', 'returning', 'limit', 'innerJoin', 'for'])
+    chain[m] = vi.fn(() => chain);
   chain.then = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
     const r = dbResults[dbCallIndex] ?? [];
     dbCallIndex++;
@@ -34,11 +35,14 @@ vi.mock('@evtivity/database', () => {
     drivers: { name: 'drivers' },
     vehicles: { name: 'vehicles' },
     chargingSessions: { name: 'charging_sessions' },
+    chargingStations: { name: 'charging_stations', stationId: 'station_id', siteId: 'site_id' },
+    reservations: { name: 'reservations', status: 'status', driverId: 'driver_id' },
     deleteDriverNotificationPreferences: vi.fn().mockResolvedValue(undefined),
     driverPushTokens: { name: 'driver_push_tokens' },
     mfaChallenges: { name: 'mfa_challenges' },
     userTokens: { name: 'user_tokens' },
     driverAuditLog: { name: 'driver_audit_log' },
+    scrubDriverLegalAcceptanceEvidence: vi.fn().mockResolvedValue(0),
     writeAudit: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -46,6 +50,7 @@ vi.mock('@evtivity/database', () => {
 vi.mock('drizzle-orm', () => ({
   and: vi.fn(),
   eq: vi.fn(),
+  inArray: vi.fn(),
   isNull: vi.fn(),
 }));
 
@@ -59,7 +64,9 @@ const {
   clearLabelsMock,
   releaseCardsMock,
   cardsAfterCommitMock,
+  cancelReservationMock,
 } = vi.hoisted(() => ({
+  cancelReservationMock: vi.fn(),
   eraseMethodsMock: vi.fn(),
   deactivateMock: vi.fn(),
   deleteCodesMock: vi.fn(),
@@ -85,6 +92,9 @@ vi.mock('../services/mfa-factor.service.js', () => ({
   deleteWebauthnCredentials: deleteCredentialsMock,
 }));
 vi.mock('@evtivity/payments', () => ({ eraseDriverMethods: eraseMethodsMock }));
+vi.mock('@evtivity/services/reservation.service', () => ({
+  cancelReservationWithStation: cancelReservationMock,
+}));
 vi.mock('../lib/payments.js', () => ({ paymentContext: vi.fn(() => ({ ctx: true })) }));
 vi.mock('../services/driver-status.service.js', () => ({
   applyDriverDeactivation: deactivateMock,
@@ -121,15 +131,18 @@ describe('eraseDriver', () => {
     purgeAvatarMock.mockReset().mockResolvedValue(undefined);
     clearLabelsMock.mockReset().mockResolvedValue(2);
     cardsAfterCommitMock.mockReset().mockResolvedValue(undefined);
+    cancelReservationMock.mockReset().mockResolvedValue({ cancelled: true });
     releaseCardsMock
       .mockReset()
       .mockResolvedValue({ released: 0, afterCommit: cardsAfterCommitMock });
   });
 
   it('anonymizes the row, removes personal data, then methods and tokens, and audits counts only', async () => {
-    // 1 driver, 2 active session check, 3 anonymize, 4 vehicles, 5-8 other deletes
+    // 1 driver, 2 active check, 3 row lock, 4 active check under the lock, 5 anonymize, 6 vehicles, 7-10 other deletes
     dbResults = [
       [{ id: DRIVER_ID, erasedAt: null }],
+      [],
+      [],
       [],
       [{ id: DRIVER_ID }],
       [{ id: 'veh_1' }],
@@ -147,6 +160,7 @@ describe('eraseDriver', () => {
       tokenLabelsCleared: 2,
       fleetCardsReleased: 0,
       avatarRemoved: false,
+      reservationsCancelled: 0,
     });
     expect(setFor('drivers')).toMatchObject({
       firstName: '',
@@ -174,6 +188,11 @@ describe('eraseDriver', () => {
     // The recovery codes go in the same transaction as the anonymized row.
     expect(deleteCodesMock).toHaveBeenCalledWith({ driverId: DRIVER_ID }, expect.anything());
     expect(deleteCredentialsMock).toHaveBeenCalledWith({ driverId: DRIVER_ID }, expect.anything());
+    // Legal acceptances stay as evidence; their IP and user agent are cleared in the transaction.
+    expect(vi.mocked(database.scrubDriverLegalAcceptanceEvidence)).toHaveBeenCalledWith(
+      expect.anything(),
+      DRIVER_ID,
+    );
     expect(eraseMethodsMock).toHaveBeenCalledWith(DRIVER_ID, { ctx: true });
     expect(deactivateMock).toHaveBeenCalledWith(DRIVER_ID, { actor, log });
     // The audit row holds counts only, never the erased data.
@@ -190,6 +209,7 @@ describe('eraseDriver', () => {
           tokenLabelsCleared: 2,
           fleetCardsReleased: 0,
           avatarRemoved: false,
+          reservationsCancelled: 0,
         },
       }),
       expect.anything(),
@@ -197,8 +217,70 @@ describe('eraseDriver', () => {
     );
   });
 
+  it('cancels the open reservations as a system cancel without a fee after the commit (PP-L2)', async () => {
+    const created = new Date('2026-12-05T08:00:00.000Z');
+    // 1 driver, 2 active check, 3 anonymize, 4 vehicles, 5-7 deletes, 8 open reservations
+    dbResults = [
+      [{ id: DRIVER_ID, erasedAt: null }],
+      [],
+      [],
+      [],
+      [{ id: DRIVER_ID }],
+      [],
+      [],
+      [],
+      [],
+      [
+        {
+          id: 'rsv_1',
+          reservationId: 41,
+          startsAt: null,
+          createdAt: created,
+          stationOcppId: 'CS-1',
+          siteId: 'sit_1',
+        },
+        {
+          id: 'rsv_2',
+          reservationId: 42,
+          startsAt: created,
+          createdAt: created,
+          stationOcppId: 'CS-2',
+          siteId: null,
+        },
+      ],
+    ];
+    cancelReservationMock
+      .mockResolvedValueOnce({ cancelled: true })
+      .mockRejectedValueOnce(new Error('pubsub down'));
+    const result = await eraseDriver(DRIVER_ID, { actor, log });
+    expect(cancelReservationMock).toHaveBeenCalledTimes(2);
+    expect(cancelReservationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reservationDbId: 'rsv_1',
+        driverId: DRIVER_ID,
+        actor: 'system',
+        reason: 'system_cleanup',
+        chargeFee: false,
+        stationOcppId: 'CS-1',
+        reservationOcppId: 41,
+        waitForStation: false,
+        startsAt: created,
+      }),
+    );
+    // A failed cancel is logged and the erasure still completes.
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ reservationId: 'rsv_2' }),
+      expect.any(String),
+    );
+    expect(result.reservationsCancelled).toBe(1);
+    // The cancels run before the payment methods are detached.
+    expect(cancelReservationMock.mock.invocationCallOrder[0]).toBeLessThan(
+      eraseMethodsMock.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
   it('clears the token labels inside the erasure transaction, before the token deactivation', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [{ id: DRIVER_ID }]];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], [{ id: DRIVER_ID }]];
     const order: string[] = [];
     clearLabelsMock.mockImplementation((tx: unknown, driverId: string) => {
       order.push(`labels ${driverId} ${tx != null ? 'in tx' : 'no tx'}`);
@@ -214,7 +296,7 @@ describe('eraseDriver', () => {
   });
 
   it('gives the fleet cards back to their fleets in the transaction, before the labels are cleared', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [{ id: DRIVER_ID }]];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], [{ id: DRIVER_ID }]];
     const order: string[] = [];
     releaseCardsMock.mockImplementation((target: unknown, _actor: unknown, tx: unknown) => {
       order.push(`release ${JSON.stringify(target)} ${tx != null ? 'in tx' : 'no tx'}`);
@@ -255,7 +337,7 @@ describe('eraseDriver', () => {
   });
 
   it('clears no label when a concurrent erasure won', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], []];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], []];
     await expect(eraseDriver(DRIVER_ID, { actor, log })).rejects.toMatchObject({
       code: 'DRIVER_ERASED',
     });
@@ -263,7 +345,7 @@ describe('eraseDriver', () => {
   });
 
   it('runs the methods and token steps after the row is anonymized', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [{ id: DRIVER_ID }]];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], [{ id: DRIVER_ID }]];
     const order: string[] = [];
     eraseMethodsMock.mockImplementation(() => {
       order.push(
@@ -276,7 +358,7 @@ describe('eraseDriver', () => {
   });
 
   it('clears the avatar in the transaction and deletes every object of the driver after the commit', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [{ id: DRIVER_ID }]];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], [{ id: DRIVER_ID }]];
     const object = { key: `avatars/${DRIVER_ID}/x.jpg`, bucket: 'b' };
     const order: string[] = [];
     clearAvatarMock.mockImplementation(() => {
@@ -305,7 +387,7 @@ describe('eraseDriver', () => {
   });
 
   it('never touches the avatar when a concurrent erasure won', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], []];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], []];
     await expect(eraseDriver(DRIVER_ID, { actor, log })).rejects.toMatchObject({
       code: 'DRIVER_ERASED',
     });
@@ -331,7 +413,7 @@ describe('eraseDriver', () => {
   });
 
   it('answers 409 DRIVER_ERASED when a concurrent erasure won the guarded update', async () => {
-    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], []];
+    dbResults = [[{ id: DRIVER_ID, erasedAt: null }], [], [], [], []];
     await expect(eraseDriver(DRIVER_ID, { actor, log })).rejects.toMatchObject({
       code: 'DRIVER_ERASED',
     });

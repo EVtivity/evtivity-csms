@@ -31,20 +31,17 @@
   "UNIT PRICE",
   "TAX RATE",
   "AMOUNT",
-  "May 4, 2026 | DEPOT-01 | 11.35 kWh | ",
-  "TX-20001",
+  "May 4, 2026 | DEPOT-01 | 11.35 kWh | TX-20001",
   "1",
   "12.34",
   "19%",
   "12.34",
-  "May 5, 2026 | DEPOT-02 | 13.69 kWh | ",
-  "TX-20002",
+  "May 5, 2026 | DEPOT-02 | 13.69 kWh | TX-20002",
   "1",
   "24.68",
   "19%",
   "24.68",
-  "May 6, 2026 | DEPOT-03 | 16.04 kWh | ",
-  "TX-20003",
+  "May 6, 2026 | DEPOT-03 | 16.04 kWh | TX-20003",
   "1",
   "9.87",
   "7%",
@@ -69,10 +66,6 @@
   "Total",
   "54.61",
   "Unit prices and amounts exclude tax.",
-  "www.acme.example",
-  "Page 1 of 2"
- ],
- [
   "PAYMENT INFORMATION",
   "Please transfer 54.61 by Jun 18, 2026, quoting the payment reference ",
   "INV-202606-0012.",
@@ -89,6 +82,6 @@
   "Scan with your banking app to ",
   "pay by SEPA transfer.",
   "www.acme.example",
-  "Page 2 of 2"
+  "Page 1 of 1"
  ]
 ]

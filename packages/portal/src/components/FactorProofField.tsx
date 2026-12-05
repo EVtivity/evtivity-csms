@@ -80,19 +80,52 @@ export function usableProofKinds(kinds: readonly string[]): FactorProofKind[] {
 
 const SIX_DIGITS = /^\d{6}$/;
 
-async function factorProofCode(): Promise<{ challengeId?: number | string }> {
-  return api.post<{ challengeId?: number }>('/v1/portal/driver/mfa/factor-proof', {
-    kind: 'code',
-  });
+/**
+ * What a prepared proof is for (POST /v1/portal/driver/mfa/factor-proof `purpose`):
+ * `factor` (the default) adds or removes a factor, `delete_account` deletes the
+ * account. The server accepts a deletion proof only when it was prepared for it (LA-I6).
+ */
+export type FactorProofPurpose = 'factor' | 'delete_account';
+
+/** The request body: `factor` is the server default, so its body stays as before. */
+function factorProofBody(
+  kind: 'code' | 'passkey',
+  purpose: FactorProofPurpose,
+): { kind: 'code' | 'passkey'; purpose?: 'delete_account' } {
+  return purpose === 'factor' ? { kind } : { kind, purpose };
 }
 
-async function factorProofPasskeyOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
+async function factorProofCode(
+  purpose: FactorProofPurpose = 'factor',
+): Promise<{ challengeId?: number | string }> {
+  return api.post<{ challengeId?: number }>(
+    '/v1/portal/driver/mfa/factor-proof',
+    factorProofBody('code', purpose),
+  );
+}
+
+async function factorProofPasskeyOptions(
+  purpose: FactorProofPurpose = 'factor',
+): Promise<PublicKeyCredentialRequestOptionsJSON> {
   const data = await api.post<{ options: PublicKeyCredentialRequestOptionsJSON }>(
     '/v1/portal/driver/mfa/factor-proof',
-    { kind: 'passkey' },
+    factorProofBody('passkey', purpose),
   );
   return data.options;
 }
+
+// One stable function per purpose, so the passkey prefetch keeps its loader identity.
+const SEND_CODE: Record<FactorProofPurpose, () => Promise<{ challengeId?: number | string }>> = {
+  factor: () => factorProofCode('factor'),
+  delete_account: () => factorProofCode('delete_account'),
+};
+const PASSKEY_OPTIONS: Record<
+  FactorProofPurpose,
+  () => Promise<PublicKeyCredentialRequestOptionsJSON>
+> = {
+  factor: () => factorProofPasskeyOptions('factor'),
+  delete_account: () => factorProofPasskeyOptions('delete_account'),
+};
 
 /**
  * Asks the signed-in driver to prove the account again: a passkey, an
@@ -107,8 +140,9 @@ export function FactorProofField({
   kinds,
   codeMethod,
   onChange,
-  sendCode = factorProofCode,
-  passkeyOptions = factorProofPasskeyOptions,
+  purpose = 'factor',
+  sendCode = SEND_CODE[purpose],
+  passkeyOptions = PASSKEY_OPTIONS[purpose],
   idPrefix,
   description,
   rejection = null,
@@ -119,6 +153,8 @@ export function FactorProofField({
   /** The method a `code` proof is sent with (`email` or `sms`). */
   codeMethod?: string | null;
   onChange: (proof: FactorProof | null) => void;
+  /** What the default code and passkey requests prepare the proof for (default `factor`). */
+  purpose?: FactorProofPurpose;
   /** Sends the email or SMS code; answers its challenge id. */
   sendCode?: () => Promise<{ challengeId?: number | string }>;
   /** The options for the passkey prompt. */

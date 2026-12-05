@@ -3,6 +3,7 @@
 
 import { Navigate } from 'react-router';
 import { useAuth } from '@/lib/auth';
+import { LegalAcceptanceGate } from '@/components/legal/LegalAcceptanceGate';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -20,5 +21,5 @@ export function ProtectedRoute({ children }: ProtectedRouteProps): React.JSX.Ele
     return <Navigate to="/login" replace />;
   }
 
-  return <>{children}</>;
+  return <LegalAcceptanceGate>{children}</LegalAcceptanceGate>;
 }

@@ -55,7 +55,12 @@ vi.mock('../lib/site-access.js', async () =>
   (await import('./helpers/site-access-mock.js')).siteAccessMock(),
 );
 
+const { legalVersions } = vi.hoisted(() => ({
+  legalVersions: { get: vi.fn() },
+}));
+
 vi.mock('@evtivity/database', () => ({
+  getCurrentLegalVersions: () => legalVersions.get(),
   isDriverRfidSelfServiceEnabled: vi.fn(() => Promise.resolve(true)),
   clearDriverRfidSelfServiceCache: vi.fn(),
   RFID_SELF_SERVICE_SETTING_KEY: 'portal.rfidSelfServiceEnabled',
@@ -367,41 +372,151 @@ describe('Settings routes - full coverage', () => {
   // GET /v1/portal/content/:type (public legal content)
   // ----------------------------------------------------------------
   describe('GET /v1/portal/content/:type', () => {
-    it('returns stored content for a Simplified Chinese request', async () => {
-      setupDbResults([{ key: 'content.privacyPolicy.zh', value: '<h1>Custom ZH</h1>' }]);
+    function published(texts: Record<string, string>): void {
+      legalVersions.get.mockResolvedValue(
+        new Map([
+          [
+            'privacy_policy',
+            {
+              id: 'ldc_000000000002',
+              key: 'privacy_policy',
+              names: { en: 'Privacy Policy', zh: '隐私政策' },
+              system: true,
+              requirement: 'acknowledge',
+              current: {
+                id: 'ldv_000000000002',
+                number: 3,
+                texts,
+                requiresRenewal: false,
+                publishedAt: new Date('2026-12-05T10:00:00.000Z'),
+                renewalFloor: 1,
+              },
+            },
+          ],
+          [
+            'terms_of_service',
+            {
+              id: 'ldc_000000000001',
+              key: 'terms_of_service',
+              names: { en: 'Terms of Service' },
+              system: true,
+              requirement: 'accept',
+              current: null,
+            },
+          ],
+          [
+            'house-rules',
+            {
+              id: 'ldc_house',
+              key: 'house-rules',
+              names: { en: 'House Rules', de: 'Hausordnung' },
+              system: false,
+              requirement: 'none',
+              current: {
+                id: 'ldv_h1',
+                number: 1,
+                texts: { en: '<p>Rules</p>' },
+                requiresRenewal: false,
+                publishedAt: new Date('2026-12-05T10:00:00.000Z'),
+                renewalFloor: 1,
+              },
+            },
+          ],
+          [
+            'draft-only',
+            {
+              id: 'ldc_draft',
+              key: 'draft-only',
+              names: { en: 'Draft Only' },
+              system: false,
+              requirement: 'accept',
+              current: null,
+            },
+          ],
+        ]),
+      );
+    }
+
+    it('returns the current version in the requested language', async () => {
+      published({ en: '<h1>EN</h1>', zh: '<h1>Custom ZH</h1>' });
       const res = await app.inject({
         method: 'GET',
         url: '/portal/content/privacy-policy?lang=zh',
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json().html).toBe('<h1>Custom ZH</h1>');
+      expect(res.json()).toEqual({
+        key: 'privacy_policy',
+        name: '隐私政策',
+        html: '<h1>Custom ZH</h1>',
+        version: 3,
+        publishedAt: '2026-12-05T10:00:00.000Z',
+      });
     });
 
-    it('falls back to the Simplified Chinese default when nothing is stored', async () => {
-      setupDbResults([]);
+    it('falls back to the English text of the version for a language it lacks', async () => {
+      published({ en: '<h1>EN</h1>' });
+      const res = await app.inject({
+        method: 'GET',
+        url: '/portal/content/privacy-policy?lang=de',
+      });
+      expect(res.json().html).toBe('<h1>EN</h1>');
+    });
+
+    it('shows the built-in template while no version is published', async () => {
+      published({ en: '<h1>EN</h1>' });
       const res = await app.inject({
         method: 'GET',
         url: '/portal/content/terms-of-service?lang=zh',
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().html).toContain('<h1>服务条款</h1>');
-    });
-
-    it('falls back to the Traditional Chinese default for zh-TW', async () => {
-      setupDbResults([]);
-      const res = await app.inject({
-        method: 'GET',
-        url: '/portal/content/privacy-policy?lang=zh-TW',
-      });
-      expect(res.statusCode).toBe(200);
-      expect(res.json().html).toContain('<h1>隱私權政策</h1>');
+      expect(res.json().version).toBeNull();
     });
 
     it('defaults to English without a lang parameter', async () => {
-      setupDbResults([]);
+      published({ en: '<h1>EN</h1>', de: '<h1>DE</h1>' });
+      const res = await app.inject({ method: 'GET', url: '/portal/content/privacy-policy' });
+      expect(res.json().html).toBe('<h1>EN</h1>');
+    });
+
+    it('serves an empty document when the read fails, never an error', async () => {
+      legalVersions.get.mockRejectedValue(new Error('database down'));
       const res = await app.inject({ method: 'GET', url: '/portal/content/privacy-policy' });
       expect(res.statusCode).toBe(200);
-      expect(res.json().html).toContain('<h1>Privacy Policy</h1>');
+      expect(res.json()).toEqual({
+        key: 'privacy_policy',
+        name: '',
+        html: '',
+        version: null,
+        publishedAt: null,
+      });
+    });
+
+    it('serves a document an operator added by its key, with its name', async () => {
+      published({ en: '<h1>EN</h1>' });
+      const res = await app.inject({ method: 'GET', url: '/portal/content/house-rules?lang=de' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        key: 'house-rules',
+        name: 'Hausordnung',
+        html: '<p>Rules</p>',
+        version: 1,
+      });
+      // The system documents answer under their key too.
+      const byKey = await app.inject({ method: 'GET', url: '/portal/content/privacy_policy' });
+      expect(byKey.json().version).toBe(3);
+    });
+
+    it('answers 404 for an archived, unknown or never published document (L6)', async () => {
+      published({ en: '<h1>EN</h1>' });
+      for (const key of ['archived-rules', 'draft-only', 'Bad Key']) {
+        const res = await app.inject({
+          method: 'GET',
+          url: `/portal/content/${encodeURIComponent(key)}`,
+        });
+        expect(res.statusCode).toBe(404);
+        expect(res.json()).toMatchObject({ code: 'LEGAL_DOCUMENT_NOT_FOUND' });
+      }
     });
 
     it('rejects an unsupported language', async () => {

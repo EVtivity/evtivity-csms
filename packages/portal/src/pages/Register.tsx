@@ -22,6 +22,8 @@ import { usePasswordPolicy, useWeakPasswordReply } from '@/hooks/use-password-po
 import { PasswordRequirements } from '@/components/PasswordRequirements';
 import type { PasswordRule } from '@evtivity/lib/password-policy';
 import { AvatarField, type GeneratedAvatarChoice } from '@/components/account/AvatarEditor';
+import { LegalConsentCheckboxes } from '@/components/legal/LegalConsentCheckboxes';
+import { legalAcceptancesFor, useCurrentLegalVersions } from '@/lib/legal';
 
 export function Register(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -47,6 +49,10 @@ export function Register(): React.JSX.Element {
   const { configPending: recaptchaConfigPending, getToken: getRecaptchaToken } =
     useRecaptchaToken();
   const registration = useRegistrationStatus();
+  // The documents a new account must accept or acknowledge, each with its own unchecked box.
+  // Ticks are held by version id, so a newer version shows unchecked (LA-L4).
+  const { query: legalVersions, owed: owedLegal } = useCurrentLegalVersions();
+  const [legalChecked, setLegalChecked] = useState<ReadonlySet<string>>(new Set());
 
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
@@ -64,6 +70,9 @@ export function Register(): React.JSX.Element {
         serverMissing,
       );
       if (rulesError != null) errors['password'] = rulesError;
+    }
+    for (const doc of owedLegal) {
+      if (!legalChecked.has(doc.versionId)) errors[`legal-${doc.key}`] = t('validation.required');
     }
     return errors;
   }
@@ -90,11 +99,19 @@ export function Register(): React.JSX.Element {
         language: toUiLanguage(i18n.language),
         ...(avatar != null ? { avatar } : {}),
         ...(recaptchaToken != null ? { recaptchaToken } : {}),
+        legalAcceptances: legalAcceptancesFor(owedLegal),
       });
       setSubmittedEmail(email);
     } catch (err: unknown) {
-      if (getApiErrorCode(err) === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
-      else setError(getErrorMessage(err, t, 'auth.registrationFailed'));
+      const code = getApiErrorCode(err);
+      if (code === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
+      else if (code === 'LEGAL_ACCEPTANCE_REQUIRED' || code === 'LEGAL_DOCUMENT_VERSION_STALE') {
+        // A version was published while the form was open (400 before the insert, 409 when
+        // the publish won the race, LA-L6): show the new documents unchecked.
+        setLegalChecked(new Set());
+        void legalVersions.refetch();
+        setError(getErrorMessage(err, t, 'auth.registrationFailed'));
+      } else setError(getErrorMessage(err, t, 'auth.registrationFailed'));
     } finally {
       setLoading(false);
     }
@@ -130,18 +147,24 @@ export function Register(): React.JSX.Element {
     return <Navigate to="/login" replace />;
   }
 
-  // The form shows only once the features confirm registration is open, as the sign-in link.
-  if (registration.state !== 'open') {
+  // The form shows only once the features confirm registration is open, as the sign-in link,
+  // and the legal documents to accept are known.
+  if (registration.state !== 'open' || legalVersions.isLoading || legalVersions.isError) {
     return (
       <AuthLayout>
         <CardHeader className="text-center">
           <h2 className="text-2xl font-semibold">{t('auth.createAccount')}</h2>
         </CardHeader>
         <CardContent className="space-y-4">
-          {registration.state === 'loading' ? (
+          {registration.state === 'loading' || legalVersions.isLoading ? (
             <LoadingState />
           ) : (
-            <ErrorState onRetry={registration.retry} />
+            <ErrorState
+              onRetry={() => {
+                registration.retry();
+                void legalVersions.refetch();
+              }}
+            />
           )}
           <p className="text-center text-sm text-muted-foreground">
             <Link to="/login" className="text-link hover:underline">
@@ -270,6 +293,17 @@ export function Register(): React.JSX.Element {
             lastName={lastName}
             mode="deferred"
             onChoose={setAvatar}
+          />
+          <LegalConsentCheckboxes
+            owed={owedLegal}
+            checked={legalChecked}
+            showErrors={hasSubmitted}
+            onChange={(versionId, value) => {
+              const next = new Set(legalChecked);
+              if (value) next.add(versionId);
+              else next.delete(versionId);
+              setLegalChecked(next);
+            }}
           />
           <Button
             type="submit"

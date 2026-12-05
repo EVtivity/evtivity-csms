@@ -95,7 +95,8 @@ vi.mock('../services/mfa-factor.service.js', () => {
 });
 const fleetSwitch = vi.hoisted(() => ({ on: true }));
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   isFleetEnabled: async () => fleetSwitch.on,
   readMfaConfig: async () => ({
     config: await (await import('@evtivity/database')).getMfaConfig(),

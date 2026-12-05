@@ -1,7 +1,13 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { UiLanguage } from '@evtivity/lib';
+import { UI_LANGUAGES, type UiLanguage } from './languages.js';
+import {
+  LEGAL_DOCUMENT_PATHS,
+  isSystemLegalDocumentKey,
+  type SystemLegalDocumentKey,
+  type LegalTexts,
+} from './legal-documents.js';
 
 export const DEFAULT_CONTENT: Record<
   UiLanguage,
@@ -327,3 +333,19 @@ export const DEFAULT_CONTENT: Record<
 <p>有關本服務條款的問題，請透過[聯絡信箱]與我們聯絡。</p>`,
   },
 };
+
+/**
+ * The built-in template of a document in every portal language: the starting
+ * draft of a document nothing was published for, and the text the public pages
+ * show until the operator publishes a version.
+ */
+export function defaultLegalTexts(key: SystemLegalDocumentKey): LegalTexts {
+  const texts: LegalTexts = {};
+  for (const lang of UI_LANGUAGES) texts[lang] = DEFAULT_CONTENT[lang][LEGAL_DOCUMENT_PATHS[key]];
+  return texts;
+}
+
+/** The built-in template of a system document, null for a document an operator added. */
+export function legalTemplateFor(key: string): LegalTexts | null {
+  return isSystemLegalDocumentKey(key) ? defaultLegalTexts(key) : null;
+}

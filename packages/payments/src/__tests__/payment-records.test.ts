@@ -107,6 +107,7 @@ vi.mock('@evtivity/database', () => ({
     rebillStatus: 'cs.rebill_status',
   },
   SESSION_END_FAILED_REASON: 'EndRequestFailed',
+  drivers: { id: 'd.id', isActive: 'd.is_active', erasedAt: 'd.erased_at' },
   driverTokens: {
     id: 't.id',
     driverId: 't.driver_id',
@@ -187,6 +188,7 @@ import {
   markShortfallRetryFailed,
   recordFailedHold,
   recordGuestHold,
+  HoldDriverInactiveError,
   recordHold,
   recordPendingCharge,
   reservationFeeRequest,
@@ -240,7 +242,16 @@ describe('inserts', () => {
     preAuthAmountCents: 5000,
   };
 
+  it('recordHold refuses and inserts nothing for a driver deactivated or erased meanwhile (PP-L1)', async () => {
+    h.results.push([]);
+    await expect(recordHold(hold, AUDIT)).rejects.toBeInstanceOf(HoldDriverInactiveError);
+    const lock = h.calls.find((c) => c.kind === 'select');
+    expect(lock?.lock).toBe('key share');
+    expect(h.calls.some((c) => c.kind === 'insert')).toBe(false);
+  });
+
   it('recordHold inserts a pre_authorized record unique per session', async () => {
+    h.results.push([{ id: 'd1' }]);
     h.results.push([{ id: 7 }]);
     expect(await recordHold(hold, AUDIT)).toBe(7);
     const call = last();
@@ -263,7 +274,7 @@ describe('inserts', () => {
   });
 
   it('recordHold returns null on conflict', async () => {
-    h.results.push([]);
+    h.results.push([{ id: 'd1' }], []);
     expect(await recordHold(hold, AUDIT)).toBeNull();
   });
 
@@ -1826,7 +1837,7 @@ describe('payment audit rows', () => {
   };
 
   it('recordHold audits pre_authorized on the new record, with the caller actor', async () => {
-    h.results.push([{ id: 7 }]);
+    h.results.push([{ id: 'd1' }], [{ id: 7 }]);
     await recordHold(hold, AUDIT);
     expect(auditRow()).toMatchObject({
       entityId: '7',
@@ -1840,13 +1851,13 @@ describe('payment audit rows', () => {
   });
 
   it('a context without an actor audits as the payments system actor', async () => {
-    h.results.push([{ id: 7 }]);
+    h.results.push([{ id: 'd1' }], [{ id: 7 }]);
     await recordHold(hold, { logger: AUDIT.logger });
     expect(auditRow()).toMatchObject({ actor: 'system', actorLabel: 'payments' });
   });
 
   it('an insert that conflicted writes no audit row', async () => {
-    h.results.push([], [], []);
+    h.results.push([{ id: 'd1' }], [], [], []);
     await recordHold(hold, AUDIT);
     await recordGuestHold(
       {

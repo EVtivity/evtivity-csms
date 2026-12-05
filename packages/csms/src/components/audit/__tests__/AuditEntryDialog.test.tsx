@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 const { permission } = vi.hoisted(() => ({ permission: { granted: true } }));
 
@@ -43,12 +43,17 @@ function entry(over: Partial<AuditEntry> = {}): AuditEntry {
 
 const onOpenChange = vi.fn();
 
+function SearchEcho(): React.JSX.Element {
+  return <p data-testid="settings-search">{useLocation().search}</p>;
+}
+
 function renderDialog(e: AuditEntry): void {
   render(
     <MemoryRouter initialEntries={['/audit']}>
       <Routes>
         <Route path="/audit" element={<AuditEntryDialog entry={e} onOpenChange={onOpenChange} />} />
         <Route path="/sites/:id" element={<p>site page</p>} />
+        <Route path="/settings" element={<SearchEcho />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -110,6 +115,21 @@ describe('AuditEntryDialog', () => {
     fireEvent.click(screen.getByText('audit.goToEntity'));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(screen.getByText('site page')).toBeTruthy();
+  });
+
+  it('opens a legal document by its key (the snapshot), not by its document id', () => {
+    renderDialog(
+      entry({
+        entityType: 'legal_document',
+        entityId: 'ldc_0000000000ab',
+        entityIdSnapshot: 'charging-rules',
+        action: 'document_renamed',
+      }),
+    );
+    fireEvent.click(screen.getByText('audit.goToEntity'));
+    expect(screen.getByTestId('settings-search').textContent).toBe(
+      '?tab=content&sub=charging-rules',
+    );
   });
 
   it('hides Go to Entity without the page permission and for a type without a page', () => {

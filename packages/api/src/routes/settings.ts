@@ -15,6 +15,7 @@ import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-
 import { invalidateAutochargeCaches } from '../lib/autocharge-invalidation.js';
 import { eq, like, inArray } from 'drizzle-orm';
 import {
+  getCurrentLegalVersions,
   db,
   getReservationSettings,
   isReservationEnabled,
@@ -304,7 +305,12 @@ import { DEPOT_SYSTEM_CHANGED_CHANNEL } from '../lib/depot-system-channel.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { clearObjectStorageCache, getObjectStorage } from '../services/storage.service.js';
-import { DEFAULT_CONTENT } from './default-content.js';
+import { legalTemplateFor } from '@evtivity/lib/legal-default-content';
+import {
+  legalDocumentKeyFromPath,
+  legalNameFor,
+  legalTextFor,
+} from '@evtivity/lib/legal-documents';
 import { authorize } from '../middleware/rbac.js';
 import {
   isOperationalSettingKey,
@@ -677,7 +683,9 @@ const serverManagedSettingError = {
  * what leaves it (`/v1/settings/ai/insights-scope`). The payment terminal
  * account (`paymentTerminals.*`) is read and written only through
  * `/v1/settings/payment-terminals`, which takes the fresh proof, refuses an
- * API key and keeps the unverified ID TECH adapter off.
+ * API key and keeps the unverified ID TECH adapter off. The legal texts
+ * (`content.*`, moved into versions in v0.1.53) are published through
+ * `/v1/legal-documents`.
  */
 export function isDedicatedRouteSetting(key: string): boolean {
   return (
@@ -685,6 +693,7 @@ export function isDedicatedRouteSetting(key: string): boolean {
     key.startsWith('security.') ||
     key.startsWith('sim.') ||
     key.startsWith('paymentTerminals.') ||
+    key.startsWith('content.') ||
     isDataRetentionSettingKey(key) ||
     key === AI_INSIGHT_SCOPE_SETTING_KEY
   );
@@ -692,7 +701,7 @@ export function isDedicatedRouteSetting(key: string): boolean {
 
 const dedicatedRouteSettingError = {
   error:
-    'This setting is written through /v1/sso/settings, /v1/security/*, /v1/settings/sim-providers, /v1/settings/payment-terminals, /v1/settings/data-retention or /v1/settings/ai/insights-scope',
+    'This setting is written through /v1/sso/settings, /v1/security/*, /v1/settings/sim-providers, /v1/settings/payment-terminals, /v1/settings/data-retention, /v1/settings/ai/insights-scope or /v1/legal-documents',
   code: 'VALIDATION_ERROR',
 };
 
@@ -1314,13 +1323,34 @@ export function settingsRoutes(app: FastifyInstance): void {
   );
 
   const contentParams = z.object({
-    type: z.enum(['privacy-policy', 'terms-of-service']).describe('Content type'),
+    type: z
+      .string()
+      .min(2)
+      .max(48)
+      .describe(
+        'The document: terms-of-service, privacy-policy, or the key of any document (terms_of_service, a key an operator chose)',
+      ),
   });
   const contentQuery = z.object({
     lang: z.enum(UI_LANGUAGES).default('en').describe('Language code'),
   });
   const contentItem = z
-    .object({ html: z.string().describe('Rendered HTML content for the requested legal document') })
+    .object({
+      key: z.string().describe('The key of the document'),
+      name: z.string().describe('The name of the document in the requested language, else English'),
+      html: z.string().describe('HTML of the current version of the legal document'),
+      version: z
+        .number()
+        .int()
+        .nullable()
+        .describe(
+          'Number of the current version; null while none is published (the built-in template)',
+        ),
+      publishedAt: z
+        .string()
+        .nullable()
+        .describe('When the current version was published; null while none is published'),
+    })
     .loose();
 
   app.get(
@@ -1333,19 +1363,54 @@ export function settingsRoutes(app: FastifyInstance): void {
         security: [],
         params: zodSchema(contentParams),
         querystring: zodSchema(contentQuery),
-        response: { 200: itemResponse(contentItem) },
+        response: {
+          200: itemResponse(contentItem),
+          404: errorWith('No active document with a published version has this key', [
+            ERROR_CODES.LEGAL_DOCUMENT_NOT_FOUND,
+          ]),
+        },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { type } = request.params as z.infer<typeof contentParams>;
       const { lang } = request.query as z.infer<typeof contentQuery>;
-      const settingKey =
-        type === 'privacy-policy'
-          ? `content.privacyPolicy.${lang}`
-          : `content.termsOfService.${lang}`;
-      const row = await db.select().from(settings).where(eq(settings.key, settingKey)).limit(1);
-      const html = (row[0]?.value as string | undefined) ?? DEFAULT_CONTENT[lang][type];
-      return { html };
+      const key = legalDocumentKeyFromPath(type);
+      const notFound = { error: 'Legal document not found', code: 'LEGAL_DOCUMENT_NOT_FOUND' };
+      if (key == null) {
+        await reply.status(404).send(notFound);
+        return;
+      }
+      let doc;
+      try {
+        doc = (await getCurrentLegalVersions()).get(key);
+      } catch (err) {
+        // The public pages stay up when the database read fails: an empty document, never a 500.
+        request.log.warn({ err, type }, 'Legal document read failed, serving an empty document');
+        return { key, name: '', html: '', version: null, publishedAt: null };
+      }
+      const template = legalTemplateFor(key);
+      // An archived document, or one an operator added and never published, has no page.
+      if (doc == null || (doc.current == null && template == null)) {
+        await reply.status(404).send(notFound);
+        return;
+      }
+      const name = legalNameFor(doc.names, lang);
+      if (doc.current == null) {
+        return {
+          key,
+          name,
+          html: legalTextFor(template ?? {}, lang),
+          version: null,
+          publishedAt: null,
+        };
+      }
+      return {
+        key,
+        name,
+        html: legalTextFor(doc.current.texts, lang),
+        version: doc.current.number,
+        publishedAt: doc.current.publishedAt.toISOString(),
+      };
     },
   );
 

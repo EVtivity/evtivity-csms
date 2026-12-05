@@ -224,7 +224,11 @@ function AuditEntryDialogBody({
               type="button"
               onClick={() => {
                 onOpenChange(false);
-                void navigate(route.path(entry.entityId ?? ''));
+                void navigate(
+                  route.path(
+                    route.bySnapshot === true ? entry.entityIdSnapshot : (entry.entityId ?? ''),
+                  ),
+                );
               }}
             >
               {t('audit.goToEntity')}

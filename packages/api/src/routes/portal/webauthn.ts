@@ -83,7 +83,7 @@ import {
   credentialItem,
   credentialName,
   defaultCredentialName,
-  factorProofBody,
+  driverFactorProofBody,
   factorProofResponse,
   idParams,
   passkeyLoginAllowed,
@@ -96,6 +96,7 @@ import {
   serializeCredential,
 } from '../../lib/webauthn-http.js';
 import { portalDriverItem } from '../../lib/portal-driver-item.js';
+import { legalOwedRejection } from '../../lib/legal-acceptance-gate.js';
 
 // The driver side of routes/webauthn.ts: passkeys and security keys in the portal. The relying
 // party is the portal (driverWebauthnRp), challenges and credentials are keyed by the driver,
@@ -728,21 +729,36 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
         tags: ['Portal Driver'],
         summary: 'Prepare the proof for adding an MFA factor',
         description:
-          'Adding a passkey with a session needs a fresh proof of the driver (proof on POST /v1/portal/driver/webauthn/registration; also POST /v1/portal/driver/mfa/confirm when the driver already has a factor). A TOTP code or the password needs no preparation. kind code sends a code to the email or SMS method of the driver and returns its challengeId (at most 5 codes in 15 minutes, 429 MFA_RESEND_LIMITED). kind passkey returns the options for navigator.credentials.get with the driver credentials; the challenge is valid for 5 minutes and one response. 400 MFA_NOT_CONFIGURED when the driver has no such factor.',
+          'purpose delete_account prepares the proof of the own account deletion (POST /v1/portal/driver/account/delete takes no other prepared code or passkey, and the email or SMS names the deletion); the default factor prepares a proof for adding a factor. Adding a passkey with a session needs a fresh proof of the driver (proof on POST /v1/portal/driver/webauthn/registration; also POST /v1/portal/driver/mfa/confirm when the driver already has a factor). A TOTP code or the password needs no preparation. While the driver owes a legal document only purpose delete_account is prepared; any other answers 403 LEGAL_ACCEPTANCE_REQUIRED (503 LEGAL_ACCEPTANCE_UNAVAILABLE when the documents cannot be read). kind code sends a code to the email or SMS method of the driver and returns its challengeId (at most 5 codes in 15 minutes, 429 MFA_RESEND_LIMITED). kind passkey returns the options for navigator.credentials.get with the driver credentials; the challenge is valid for 5 minutes and one response. 400 MFA_NOT_CONFIGURED when the driver has no such factor.',
         operationId: 'portalPrepareMfaFactorProof',
         security: [{ bearerAuth: [] }],
-        body: zodSchema(factorProofBody),
+        body: zodSchema(driverFactorProofBody),
         response: {
           200: itemResponse(factorProofResponse),
           400: errorWith('Bad request', [ERROR_CODES.MFA_NOT_CONFIGURED]),
+          403: errorWith('A legal document is owed; only the deletion proof is prepared', [
+            ERROR_CODES.LEGAL_ACCEPTANCE_REQUIRED,
+          ]),
           429: errorWith('Too many codes sent', [ERROR_CODES.MFA_RESEND_LIMITED]),
+          503: errorWith('The legal documents cannot be read', [
+            ERROR_CODES.LEGAL_ACCEPTANCE_UNAVAILABLE,
+          ]),
         },
       },
     },
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
-      const { kind } = request.body as z.infer<typeof factorProofBody>;
-      const kinds = await factorProofKinds({ driverId });
+      const { kind, purpose } = request.body as z.infer<typeof driverFactorProofBody>;
+      const forDeletion = purpose === 'delete_account';
+      // The legal gate lets this route through for the deletion proof only.
+      if (!forDeletion) {
+        const owed = await legalOwedRejection(request, driverId);
+        if (owed != null) {
+          await reply.status(owed.status).send(owed.body);
+          return;
+        }
+      }
+      const kinds = await factorProofKinds({ driverId }, forDeletion ? 'delete_account' : 'add');
 
       if (kind === 'passkey') {
         const credentials = kinds.includes('passkey')
@@ -759,7 +775,10 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
             transports: c.transports,
           })),
         });
-        await saveWebauthnChallenge(options.challenge, { purpose: 'factor_add', driverId });
+        await saveWebauthnChallenge(options.challenge, {
+          purpose: forDeletion ? 'delete_account' : 'factor_add',
+          driverId,
+        });
         return { options };
       }
 
@@ -779,7 +798,7 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
         return;
       }
       const challenge = await createAccountMfaChallenge({ driverId }, method, {
-        purpose: 'proof',
+        purpose: forDeletion ? 'delete_account' : 'proof',
         destination: mfaCodeDestination(method, driver),
         destinationProven: true,
       });
@@ -791,7 +810,7 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
         client,
         'mfa.VerificationCode',
         mfaCodeRecipient(method, driver),
-        { code: challenge.code },
+        { code: challenge.code, forAccountDeletion: forDeletion },
         ALL_TEMPLATES_DIRS,
       );
       return { challengeId: challenge.challengeId };

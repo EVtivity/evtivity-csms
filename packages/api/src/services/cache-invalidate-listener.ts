@@ -11,6 +11,7 @@ import {
   clearSecuritySettingsCache,
   clearStationMessageSettingsCache,
   clearSystemSettingsCache,
+  clearLegalVersionsCache,
 } from '@evtivity/database';
 import { clearPermissionCacheLocal } from '../middleware/rbac.js';
 import { clearSiteAccessCacheLocal } from '../lib/site-access.js';
@@ -33,6 +34,7 @@ interface CacheInvalidateMessage {
     | 'rfid_self_service'
     | 'station_units'
     | 'ai_settings'
+    | 'legal_documents'
     | 'driver_active';
   userId?: string;
   driverId?: string;
@@ -72,6 +74,10 @@ interface CacheInvalidateMessage {
  *
  * `ai_settings` comes from a save of an AI setting: every pod drops its cached
  * AI settings, so a surface turned on or off applies at once.
+ *
+ * `legal_documents` comes from a legal document publish or requirement change:
+ * every pod drops its cached current versions, so drivers read the new version
+ * at once.
  *
  * `station_message` comes from requestStationMessageRepush after a station
  * message setting, company setting, or state template changes: the listeners
@@ -117,6 +123,9 @@ export async function startCacheInvalidateListener(
         return;
       case 'ai_settings':
         clearAiSettingsCache();
+        return;
+      case 'legal_documents':
+        clearLegalVersionsCache();
         return;
       case 'driver_active':
         // A deactivated driver's or ended session's portal streams end on

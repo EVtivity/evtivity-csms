@@ -42,6 +42,7 @@ import {
 } from '@evtivity/lib/invoice-template-rules';
 import type { InvoiceTemplateFacts } from '@evtivity/lib/invoice-rules';
 import type { InvoiceTx } from './invoice.service.js';
+import { templateColumnWidthProblems } from './invoice-column-check.js';
 
 /**
  * The only writer of `invoice_templates` and `invoice_template_revisions`.
@@ -419,7 +420,8 @@ async function assertLetterhead(tx: InvoiceTx, sha256: string | null): Promise<v
 }
 
 /**
- * The document after the save rules, or InvoiceTemplateProblemsError. The rules profile
+ * The document after the save rules and the column width check on the measured
+ * sample invoice, or InvoiceTemplateProblemsError. The rules profile
  * of a template on `auto` is the one of `companyCountry`; an active 0 % tariff makes an
  * empty exemption note a refusal under a profile that requires the note.
  */
@@ -429,11 +431,35 @@ export function checkTemplateDocument(
   companyCountry: string | null,
   facts: InvoiceTemplateFacts,
 ): { document: InvoiceTemplateDocument } {
+  const { document, widthProblems } = checkPreviewDocument(
+    input,
+    hasLetterhead,
+    companyCountry,
+    facts,
+  );
+  if (widthProblems.length > 0) throw new InvoiceTemplateProblemsError(widthProblems);
+  return { document };
+}
+
+/**
+ * The document the live preview renders: refused like a save for every save
+ * rule, while the measured column width problems (`column_too_narrow:<key>`)
+ * come back beside it, so the preview shows the table the save would refuse.
+ */
+export function checkPreviewDocument(
+  input: unknown,
+  hasLetterhead: boolean,
+  companyCountry: string | null,
+  facts: InvoiceTemplateFacts,
+): { document: InvoiceTemplateDocument; widthProblems: string[] } {
   const parsed = parseInvoiceTemplateDocument(input);
   if (!parsed.ok) throw new InvoiceTemplateProblemsError(parsed.problems);
   const problems = templateSaveProblems(parsed.document, hasLetterhead, companyCountry, facts);
-  if (problems.length > 0) throw new InvoiceTemplateProblemsError(problems);
-  return { document: parsed.document };
+  const widthProblems = templateColumnWidthProblems(parsed.document, facts.currency);
+  if (problems.length > 0) {
+    throw new InvoiceTemplateProblemsError([...problems, ...widthProblems]);
+  }
+  return { document: parsed.document, widthProblems };
 }
 
 function uniqueName<T>(work: () => Promise<T>): Promise<T> {

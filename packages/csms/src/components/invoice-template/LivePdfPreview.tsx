@@ -16,6 +16,8 @@ import { MAX_PREVIEW_PAGES, loadPdfjs, previewDocumentParams } from './pdfjs-loa
 interface Props {
   /** What to render; null renders nothing. */
   request: LivePdfRequest | null;
+  /** Called with the column width problems of each PDF that renders. */
+  onProblems?: (problems: string[]) => void;
 }
 
 /** Draws the pages of a PDF to canvases (at most 10). */
@@ -85,10 +87,16 @@ function PdfPages({ pdf }: { pdf: Uint8Array }): React.JSX.Element {
  * after the last change. The last good PDF stays while the next one renders
  * or fails. Read-only.
  */
-export function LivePdfPreview({ request }: Props): React.JSX.Element {
+export function LivePdfPreview({ request, onProblems }: Props): React.JSX.Element {
   const { t } = useTranslation();
-  const { pdf, isUpdating, error } = useLivePdf(request);
+  const { pdf, problems: widthProblems, isUpdating, error } = useLivePdf(request);
   const problems = error instanceof PreviewError ? templateProblems(error.body) : null;
+  const onProblemsRef = useRef(onProblems);
+  onProblemsRef.current = onProblems;
+
+  useEffect(() => {
+    onProblemsRef.current?.(widthProblems);
+  }, [widthProblems]);
 
   function download(): void {
     if (pdf == null) return;

@@ -92,6 +92,9 @@ export const ERROR_CODES = {
   DRIVER_CREATE_FAILED: 'DRIVER_CREATE_FAILED',
   DRIVER_ERASED: 'DRIVER_ERASED',
   DRIVER_HAS_ACTIVE_SESSION: 'DRIVER_HAS_ACTIVE_SESSION',
+  DRIVER_HAS_OPEN_PAYMENT_HOLD: 'DRIVER_HAS_OPEN_PAYMENT_HOLD',
+  DRIVER_HAS_UNPAID_BALANCE: 'DRIVER_HAS_UNPAID_BALANCE',
+  DRIVER_HAS_UNSETTLED_CHARGES: 'DRIVER_HAS_UNSETTLED_CHARGES',
   DRIVER_INACTIVE: 'DRIVER_INACTIVE',
   DRIVER_NOT_FLEET_MEMBER: 'DRIVER_NOT_FLEET_MEMBER',
   DRIVER_NOT_FOUND: 'DRIVER_NOT_FOUND',
@@ -190,6 +193,14 @@ export const ERROR_CODES = {
   INVOICE_TEMPLATE_ARCHIVED: 'INVOICE_TEMPLATE_ARCHIVED',
   INVOICE_TEMPLATE_IN_USE: 'INVOICE_TEMPLATE_IN_USE',
   INVOICE_TEMPLATE_NOT_FOUND: 'INVOICE_TEMPLATE_NOT_FOUND',
+  LEGAL_ACCEPTANCE_REQUIRED: 'LEGAL_ACCEPTANCE_REQUIRED',
+  LEGAL_ACCEPTANCE_UNAVAILABLE: 'LEGAL_ACCEPTANCE_UNAVAILABLE',
+  LEGAL_DOCUMENT_ARCHIVED: 'LEGAL_DOCUMENT_ARCHIVED',
+  LEGAL_DOCUMENT_DRAFT_CHANGED: 'LEGAL_DOCUMENT_DRAFT_CHANGED',
+  LEGAL_DOCUMENT_LIMIT: 'LEGAL_DOCUMENT_LIMIT',
+  LEGAL_DOCUMENT_NOT_FOUND: 'LEGAL_DOCUMENT_NOT_FOUND',
+  LEGAL_DOCUMENT_SYSTEM: 'LEGAL_DOCUMENT_SYSTEM',
+  LEGAL_DOCUMENT_VERSION_STALE: 'LEGAL_DOCUMENT_VERSION_STALE',
   LIMIT_CHECK_CONFIRMATION_REQUIRED: 'LIMIT_CHECK_CONFIRMATION_REQUIRED',
   LIMIT_CHECK_METHOD_NOT_PASSED: 'LIMIT_CHECK_METHOD_NOT_PASSED',
   LIMIT_CHECK_NO_PROFILE_ID: 'LIMIT_CHECK_NO_PROFILE_ID',
@@ -559,6 +570,9 @@ export type ErrorCode =
   | 'DRIVER_CREATE_FAILED'
   | 'DRIVER_ERASED'
   | 'DRIVER_HAS_ACTIVE_SESSION'
+  | 'DRIVER_HAS_OPEN_PAYMENT_HOLD'
+  | 'DRIVER_HAS_UNPAID_BALANCE'
+  | 'DRIVER_HAS_UNSETTLED_CHARGES'
   | 'DRIVER_INACTIVE'
   | 'DRIVER_NOT_FLEET_MEMBER'
   | 'DRIVER_NOT_FOUND'
@@ -657,6 +671,14 @@ export type ErrorCode =
   | 'INVOICE_TEMPLATE_ARCHIVED'
   | 'INVOICE_TEMPLATE_IN_USE'
   | 'INVOICE_TEMPLATE_NOT_FOUND'
+  | 'LEGAL_ACCEPTANCE_REQUIRED'
+  | 'LEGAL_ACCEPTANCE_UNAVAILABLE'
+  | 'LEGAL_DOCUMENT_ARCHIVED'
+  | 'LEGAL_DOCUMENT_DRAFT_CHANGED'
+  | 'LEGAL_DOCUMENT_LIMIT'
+  | 'LEGAL_DOCUMENT_NOT_FOUND'
+  | 'LEGAL_DOCUMENT_SYSTEM'
+  | 'LEGAL_DOCUMENT_VERSION_STALE'
   | 'LIMIT_CHECK_CONFIRMATION_REQUIRED'
   | 'LIMIT_CHECK_METHOD_NOT_PASSED'
   | 'LIMIT_CHECK_NO_PROFILE_ID'
@@ -1045,6 +1067,10 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   DRIVER_CREATE_FAILED: 'Failed to create driver',
   DRIVER_ERASED: 'The driver was erased',
   DRIVER_HAS_ACTIVE_SESSION: 'The driver has an active charging session',
+  DRIVER_HAS_OPEN_PAYMENT_HOLD:
+    'A payment of the driver is still open. Try again once it is settled.',
+  DRIVER_HAS_UNPAID_BALANCE: 'The driver has an unpaid invoice',
+  DRIVER_HAS_UNSETTLED_CHARGES: 'The driver has charges that are not settled yet',
   DRIVER_INACTIVE: 'Driver is inactive',
   DRIVER_NOT_FLEET_MEMBER: 'The driver is no longer a member of the fleet',
   DRIVER_NOT_FOUND: 'Driver not found',
@@ -1169,6 +1195,18 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_TEMPLATE_IN_USE:
     'The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.',
   INVOICE_TEMPLATE_NOT_FOUND: 'Invoice template not found',
+  LEGAL_ACCEPTANCE_REQUIRED: 'Accept or acknowledge the legal documents to continue.',
+  LEGAL_ACCEPTANCE_UNAVAILABLE:
+    'The legal documents cannot be checked right now. Try again shortly.',
+  LEGAL_DOCUMENT_ARCHIVED: 'The legal document is archived. Bring it back before changing it.',
+  LEGAL_DOCUMENT_DRAFT_CHANGED:
+    'Another user changed this draft after you opened it. Reload the draft, then make your changes again.',
+  LEGAL_DOCUMENT_LIMIT: 'At most 20 legal documents can be active. Archive one first.',
+  LEGAL_DOCUMENT_NOT_FOUND: 'Legal document not found.',
+  LEGAL_DOCUMENT_SYSTEM:
+    'The Terms of Service and the Privacy Policy cannot be archived or renamed.',
+  LEGAL_DOCUMENT_VERSION_STALE:
+    'A newer version of the document was published. Read it and answer again.',
   LIMIT_CHECK_CONFIRMATION_REQUIRED: 'Confirm sending without a full profile check.',
   LIMIT_CHECK_METHOD_NOT_PASSED: 'This Charging Limit Check did not pass that method.',
   LIMIT_CHECK_NO_PROFILE_ID: 'The station leaves no free profile ID for the test limits.',

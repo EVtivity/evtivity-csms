@@ -1,0 +1,485 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter } from 'react-router';
+
+// A translated error code must differ from its key, as getErrorMessage only uses a translation.
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) =>
+      key.startsWith('errors.')
+        ? `translated:${key}`
+        : opts != null && 'document' in opts
+          ? `${key}:${String(opts['document'])}`
+          : opts != null && 'path' in opts
+            ? `${key}:${String(opts['path'])}`
+            : key,
+    i18n: { language: 'de' },
+  }),
+  initReactI18next: { type: '3rdParty', init: () => undefined },
+}));
+
+const { api, ApiError, permission } = vi.hoisted(() => {
+  class ApiError extends Error {
+    constructor(
+      public readonly status: number,
+      public readonly body: unknown,
+    ) {
+      super(`API error ${String(status)}`);
+    }
+  }
+  return {
+    ApiError,
+    api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+    permission: { write: true },
+  };
+});
+vi.mock('@/lib/api', () => ({
+  api,
+  ApiError,
+  getApiErrorCode: (err: unknown) =>
+    err instanceof ApiError ? ((err.body as { code?: string } | null)?.code ?? null) : null,
+}));
+vi.mock('@/lib/auth', () => ({
+  useHasPermission: (p: string) => (p === 'legalDocuments:write' ? permission.write : true),
+}));
+vi.mock('@/lib/timezone', () => ({
+  useUserTimezone: () => 'UTC',
+  formatDateTime: (value: string) => value,
+}));
+vi.mock('@/components/wysiwyg-editor', () => ({
+  WysiwygEditor: ({ value }: { value: string }) => (
+    <textarea data-testid="wysiwyg" value={value} readOnly />
+  ),
+}));
+
+import type { LegalDocumentDetail, LegalDocumentSummary } from '@/lib/legal-documents';
+import { LegalDocumentsSettings } from '@/components/settings/LegalDocumentsSettings';
+
+function summary(over: Partial<LegalDocumentSummary> & { key: string }): LegalDocumentSummary {
+  return {
+    id: `ldc_${over.key}`,
+    names: { en: over.key },
+    system: false,
+    sortOrder: 0,
+    archivedAt: null,
+    requirement: 'none',
+    currentVersion: 1,
+    currentPublishedAt: '2026-12-01T00:00:00.000Z',
+    hasDraft: false,
+    ...over,
+  };
+}
+
+const TERMS = summary({
+  key: 'terms_of_service',
+  names: { en: 'Terms of Service', de: 'Nutzungsbedingungen' },
+  system: true,
+});
+const PRIVACY = summary({
+  key: 'privacy_policy',
+  names: { en: 'Privacy Policy', de: 'Datenschutzerklärung' },
+  system: true,
+  sortOrder: 1,
+});
+const RULES = summary({
+  key: 'charging-rules',
+  names: { en: 'Charging Rules', de: 'Laderegeln' },
+  sortOrder: 2,
+  hasDraft: true,
+});
+const HOUSE = summary({
+  key: 'house-rules',
+  names: { en: 'House Rules' },
+  sortOrder: 3,
+  archivedAt: '2026-12-02T00:00:00.000Z',
+  requirement: 'accept',
+});
+
+function detail(doc: LegalDocumentSummary): LegalDocumentDetail {
+  return {
+    ...doc,
+    draft: null,
+    draftUpdatedAt: null,
+    current: {
+      id: 'ldv_1',
+      number: 1,
+      requiresRenewal: false,
+      changeNote: null,
+      publishedAt: '2026-12-01T00:00:00.000Z',
+      publishedByUserId: null,
+      publishedByName: null,
+      texts: { en: `<p>${doc.key}</p>` },
+    },
+    template: doc.system ? { en: '<p>template</p>' } : null,
+  };
+}
+
+function serve(list: LegalDocumentSummary[]): void {
+  api.get.mockImplementation((url: string) => {
+    if (url === '/v1/legal-documents') return Promise.resolve({ data: list });
+    if (url.includes('/versions')) return Promise.resolve({ data: [], total: 0 });
+    if (url.includes('/publish-impact')) {
+      return Promise.resolve({ activeDrivers: 9, driversAsked: 4, nextVersion: 2 });
+    }
+    const key = decodeURIComponent(url.replace('/v1/legal-documents/', ''));
+    const doc = list.find((d) => d.key === key);
+    return doc == null
+      ? Promise.reject(new ApiError(404, { code: 'LEGAL_DOCUMENT_NOT_FOUND' }))
+      : Promise.resolve(detail(doc));
+  });
+}
+
+function renderAt(search: string): void {
+  window.history.pushState({}, '', `/settings${search}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <BrowserRouter>
+      <QueryClientProvider client={client}>
+        <LegalDocumentsSettings />
+      </QueryClientProvider>
+    </BrowserRouter>,
+  );
+}
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset();
+  permission.write = true;
+});
+afterEach(cleanup);
+
+describe('Legal Documents list', () => {
+  it('lists the active documents in order with their names in the UI language and a draft badge', async () => {
+    serve([TERMS, PRIVACY, RULES, HOUSE]);
+    renderAt('?tab=content');
+    const rows = await screen.findAllByTestId(/^legal-document-row-/);
+    expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual([
+      'legal-document-row-terms_of_service',
+      'legal-document-row-privacy_policy',
+      'legal-document-row-charging-rules',
+    ]);
+    const terms = screen.getByTestId('legal-document-row-terms_of_service');
+    const rules = screen.getByTestId('legal-document-row-charging-rules');
+    expect(within(terms).getByText('Nutzungsbedingungen')).toBeTruthy();
+    expect(within(rules).getByText('Laderegeln')).toBeTruthy();
+    expect(within(rules).getByText('legalDocuments.documents.draftBadge')).toBeTruthy();
+    expect(within(terms).queryByText('legalDocuments.documents.draftBadge')).toBeNull();
+    expect(within(terms).getByText('legalDocuments.requirement.options.none')).toBeTruthy();
+  });
+
+  it('sends the full key list when a document moves up or down', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    api.put.mockResolvedValue({ changed: true });
+    renderAt('?tab=content');
+    const rules = await screen.findByTestId('legal-document-row-charging-rules');
+    fireEvent.click(within(rules).getByRole('button', { name: 'legalDocuments.documents.moveUp' }));
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/v1/legal-documents/order', {
+        keys: ['terms_of_service', 'charging-rules', 'privacy_policy'],
+      });
+    });
+    const terms = screen.getByTestId('legal-document-row-terms_of_service');
+    expect(
+      within(terms)
+        .getByRole('button', { name: 'legalDocuments.documents.moveUp' })
+        .hasAttribute('disabled'),
+    ).toBe(true);
+    fireEvent.click(
+      within(terms).getByRole('button', { name: 'legalDocuments.documents.moveDown' }),
+    );
+    await waitFor(() => {
+      expect(api.put).toHaveBeenLastCalledWith('/v1/legal-documents/order', {
+        keys: ['privacy_policy', 'terms_of_service', 'charging-rules'],
+      });
+    });
+  });
+
+  it('offers Archive only for documents an operator added and sends it after the confirmation', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    api.post.mockResolvedValue({ changed: true });
+    renderAt('?tab=content');
+    const rules = await screen.findByTestId('legal-document-row-charging-rules');
+    for (const key of ['terms_of_service', 'privacy_policy']) {
+      const row = screen.getByTestId(`legal-document-row-${key}`);
+      expect(
+        within(row).queryByRole('button', { name: 'legalDocuments.documents.archive' }),
+      ).toBeNull();
+    }
+    fireEvent.click(
+      within(rules).getByRole('button', { name: 'legalDocuments.documents.archive' }),
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).getByText('legalDocuments.documents.archiveDescription:Laderegeln'),
+    ).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /legalDocuments.documents.archive/ }),
+    );
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/v1/legal-documents/charging-rules/archive', {});
+    });
+  });
+
+  it('shows the refusal of a system document archive', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    api.post.mockRejectedValue(new ApiError(400, { code: 'LEGAL_DOCUMENT_SYSTEM' }));
+    renderAt('?tab=content');
+    const rules = await screen.findByTestId('legal-document-row-charging-rules');
+    fireEvent.click(
+      within(rules).getByRole('button', { name: 'legalDocuments.documents.archive' }),
+    );
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /legalDocuments.documents.archive/ }),
+    );
+    expect(await within(dialog).findByText('translated:errors.LEGAL_DOCUMENT_SYSTEM')).toBeTruthy();
+  });
+
+  it('hides every write control without legalDocuments:write', async () => {
+    permission.write = false;
+    serve([TERMS, PRIVACY, RULES, HOUSE]);
+    renderAt('?tab=content');
+    await screen.findByTestId('legal-document-row-charging-rules');
+    expect(screen.queryByTestId('legal-add-document')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'legalDocuments.documents.moveUp' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'legalDocuments.documents.archive' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /legalDocuments.documents.archivedTitle/ }));
+    expect(screen.getByTestId('legal-archived-row-house-rules')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'legalDocuments.documents.unarchive' })).toBeNull();
+  });
+
+  it('disables Add Document with a note at 20 active documents', async () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      summary({ key: `doc-${String(i)}`, sortOrder: i }),
+    );
+    serve(many);
+    renderAt('?tab=content');
+    await screen.findByTestId('legal-document-row-doc-0');
+    expect(screen.getByTestId('legal-add-document').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByTestId('legal-limit-note')).toBeTruthy();
+    cleanup();
+    serve(many.slice(0, 19));
+    renderAt('?tab=content');
+    await screen.findByTestId('legal-document-row-doc-0');
+    expect(screen.getByTestId('legal-add-document').hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByTestId('legal-limit-note')).toBeNull();
+  });
+});
+
+describe('Add Document', () => {
+  it('suggests the key from the English name, keeps an edited key and sends key and names', async () => {
+    serve([TERMS, PRIVACY]);
+    api.post.mockResolvedValue({ id: 'ldc_x', key: 'site-rules', names: {}, sortOrder: 2 });
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
+      target: { value: 'Charging Rules' },
+    });
+    const key = within(dialog).getByLabelText<HTMLInputElement>('legalDocuments.documents.key');
+    expect(key.value).toBe('charging-rules');
+    expect(
+      within(dialog).getByText('legalDocuments.documents.keyHelp:/legal/charging-rules'),
+    ).toBeTruthy();
+    fireEvent.change(key, { target: { value: 'site-rules' } });
+    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
+      target: { value: 'House Rules ' },
+    });
+    expect(key.value).toBe('site-rules');
+    const german = document.getElementById('legal-add-name-de');
+    if (german == null) throw new Error('German name field missing');
+    fireEvent.change(german, { target: { value: 'Standortregeln' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/v1/legal-documents', {
+        key: 'site-rules',
+        names: { en: 'House Rules', de: 'Standortregeln' },
+      });
+    });
+  });
+
+  it('requires the English name and a valid key before it sends', async () => {
+    serve([TERMS, PRIVACY]);
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.key'), {
+      target: { value: 'Bad Key' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
+    expect(within(dialog).getByText('validation.required')).toBeTruthy();
+    expect(within(dialog).getByText('legalDocuments.documents.keyInvalid')).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('suggests a free key for "Terms of Service" and refuses a typed reserved key (case 690)', async () => {
+    serve([TERMS, PRIVACY]);
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
+      target: { value: 'Terms of Service' },
+    });
+    const keyInput = within(dialog).getByLabelText<HTMLInputElement>(
+      'legalDocuments.documents.key',
+    );
+    expect(keyInput.value).toBe('terms-of-service-2');
+    fireEvent.change(keyInput, { target: { value: 'privacy-policy' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
+    expect(within(dialog).getByText('legalDocuments.documents.keyReserved')).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('shows the 20-document limit and the key problems the API answers', async () => {
+    serve([TERMS, PRIVACY]);
+    api.post.mockRejectedValueOnce(
+      new ApiError(400, { code: 'LEGAL_DOCUMENT_LIMIT', details: { limit: 20 } }),
+    );
+    api.post.mockRejectedValueOnce(
+      new ApiError(400, { code: 'VALIDATION_ERROR', details: { problems: ['key_taken'] } }),
+    );
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameEnglish'), {
+      target: { value: 'Rules' },
+    });
+    const submit = within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ });
+    fireEvent.click(submit);
+    expect(await within(dialog).findByText('translated:errors.LEGAL_DOCUMENT_LIMIT')).toBeTruthy();
+    fireEvent.click(submit);
+    expect(await within(dialog).findByText('legalDocuments.documents.keyTaken')).toBeTruthy();
+    api.post.mockRejectedValueOnce(
+      new ApiError(400, { code: 'VALIDATION_ERROR', details: { problems: ['key_reserved'] } }),
+    );
+    fireEvent.click(submit);
+    expect(await within(dialog).findByText('legalDocuments.documents.keyReserved')).toBeTruthy();
+  });
+});
+
+describe('Archived documents', () => {
+  it('lists them collapsed and unarchives after a confirmation with the drivers asked', async () => {
+    serve([TERMS, PRIVACY, HOUSE]);
+    api.post.mockResolvedValue({ changed: true });
+    renderAt('?tab=content');
+    await screen.findByTestId('legal-document-row-terms_of_service');
+    expect(screen.queryByTestId('legal-document-row-house-rules')).toBeNull();
+    expect(screen.queryByTestId('legal-archived-row-house-rules')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /legalDocuments.documents.archivedTitle/ }));
+    const row = screen.getByTestId('legal-archived-row-house-rules');
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'legalDocuments.documents.unarchive' }),
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(await within(dialog).findByTestId('legal-impact-count')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith(
+      '/v1/legal-documents/house-rules/publish-impact?change=unarchive',
+    );
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /legalDocuments.documents.unarchive/ }),
+    );
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/v1/legal-documents/house-rules/unarchive', {});
+    });
+  });
+
+  it('asks no impact for a Show Only document and shows the limit refusal', async () => {
+    serve([TERMS, PRIVACY, { ...HOUSE, requirement: 'none' }]);
+    api.post.mockRejectedValue(new ApiError(400, { code: 'LEGAL_DOCUMENT_LIMIT' }));
+    renderAt('?tab=content');
+    await screen.findByTestId('legal-document-row-terms_of_service');
+    fireEvent.click(screen.getByRole('button', { name: /legalDocuments.documents.archivedTitle/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'legalDocuments.documents.unarchive' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: /legalDocuments.documents.unarchive/ }),
+    );
+    expect(await within(dialog).findByText('translated:errors.LEGAL_DOCUMENT_LIMIT')).toBeTruthy();
+    expect(within(dialog).queryByTestId('legal-impact-warning')).toBeNull();
+    expect(within(dialog).queryByRole('status')).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/v1/legal-documents/house-rules/publish-impact?change=unarchive',
+    );
+  });
+
+  it('opens an archived document read only, with its versions', async () => {
+    serve([TERMS, PRIVACY, HOUSE]);
+    renderAt('?tab=content&sub=house-rules');
+    expect(await screen.findByTestId('legal-document-archived')).toBeTruthy();
+    expect(screen.queryByTestId('wysiwyg')).toBeNull();
+    expect(screen.queryByLabelText('legalDocuments.requirement.label')).toBeNull();
+    expect(screen.queryByRole('button', { name: /legalDocuments.documents.rename/ })).toBeNull();
+    expect(screen.getByText('legalDocuments.versions.title')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith(
+      '/v1/legal-documents/house-rules/versions?page=1&limit=10',
+    );
+  });
+});
+
+describe('Document editor', () => {
+  it('opens a document from its row by key and goes back to the list', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    renderAt('?tab=content');
+    const rules = await screen.findByTestId('legal-document-row-charging-rules');
+    fireEvent.click(within(rules).getByTestId('row-click-target'));
+    expect(await screen.findByTestId('wysiwyg')).toBeTruthy();
+    expect(window.location.search).toContain('sub=charging-rules');
+    expect(api.get).toHaveBeenCalledWith('/v1/legal-documents/charging-rules');
+    fireEvent.click(screen.getByRole('button', { name: /legalDocuments.documents.allDocuments/ }));
+    expect(await screen.findByTestId('legal-document-row-charging-rules')).toBeTruthy();
+    expect(window.location.search).not.toContain('sub=');
+  });
+
+  it('keeps the old terms and privacy links working', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    renderAt('?tab=content&sub=privacy');
+    expect(await screen.findByTestId('wysiwyg')).toBeTruthy();
+    expect(screen.getByText('Datenschutzerklärung')).toBeTruthy();
+    expect(api.get).toHaveBeenCalledWith('/v1/legal-documents/privacy_policy');
+  });
+
+  it('renames a custom document and offers no rename for a system document', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    api.patch.mockResolvedValue({ changed: true, requirement: 'none' });
+    renderAt('?tab=content&sub=charging-rules');
+    fireEvent.click(await screen.findByRole('button', { name: /legalDocuments.documents.rename/ }));
+    const dialog = screen.getByRole('dialog');
+    const english = within(dialog).getByLabelText<HTMLInputElement>(
+      'legalDocuments.documents.nameEnglish',
+    );
+    expect(english.value).toBe('Charging Rules');
+    fireEvent.change(english, { target: { value: 'Station Rules' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/v1/legal-documents/charging-rules', {
+        names: { en: 'Station Rules', de: 'Laderegeln' },
+      });
+    });
+    cleanup();
+    renderAt('?tab=content&sub=terms_of_service');
+    await screen.findByTestId('wysiwyg');
+    expect(screen.queryByRole('button', { name: /legalDocuments.documents.rename/ })).toBeNull();
+  });
+
+  it('says a custom document without a version is not shown to drivers', async () => {
+    serve([TERMS, PRIVACY, { ...RULES, currentVersion: null }]);
+    api.get.mockImplementation((url: string) =>
+      url === '/v1/legal-documents'
+        ? Promise.resolve({ data: [TERMS, PRIVACY, RULES] })
+        : url.includes('/versions')
+          ? Promise.resolve({ data: [], total: 0 })
+          : Promise.resolve({ ...detail(RULES), current: null, currentVersion: null }),
+    );
+    renderAt('?tab=content&sub=charging-rules');
+    expect(await screen.findByTestId('legal-warning-unpublished')).toBeTruthy();
+    expect(screen.queryByTestId('legal-warning-template')).toBeNull();
+    expect(screen.getByTestId('legal-current-version').textContent).toBe(
+      'legalDocuments.current.noneCustom',
+    );
+    expect(screen.getByTestId<HTMLTextAreaElement>('wysiwyg').value).toBe('');
+  });
+});

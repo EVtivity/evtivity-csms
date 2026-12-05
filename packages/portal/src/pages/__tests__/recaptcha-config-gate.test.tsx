@@ -25,11 +25,13 @@ vi.mock('@/lib/api', () => {
   }
   return {
     api: {
-      // The public features answer registration open: these cases test the reCAPTCHA config.
+      // The public features answer registration open and nothing is owed: these cases test the reCAPTCHA config.
       get: (url: string, ...rest: unknown[]): unknown =>
         url === '/v1/portal/features'
           ? Promise.resolve({ registrationEnabled: true })
-          : getMock(url, ...rest),
+          : url.startsWith('/v1/portal/legal/current')
+            ? Promise.resolve({ documents: [], owed: [] })
+            : getMock(url, ...rest),
       post: postMock,
     },
     ApiError,

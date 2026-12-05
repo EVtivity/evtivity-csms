@@ -2,17 +2,18 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDetail } from '@/lib/invoice-templates';
 
-const { putMock, getMock, wide, previewRequests } = vi.hoisted(() => ({
+const { putMock, getMock, wide, previewRequests, preview } = vi.hoisted(() => ({
   putMock: vi.fn(),
   getMock: vi.fn(),
   wide: { value: true },
   previewRequests: [] as unknown[],
+  preview: { onProblems: null as ((problems: string[]) => void) | null },
 }));
 
 const uiLanguage = vi.hoisted(() => ({ value: 'en' }));
@@ -47,14 +48,27 @@ vi.mock('@/hooks/use-media-query', () => ({
   useMediaQuery: () => wide.value,
 }));
 vi.mock('../LivePdfPreview', () => ({
-  LivePdfPreview: ({ request }: { request: unknown }) => {
+  LivePdfPreview: ({
+    request,
+    onProblems,
+  }: {
+    request: unknown;
+    onProblems?: (problems: string[]) => void;
+  }) => {
     previewRequests.push(request);
+    preview.onProblems = onProblems ?? null;
     return <div data-testid="live-preview" />;
   },
 }));
-vi.mock('../TextsFields', () => ({ TextsFields: () => <div data-testid="texts" /> }));
+vi.mock('../TextsFields', () => ({
+  TextsFields: ({ language }: { language: string }) => (
+    <div data-testid="texts" data-language={language} />
+  ),
+}));
 vi.mock('../LabelsFields', () => ({
-  LabelsFields: () => <div data-testid="labels" />,
+  LabelsFields: ({ language }: { language: string }) => (
+    <div data-testid="labels" data-language={language} />
+  ),
   uiInvoiceLanguage: (language: string) =>
     ['en', 'de', 'es', 'zh', 'zh-TW'].includes(language) ? language : 'en',
 }));
@@ -103,7 +117,26 @@ afterEach(() => {
   vi.clearAllMocks();
   wide.value = true;
   previewRequests.length = 0;
+  preview.onProblems = null;
 });
+
+const topPicker = (): HTMLSelectElement =>
+  document.getElementById('invoice-template-language') as HTMLSelectElement;
+const previewPicker = (): HTMLSelectElement =>
+  document.getElementById('invoice-preview-language') as HTMLSelectElement;
+const optionText = (select: HTMLSelectElement, language: string): string =>
+  select.querySelector(`option[value="${language}"]`)?.textContent ?? '';
+
+function submit(): void {
+  fireEvent.change(screen.getByLabelText('invoiceTemplates.name'), { target: { value: 'X' } });
+  fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+}
+
+function openNetFormat(): HTMLElement {
+  const net = screen.getByTestId('invoice-column-net');
+  fireEvent.click(within(net).getByRole('button', { name: /invoiceTemplates.columnFormat.title/ }));
+  return net;
+}
 
 describe('TemplateEditor', () => {
   it('saves the whole document with the name and shows the revision', async () => {
@@ -187,14 +220,16 @@ describe('TemplateEditor', () => {
     ).toBeTruthy();
   });
 
-  it('asks once for the empty exemption notes, naming the languages, while 0 % tax is in use', () => {
+  it('asks for the empty exemption note of the picked language and names the others, while 0 % tax is in use', () => {
     renderEditor(template({ zeroRateInUse: true }));
-    const items = within(screen.getByTestId('template-warnings')).getAllByText(
-      /zero_rate_note_empty/,
-    );
+    const warnings = screen.getByTestId('template-warnings');
+    const items = within(warnings).getAllByText(/zero_rate_note_empty/);
     expect(items).toHaveLength(1);
     expect(items[0]?.textContent).toContain('invoiceTemplates.languages.en');
-    expect(items[0]?.textContent).toContain('invoiceTemplates.languages.zh-TW');
+    expect(items[0]?.textContent).not.toContain('invoiceTemplates.languages.zh-TW');
+    const others = within(warnings).getByTestId('template-warnings-other-languages');
+    expect(others.textContent).toContain('invoiceTemplates.languages.zh-TW');
+    expect(others.textContent).not.toContain('invoiceTemplates.languages.en');
   });
 
   it('refuses Save with empty exemption notes under DE while 0 % tax is in use', () => {
@@ -228,8 +263,7 @@ describe('TemplateEditor', () => {
       </QueryClientProvider>
     );
     const view = render(tree());
-    const select = (): HTMLSelectElement =>
-      screen.getByLabelText<HTMLSelectElement>('invoiceTemplates.language');
+    const select = topPicker;
     expect(select().value).toBe('en');
     uiLanguage.value = 'de';
     view.rerender(tree());
@@ -315,5 +349,140 @@ describe('TemplateEditor', () => {
     renderEditor(template(), false);
     expect(screen.queryByRole('button', { name: /common.save/ })).toBeNull();
     expect(screen.getByLabelText('invoiceTemplates.name').matches(':disabled')).toBe(true);
+  });
+
+  it('puts one invoice language picker at the top that drives every per-language section and the preview', () => {
+    renderEditor();
+    const net = openNetFormat();
+    expect(net.querySelector('#invoice-column-net-caption-en')).not.toBeNull();
+    fireEvent.change(topPicker(), { target: { value: 'de' } });
+    expect(screen.getByTestId('texts').dataset['language']).toBe('de');
+    expect(screen.getByTestId('labels').dataset['language']).toBe('de');
+    expect(net.querySelector('#invoice-column-net-caption-de')).not.toBeNull();
+    expect(net.querySelector('#invoice-column-net-caption-en')).toBeNull();
+    expect(previewRequests.at(-1)).toMatchObject({ language: 'de' });
+    expect(previewPicker().value).toBe('de');
+  });
+
+  it('shares the language between the preview picker and the editor fields', () => {
+    renderEditor();
+    fireEvent.change(previewPicker(), { target: { value: 'es' } });
+    expect(topPicker().value).toBe('es');
+    expect(screen.getByTestId('texts').dataset['language']).toBe('es');
+    expect(previewRequests.at(-1)).toMatchObject({ language: 'es' });
+  });
+
+  it('keeps the edits of every language while switching and saves them all', async () => {
+    putMock.mockResolvedValue(template());
+    renderEditor();
+    const net = openNetFormat();
+    fireEvent.change(net.querySelector('#invoice-column-net-caption-en') as Element, {
+      target: { value: 'Net EN' },
+    });
+    fireEvent.change(topPicker(), { target: { value: 'de' } });
+    fireEvent.change(net.querySelector('#invoice-column-net-caption-de') as Element, {
+      target: { value: 'Netto DE' },
+    });
+    fireEvent.change(topPicker(), { target: { value: 'en' } });
+    expect(net.querySelector<HTMLInputElement>('#invoice-column-net-caption-en')?.value).toBe(
+      'Net EN',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /common.save/ }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    const [, body] = putMock.mock.calls[0] as [string, { document: InvoiceTemplateDocument }];
+    expect(body.document.labels.en['columns.net']).toBe('Net EN');
+    expect(body.document.labels.de['columns.net']).toBe('Netto DE');
+  });
+
+  it('shows the problems of the picked language only and names the languages that have others', () => {
+    const tpl = template();
+    tpl.currentRevision.document.labels.de.title = ' ';
+    tpl.currentRevision.document.letterheadCarriesSellerDetails = true;
+    renderEditor(tpl);
+    submit();
+    expect(putMock).not.toHaveBeenCalled();
+    const problems = screen.getByTestId('template-problems');
+    expect(within(problems).queryByText(/label_empty/)).toBeNull();
+    expect(within(problems).getByText(/seller_details_need_letterhead/)).toBeTruthy();
+    const others = within(problems).getByTestId('template-problems-other-languages');
+    expect(others.textContent).toContain('invoiceTemplates.languages.de');
+    expect(others.textContent).not.toContain('invoiceTemplates.languages.es');
+    fireEvent.change(topPicker(), { target: { value: 'de' } });
+    const german = screen.getByTestId('template-problems');
+    expect(within(german).getByText(/label_empty/)).toBeTruthy();
+    expect(within(german).queryByTestId('template-problems-other-languages')).toBeNull();
+  });
+
+  it('names the other languages when every problem is in another language', () => {
+    const tpl = template();
+    tpl.currentRevision.document.labels.zh.title = '';
+    renderEditor(tpl);
+    submit();
+    expect(putMock).not.toHaveBeenCalled();
+    const problems = screen.getByTestId('template-problems');
+    expect(within(problems).queryAllByRole('listitem')).toHaveLength(0);
+    expect(within(problems).getByTestId('template-problems-other-languages').textContent).toContain(
+      'invoiceTemplates.languages.zh',
+    );
+  });
+
+  it('marks each other language in both pickers with its problems and warnings', () => {
+    const tpl = template({ zeroRateInUse: true });
+    tpl.currentRevision.document.labels.de.title = ' ';
+    tpl.currentRevision.document.labels.de.total = ' ';
+    for (const language of ['en', 'es', 'zh', 'zh-TW'] as const) {
+      tpl.currentRevision.document.texts[language].zeroRateNote = 'Exempt';
+    }
+    renderEditor(tpl);
+    for (const select of [topPicker(), previewPicker()]) {
+      const german = optionText(select, 'de');
+      expect(german).toContain('invoiceTemplates.languagePicker.marked');
+      // Two blank labels and the exemption note rules item; the empty note warning.
+      expect(german).toContain('languagePicker.problems:{\\"count\\":3}');
+      expect(german).toContain('languagePicker.warnings:{\\"count\\":1}');
+      expect(optionText(select, 'es')).toBe('invoiceTemplates.languages.es');
+      // The picked language is not marked: its codes show in the lists.
+      expect(optionText(select, 'en')).toBe('invoiceTemplates.languages.en');
+    }
+    fireEvent.change(topPicker(), { target: { value: 'de' } });
+    expect(optionText(topPicker(), 'de')).toBe('invoiceTemplates.languages.de');
+    expect(optionText(previewPicker(), 'en')).toBe('invoiceTemplates.languages.en');
+  });
+
+  it('shows the column width problems of the live preview as soon as it renders', () => {
+    renderEditor();
+    expect(screen.queryByTestId('template-preview-problems')).toBeNull();
+    act(() => {
+      preview.onProblems?.(['column_too_narrow:net']);
+    });
+    const shown = screen.getByTestId('template-preview-problems');
+    expect(within(shown).getByText(/column_too_narrow/)).toBeTruthy();
+    expect(within(shown).getByText('invoiceTemplates.previewProblemsTitle')).toBeTruthy();
+    act(() => {
+      preview.onProblems?.([]);
+    });
+    expect(screen.queryByTestId('template-preview-problems')).toBeNull();
+  });
+
+  it('shows a width problem once when the refused save names it too', async () => {
+    putMock.mockRejectedValue(
+      new ApiError(400, {
+        code: 'VALIDATION_ERROR',
+        details: { problems: ['column_too_narrow:net'] },
+      }),
+    );
+    renderEditor();
+    act(() => {
+      preview.onProblems?.(['column_too_narrow:net']);
+    });
+    submit();
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(1);
+    });
+    await screen.findByTestId('template-problems');
+    expect(screen.queryByTestId('template-preview-problems')).toBeNull();
+    expect(screen.getAllByText(/column_too_narrow/)).toHaveLength(1);
   });
 });

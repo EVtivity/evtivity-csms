@@ -2190,7 +2190,42 @@
     "distanceUnitHelp": "Gilt für Entfernungen im Fahrerportal und in der App.",
     "timezoneHelp": "Gilt für Zeiten im Fahrerportal, in der App und in Benachrichtigungen.",
     "simulatorOnly": "Nur Simulator",
-    "simulatorOnlyHint": "Ein Testfahrer für den Simulator: Seine RFID-Karten laden nur an Simulator-Ladestationen, nie an echten Ladestationen oder in Partnernetzen."
+    "simulatorOnlyHint": "Ein Testfahrer für den Simulator: Seine RFID-Karten laden nur an Simulator-Ladestationen, nie an echten Ladestationen oder in Partnernetzen.",
+    "legal": {
+      "tab": "Rechtliches",
+      "title": "Rechtliche Dokumente",
+      "document": "Dokument",
+      "currentVersion": "Aktuelle Version",
+      "lastAnswer": "Letzte Antwort",
+      "status": "Status",
+      "notPublished": "Nicht veröffentlicht",
+      "never": "Nie",
+      "answer": {
+        "accepted": "Version {{number}} akzeptiert am {{time}}",
+        "acknowledged": "Version {{number}} bestätigt am {{time}}"
+      },
+      "owed": "Ausstehend",
+      "notRequired": "Nicht erforderlich",
+      "archived": "Archiviert",
+      "upToDate": "Aktuell",
+      "history": "Verlauf der Zustimmungen",
+      "time": "Zeit",
+      "version": "Version",
+      "kind": "Antwort",
+      "channel": "Wo",
+      "ipAddress": "IP-Adresse",
+      "userAgent": "User-Agent",
+      "noHistory": "Dieser Fahrer hat noch keine Version akzeptiert oder bestätigt.",
+      "kinds": {
+        "accepted": "Akzeptiert",
+        "acknowledged": "Bestätigt"
+      },
+      "channels": {
+        "registration": "Registrierung",
+        "portal": "Fahrerportal",
+        "app": "Mobile App"
+      }
+    }
   },
   "transactions": {
     "title": "Transaktionen",
@@ -2434,7 +2469,8 @@
         "invoiceTemplates": "Rechnungsvorlagen"
       },
       "aiUsage": "KI-Nutzung",
-      "aiMcp": "MCP-Zugriff"
+      "aiMcp": "MCP-Zugriff",
+      "legalDocuments": "Rechtliche Dokumente"
     },
     "securityTab": "Sicherheit",
     "mfaTitle": "Mehrstufige Authentifizierung",
@@ -4060,12 +4096,9 @@
     "sentryEnvironment": "Umgebung",
     "sentryEnvironmentHint": "An Sentry gesendeter Umgebungsname (z. B. production, staging).",
     "sentrySaveFailed": "Sentry-Einstellungen konnten nicht gespeichert werden.",
-    "content": "Inhalt",
     "privacyPolicy": "Datenschutzerklärung",
     "termsOfService": "Nutzungsbedingungen",
     "language": "Sprache",
-    "contentSaved": "Inhalt gespeichert.",
-    "contentSaveFailed": "Inhalt konnte nicht gespeichert werden.",
     "payment": "Zahlung",
     "paymentSubTabStripe": "Stripe",
     "paymentSubTabSiteConfigs": "Standortkonfigurationen",
@@ -4844,6 +4877,7 @@
       "security.FactorRemoved": "Anmeldemethode entfernt",
       "security.RecoveryCodesRegenerated": "Neue Wiederherstellungscodes",
       "security.RecoveryCodeUsed": "Wiederherstellungscode verwendet",
+      "security.DataExported": "Kontodaten heruntergeladen",
       "security.PhoneChanged": "Telefonnummer geändert",
       "security.EmailChanged": "E-Mail-Adresse geändert",
       "security.ApiKeyCreated": "API-Schlüssel erstellt",
@@ -5067,6 +5101,9 @@
     "DRIVER_NOT_FOUND": "Fahrer nicht gefunden",
     "DRIVER_ERASED": "Die Daten des Fahrers wurden gelöscht",
     "DRIVER_HAS_ACTIVE_SESSION": "Der Fahrer hat einen aktiven Ladevorgang",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "Eine Zahlung ist noch offen. Versuchen Sie es erneut, sobald sie abgeschlossen ist.",
+    "DRIVER_HAS_UNPAID_BALANCE": "Sie haben eine unbezahlte Rechnung. Bezahlen Sie sie, bevor Sie Ihr Konto löschen.",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "Einige Ihrer Zahlungen sind noch nicht abgerechnet. Löschen Sie Ihr Konto, sobald sie bezahlt sind.",
     "DRIVER_INACTIVE": "Fahrer ist inaktiv",
     "DUPLICATE_ALERT_RULE": "Für diese Komponente und Variable existiert bereits eine Alarmregel",
     "DUPLICATE_API_KEY_NAME": "Ein API-Schlüssel mit diesem Namen existiert bereits",
@@ -5476,7 +5513,15 @@
     "INVOICE_TEMPLATE_IN_USE": "Die Rechnungsvorlage ist die Standardvorlage, eine Systemvorlage oder einer Flotte oder einem Fahrer zugewiesen und kann nicht archiviert werden.",
     "INVOICE_LETTERHEAD_REJECTED": "Das Briefpapier wurde abgelehnt. Laden Sie ein PDF mit einer oder zwei A4-Seiten ohne Formulare, Links, Skripte, Anhänge oder Verschlüsselung hoch.",
     "INVOICE_LETTERHEAD_TOO_LARGE": "Das Briefpapier-PDF ist größer als 2 MB.",
-    "FLEET_REVERSE_CHARGE_LOCKED": "Für diese Flotte ist Reverse Charge aktiv. Nur ein Betreiber kann daher ihr Rechnungsland oder ihre USt-IdNr. ändern."
+    "FLEET_REVERSE_CHARGE_LOCKED": "Für diese Flotte ist Reverse Charge aktiv. Nur ein Betreiber kann daher ihr Rechnungsland oder ihre USt-IdNr. ändern.",
+    "LEGAL_DOCUMENT_ARCHIVED": "Das rechtliche Dokument ist archiviert. Holen Sie es zurück, bevor Sie es ändern.",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "Ein anderer Benutzer hat diesen Entwurf geändert, nachdem Sie ihn geöffnet haben. Laden Sie den Entwurf neu und nehmen Sie Ihre Änderungen erneut vor.",
+    "LEGAL_ACCEPTANCE_REQUIRED": "Akzeptieren oder bestätigen Sie die rechtlichen Dokumente, um fortzufahren.",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "Die rechtlichen Dokumente können gerade nicht geprüft werden. Versuchen Sie es gleich noch einmal.",
+    "LEGAL_DOCUMENT_VERSION_STALE": "Eine neuere Version des Dokuments wurde veröffentlicht. Lesen Sie sie und antworten Sie erneut.",
+    "LEGAL_DOCUMENT_LIMIT": "Höchstens 20 rechtliche Dokumente können aktiv sein. Archivieren Sie zuerst eines.",
+    "LEGAL_DOCUMENT_NOT_FOUND": "Rechtliches Dokument nicht gefunden.",
+    "LEGAL_DOCUMENT_SYSTEM": "Die Nutzungsbedingungen und die Datenschutzerklärung können nicht archiviert oder umbenannt werden."
   },
   "logs": {
     "title": "Protokolle",
@@ -7171,7 +7216,18 @@
       "archived": "Archiviert",
       "default_changed": "Standard geändert",
       "restored": "Wiederhergestellt",
-      "revision_created": "Version gespeichert"
+      "revision_created": "Version gespeichert",
+      "draft_discarded": "Entwurf verworfen",
+      "draft_saved": "Entwurf gespeichert",
+      "requirement_changed": "Anforderung geändert",
+      "version_published": "Version veröffentlicht",
+      "document_created": "Dokument hinzugefügt",
+      "document_renamed": "Dokument umbenannt",
+      "document_reordered": "Reihenfolge der Dokumente geändert",
+      "document_archived": "Dokument archiviert",
+      "document_unarchived": "Archivierung des Dokuments aufgehoben",
+      "legal_accepted": "Rechtliches Dokument akzeptiert",
+      "data_exported": "Daten exportiert"
     },
     "entities": {
       "site": "Standort",
@@ -7212,7 +7268,8 @@
       "payment_terminal": "Zahlungsterminal",
       "vehicle_departure": "Fahrzeugabfahrt",
       "depot_system": "Busdepotsystem",
-      "invoice_template": "Rechnungsvorlage"
+      "invoice_template": "Rechnungsvorlage",
+      "legal_document": "Rechtliches Dokument"
     },
     "actors": {
       "operator": "Betreiber",
@@ -8867,9 +8924,20 @@
     "font": "Schrift",
     "fonts": {
       "helvetica": "Helvetica",
-      "notoSans": "Noto Sans"
+      "notoSans": "Noto Sans",
+      "inter": "Inter",
+      "roboto": "Roboto",
+      "openSans": "Open Sans",
+      "ibmPlexSans": "IBM Plex Sans",
+      "notoSerif": "Noto Serif",
+      "sourceSerif4": "Source Serif 4",
+      "merriweather": "Merriweather"
     },
-    "fontHelp": "Noto Sans druckt auch erweiterte lateinische, griechische und kyrillische Buchstaben. Chinesische Rechnungen verwenden immer Noto Sans CJK.",
+    "fontGroups": {
+      "sansSerif": "Serifenlos",
+      "serif": "Mit Serifen"
+    },
+    "fontHelp": "Helvetica druckt nur westeuropäische Buchstaben. Jede andere Schrift druckt auch erweiterte lateinische, griechische und kyrillische Buchstaben. Merriweather hat keine griechischen Buchstaben, griechischer Text wird daher in Noto Sans gedruckt. Chinesische Rechnungen verwenden immer Noto Sans CJK.",
     "numberFormat": "Zahlenformat",
     "numberFormats": {
       "language": "Wie die Rechnungssprache",
@@ -8964,6 +9032,17 @@
     },
     "showColumn": "{{name}} drucken",
     "language": "Rechnungssprache",
+    "languagePicker": {
+      "title": "Rechnungssprache",
+      "help": "Bezeichnungen, Texte, Spaltenüberschriften und die Live-Vorschau zeigen diese Sprache. Beim Wechsel bleiben die Änderungen aller Sprachen erhalten, und Speichern speichert alle.",
+      "problems_one": "{{count}} Problem",
+      "problems_other": "{{count}} Probleme",
+      "warnings_one": "{{count}} Warnung",
+      "warnings_other": "{{count}} Warnungen",
+      "marked": "{{language}} ({{issues}})",
+      "otherProblems": "Auch andere Rechnungssprachen brauchen Korrekturen: {{languages}}. Wählen Sie die Sprache oben im Editor.",
+      "otherWarnings": "Auch andere Rechnungssprachen haben Warnungen: {{languages}}."
+    },
     "languages": {
       "en": "Englisch",
       "de": "Deutsch",
@@ -8994,6 +9073,7 @@
     },
     "saveFailed": "Die Vorlage konnte nicht gespeichert werden.",
     "problemsTitle": "Vor dem Speichern beheben",
+    "previewProblemsTitle": "Die Live-Vorschau hat Probleme gefunden, die das Speichern verhindern",
     "warningsTitle": "Bitte prüfen",
     "codes": {
       "seller_details_need_letterhead": "Die Absenderangaben können nur dem Briefpapier überlassen werden, wenn ein Briefpapier hinterlegt ist.",
@@ -9115,7 +9195,7 @@
       "summary": "Breite {{width}}, {{align}}",
       "width": "Breite",
       "widthAuto": "Auto",
-      "widthHelp": "Auto behält die Standardbreite. Eine Breite von 1 bis 10 teilt die Tabelle nach Gewicht auf: Eine Spalte mit 4 ist doppelt so breit wie eine mit 2. Sobald eine Spalte eine Breite hat, zählt jede Spalte mit Auto mit ihrem Standardgewicht.",
+      "widthHelp": "Auto passt die Spalte an die breitere Angabe aus ihrer Überschrift und ihrem breitesten Wert auf der Rechnung an. Eine Breite von 1 bis 10 teilt den Platz, den die Spalten mit Auto lassen, nach Gewicht auf: Eine Spalte mit 4 ist doppelt so breit wie eine mit 2.",
       "narrower": "Schmaler",
       "wider": "Breiter",
       "resetWidth": "Automatische Breite",
@@ -9127,6 +9207,10 @@
       },
       "bold": "Fett",
       "boldHelp": "Aktivieren Sie dies, um die Zellen der Spalte fett zu drucken.",
+      "italic": "Kursiv",
+      "italicHelp": "Aktivieren Sie dies, um die Zellen der Spalte kursiv zu drucken. Chinesische Rechnungen drucken sie aufrecht, weil die chinesische Schrift keine Kursivschrift hat.",
+      "underline": "Unterstrichen",
+      "underlineHelp": "Aktivieren Sie dies, um den Text der Zellen der Spalte zu unterstreichen.",
       "size": "Textgröße",
       "sizes": {
         "normal": "Normal",
@@ -9249,6 +9333,124 @@
     "exemptionNoteMissing": {
       "title": "Befreiungshinweis fehlt",
       "body": "Ein aktiver Tarif rechnet mit 0 % Steuer ab, und diese Vorlagen stellen Rechnungen ohne den Befreiungshinweis aus, den ihre Rechnungsregeln in mindestens einer Sprache verlangen: {{templates}}. Die Rechnungen werden trotzdem ausgestellt, und jede löst einen Betreiberalarm aus. Öffnen Sie jede Vorlage und ergänzen Sie den Hinweis in jeder Rechnungssprache."
+    }
+  },
+  "legalDocuments": {
+    "tab": "Rechtliche Dokumente",
+    "description": "Die rechtlichen Dokumente, die Fahrer im Portal und in der App sehen: die Nutzungsbedingungen, die Datenschutzerklärung und die Dokumente, die Sie hinzufügen. Jede Veröffentlichung fügt eine neue Version hinzu, und eine veröffentlichte Version ändert sich nie.",
+    "documents": {
+      "title": "Dokumente",
+      "add": "Dokument hinzufügen",
+      "addTitle": "Dokument hinzufügen",
+      "nameEnglish": "Name (Englisch)",
+      "nameIn": "Name ({{language}})",
+      "namesHelp": "Fahrer, die in einer Sprache ohne Namen lesen, sehen den englischen Namen.",
+      "key": "Schlüssel",
+      "keyHelp": "Der Schlüssel ist die Adresse der öffentlichen Seite {{path}}. Er ändert sich nach dem Speichern nie. Verwenden Sie Kleinbuchstaben und Ziffern, mit einzelnen Bindestrichen oder Unterstrichen zwischen Wörtern.",
+      "keyInvalid": "Verwenden Sie 2 bis 48 Kleinbuchstaben und Ziffern, beginnend mit einem Buchstaben, mit einzelnen Bindestrichen oder Unterstrichen zwischen Wörtern.",
+      "keyReserved": "Dieser Schlüssel ist die Adresse der Seite Nutzungsbedingungen oder Datenschutzerklärung. Wählen Sie einen anderen Schlüssel.",
+      "keyTaken": "Ein anderes Dokument verwendet diesen Schlüssel bereits, archivierte Dokumente eingeschlossen. Wählen Sie einen anderen Schlüssel.",
+      "nameRequired": "Geben Sie den englischen Namen ein.",
+      "nameTooLong": "Der Name in {{language}} ist zu lang. Verwenden Sie höchstens 100 Zeichen.",
+      "currentVersion": "Aktuelle Version",
+      "notPublished": "Nicht veröffentlicht",
+      "draftBadge": "Entwurf",
+      "moveUp": "Nach oben",
+      "moveDown": "Nach unten",
+      "archive": "Archivieren",
+      "archiveTitle": "Dokument archivieren",
+      "archiveDescription": "Fahrer sehen „{{document}}“ nicht mehr und werden nicht mehr gebeten, es zu akzeptieren oder zur Kenntnis zu nehmen. Seine Versionen und die Antworten der Fahrer bleiben erhalten, und Sie können die Archivierung später aufheben.",
+      "archivedTitle": "Archivierte Dokumente",
+      "archivedCount_one": "{{count}} Dokument",
+      "archivedCount_other": "{{count}} Dokumente",
+      "unarchive": "Archivierung aufheben",
+      "unarchiveTitle": "Archivierung aufheben",
+      "unarchiveDescription": "„{{document}}“ kommt an letzter Stelle der Reihenfolge zurück, und Fahrer sehen es wieder mit seinen Versionen und Antworten.",
+      "limitReached": "Höchstens 20 Dokumente können aktiv sein. Archivieren Sie ein Dokument, bevor Sie ein weiteres hinzufügen.",
+      "allDocuments": "Alle Dokumente",
+      "rename": "Umbenennen",
+      "renameTitle": "Dokument umbenennen",
+      "archivedNotice": "Dieses Dokument ist archiviert. Fahrer sehen es nicht und werden nicht dazu gefragt. Seine Versionen bleiben hier für Ihre Unterlagen."
+    },
+    "current": {
+      "none": "Es ist noch keine Version veröffentlicht. Fahrer sehen die integrierte Vorlage, bis Sie eine veröffentlichen.",
+      "noneCustom": "Es ist noch keine Version veröffentlicht. Fahrer sehen dieses Dokument erst, wenn Sie eine veröffentlichen.",
+      "published": "Version {{number}}, veröffentlicht am {{time}} von {{name}}"
+    },
+    "requirement": {
+      "title": "Anforderung an Fahrer",
+      "label": "Fahrer müssen",
+      "options": {
+        "none": "Nur anzeigen",
+        "acknowledge": "Es zur Kenntnis nehmen",
+        "accept": "Es akzeptieren"
+      },
+      "help": {
+        "none": "Fahrer können das Dokument lesen, werden aber nie gebeten, es zu akzeptieren oder zur Kenntnis zu nehmen.",
+        "acknowledge": "Fahrer bestätigen, dass sie das Dokument gelesen haben, bevor sie das Portal oder die App nutzen.",
+        "accept": "Fahrer stimmen dem Dokument zu, bevor sie das Portal oder die App nutzen."
+      },
+      "confirmTitle": "Anforderung an Fahrer ändern",
+      "confirmDescription": "Die Anforderung wird zu „{{requirement}}“. Jeder Fahrer, der die aktuelle Version noch nicht beantwortet oder sie nur zur Kenntnis genommen hat, obwohl sie jetzt akzeptiert werden muss, wird gefragt.",
+      "confirm": "Anforderung ändern",
+      "defaultHelp": "Jedes Dokument beginnt mit „{{none}}“: die beiden integrierten Dokumente bei Neuinstallationen und Upgrades und jedes Dokument, das Sie hinzufügen. Ein Wechsel zu „{{acknowledge}}“ oder „{{accept}}“ fragt die Fahrer bei der nächsten Anmeldung oder beim nächsten App-Start."
+    },
+    "editor": {
+      "title": "Entwurf",
+      "draftSaved": "Entwurf gespeichert am {{time}}. Fahrer sehen ihn erst, wenn Sie ihn veröffentlichen.",
+      "noDraft": "Es ist kein Entwurf gespeichert. Der Editor beginnt mit der aktuellen Version.",
+      "fallbackEnglish": "Diese Sprache hat keinen Text. Fahrer, die in dieser Sprache lesen, sehen den englischen Text.",
+      "saveDraft": "Entwurf speichern",
+      "discardDraft": "Entwurf verwerfen",
+      "publish": "Veröffentlichen",
+      "englishRequired": "Fügen Sie den englischen Text hinzu, bevor Sie veröffentlichen. Jede Sprache ohne Text zeigt den englischen Text.",
+      "reload": "Entwurf neu laden",
+      "discardTitle": "Entwurf verwerfen",
+      "discardDescription": "Der gespeicherte Entwurf wird gelöscht. Die veröffentlichte Version ändert sich nicht."
+    },
+    "publish": {
+      "title": "Version veröffentlichen",
+      "description": "Version {{version}} von {{document}} veröffentlichen.",
+      "changeNote": "Änderungshinweis",
+      "changeNoteHelp": "Beschreiben Sie, was sich geändert hat. Der Hinweis erscheint in der Versionsliste.",
+      "renewal": "Fahrer",
+      "renewalRequired": "Fahrer müssen erneut zustimmen",
+      "renewalMinor": "Kleine Änderung, Fahrer werden nicht gefragt",
+      "confirm": "Veröffentlichen"
+    },
+    "impact": {
+      "minor": "Fahrer werden nicht gefragt. Der neue Text gilt sofort für alle Fahrer.",
+      "driversAsked_one": "{{formatted}} aktiver Fahrer wird bei der nächsten Anmeldung oder beim nächsten App-Start gebeten, dieses Dokument zu akzeptieren oder zur Kenntnis zu nehmen.",
+      "driversAsked_other": "{{formatted}} aktive Fahrer werden bei der nächsten Anmeldung oder beim nächsten App-Start gebeten, dieses Dokument zu akzeptieren oder zur Kenntnis zu nehmen.",
+      "countFailed": "Die Anzahl der Fahrer, die gefragt werden, konnte nicht geladen werden.",
+      "blocked": "Bis sie antworten, bleiben das Portal und die App für sie gesperrt. Das Laden mit einer RFID-Karte geht weiter.",
+      "irreversible": "Dies kann nicht rückgängig gemacht werden. Eine spätere Version kann sie nur durch eine neue ersetzen."
+    },
+    "versions": {
+      "title": "Versionen",
+      "version": "Version",
+      "versionNumber": "Version {{number}}",
+      "publishedAt": "Veröffentlicht",
+      "publishedBy": "Veröffentlicht von",
+      "renewal": "Fahrer",
+      "renewalRequired": "Erneut gefragt",
+      "renewalMinor": "Kleine Änderung",
+      "changeNote": "Änderungshinweis",
+      "empty": "Es ist noch keine Version veröffentlicht.",
+      "system": "System",
+      "acceptedDrivers": "Akzeptiert von"
+    },
+    "version": {
+      "title": "{{document}}, Version {{number}}"
+    },
+    "placeholders": {
+      "templateShown": "Es ist keine Version veröffentlicht. Die öffentliche Seite zeigt die eingebaute Vorlage, und Fahrer müssen nichts akzeptieren, bis Sie eine Version veröffentlichen.",
+      "unpublished": "Es ist keine Version veröffentlicht. Fahrer sehen dieses Dokument nicht und müssen nichts akzeptieren, bis Sie eine Version veröffentlichen.",
+      "inCurrent": "Die veröffentlichte Version enthält noch Platzhalter der Vorlage: {{placeholders}}. Ersetzen Sie sie durch Ihre Unternehmensdaten und veröffentlichen Sie eine neue Version.",
+      "inDraft": "Der Entwurf enthält noch Platzhalter der Vorlage: {{placeholders}}. Ersetzen Sie sie vor dem Veröffentlichen.",
+      "publishWarning": "Der Text enthält noch diese Platzhalter der Vorlage. Fahrer sehen sie so, wie sie geschrieben sind.",
+      "confirm": "Mit den Platzhaltern veröffentlichen",
+      "confirmRequired": "Bestätigen Sie, dass Sie die Platzhalter veröffentlichen möchten, oder ersetzen Sie sie zuerst."
     }
   }
 }

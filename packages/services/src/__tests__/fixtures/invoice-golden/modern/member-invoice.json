@@ -34,14 +34,12 @@
   "UNIT PRICE",
   "TAX RATE",
   "AMOUNT",
-  "Charging session May 8, 2026 (16.17 kWh) · ",
-  "Depot CS-03",
+  "Charging session May 8, 2026 (16.17 kWh) · Depot CS-03",
   "1",
   "18.00",
   "19%",
   "18.00",
-  "Charging session May 9, 2026 (17.40 kWh) · ",
-  "Depot CS-01",
+  "Charging session May 9, 2026 (17.40 kWh) · Depot CS-01",
   "1",
   "9.00",
   "19%",
@@ -62,10 +60,6 @@
   "Total",
   "32.13",
   "Unit prices and amounts exclude tax.",
-  "www.acme.example",
-  "Page 1 of 2"
- ],
- [
   "PAYMENT INFORMATION",
   "Please transfer 32.13 by Jun 18, 2026, quoting the payment reference ",
   "INV-202606-0005.",
@@ -82,6 +76,6 @@
   "Scan with your banking app to ",
   "pay by SEPA transfer.",
   "www.acme.example",
-  "Page 2 of 2"
+  "Page 1 of 1"
  ]
 ]

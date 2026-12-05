@@ -1,21 +1,25 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
   db,
   drivers,
   vehicles,
   chargingSessions,
+  chargingStations,
   deleteDriverNotificationPreferences,
+  reservations,
   driverPushTokens,
   mfaChallenges,
   userTokens,
   driverAuditLog,
+  scrubDriverLegalAcceptanceEvidence,
   writeAudit,
 } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 import { eraseDriverMethods } from '@evtivity/payments';
+import { cancelReservationWithStation } from '@evtivity/services/reservation.service';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { paymentContext } from '../lib/payments.js';
 import { applyDriverDeactivation } from './driver-status.service.js';
@@ -38,11 +42,67 @@ export interface DriverErasureResult {
   tokenLabelsCleared: number;
   fleetCardsReleased: number;
   avatarRemoved: boolean;
+  reservationsCancelled: number;
 }
 
 /** 409 DRIVER_ERASED: the driver's personal data was erased; the stub cannot change. */
 export function driverErasedError(): AppError {
   return new AppError('The driver was erased', 409, 'DRIVER_ERASED');
+}
+
+/**
+ * Cancels every open reservation of an erased driver as a system cancel
+ * without a fee (owner decision), so the connector is freed: the erasure
+ * detaches the payment methods any fee would need. Runs after the erasure
+ * commit, when the inactive driver can no longer reserve. Each cancel is
+ * fail-open: a hold left behind expires on its own and charges no fee
+ * without a payment method.
+ */
+async function cancelErasedDriverReservations(driverId: string, log: Logger): Promise<number> {
+  const open = await db
+    .select({
+      id: reservations.id,
+      reservationId: reservations.reservationId,
+      startsAt: reservations.startsAt,
+      createdAt: reservations.createdAt,
+      stationOcppId: chargingStations.stationId,
+      siteId: chargingStations.siteId,
+    })
+    .from(reservations)
+    .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
+    .where(
+      and(
+        eq(reservations.driverId, driverId),
+        inArray(reservations.status, ['scheduled', 'active']),
+      ),
+    );
+  let cancelled = 0;
+  for (const row of open) {
+    try {
+      const result = await cancelReservationWithStation({
+        reservationDbId: row.id,
+        siteId: row.siteId,
+        driverId,
+        startsAt: row.startsAt ?? row.createdAt,
+        createdAt: row.createdAt,
+        actor: 'system',
+        reason: 'system_cleanup',
+        note: 'Driver account erased',
+        chargeFee: false,
+        stationOcppId: row.stationOcppId,
+        reservationOcppId: row.reservationId,
+        waitForStation: false,
+        logger: log,
+      });
+      if (result.cancelled) cancelled += 1;
+    } catch (err: unknown) {
+      log.warn(
+        { err, driverId, reservationId: row.id },
+        'Reservation of an erased driver not cancelled; it expires on its own',
+      );
+    }
+  }
+  return cancelled;
 }
 
 /**
@@ -60,6 +120,8 @@ export function driverErasedError(): AppError {
  *   unconfirmed uploads), else queued for the worker.
  * - Clears the labels of the driver's tokens (free text that may hold
  *   personal data) through the token service.
+ * - Cancels the open reservations as a system cancel without a fee, so their
+ *   connectors are freed (`cancelErasedDriverReservations`).
  * - Detaches and deletes the saved payment methods and provider customers
  *   through the payments methods service.
  * - Deactivates the tokens, revokes the sessions and ends the portal streams
@@ -72,9 +134,20 @@ export function driverErasedError(): AppError {
  * active (its payment hold needs the saved method) and 409 DRIVER_ERASED for a
  * driver already erased.
  */
+type ErasureTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export async function eraseDriver(
   driverId: string,
-  ctx: { actor: AuditActorInfo; log: Logger },
+  ctx: {
+    actor: AuditActorInfo;
+    log: Logger;
+    /**
+     * A last check in the erasure's transaction, under the driver row lock
+     * (the self-service deletion's blockers): an error refuses the erasure
+     * and nothing is changed.
+     */
+    refuseInTransaction?: (tx: ErasureTx) => Promise<AppError | null>;
+  },
 ): Promise<DriverErasureResult> {
   const [driver] = await db
     .select({ id: drivers.id, erasedAt: drivers.erasedAt })
@@ -99,6 +172,30 @@ export async function eraseDriver(
   const erasedAt = new Date();
   const { vehiclesRemoved, tokenLabelsCleared, avatar, fleetCards } = await db.transaction(
     async (tx) => {
+      // Every erasure locks the driver row first: a hold being recorded holds it
+      // FOR KEY SHARE, so it either commits before (and the checks below see it)
+      // or waits and then finds the erased stub and is refused.
+      await tx
+        .select({ id: drivers.id })
+        .from(drivers)
+        .where(eq(drivers.id, driverId))
+        .for('update');
+      const [running] = await tx
+        .select({ id: chargingSessions.id })
+        .from(chargingSessions)
+        .where(and(eq(chargingSessions.driverId, driverId), eq(chargingSessions.status, 'active')))
+        .limit(1);
+      if (running != null) {
+        throw new AppError(
+          'The driver has an active charging session',
+          409,
+          'DRIVER_HAS_ACTIVE_SESSION',
+        );
+      }
+      if (ctx.refuseInTransaction != null) {
+        const refusal = await ctx.refuseInTransaction(tx);
+        if (refusal != null) throw refusal;
+      }
       // Guarded on erased_at, so of two concurrent erasures one wins.
       const [stub] = await tx
         .update(drivers)
@@ -140,6 +237,8 @@ export async function eraseDriver(
       await deleteRecoveryCodes({ driverId }, tx);
       await deleteWebauthnCredentials({ driverId }, tx);
       await tx.delete(userTokens).where(eq(userTokens.driverId, driverId));
+      // Acceptance records stay as evidence; only their IP address and user agent go.
+      await scrubDriverLegalAcceptanceEvidence(tx, driverId);
       // Fleet cards go back to their fleet before the labels are cleared: the
       // label is the fleet's, not the driver's.
       const releasedCards = await releaseMemberFleetCards(
@@ -157,6 +256,7 @@ export async function eraseDriver(
     },
   );
   await fleetCards.afterCommit();
+  const reservationsCancelled = await cancelErasedDriverReservations(driverId, ctx.log);
 
   // The row no longer points at an image: every object under the driver's
   // prefixes goes, and a storage failure queues the purge for the worker.
@@ -187,6 +287,7 @@ export async function eraseDriver(
         tokenLabelsCleared,
         fleetCardsReleased: fleetCards.released,
         avatarRemoved,
+        reservationsCancelled,
       },
     },
     db,
@@ -201,5 +302,6 @@ export async function eraseDriver(
     tokenLabelsCleared,
     fleetCardsReleased: fleetCards.released,
     avatarRemoved,
+    reservationsCancelled,
   };
 }

@@ -1612,6 +1612,13 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'byAdmin', description: 'True when an administrator changed the number' },
     { name: 'phoneRemoved', description: 'True when the number was removed' },
   ],
+  'security.DataExported': [
+    { name: 'firstName', description: 'Account first name' },
+    { name: 'lastName', description: 'Account last name' },
+    { name: 'email', description: 'Account email address' },
+    { name: 'isDriver', description: 'True for a driver, false for an operator' },
+    { name: 'occurredAt', description: 'When the account data was downloaded' },
+  ],
   'security.EmailChanged': [
     { name: 'firstName', description: 'Account first name' },
     { name: 'lastName', description: 'Account last name' },

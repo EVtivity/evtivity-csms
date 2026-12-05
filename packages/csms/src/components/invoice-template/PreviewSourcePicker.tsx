@@ -59,14 +59,24 @@ export function usePreviewSource(): PreviewSourceState {
   };
 }
 
-/** Picks the data the preview renders; a real invoice only with `payments:read`. */
-export function PreviewSourcePicker({ state }: { state: PreviewSourceState }): React.JSX.Element {
+/**
+ * Picks the data the preview renders; a real invoice only with `payments:read`.
+ * `languagePicker` sits first in the row (the editor's invoice language).
+ */
+export function PreviewSourcePicker({
+  state,
+  languagePicker,
+}: {
+  state: PreviewSourceState;
+  languagePicker?: React.ReactNode;
+}): React.JSX.Element {
   const { t } = useTranslation();
   const canReadInvoices = useHasPermission('payments:read');
   const { kind, setKind, number, setNumber, notFound } = state;
 
   return (
     <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+      {languagePicker}
       <div className="space-y-2">
         <Label htmlFor="invoice-preview-source">{t('invoiceTemplates.preview.source')}</Label>
         <Select

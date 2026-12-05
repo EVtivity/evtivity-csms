@@ -8,6 +8,7 @@ import { db, getCompanyCountry, invoiceAssets } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
 import { INVOICE_TEMPLATE_DOCUMENT_MAX_BYTES } from '@evtivity/lib/invoice-template-document';
+import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
 import {
   INVOICE_NUMBER_PATTERN_MAX_LENGTH,
   INVOICE_NUMBER_RESETS,
@@ -19,7 +20,7 @@ import {
   InvoiceNumberPatternOverlapError,
   InvoiceTemplateProblemsError,
   archiveTemplate,
-  checkTemplateDocument,
+  checkPreviewDocument,
   checkTemplateNumbering,
   createTemplate,
   getTemplate,
@@ -566,11 +567,24 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
         tags: ['Invoices'],
         summary: 'Render a template document as a PDF preview',
         description:
-          'Renders the document with the invoice renderer on sample data or a real invoice. Never stored, never audited. Answers application/pdf.',
+          'Renders the document with the invoice renderer on sample data or a real invoice. Never stored, never audited. Answers application/pdf. A document a save would refuse answers 400, except for columns too narrow on the measured sample invoice: the PDF renders and the X-Invoice-Template-Problems header lists those save problems (column_too_narrow:<key>, comma separated, empty when none).',
         operationId: 'previewInvoiceTemplate',
         security: [{ bearerAuth: [] }],
         body: zodSchema(previewBody),
         response: {
+          200: {
+            description:
+              'The PDF (application/pdf). X-Invoice-Template-Problems lists the column width problems a save would refuse.',
+            type: 'string',
+            format: 'binary',
+            headers: {
+              [INVOICE_PREVIEW_PROBLEMS_HEADER]: {
+                type: 'string',
+                description:
+                  'Measured column width problems a save would refuse (column_too_narrow:<key>), comma separated; empty when none',
+              },
+            },
+          },
           400: problemsBadRequest,
           403: errorWith('Needs access to every site, or payments:read for a real invoice', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
@@ -583,6 +597,7 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
       if (!(await requireAllSites(request, reply))) return;
       const body = request.body as z.infer<typeof previewBody>;
       let document;
+      let widthProblems: string[];
       try {
         if (body.letterheadSha256 != null) {
           const [asset] = await db
@@ -598,12 +613,12 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
             return;
           }
         }
-        document = checkTemplateDocument(
+        ({ document, widthProblems } = checkPreviewDocument(
           body.document,
           body.letterheadSha256 != null,
           await getCompanyCountry(),
           await readTemplateFacts(),
-        ).document;
+        ));
       } catch (err) {
         if (await sendServiceError(reply, err)) return;
         throw err;
@@ -670,6 +685,7 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
         .header('content-disposition', 'attachment; filename="invoice-preview.pdf"')
         .header('cache-control', 'no-store')
         .header('x-content-type-options', 'nosniff')
+        .header(INVOICE_PREVIEW_PROBLEMS_HEADER, widthProblems.join(','))
         .send(pdf);
     },
   );

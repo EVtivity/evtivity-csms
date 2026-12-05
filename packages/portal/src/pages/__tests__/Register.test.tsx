@@ -321,4 +321,218 @@ describe('Register', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }));
     expect(await screen.findByLabelText('auth.email')).toBeTruthy();
   });
+
+  describe('legal documents', () => {
+    const LEGAL_URL = '/v1/portal/legal/current?lang=en';
+    const DOCUMENTS = [
+      { key: 'terms_of_service', name: 'Terms of Service', system: true },
+      { key: 'charging_rules', name: 'Charging Rules', system: false },
+      { key: 'privacy_policy', name: 'Privacy Policy', system: true },
+    ].map((d) => ({ ...d, requirement: 'accept', current: null }));
+    const OWED = [
+      { key: 'terms_of_service', versionId: 'ldv_t1', versionNumber: 1, requirement: 'accept' },
+      { key: 'privacy_policy', versionId: 'ldv_p1', versionNumber: 1, requirement: 'acknowledge' },
+    ];
+
+    function mockWithLegal(): void {
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(
+          url === LEGAL_URL ? { documents: DOCUMENTS, owed: OWED } : { registrationEnabled: true },
+        ),
+      );
+    }
+
+    function fillForm(): void {
+      fireEvent.change(screen.getByLabelText('auth.firstName'), { target: { value: 'Ada' } });
+      fireEvent.change(screen.getByLabelText('auth.lastName'), { target: { value: 'Lovelace' } });
+      fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'ada@test.com' } });
+      fireEvent.change(screen.getByLabelText('auth.password'), {
+        target: { value: 'Str0ng-Passw0rd!' },
+      });
+    }
+
+    it('shows a separate unchecked box per document with its link', async () => {
+      mockWithLegal();
+      await renderPage();
+      const consent = await screen.findByTestId('legal-consent');
+      const boxes = consent.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+      expect(boxes).toHaveLength(2);
+      expect([...boxes].every((b) => !b.checked)).toBe(true);
+      expect(consent.textContent).toContain('legal.acceptPrefix');
+      expect(consent.textContent).toContain('legal.acknowledgePrefix');
+    });
+
+    it('registers only with every box checked and sends the owed versions', async () => {
+      mockWithLegal();
+      registerMock.mockResolvedValue(undefined);
+      await renderPage();
+      fillForm();
+      fireEvent.click(await screen.findByRole('button', { name: 'auth.createAccount' }));
+      expect(registerMock).not.toHaveBeenCalled();
+
+      const consent = screen.getByTestId('legal-consent');
+      for (const box of consent.querySelectorAll('input[type="checkbox"]')) fireEvent.click(box);
+      fireEvent.click(screen.getByRole('button', { name: 'auth.createAccount' }));
+      await waitFor(() => {
+        expect(registerMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            legalAcceptances: [
+              { documentKey: 'terms_of_service', versionId: 'ldv_t1' },
+              { documentKey: 'privacy_policy', versionId: 'ldv_p1' },
+            ],
+          }),
+        );
+      });
+    });
+
+    it('reloads the documents unchecked when a version was published while the form was open (LA-L6, LA-L4)', async () => {
+      const NEWER = [
+        { key: 'terms_of_service', versionId: 'ldv_t2', versionNumber: 2, requirement: 'accept' },
+        OWED[1] as (typeof OWED)[number],
+      ];
+      let owed = OWED;
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(
+          url === LEGAL_URL ? { documents: DOCUMENTS, owed } : { registrationEnabled: true },
+        ),
+      );
+      registerMock.mockImplementation(() => {
+        owed = NEWER;
+        return Promise.reject(
+          new ApiError(409, {
+            error: 'stale',
+            code: 'LEGAL_DOCUMENT_VERSION_STALE',
+            details: {
+              owed: [
+                {
+                  key: 'terms_of_service',
+                  versionId: 'ldv_t2',
+                  versionNumber: 2,
+                  requirement: 'accept',
+                },
+              ],
+            },
+          }),
+        );
+      });
+      await renderPage();
+      fillForm();
+      const consent = await screen.findByTestId('legal-consent');
+      for (const box of consent.querySelectorAll('input[type="checkbox"]')) fireEvent.click(box);
+      fireEvent.click(screen.getByRole('button', { name: 'auth.createAccount' }));
+
+      expect(
+        await screen.findByText('translated:errors.LEGAL_DOCUMENT_VERSION_STALE'),
+      ).toBeTruthy();
+      await waitFor(() => {
+        const boxes = screen
+          .getByTestId('legal-consent')
+          .querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+        expect([...boxes].map((b) => b.checked)).toEqual([false, false]);
+      });
+
+      // Ticking again sends the newer version.
+      registerMock.mockReset();
+      registerMock.mockResolvedValue(undefined);
+      for (const box of screen
+        .getByTestId('legal-consent')
+        .querySelectorAll('input[type="checkbox"]')) {
+        fireEvent.click(box);
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'auth.createAccount' }));
+      await waitFor(() => {
+        expect(registerMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            legalAcceptances: [
+              { documentKey: 'terms_of_service', versionId: 'ldv_t2' },
+              { documentKey: 'privacy_policy', versionId: 'ldv_p1' },
+            ],
+          }),
+        );
+      });
+    });
+
+    it('shows a newer version unchecked after a refetch, even when its type was ticked (LA-L4)', async () => {
+      let owed = OWED;
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(
+          url === LEGAL_URL ? { documents: DOCUMENTS, owed } : { registrationEnabled: true },
+        ),
+      );
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/register']}>
+            <Register />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const consent = await screen.findByTestId('legal-consent');
+      const first = consent.querySelector<HTMLInputElement>('#legal-consent-terms_of_service');
+      if (first == null) throw new Error('no terms box');
+      fireEvent.click(first);
+      expect(first.checked).toBe(true);
+
+      owed = [
+        { key: 'terms_of_service', versionId: 'ldv_t2', versionNumber: 2, requirement: 'accept' },
+        OWED[1] as (typeof OWED)[number],
+      ];
+      await queryClient.invalidateQueries({ queryKey: ['portal-legal-current'] });
+      await waitFor(() => {
+        const box = screen
+          .getByTestId('legal-consent')
+          .querySelector<HTMLInputElement>('#legal-consent-terms_of_service');
+        expect(box?.checked).toBe(false);
+      });
+    });
+
+    it('shows one box per owed document in the API order, an operator-added one included, and sends each by key', async () => {
+      const three = [
+        OWED[0] as (typeof OWED)[number],
+        { key: 'charging_rules', versionId: 'ldv_r1', versionNumber: 1, requirement: 'accept' },
+        OWED[1] as (typeof OWED)[number],
+      ];
+      getMock.mockImplementation((url: string) =>
+        Promise.resolve(
+          url === LEGAL_URL ? { documents: DOCUMENTS, owed: three } : { registrationEnabled: true },
+        ),
+      );
+      registerMock.mockResolvedValue(undefined);
+      await renderPage();
+      fillForm();
+      const consent = await screen.findByTestId('legal-consent');
+      const boxes = [...consent.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+      expect(boxes.map((b) => b.id)).toEqual([
+        'legal-consent-terms_of_service',
+        'legal-consent-charging_rules',
+        'legal-consent-privacy_policy',
+      ]);
+      const links = [...consent.querySelectorAll('a')];
+      expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+        ['Terms of Service', '/terms-of-service'],
+        ['Charging Rules', '/legal/charging_rules'],
+        ['Privacy Policy', '/privacy-policy'],
+      ]);
+
+      // The operator-added box alone left unticked blocks the registration.
+      fireEvent.click(boxes[0] as HTMLInputElement);
+      fireEvent.click(boxes[2] as HTMLInputElement);
+      fireEvent.click(screen.getByRole('button', { name: 'auth.createAccount' }));
+      expect(registerMock).not.toHaveBeenCalled();
+
+      fireEvent.click(boxes[1] as HTMLInputElement);
+      fireEvent.click(screen.getByRole('button', { name: 'auth.createAccount' }));
+      await waitFor(() => {
+        expect(registerMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            legalAcceptances: [
+              { documentKey: 'terms_of_service', versionId: 'ldv_t1' },
+              { documentKey: 'charging_rules', versionId: 'ldv_r1' },
+              { documentKey: 'privacy_policy', versionId: 'ldv_p1' },
+            ],
+          }),
+        );
+      });
+    });
+  });
 });

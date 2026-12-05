@@ -20,9 +20,16 @@ const ACCOUNT_PREFIXES = [
   '/depot-systems',
 ];
 
+/**
+ * Exact route paths (after `/v1`) of a driver's own legal answers. The public
+ * `/portal/legal/current` (what a newcomer owes) stays cacheable.
+ */
+const ACCOUNT_PATHS = new Set(['/portal/legal', '/portal/legal/accept']);
+
 /** Whether a matched route path holds account or sign-in data. */
 export function isAccountRoute(path: string): boolean {
   const bare = path.startsWith('/v1/') ? path.slice(3) : path;
+  if (ACCOUNT_PATHS.has(bare)) return true;
   return ACCOUNT_PREFIXES.some(
     (prefix) => bare === prefix.replace(/\/$/, '') || bare.startsWith(prefix),
   );

@@ -177,14 +177,69 @@ describe('invoice template document', () => {
     ['a weight of 11', { width: 11 }],
     ['a weight that is not whole', { width: 2.5 }],
     ['an unknown alignment', { align: 'justify' }],
-    ['5 decimals', { format: { weight: 'regular', size: 'normal', decimals: 5, showUnit: true } }],
+    [
+      '5 decimals',
+      {
+        format: {
+          weight: 'regular',
+          size: 'normal',
+          decimals: 5,
+          showUnit: true,
+          italic: false,
+          underline: false,
+        },
+      },
+    ],
     [
       'an unknown weight',
-      { format: { weight: 'black', size: 'normal', decimals: null, showUnit: true } },
+      {
+        format: {
+          weight: 'black',
+          size: 'normal',
+          decimals: null,
+          showUnit: true,
+          italic: false,
+          underline: false,
+        },
+      },
     ],
     [
       'an unknown size',
-      { format: { weight: 'bold', size: 'huge', decimals: null, showUnit: true } },
+      {
+        format: {
+          weight: 'bold',
+          size: 'huge',
+          decimals: null,
+          showUnit: true,
+          italic: false,
+          underline: false,
+        },
+      },
+    ],
+    [
+      'an italic switch that is not a boolean',
+      {
+        format: {
+          weight: 'bold',
+          size: 'normal',
+          decimals: null,
+          showUnit: true,
+          italic: 'yes',
+          underline: false,
+        },
+      },
+    ],
+    [
+      'an unknown format field',
+      {
+        format: {
+          weight: 'bold',
+          size: 'normal',
+          decimals: null,
+          showUnit: true,
+          strike: true,
+        },
+      },
     ],
     ['a custom text on a standard column', { text: '{{station}}' }],
     ['an unknown column key', { key: 'iban' }],
@@ -194,6 +249,22 @@ describe('invoice template document', () => {
     expect(parseInvoiceTemplateDocument(doc).ok).toBe(false);
   });
 
+  it('reads a column format saved before italic and underline as upright and not underlined', () => {
+    const doc = JSON.parse(JSON.stringify(copy())) as {
+      columns: { format: Record<string, unknown> }[];
+    };
+    for (const column of doc.columns) {
+      delete column.format['italic'];
+      delete column.format['underline'];
+    }
+    const parsed = parseInvoiceTemplateDocument(doc);
+    if (!parsed.ok) throw new Error(parsed.problems.join());
+    expect(parsed.document.columns.map((c) => [c.format.italic, c.format.underline])).toEqual(
+      doc.columns.map(() => [false, false]),
+    );
+    expect(parsed.document).toEqual(copy());
+  });
+
   it('round-trips column widths, alignment, formats and the custom column', () => {
     const doc = copy();
     const custom = { ...newCustomInvoiceColumn(), text: 'Ref {{transactionId}}', width: 3 };
@@ -201,7 +272,14 @@ describe('invoice template document', () => {
       { ...defaultInvoiceColumn('description'), width: 6, align: 'center' },
       {
         ...defaultInvoiceColumn('quantity'),
-        format: { weight: 'bold', size: 'small', decimals: 2, showUnit: false },
+        format: {
+          weight: 'bold',
+          size: 'small',
+          decimals: 2,
+          showUnit: false,
+          italic: true,
+          underline: true,
+        },
       },
       custom,
       defaultInvoiceColumn('taxRate'),
@@ -333,31 +411,66 @@ describe('invoice template document version 2', () => {
         key: 'net',
         width: 'auto',
         align: 'right',
-        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+        format: {
+          weight: 'regular',
+          size: 'normal',
+          decimals: null,
+          showUnit: true,
+          italic: false,
+          underline: false,
+        },
       },
       {
         key: 'description',
         width: 'auto',
         align: 'left',
-        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+        format: {
+          weight: 'regular',
+          size: 'normal',
+          decimals: null,
+          showUnit: false,
+          italic: false,
+          underline: false,
+        },
       },
       {
         key: 'quantity',
         width: 'auto',
         align: 'right',
-        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+        format: {
+          weight: 'regular',
+          size: 'normal',
+          decimals: null,
+          showUnit: false,
+          italic: false,
+          underline: false,
+        },
       },
       {
         key: 'taxRate',
         width: 'auto',
         align: 'right',
-        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: true },
+        format: {
+          weight: 'regular',
+          size: 'normal',
+          decimals: null,
+          showUnit: true,
+          italic: false,
+          underline: false,
+        },
       },
       {
         key: 'tariff',
         width: 'auto',
         align: 'left',
-        format: { weight: 'regular', size: 'normal', decimals: null, showUnit: false },
+        format: {
+          weight: 'regular',
+          size: 'normal',
+          decimals: null,
+          showUnit: false,
+          italic: false,
+          underline: false,
+        },
       },
     ]);
     expect(parsed.document.description).toEqual({ parts: ['summary', 'place'], separator: ' · ' });

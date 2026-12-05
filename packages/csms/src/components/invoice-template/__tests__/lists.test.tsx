@@ -57,7 +57,7 @@ describe('BlockList', () => {
 describe('ColumnList', () => {
   it('removes any column and adds another at the end', () => {
     const onChange = vi.fn();
-    render(<ColumnList document={doc()} onChange={onChange} />);
+    render(<ColumnList document={doc()} onChange={onChange} language="en" />);
     const net = within(screen.getByTestId('invoice-column-net')).getByRole('checkbox');
     expect(net).toHaveProperty('disabled', false);
     fireEvent.click(net);
@@ -71,7 +71,7 @@ describe('ColumnList', () => {
 
   it('removes the unit price column', () => {
     const onChange = vi.fn();
-    render(<ColumnList document={doc()} onChange={onChange} />);
+    render(<ColumnList document={doc()} onChange={onChange} language="en" />);
     fireEvent.click(within(screen.getByTestId('invoice-column-unitPrice')).getByRole('checkbox'));
     const next = onChange.mock.calls[0]?.[0] as InvoiceTemplateDocument;
     expect(next.columns.map((c) => c.key)).not.toContain('unitPrice');
@@ -93,7 +93,7 @@ describe('ColumnList', () => {
         'station',
       ] as const
     ).map(defaultInvoiceColumn);
-    render(<ColumnList document={full} onChange={vi.fn()} />);
+    render(<ColumnList document={full} onChange={vi.fn()} language="en" />);
     expect(screen.getByText('invoiceTemplates.columnsMax')).toBeTruthy();
     const evse = within(screen.getByTestId('invoice-column-evse')).getByRole('checkbox');
     expect(evse).toHaveProperty('disabled', true);

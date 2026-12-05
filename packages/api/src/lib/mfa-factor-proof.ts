@@ -168,10 +168,17 @@ export function lastFactorProofKindsOf(account: ProofAccount): FactorProofKind[]
 }
 
 /**
- * What a proof is for: adding a factor, removing one, or confirming an account
- * change that grants lasting access (`confirm`: the kinds of `add`).
+ * What a proof is for: adding a factor, removing one, confirming an account
+ * change that grants lasting access (`confirm`: the kinds of `add`), or a
+ * driver deleting the own account (`delete_account`: the kinds of `remove`,
+ * and a code or passkey challenge prepared for the deletion only, review LA-I6).
  */
-export type FactorProofPurpose = 'add' | 'remove' | 'confirm';
+export type FactorProofPurpose = 'add' | 'remove' | 'confirm' | 'delete_account';
+
+/** Purposes whose proof is a factor or a recovery code, never the password alone. */
+function takesLastFactorProof(purpose: FactorProofPurpose): boolean {
+  return purpose === 'remove' || purpose === 'delete_account';
+}
 
 /** The factors and password of an account, as the proof rules read them. */
 export interface ProofAccount {
@@ -241,7 +248,7 @@ export async function factorProofKinds(
 ): Promise<FactorProofKind[]> {
   const proofAccount = await proofAccountOf(account);
   if (proofAccount == null) return [];
-  return purpose === 'remove'
+  return takesLastFactorProof(purpose)
     ? lastFactorProofKindsOf(proofAccount)
     : factorProofKindsOf(proofAccount);
 }
@@ -303,7 +310,7 @@ function refusal(
 }
 
 function proofMissingMessage(kinds: FactorProofKind[], purpose: FactorProofPurpose): string {
-  if (purpose === 'remove') {
+  if (takesLastFactorProof(purpose)) {
     return holdsFactor(kinds)
       ? 'Confirm with a factor you have or a recovery code'
       : 'Confirm with your current password';
@@ -337,8 +344,12 @@ export async function checkFactorProof(
   if (proofAccount == null) {
     return refusal('VALIDATION_ERROR', 'This account cannot confirm the change', []);
   }
-  const kinds =
-    purpose === 'remove' ? lastFactorProofKindsOf(proofAccount) : factorProofKindsOf(proofAccount);
+  const kinds = takesLastFactorProof(purpose)
+    ? lastFactorProofKindsOf(proofAccount)
+    : factorProofKindsOf(proofAccount);
+  // A deletion takes only a code or passkey challenge prepared for the deletion,
+  // so the email the driver gets names the action it confirms.
+  const preparedFor = purpose === 'delete_account' ? 'delete_account' : 'proof';
   // Fail closed: an account without a factor, password or SSO sign-in (an SSO
   // account after SSO was turned off) has nothing to prove itself with.
   if (kinds.length === 0) {
@@ -418,7 +429,7 @@ export async function checkFactorProof(
       const result = await verifyMfaChallenge(client, proof.challengeId, proof.code, {
         ...account,
         method: proofAccount.mfaMethod ?? '',
-        purpose: 'proof',
+        purpose: preparedFor,
         destination: mfaCodeDestination(proofAccount.mfaMethod, {
           phone: proofAccount.phone ?? null,
         }),
@@ -459,7 +470,8 @@ export async function checkFactorProof(
       const credential = proof.credential as unknown as AuthenticationResponseJSON;
       const challenge = responseChallenge(credential);
       const record = challenge != null ? await takeWebauthnChallenge(challenge) : null;
-      if (challenge == null || !isChallengeFor(record, 'factor_add', account)) {
+      const challengePurpose = preparedFor === 'delete_account' ? 'delete_account' : 'factor_add';
+      if (challenge == null || !isChallengeFor(record, challengePurpose, account)) {
         return refusal(
           'WEBAUTHN_CHALLENGE_EXPIRED',
           'The passkey request expired or was already used',

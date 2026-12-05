@@ -1347,7 +1347,7 @@
     "simulator": "模拟器",
     "isSimulator": "模拟充电桩",
     "adoptSimulatorTitle": "标记为模拟器充电站？",
-    "adoptSimulatorDescription": "{{stationId}} 是真实充电站。标记为模拟器充电站后，模拟器将使用新密码以 {{stationId}} 的身份连接，真实充电站将无法再连接，并且此处会接受模拟器测试司机的 RFID 卡。仅对未投入使用的充电站执行此操作。",
+    "adoptSimulatorDescription": "{{stationId}} 是真实充电桩。标记为模拟器充电桩后，模拟器将使用新密码以 {{stationId}} 的身份连接，真实充电桩将无法再连接，并且此处会接受模拟器测试驾驶员的 RFID 卡。仅对未投入使用的充电桩执行此操作。",
     "adoptSimulatorConfirm": "标记为模拟器",
     "isSimulatorHelp": "模拟充电桩由充电桩模拟器加载用于测试。",
     "usesUnits": "此充电桩有多个物理单元",
@@ -2190,7 +2190,42 @@
     "distanceUnitHelp": "用于驾驶员门户和应用中的距离。",
     "timezoneHelp": "用于驾驶员门户、应用和通知中的时间。",
     "simulatorOnly": "仅限模拟器",
-    "simulatorOnlyHint": "模拟器测试驾驶员：其 RFID 卡只能在模拟充电桩充电，不能在真实充电桩或合作伙伴网络充电。"
+    "simulatorOnlyHint": "模拟器测试驾驶员：其 RFID 卡只能在模拟充电桩充电，不能在真实充电桩或合作伙伴网络充电。",
+    "legal": {
+      "tab": "法律",
+      "title": "法律文件",
+      "document": "文件",
+      "currentVersion": "当前版本",
+      "lastAnswer": "最近答复",
+      "status": "状态",
+      "notPublished": "未发布",
+      "never": "从未",
+      "answer": {
+        "accepted": "于 {{time}} 接受了第 {{number}} 版",
+        "acknowledged": "于 {{time}} 确认了第 {{number}} 版"
+      },
+      "owed": "待处理",
+      "notRequired": "无需处理",
+      "archived": "已归档",
+      "upToDate": "已是最新",
+      "history": "接受记录",
+      "time": "时间",
+      "version": "版本",
+      "kind": "答复",
+      "channel": "渠道",
+      "ipAddress": "IP 地址",
+      "userAgent": "用户代理",
+      "noHistory": "该驾驶员尚未接受或确认任何版本。",
+      "kinds": {
+        "accepted": "已接受",
+        "acknowledged": "已确认"
+      },
+      "channels": {
+        "registration": "注册",
+        "portal": "驾驶员门户",
+        "app": "移动应用"
+      }
+    }
   },
   "transactions": {
     "title": "交易记录",
@@ -2434,7 +2469,8 @@
         "invoiceTemplates": "发票模板"
       },
       "aiUsage": "AI 用量",
-      "aiMcp": "MCP 访问"
+      "aiMcp": "MCP 访问",
+      "legalDocuments": "法律文件"
     },
     "securityTab": "安全",
     "mfaTitle": "多重身份验证",
@@ -2616,7 +2652,7 @@
     "noVehicleResults": "未找到车辆",
     "addVehicleNote": "添加车辆时会同时将其所属驾驶员添加到车队。",
     "addDriverNote": "添加驾驶员时会同时将其车辆添加到车队。",
-    "addDriverNeedsPayments": "此车队按账户向成员计费，因此直接添加司机需要“支付”写入权限。您仍可以邀请司机。",
+    "addDriverNeedsPayments": "此车队按账户向成员计费，因此直接添加驾驶员需要“支付”写入权限。您仍可以邀请驾驶员。",
     "changePricingGroup": "更改",
     "bulkReservations": "批量预约",
     "newBulkReservation": "新建批量预约",
@@ -4059,12 +4095,9 @@
     "sentryEnvironment": "环境",
     "sentryEnvironmentHint": "发送到 Sentry 的环境名称（例如 production、staging）。",
     "sentrySaveFailed": "保存 Sentry 设置失败。",
-    "content": "内容",
     "privacyPolicy": "隐私政策",
     "termsOfService": "服务条款",
     "language": "语言",
-    "contentSaved": "内容已保存。",
-    "contentSaveFailed": "内容保存失败。",
     "payment": "支付",
     "paymentSubTabStripe": "Stripe",
     "paymentSubTabSiteConfigs": "充电站配置",
@@ -4843,6 +4876,7 @@
       "security.FactorRemoved": "已移除登录方式",
       "security.RecoveryCodesRegenerated": "新的恢复码",
       "security.RecoveryCodeUsed": "已使用恢复码",
+      "security.DataExported": "账户数据已下载",
       "security.PhoneChanged": "手机号码已更改",
       "security.EmailChanged": "邮箱地址已更改",
       "security.ApiKeyCreated": "已创建 API 密钥",
@@ -5066,6 +5100,9 @@
     "DRIVER_NOT_FOUND": "未找到驾驶员",
     "DRIVER_ERASED": "驾驶员数据已被清除",
     "DRIVER_HAS_ACTIVE_SESSION": "驾驶员有正在进行的充电会话",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "仍有未完成的付款。请在付款结算后重试。",
+    "DRIVER_HAS_UNPAID_BALANCE": "您有未支付的发票。请在删除账户前付款。",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "您有部分费用尚未结清。请在付清后再删除账户。",
     "DRIVER_INACTIVE": "驾驶员已停用",
     "DUPLICATE_ALERT_RULE": "此组件和变量的告警规则已存在",
     "DUPLICATE_API_KEY_NAME": "已存在同名的 API 密钥",
@@ -5475,7 +5512,15 @@
     "INVOICE_TEMPLATE_IN_USE": "该发票模板是默认模板、系统模板或已分配给车队或驾驶员，无法归档。",
     "INVOICE_LETTERHEAD_REJECTED": "信笺被拒绝。请上传一到两页 A4 的 PDF，不得包含表单、链接、脚本、附件或加密。",
     "INVOICE_LETTERHEAD_TOO_LARGE": "信笺 PDF 超过 2 MB。",
-    "FLEET_REVERSE_CHARGE_LOCKED": "此车队已开启反向征收，只有运营方可以更改其账单国家或增值税号。"
+    "FLEET_REVERSE_CHARGE_LOCKED": "此车队已开启反向征收，只有运营方可以更改其账单国家或增值税号。",
+    "LEGAL_DOCUMENT_ARCHIVED": "该法律文件已归档。请先恢复后再修改。",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "您打开此草稿后，另一位用户更改了它。请重新加载草稿，然后再次进行更改。",
+    "LEGAL_ACCEPTANCE_REQUIRED": "请接受或确认法律文件后继续。",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "暂时无法检查法律文件，请稍后重试。",
+    "LEGAL_DOCUMENT_VERSION_STALE": "该文件已发布新版本，请阅读后重新确认。",
+    "LEGAL_DOCUMENT_LIMIT": "最多可有 20 份有效的法律文件。请先归档一份。",
+    "LEGAL_DOCUMENT_NOT_FOUND": "未找到法律文件。",
+    "LEGAL_DOCUMENT_SYSTEM": "服务条款和隐私政策不能归档或重命名。"
   },
   "logs": {
     "title": "日志",
@@ -7170,7 +7215,18 @@
       "archived": "已归档",
       "default_changed": "默认已更改",
       "restored": "已恢复",
-      "revision_created": "已保存版本"
+      "revision_created": "已保存版本",
+      "draft_discarded": "已放弃草稿",
+      "draft_saved": "已保存草稿",
+      "requirement_changed": "已更改要求",
+      "version_published": "已发布版本",
+      "document_created": "已添加文件",
+      "document_renamed": "已重命名文件",
+      "document_reordered": "已更改文件顺序",
+      "document_archived": "已归档文件",
+      "document_unarchived": "已取消归档文件",
+      "legal_accepted": "已接受法律文件",
+      "data_exported": "已导出数据"
     },
     "entities": {
       "site": "充电站",
@@ -7211,7 +7267,8 @@
       "payment_terminal": "支付终端",
       "vehicle_departure": "车辆出发",
       "depot_system": "巴士车场系统",
-      "invoice_template": "发票模板"
+      "invoice_template": "发票模板",
+      "legal_document": "法律文件"
     },
     "actors": {
       "operator": "运营商",
@@ -8866,9 +8923,20 @@
     "font": "字体",
     "fonts": {
       "helvetica": "Helvetica",
-      "notoSans": "Noto Sans"
+      "notoSans": "Noto Sans",
+      "inter": "Inter",
+      "roboto": "Roboto",
+      "openSans": "Open Sans",
+      "ibmPlexSans": "IBM Plex Sans",
+      "notoSerif": "Noto Serif",
+      "sourceSerif4": "Source Serif 4",
+      "merriweather": "Merriweather"
     },
-    "fontHelp": "Noto Sans 还可打印扩展拉丁、希腊和西里尔字母。中文发票始终使用 Noto Sans CJK。",
+    "fontGroups": {
+      "sansSerif": "无衬线",
+      "serif": "衬线"
+    },
+    "fontHelp": "Helvetica 仅打印西欧字母。其他所有字体还可打印扩展拉丁、希腊和西里尔字母。Merriweather 没有希腊字母，因此希腊文以 Noto Sans 打印。中文发票始终使用 Noto Sans CJK。",
     "numberFormat": "数字格式",
     "numberFormats": {
       "language": "与发票语言一致",
@@ -8963,6 +9031,15 @@
     },
     "showColumn": "打印 {{name}}",
     "language": "发票语言",
+    "languagePicker": {
+      "title": "发票语言",
+      "help": "标签、文本、列标题和实时预览显示此语言。切换时会保留所有语言的更改，保存时会保存所有语言。",
+      "problems_other": "{{count}} 个问题",
+      "warnings_other": "{{count}} 个警告",
+      "marked": "{{language}}（{{issues}}）",
+      "otherProblems": "其他发票语言也需要修正：{{languages}}。请在编辑器顶部选择该语言。",
+      "otherWarnings": "其他发票语言也有警告：{{languages}}。"
+    },
     "languages": {
       "en": "英语",
       "de": "德语",
@@ -8993,6 +9070,7 @@
     },
     "saveFailed": "无法保存模板。",
     "problemsTitle": "保存前请修正",
+    "previewProblemsTitle": "实时预览发现了会导致无法保存的问题",
     "warningsTitle": "请检查",
     "codes": {
       "seller_details_need_letterhead": "只有设置了信笺，开票方信息才能交由信笺打印。",
@@ -9114,7 +9192,7 @@
       "summary": "宽度 {{width}}，{{align}}",
       "width": "宽度",
       "widthAuto": "自动",
-      "widthHelp": "“自动”保持标准宽度。1 到 10 的宽度按权重分配表格：宽度为 4 的列是宽度为 2 的列的两倍。只要有一列设置了宽度，每个“自动”列都按其标准权重计算。",
+      "widthHelp": "“自动”使列宽适应其标题和发票上最宽数值中较宽的一个。1 到 10 的宽度按权重分配“自动”列剩余的空间：宽度为 4 的列是宽度为 2 的列的两倍。",
       "narrower": "更窄",
       "wider": "更宽",
       "resetWidth": "自动宽度",
@@ -9126,6 +9204,10 @@
       },
       "bold": "粗体",
       "boldHelp": "勾选此项后，该列的单元格以粗体打印。",
+      "italic": "斜体",
+      "italicHelp": "勾选此项后，该列的单元格以斜体打印。中文字体没有斜体，因此中文发票以正体打印。",
+      "underline": "下划线",
+      "underlineHelp": "勾选此项后，为该列单元格的文本添加下划线。",
       "size": "文字大小",
       "sizes": {
         "normal": "正常",
@@ -9248,6 +9330,123 @@
     "exemptionNoteMissing": {
       "title": "缺少免税说明",
       "body": "有一个有效资费按 0 % 税率计费，而以下模板开具的发票至少在一种语言中缺少其发票规则要求的免税说明：{{templates}}。发票仍会开具，并且每张都会触发运营商告警。请打开每个模板，并在每种发票语言中添加该说明。"
+    }
+  },
+  "legalDocuments": {
+    "tab": "法律文件",
+    "description": "驾驶员在门户和应用中看到的法律文件：服务条款、隐私政策以及您添加的文件。每次发布都会添加一个新版本，已发布的版本永不更改。",
+    "documents": {
+      "title": "文件",
+      "add": "添加文件",
+      "addTitle": "添加文件",
+      "nameEnglish": "名称（英语）",
+      "nameIn": "名称（{{language}}）",
+      "namesHelp": "使用没有名称的语言阅读的驾驶员会看到英语名称。",
+      "key": "键",
+      "keyHelp": "键是公开页面 {{path}} 的地址。保存后永不更改。请使用小写字母和数字，单词之间用单个连字符或下划线分隔。",
+      "keyInvalid": "请使用 2 到 48 个小写字母和数字，以字母开头，单词之间用单个连字符或下划线分隔。",
+      "keyReserved": "此键是服务条款或隐私政策页面的地址。请选择其他键。",
+      "keyTaken": "另一份文件（包括已归档的文件）已在使用此键。请选择其他键。",
+      "nameRequired": "请输入英语名称。",
+      "nameTooLong": "{{language}} 名称过长。最多使用 100 个字符。",
+      "currentVersion": "当前版本",
+      "notPublished": "未发布",
+      "draftBadge": "草稿",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "archive": "归档",
+      "archiveTitle": "归档文件",
+      "archiveDescription": "驾驶员将不再看到\"{{document}}\"，也不会被要求接受或确认已阅读。其版本和驾驶员的回应将被保留，您之后可以取消归档。",
+      "archivedTitle": "已归档的文件",
+      "archivedCount_one": "{{count}} 份文件",
+      "archivedCount_other": "{{count}} 份文件",
+      "unarchive": "取消归档",
+      "unarchiveTitle": "取消归档文件",
+      "unarchiveDescription": "\"{{document}}\"将回到顺序的最后，驾驶员将再次看到它及其版本和回应。",
+      "limitReached": "最多可有 20 份有效文件。请先归档一份文件，再添加新文件。",
+      "allDocuments": "所有文件",
+      "rename": "重命名",
+      "renameTitle": "重命名文件",
+      "archivedNotice": "此文件已归档。驾驶员看不到它，也不会被询问。其版本保留在此处供您存档。"
+    },
+    "current": {
+      "none": "尚未发布任何版本。在您发布版本之前，驾驶员看到的是内置模板。",
+      "noneCustom": "尚未发布任何版本。在您发布版本之前，驾驶员看不到此文件。",
+      "published": "版本 {{number}}，由 {{name}} 于 {{time}} 发布"
+    },
+    "requirement": {
+      "title": "驾驶员要求",
+      "label": "驾驶员必须",
+      "options": {
+        "none": "仅显示",
+        "acknowledge": "确认已阅读",
+        "accept": "接受"
+      },
+      "help": {
+        "none": "驾驶员可以阅读该文件，但从不会被要求接受或确认已阅读。",
+        "acknowledge": "驾驶员在使用门户或应用之前确认已阅读该文件。",
+        "accept": "驾驶员在使用门户或应用之前同意该文件。"
+      },
+      "confirmTitle": "更改驾驶员要求",
+      "confirmDescription": "要求将变为\"{{requirement}}\"。所有尚未回应当前版本的驾驶员，以及现在必须接受但仅确认已阅读的驾驶员，都会被询问。",
+      "confirm": "更改要求",
+      "defaultHelp": "每份文件均从\"{{none}}\"开始：新安装和升级时的两份内置文件，以及您添加的每份文件。切换为\"{{acknowledge}}\"或\"{{accept}}\"后，驾驶员将在下次登录或启动应用时被询问。"
+    },
+    "editor": {
+      "title": "草稿",
+      "draftSaved": "草稿已于 {{time}} 保存。在您发布之前，驾驶员看不到它。",
+      "noDraft": "没有已保存的草稿。编辑器从当前版本开始。",
+      "fallbackEnglish": "此语言没有文本。使用此语言阅读的驾驶员会看到英文文本。",
+      "saveDraft": "保存草稿",
+      "discardDraft": "放弃草稿",
+      "publish": "发布",
+      "englishRequired": "发布前请添加英文文本。每种没有文本的语言都会显示英文文本。",
+      "reload": "重新加载草稿",
+      "discardTitle": "放弃草稿",
+      "discardDescription": "已保存的草稿将被删除。已发布的版本不会更改。"
+    },
+    "publish": {
+      "title": "发布版本",
+      "description": "发布{{document}}的版本 {{version}}。",
+      "changeNote": "变更说明",
+      "changeNoteHelp": "说明更改了什么。该说明显示在版本历史中。",
+      "renewal": "驾驶员",
+      "renewalRequired": "驾驶员必须重新接受",
+      "renewalMinor": "小改动，不询问驾驶员",
+      "confirm": "发布"
+    },
+    "impact": {
+      "minor": "不会询问驾驶员。新文本立即适用于所有驾驶员。",
+      "driversAsked_other": "{{formatted}} 位活跃驾驶员将在下次登录或启动应用时被要求接受或确认已阅读此文件。",
+      "countFailed": "无法加载将被询问的驾驶员数量。",
+      "blocked": "在他们回应之前，门户和应用对他们保持锁定。使用 RFID 卡充电不受影响。",
+      "irreversible": "此操作无法撤消。以后的版本只能用新版本替换它。"
+    },
+    "versions": {
+      "title": "版本",
+      "version": "版本",
+      "versionNumber": "版本 {{number}}",
+      "publishedAt": "发布时间",
+      "publishedBy": "发布者",
+      "renewal": "驾驶员",
+      "renewalRequired": "重新询问",
+      "renewalMinor": "小改动",
+      "changeNote": "变更说明",
+      "empty": "尚未发布任何版本。",
+      "system": "系统",
+      "acceptedDrivers": "接受人数"
+    },
+    "version": {
+      "title": "{{document}}，版本 {{number}}"
+    },
+    "placeholders": {
+      "templateShown": "尚未发布任何版本。公开页面显示内置模板，在您发布版本之前，不会要求驾驶员接受任何内容。",
+      "unpublished": "尚未发布任何版本。在您发布版本之前，驾驶员看不到此文件，也不会被要求接受任何内容。",
+      "inCurrent": "已发布的版本仍包含模板占位符：{{placeholders}}。请替换为您的公司信息并发布新版本。",
+      "inDraft": "草稿仍包含模板占位符：{{placeholders}}。请在发布前替换。",
+      "publishWarning": "文本仍包含以下模板占位符，驾驶员将看到原样文字。",
+      "confirm": "带占位符发布",
+      "confirmRequired": "请确认要发布这些占位符，或先替换它们。"
     }
   }
 }

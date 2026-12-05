@@ -20,6 +20,7 @@ const { handlers, mocks } = vi.hoisted(() => ({
     clearSimCaches: vi.fn(),
     clearDriverRfidSelfServiceCache: vi.fn(),
     clearAiSettingsCache: vi.fn(),
+    clearLegalVersionsCache: vi.fn(),
   },
 }));
 
@@ -41,6 +42,7 @@ vi.mock('@evtivity/database', () => ({
   clearSystemSettingsCache: mocks.clearSystemSettingsCache,
   clearDriverRfidSelfServiceCache: mocks.clearDriverRfidSelfServiceCache,
   clearAiSettingsCache: mocks.clearAiSettingsCache,
+  clearLegalVersionsCache: mocks.clearLegalVersionsCache,
 }));
 vi.mock('../middleware/rbac.js', () => ({
   clearPermissionCacheLocal: mocks.clearPermissionCacheLocal,
@@ -107,6 +109,13 @@ describe('startCacheInvalidateListener', () => {
 
     expect(mocks.clearAiSettingsCache).toHaveBeenCalledTimes(1);
     expect(mocks.clearDriverRfidSelfServiceCache).not.toHaveBeenCalled();
+  });
+
+  it('drops the cached legal document versions on legal_documents', async () => {
+    await deliver({ kind: 'legal_documents' });
+
+    expect(mocks.clearLegalVersionsCache).toHaveBeenCalledTimes(1);
+    expect(mocks.clearAiSettingsCache).not.toHaveBeenCalled();
   });
 
   it('clears one user entry for a per-user kind', async () => {

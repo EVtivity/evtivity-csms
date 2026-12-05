@@ -72,6 +72,30 @@ describe('StyleFields', () => {
     expect(screen.queryByTestId('accent-contrast-error')).toBeNull();
   });
 
+  it('lists every font, the sans-serif and serif families in their own groups', () => {
+    const { onChange } = renderFields();
+    const select = screen.getByLabelText('invoiceTemplates.font');
+    const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => ({
+      label: g.label,
+      fonts: Array.from(g.querySelectorAll('option')).map((o) => o.value),
+    }));
+    expect(groups).toEqual([
+      {
+        label: 'invoiceTemplates.fontGroups.sansSerif',
+        fonts: ['helvetica', 'notoSans', 'inter', 'roboto', 'openSans', 'ibmPlexSans'],
+      },
+      {
+        label: 'invoiceTemplates.fontGroups.serif',
+        fonts: ['notoSerif', 'sourceSerif4', 'merriweather'],
+      },
+    ]);
+    expect(select.querySelector('option[value="sourceSerif4"]')?.textContent).toBe(
+      'invoiceTemplates.fonts.sourceSerif4',
+    );
+    fireEvent.change(select, { target: { value: 'merriweather' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ font: 'merriweather' }));
+  });
+
   it('shows the number format on an example amount', () => {
     renderFields({ numberFormat: 'apostropheDot' });
     expect(screen.getByTestId('number-format-example').textContent).toContain("1'234.56");

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import {
   MAX_SESSION_TABLE_COLUMNS,
   MIN_SESSION_TABLE_COLUMNS,
@@ -27,6 +28,8 @@ import { moveItem } from './move-item';
 interface Props {
   document: InvoiceTemplateDocument;
   onChange: (document: InvoiceTemplateDocument) => void;
+  /** The invoice language the editor edits: the captions show in it. */
+  language: InvoiceLanguage;
   disabled?: boolean;
 }
 
@@ -41,7 +44,12 @@ function newColumn(key: InvoiceTableColumnKey): InvoiceTableColumn {
  * down, width, alignment, format and captions under Format), then the others.
  * Locked columns cannot be unchecked; 2 to 10 print.
  */
-export function ColumnList({ document, onChange, disabled = false }: Props): React.JSX.Element {
+export function ColumnList({
+  document,
+  onChange,
+  language,
+  disabled = false,
+}: Props): React.JSX.Element {
   const { t } = useTranslation();
   const chosen = document.columns;
   const chosenKeys = chosen.map((c) => c.key);
@@ -123,6 +131,7 @@ export function ColumnList({ document, onChange, disabled = false }: Props): Rea
               document={document}
               column={column}
               onChange={onChange}
+              language={language}
               disabled={disabled}
             />
           </Collapsible>

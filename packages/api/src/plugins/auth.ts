@@ -13,6 +13,7 @@ import { hashToken } from '../lib/token-hash.js';
 import { authRequestOrigin } from '../lib/auth-audit.js';
 import { getDriverSessionState } from '../lib/driver-active.js';
 import { getUserSessionState } from '../lib/user-active.js';
+import { legalAcceptanceRejection } from '../lib/legal-acceptance-gate.js';
 import { isAiToolRequest } from '../services/ai/tools/execute.js';
 import { readSignedCookie, type SignedCookieRead } from '../lib/auth-cookies.js';
 
@@ -410,6 +411,16 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
     if (rejection != null) {
       const { status, ...body } = rejection;
       await reply.status(status).send(body);
+      return;
+    }
+    // Every driver route also waits for the legal documents to be answered,
+    // except the allow list (legal-acceptance-gate.ts).
+    const legal = await legalAcceptanceRejection(
+      request,
+      (request.user as DriverJwtPayload).driverId,
+    );
+    if (legal != null) {
+      await reply.status(legal.status).send(legal.body);
       return;
     }
     request.driverAuthSource = hasAuthHeader ? 'bearer' : 'cookie';

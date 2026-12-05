@@ -3,8 +3,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { PreviewError, useLivePdf } from '../use-live-pdf';
-import type { LivePdfRequest } from '../use-live-pdf';
+import { PreviewError, fetchPreviewPdf, previewProblems, useLivePdf } from '../use-live-pdf';
+import type { LivePdfRequest, PreviewPdf } from '../use-live-pdf';
+
+function rendered(bytes: number[], problems: string[] = []): PreviewPdf {
+  return { pdf: new Uint8Array(bytes), problems };
+}
 
 const request = (n: number): LivePdfRequest => ({
   document: { n },
@@ -27,8 +31,8 @@ async function flush(ms: number): Promise<void> {
 
 describe('useLivePdf', () => {
   it('renders 800 ms after the last change, only the latest draft', async () => {
-    const fetcher = vi.fn<(r: LivePdfRequest) => Promise<Uint8Array>>(() =>
-      Promise.resolve(new Uint8Array([1])),
+    const fetcher = vi.fn<(r: LivePdfRequest) => Promise<PreviewPdf>>(() =>
+      Promise.resolve(rendered([1])),
     );
     const { result, rerender } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
       initialProps: { r: request(1) },
@@ -49,10 +53,10 @@ describe('useLivePdf', () => {
     const signals: AbortSignal[] = [];
     const fetcher = vi.fn(
       (_r: LivePdfRequest, signal: AbortSignal) =>
-        new Promise<Uint8Array>((resolve) => {
+        new Promise<PreviewPdf>((resolve) => {
           signals.push(signal);
           setTimeout(() => {
-            resolve(new Uint8Array([signals.length]));
+            resolve(rendered([signals.length]));
           }, 1000);
         }),
     );
@@ -66,10 +70,10 @@ describe('useLivePdf', () => {
     expect(result.current.pdf).toEqual(new Uint8Array([2]));
   });
 
-  it('keeps the last good PDF and shows the error of a failed render', async () => {
+  it('keeps the last good PDF, clears its width problems and shows the error of a failed render', async () => {
     const fetcher = vi
-      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<Uint8Array>>()
-      .mockResolvedValueOnce(new Uint8Array([7]))
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
+      .mockResolvedValueOnce(rendered([7], ['column_too_narrow:net']))
       .mockRejectedValueOnce(new PreviewError(400, { code: 'VALIDATION_ERROR' }, null));
     const { result, rerender } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
       initialProps: { r: request(1) },
@@ -78,15 +82,16 @@ describe('useLivePdf', () => {
     rerender({ r: request(2) });
     await flush(800);
     expect(result.current.pdf).toEqual(new Uint8Array([7]));
+    expect(result.current.problems).toEqual([]);
     expect(result.current.error).toBeInstanceOf(PreviewError);
     expect(result.current.isUpdating).toBe(false);
   });
 
   it('waits for Retry-After after a 429', async () => {
     const fetcher = vi
-      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<Uint8Array>>()
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
       .mockRejectedValueOnce(new PreviewError(429, { code: 'RATE_LIMITED' }, 5))
-      .mockResolvedValue(new Uint8Array([1]));
+      .mockResolvedValue(rendered([1]));
     const { rerender } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
       initialProps: { r: request(1) },
     });
@@ -105,5 +110,72 @@ describe('useLivePdf', () => {
     await flush(2000);
     expect(fetcher).not.toHaveBeenCalled();
     expect(result.current.isUpdating).toBe(false);
+  });
+
+  it('clears the width problems when the request turns null', async () => {
+    const fetcher = vi
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
+      .mockResolvedValueOnce(rendered([1], ['column_too_narrow:net']));
+    const initialProps: { r: LivePdfRequest | null } = { r: request(1) };
+    const { result, rerender } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
+      initialProps,
+    });
+    await flush(800);
+    expect(result.current.problems).toEqual(['column_too_narrow:net']);
+    rerender({ r: null });
+    await flush(800);
+    expect(result.current.problems).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces the width problems with those of the next render', async () => {
+    const fetcher = vi
+      .fn<(r: LivePdfRequest, s: AbortSignal) => Promise<PreviewPdf>>()
+      .mockResolvedValueOnce(rendered([1], ['column_too_narrow:net']))
+      .mockResolvedValueOnce(rendered([2]));
+    const { result, rerender } = renderHook(({ r }) => useLivePdf(r, { fetcher }), {
+      initialProps: { r: request(1) },
+    });
+    expect(result.current.problems).toEqual([]);
+    await flush(800);
+    expect(result.current.problems).toEqual(['column_too_narrow:net']);
+    rerender({ r: request(2) });
+    await flush(800);
+    expect(result.current.problems).toEqual([]);
+  });
+});
+
+describe('previewProblems', () => {
+  it('reads the comma separated codes of the header', () => {
+    expect(previewProblems('column_too_narrow:net,column_too_narrow:custom')).toEqual([
+      'column_too_narrow:net',
+      'column_too_narrow:custom',
+    ]);
+    expect(previewProblems('')).toEqual([]);
+    expect(previewProblems(null)).toEqual([]);
+  });
+});
+
+describe('fetchPreviewPdf', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the PDF bytes with the width problems of the header', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(new Uint8Array([37, 80]), {
+          status: 200,
+          headers: {
+            'content-type': 'application/pdf',
+            'x-invoice-template-problems': 'column_too_narrow:net',
+          },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await fetchPreviewPdf(request(1), new AbortController().signal);
+    expect(result.pdf).toEqual(new Uint8Array([37, 80]));
+    expect(result.problems).toEqual(['column_too_narrow:net']);
   });
 });

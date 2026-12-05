@@ -4,7 +4,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -35,7 +34,6 @@ import { PrepaidSettings } from '../PrepaidSettings';
 import { FleetCreditReservationSettings } from '../FleetCreditReservationSettings';
 import { ReservationSettings } from '../ReservationSettings';
 import { SecurityRecaptchaSettings } from '../SecurityRecaptchaSettings';
-import { ContentSettings } from '../ContentSettings';
 
 type Settings = Record<string, unknown>;
 type Card = React.ComponentType<{ settings: Settings | undefined }>;
@@ -181,40 +179,5 @@ describe.each(cases)('$name settings card on a settings reload', (c) => {
     expect(field(c.id).value).toBe(c.shown(c.savedStored));
     reload(c.stored(40));
     expect(field(c.id).value).toBe(c.shown(40));
-  });
-});
-
-describe('Content settings on a reload of the document', () => {
-  function renderContent() {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <MemoryRouter>
-        <QueryClientProvider client={client}>
-          <ContentSettings />
-        </QueryClientProvider>
-      </MemoryRouter>,
-    );
-    return client;
-  }
-
-  async function reloadPrivacy(client: QueryClient, html: string): Promise<void> {
-    get.mockResolvedValue({ html });
-    await client.refetchQueries({ queryKey: ['settings', 'content.privacyPolicy', 'en'] });
-  }
-
-  it('keeps unsaved text while dirty and takes new text while clean', async () => {
-    get.mockResolvedValue({ html: '<p>v1</p>' });
-    const client = renderContent();
-    const editor = await screen.findByTestId('wysiwyg');
-    await waitFor(() => {
-      expect((editor as HTMLTextAreaElement).value).toBe('<p>v1</p>');
-    });
-    await reloadPrivacy(client, '<p>v2</p>');
-    await waitFor(() => {
-      expect((editor as HTMLTextAreaElement).value).toBe('<p>v2</p>');
-    });
-    fireEvent.change(editor, { target: { value: '<p>mine</p>' } });
-    await reloadPrivacy(client, '<p>v3</p>');
-    expect((editor as HTMLTextAreaElement).value).toBe('<p>mine</p>');
   });
 });

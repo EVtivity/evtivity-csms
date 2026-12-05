@@ -40,6 +40,16 @@ describe('dedicated-route settings', () => {
     expect(PAYMENT_TERMINAL_SETTING_KEY_LIST.filter((k) => k.endsWith('Enc'))).toHaveLength(3);
   });
 
+  it('refuses the removed legal content keys: the texts are published through /v1/legal-documents', () => {
+    for (const key of [
+      'content.termsOfService.en',
+      'content.privacyPolicy.zh-TW',
+      'content.anyOther',
+    ]) {
+      expect(isDedicatedRouteSetting(key), key).toBe(true);
+    }
+  });
+
   it('keeps general settings on the generic routes', () => {
     expect(isDedicatedRouteSetting('company.name')).toBe(false);
     expect(isDedicatedRouteSetting('payments.provider')).toBe(false);

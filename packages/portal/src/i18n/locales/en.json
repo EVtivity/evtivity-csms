@@ -719,7 +719,10 @@
     "DRIVER_CREATE_FAILED": "Failed to create driver",
     "DRIVER_NOT_FOUND": "Driver not found",
     "DRIVER_ERASED": "The driver was erased",
-    "DRIVER_HAS_ACTIVE_SESSION": "The driver has an active charging session",
+    "DRIVER_HAS_ACTIVE_SESSION": "You have a charging session in progress. Try again once it has ended.",
+    "DRIVER_HAS_OPEN_PAYMENT_HOLD": "A payment is still open. Try again once it is settled.",
+    "DRIVER_HAS_UNPAID_BALANCE": "You have an unpaid invoice. Pay it before you delete your account.",
+    "DRIVER_HAS_UNSETTLED_CHARGES": "Some of your charges are not settled yet. Delete your account once they are paid.",
     "DRIVER_INACTIVE": "Driver is inactive",
     "DUPLICATE_ALERT_RULE": "An alert rule for this component and variable already exists",
     "DUPLICATE_API_KEY_NAME": "An API key with this name already exists",
@@ -1128,7 +1131,15 @@
     "INVOICE_TEMPLATE_IN_USE": "The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.",
     "INVOICE_LETTERHEAD_REJECTED": "The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.",
     "INVOICE_LETTERHEAD_TOO_LARGE": "The letterhead PDF is larger than 2 MB.",
-    "FLEET_REVERSE_CHARGE_LOCKED": "Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID."
+    "FLEET_REVERSE_CHARGE_LOCKED": "Reverse charge is on for this fleet, so only an operator can change its billing country or VAT ID.",
+    "LEGAL_DOCUMENT_ARCHIVED": "The legal document is archived. Bring it back before changing it.",
+    "LEGAL_DOCUMENT_DRAFT_CHANGED": "Another user changed this draft after you opened it. Reload the draft, then make your changes again.",
+    "LEGAL_ACCEPTANCE_REQUIRED": "Accept or acknowledge the legal documents to continue.",
+    "LEGAL_ACCEPTANCE_UNAVAILABLE": "The legal documents cannot be checked right now. Try again shortly.",
+    "LEGAL_DOCUMENT_VERSION_STALE": "A newer version of the document was published. Read it and answer again.",
+    "LEGAL_DOCUMENT_LIMIT": "At most 20 legal documents can be active. Archive one first.",
+    "LEGAL_DOCUMENT_NOT_FOUND": "Legal document not found.",
+    "LEGAL_DOCUMENT_SYSTEM": "The Terms of Service and the Privacy Policy cannot be archived or renamed."
   },
   "validation": {
     "required": "This field is required",
@@ -1788,5 +1799,59 @@
     "help": "Applies to invoices issued from now on. You download the e-invoice from the invoice page.",
     "updated": "E-invoice setting saved",
     "updateFailed": "The e-invoice setting could not be saved"
+  },
+  "legal": {
+    "title": "Legal Information",
+    "stepTitle": "Review the Legal Documents",
+    "stepDescription": "Before you continue, accept or acknowledge the current version of each document below. Charging with your RFID card is not affected.",
+    "version": "Version {{number}}",
+    "versionPublished": "Version {{number}}, published {{date}}",
+    "acceptDocument": "I accept the {{document}}.",
+    "acknowledgeDocument": "I have read the {{document}}.",
+    "acceptPrefix": "I accept the",
+    "acknowledgePrefix": "I have read the",
+    "acceptRequired": "Accept this document to continue.",
+    "acknowledgeRequired": "Confirm that you have read this document to continue.",
+    "continue": "Continue",
+    "acceptFailed": "Your answer could not be saved. Try again.",
+    "notAnswered": "Not answered",
+    "answered": {
+      "accepted": "You accepted version {{number}} on {{date}}",
+      "acknowledged": "You acknowledged version {{number}} on {{date}}"
+    },
+    "readFullText": "Read the full text",
+    "nonePublished": "No legal documents are published yet.",
+    "guestConsentAccept": "I accept the legal documents linked below.",
+    "guestConsentAcknowledge": "I have read the legal documents linked below.",
+    "guestConsentBoth": "I accept the documents to accept and have read the documents to read, linked below.",
+    "guestToAccept": "To Accept:",
+    "guestToRead": "To Read:",
+    "guestConsentRequired": "Accept the legal documents to start charging."
+  },
+  "accountData": {
+    "title": "Your Data and Account",
+    "download": "Download My Data",
+    "downloadDescription": "Download a copy of your data as a JSON file: your account, vehicles, RFID cards, charging sessions, invoices, saved payment methods, notification preferences, legal document answers and support cases.",
+    "downloadFailed": "Your data could not be downloaded. Try again.",
+    "delete": "Delete Account",
+    "deleteDescription": "Delete your account and your personal data. This cannot be undone.",
+    "deleteTitle": "Delete Your Account?",
+    "deleteConsequences": "Your name, email address, phone number, billing address, vehicles, saved payment methods and passkeys are removed, your RFID cards stop working and you are signed out on every device. Charging sessions, invoices and payment records are kept without your personal data, as the law requires.",
+    "deleteIrreversible": "This cannot be undone. Download your data first if you want a copy.",
+    "deleteConfirm": "Delete My Account",
+    "deleteProof": "Confirm that it is you.",
+    "deleteBlocked": "Your account cannot be deleted right now:",
+    "blockers": {
+      "DRIVER_HAS_ACTIVE_SESSION": "A charging session is in progress. Stop it first.",
+      "DRIVER_HAS_OPEN_PAYMENT_HOLD": "A payment is still open. Try again once it is settled.",
+      "DRIVER_HAS_UNPAID_BALANCE": "You have an unpaid invoice. Pay it first.",
+      "DRIVER_HAS_UNSETTLED_CHARGES": "Some charges are not settled yet. Wait until they are paid."
+    },
+    "deleted": "Your account was deleted.",
+    "deleteFailed": "Your account could not be deleted. Try again.",
+    "loadFailed": "This information could not be loaded. Close the dialog and try again.",
+    "leaveTitle": "Do Not Want to Accept?",
+    "leaveDescription": "You can download your data or delete your account instead.",
+    "prepaidBalanceLost": "Your RFID cards hold {{amount}} of prepaid credit. It is lost when you delete your account and is not refunded."
   }
 }

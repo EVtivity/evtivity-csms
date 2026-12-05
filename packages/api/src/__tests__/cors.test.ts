@@ -143,6 +143,18 @@ describe('registerCors', () => {
       expect(res.statusCode).toBe(200);
     });
 
+    it('lets a private origin read the 429 wait and the invoice preview problems', async () => {
+      const server = await buildCorsApp('local');
+      const res = await server.inject({
+        method: 'GET',
+        url: '/ping',
+        headers: { origin: 'http://192.168.1.20:5173', host: 'api.example.com' },
+      });
+      expect(res.headers['access-control-expose-headers']).toBe(
+        'Retry-After, x-invoice-template-problems',
+      );
+    });
+
     it('leaves a request without an Origin unchanged', async () => {
       const server = await buildCorsApp('local');
       const res = await server.inject({ method: 'GET', url: '/ping' });
@@ -164,6 +176,18 @@ describe('registerCors', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.headers['access-control-allow-origin']).toBe('https://portal.example.com');
+    });
+
+    it('lets a listed origin read the 429 wait and the invoice preview problems', async () => {
+      const server = await buildCorsApp(list);
+      const res = await server.inject({
+        method: 'GET',
+        url: '/ping',
+        headers: { origin: 'https://csms.example.com' },
+      });
+      expect(res.headers['access-control-expose-headers']).toBe(
+        'Retry-After, x-invoice-template-problems',
+      );
     });
 
     it('TC-CORS-01 sends no CORS headers to an unlisted origin and never answers 500', async () => {

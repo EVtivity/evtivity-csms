@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import DOMPurify from 'dompurify';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -10,6 +9,7 @@ import { toUiLanguage } from '@evtivity/lib/languages';
 import { api } from '@/lib/api';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { LoadingLogo } from '@/components/loading-logo';
+import { safeLegalHtml } from '@/lib/legal-html';
 
 export function TermsOfService(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -19,7 +19,7 @@ export function TermsOfService(): React.JSX.Element {
     queryKey: ['content', 'terms-of-service', lang],
     queryFn: () => api.get<{ html: string }>(`/v1/portal/content/terms-of-service?lang=${lang}`),
   });
-  const safeHtml = data != null ? DOMPurify.sanitize(data.html) : '';
+  const safeHtml = data != null ? safeLegalHtml(data.html) : '';
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-3xl mx-auto px-6 py-12">
@@ -34,7 +34,7 @@ export function TermsOfService(): React.JSX.Element {
         {isLoading ? (
           <LoadingLogo size="inline" />
         ) : (
-          // Content is sanitized with DOMPurify before rendering
+          // Content is sanitized with the legal HTML policy before rendering
           <div
             className="prose prose-sm dark:prose-invert max-w-none"
             dangerouslySetInnerHTML={{ __html: safeHtml }}

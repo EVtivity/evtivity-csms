@@ -156,6 +156,10 @@ export const driverAuditActionEnum = pgEnum('driver_audit_action', [
   'webauthn_credential_removed',
   // Driver sign-in backoff (v0.1.48, 0479).
   'account_locked',
+  // Legal document acceptance (v0.1.53, 0492 block P).
+  'legal_accepted',
+  // The driver downloaded the own data (v0.1.53, 0492 block P).
+  'data_exported',
 ]);
 
 export const driverAuditLog = pgTable(
@@ -1310,6 +1314,46 @@ export const invoiceTemplateAuditLog = pgTable(
   ],
 );
 
+// Legal document audit (v0.1.53): a version published (its id, number and
+// renewal choice, never the text), the requirement changed, the draft saved
+// (the languages it holds) or discarded, a document created, renamed,
+// reordered, archived or brought back.
+export const legalDocumentAuditActionEnum = pgEnum('legal_document_audit_action', [
+  'version_published',
+  'requirement_changed',
+  'draft_saved',
+  'draft_discarded',
+  'document_created',
+  'document_renamed',
+  'document_reordered',
+  'document_archived',
+  'document_unarchived',
+]);
+
+export const legalDocumentAuditLog = pgTable(
+  'legal_document_audit_log',
+  {
+    id: serial('id').primaryKey(),
+    legalDocumentId: text('legal_document_id'),
+    legalDocumentIdSnapshot: text('legal_document_id_snapshot').notNull(),
+    action: legalDocumentAuditActionEnum('action').notNull(),
+    actor: auditActorEnum('actor').notNull(),
+    actorUserId: text('actor_user_id'),
+    actorDriverId: text('actor_driver_id'),
+    actorApiKeyId: text('actor_api_key_id'),
+    actorLabel: varchar('actor_label', { length: 100 }),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    notes: text('notes'),
+    viaAi: jsonb('via_ai'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_legal_document_audit_entity_id').on(table.legalDocumentId),
+    index('idx_legal_document_audit_created_at').on(table.createdAt),
+  ],
+);
+
 export const reportScheduleAuditActionEnum = pgEnum('report_schedule_audit_action', [
   'created',
   'updated',
@@ -1534,6 +1578,7 @@ export const AUDIT_TABLES = {
   vehicle_departure: vehicleDepartureAuditLog,
   depot_system: depotSystemAuditLog,
   invoice_template: invoiceTemplateAuditLog,
+  legal_document: legalDocumentAuditLog,
 } as const;
 
 export type AuditEntityType = keyof typeof AUDIT_TABLES;

@@ -46,14 +46,9 @@ describe('PDF fonts with the CJK files present', () => {
     expect(fonts.registerPdfFonts(doc, 'zh-TW')).toEqual({ regular: 'Cjk', bold: 'Cjk-Bold' });
     expect(fonts.registerPdfFooterFont(doc, 'Plain footer')).toBe('Helvetica');
     expect(fonts.registerPdfFooterFont(doc, '株式会社')).toBe('Cjk-Footer');
-    expect(fonts.registerPdfTextFonts(doc, fonts.LATIN_FONTS, '서울 충전소')).toEqual({
+    expect(fonts.registerCjkTextFonts(doc)).toEqual({
       regular: 'Cjk-Text',
       bold: 'Cjk-Text-Bold',
-    });
-    // A CJK document font already covers operator text.
-    expect(fonts.registerPdfTextFonts(doc, { regular: 'Cjk', bold: 'Cjk-Bold' }, '서울')).toEqual({
-      regular: 'Cjk',
-      bold: 'Cjk-Bold',
     });
     expect(registered).toEqual([
       { name: 'Cjk', face: 'NotoSansCJKtc-Regular' },
@@ -74,7 +69,7 @@ describe('PDF fonts without the CJK files', () => {
     expect(fonts.registerPdfFonts(doc, 'zh')).toBe(fonts.LATIN_FONTS);
     expect(fonts.registerPdfFonts(doc, 'en')).toBe(fonts.LATIN_FONTS);
     expect(fonts.registerPdfFooterFont(doc, '株式会社')).toBe('Helvetica');
-    expect(fonts.registerPdfTextFonts(doc, fonts.LATIN_FONTS, '서울')).toBe(fonts.LATIN_FONTS);
+    expect(fonts.registerCjkTextFonts(doc)).toBeNull();
     expect(registered).toEqual([]);
   });
 });

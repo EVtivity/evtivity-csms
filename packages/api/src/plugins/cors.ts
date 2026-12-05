@@ -5,6 +5,7 @@ import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { ForbiddenError } from '@evtivity/lib';
+import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
 import { config } from '../lib/config.js';
 
 // Loopback and RFC 1918 private ranges: the addresses a LAN install serves from.
@@ -30,6 +31,12 @@ function isPrivateOrigin(origin: string): boolean {
   if (family === 6) return LOCAL_ADDRESSES.check(host, 'ipv6');
   return false;
 }
+
+/**
+ * Response headers a cross-origin dashboard may read: the 429 wait and the
+ * invoice preview's column width problems (neither is CORS safelisted).
+ */
+export const EXPOSED_HEADERS = ['Retry-After', INVOICE_PREVIEW_PROBLEMS_HEADER];
 
 export async function registerCors(app: FastifyInstance): Promise<void> {
   const raw = config.CORS_ORIGIN;
@@ -91,6 +98,7 @@ export async function registerCors(app: FastifyInstance): Promise<void> {
       },
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
       credentials: true,
+      exposedHeaders: EXPOSED_HEADERS,
     });
     return;
   }
@@ -101,5 +109,6 @@ export async function registerCors(app: FastifyInstance): Promise<void> {
     origin,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     credentials: true,
+    exposedHeaders: EXPOSED_HEADERS,
   });
 }

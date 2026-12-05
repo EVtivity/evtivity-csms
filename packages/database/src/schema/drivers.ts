@@ -216,6 +216,9 @@ export const guestSessions = pgTable(
     // RequestStartTransaction for this session (the start route, or the
     // 3DS details route, which can run more than once). Null until then.
     startRequestedAt: timestamp('start_requested_at', { withTimezone: true }),
+    // The legal document versions the guest accepted at checkout
+    // ([{ documentType, versionId, versionNumber, kind }]), written once with the row.
+    legalAcceptances: jsonb('legal_acceptances'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

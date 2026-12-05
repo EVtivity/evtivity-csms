@@ -10,7 +10,9 @@ import {
   db,
   getCompanyCurrency,
   getPlatformFeePercent,
+  guestLegalAcceptanceRecord,
   guestSessions,
+  LegalAcceptanceRequiredError,
   sessionFeeGrossCents,
 } from '@evtivity/database';
 import {
@@ -20,6 +22,7 @@ import {
   sessionChargeTax,
   sessionReceiptVariables,
 } from '@evtivity/lib';
+import type { LegalAcceptanceInput, OwedLegalDocument } from '@evtivity/lib/legal-acceptance';
 import type { PaymentContext } from './context.js';
 import { errorMessage, pendingRef } from './context.js';
 import { PaymentDeclinedError, PaymentProviderNotConfiguredError } from './errors.js';
@@ -77,6 +80,12 @@ export interface GuestHoldInput {
   maxTimeSeconds: number | null;
   expiresAt: Date;
   /**
+   * The legal document versions the guest accepted at checkout. Checked again
+   * under the documents' locks in the insert's transaction and stored with the
+   * row (review LA-L3); undefined stores no record.
+   */
+  legalAnswers?: readonly LegalAcceptanceInput[];
+  /**
    * The payout account (Stripe on_behalf_of) the guest's card form was built
    * for, from charger-config. Undefined when the client did not send one. A
    * value other than the site's payout account now (it became ready, or was
@@ -100,7 +109,12 @@ export type GuestHoldOutcome =
    * the provider would refuse the method: no hold, the client reloads its
    * payment form.
    */
-  | { outcome: 'setup_changed' };
+  | { outcome: 'setup_changed' }
+  /**
+   * A legal document was published after the early check: the hold is
+   * cancelled and the guest answers the current versions again.
+   */
+  | { outcome: 'legal_required'; owed: OwedLegalDocument[] };
 
 /**
  * The guest's hold terms: the site (or global) hold, or, when that hold is
@@ -223,28 +237,45 @@ export async function authorizeGuestHold(
 
   const paymentId = hold.paymentId;
   try {
-    await db.insert(guestSessions).values({
-      stationOcppId: input.stationOcppId,
-      evseId: input.evseId,
-      provider: provider.id,
-      providerPaymentId: paymentId,
-      guestEmail: input.guestEmail,
-      language: input.language ?? null,
-      preAuthAmountCents: terms.preAuthAmountCents,
-      status: hold.status === 'authorized' ? 'payment_authorized' : 'pending_payment',
-      // An authorized hold is started by the calling route right away; a
-      // 3DS hold is started later by the one request that claims it.
-      startRequestedAt: hold.status === 'authorized' ? new Date() : null,
-      sessionToken: input.sessionToken,
-      expiresAt: input.expiresAt,
-      maxCostCents: Math.min(
-        input.maxCostCents ?? terms.preAuthAmountCents,
-        terms.preAuthAmountCents,
-      ),
-      maxEnergyWh: input.maxEnergyWh,
-      maxTimeSeconds: input.maxTimeSeconds,
+    await db.transaction(async (tx) => {
+      const legalAcceptances =
+        input.legalAnswers == null
+          ? null
+          : await guestLegalAcceptanceRecord(input.legalAnswers, tx);
+      await tx.insert(guestSessions).values({
+        stationOcppId: input.stationOcppId,
+        evseId: input.evseId,
+        provider: provider.id,
+        providerPaymentId: paymentId,
+        guestEmail: input.guestEmail,
+        language: input.language ?? null,
+        preAuthAmountCents: terms.preAuthAmountCents,
+        status: hold.status === 'authorized' ? 'payment_authorized' : 'pending_payment',
+        // An authorized hold is started by the calling route right away; a
+        // 3DS hold is started later by the one request that claims it.
+        startRequestedAt: hold.status === 'authorized' ? new Date() : null,
+        sessionToken: input.sessionToken,
+        expiresAt: input.expiresAt,
+        maxCostCents: Math.min(
+          input.maxCostCents ?? terms.preAuthAmountCents,
+          terms.preAuthAmountCents,
+        ),
+        maxEnergyWh: input.maxEnergyWh,
+        maxTimeSeconds: input.maxTimeSeconds,
+        legalAcceptances,
+      });
     });
   } catch (err) {
+    if (err instanceof LegalAcceptanceRequiredError) {
+      ctx.logger.warn(
+        { paymentId, sessionToken: input.sessionToken },
+        'A legal document was published during the guest checkout; cancelling the hold',
+      );
+      if (paymentId != null) {
+        await cancelQuietly(provider, paymentId, merchantReference, ctx);
+      }
+      return { outcome: 'legal_required', owed: err.owed };
+    }
     ctx.logger.error(
       { err, paymentId, sessionToken: input.sessionToken },
       'guest_sessions insert failed after the hold; cancelling it',

@@ -18,9 +18,12 @@ import {
   loadEvseChargingKind,
   resolvableKind,
   startChargingKinds,
+  guestLegalAcceptanceRecord,
+  LegalAcceptanceRequiredError,
 } from '@evtivity/database';
 import { isUiLanguage, publishOcppCommand, TAX_BASES } from '@evtivity/lib';
 import { paidStartTokenType } from '@evtivity/lib/ocpp-version';
+import type { OwedLegalDocument } from '@evtivity/lib/legal-acceptance';
 import {
   chargingStations,
   connectors,
@@ -39,7 +42,18 @@ import { zodSchema } from '../../lib/zod-schema.js';
 import { sessionCurrencySql } from '@evtivity/services/company-currency';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { scheduleGuestStartTimeout } from '../../lib/remote-start-timeout.js';
-import { successResponse, itemResponse, errorWith } from '../../lib/response-schemas.js';
+import {
+  successResponse,
+  itemResponse,
+  errorWith,
+  badRequestWith,
+} from '../../lib/response-schemas.js';
+import {
+  legalAcceptanceRequiredFields,
+  legalAcceptancesBody,
+  legalAnswersInput,
+} from '../../lib/legal-acceptances-body.js';
+import { owedForClients } from '../../lib/legal-owed-item.js';
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { commandOutcome, recordStationCommandAudit } from '../../lib/station-command-audit.js';
@@ -387,6 +401,7 @@ const guestStartBody = z.object({
     .describe(
       'UI language of the guest (en, de, es, zh, zh-TW). Guest notices use it; any other value is ignored and the company language applies',
     ),
+  legalAcceptances: legalAcceptancesBody,
 });
 
 const sessionTokenParams = z.object({
@@ -862,24 +877,29 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Start a guest charging session with payment',
         description:
-          'Creates a guest_sessions row with a 20-character session token (unique per guest), creates a Stripe PaymentIntent with capture_method=manual for paid sessions (free sessions skip Stripe), and dispatches RequestStartTransaction with the token as the OCPP idToken (type DirectPayment for paid sessions on an OCPP 2.1 station, Central for free sessions and for paid sessions on OCPP 2.0.1 and 1.6, whose idToken types have no DirectPayment). An OCPP 2.1 station receives the limits as transactionLimit when the transaction starts: maxCost is the pre-authorized amount (or the lower maxCostCents), maxEnergy and maxTime come from maxEnergyWh and maxTimeSeconds. Rate limited 5/min per IP. Returns 504 if the station does not ack within 35s (cancels the pre-auth and rolls back the row). The one-time card is paymentMethod { provider, payload, browser? } (400 PAYMENT_PROVIDER_NOT_CONFIGURED when provider is not the active one) or, for Stripe, paymentMethodId; both give 400 VALIDATION_ERROR. Answers status started, or status action_required with the 3D Secure action when the card needs it and browser was sent (browser.origin must be the PORTAL_URL origin, else 400 VALIDATION_ERROR): the session then waits in pending_payment and POST /v1/portal/guest/payment-details/{sessionToken} continues it.',
+          'Creates a guest_sessions row with a 20-character session token (unique per guest), creates a Stripe PaymentIntent with capture_method=manual for paid sessions (free sessions skip Stripe), and dispatches RequestStartTransaction with the token as the OCPP idToken (type DirectPayment for paid sessions on an OCPP 2.1 station, Central for free sessions and for paid sessions on OCPP 2.0.1 and 1.6, whose idToken types have no DirectPayment). An OCPP 2.1 station receives the limits as transactionLimit when the transaction starts: maxCost is the pre-authorized amount (or the lower maxCostCents), maxEnergy and maxTime come from maxEnergyWh and maxTimeSeconds. Rate limited 5/min per IP. Returns 504 if the station does not ack within 35s (cancels the pre-auth and rolls back the row). The one-time card is paymentMethod { provider, payload, browser? } (400 PAYMENT_PROVIDER_NOT_CONFIGURED when provider is not the active one) or, for Stripe, paymentMethodId; both give 400 VALIDATION_ERROR. legalAcceptances must hold the current version of every owed legal document (GET /v1/portal/legal/current; the page shows one checkbox for both), else 400 LEGAL_ACCEPTANCE_REQUIRED with details.owed; the accepted versions are stored on the guest session (503 LEGAL_ACCEPTANCE_UNAVAILABLE when the documents cannot be read). Answers status started, or status action_required with the 3D Secure action when the card needs it and browser was sent (browser.origin must be the PORTAL_URL origin, else 400 VALIDATION_ERROR): the session then waits in pending_payment and POST /v1/portal/guest/payment-details/{sessionToken} continues it.',
         operationId: 'portalGuestStartCharging',
         security: [],
         params: zodSchema(chargerConfigParams),
         body: zodSchema(guestStartBody),
         response: {
           200: itemResponse(guestStartResponse),
-          400: errorWith('Bad request', [
-            ERROR_CODES.CONNECTOR_NOT_AVAILABLE,
-            ERROR_CODES.EMAIL_REQUIRED,
-            ERROR_CODES.PAYMENT_FAILED,
-            ERROR_CODES.PAYMENT_METHOD_REQUIRED,
-            ERROR_CODES.PAYMENT_NOT_CONFIGURED,
-            ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
-            ERROR_CODES.RECAPTCHA_REQUIRED,
-            ERROR_CODES.STATION_OFFLINE,
-            ERROR_CODES.VALIDATION_ERROR,
-          ]),
+          400: badRequestWith(
+            'Bad request',
+            [
+              ERROR_CODES.CONNECTOR_NOT_AVAILABLE,
+              ERROR_CODES.EMAIL_REQUIRED,
+              ERROR_CODES.LEGAL_ACCEPTANCE_REQUIRED,
+              ERROR_CODES.PAYMENT_FAILED,
+              ERROR_CODES.PAYMENT_METHOD_REQUIRED,
+              ERROR_CODES.PAYMENT_NOT_CONFIGURED,
+              ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+              ERROR_CODES.RECAPTCHA_REQUIRED,
+              ERROR_CODES.STATION_OFFLINE,
+              ERROR_CODES.VALIDATION_ERROR,
+            ],
+            legalAcceptanceRequiredFields,
+          ),
           403: errorWith('Forbidden', [
             ERROR_CODES.CONNECTOR_RESERVED,
             ERROR_CODES.QR_SCAN_REQUIRED,
@@ -901,6 +921,9 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             ERROR_CODES.RATE_LIMITED,
           ]),
           502: errorWith('Station rejected', [ERROR_CODES.STATION_REJECTED]),
+          503: errorWith('The legal documents cannot be read right now', [
+            ERROR_CODES.LEGAL_ACCEPTANCE_UNAVAILABLE,
+          ]),
           504: errorWith('Station did not respond within timeout', [ERROR_CODES.STATION_TIMEOUT]),
         },
       },
@@ -934,6 +957,28 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           .header('Retry-After', String(startRefusal.retryAfterSeconds))
           .status(429)
           .send({ error: 'Too many guest starts from this address', code: 'RATE_LIMITED' });
+        return;
+      }
+      // The guest's one checkbox covers every owed legal document (OD-3).
+      // Checked here before any station lookup or hold, and again under the
+      // documents' locks with the guest session insert (LA-L3).
+      const legalAnswers = legalAnswersInput(body.legalAcceptances);
+      try {
+        await guestLegalAcceptanceRecord(legalAnswers);
+      } catch (err) {
+        if (err instanceof LegalAcceptanceRequiredError) {
+          await reply.status(400).send({
+            error: 'Accept or acknowledge the legal documents to continue',
+            code: 'LEGAL_ACCEPTANCE_REQUIRED',
+            details: { owed: owedForClients(err.owed) },
+          });
+          return;
+        }
+        request.log.warn({ err }, 'Legal documents read failed, refusing the guest start');
+        await reply.status(503).send({
+          error: 'The legal documents cannot be checked right now. Try again shortly.',
+          code: 'LEGAL_ACCEPTANCE_UNAVAILABLE',
+        });
         return;
       }
       // Guest notices use the guest's UI language; anything else falls back
@@ -1126,20 +1171,39 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       let paymentIntentId: string | null = null;
 
       if (chargingIsFree) {
-        // Free charging: skip payment, insert guest session directly
-        await db.insert(guestSessions).values({
-          stationOcppId: station.stationId,
-          evseId: params.evseId,
-          guestEmail: body.guestEmail ?? '',
-          language: guestLanguage,
-          status: 'payment_authorized',
-          startRequestedAt: new Date(),
-          sessionToken,
-          expiresAt,
-          maxCostCents: body.maxCostCents ?? null,
-          maxEnergyWh: body.maxEnergyWh ?? null,
-          maxTimeSeconds: body.maxTimeSeconds ?? null,
-        });
+        // Free charging: skip payment, insert guest session directly, its
+        // legal answers checked under the documents' locks in the same transaction.
+        let legalRefusal: OwedLegalDocument[] | null = null;
+        try {
+          await db.transaction(async (tx) => {
+            const legalAcceptances = await guestLegalAcceptanceRecord(legalAnswers, tx);
+            await tx.insert(guestSessions).values({
+              stationOcppId: station.stationId,
+              evseId: params.evseId,
+              guestEmail: body.guestEmail ?? '',
+              language: guestLanguage,
+              status: 'payment_authorized',
+              startRequestedAt: new Date(),
+              sessionToken,
+              expiresAt,
+              maxCostCents: body.maxCostCents ?? null,
+              maxEnergyWh: body.maxEnergyWh ?? null,
+              maxTimeSeconds: body.maxTimeSeconds ?? null,
+              legalAcceptances,
+            });
+          });
+        } catch (err) {
+          if (!(err instanceof LegalAcceptanceRequiredError)) throw err;
+          legalRefusal = err.owed;
+        }
+        if (legalRefusal != null) {
+          await reply.status(400).send({
+            error: 'Accept or acknowledge the legal documents to continue',
+            code: 'LEGAL_ACCEPTANCE_REQUIRED',
+            details: { owed: owedForClients(legalRefusal) },
+          });
+          return;
+        }
       } else {
         // Paid charging: require payment method and email
         const methodPayload: unknown = body.paymentMethod?.payload ?? body.paymentMethodId;
@@ -1213,11 +1277,20 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             maxCostCents: body.maxCostCents ?? null,
             maxEnergyWh: body.maxEnergyWh ?? null,
             maxTimeSeconds: body.maxTimeSeconds ?? null,
+            legalAnswers,
             expiresAt,
             ...(body.onBehalfOf !== undefined ? { expectedPayoutAccountId: body.onBehalfOf } : {}),
           },
           paymentContext(request.log, GUEST_PAYMENT_ACTOR),
         );
+        if (hold.outcome === 'legal_required') {
+          await reply.status(400).send({
+            error: 'Accept or acknowledge the legal documents to continue',
+            code: 'LEGAL_ACCEPTANCE_REQUIRED',
+            details: { owed: owedForClients(hold.owed) },
+          });
+          return;
+        }
         if (hold.outcome === 'setup_changed') {
           await reply.status(409).send({
             error: 'The payment setup of this charger changed. Reload the payment form',

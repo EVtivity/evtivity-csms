@@ -11,7 +11,8 @@ export type WebauthnAccountPurpose =
   | 'registration'
   | 'second_factor'
   | 'recovery_regenerate'
-  | 'factor_add';
+  | 'factor_add'
+  | 'delete_account';
 
 /** Who a passkey sign-in signs in: the CSMS (operators) or the portal (drivers). */
 export type WebauthnRealm = 'operator' | 'driver';
@@ -45,7 +46,12 @@ export function isPasskeyLoginChallenge(
   return record?.purpose === 'passkey_login' && record.realm === realm;
 }
 
-const ACCOUNT_PURPOSES: readonly string[] = ['second_factor', 'recovery_regenerate', 'factor_add'];
+const ACCOUNT_PURPOSES: readonly string[] = [
+  'second_factor',
+  'recovery_regenerate',
+  'factor_add',
+  'delete_account',
+];
 
 /** A stored challenge record, or null for anything this build does not know. */
 export function parseWebauthnChallengeRecord(raw: string): WebauthnChallengeRecord | null {

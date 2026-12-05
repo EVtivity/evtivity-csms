@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
@@ -11,6 +12,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { get: getMock, post: postMock } };
 });
+
+// Nothing to accept: these tests cover the payment flow (GuestCheckout.legal.test.tsx the checkbox).
+vi.mock('@/lib/legal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/legal')>()),
+  useCurrentLegalVersions: () => ({
+    query: { data: { documents: [], owed: [] }, isLoading: false, isError: false, error: null },
+    owed: [],
+  }),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -63,13 +73,17 @@ function chargerConfig(overrides: Record<string, unknown> = {}): Record<string, 
 
 function renderCheckout(): void {
   render(
-    <MemoryRouter initialEntries={['/charge/CS-1/1/checkout?maxenergy=10000']}>
-      <Routes>
-        <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
-        <Route path="/guest-session/:token" element={<p>guest session page</p>} />
-        <Route path="/charge/:stationId/:evseId" element={<p>charger page</p>} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter initialEntries={['/charge/CS-1/1/checkout?maxenergy=10000']}>
+        <Routes>
+          <Route path="/charge/:stationId/:evseId/checkout" element={<GuestCheckout />} />
+          <Route path="/guest-session/:token" element={<p>guest session page</p>} />
+          <Route path="/charge/:stationId/:evseId" element={<p>charger page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -96,6 +110,7 @@ describe('GuestCheckout', () => {
       guestEmail: 'guest@example.com',
       maxEnergyWh: 10000,
       language: 'en',
+      legalAcceptances: [],
     });
   });
 

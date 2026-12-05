@@ -190,6 +190,7 @@ export default defineConfig({
           setupFiles: [
             'src/__tests__/setup/driver-active.ts',
             'src/__tests__/setup/user-active.ts',
+            'src/__tests__/setup/legal-acceptance-gate.ts',
           ],
           env: {
             API_PORT: '3001',

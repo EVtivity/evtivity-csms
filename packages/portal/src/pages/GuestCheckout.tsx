@@ -17,6 +17,13 @@ import { api, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { checkGuestConnectorStatus, qrTransactionLimits } from '@/lib/charger-utils';
 import { guestStartExtras } from '@/lib/guest-start';
+import { legalAcceptancesFor } from '@/lib/legal';
+import {
+  GuestLegalConsent,
+  guestLegalReady,
+  useGuestLegalState,
+  type GuestLegalState,
+} from '@/components/legal/GuestLegalConsent';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { ProviderHost } from '@/payments/ProviderHost';
 import { submitGuestPaymentDetails, type GuestStartResponse } from '@/payments/api';
@@ -95,11 +102,13 @@ function FreeStartForm({
   evseId,
   isSimulator,
   connectorType,
+  legal,
 }: {
   stationId: string;
   evseId: string;
   isSimulator: boolean;
   connectorType: string | null;
+  legal: GuestLegalState;
 }): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -115,7 +124,11 @@ function FreeStartForm({
       const extras = await guestStartExtras(stationId, evseId, i18n.language);
       const result = await api.post<{ sessionToken: string }>(
         `/v1/portal/guest/start/${stationId}/${evseId}`,
-        { ...qrTransactionLimits(searchParams), ...extras },
+        {
+          ...qrTransactionLimits(searchParams),
+          ...extras,
+          legalAcceptances: legalAcceptancesFor(legal.owed),
+        },
       );
       void navigate(`/guest-session/${result.sessionToken}`);
     } catch (err: unknown) {
@@ -127,6 +140,7 @@ function FreeStartForm({
 
   async function handleSubmit(e: React.SyntheticEvent): Promise<void> {
     e.preventDefault();
+    if (!guestLegalReady(legal)) return;
     await runWithCableCheck(
       () => checkGuestConnectorStatus(stationId, evseId),
       () => doStart(),
@@ -138,6 +152,7 @@ function FreeStartForm({
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       {error !== '' && <p className="text-sm text-destructive">{error}</p>}
       <p className="text-sm text-muted-foreground">{t('charger.freeCharging')}</p>
+      <GuestLegalConsent legal={legal} />
       <Button type="submit" className="w-full" size="lg" disabled={loading || isCheckingStatus}>
         {isCheckingStatus
           ? t('charger.checkingStatus')
@@ -173,12 +188,14 @@ function CheckoutForm({
   isSimulator,
   connectorType,
   onSetupChanged,
+  legal,
 }: {
   stationId: string;
   evseId: string;
   checkout: PaidCheckout;
   isSimulator: boolean;
   connectorType: string | null;
+  legal: GuestLegalState;
   /** Loads charger-config again after the start answered PAYMENT_SETUP_CHANGED. */
   onSetupChanged: () => void;
 }): React.JSX.Element {
@@ -203,6 +220,12 @@ function CheckoutForm({
     return true;
   }
 
+  /** The email and the legal checkbox, both checked before any payment. */
+  function canPay(): boolean {
+    const emailOk = validateEmail();
+    return guestLegalReady(legal) && emailOk;
+  }
+
   /** Navigates to the session once charging started, or hands the 3D Secure action back. */
   function guestOutcome(result: GuestStartResponse): GuestPayResult {
     if (result.status === 'action_required' && result.action != null) {
@@ -222,7 +245,7 @@ function CheckoutForm({
    * error for the module to show.
    */
   async function pay(payload: unknown, browser?: ShopperBrowser): Promise<GuestPayResult> {
-    if (!validateEmail()) return { status: 'done' };
+    if (!canPay()) return { status: 'done' };
     // runWithCableCheck reports its own errors; a start error goes back to the module.
     const start: { failed: boolean; error: unknown; result: GuestPayResult } = {
       failed: false,
@@ -246,6 +269,7 @@ function CheckoutForm({
               guestEmail: email,
               ...qrTransactionLimits(searchParams),
               ...extras,
+              legalAcceptances: legalAcceptancesFor(legal.owed),
             },
           );
           start.result = guestOutcome(result);
@@ -300,6 +324,7 @@ function CheckoutForm({
           </p>
         )}
       </div>
+      <GuestLegalConsent legal={legal} />
       <ProviderHost
         key={paymentFormKey(checkout)}
         provider={checkout.provider.provider}
@@ -312,7 +337,7 @@ function CheckoutForm({
           disabled: isCheckingStatus,
           pay,
           payDetails,
-          canPay: validateEmail,
+          canPay,
         }}
       />
       {isCheckingStatus && (
@@ -347,6 +372,7 @@ export function GuestCheckout(): React.JSX.Element {
   const [config, setConfig] = useState<ChargerConfig | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
   const [error, setError] = useState('');
+  const { legal, query: legalVersions } = useGuestLegalState();
 
   useEffect(() => {
     if (stationId == null || evseId == null) return;
@@ -376,8 +402,20 @@ export function GuestCheckout(): React.JSX.Element {
     );
   }
 
+  if (legalVersions.isError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center p-4">
+        <AuthBranding companyName={companyName} companyLogo={companyLogo} />
+        <ErrorCard
+          message={getErrorMessage(legalVersions.error, t, 'errors.LEGAL_ACCEPTANCE_UNAVAILABLE')}
+        />
+        <AuthFooter companyName={companyName} branding={branding} />
+      </div>
+    );
+  }
+
   const checkout = config != null && !config.isFree ? paidCheckout(config) : null;
-  if (config == null || (!config.isFree && checkout == null)) {
+  if (config == null || legalVersions.isLoading || (!config.isFree && checkout == null)) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-muted-foreground">{t('guest.loadingPayment')}</p>
@@ -419,6 +457,7 @@ export function GuestCheckout(): React.JSX.Element {
               evseId={evseId ?? ''}
               isSimulator={config.isSimulator === true}
               connectorType={config.connectorType ?? null}
+              legal={legal}
             />
           ) : checkout != null ? (
             <CheckoutForm
@@ -430,6 +469,7 @@ export function GuestCheckout(): React.JSX.Element {
               onSetupChanged={() => {
                 setReloadCount((count) => count + 1);
               }}
+              legal={legal}
             />
           ) : null}
         </CardContent>

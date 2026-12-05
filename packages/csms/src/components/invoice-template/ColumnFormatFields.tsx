@@ -14,7 +14,10 @@ import type {
   InvoiceTableColumn,
   SessionTableColumn,
 } from '@evtivity/lib/invoice-template-document';
-import { AUTO_COLUMN_WEIGHTS, INVOICE_COLUMN_MAX_WEIGHT } from '@evtivity/lib/invoice-table-layout';
+import {
+  INVOICE_COLUMN_MAX_WEIGHT,
+  INVOICE_COLUMN_START_WEIGHT,
+} from '@evtivity/lib/invoice-table-layout';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -42,7 +45,7 @@ export function ColumnFormatFields({
   const setFormat = (format: Partial<InvoiceColumnFormat>): void => {
     onChange({ ...column, format: { ...column.format, ...format } });
   };
-  const weight = column.width === 'auto' ? AUTO_COLUMN_WEIGHTS[column.key] : column.width;
+  const weight = column.width === 'auto' ? INVOICE_COLUMN_START_WEIGHT : column.width;
   const setWidth = (next: number): void => {
     onChange({ ...column, width: Math.min(INVOICE_COLUMN_MAX_WEIGHT, Math.max(1, next)) });
   };
@@ -134,6 +137,42 @@ export function ColumnFormatFields({
           </div>
           <p id={`${id}-bold-help`} className="text-xs text-muted-foreground">
             {t('invoiceTemplates.columnFormat.boldHelp')}
+          </p>
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id={`${id}-italic`}
+              checked={column.format.italic}
+              disabled={disabled}
+              aria-describedby={`${id}-italic-help`}
+              onChange={(e) => {
+                setFormat({ italic: e.target.checked });
+              }}
+            />
+            <Label htmlFor={`${id}-italic`}>{t('invoiceTemplates.columnFormat.italic')}</Label>
+          </div>
+          <p id={`${id}-italic-help`} className="text-xs text-muted-foreground">
+            {t('invoiceTemplates.columnFormat.italicHelp')}
+          </p>
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id={`${id}-underline`}
+              checked={column.format.underline}
+              disabled={disabled}
+              aria-describedby={`${id}-underline-help`}
+              onChange={(e) => {
+                setFormat({ underline: e.target.checked });
+              }}
+            />
+            <Label htmlFor={`${id}-underline`}>
+              {t('invoiceTemplates.columnFormat.underline')}
+            </Label>
+          </div>
+          <p id={`${id}-underline-help`} className="text-xs text-muted-foreground">
+            {t('invoiceTemplates.columnFormat.underlineHelp')}
           </p>
         </div>
         <div className="space-y-2">

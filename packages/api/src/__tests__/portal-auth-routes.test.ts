@@ -94,7 +94,8 @@ vi.mock('../services/mfa-factor.service.js', () => {
 });
 const fleetSwitch = vi.hoisted(() => ({ on: true }));
 
-vi.mock('@evtivity/database', () => ({
+vi.mock('@evtivity/database', async () => ({
+  ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   isFleetEnabled: async () => fleetSwitch.on,
   readMfaConfig: async () => ({
     config: await (await import('@evtivity/database')).getMfaConfig(),
@@ -123,15 +124,11 @@ vi.mock('@evtivity/database', () => ({
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
-    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        select: vi.fn(() => makeChain()),
-        insert: vi.fn(() => makeChain()),
-        update: vi.fn(() => makeChain()),
-        delete: vi.fn(() => makeChain()),
-      };
-      return fn(tx);
-    }),
+    // The transaction runs its callback on the same mocked builders, so a
+    // test reads the registration insert from db.insert.
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn((await import('@evtivity/database')).db),
+    ),
   },
   client: {},
   drivers: { passwordHash: 'drivers.password_hash', registrationSource: 'drivers.source' },
@@ -1360,6 +1357,208 @@ describe('Portal auth routes - handler logic', () => {
         cookies: { portal_token: signedCsrfDriverToken },
       });
       expect(response.statusCode).toBe(200);
+    });
+  });
+
+  describe('legal acceptance', () => {
+    const OWED = [
+      { key: 'terms_of_service', versionId: 'ldv_t1', versionNumber: 1, requirement: 'accept' },
+    ];
+    // The API sends each owed document with its key again as type, for older clients.
+    const asSent = (owed: { key?: string }[]) => owed.map((o) => ({ ...o, type: o.key }));
+    const REGISTER = {
+      firstName: 'John',
+      lastName: 'Doe',
+      email: 'john@example.com',
+      password: 'TestPassword1',
+    };
+
+    it('returns what the driver owes with /me', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForDriver).mockResolvedValueOnce(OWED as never);
+      setupDbResults([
+        {
+          id: DRIVER_ID,
+          firstName: 'John',
+          lastName: 'Doe',
+          email: 'john@example.com',
+          phone: null,
+          language: 'en',
+          timezone: 'America/New_York',
+          themePreference: 'light',
+          uiTheme: 'default',
+          distanceUnit: 'miles',
+          priceDisplay: null,
+          isActive: true,
+          emailVerified: true,
+          createdAt: '2024-01-01',
+          ...NO_BILLING_ADDRESS,
+          einvoiceOptIn: false,
+        },
+      ]);
+      const response = await app.inject({
+        method: 'GET',
+        url: '/portal/auth/me',
+        headers: { authorization: `Bearer ${driverToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().legalOwed).toEqual(asSent(OWED));
+    });
+
+    it('answers /me with 503 when what the driver owes cannot be read', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForDriver).mockRejectedValueOnce(new Error('down'));
+      const response = await app.inject({
+        method: 'GET',
+        url: '/portal/auth/me',
+        headers: { authorization: `Bearer ${driverToken}` },
+      });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ code: 'LEGAL_ACCEPTANCE_UNAVAILABLE' });
+    });
+
+    it('refuses a registration without the owed answers before the email lookup', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValueOnce(OWED as never);
+      vi.mocked(database.db.select).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: { ...REGISTER, legalAcceptances: [] },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: 'Accept or acknowledge the legal documents to continue',
+        code: 'LEGAL_ACCEPTANCE_REQUIRED',
+        details: { owed: asSent(OWED) },
+      });
+      expect(database.db.select).not.toHaveBeenCalled();
+      expect(database.recordRegistrationLegalAcceptances).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 with the current versions when a version was published since the form loaded (LA-L6)', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValueOnce(OWED as never);
+      vi.mocked(database.db.select).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: {
+          ...REGISTER,
+          legalAcceptances: [{ documentKey: 'terms_of_service', versionId: 'ldv_old' }],
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({
+        code: 'LEGAL_DOCUMENT_VERSION_STALE',
+        details: { owed: asSent(OWED) },
+      });
+      expect(database.db.select).not.toHaveBeenCalled();
+      expect(database.recordRegistrationLegalAcceptances).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 when a version was published while the password was hashed (LA-L6)', async () => {
+      const database = await import('@evtivity/database');
+      const NEWER = [{ ...OWED[0], versionId: 'ldv_t2', versionNumber: 2 }];
+      vi.mocked(database.owedLegalDocumentsForNewcomer)
+        .mockResolvedValueOnce(OWED as never)
+        .mockResolvedValueOnce(NEWER as never);
+      setupDbResults([]);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: {
+          ...REGISTER,
+          legalAcceptances: [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }],
+        },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({
+        code: 'LEGAL_DOCUMENT_VERSION_STALE',
+        details: { owed: asSent(NEWER) },
+      });
+      expect(database.db.transaction).not.toHaveBeenCalled();
+    });
+
+    it('creates the account without answers when a version lands after the answer (LA-L6)', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValue(OWED as never);
+      vi.mocked(database.recordRegistrationLegalAcceptances).mockRejectedValueOnce(
+        new database.LegalAcceptanceRequiredError(OWED as never),
+      );
+      const created = { id: DRIVER_ID, firstName: 'John', lastName: 'Doe' };
+      setupDbResults([], [created], [created], [], []);
+      vi.mocked(database.db.insert).mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: {
+          ...REGISTER,
+          legalAcceptances: [{ documentType: 'terms_of_service', versionId: 'ldv_t1' }],
+        },
+      });
+      expect(response.statusCode).toBe(202);
+      // The account is inserted again outside the rolled back transaction: it owes at sign-in.
+      await vi.waitFor(() => {
+        expect(
+          vi.mocked(database.db.insert).mock.calls.filter((c) => c[0] === database.drivers),
+        ).toHaveLength(2);
+      });
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValue([] as never);
+    });
+
+    it('records the answers in the registration transaction with the request evidence', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValueOnce(OWED as never);
+      setupDbResults([], [{ id: DRIVER_ID, firstName: 'John', lastName: 'Doe' }], [], []);
+      const answers = [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }];
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        headers: { 'user-agent': 'UA/2' },
+        payload: { ...REGISTER, legalAcceptances: answers },
+      });
+      expect(response.statusCode).toBe(202);
+      expect(database.db.transaction).toHaveBeenCalled();
+      expect(database.recordRegistrationLegalAcceptances).toHaveBeenCalledWith(
+        expect.anything(),
+        DRIVER_ID,
+        answers,
+        { channel: 'registration', ipAddress: '127.0.0.1', userAgent: 'UA/2' },
+      );
+    });
+
+    it('takes the documentType of a client written before custom documents as the key', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockResolvedValueOnce(OWED as never);
+      setupDbResults([], [{ id: DRIVER_ID, firstName: 'John', lastName: 'Doe' }], [], []);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: {
+          ...REGISTER,
+          legalAcceptances: [{ documentType: 'terms_of_service', versionId: 'ldv_t1' }],
+        },
+      });
+      expect(response.statusCode).toBe(202);
+      expect(database.recordRegistrationLegalAcceptances).toHaveBeenCalledWith(
+        expect.anything(),
+        DRIVER_ID,
+        [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }],
+        expect.anything(),
+      );
+    });
+
+    it('refuses a registration with 503 when the documents cannot be read', async () => {
+      const database = await import('@evtivity/database');
+      vi.mocked(database.owedLegalDocumentsForNewcomer).mockRejectedValueOnce(new Error('down'));
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/register',
+        payload: REGISTER,
+      });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ code: 'LEGAL_ACCEPTANCE_UNAVAILABLE' });
     });
   });
 });

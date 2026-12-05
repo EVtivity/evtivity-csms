@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { API_BASE_URL } from './config';
+import { queryClient } from './query';
 
 const BASE_URL = API_BASE_URL;
 
@@ -81,6 +82,7 @@ function isPublicPage(): boolean {
   return (
     PUBLIC_PATHS.has(p) ||
     p.startsWith('/charge') ||
+    p.startsWith('/legal/') ||
     p.startsWith('/qr/') ||
     p.startsWith('/guest-session') ||
     p.startsWith('/location') ||
@@ -165,6 +167,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body: unknown = await (res.json() as Promise<unknown>).catch(() => null);
+    // A version published during the session: reload the documents, so the
+    // acceptance step shows instead of the refused page.
+    if (
+      res.status === 403 &&
+      (body as { code?: unknown } | null)?.code === 'LEGAL_ACCEPTANCE_REQUIRED'
+    ) {
+      void queryClient.invalidateQueries({ queryKey: ['portal-legal'] });
+    }
     throw new ApiError(res.status, body);
   }
 

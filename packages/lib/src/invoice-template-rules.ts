@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { INVOICE_LANGUAGES } from './invoice-labels.js';
+import type { InvoiceLanguage } from './invoice-labels.js';
 import { INVOICE_LINE_TEXT_VARIABLES } from './invoice-line-description.js';
 import { invoiceNumberingProblems } from './invoice-number-pattern.js';
 import { richTextRuns } from './invoice-rich-text.js';
@@ -10,7 +11,6 @@ import { invoiceRulesProblems, resolveInvoiceRulesProfile } from './invoice-rule
 import type { InvoiceRuleResult, InvoiceTemplateFacts } from './invoice-rules/index.js';
 import { INVOICE_TEMPLATE_LABEL_KEYS } from './invoice-template-document.js';
 import type { InvoiceTemplateDocument } from './invoice-template-document.js';
-import { invoiceColumnWidthProblems } from './invoice-table-layout.js';
 import { flattenTemplate } from './template-safety.js';
 
 /**
@@ -82,11 +82,12 @@ export function templateRulesProblems(
 
 /**
  * Why a document cannot be saved: a refuse item of its invoice rules profile
- * missing, a weighted column too narrow, a custom column without caption or
+ * missing, a custom column without caption or
  * with a text outside its variables, a blank label, an accent too light for the text drawn in it,
  * seller details left to a letterhead without a letterhead, a text with a
  * variable or Handlebars feature outside the allowlist, or a number pattern
- * with a problem.
+ * with a problem. A weighted column too narrow needs the measured widths of a
+ * rendered sample invoice, so the server checks it at save (`column_too_narrow`).
  */
 export function templateSaveProblems(
   document: InvoiceTemplateDocument,
@@ -97,7 +98,6 @@ export function templateSaveProblems(
   const problems = templateRulesProblems(document, companyCountry, facts)
     .filter((item) => item.blocking)
     .map((item) => `rules_missing:${item.key}`);
-  problems.push(...invoiceColumnWidthProblems(document.columns));
   // Labels are the printed captions of blocks, columns and titles: none may be blank.
   for (const language of INVOICE_LANGUAGES) {
     const labels = document.labels[language];
@@ -187,3 +187,77 @@ export function templateSaveWarnings(
   if (document.letterheadCarriesSellerDetails) warnings.push('seller_details_on_letterhead');
   return warnings;
 }
+
+/** Problem and warning codes split by the invoice language they concern. */
+export interface TemplateCodesByLanguage {
+  /** Codes that concern no single language: shown whatever language is picked. */
+  general: string[];
+  /** Codes of each invoice language, one entry per language. */
+  byLanguage: Record<InvoiceLanguage, string[]>;
+}
+
+/** Rules items whose check reads the exemption note of every invoice language. */
+const NOTE_RULE_ITEMS: ReadonlySet<string> = new Set(['exemptionNote', 'taxStatusPerLine']);
+
+function isInvoiceLanguage(value: string): value is InvoiceLanguage {
+  return (INVOICE_LANGUAGES as readonly string[]).includes(value);
+}
+
+/**
+ * The invoice languages a code concerns, empty for a code of no language:
+ * `label_empty:<language>.<key>`, a text problem `<problem>:<language>.<field>`,
+ * `zero_rate_note_empty:<languages>`, a rules item that checks the exemption
+ * notes (each language whose note is empty) and the Australian tax invoice
+ * title (checked on the English title without an invoice).
+ */
+function codeLanguages(code: string, document: InvoiceTemplateDocument): InvoiceLanguage[] {
+  const colon = code.indexOf(':');
+  if (colon < 0) return [];
+  const rule = code.slice(0, colon);
+  const subject = code.slice(colon + 1);
+  if (rule === 'zero_rate_note_empty') return subject.split(',').filter(isInvoiceLanguage);
+  if (rule === 'rules_missing' || rule === 'rules_warning') {
+    if (NOTE_RULE_ITEMS.has(subject)) {
+      return INVOICE_LANGUAGES.filter(
+        (language) => document.texts[language].zeroRateNote.trim() === '',
+      );
+    }
+    return subject === 'taxInvoiceTitle' ? ['en'] : [];
+  }
+  const dot = subject.indexOf('.');
+  const language = dot < 0 ? '' : subject.slice(0, dot);
+  return isInvoiceLanguage(language) ? [language] : [];
+}
+
+/**
+ * Splits save problems or warnings by invoice language, so an editor shows the
+ * codes of the language it edits and counts the others. A code naming several
+ * languages (`zero_rate_note_empty:en,de`) becomes one code per language.
+ */
+export function splitTemplateCodesByLanguage(
+  codes: readonly string[],
+  document: InvoiceTemplateDocument,
+): TemplateCodesByLanguage {
+  const byLanguage = Object.fromEntries(
+    INVOICE_LANGUAGES.map((language) => [language, [] as string[]]),
+  ) as Record<InvoiceLanguage, string[]>;
+  const general: string[] = [];
+  for (const code of codes) {
+    const languages = codeLanguages(code, document);
+    if (languages.length === 0) {
+      general.push(code);
+      continue;
+    }
+    const perLanguage = code.startsWith('zero_rate_note_empty:');
+    for (const language of languages) {
+      byLanguage[language].push(perLanguage ? `zero_rate_note_empty:${language}` : code);
+    }
+  }
+  return { general, byLanguage };
+}
+
+/**
+ * Response header of the live preview: the measured column width problems
+ * (`column_too_narrow:<key>`) a save would refuse, comma separated, empty when none.
+ */
+export const INVOICE_PREVIEW_PROBLEMS_HEADER = 'x-invoice-template-problems';

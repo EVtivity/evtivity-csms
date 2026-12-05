@@ -4,11 +4,11 @@
 import type { SessionTableColumn } from './invoice-labels.js';
 
 /**
- * Column widths and alignment of the invoice line table. While every column
- * is `auto` the table lays out as version 1 did (fixed widths per column, the
- * description takes the rest). Once a column has a weight (1 to 10) the
- * printable width is split by weight and an `auto` column counts with its
- * standard weight. Browser-safe (`@evtivity/lib/invoice-table-layout`).
+ * Column widths and alignment of the invoice line table. An `auto` column is
+ * as wide as the widest of its header and its values, measured by the
+ * renderer; a column with a weight (1 to 10) shares what the `auto` columns
+ * leave by weight, never below its minimum width while the room allows it.
+ * Browser-safe (`@evtivity/lib/invoice-table-layout`).
  */
 
 /** The custom text column: an operator text with the line's facts. */
@@ -23,51 +23,15 @@ export type InvoiceColumnWidth = 'auto' | number;
 /** The A4 width between the 50 pt page margins. */
 export const INVOICE_TABLE_WIDTH = 595.28 - 50 * 2;
 export const INVOICE_COLUMN_GAP = 5;
-/** The narrowest number or short text column of a weighted table, in pt. */
+/** The narrowest number or short text column, in pt. */
 export const MIN_COLUMN_WIDTH = 24;
 /** The narrowest description or custom text column, in pt. */
 export const MIN_TEXT_COLUMN_WIDTH = 90;
 
-/** Version 1 widths in pt; the description takes the rest. */
-const AUTO_COLUMN_WIDTHS: Record<Exclude<InvoiceTableColumnKey, 'description'>, number> = {
-  date: 55,
-  startTime: 38,
-  endTime: 38,
-  duration: 45,
-  site: 70,
-  station: 70,
-  unit: 45,
-  evse: 30,
-  connector: 35,
-  token: 55,
-  driver: 70,
-  energyKwh: 45,
-  pricePerKwh: 55,
-  quantity: 35,
-  unitPrice: 80,
-  energyFee: 55,
-  timeFee: 55,
-  sessionFee: 55,
-  idleFee: 55,
-  net: INVOICE_TABLE_WIDTH - 400,
-  taxRate: 60,
-  tax: 55,
-  gross: 60,
-  transactionId: 60,
-  tariff: 60,
-  custom: 90,
-};
-
-/** The weight an `auto` column counts with in a weighted table, close to its version 1 share. */
-export const AUTO_COLUMN_WEIGHTS: Record<InvoiceTableColumnKey, number> = {
-  description: 10,
-  ...(Object.fromEntries(
-    Object.entries(AUTO_COLUMN_WIDTHS).map(([key, width]) => [
-      key,
-      Math.min(INVOICE_COLUMN_MAX_WEIGHT, Math.max(1, Math.round(width / 20))),
-    ]),
-  ) as Record<Exclude<InvoiceTableColumnKey, 'description'>, number>),
-};
+/** Space added to the measured text of an `auto` column, so its widest value never wraps. */
+export const INVOICE_CELL_PADDING = 2;
+/** The weight a column starts at when the editor moves it off `auto`. */
+export const INVOICE_COLUMN_START_WEIGHT = 5;
 
 const RIGHT_ALIGNED = new Set<InvoiceTableColumnKey>([
   'duration',
@@ -105,49 +69,150 @@ interface ColumnInput {
   align: InvoiceColumnAlign;
 }
 
+function isTextColumn(key: InvoiceTableColumnKey): boolean {
+  return key === 'description' || key === INVOICE_CUSTOM_COLUMN;
+}
+
 function minimumWidth(key: InvoiceTableColumnKey): number {
-  return key === 'description' || key === INVOICE_CUSTOM_COLUMN
-    ? MIN_TEXT_COLUMN_WIDTH
-    : MIN_COLUMN_WIDTH;
+  return isTextColumn(key) ? MIN_TEXT_COLUMN_WIDTH : MIN_COLUMN_WIDTH;
 }
 
-function isWeighted(columns: readonly ColumnInput[]): boolean {
-  return columns.some((c) => c.width !== 'auto');
+const sum = (values: readonly number[]): number => values.reduce((total, v) => total + v, 0);
+
+/**
+ * Shrinks the `auto` columns until they fit in `limit`: the text columns
+ * first, down to their minimum, then every `auto` column in proportion, down
+ * to its minimum. A column already below its minimum keeps its width.
+ */
+function shrinkAutoColumns(
+  columns: readonly ColumnInput[],
+  widths: number[],
+  autoIndexes: readonly number[],
+  limit: number,
+): void {
+  const total = (): number => sum(autoIndexes.map((i) => widths[i] ?? 0));
+  let excess = total() - limit;
+  if (excess <= 0) return;
+  const text = autoIndexes.filter(
+    (i) =>
+      isTextColumn(columns[i]?.key ?? 'description') && (widths[i] ?? 0) > MIN_TEXT_COLUMN_WIDTH,
+  );
+  const spare = sum(text.map((i) => (widths[i] ?? 0) - MIN_TEXT_COLUMN_WIDTH));
+  if (spare > 0) {
+    const take = Math.min(excess, spare);
+    for (const i of text) {
+      const width = widths[i] ?? 0;
+      widths[i] = width - (take * (width - MIN_TEXT_COLUMN_WIDTH)) / spare;
+    }
+    excess -= take;
+  }
+  const floor = (i: number): number => minimumWidth(columns[i]?.key ?? 'description');
+  while (excess > 1e-9) {
+    const free = autoIndexes.filter((i) => (widths[i] ?? 0) > floor(i) + 1e-9);
+    const freeTotal = sum(free.map((i) => widths[i] ?? 0));
+    if (free.length === 0 || freeTotal <= 0) return;
+    const scale = Math.max(0, (freeTotal - excess) / freeTotal);
+    for (const i of free) widths[i] = Math.max(floor(i), (widths[i] ?? 0) * scale);
+    excess = total() - limit;
+  }
 }
 
-/** Version 1: fixed widths, the description takes the rest and shrinks the others below 90 pt. */
-function autoWidths(columns: readonly ColumnInput[], tableWidth: number): number[] {
+/**
+ * Splits `room` over the weighted columns by weight. A column whose share is
+ * below its minimum gets the minimum and the others split the rest, so every
+ * weighted column keeps its minimum whenever the room holds all minimums.
+ * With less room, the room is split by weight alone.
+ */
+function weightedWidths(
+  columns: readonly ColumnInput[],
+  weighted: readonly number[],
+  widths: number[],
+  room: number,
+): void {
+  const floor = (i: number): number => minimumWidth(columns[i]?.key ?? 'description');
+  const weight = (i: number): number => Number(columns[i]?.width);
+  const share = (indexes: readonly number[], space: number): void => {
+    const totalWeight = sum(indexes.map(weight));
+    for (const i of indexes) widths[i] = (Math.max(0, space) * weight(i)) / totalWeight;
+  };
+  if (room < sum(weighted.map(floor)) - 1e-9) {
+    share(weighted, room);
+    return;
+  }
+  const held = new Set<number>();
+  for (;;) {
+    const free = weighted.filter((i) => !held.has(i));
+    const space = room - sum([...held].map(floor));
+    const freeWeight = sum(free.map(weight));
+    const below = free.filter((i) => (space * weight(i)) / freeWeight < floor(i) - 1e-9);
+    if (below.length === 0) {
+      for (const i of held) widths[i] = floor(i);
+      share(free, space);
+      return;
+    }
+    for (const i of below) held.add(i);
+  }
+}
+
+interface AutoLayout {
+  /** Final widths of the `auto` columns; 0 for the weighted ones. */
+  widths: number[];
+  weighted: number[];
+  /** What the `auto` columns leave for the weighted ones. */
+  room: number;
+}
+
+function layoutAutoColumns(
+  columns: readonly ColumnInput[],
+  natural: readonly number[],
+  tableWidth: number,
+): AutoLayout {
+  const available = tableWidth - INVOICE_COLUMN_GAP * (columns.length - 1);
+  const autoIndexes = columns.flatMap((c, i) => (c.width === 'auto' ? [i] : []));
+  const weighted = columns.flatMap((c, i) => (c.width === 'auto' ? [] : [i]));
+  const widths = columns.map((c, i) => (c.width === 'auto' ? Math.max(0, natural[i] ?? 0) : 0));
+  // Auto columns leave each weighted column at least its minimum width.
+  const reserved = sum(weighted.map((i) => minimumWidth(columns[i]?.key ?? 'description')));
+  shrinkAutoColumns(columns, widths, autoIndexes, available - reserved);
+  const room = available - sum(autoIndexes.map((i) => widths[i] ?? 0));
+  return { widths, weighted, room };
+}
+
+/**
+ * The width of each column. `natural` holds, per column, the measured width of
+ * its header and widest value with the cell padding; weighted columns ignore it.
+ */
+function columnWidths(
+  columns: readonly ColumnInput[],
+  natural: readonly number[],
+  tableWidth: number,
+): number[] {
+  const { widths, weighted, room } = layoutAutoColumns(columns, natural, tableWidth);
+  if (weighted.length > 0) {
+    weightedWidths(columns, weighted, widths, room);
+    return widths;
+  }
+  if (room <= 0) return widths;
+  // Nothing weighted: the room goes to the description, else the custom column, else to every column.
   const keys = columns.map((c) => c.key);
-  const fixed = keys.filter((k) => k !== 'description');
-  const gaps = INVOICE_COLUMN_GAP * (keys.length - 1);
-  let fixedTotal = fixed.reduce((sum, k) => sum + AUTO_COLUMN_WIDTHS[k], 0);
-  const hasDescription = keys.includes('description');
-  const room = tableWidth - gaps - (hasDescription ? MIN_TEXT_COLUMN_WIDTH : 0);
-  const scale = fixedTotal > room ? room / fixedTotal : 1;
-  fixedTotal *= scale;
-  const descriptionWidth = hasDescription ? tableWidth - gaps - fixedTotal : 0;
-  return keys.map((k) => (k === 'description' ? descriptionWidth : AUTO_COLUMN_WIDTHS[k] * scale));
-}
-
-function weightedWidths(columns: readonly ColumnInput[], tableWidth: number): number[] {
-  const weights = columns.map((c) => (c.width === 'auto' ? AUTO_COLUMN_WEIGHTS[c.key] : c.width));
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  const unit = (tableWidth - INVOICE_COLUMN_GAP * (columns.length - 1)) / total;
-  return weights.map((w) => w * unit);
-}
-
-function columnWidths(columns: readonly ColumnInput[], tableWidth: number): number[] {
-  return isWeighted(columns)
-    ? weightedWidths(columns, tableWidth)
-    : autoWidths(columns, tableWidth);
+  const target = keys.includes('description')
+    ? keys.indexOf('description')
+    : keys.indexOf(INVOICE_CUSTOM_COLUMN);
+  if (target >= 0) {
+    widths[target] = (widths[target] ?? 0) + room;
+    return widths;
+  }
+  const total = sum(widths);
+  return widths.map((w) => w + (total > 0 ? (room * w) / total : room / widths.length));
 }
 
 /** Position, width and alignment of each column, in document order. */
 export function layoutInvoiceColumns(
   columns: readonly ColumnInput[],
+  natural: readonly number[],
   tableWidth = INVOICE_TABLE_WIDTH,
 ): InvoiceTableColumnBox[] {
-  const widths = columnWidths(columns, tableWidth);
+  const widths = columnWidths(columns, natural, tableWidth);
   let x = 0;
   return columns.map((column, i) => {
     const width = widths[i] ?? 0;
@@ -157,11 +222,25 @@ export function layoutInvoiceColumns(
   });
 }
 
-/** `column_too_narrow:<key>` for each weighted column below its minimum width. */
-export function invoiceColumnWidthProblems(columns: readonly ColumnInput[]): string[] {
-  if (!isWeighted(columns)) return [];
-  const widths = weightedWidths(columns, INVOICE_TABLE_WIDTH);
-  return columns
-    .filter((column, i) => (widths[i] ?? 0) < minimumWidth(column.key))
-    .map((column) => `column_too_narrow:${column.key}`);
+/**
+ * `column_too_narrow:<key>` for each weighted column whose share by weight of
+ * what the `auto` columns of a measured invoice leave is below its minimum
+ * width. The layout still gives such a column its minimum; the check keeps
+ * the weights a template saves true to the widths it prints.
+ */
+export function invoiceColumnWidthProblems(
+  columns: readonly ColumnInput[],
+  natural: readonly number[],
+  tableWidth = INVOICE_TABLE_WIDTH,
+): string[] {
+  const { weighted, room } = layoutAutoColumns(columns, natural, tableWidth);
+  const totalWeight = sum(weighted.map((i) => Number(columns[i]?.width)));
+  return weighted
+    .filter((i) => {
+      const column = columns[i];
+      if (column == null) return false;
+      const share = (Math.max(0, room) * Number(column.width)) / totalWeight;
+      return share < minimumWidth(column.key) - 1e-9;
+    })
+    .map((i) => `column_too_narrow:${columns[i]?.key ?? ''}`);
 }

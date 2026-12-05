@@ -177,6 +177,16 @@ export const factorProofBody = z.object({
     ),
 });
 
+/** The driver form: a proof for adding a factor, or for the own account deletion. */
+export const driverFactorProofBody = factorProofBody.extend({
+  purpose: z
+    .enum(['factor', 'delete_account'])
+    .optional()
+    .describe(
+      'factor (default): a proof for adding a factor. delete_account: a proof for POST /v1/portal/driver/account/delete, which accepts no other prepared code or passkey',
+    ),
+});
+
 export const factorProofResponse = z
   .object({
     challengeId: z

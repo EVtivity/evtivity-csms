@@ -1173,6 +1173,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
   'security.PasswordResetByAdmin': [...SECURITY_NOTICE_VARIABLES],
   'security.SsoUnlinked': [...SECURITY_NOTICE_VARIABLES],
   'security.RetentionLowered': [...SECURITY_NOTICE_VARIABLES, 'changes'],
+  'security.DataExported': [...SECURITY_NOTICE_VARIABLES, 'occurredAt'],
   'security.PaymentTerminalSettingsChanged': [
     ...SECURITY_NOTICE_VARIABLES,
     'provider',

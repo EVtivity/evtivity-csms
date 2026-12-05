@@ -102,9 +102,9 @@ describe('hasAnySettingsPermission', () => {
 describe('built-in permission catalog', () => {
   const all = permissionCatalog.all();
 
-  it('holds 44 resources with read and write each', () => {
-    expect(permissionCatalog.groups()).toHaveLength(44);
-    expect(all).toHaveLength(88);
+  it('holds 45 resources with read and write each', () => {
+    expect(permissionCatalog.groups()).toHaveLength(45);
+    expect(all).toHaveLength(90);
     expect(new Set(all).size).toBe(all.length);
   });
 
@@ -141,7 +141,9 @@ describe('built-in permission catalog', () => {
 
   it('gives operator operational access without settings or users:write', () => {
     const operator = permissionCatalog.defaultsFor('operator');
-    expect(operator).toHaveLength(52);
+    expect(operator).toHaveLength(53);
+    expect(operator).toContain('legalDocuments:read');
+    expect(operator).not.toContain('legalDocuments:write');
     expect(operator).toContain('fleetCards:read');
     expect(operator).toContain('fleetCards:write');
     expect(operator).toContain('securityEvents:read');
@@ -184,6 +186,9 @@ describe('built-in permission catalog', () => {
     expect(viewer).not.toContain('fleetBilling:read');
     // Operators manage fleet members through fleets:read and fleets:write.
     expect(viewer).not.toContain('fleetMembers:read');
+    // Owner decision OD-6: viewers read the legal documents and a driver's acceptances.
+    expect(viewer).toContain('legalDocuments:read');
+    expect(viewer).not.toContain('legalDocuments:write');
   });
 
   it('gives any other role the operator defaults', () => {
@@ -200,8 +205,8 @@ describe('built-in permission catalog', () => {
     permissionCatalog.defaultsFor('operator').push('x:read');
     const [first] = permissionCatalog.groups();
     if (first != null) first.resource = 'changed';
-    expect(permissionCatalog.all()).toHaveLength(88);
-    expect(permissionCatalog.defaultsFor('operator')).toHaveLength(52);
+    expect(permissionCatalog.all()).toHaveLength(90);
+    expect(permissionCatalog.defaultsFor('operator')).toHaveLength(53);
     permissionCatalog.defaultsFor('fleet_manager').push('x:read');
     expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(9);
     expect(permissionCatalog.groups()[0]?.resource).toBe('dashboard');

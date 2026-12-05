@@ -53,6 +53,63 @@ export {
   RFID_SELF_SERVICE_SETTING_KEY,
 } from './lib/rfid-self-service-setting.js';
 export {
+  getCurrentLegalVersions,
+  clearLegalVersionsCache,
+  publishLegalDocumentVersion,
+  setLegalDocumentRequirement,
+  saveLegalDocumentDraft,
+  discardLegalDocumentDraft,
+  getLegalDocument,
+  listLegalDocumentVersions,
+  getLegalDocumentVersion,
+  listLegalDocuments,
+  createLegalDocument,
+  updateLegalDocument,
+  reorderLegalDocuments,
+  archiveLegalDocument,
+  unarchiveLegalDocument,
+  legalNamesOf,
+  LegalDocumentNotFoundError,
+  LegalDocumentDraftChangedError,
+  LegalDocumentLimitError,
+  LegalDocumentArchivedError,
+  LegalDocumentSystemError,
+  LegalDocumentKeyTakenError,
+  LegalDocumentOrderError,
+} from './lib/legal-documents.js';
+export type {
+  LegalDocumentListRow,
+  CurrentLegalDocument,
+  CurrentLegalVersion,
+  LegalDocumentActor,
+  LegalDocumentRow,
+  LegalDocumentVersionRow,
+  PublishLegalVersionInput,
+} from './lib/legal-documents.js';
+export {
+  scrubDriverLegalAcceptanceEvidence,
+  acceptLegalDocumentVersion,
+  recordRegistrationLegalAcceptances,
+  guestLegalAcceptanceRecord,
+  owedLegalDocumentsForDriver,
+  owedLegalDocumentsForNewcomer,
+  currentLegalDocumentStates,
+  driverLegalAcceptanceFacts,
+  listDriverLegalAcceptances,
+  legalVersionAcceptanceCounts,
+  seedDemoDriverLegalAcceptances,
+  LegalDocumentVersionStaleError,
+  LegalAcceptanceRequiredError,
+} from './lib/legal-acceptances.js';
+export type {
+  LegalAcceptanceChannel,
+  LegalAcceptanceEvidence,
+  GuestLegalAcceptance,
+  DriverLegalAcceptanceRow,
+} from './lib/legal-acceptances.js';
+export { legalPublishImpact } from './lib/legal-publish-impact.js';
+export type { LegalPublishChange, LegalPublishImpact } from './lib/legal-publish-impact.js';
+export {
   isStationUnitsFeatureEnabled,
   clearStationUnitsFeatureCache,
   stationUnitsFeatureOnInTx,

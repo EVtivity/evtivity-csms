@@ -31,11 +31,13 @@ function destinationHash(destination: string | undefined): string | null {
 
 /**
  * What a code is for: a sign-in step (`sign_in`), a fresh proof from a signed-in
- * session (`proof`), or setting up a method or a new phone number (`setup`).
+ * session (`proof`), the proof of a driver's own account deletion
+ * (`delete_account`, its email names the action), or setting up a method or a
+ * new phone number (`setup`).
  * A code confirms only its own purpose, and sign-in codes are capped apart from
  * the others, so a stolen session cannot spend the owner's sign-in budget.
  */
-export const MFA_CHALLENGE_PURPOSES = ['sign_in', 'proof', 'setup'] as const;
+export const MFA_CHALLENGE_PURPOSES = ['sign_in', 'proof', 'delete_account', 'setup'] as const;
 export type MfaChallengePurpose = (typeof MFA_CHALLENGE_PURPOSES)[number];
 
 export interface MfaChallengeOptions {

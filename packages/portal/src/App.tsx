@@ -104,6 +104,15 @@ const NewSupportCase = lazy(() =>
 const PrivacyPolicy = lazy(() =>
   import('@/pages/PrivacyPolicy').then((m) => ({ default: m.PrivacyPolicy })),
 );
+const AccountData = lazy(() =>
+  import('@/pages/AccountData').then((m) => ({ default: m.AccountData })),
+);
+const LegalDocument = lazy(() =>
+  import('@/pages/LegalDocument').then((m) => ({ default: m.LegalDocument })),
+);
+const LegalInformation = lazy(() =>
+  import('@/pages/LegalInformation').then((m) => ({ default: m.LegalInformation })),
+);
 const TermsOfService = lazy(() =>
   import('@/pages/TermsOfService').then((m) => ({ default: m.TermsOfService })),
 );
@@ -172,6 +181,7 @@ export function App(): React.JSX.Element {
                 <Route path="/payout-onboarding/return" element={<PayoutOnboardingReturn />} />
                 <Route path="/privacy-policy" element={<PrivacyPolicy />} />
                 <Route path="/terms-of-service" element={<TermsOfService />} />
+                <Route path="/legal/:key" element={<LegalDocument />} />
                 <Route path="/qr/*" element={<QrLanding />} />
                 <Route path="/charge/:stationId/:evseId" element={<ChargerLanding />} />
                 <Route path="/charge/:stationId" element={<ChargerStationLanding />} />
@@ -198,6 +208,8 @@ export function App(): React.JSX.Element {
                     <Route path="account/notifications" element={<NotificationPrefs />} />
                     <Route path="account/home-cards" element={<HomeScreen />} />
                     <Route path="account/invoices" element={<Invoices />} />
+                    <Route path="account/legal" element={<LegalInformation />} />
+                    <Route path="account/data" element={<AccountData />} />
                     <Route path="fleet-invitations" element={<FleetInvitations />} />
                     <Route path="account/invoices/:id" element={<InvoiceDetail />} />
                     <Route path="sessions" element={<Sessions />} />
