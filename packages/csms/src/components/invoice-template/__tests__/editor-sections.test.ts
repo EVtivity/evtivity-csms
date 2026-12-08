@@ -14,9 +14,14 @@ describe('sectionOfCode', () => {
     expect(sectionOfCode('seller_details_need_letterhead')).toBe('style');
     expect(sectionOfCode('seller_details_on_letterhead')).toBe('style');
     expect(sectionOfCode('column_too_narrow:net')).toBe('columns');
-    expect(sectionOfCode('custom_text_empty')).toBe('columns');
+    expect(sectionOfCode('custom_text_empty:custom')).toBe('columns');
+    expect(sectionOfCode('custom_text_empty:custom3')).toBe('columns');
     expect(sectionOfCode('unknown_variable:custom.text')).toBe('columns');
+    expect(sectionOfCode('unknown_variable:custom5.text')).toBe('columns');
     expect(sectionOfCode('label_empty:de.custom')).toBe('columns');
+    expect(sectionOfCode('label_empty:de.custom2')).toBe('columns');
+    expect(sectionOfCode('unknown_variable:custom6.text')).toBeNull();
+    expect(sectionOfCode('label_empty:de.custom6')).toBe('texts');
     expect(sectionOfCode('label_empty:de.title')).toBe('texts');
     expect(sectionOfCode('zero_rate_note_empty:en,de')).toBe('texts');
     expect(sectionOfCode('unknown_variable:en.intro')).toBe('texts');

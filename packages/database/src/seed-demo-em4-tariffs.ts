@@ -14,6 +14,9 @@ import { writeAudit } from './lib/audit.js';
 import { pricingAssignmentAuditLog, pricingGroupAuditLog, tariffAuditLog } from './schema/audit.js';
 import { EM4_DEMO_SITE_ID } from './seed-demo-layout-plan.js';
 
+/** German VAT for the demo garage. */
+export const EM4_TAX_RATE = '0.19';
+
 export const EM4_DEMO_TARIFFS: ReadonlyArray<{
   groupId: string;
   tariffId: string;
@@ -88,9 +91,9 @@ export async function seedEm4DemoTariffs(
     const tariffName = `AC ${String(t.amps)} A`;
     const tariffRows = await sql<{ id: string }[]>`
       INSERT INTO tariffs (id, pricing_group_id, name, price_per_kwh, charging_type, site_scope,
-        max_current_a, load_priority)
+        max_current_a, load_priority, tax_rate)
       SELECT ${t.tariffId}, ${t.groupId}, ${tariffName}, '0.39', 'ac', 'selected', ${t.amps},
-        ${t.loadPriority}
+        ${t.loadPriority}, ${EM4_TAX_RATE}
       WHERE EXISTS (SELECT 1 FROM pricing_groups WHERE id = ${t.groupId})
       ON CONFLICT (id) DO NOTHING
       RETURNING id`;
@@ -117,6 +120,7 @@ export async function seedEm4DemoTariffs(
             siteIds: [EM4_DEMO_SITE_ID],
             maxCurrentA: t.amps,
             loadPriority: t.loadPriority,
+            taxRate: EM4_TAX_RATE,
           },
           notes: 'Demo data: tariff created',
         },

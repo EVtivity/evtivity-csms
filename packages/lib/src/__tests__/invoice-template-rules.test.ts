@@ -130,8 +130,8 @@ describe('invoice template save rules', () => {
   });
 
   it.each([
-    ['', 'custom_text_empty'],
-    ['   ', 'custom_text_empty'],
+    ['', 'custom_text_empty:custom'],
+    ['   ', 'custom_text_empty:custom'],
     ['{{customerName}}', 'unknown_variable:custom.text'],
     ['{{{station}}}', 'raw_variable:custom.text'],
     ['{{> partial}}', 'template_not_allowed:custom.text'],
@@ -140,6 +140,23 @@ describe('invoice template save rules', () => {
     const doc = copy();
     doc.columns.push({ ...newCustomInvoiceColumn(), text });
     expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual([problem]);
+  });
+
+  it('names the problems of each custom column by its key', () => {
+    const doc = copy();
+    const second = newCustomInvoiceColumn('custom2');
+    doc.columns.push(
+      { ...newCustomInvoiceColumn(), text: '{{transactionId}}' },
+      { ...second, label: { ...second.label, es: '' }, text: '{{iban}}' },
+      { ...newCustomInvoiceColumn('custom4'), text: ' ' },
+      { ...newCustomInvoiceColumn('custom5'), text: '{{{station}}}' },
+    );
+    expect(templateSaveProblems(doc, false, 'DE', NONE)).toEqual([
+      'label_empty:es.custom2',
+      'unknown_variable:custom2.text',
+      'custom_text_empty:custom4',
+      'raw_variable:custom5.text',
+    ]);
   });
 
   it('refuses a blank custom column caption', () => {

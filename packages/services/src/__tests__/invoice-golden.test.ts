@@ -24,6 +24,7 @@ vi.mock('../pdf-fonts.js', async (importOriginal) => ({
   },
 }));
 
+import { INVOICE_LABELS } from '@evtivity/lib/invoice-labels';
 import { DEFAULT_INVOICE_DOCUMENTS } from '@evtivity/lib/invoice-template-document';
 import { renderInvoicePdf } from '../invoice-render.js';
 import {
@@ -60,6 +61,29 @@ async function render(c: GoldenCase, style: 'classic' | 'modern'): Promise<strin
   expect(missingGlyphs).toEqual([]);
   return pages;
 }
+
+describe('custom columns change the line table only', () => {
+  // Display only: the tax summary, totals and payment text after the line table
+  // print the same with several custom columns as with the default columns.
+  it.each(['classic', 'modern'] as const)(
+    '%s prints the same amounts after the table',
+    async (style) => {
+      const custom = goldenCases().find((c) => c.name === 'custom-columns');
+      if (custom == null) throw new Error('custom-columns case missing');
+      // The wider table moves the payment block to page 2; the page footers are left out.
+      const footer = (line: string): boolean =>
+        /^Page \d+ of \d+$/.test(line) || line === 'www.acme.example';
+      const tail = (pages: string[][]): string[] => {
+        const lines = pages.flat().filter((line) => !footer(line));
+        return lines.slice(lines.indexOf(INVOICE_LABELS.en.taxSummary));
+      };
+      const withCustom = tail(await render(custom, style));
+      const plain = tail(await render({ ...custom, document: (d) => d }, style));
+      expect(withCustom.length).toBeGreaterThan(3);
+      expect(withCustom).toEqual(plain);
+    },
+  );
+});
 
 describe('invoice renderer golden text', () => {
   for (const style of ['classic', 'modern'] as const) {

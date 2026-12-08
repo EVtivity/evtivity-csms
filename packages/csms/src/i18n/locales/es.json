@@ -9103,7 +9103,7 @@
       "numbering_start_invalid": "El número inicial debe ser un número entero de 1 a 999.999.999.",
       "numbering_patterns_overlap": "Los patrones de factura y de nota de crédito podrían generar el mismo número. Use patrones distintos o el mismo patrón para ambos.",
       "column_too_narrow": "La columna {{subject}} es demasiado estrecha con este ancho. Dele un ancho mayor o dé a otras columnas uno menor.",
-      "custom_text_empty": "La columna Texto libre necesita un texto de celda.",
+      "custom_text_empty": "La columna {{subject}} necesita un texto de celda.",
       "rules_missing": "Las reglas de factura exigen: {{subject}}.",
       "rules_warning": "Las reglas de factura recomiendan: {{subject}}."
     },
@@ -9228,7 +9228,8 @@
     },
     "customColumn": {
       "text": "Texto de la celda",
-      "textHelp": "Se imprime en cada línea. Inserte variables con los datos de la línea, por ejemplo {{transactionId}}. Si la línea no tiene el dato, la variable queda vacía."
+      "textHelp": "Se imprime en cada línea. Inserte variables con los datos de la línea, por ejemplo {{transactionId}}. Si la línea no tiene el dato, la variable queda vacía.",
+      "numbered": "Texto libre {{n}}"
     },
     "lineVariables": {
       "transactionId": "ID de transacción",

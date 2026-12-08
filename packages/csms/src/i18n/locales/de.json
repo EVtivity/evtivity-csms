@@ -9103,7 +9103,7 @@
       "numbering_start_invalid": "Die Startnummer muss eine ganze Zahl von 1 bis 999.999.999 sein.",
       "numbering_patterns_overlap": "Das Rechnungs- und das Gutschriftmuster könnten dieselbe Nummer ergeben. Verwenden Sie verschiedene Muster oder für beide dasselbe Muster.",
       "column_too_narrow": "Die Spalte {{subject}} ist bei dieser Breite zu schmal. Geben Sie ihr eine größere Breite oder anderen Spalten eine kleinere.",
-      "custom_text_empty": "Die Spalte Freier Text braucht einen Zellentext.",
+      "custom_text_empty": "Die Spalte {{subject}} braucht einen Zellentext.",
       "rules_missing": "Die Rechnungsregeln verlangen: {{subject}}.",
       "rules_warning": "Die Rechnungsregeln empfehlen: {{subject}}."
     },
@@ -9228,7 +9228,8 @@
     },
     "customColumn": {
       "text": "Zellentext",
-      "textHelp": "Wird in jeder Position gedruckt. Fügen Sie Variablen für die Daten der Position ein, zum Beispiel {{transactionId}}. Fehlt die Angabe, bleibt die Variable leer."
+      "textHelp": "Wird in jeder Position gedruckt. Fügen Sie Variablen für die Daten der Position ein, zum Beispiel {{transactionId}}. Fehlt die Angabe, bleibt die Variable leer.",
+      "numbered": "Freier Text {{n}}"
     },
     "lineVariables": {
       "transactionId": "Transaktions-ID",

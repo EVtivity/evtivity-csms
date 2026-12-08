@@ -9,7 +9,7 @@ import { richTextRuns } from './invoice-rich-text.js';
 import type { RichText } from './invoice-rich-text.js';
 import { invoiceRulesProblems, resolveInvoiceRulesProfile } from './invoice-rules/index.js';
 import type { InvoiceRuleResult, InvoiceTemplateFacts } from './invoice-rules/index.js';
-import { INVOICE_TEMPLATE_LABEL_KEYS } from './invoice-template-document.js';
+import { INVOICE_TEMPLATE_LABEL_KEYS, isCustomInvoiceColumn } from './invoice-template-document.js';
 import type { InvoiceTemplateDocument } from './invoice-template-document.js';
 import { flattenTemplate } from './template-safety.js';
 
@@ -82,7 +82,7 @@ export function templateRulesProblems(
 
 /**
  * Why a document cannot be saved: a refuse item of its invoice rules profile
- * missing, a custom column without caption or
+ * missing, a custom column without caption or text or
  * with a text outside its variables, a blank label, an accent too light for the text drawn in it,
  * seller details left to a letterhead without a letterhead, a text with a
  * variable or Handlebars feature outside the allowlist, or a number pattern
@@ -120,20 +120,26 @@ export function templateSaveProblems(
   return problems;
 }
 
-/** The custom column's caption per language and its text with the line variables. */
+/**
+ * Each custom column's caption per language and its text with the line
+ * variables, named by the column key: `label_empty:<language>.<key>`,
+ * `custom_text_empty:<key>`, `<problem>:<key>.text`.
+ */
 function customColumnProblems(document: InvoiceTemplateDocument): string[] {
   const problems: string[] = [];
   for (const column of document.columns) {
-    if (column.key !== 'custom') continue;
+    if (!isCustomInvoiceColumn(column)) continue;
     for (const language of INVOICE_LANGUAGES) {
-      if (column.label[language].trim() === '') problems.push(`label_empty:${language}.custom`);
+      if (column.label[language].trim() === '') {
+        problems.push(`label_empty:${language}.${column.key}`);
+      }
     }
     if (column.text.trim() === '') {
-      problems.push('custom_text_empty');
+      problems.push(`custom_text_empty:${column.key}`);
       continue;
     }
     const problem = invoiceTextRunProblem(column.text, INVOICE_LINE_TEXT_VARIABLES);
-    if (problem != null) problems.push(`${problem}:custom.text`);
+    if (problem != null) problems.push(`${problem}:${column.key}.text`);
   }
   return problems;
 }

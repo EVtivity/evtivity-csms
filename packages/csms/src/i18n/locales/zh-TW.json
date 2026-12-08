@@ -9100,7 +9100,7 @@
       "numbering_start_invalid": "起始編號必須是 1 到 999,999,999 之間的整數。",
       "numbering_patterns_overlap": "發票格式和貸項通知單格式可能產生相同的編號。請使用不同的格式，或兩者使用同一格式。",
       "column_too_narrow": "在此寬度下，{{subject}}欄太窄。請為其設定更大的寬度，或為其他欄設定更小的寬度。",
-      "custom_text_empty": "「自訂文字」欄需要儲存格文字。",
+      "custom_text_empty": "「{{subject}}」欄需要儲存格文字。",
       "rules_missing": "發票規則要求：{{subject}}。",
       "rules_warning": "發票規則建議：{{subject}}。"
     },
@@ -9225,7 +9225,8 @@
     },
     "customColumn": {
       "text": "儲存格文字",
-      "textHelp": "在每一列中列印。可插入該列資料的變數，例如 {{transactionId}}。若該列沒有此資料，變數為空白。"
+      "textHelp": "在每一列中列印。可插入該列資料的變數，例如 {{transactionId}}。若該列沒有此資料，變數為空白。",
+      "numbered": "自訂文字 {{n}}"
     },
     "lineVariables": {
       "transactionId": "交易 ID",

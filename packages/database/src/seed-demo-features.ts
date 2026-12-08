@@ -33,6 +33,7 @@ import {
 import type { FleetUserDemoCounts } from './seed-fleet-billing.js';
 import { seedLayoutDemo } from './seed-demo-layout.js';
 import { seedEm4DemoTariffs } from './seed-demo-em4-tariffs.js';
+import { seedDemoTariffTaxRates } from './seed-demo-tariff-tax.js';
 import { seedSitePower } from './seed-site-power.js';
 import { seedDemoAcRatings } from './seed-demo-ac-ratings.js';
 import { seedDemoCssSupply } from './seed-demo-css-supply.js';
@@ -1339,6 +1340,7 @@ export interface DemoFeatureCounts {
   europeStations: number;
   /** Pricing rows of the discussion 64 demo garage (groups, tariffs, driver assignments). */
   em4Tariffs: number;
+  tariffTaxRates: number;
   /** Demo simulator EVSEs moved from an earlier seeded supply (seed-demo-css-supply.ts). */
   cssSupply: number;
   /** Demo drivers given a generated avatar (seed-demo-avatars.ts). */
@@ -1390,6 +1392,8 @@ export async function seedDemoFeatures(
   const terminalPayments = await seedPaymentTerminalDemo(sql, ctx);
   const layout = await seedLayoutDemo(sql, ctx, vendor?.id ?? null);
   const em4Tariffs = await seedEm4DemoTariffs(sql, ctx.actorUserId);
+  // Demo tariffs at 0 % made the invoice template editor warn on every language.
+  const tariffTaxRates = await seedDemoTariffTaxRates(sql, ctx.actorUserId);
   // The European site writes its own 230/400 V tree, so the North American plan skips it.
   const europeStations = await seedEuropeDemo(sql, ctx, vendor?.id ?? null);
   // Simulator EVSEs an earlier seed left on a supply their circuit does not have.
@@ -1422,6 +1426,7 @@ export async function seedDemoFeatures(
     acRatings: acRatingsCorrected,
     europeStations,
     em4Tariffs,
+    tariffTaxRates,
     cssSupply,
     driverAvatars,
     vehicleLooks: vehicleLooks.vehicles,

@@ -4,11 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   INVOICE_COLUMN_GAP,
+  INVOICE_CUSTOM_COLUMNS,
   INVOICE_TABLE_WIDTH,
   MIN_COLUMN_WIDTH,
   MIN_TEXT_COLUMN_WIDTH,
   defaultColumnAlign,
   invoiceColumnWidthProblems,
+  isCustomColumnKey,
   layoutInvoiceColumns,
 } from '../invoice-table-layout.js';
 import type { InvoiceTableColumnKey, InvoiceColumnWidth } from '../invoice-table-layout.js';
@@ -46,6 +48,15 @@ describe('layoutInvoiceColumns', () => {
     const laid = layoutInvoiceColumns(cols(['quantity', 'custom', 'net']), [30, 100, 60]);
     expect(round(laid[0]?.width ?? 0)).toBe(30);
     expect(round(laid[2]?.width ?? 0)).toBe(60);
+    expect(total(laid)).toBe(round(INVOICE_TABLE_WIDTH));
+  });
+
+  it('gives the room to the first custom column of several without a description', () => {
+    const laid = layoutInvoiceColumns(
+      cols(['custom3', 'quantity', 'custom', 'net']),
+      [100, 30, 100, 60],
+    );
+    expect(laid.map((c) => round(c.width)).slice(1)).toEqual([30, 100, 60]);
     expect(total(laid)).toBe(round(INVOICE_TABLE_WIDTH));
   });
 
@@ -222,5 +233,20 @@ describe('invoiceColumnWidthProblems', () => {
         [0, 0, 0],
       ),
     ).toEqual(['column_too_narrow:custom']);
+  });
+
+  it('holds every custom column to the text minimum, named by its key', () => {
+    expect(
+      invoiceColumnWidthProblems(
+        cols(['description', 'custom2', 'custom5', 'net'], (k) => (k === 'custom5' ? 1 : 5)),
+        [0, 0, 0, 0],
+      ),
+    ).toEqual(['column_too_narrow:custom5']);
+  });
+
+  it('knows the five custom column keys and nothing else', () => {
+    expect(INVOICE_CUSTOM_COLUMNS).toEqual(['custom', 'custom2', 'custom3', 'custom4', 'custom5']);
+    expect(INVOICE_CUSTOM_COLUMNS.every(isCustomColumnKey)).toBe(true);
+    expect(['custom6', 'description', 'Custom', 'custom1'].some(isCustomColumnKey)).toBe(false);
   });
 });

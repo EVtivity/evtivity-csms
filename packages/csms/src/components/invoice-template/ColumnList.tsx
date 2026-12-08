@@ -4,10 +4,13 @@
 import { useTranslation } from 'react-i18next';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import {
+  INVOICE_CUSTOM_COLUMNS,
   MAX_SESSION_TABLE_COLUMNS,
   MIN_SESSION_TABLE_COLUMNS,
   SESSION_TABLE_COLUMNS,
   defaultInvoiceColumn,
+  isCustomColumnKey,
+  isCustomInvoiceColumn,
   newCustomInvoiceColumn,
 } from '@evtivity/lib/invoice-template-document';
 import type {
@@ -20,6 +23,7 @@ import { Collapsible } from '@/components/ui/collapsible';
 import { Label } from '@/components/ui/label';
 import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { MoveDownIconButton } from '@/components/move-down-icon-button';
+import { customColumnName } from '@/lib/invoice-templates';
 import { ColumnCaptionFields } from './ColumnCaptionFields';
 import { ColumnFormatFields } from './ColumnFormatFields';
 import { CustomColumnFields } from './CustomColumnFields';
@@ -33,16 +37,15 @@ interface Props {
   disabled?: boolean;
 }
 
-const ALL_KEYS: readonly InvoiceTableColumnKey[] = [...SESSION_TABLE_COLUMNS, 'custom'];
-
 function newColumn(key: InvoiceTableColumnKey): InvoiceTableColumn {
-  return key === 'custom' ? newCustomInvoiceColumn() : defaultInvoiceColumn(key);
+  return isCustomColumnKey(key) ? newCustomInvoiceColumn(key) : defaultInvoiceColumn(key);
 }
 
 /**
  * The line table columns: the printed ones first in print order (move up or
- * down, width, alignment, format and captions under Format), then the others.
- * Locked columns cannot be unchecked; 2 to 10 print.
+ * down, width, alignment, format and captions under Format), then the others:
+ * the standard columns and one more custom column while fewer than five
+ * print. Locked columns cannot be unchecked; 2 to 10 print.
  */
 export function ColumnList({
   document,
@@ -53,7 +56,11 @@ export function ColumnList({
   const { t } = useTranslation();
   const chosen = document.columns;
   const chosenKeys = chosen.map((c) => c.key);
-  const others = ALL_KEYS.filter((k) => !chosenKeys.includes(k));
+  const nextCustom = INVOICE_CUSTOM_COLUMNS.find((k) => !chosenKeys.includes(k));
+  const others: InvoiceTableColumnKey[] = [
+    ...SESSION_TABLE_COLUMNS.filter((k) => !chosenKeys.includes(k)),
+    ...(nextCustom != null ? [nextCustom] : []),
+  ];
   const full = chosen.length >= MAX_SESSION_TABLE_COLUMNS;
   const setColumns = (columns: InvoiceTableColumn[]): void => {
     onChange({ ...document, columns });
@@ -74,7 +81,9 @@ export function ColumnList({
   const row = (key: InvoiceTableColumnKey, index: number | null): React.JSX.Element => {
     const column = index != null ? chosen[index] : undefined;
     const checked = column != null;
-    const name = t(`invoiceTemplates.columns.${key}`);
+    const name = isCustomColumnKey(key)
+      ? customColumnName(key, t)
+      : t(`invoiceTemplates.columns.${key}`);
     const id = `invoice-column-${key}`;
     return (
       <li key={key} className="space-y-2 p-3" data-testid={id}>
@@ -123,7 +132,7 @@ export function ColumnList({
             summary={summary(column)}
             data-testid={`${id}-details`}
           >
-            {column.key === 'custom' && (
+            {isCustomInvoiceColumn(column) && (
               <CustomColumnFields column={column} onChange={replace} disabled={disabled} />
             )}
             <ColumnFormatFields column={column} onChange={replace} disabled={disabled} />

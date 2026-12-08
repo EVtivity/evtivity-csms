@@ -147,7 +147,7 @@
   {
     "path": "/docs/csms/invoice-line-table",
     "title": "Invoice Line Table",
-    "description": "Choose the columns of the invoice line table, their order, widths, alignment, text style and number formats, what the Description column prints, and a custom text column."
+    "description": "Choose the columns of the invoice line table, their order, widths, alignment, text style and number formats, what the Description column prints, and up to five custom text columns."
   },
   {
     "path": "/docs/csms/invoice-numbering",

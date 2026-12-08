@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isCustomInvoiceColumn } from '@evtivity/lib/invoice-template-document';
 import type {
   InvoiceTableColumn,
   InvoiceTemplateDocument,
@@ -98,7 +99,7 @@ export function prepareLineTable(ctx: LineTableContext): PreparedLineTable {
   const columns = ctx.document.columns;
   const netIndex = columns.findIndex((c) => c.key === 'net');
   const headerValues = columns.map((c) =>
-    c.key === 'custom' ? c.label[ctx.language] : labels.columns[c.key],
+    isCustomInvoiceColumn(c) ? c.label[ctx.language] : labels.columns[c.key],
   );
   const header = uniformTableRow(headerValues, textFonts(headerValues.join('\n')).bold, 9);
   const lines = new Map<LineItem, PreparedTableLine>();

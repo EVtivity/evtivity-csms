@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
 import { describeTemplateCode, templateBadges, templateProblems } from '../invoice-templates';
 
-const t = ((key: string, opts?: { subject?: string }) => {
+const t = ((key: string, opts?: { subject?: string; n?: number }) => {
   if (key === 'invoiceTemplates.codes.unknown_rule_x') return key;
+  if (opts?.n != null) return `${key}[${String(opts.n)}]`;
   return opts?.subject != null && opts.subject !== '' ? `${key}[${opts.subject}]` : key;
 }) as unknown as TFunction;
 
@@ -54,14 +55,29 @@ describe('describeTemplateCode', () => {
     expect(describeTemplateCode('column_too_narrow:custom', t)).toBe(
       'invoiceTemplates.codes.column_too_narrow[invoiceTemplates.columns.custom]',
     );
+    expect(describeTemplateCode('column_too_narrow:custom4', t)).toBe(
+      'invoiceTemplates.codes.column_too_narrow[invoiceTemplates.customColumn.numbered[4]]',
+    );
   });
 
-  it('names the custom column caption and its cell text', () => {
+  it('names each custom column caption, its empty text and its cell text', () => {
     expect(describeTemplateCode('label_empty:de.custom', t)).toBe(
       'invoiceTemplates.codes.label_empty[invoiceTemplates.columns.custom (de)]',
     );
+    expect(describeTemplateCode('label_empty:de.custom2', t)).toBe(
+      'invoiceTemplates.codes.label_empty[invoiceTemplates.customColumn.numbered[2] (de)]',
+    );
+    expect(describeTemplateCode('custom_text_empty:custom', t)).toBe(
+      'invoiceTemplates.codes.custom_text_empty[invoiceTemplates.columns.custom]',
+    );
+    expect(describeTemplateCode('custom_text_empty:custom5', t)).toBe(
+      'invoiceTemplates.codes.custom_text_empty[invoiceTemplates.customColumn.numbered[5]]',
+    );
     expect(describeTemplateCode('unknown_variable:custom.text', t)).toBe(
-      'invoiceTemplates.codes.unknown_variable[invoiceTemplates.customColumn.text]',
+      'invoiceTemplates.codes.unknown_variable[invoiceTemplates.customColumn.text (invoiceTemplates.columns.custom)]',
+    );
+    expect(describeTemplateCode('unknown_variable:custom3.text', t)).toBe(
+      'invoiceTemplates.codes.unknown_variable[invoiceTemplates.customColumn.text (invoiceTemplates.customColumn.numbered[3])]',
     );
   });
 

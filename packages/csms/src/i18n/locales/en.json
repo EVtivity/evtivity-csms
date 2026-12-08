@@ -9103,7 +9103,7 @@
       "numbering_start_invalid": "The start number must be a whole number from 1 to 999,999,999.",
       "numbering_patterns_overlap": "The invoice and credit note patterns could print the same number. Use different patterns, or the same pattern for both.",
       "column_too_narrow": "The {{subject}} column is too narrow at this width. Give it a larger width or give other columns a smaller one.",
-      "custom_text_empty": "The Custom Text column needs a cell text.",
+      "custom_text_empty": "The {{subject}} column needs a cell text.",
       "rules_missing": "The invoice rules require: {{subject}}.",
       "rules_warning": "The invoice rules recommend: {{subject}}."
     },
@@ -9228,7 +9228,8 @@
     },
     "customColumn": {
       "text": "Cell Text",
-      "textHelp": "Printed in each line. Insert variables for the facts of the line, for example {{transactionId}}. A line without the fact prints the variable empty."
+      "textHelp": "Printed in each line. Insert variables for the facts of the line, for example {{transactionId}}. A line without the fact prints the variable empty.",
+      "numbered": "Custom Text {{n}}"
     },
     "lineVariables": {
       "transactionId": "Transaction ID",

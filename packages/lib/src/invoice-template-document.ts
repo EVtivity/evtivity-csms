@@ -17,8 +17,11 @@ import {
   INVOICE_COLUMN_ALIGNS,
   INVOICE_COLUMN_MAX_WEIGHT,
   INVOICE_CUSTOM_COLUMN,
+  INVOICE_CUSTOM_COLUMNS,
   defaultColumnAlign,
+  isCustomColumnKey,
 } from './invoice-table-layout.js';
+import type { InvoiceCustomColumnKey } from './invoice-table-layout.js';
 
 /**
  * The document of an invoice template revision: style, colors, font, number
@@ -26,7 +29,7 @@ import {
  * texts per invoice language, the page number position and the order,
  * visibility and placement of the seller and recipient fields, and the invoice
  * and credit note number patterns, and the line table columns as objects
- * (width, alignment, format, a custom text column) with the Description
+ * (width, alignment, format, up to five custom text columns) with the Description
  * parts. Typed data
  * only, no HTML or script. Header (logo, title, address window, meta rows) and
  * footer have fixed places per style. Version 1 documents read as version 2
@@ -143,10 +146,17 @@ export const INVOICE_ZERO_RATE_NOTE_MAX_LENGTH = 500;
 /** Space kept free for a letterhead at the top and the bottom of a page, in mm. */
 export const INVOICE_LETTERHEAD_MARGIN_MAX_MM = 100;
 
-export { SESSION_TABLE_COLUMNS, INVOICE_COLUMN_ALIGNS, INVOICE_CUSTOM_COLUMN };
+export {
+  SESSION_TABLE_COLUMNS,
+  INVOICE_COLUMN_ALIGNS,
+  INVOICE_CUSTOM_COLUMN,
+  INVOICE_CUSTOM_COLUMNS,
+  isCustomColumnKey,
+};
 export type { SessionTableColumn };
 export type {
   InvoiceColumnAlign,
+  InvoiceCustomColumnKey,
   InvoiceColumnWidth,
   InvoiceTableColumnKey,
 } from './invoice-table-layout.js';
@@ -262,10 +272,14 @@ const standardColumnSchema = z
   })
   .strict();
 
-/** A column of operator text with the line's variables, captioned per language. */
+/**
+ * A column of operator text with the line's variables, captioned per language.
+ * Its key (`custom`, `custom2` to `custom5`) identifies it, so a table holds up
+ * to five, each once; documents with the one `custom` column parse unchanged.
+ */
 const customColumnSchema = z
   .object({
-    key: z.literal(INVOICE_CUSTOM_COLUMN),
+    key: z.enum(INVOICE_CUSTOM_COLUMNS),
     width: columnWidthSchema,
     align: z.enum(INVOICE_COLUMN_ALIGNS),
     format: columnFormatSchema,
@@ -362,6 +376,11 @@ export type InvoiceStandardColumn = z.infer<typeof standardColumnSchema>;
 export type InvoiceCustomColumn = z.infer<typeof customColumnSchema>;
 export type InvoiceColumnFormat = InvoiceTableColumn['format'];
 
+/** Whether a line table column is a custom text column. */
+export function isCustomInvoiceColumn(column: InvoiceTableColumn): column is InvoiceCustomColumn {
+  return isCustomColumnKey(column.key);
+}
+
 export type InvoiceTemplateDocumentParse =
   | { ok: true; document: InvoiceTemplateDocument }
   | { ok: false; problems: string[] };
@@ -433,10 +452,12 @@ const CUSTOM_COLUMN_LABELS: Record<InvoiceLanguage, string> = {
   'zh-TW': '參考',
 };
 
-/** A new custom text column: the transaction id, captioned Reference. */
-export function newCustomInvoiceColumn(): InvoiceCustomColumn {
+/** A new custom text column under `key`: the transaction id, captioned Reference. */
+export function newCustomInvoiceColumn(
+  key: InvoiceCustomColumnKey = INVOICE_CUSTOM_COLUMN,
+): InvoiceCustomColumn {
   return {
-    key: INVOICE_CUSTOM_COLUMN,
+    key,
     width: 'auto',
     align: 'left',
     format: {

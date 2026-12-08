@@ -228,6 +228,63 @@ describe('ColumnList', () => {
     const inserted = lastDocument(onChange).columns.at(-1);
     expect(inserted?.key === 'custom' ? inserted.text : null).toBe('Ref {{station}}');
   });
+  it('offers one more custom column at a time, up to five, each with its own key', () => {
+    const document = doc();
+    document.columns = [defaultInvoiceColumn('description'), newCustomInvoiceColumn()];
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ColumnList document={document} onChange={onChange} language="en" />,
+    );
+    expect(screen.queryByTestId('invoice-column-custom3')).toBeNull();
+    const second = screen.getByTestId('invoice-column-custom2');
+    expect(within(second).getByText('invoiceTemplates.customColumn.numbered')).toBeTruthy();
+    fireEvent.click(within(second).getByRole('checkbox'));
+    expect(lastDocument(onChange).columns.at(-1)).toEqual(newCustomInvoiceColumn('custom2'));
+
+    document.columns.push(
+      newCustomInvoiceColumn('custom2'),
+      newCustomInvoiceColumn('custom3'),
+      newCustomInvoiceColumn('custom4'),
+      newCustomInvoiceColumn('custom5'),
+    );
+    rerender(<ColumnList document={document} onChange={onChange} language="en" />);
+    for (const key of ['custom', 'custom2', 'custom3', 'custom4', 'custom5']) {
+      expect(
+        within(screen.getByTestId(`invoice-column-${key}`)).getByRole('checkbox'),
+      ).toHaveProperty('checked', true);
+    }
+    expect(screen.queryByTestId('invoice-column-custom6')).toBeNull();
+  });
+
+  it('offers the first free custom key after one is removed', () => {
+    const document = doc();
+    document.columns = [defaultInvoiceColumn('description'), newCustomInvoiceColumn('custom2')];
+    render(<ColumnList document={document} onChange={vi.fn()} language="en" />);
+    expect(screen.getByTestId('invoice-column-custom')).toBeTruthy();
+    expect(screen.queryByTestId('invoice-column-custom3')).toBeNull();
+  });
+
+  it('edits the caption and text of one custom column and leaves the others', () => {
+    const document = doc();
+    document.columns = [
+      defaultInvoiceColumn('description'),
+      { ...newCustomInvoiceColumn(), text: 'A ' },
+      { ...newCustomInvoiceColumn('custom2'), text: 'B ' },
+    ];
+    const { onChange, row } = openFormat(document, 'custom2', 'de');
+    fireEvent.change(row.querySelector('#invoice-column-custom2-caption-de') as Element, {
+      target: { value: 'ZWEI' },
+    });
+    const captioned = lastDocument(onChange).columns;
+    expect(captioned[1]).toEqual(document.columns[1]);
+    expect(captioned[2]?.key === 'custom2' ? captioned[2].label.de : null).toBe('ZWEI');
+    fireEvent.change(row.querySelector('#invoice-column-custom2-text') as Element, {
+      target: { value: 'B {{evse}}' },
+    });
+    const texted = lastDocument(onChange).columns;
+    expect(texted[1]).toEqual(document.columns[1]);
+    expect(texted[2]?.key === 'custom2' ? texted[2].text : null).toBe('B {{evse}}');
+  });
 });
 
 describe('DescriptionPartsField', () => {

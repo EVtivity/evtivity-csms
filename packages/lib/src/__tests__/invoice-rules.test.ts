@@ -533,6 +533,19 @@ describe('invoice rules checklist', () => {
     expect(result(invoiceRulesProblems(column, profile('general')), 'evseId')).toBeUndefined();
   });
 
+  it('counts the variables of every custom column, not only the first', () => {
+    const doc = copy();
+    doc.columns = [
+      ...doc.columns,
+      { ...newCustomInvoiceColumn(), text: '{{transactionId}}' },
+      { ...newCustomInvoiceColumn('custom3'), text: 'EVSE {{evse}}' },
+    ];
+    expect(result(invoiceRulesProblems(doc, profile('general')), 'evseId')).toBeUndefined();
+    const without = copy();
+    without.columns = [...without.columns, { ...newCustomInvoiceColumn('custom3'), text: 'x' }];
+    expect(result(invoiceRulesProblems(without, profile('general')), 'evseId')).toBeDefined();
+  });
+
   it('takes energy columns and parts as the quantity', () => {
     for (const mutate of [
       (d: InvoiceTemplateDocument) => columns(d, 'description', 'energyKwh', 'unitPrice', 'net'),

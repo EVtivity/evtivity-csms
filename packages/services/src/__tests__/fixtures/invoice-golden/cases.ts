@@ -611,6 +611,39 @@ export function goldenCases(): GoldenCase[] {
       settings: { 'pdf.logo': TALL_LOGO },
       document: (d) => ({ ...d, addressPreset: 'din5008B' }),
     },
+    {
+      name: 'custom-columns',
+      detail: detail({ number: 'INV-202606-0015', lines: factLines() }),
+      language: 'en',
+      billTo: DRIVER_BILL_TO,
+      servicePeriod: PERIOD,
+      statusAtIssue: 'issued',
+      document: (d) => ({
+        ...d,
+        columns: [
+          defaultInvoiceColumn('description'),
+          {
+            ...newCustomInvoiceColumn(),
+            label: { ...newCustomInvoiceColumn().label, en: 'TRANSACTION' },
+            text: '{{transactionId}}',
+          },
+          {
+            ...newCustomInvoiceColumn('custom3'),
+            label: { ...newCustomInvoiceColumn().label, en: 'CHARGER' },
+            text: '{{station}}{{#if unit}} / {{unit}}{{/if}}',
+            format: { ...newCustomInvoiceColumn().format, weight: 'bold' },
+          },
+          {
+            ...newCustomInvoiceColumn('custom2'),
+            label: { ...newCustomInvoiceColumn().label, en: 'TIME' },
+            text: '{{startTime}} to {{endTime}}',
+            align: 'right',
+            format: { ...newCustomInvoiceColumn().format, size: 'small', italic: true },
+          },
+          defaultInvoiceColumn('net'),
+        ],
+      }),
+    },
   ];
 }
 

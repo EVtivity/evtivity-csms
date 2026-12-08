@@ -11,9 +11,27 @@ import type { SessionTableColumn } from './invoice-labels.js';
  * Browser-safe (`@evtivity/lib/invoice-table-layout`).
  */
 
-/** The custom text column: an operator text with the line's facts. */
+/** The first custom text column: an operator text with the line's facts. */
 export const INVOICE_CUSTOM_COLUMN = 'custom';
-export type InvoiceTableColumnKey = SessionTableColumn | typeof INVOICE_CUSTOM_COLUMN;
+/**
+ * The keys of the custom text columns, at most one column each, so a table
+ * holds up to five. The first key is the one documents saved before more
+ * custom columns existed hold.
+ */
+export const INVOICE_CUSTOM_COLUMNS = [
+  INVOICE_CUSTOM_COLUMN,
+  'custom2',
+  'custom3',
+  'custom4',
+  'custom5',
+] as const;
+export type InvoiceCustomColumnKey = (typeof INVOICE_CUSTOM_COLUMNS)[number];
+export type InvoiceTableColumnKey = SessionTableColumn | InvoiceCustomColumnKey;
+
+/** Whether a column key names a custom text column. */
+export function isCustomColumnKey(key: string): key is InvoiceCustomColumnKey {
+  return (INVOICE_CUSTOM_COLUMNS as readonly string[]).includes(key);
+}
 
 export const INVOICE_COLUMN_ALIGNS = ['left', 'center', 'right'] as const;
 export type InvoiceColumnAlign = (typeof INVOICE_COLUMN_ALIGNS)[number];
@@ -70,7 +88,7 @@ interface ColumnInput {
 }
 
 function isTextColumn(key: InvoiceTableColumnKey): boolean {
-  return key === 'description' || key === INVOICE_CUSTOM_COLUMN;
+  return key === 'description' || isCustomColumnKey(key);
 }
 
 function minimumWidth(key: InvoiceTableColumnKey): number {
@@ -193,11 +211,11 @@ function columnWidths(
     return widths;
   }
   if (room <= 0) return widths;
-  // Nothing weighted: the room goes to the description, else the custom column, else to every column.
+  // Nothing weighted: the room goes to the description, else the first custom column, else to every column.
   const keys = columns.map((c) => c.key);
   const target = keys.includes('description')
     ? keys.indexOf('description')
-    : keys.indexOf(INVOICE_CUSTOM_COLUMN);
+    : keys.findIndex(isCustomColumnKey);
   if (target >= 0) {
     widths[target] = (widths[target] ?? 0) + room;
     return widths;

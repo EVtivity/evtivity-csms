@@ -524,6 +524,34 @@ describe('line table columns', () => {
     );
   });
 
+  it('prints each custom column with its own caption and text', async () => {
+    warn.mockClear();
+    const second = newCustomInvoiceColumn('custom2');
+    const fifth = newCustomInvoiceColumn('custom5');
+    const pdf = await render(
+      custom,
+      withColumns([
+        defaultInvoiceColumn('description'),
+        { ...newCustomInvoiceColumn(), text: 'A-{{transactionId}}' },
+        { ...second, label: { ...second.label, de: 'ZWEITE' }, text: 'B-{{station}}' },
+        { ...fifth, label: { ...fifth.label, de: 'FUENFTE' }, text: 'C {{#if station}}open' },
+        defaultInvoiceColumn('net'),
+      ]),
+    );
+    const text = pdfContent(pdf).text;
+    expect(text).toContain('REFERENZ');
+    expect(text).toContain('ZWEITE');
+    expect(text).toContain('FUENFTE');
+    expect(text).toContain('A-TX-20002');
+    expect(text).toContain('B-DEPOT-02');
+    expect(text).toContain('C {{#if station}}open');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ column: 'custom5' }),
+      'Invoice custom column text not allowed, printed as written',
+    );
+  });
+
   it('builds the description from the parts and the separator', async () => {
     const pdf = await render(weights, (d) => ({
       ...d,

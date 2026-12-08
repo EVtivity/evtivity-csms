@@ -15,7 +15,7 @@ interface Props {
   disabled?: boolean;
 }
 
-/** The cell text of the custom column, with a picker that inserts a line variable at the cursor. */
+/** The cell text of a custom column, with a picker that inserts a line variable at the cursor. */
 export function CustomColumnFields({
   column,
   onChange,
@@ -23,7 +23,7 @@ export function CustomColumnFields({
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
-  const id = 'invoice-column-custom-text';
+  const id = `invoice-column-${column.key}-text`;
 
   const insert = (variable: string): void => {
     const token = `{{${variable}}}`;
@@ -33,7 +33,7 @@ export function CustomColumnFields({
   };
 
   return (
-    <div className="space-y-2 pt-3" data-testid="custom-column-fields">
+    <div className="space-y-2 pt-3" data-testid={`${column.key}-column-fields`}>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <Label htmlFor={id}>{t('invoiceTemplates.customColumn.text')}</Label>
         <Select

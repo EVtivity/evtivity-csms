@@ -7,10 +7,13 @@ import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import { INVOICE_RULE_ITEM_KEYS } from '@evtivity/lib/invoice-rules';
 import type { InvoiceRuleItemKey } from '@evtivity/lib/invoice-rules';
 import {
+  INVOICE_CUSTOM_COLUMNS,
   SESSION_TABLE_COLUMNS,
   flattenInvoiceLabels,
+  isCustomColumnKey,
 } from '@evtivity/lib/invoice-template-document';
 import type {
+  InvoiceCustomColumnKey,
   InvoiceStyle,
   InvoiceTemplateDocument,
   SessionTableColumn,
@@ -86,7 +89,13 @@ export function describeTemplateCode(code: string, t: TFunction): string {
 }
 
 const TEXT_FIELDS = ['intro', 'closing', 'footer'] as const;
-const TABLE_COLUMN_KEYS = [...SESSION_TABLE_COLUMNS, 'custom'] as const;
+
+/** The editor's name of a custom column: Custom Text, then Custom Text 2 to 5. */
+export function customColumnName(key: InvoiceCustomColumnKey, t: TFunction): string {
+  return key === 'custom'
+    ? t('invoiceTemplates.columns.custom')
+    : t('invoiceTemplates.customColumn.numbered', { n: INVOICE_CUSTOM_COLUMNS.indexOf(key) + 1 });
+}
 const NUMBERING_FIELDS = ['invoicePattern', 'creditNotePattern', 'startAt'] as const;
 type NumberingField = (typeof NUMBERING_FIELDS)[number];
 type TextField = (typeof TEXT_FIELDS)[number];
@@ -102,10 +111,20 @@ function subjectLabel(rule: string, subject: string, t: TFunction): string {
   ) {
     return t(`invoiceTemplates.rules.items.${subject as InvoiceRuleItemKey}`);
   }
-  if (rule === 'column_too_narrow' && (TABLE_COLUMN_KEYS as readonly string[]).includes(subject)) {
-    return t(`invoiceTemplates.columns.${subject as SessionTableColumn | 'custom'}`);
+  if (isCustomColumnKey(subject)) return customColumnName(subject, t);
+  if (
+    rule === 'column_too_narrow' &&
+    (SESSION_TABLE_COLUMNS as readonly string[]).includes(subject)
+  ) {
+    return t(`invoiceTemplates.columns.${subject as SessionTableColumn}`);
   }
-  if (subject === 'custom.text') return t('invoiceTemplates.customColumn.text');
+  // A custom column's cell text: "<key>.text".
+  if (subject.endsWith('.text')) {
+    const key = subject.slice(0, -'.text'.length);
+    if (isCustomColumnKey(key)) {
+      return `${t('invoiceTemplates.customColumn.text')} (${customColumnName(key, t)})`;
+    }
+  }
   // The languages whose exemption note is empty: "en,de".
   if (rule === 'zero_rate_note_empty') {
     return subject
@@ -121,8 +140,9 @@ function subjectLabel(rule: string, subject: string, t: TFunction): string {
   if (rule === 'label_empty') {
     const dot = subject.indexOf('.');
     const language = subject.slice(0, dot);
-    if (subject.slice(dot + 1) === 'custom') {
-      return `${t('invoiceTemplates.columns.custom')} (${language})`;
+    const labelKey = subject.slice(dot + 1);
+    if (isCustomColumnKey(labelKey)) {
+      return `${customColumnName(labelKey, t)} (${language})`;
     }
     if (dot > 0 && (INVOICE_LANGUAGES as readonly string[]).includes(language)) {
       const flat: Partial<Record<string, string>> = flattenInvoiceLabels(

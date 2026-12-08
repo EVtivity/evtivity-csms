@@ -7,6 +7,7 @@ import {
   DEFAULT_RECIPIENT_FIELDS,
   DEFAULT_SELLER_FIELDS,
   INVOICE_BLOCKS,
+  INVOICE_CUSTOM_COLUMNS,
   defaultInvoiceColumn,
   newCustomInvoiceColumn,
   INVOICE_TEMPLATE_DOCUMENT_VERSION,
@@ -289,6 +290,66 @@ describe('invoice template document', () => {
     doc.description = { parts: ['transactionId', 'station', 'energy'], separator: ' | ' };
     const parsed = parseInvoiceTemplateDocument(JSON.parse(JSON.stringify(doc)));
     expect(parsed).toEqual({ ok: true, document: doc });
+  });
+
+  it('round-trips five custom columns, each with its own caption, text and format', () => {
+    const doc = copy();
+    const customs = INVOICE_CUSTOM_COLUMNS.map((key, i) => {
+      const column = newCustomInvoiceColumn(key);
+      return {
+        ...column,
+        label: { ...column.label, en: `REF ${String(i + 1)}` },
+        text: `{{transactionId}} ${String(i + 1)}`,
+        width: i === 0 ? ('auto' as const) : i + 1,
+        format: {
+          ...column.format,
+          weight: i % 2 === 0 ? ('bold' as const) : ('regular' as const),
+        },
+      };
+    });
+    doc.columns = [defaultInvoiceColumn('description'), ...customs, defaultInvoiceColumn('net')];
+    const parsed = parseInvoiceTemplateDocument(JSON.parse(JSON.stringify(doc)));
+    expect(parsed).toEqual({ ok: true, document: doc });
+    expect(customs.map((c) => c.key)).toEqual([
+      'custom',
+      'custom2',
+      'custom3',
+      'custom4',
+      'custom5',
+    ]);
+  });
+
+  it('refuses a custom column key twice, an unknown custom key and more than 10 columns', () => {
+    const twice = copy();
+    twice.columns.push(newCustomInvoiceColumn('custom2'), newCustomInvoiceColumn('custom2'));
+    expect(parseInvoiceTemplateDocument(twice).ok).toBe(false);
+    const unknown = copy() as unknown as { columns: Record<string, unknown>[] };
+    unknown.columns.push({ ...newCustomInvoiceColumn(), key: 'custom6' });
+    expect(parseInvoiceTemplateDocument(unknown).ok).toBe(false);
+    const eleven = copy();
+    eleven.columns = [
+      ...(['description', 'quantity', 'unitPrice', 'taxRate', 'net', 'tax'] as const).map(
+        defaultInvoiceColumn,
+      ),
+      ...INVOICE_CUSTOM_COLUMNS.map((key) => newCustomInvoiceColumn(key)),
+    ];
+    expect(parseInvoiceTemplateDocument(eleven).ok).toBe(false);
+    eleven.columns.splice(5, 1);
+    expect(parseInvoiceTemplateDocument(eleven).ok).toBe(true);
+  });
+
+  it('reads a document saved with the one custom column unchanged', () => {
+    const stored = JSON.stringify({
+      ...copy(),
+      columns: [
+        defaultInvoiceColumn('description'),
+        { ...newCustomInvoiceColumn(), text: 'Ref {{transactionId}}' },
+        defaultInvoiceColumn('net'),
+      ],
+    });
+    const parsed = parseInvoiceTemplateDocument(JSON.parse(stored));
+    if (!parsed.ok) throw new Error(parsed.problems.join());
+    expect(parsed.document).toEqual(JSON.parse(stored));
   });
 
   it('refuses a custom column without a label in every language or with a text over 500 characters', () => {

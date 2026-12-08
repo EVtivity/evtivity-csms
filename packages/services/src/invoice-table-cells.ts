@@ -14,7 +14,9 @@ import {
   formatInvoiceNumber,
   formatInvoiceNumberUpTo,
 } from '@evtivity/lib/invoice-number-format';
+import { isCustomInvoiceColumn } from '@evtivity/lib/invoice-template-document';
 import type {
+  InvoiceCustomColumnKey,
   InvoiceNumberFormat,
   InvoiceTableColumn,
   InvoiceTemplateDocument,
@@ -52,7 +54,7 @@ const FEE_COMPONENT = {
 
 /**
  * The text of each line table cell: the column's own value in its format
- * (decimals, unit), the Description from the template's parts, and the
+ * (decimals, unit), the Description from the template's parts, and each
  * custom column's operator text with the line variables. A column at its
  * default format prints what version 1 printed.
  */
@@ -60,17 +62,21 @@ export function createInvoiceCellText(
   ctx: InvoiceCellContext,
 ): (item: LineItem, column: InvoiceTableColumn) => string {
   const { currency, language, format, labels, formatters } = ctx;
-  const custom = ctx.document.columns.find((c) => c.key === 'custom');
-  const customText = custom?.key === 'custom' ? custom.text : '';
-  let renderCustom: (item: LineItem) => string = () => customText;
-  try {
-    const template = compileAllowedTemplate(customText, { noEscape: true });
-    renderCustom = (item) => template(invoiceLineVariables(item.metadata, formatters));
-  } catch (err) {
-    logger.warn(
-      { err, invoiceId: ctx.invoiceId },
-      'Invoice custom column text not allowed, printed as written',
-    );
+  const customRenderers = new Map<InvoiceCustomColumnKey, (item: LineItem) => string>();
+  for (const custom of ctx.document.columns) {
+    if (!isCustomInvoiceColumn(custom)) continue;
+    const customText = custom.text;
+    let renderCustom: (item: LineItem) => string = () => customText;
+    try {
+      const template = compileAllowedTemplate(customText, { noEscape: true });
+      renderCustom = (item) => template(invoiceLineVariables(item.metadata, formatters));
+    } catch (err) {
+      logger.warn(
+        { err, invoiceId: ctx.invoiceId, column: custom.key },
+        'Invoice custom column text not allowed, printed as written',
+      );
+    }
+    customRenderers.set(custom.key, renderCustom);
   }
 
   const money = (cents: number, column: InvoiceTableColumn): string => {
@@ -100,7 +106,11 @@ export function createInvoiceCellText(
           formatters,
         );
       case 'custom':
-        return renderCustom(item);
+      case 'custom2':
+      case 'custom3':
+      case 'custom4':
+      case 'custom5':
+        return customRenderers.get(column.key)?.(item) ?? '';
       case 'quantity': {
         const qty = Number(item.quantity);
         return Number.isNaN(qty) ? item.quantity : number(qty, 3, column);

@@ -9100,7 +9100,7 @@
       "numbering_start_invalid": "起始编号必须是 1 到 999,999,999 之间的整数。",
       "numbering_patterns_overlap": "发票格式和贷记单格式可能生成相同的编号。请使用不同的格式，或两者使用同一格式。",
       "column_too_narrow": "在此宽度下，{{subject}}列太窄。请为其设置更大的宽度，或为其他列设置更小的宽度。",
-      "custom_text_empty": "“自定义文本”列需要单元格文本。",
+      "custom_text_empty": "“{{subject}}”列需要单元格文本。",
       "rules_missing": "发票规则要求：{{subject}}。",
       "rules_warning": "发票规则建议：{{subject}}。"
     },
@@ -9225,7 +9225,8 @@
     },
     "customColumn": {
       "text": "单元格文本",
-      "textHelp": "在每一行中打印。可插入该行数据的变量，例如 {{transactionId}}。若该行没有此数据，变量为空。"
+      "textHelp": "在每一行中打印。可插入该行数据的变量，例如 {{transactionId}}。若该行没有此数据，变量为空。",
+      "numbered": "自定义文本 {{n}}"
     },
     "lineVariables": {
       "transactionId": "交易 ID",

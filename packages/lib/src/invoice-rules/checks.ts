@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { InvoiceDescriptionPart } from '../invoice-line-description.js';
+import { isCustomInvoiceColumn } from '../invoice-template-document.js';
 import type {
   InvoiceBlock,
   InvoiceRecipientField,
@@ -75,7 +76,10 @@ function table(ctx: CheckContext): boolean {
 }
 
 function column(ctx: CheckContext, ...keys: SessionTableColumn[]): boolean {
-  return table(ctx) && ctx.document.columns.some((c) => c.key !== 'custom' && keys.includes(c.key));
+  return (
+    table(ctx) &&
+    ctx.document.columns.some((c) => !isCustomInvoiceColumn(c) && keys.includes(c.key))
+  );
 }
 
 function descriptionPart(ctx: CheckContext, ...parts: InvoiceDescriptionPart[]): boolean {
@@ -88,7 +92,7 @@ function customText(ctx: CheckContext, ...variables: string[]): boolean {
   if (!table(ctx)) return false;
   return ctx.document.columns.some(
     (c) =>
-      c.key === 'custom' &&
+      isCustomInvoiceColumn(c) &&
       variables.some((name) => new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`).test(c.text)),
   );
 }

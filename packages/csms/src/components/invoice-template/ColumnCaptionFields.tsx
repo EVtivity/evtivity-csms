@@ -3,6 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { INVOICE_LABELS, type InvoiceLanguage } from '@evtivity/lib/invoice-labels';
+import { isCustomInvoiceColumn } from '@evtivity/lib/invoice-template-document';
 import type {
   InvoiceTableColumn,
   InvoiceTemplateDocument,
@@ -21,7 +22,7 @@ interface Props {
 
 /**
  * The column caption in the invoice language the editor edits. A standard
- * column edits the template label `columns.<key>`; the custom column has its
+ * column edits the template label `columns.<key>`; each custom column has its
  * own captions. The other languages keep their captions while hidden.
  */
 export function ColumnCaptionFields({
@@ -33,18 +34,22 @@ export function ColumnCaptionFields({
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const id = `invoice-column-${column.key}-caption-${language}`;
-  const caption =
-    column.key === 'custom'
-      ? column.label[language]
-      : document.labels[language][`columns.${column.key}`];
-  const standard = column.key === 'custom' ? '' : INVOICE_LABELS[language].columns[column.key];
+  const custom = isCustomInvoiceColumn(column);
+  const caption = isCustomInvoiceColumn(column)
+    ? column.label[language]
+    : document.labels[language][`columns.${column.key}`];
+  const standard = isCustomInvoiceColumn(column)
+    ? ''
+    : INVOICE_LABELS[language].columns[column.key];
 
   const setCaption = (text: string): void => {
-    if (column.key === 'custom') {
+    if (custom) {
       onChange({
         ...document,
         columns: document.columns.map((c) =>
-          c.key === 'custom' ? { ...c, label: { ...c.label, [language]: text } } : c,
+          c.key === column.key && isCustomInvoiceColumn(c)
+            ? { ...c, label: { ...c.label, [language]: text } }
+            : c,
         ),
       });
       return;
