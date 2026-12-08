@@ -332,7 +332,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "@smithy/node-http-handler": "^4.12.1",
     "drizzle-orm": "^0.45.2",
-    "exceljs": "^3.4.0",
+    "exceljs": "^3.10.0",
     "pdfkit": "^0.20.2",
     "qrcode": "^1.5.4"
   },
