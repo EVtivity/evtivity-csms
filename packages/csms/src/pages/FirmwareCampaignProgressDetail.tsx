@@ -5,12 +5,12 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailPage } from '@/components/ui/detail-page';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { AlertTriangle, OctagonX } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AbortButton } from '@/components/abort-button';
-import { BackButton } from '@/components/back-button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -122,19 +122,15 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const pct = totalStations > 0 ? (completedStations / totalStations) * 100 : 0;
 
   return (
-    <div className="px-4 py-4 md:px-6 md:py-6 space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton forceTo={`/firmware-campaigns/${campaignId}?tab=history`} />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">
-            {t('firmwareCampaigns.progress')}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {formatDateTime(campaign.updatedAt, timezone)}
-          </p>
-        </div>
-      </div>
-
+    <DetailPage
+      backForceTo={`/firmware-campaigns/${campaignId}?tab=history`}
+      title={t('firmwareCampaigns.progress')}
+      subtitle={
+        <p className="text-sm text-muted-foreground">
+          {formatDateTime(campaign.updatedAt, timezone)}
+        </p>
+      }
+    >
       <Card>
         <CardHeader>
           <CardTitle>{t('firmwareCampaigns.progress')}</CardTitle>
@@ -249,6 +245,6 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
           cancelMutation.mutate();
         }}
       />
-    </div>
+    </DetailPage>
   );
 }

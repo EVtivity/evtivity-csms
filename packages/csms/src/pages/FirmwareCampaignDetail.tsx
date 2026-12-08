@@ -4,7 +4,6 @@
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import {
@@ -14,6 +13,7 @@ import {
 import { FirmwareCampaignsTab } from '@/components/firmware-campaign/CampaignsTab';
 import { FirmwareCampaignMatchingStationsTab } from '@/components/firmware-campaign/MatchingStationsTab';
 import { Badge } from '@/components/ui/badge';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { useTab } from '@/hooks/use-tab';
@@ -61,23 +61,23 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
   }
 
   return (
-    <div className="px-4 py-4 md:px-6 md:py-6 space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/settings?tab=firmware" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{campaign.name}</h1>
-          <CopyableId id={campaign.id} />
-        </div>
+    <DetailPage
+      backTo="/settings?tab=firmware"
+      title={campaign.name}
+      subtitle={<CopyableId id={campaign.id} />}
+      badges={
         <Badge variant={STATUS_VARIANT[campaign.status] ?? 'outline'}>
           {t(`firmwareCampaigns.statuses.${campaign.status}`, { defaultValue: campaign.status })}
         </Badge>
+      }
+      nav={
         <EntityNavButtons
           resource="firmware-campaigns"
           basePath="/firmware-campaigns"
           currentId={id}
         />
-      </div>
-
+      }
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -103,6 +103,6 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="firmware_campaign" entityId={campaignId} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

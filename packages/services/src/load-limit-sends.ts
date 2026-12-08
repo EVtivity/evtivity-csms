@@ -11,7 +11,7 @@ import {
 import { type AppliedEvseDefault, type AppliedEvseLimit } from './evse-limit-profiles.js';
 import { creditMayHold, NO_CREDIT_LIMIT } from './load-limit-credit.js';
 import { clearSent } from './load-limit-clears.js';
-import { withRetiredEvses } from './load-limit-evse-records.js';
+import { evseDefaultsWithinAllocation, withRetiredEvses } from './load-limit-evse-records.js';
 import { mightEnforceKw, stationCredit } from './load-limit-might.js';
 import {
   type AppliedAllocation,
@@ -60,7 +60,7 @@ export interface CountedLimit {
 export class RaiseBasisChanged extends Error {
   constructor(
     readonly stationDbId: string,
-    readonly reason: 'missing' | 'might_rose' | 'reserved',
+    readonly reason: 'missing' | 'might_rose' | 'reserved' | 'cut_not_followed',
   ) {
     super(`Load management raises held: station ${stationDbId} ${reason}`);
   }
@@ -91,7 +91,7 @@ function sendOne(
     ...(command.validTo != null ? { until: command.validTo } : {}),
     // A car may keep drawing at the earlier EVSE limit after the station accepts this one.
     ...(command.target === 'evse' || command.target === 'evseDefault'
-      ? { evse: true as const }
+      ? { evse: true as const, atMs: options.nowMs }
       : {}),
   };
   if (command.target === 'station') {
@@ -308,7 +308,8 @@ export function entriesForRaises(
       throw new RaiseBasisChanged(entry.stationDbId, 'reserved');
     }
   }
-  return entries.map((entry) => {
+  const raised = new Set(raises.map((r) => r.stationDbId));
+  const result = entries.map((entry) => {
     let next: AppliedAllocation = entry;
     if (next.evses != null && released.size > 0) {
       const key = (e: AppliedEvseLimit) => `${entry.stationDbId}:${e.transactionId}`;
@@ -344,6 +345,15 @@ export function entriesForRaises(
     }
     return next;
   });
+  // A default the station accepted counts at what its EVSE held before until a
+  // reading shows the car follows it (R6): a raise beside such a cut waits until
+  // the station's defaults fit its allocation as counted (issue 76).
+  for (const entry of result) {
+    if (raised.has(entry.stationDbId) && !evseDefaultsWithinAllocation(entry)) {
+      throw new RaiseBasisChanged(entry.stationDbId, 'cut_not_followed');
+    }
+  }
+  return result;
 }
 
 /** The release key of an EVSE's default (`entriesForCuts`, `entriesForRaises`). */

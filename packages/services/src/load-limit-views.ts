@@ -1,10 +1,11 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { limitCleared, type LimitRecord } from '@evtivity/lib/load-limit-state';
+import { limitCleared, limitMightKw, type LimitRecord } from '@evtivity/lib/load-limit-state';
 import type { ChargingRateUnit } from './load-management-model.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
 import { onEvseDefaults } from './load-limit-evse-records.js';
+import { stationStopsNotInForce } from './load-management-rules.js';
 import { type AppliedAllocation } from './load-limit-records.js';
 
 // The views of a station's limit records for the API replies.
@@ -84,4 +85,80 @@ export function evseDefaultViews(entry: AppliedAllocation | undefined): EvseDefa
     stackLevel: d.stackLevel ?? LOAD_MANAGEMENT_STACK_LEVEL,
     reason: d.reason ?? null,
   }));
+}
+
+/**
+ * Why a limit of a station has no bound the CSMS can count (issue 76): its
+ * answer did not come in time, the station refused it, it was reset (a reboot,
+ * a cleared profile, a load management settings or limit method change), the
+ * car draws above an accepted limit with no earlier bound, it was never sent,
+ * the clear of an earlier limit was not answered, or the stop of a session that
+ * ignored its pause was refused or not answered (R7).
+ */
+export type UnboundLimitReason =
+  | 'late_answer'
+  | 'refused'
+  | 'limit_reset'
+  | 'above_accepted_limit'
+  | 'never_sent'
+  | 'clear_not_answered'
+  | 'stop_not_answered';
+
+function unboundReason(record: LimitRecord | undefined): UnboundLimitReason | null {
+  if (record == null) return 'never_sent';
+  if (limitMightKw(record) != null) return null;
+  switch (record.state) {
+    case 'awaiting':
+    case 'lost':
+      // A send of no limit is a clear: until it is answered the earlier limit may hold.
+      return record.sentKw == null && record.commandId != null
+        ? 'clear_not_answered'
+        : 'late_answer';
+    case 'refused':
+      return 'refused';
+    case 'accepted':
+      return limitCleared(record) ? 'limit_reset' : 'above_accepted_limit';
+    case 'unknown':
+      return (record.sentProfileIds ?? []).length > 0 ? 'limit_reset' : 'never_sent';
+  }
+}
+
+/**
+ * The limits of a station that count with no bound, each with its reason: on
+ * EVSE defaults one per EVSE (a retired default still to clear too), else the
+ * station limit and its credit profile (EVSE null).
+ */
+export function unboundLimitReasons(
+  entry: AppliedAllocation | undefined,
+): Array<{ evseNumber: number | null; reason: UnboundLimitReason }> {
+  if (entry == null) return [{ evseNumber: null, reason: 'never_sent' }];
+  // A stop refused or not answered counts the station at its rating (R7).
+  const stop: Array<{ evseNumber: number | null; reason: UnboundLimitReason }> =
+    stationStopsNotInForce(entry) ? [{ evseNumber: null, reason: 'stop_not_answered' }] : [];
+  return [...stop, ...recordReasons(entry)];
+}
+
+function recordReasons(
+  entry: AppliedAllocation,
+): Array<{ evseNumber: number | null; reason: UnboundLimitReason }> {
+  const result: Array<{ evseNumber: number | null; reason: UnboundLimitReason }> = [];
+  if (onEvseDefaults(entry)) {
+    const seen = new Set<number>();
+    for (const d of [...(entry.evseDefaults ?? []), ...(entry.retiredDefaults ?? [])]) {
+      if (seen.has(d.evseNumber)) continue;
+      const reason = unboundReason(d.limit);
+      if (reason == null) continue;
+      seen.add(d.evseNumber);
+      result.push({ evseNumber: d.evseNumber, reason });
+    }
+    return result.sort((a, b) => (a.evseNumber ?? 0) - (b.evseNumber ?? 0));
+  }
+  const station = unboundReason(entry.limit);
+  if (station != null) return [{ evseNumber: null, reason: station }];
+  // A credit profile adds while it may hold; an accepted clear holds none.
+  const credit =
+    entry.credit != null && entry.credit.limit.state !== 'accepted'
+      ? unboundReason(entry.credit.limit)
+      : null;
+  return credit != null ? [{ evseNumber: null, reason: credit }] : result;
 }

@@ -904,7 +904,9 @@ describe('Event projections - coverage expansion', () => {
           .filter((c) => !c.strings.join('').includes('site_load_management'))
           .every((c) => c.strings.join('').includes('SELECT')),
       ).toBe(true);
-      expect(sqlCalls[1]?.strings.join('')).toContain('UPDATE site_load_management');
+      expect(sqlCalls.some((c) => c.strings.join('').includes('UPDATE site_load_management'))).toBe(
+        true,
+      );
     });
   });
 

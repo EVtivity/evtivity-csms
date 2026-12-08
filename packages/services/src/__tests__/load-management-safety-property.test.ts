@@ -62,7 +62,7 @@ vi.mock('@evtivity/lib/pubsub-instance', async () => {
 import { computeHierarchicalAllocation } from '../load-management-rules.js';
 import {
   dispatchAllocationSend,
-  LOAD_MANAGEMENT_CUT_CONFIRM_MS,
+  LOAD_MANAGEMENT_CUT_MAX_WAIT_MS,
   limitSendCommand,
   prepareAllocationSend,
 } from '../load-management-send.js';
@@ -194,9 +194,17 @@ async function runSite(models: StationModel[], cycles: number): Promise<void> {
     const answer = model.answers[step % model.answers.length] ?? 'accept';
     const delay = model.delays[step % model.delays.length] ?? 0;
     step += 1;
-    // A station takes its CALLs one at a time, in the order they were sent.
+    // A station takes its CALLs one at a time, in the order they were sent; the
+    // OCPP server publishes the sent marker when a CALL goes out.
+    const sentAt = Math.max(Date.now(), busyUntil.get(model.id) ?? 0);
     const at = Math.max(Date.now() + delay, busyUntil.get(model.id) ?? 0);
     busyUntil.set(model.id, at);
+    if ((command as { notifySent?: boolean }).notifySent === true) {
+      setTimeout(() => {
+        const marker = JSON.stringify({ commandId, sent: true });
+        for (const handler of bus.handlers.get('ocpp_command_results') ?? []) handler(marker);
+      }, sentAt - Date.now());
+    }
     const queuedKw = limitOf(command.payload);
     model.queued.push(queuedKw);
     setTimeout(() => {
@@ -304,7 +312,7 @@ async function runSite(models: StationModel[], cycles: number): Promise<void> {
         return Promise.resolve(true);
       },
     });
-    await vi.advanceTimersByTimeAsync(LOAD_MANAGEMENT_CUT_CONFIRM_MS + 1000);
+    await vi.advanceTimersByTimeAsync(LOAD_MANAGEMENT_CUT_MAX_WAIT_MS + 1000);
     const result = await outcome;
     if (!result.sent) stored = entriesAfterFailures(stored, result.failures);
     await vi.advanceTimersByTimeAsync(1000);

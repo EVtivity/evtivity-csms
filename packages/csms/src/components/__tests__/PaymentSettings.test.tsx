@@ -279,14 +279,14 @@ describe('PaymentSettings sub-tabs', () => {
     expect(screen.queryByText('prepaid-card')).toBeNull();
   });
 
-  it('shows the invoice seller and payment cards above the templates on the Invoices tab', async () => {
+  it('shows the templates first, then the invoice, seller and payment cards on the Invoices tab', async () => {
     mockGets();
     renderSettings('/settings?sub=invoices');
     const order = [
-      await screen.findByText('invoice-card'),
+      await screen.findByText('templates-card'),
+      screen.getByText('invoice-card'),
       screen.getByText('seller-card'),
       screen.getByText('invoice-payment-card'),
-      screen.getByText('templates-card'),
     ];
     for (let i = 1; i < order.length; i++) {
       const prev = order[i - 1];

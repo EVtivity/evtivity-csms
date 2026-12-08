@@ -271,12 +271,14 @@ export function drawBoundKw(
 /**
  * The accepted record that carries a session's limit: its TxProfile, else its
  * EVSE default on EVSE Default Limits, else the station limit (`own` false).
- * Null while that record is not accepted.
+ * A station limit not in force is replaced by a credit profile the station
+ * accepted: the valid profile of the highest stack level applies, so it carries
+ * the session until its end (`untilMs`). Null while no such record is accepted.
  */
 export function sessionLimitAccepted(
   entry: AppliedAllocation | undefined,
   session: Pick<EvseSessionInfo, 'transactionId' | 'evseNumber'>,
-): { own: boolean; acceptedKw: number | null; acceptedAtMs: number } | null {
+): { own: boolean; acceptedKw: number | null; acceptedAtMs: number; untilMs?: number } | null {
   if (entry == null) return null;
   const evse = entry.evses?.find((e) => e.transactionId === session.transactionId)?.limit;
   const evseDefault = onEvseDefaults(entry)
@@ -284,6 +286,27 @@ export function sessionLimitAccepted(
     : undefined;
   const own = evse ?? evseDefault;
   const record = own ?? entry.limit;
-  if (record.state !== 'accepted' || record.acceptedAtMs == null) return null;
-  return { own: own != null, acceptedKw: record.sentKw ?? null, acceptedAtMs: record.acceptedAtMs };
+  if (record.state === 'accepted' && record.acceptedAtMs != null) {
+    return {
+      own: own != null,
+      acceptedKw: record.sentKw ?? null,
+      acceptedAtMs: record.acceptedAtMs,
+    };
+  }
+  const credit = own == null ? entry.credit : undefined;
+  const untilMs = credit == null ? Number.NaN : Date.parse(credit.until);
+  if (
+    credit == null ||
+    credit.limit.state !== 'accepted' ||
+    credit.limit.acceptedAtMs == null ||
+    !Number.isFinite(untilMs)
+  ) {
+    return null;
+  }
+  return {
+    own: false,
+    acceptedKw: credit.limit.sentKw ?? null,
+    acceptedAtMs: credit.limit.acceptedAtMs,
+    untilMs,
+  };
 }

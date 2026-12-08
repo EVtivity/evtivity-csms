@@ -3,7 +3,7 @@
 
 import type { Permission } from '@evtivity/lib/permissions';
 import type { AUDIT_ENTITY_TYPES } from '@/lib/audit-labels';
-import { legalDocumentSettingsPath } from '@/lib/legal-documents';
+import { legalDocumentPath } from '@/lib/legal-documents';
 
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];
 
@@ -82,7 +82,7 @@ export const AUDIT_ENTITY_ROUTES: Record<AuditEntityType, AuditEntityRoute | nul
   },
   // The audit row's id is the document id; its snapshot is the key the page opens by.
   legal_document: {
-    path: (key) => legalDocumentSettingsPath(key),
+    path: (key) => legalDocumentPath(key),
     permission: 'legalDocuments:read',
     bySnapshot: true,
   },

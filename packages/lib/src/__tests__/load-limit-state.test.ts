@@ -33,14 +33,15 @@ describe('limitTransition', () => {
     expect(limitMightKw(accepted)).toBe(5);
   });
 
-  it('leaves the station unbound when a cut times out behind a later send, until an answer', () => {
+  it('keeps the station bounded when a cut times out behind a later send (owner decision 2026-12-07)', () => {
     const cut = limitTransition(acceptedLimit(11), { type: 'send', commandId: 'c1', kw: 5 });
     const resent = limitTransition(cut, { type: 'send', commandId: 'c2', kw: 5 });
     expect(resent.cutUnanswered).toBe(true);
     expect(limitMightKw(resent)).toBe(11);
     const lost = limitTransition(resent, { type: 'timeout', commandId: 'c1' });
     expect(lost.state).toBe('awaiting');
-    expect(limitMightKw(lost)).toBeNull();
+    // The station holds the cut or what it held before: never unbound for a lost reply.
+    expect(limitMightKw(lost)).toBe(11);
     const answered = limitTransition(lost, { type: 'accepted', commandId: 'c2' });
     expect(limitMightKw(answered)).toBe(5);
     expect(answered.cutUnanswered).toBeUndefined();
@@ -59,11 +60,17 @@ describe('limitTransition', () => {
     expect(parseLimitRecord(JSON.parse(JSON.stringify(resent))).cutUnanswered).toBe(true);
   });
 
-  it('keeps the highest limit after a lost raise and none after an unanswered cut', () => {
+  it('keeps the highest limit after a lost raise and after an unanswered cut', () => {
     expect(limitMightKw(limitTransition(sent, { type: 'timeout', commandId: 'c1' }))).toBe(11);
-    // A cut never answered leaves the station unbound until it answers (seeds 1 and 13).
+    // A cut never answered counts at what the station held before (owner decision
+    // 2026-12-07, replacing the 2026-11-30 rule of no bound): it holds one of the two.
     const cut = limitTransition(acceptedLimit(11), { type: 'send', commandId: 'c2', kw: 5 });
-    expect(limitMightKw(limitTransition(cut, { type: 'timeout', commandId: 'c2' }))).toBeNull();
+    expect(limitMightKw(limitTransition(cut, { type: 'timeout', commandId: 'c2' }))).toBe(11);
+    // A cut from no known limit stays unbound.
+    const fromUnknown = limitTransition(UNKNOWN_LIMIT, { type: 'send', commandId: 'c3', kw: 5 });
+    expect(
+      limitMightKw(limitTransition(fromUnknown, { type: 'timeout', commandId: 'c3' })),
+    ).toBeNull();
     // A late Accepted of the lost command still confirms it.
     const lost = limitTransition(sent, { type: 'timeout', commandId: 'c1' });
     expect(limitTransition(lost, { type: 'accepted', commandId: 'c1' }).state).toBe('accepted');
@@ -326,6 +333,19 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
       { type: 'accepted', commandId: 'c1', atMs },
     );
 
+  it('keeps the send time of an accepted EVSE limit, through a store round trip (review M1)', () => {
+    const sent = limitTransition(acceptedLimit(11), {
+      type: 'send',
+      commandId: 'c1',
+      kw: 4,
+      evse: true,
+      atMs: 500,
+    });
+    const done = limitTransition(sent, { type: 'accepted', commandId: 'c1', atMs: 1_000 });
+    expect(done).toMatchObject({ state: 'accepted', sentAtMs: 500, acceptedAtMs: 1_000 });
+    expect(parseLimitRecord(JSON.parse(JSON.stringify(done)))).toMatchObject({ sentAtMs: 500 });
+  });
+
   it('counts a cut EVSE at what it held before until a reading after the acceptance', () => {
     const cut = accepted(4, 1_000);
     expect(cut).toMatchObject({
@@ -506,9 +526,12 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
     const lost = limitTransition(refresh, { type: 'timeout', commandId: 'c2' });
     expect(lost.state).toBe('lost');
     expect(limitMightKw(lost)).toBe(4.3);
-    // A real cut of the same record still leaves it unbound.
+    // A real cut of the same record that is not answered keeps the higher of the
+    // cut and what the EVSE held before (owner decision 3, 2026-12-07), never null.
     const cut = limitTransition(read, { type: 'send', commandId: 'c3', kw: 3, evse: true });
-    expect(limitMightKw(limitTransition(cut, { type: 'timeout', commandId: 'c3' }))).toBeNull();
+    const lostCut = limitTransition(cut, { type: 'timeout', commandId: 'c3' });
+    expect(limitPartKw(lostCut)).toBe(4);
+    expect(limitMightKw(lostCut)).toBe(4.3);
   });
 
   it('counts a station limit at its accepted limit alone', () => {
@@ -563,5 +586,141 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
     expect(parsed).toMatchObject({ acceptedAtMs: 1_000, priorLimitKw: null });
     expect(parsed.reading).toEqual({ kw: 3, atMs: 500 });
     expect(limitMightKw(parsed)).toBeNull();
+  });
+});
+
+describe('late and lost replies keep the last known EVSE bound (issue 76, owner decision 3)', () => {
+  const send = (record: LimitRecord, commandId: string, kw: number): LimitRecord =>
+    limitTransition(record, { type: 'send', commandId, kw, evse: true });
+  const accept = (record: LimitRecord, commandId: string, atMs: number): LimitRecord =>
+    limitTransition(record, { type: 'accepted', commandId, atMs });
+  const read = (record: LimitRecord, kw: number | null, atMs: number, session = true) =>
+    limitTransition(record, {
+      type: 'read',
+      session,
+      reading: kw == null ? null : { kw, atMs },
+      atMs,
+    });
+  // An EVSE at an accepted 7 kW default; idle at 1.5 s, then a car starts and follows it.
+  const following = read(
+    read(accept(send(acceptedLimit(22), 'c0', 7), 'c0', 1_000), null, 1_500, false),
+    6.9,
+    2_000,
+  );
+
+  it('counts a cut answered after the wait at the higher of sent and held, then at the cut', () => {
+    const lost = limitTransition(send(following, 'c1', 4), { type: 'timeout', commandId: 'c1' });
+    expect(lost.state).toBe('lost');
+    expect(limitPartKw(lost)).toBe(7);
+    // The late Accepted settles it like a timely one: the car then follows the cut.
+    const late = read(accept(lost, 'c1', 9_000), 3.9, 10_000);
+    expect(late.state).toBe('accepted');
+    expect(limitPartKw(late)).toBe(4);
+  });
+
+  it('keeps the bound when the OCPP server reports the timeout, with the backoff', () => {
+    const lost = limitTransition(send(following, 'c1', 4), {
+      type: 'timeout',
+      commandId: 'c1',
+      atMs: 30_000,
+      backoff: true,
+    });
+    expect(limitPartKw(lost)).toBe(7);
+    expect(lost.retryAfterMs).toBe(60_000);
+  });
+
+  it('keeps the bound when an earlier cut times out behind a later send', () => {
+    const resent = send(send(following, 'c1', 4), 'c2', 4);
+    expect(resent.cutUnanswered).toBe(true);
+    const timedOut = limitTransition(resent, { type: 'timeout', commandId: 'c1' });
+    expect(limitPartKw(timedOut)).toBe(7);
+  });
+
+  it('never turns a known prior into null through a chain of unanswered sends', () => {
+    let record = following;
+    for (const [i, kw] of [4, 0, 6, 0, 2].entries()) {
+      record = limitTransition(send(record, `c${String(i + 1)}`, kw), {
+        type: 'timeout',
+        commandId: `c${String(i + 1)}`,
+      });
+      expect(limitPartKw(record)).toBe(7);
+    }
+    const next = send(record, 'c9', 3);
+    expect(next.priorLimitKw).toBe(7);
+    // Accepted, the car (kept at its start default) draws above it: the prior holds.
+    const above = read(accept(next, 'c9', 50_000), 6.9, 51_000);
+    expect(limitPartKw(above)).toBe(7);
+  });
+
+  it('counts a 1.6 car kept at its start default at that default, not unbounded', () => {
+    // The session starts under a 10 kW default; later cuts go out, one is lost.
+    const idle = read(accept(send(acceptedLimit(22), 'c0', 10), 'c0', 1_000), null, 1_200, false);
+    const atStart = read(idle, null, 1_500);
+    expect(atStart.sessionStartKw).toBe(10);
+    const charging = read(atStart, 9.8, 2_000);
+    const cutLost = limitTransition(send(charging, 'c1', 0), { type: 'timeout', commandId: 'c1' });
+    const cut = read(accept(send(cutLost, 'c2', 0), 'c2', 3_000), 9.8, 4_000);
+    expect(limitPartKw(cut)).toBe(10);
+    expect(limitMightKw(cut)).toBe(10);
+  });
+
+  it('counts a car above its accepted limit at the session start bound when it is higher', () => {
+    const idle = read(accept(send(acceptedLimit(22), 'c0', 16), 'c0', 1_000), null, 1_200, false);
+    const atStart = read(idle, null, 1_500);
+    // Followed down to 6, then cut to 4: the prior is 6, the car started at 16.
+    const at6 = read(accept(send(atStart, 'c1', 6), 'c1', 2_000), 5.9, 3_000);
+    const at4 = read(accept(send(at6, 'c2', 4), 'c2', 4_000), 12, 5_000);
+    expect(limitPartKw(at4)).toBe(16);
+  });
+
+  it('leaves a car above its limit unbounded after a boot during the session', () => {
+    const atStart = read(accept(send(acceptedLimit(22), 'c0', 10), 'c0', 1_000), 9.9, 1_500);
+    const booted = limitTransition(atStart, { type: 'boot' });
+    expect(booted.sessionStartKw).toBeUndefined();
+    const afterBoot = read(booted, 9.9, 2_000);
+    expect(afterBoot.sessionStartKw).toBeNull();
+    const cut = read(accept(send(afterBoot, 'c1', 4), 'c1', 3_000), 9.9, 4_000);
+    expect(limitPartKw(cut)).toBeNull();
+    // A car that follows the new limit is bounded by it.
+    const follows = read(accept(send(afterBoot, 'c2', 4), 'c2', 3_000), 4, 4_000);
+    expect(limitPartKw(follows)).toBe(4);
+  });
+
+  it('keeps the 2279bc853 rule: a car above an accepted limit with no earlier bound is unbounded', () => {
+    const fromUnknown = read(accept(send(UNKNOWN_LIMIT, 'c1', 4), 'c1', 1_000), 9, 2_000);
+    expect(limitPartKw(fromUnknown)).toBeNull();
+  });
+
+  it('leaves a refused EVSE limit with no bound (the station may have dropped it)', () => {
+    const refused = limitTransition(send(following, 'c1', 4), {
+      type: 'rejected',
+      commandId: 'c1',
+      atMs: 5_000,
+    });
+    expect(limitPartKw(refused)).toBeNull();
+  });
+
+  it('bounds a station limit cut that is not answered by the same rule (owner decision 2026-12-07)', () => {
+    const cut = limitTransition(acceptedLimit(11), { type: 'send', commandId: 's1', kw: 4 });
+    const lost = limitTransition(cut, {
+      type: 'timeout',
+      commandId: 's1',
+      atMs: 30_000,
+      backoff: true,
+    });
+    expect(limitMightKw(lost)).toBe(11);
+    // The late Accepted settles it at the cut.
+    expect(limitMightKw(limitTransition(lost, { type: 'accepted', commandId: 's1' }))).toBe(4);
+  });
+
+  it('drops the session start bound once the session ends, and parses it fail closed', () => {
+    const atStart = read(following, 6.9, 3_000);
+    expect(atStart.sessionStartKw).toBe(7);
+    // A car that may have started before the default was accepted counts what it held before.
+    const early = read(accept(send(acceptedLimit(22), 'c0', 7), 'c0', 1_000), 6.9, 2_000);
+    expect(early.sessionStartKw).toBe(22);
+    expect(read(atStart, null, 4_000, false).sessionStartKw).toBeUndefined();
+    expect(parseLimitRecord({ ...atStart, sessionStartKw: 'x' }).sessionStartKw).toBeNull();
+    expect(parseLimitRecord({ ...atStart }).sessionStartKw).toBe(7);
   });
 });

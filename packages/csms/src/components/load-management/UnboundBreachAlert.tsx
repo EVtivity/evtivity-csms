@@ -10,20 +10,56 @@ export interface UnboundBreachNode {
   stationIds: string[];
 }
 
+export type UnboundLimitReason =
+  | 'late_answer'
+  | 'refused'
+  | 'limit_reset'
+  | 'above_accepted_limit'
+  | 'never_sent'
+  | 'clear_not_answered'
+  | 'stop_not_answered'
+  | 'foreign_profile';
+
+/** A limit of a station in the breach that has no bound, by EVSE (null: the station limit). */
+export interface UnboundBreachStation {
+  stationId: string;
+  limits: { evseNumber: number | null; reason: UnboundLimitReason }[];
+}
+
+const REASON_KEYS = {
+  late_answer: 'loadManagement.unboundBreachReason_late_answer',
+  refused: 'loadManagement.unboundBreachReason_refused',
+  limit_reset: 'loadManagement.unboundBreachReason_limit_reset',
+  above_accepted_limit: 'loadManagement.unboundBreachReason_above_accepted_limit',
+  never_sent: 'loadManagement.unboundBreachReason_never_sent',
+  clear_not_answered: 'loadManagement.unboundBreachReason_clear_not_answered',
+  stop_not_answered: 'loadManagement.unboundBreachReason_stop_not_answered',
+  foreign_profile: 'loadManagement.unboundBreachReason_foreign_profile',
+} as const satisfies Record<UnboundLimitReason, string>;
+
 /** Every station of the breach once, in natural order (CS-2 before CS-10). */
 export function breachStationIds(nodes: readonly UnboundBreachNode[], locale: string): string[] {
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' });
   return [...new Set(nodes.flatMap((n) => n.stationIds))].sort((a, b) => collator.compare(a, b));
 }
 
-/** The destructive alert naming every station load management cannot bound that puts a component over its limit. */
+/**
+ * The destructive alert naming every station load management cannot bound that
+ * puts a component over its limit, with each unconfirmed limit and its reason.
+ */
 export function UnboundBreachAlert({
   nodes,
+  stations = [],
 }: {
   nodes: readonly UnboundBreachNode[];
+  stations?: readonly UnboundBreachStation[] | undefined;
 }): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const stationIds = breachStationIds(nodes, i18n.language);
+  const limitsOf = (stationId: string): UnboundBreachStation['limits'] =>
+    [...(stations.find((s) => s.stationId === stationId)?.limits ?? [])].sort(
+      (a, b) => (a.evseNumber ?? 0) - (b.evseNumber ?? 0),
+    );
   return (
     <Alert variant="destructive" className="items-start" data-testid="unbound-breach">
       <AlertCircle className="mt-0.5" />
@@ -32,12 +68,32 @@ export function UnboundBreachAlert({
           <AlertTitle>{t('loadManagement.unboundBreachTitle')}</AlertTitle>
           <AlertDescription>{t('loadManagement.unboundBreachLead')}</AlertDescription>
         </div>
-        <ul className="list-disc space-y-0.5 pl-5 text-sm" data-testid="unbound-breach-stations">
-          {stationIds.map((id) => (
-            <li key={id} className="wrap-anywhere">
-              {id}
-            </li>
-          ))}
+        <ul className="list-disc space-y-1 pl-5 text-sm" data-testid="unbound-breach-stations">
+          {stationIds.map((id) => {
+            const limits = limitsOf(id);
+            return (
+              <li key={id} className="wrap-anywhere">
+                <span data-testid="unbound-breach-station">{id}</span>
+                <ul className="list-[circle] pl-5" data-testid="unbound-breach-limits">
+                  {limits.length === 0 ? (
+                    <li>{t('loadManagement.unboundBreachReason_unknown')}</li>
+                  ) : (
+                    limits.map((l) => (
+                      <li key={`${String(l.evseNumber)}-${l.reason}`}>
+                        {t('loadManagement.unboundBreachLimit', {
+                          limit:
+                            l.evseNumber == null
+                              ? t('loadManagement.unboundBreachStationLimit')
+                              : t('loadManagement.unboundBreachEvse', { evse: l.evseNumber }),
+                          reason: t(REASON_KEYS[l.reason]),
+                        })}
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </li>
+            );
+          })}
         </ul>
       </div>
     </Alert>

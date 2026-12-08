@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Archive } from 'lucide-react';
@@ -28,6 +29,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentName,
+  legalDocumentPath,
   moveLegalDocumentKey,
   type LegalDocumentSummary,
 } from '@/lib/legal-documents';
@@ -37,18 +39,20 @@ import { LegalDocumentUnarchiveDialog } from './LegalDocumentUnarchiveDialog';
 /**
  * Every legal document: the active ones in the order drivers see them, with
  * Add Document, the order buttons and Archive, then the archived ones behind
- * a closed disclosure with Unarchive. A row opens the document.
+ * a closed disclosure with Unarchive. A row opens the document's page.
  */
 export function LegalDocumentList({
   documents,
   canWrite,
-  onOpen,
 }: {
   documents: readonly LegalDocumentSummary[];
   canWrite: boolean;
-  onOpen: (key: string) => void;
 }): React.JSX.Element {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const onOpen = (key: string): void => {
+    void navigate(legalDocumentPath(key));
+  };
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [archiving, setArchiving] = useState<LegalDocumentSummary | null>(null);

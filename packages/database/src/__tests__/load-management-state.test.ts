@@ -148,14 +148,15 @@ describe('stationEntryAfterEvent', () => {
     expect(out['rejectedUnits']).toEqual(['A']);
   });
 
-  it('loses an unanswered cut with no bound, a raise at the raise, and leaves other commands', () => {
-    // A cut the station never answered leaves it unbound until it answers (seeds 1 and 13).
+  it('loses an unanswered cut at what the station held, a raise at the raise, and leaves other commands', () => {
+    // A cut the station never answered counts at the higher of sent and held
+    // (owner decision 2026-12-07, replacing no bound of seeds 1 and 13).
     const lost = stationEntryAfterEvent(base, {
       type: 'notSent',
       commandId: 'c2',
       transactionId: null,
     });
-    expect(lost['limit']).toMatchObject({ state: 'lost', mightKw: null });
+    expect(lost['limit']).toMatchObject({ state: 'lost', mightKw: 20 });
     // A lost raise counts at the raise: the station may have taken it.
     const raised = stationEntryAfterEvent(
       { ...base, limit: { state: 'awaiting', commandId: 'r', sentKw: 25, mightKw: 20 } },
@@ -451,6 +452,95 @@ describe('stationEntryAfterEvent', () => {
         retiredEvses: [{ ...tx, limit: { state: 'awaiting', commandId: 'clr-1', mightKw: null } }],
       };
       expect(stationEntryAfterEvent(unrefused, reply, 40_000)).not.toHaveProperty('retiredEvses');
+    });
+
+    it('keeps a released TxProfile whose send may still be answered, and backs it off on its timeout (R7)', () => {
+      // Released while its TxProfile send (at 10 s) had no answer; the clear went out after it.
+      const tx = {
+        sessionId: 'ses-1',
+        transactionId: 'tx-1',
+        evseNumber: 1,
+        kind: 'ac',
+        limitKw: 1.5,
+        limitA: 6.6,
+        phases: 1,
+        rateUnit: 'A',
+        answerDueUntilMs: 75_000,
+        answerCommandId: 'tx-send',
+        limit: { state: 'awaiting', commandId: 'clr-1', mightKw: null },
+      };
+      const withTx = { ...base, retiredEvses: [tx] };
+      const reply = { type: 'creditClearReply', resolved: true, commandId: 'clr-1' } as const;
+      // The clear accepted at 30 s: kept as cleared until the answer may no longer come.
+      const kept = stationEntryAfterEvent(withTx, reply, 30_000);
+      expect(kept['retiredEvses']).toEqual([
+        {
+          ...tx,
+          cleared: true,
+          limit: {
+            state: 'accepted',
+            commandId: 'clr-1',
+            sentKw: 0,
+            mightKw: 0,
+            retryAfterMs: 75_000,
+          },
+        },
+      ]);
+      expect(stationEntryAfterEvent(withTx, reply, 75_000)).not.toHaveProperty('retiredEvses');
+      // The TxProfile send times out at 40 s: the retired record backs off from then.
+      const timedOut = stationEntryAfterEvent(
+        kept,
+        { type: 'notSent', commandId: 'tx-send', transactionId: 'tx-1', timedOut: true },
+        40_000,
+      );
+      expect(
+        (timedOut['retiredEvses'] as Array<Record<string, unknown>>)[0]?.['limit'],
+      ).toMatchObject({
+        refusals: 1,
+        retryAfterMs: 75_000,
+      });
+      // A refusal at 60 s backs it off past the answer window.
+      const refused = stationEntryAfterEvent(
+        kept,
+        { type: 'evseReply', accepted: false, commandId: 'tx-send', transactionId: 'tx-1' },
+        60_000,
+      );
+      expect(
+        (refused['retiredEvses'] as Array<Record<string, unknown>>)[0]?.['limit'],
+      ).toMatchObject({
+        refusals: 1,
+        retryAfterMs: 90_000,
+      });
+      // The same refusal again, or an answer to another command, moves nothing (review L2).
+      expect(
+        stationEntryAfterEvent(
+          refused,
+          { type: 'evseReply', accepted: false, commandId: 'tx-send', transactionId: 'tx-1' },
+          61_000,
+        ),
+      ).toEqual(refused);
+      expect(
+        stationEntryAfterEvent(
+          kept,
+          { type: 'evseReply', accepted: false, commandId: 'older-send', transactionId: 'tx-1' },
+          60_000,
+        ),
+      ).toEqual(kept);
+      // A live TxProfile of the transaction takes the event itself.
+      const live = {
+        ...kept,
+        evses: [
+          { ...tx, limit: { state: 'awaiting', commandId: 'tx-send', sentKw: 1.5, mightKw: 3 } },
+        ],
+      };
+      const onLive = stationEntryAfterEvent(
+        live,
+        { type: 'evseReply', accepted: false, commandId: 'tx-send', transactionId: 'tx-1' },
+        60_000,
+      );
+      expect((onLive['evses'] as Array<Record<string, unknown>>)[0]?.['limit']).toMatchObject({
+        state: 'refused',
+      });
     });
 
     it('backs off a lost clear on its late error and drops it on a late Accepted (R6)', () => {
@@ -865,10 +955,10 @@ describe('allocationsAfterStationEvent', () => {
     expect(out.changed).toBe(true);
     expect(out.resend).toBe(false);
     const limit = (out.next[0] as Record<string, unknown>)['limit'];
-    // A cut never answered: no bound until the station answers.
+    // A cut never answered: the higher of sent and held, backed off.
     expect(limit).toMatchObject({
       state: 'lost',
-      mightKw: null,
+      mightKw: 9,
       refusals: 1,
       retryAfterMs: 31_000,
     });

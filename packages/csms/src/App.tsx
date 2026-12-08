@@ -150,6 +150,9 @@ const InvoiceTemplates = lazy(() =>
 const InvoiceTemplateNew = lazy(() =>
   import('@/pages/InvoiceTemplateNew').then((m) => ({ default: m.InvoiceTemplateNew })),
 );
+const LegalDocumentDetail = lazy(() =>
+  import('@/pages/LegalDocumentDetail').then((m) => ({ default: m.LegalDocumentDetail })),
+);
 const LegalDocumentVersion = lazy(() =>
   import('@/pages/LegalDocumentVersion').then((m) => ({ default: m.LegalDocumentVersion })),
 );
@@ -605,6 +608,16 @@ export function App(): React.JSX.Element {
                     }
                   />
 
+                  <Route
+                    path="settings/legal-documents/:key"
+                    element={
+                      <AllSiteRoute>
+                        <AdminRoute requiredPermission="legalDocuments:read">
+                          <LegalDocumentDetail />
+                        </AdminRoute>
+                      </AllSiteRoute>
+                    }
+                  />
                   <Route
                     path="settings/legal-documents/:key/versions/:number"
                     element={

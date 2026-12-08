@@ -52,7 +52,7 @@ import {
   resolveLoadManagementTab,
   type LoadManagementTab,
 } from './load-management-tabs';
-import { UnboundBreachAlert } from './UnboundBreachAlert';
+import { UnboundBreachAlert, type UnboundBreachStation } from './UnboundBreachAlert';
 import { StationLiveView, type LiveSession } from './StationLiveView';
 import { SiteSimulationCard } from './SiteSimulationCard';
 import type { EvseLimitView } from './evse-limit-text';
@@ -193,6 +193,8 @@ interface LoadManagementData {
   unboundBreach?: {
     since: string;
     nodes: { nodeId: string; nodeName: string; nodeType: string; stationIds: string[] }[];
+    /** Every station of the breach with its unconfirmed limits and their reasons. */
+    stations?: UnboundBreachStation[];
   } | null;
 }
 
@@ -657,7 +659,10 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             }
           >
             {isEnabled && data?.unboundBreach != null && (
-              <UnboundBreachAlert nodes={data.unboundBreach.nodes} />
+              <UnboundBreachAlert
+                nodes={data.unboundBreach.nodes}
+                stations={data.unboundBreach.stations}
+              />
             )}
             <div className="grid items-start gap-4 lg:relative lg:min-h-[60vh] lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
               <div className="min-w-0 max-h-[60vh] overflow-y-auto pr-1 lg:absolute lg:inset-y-0 lg:left-0 lg:max-h-none lg:w-[19rem]">

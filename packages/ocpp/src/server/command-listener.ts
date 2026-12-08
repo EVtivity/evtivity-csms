@@ -67,6 +67,8 @@ interface CommandPayload {
   version?: string;
   /** Never queue for an offline station (publishOcppCommand `noQueue`). */
   noQueue?: boolean;
+  /** Publish a sent marker when the CALL goes out (publishOcppCommand `notifySent`). */
+  notifySent?: boolean;
 }
 
 export interface CommandListenerOptions {
@@ -96,6 +98,17 @@ export class CommandListener {
     this.eventBus = eventBus;
     this.registry = options?.registry ?? null;
     this.instanceId = options?.instanceId ?? null;
+  }
+
+  private async publishSentMarker(stationId: string, commandId: string): Promise<void> {
+    try {
+      await this.pubsub.publish(RESULTS_CHANNEL, JSON.stringify({ commandId, sent: true }));
+    } catch (err: unknown) {
+      this.logger.warn(
+        { err, stationId, commandId },
+        'Command sent marker not published, the caller waits for its reply up to its total bound',
+      );
+    }
   }
 
   async start(): Promise<void> {
@@ -145,6 +158,7 @@ export class CommandListener {
 
     const { commandId, stationId, action, payload, version } = command;
     const noQueue = command.noQueue === true;
+    const notifySent = command.notifySent === true;
     this.logger.info({ commandId, stationId, action }, 'Received command from event source');
 
     // In multi-instance mode, skip commands for stations owned by another instance
@@ -183,6 +197,9 @@ export class CommandListener {
           action,
           payload,
         });
+        // The caller measures its reply wait from here: the CALL may have
+        // waited behind the station's outstanding CALL.
+        if (notifySent && commandId != null) void this.publishSentMarker(stationId, commandId);
       },
     };
 

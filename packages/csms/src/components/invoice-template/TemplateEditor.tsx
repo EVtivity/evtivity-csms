@@ -509,7 +509,13 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
     return (
       <div className="grid grid-cols-2 items-start gap-6">
         {form}
-        <div className="sticky top-4">{previewPane}</div>
+        {/* The layout's main scrolls the page; the preview pins to its top and scrolls its own pages. */}
+        <div
+          className="sticky top-0 -mt-6 max-h-dvh overflow-y-auto py-6"
+          data-testid="template-preview-column"
+        >
+          {previewPane}
+        </div>
       </div>
     );
   }

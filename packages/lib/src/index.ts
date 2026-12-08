@@ -104,8 +104,8 @@ export type {
   OcppTariffSource,
   OcppTariffStationSupport,
 } from './ocpp-tariff.js';
-export { awaitPubSubReply } from './pubsub-reply.js';
-export type { AwaitReplyOptions } from './pubsub-reply.js';
+export { awaitPubSubReply, isSentMarker } from './pubsub-reply.js';
+export type { AwaitReplyOptions, SentMarker } from './pubsub-reply.js';
 export { PNC_COMMANDS_CHANNEL, PNC_COMMAND_RESULTS_CHANNEL } from './pnc-commands.js';
 export type { PncCommand, PncCommandResult } from './pnc-commands.js';
 export { RedisPubSubClient } from './pubsub-redis.js';

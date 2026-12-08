@@ -44,6 +44,9 @@ import {
   retiredEvseProfileId,
   carriedRetiredEvses,
   heldTxProfileRecord,
+  defaultWithRecord,
+  evseDefaultUnchanged,
+  evseLimitInFlight,
 } from './load-limit-evse-records.js';
 import type { LoadAllocationStrategy, ServiceLogger } from '@evtivity/lib';
 import {
@@ -303,7 +306,16 @@ export async function runSiteLoadManagement(
     heldTxProfileRecord(previousById.get(c.stationDbId), c.limit.transactionId);
   const heldDefaultOf = (c: EvseDefaultCommand): AppliedEvseDefault | undefined =>
     previousDefaults.get(c.stationDbId)?.find((d) => d.evseNumber === c.value.evseNumber);
-  const dueEvseCommands = evseCommands.filter((c) => !evseLimitInBackoff(heldEvseOf(c), nowMs));
+  // A connector default the station holds exactly as it would go out now is not
+  // sent again (issue 76: 16 EVSEs share one connection, one CALL at a time),
+  // until its record's own refresh period ends (`evseDefaultUnchanged`).
+  const unchangedDefault = (c: EvseDefaultCommand): boolean =>
+    evseDefaultUnchanged(heldDefaultOf(c), c.value, c.profileId, nowMs);
+  const dueEvseCommands = evseCommands.filter(
+    (c) =>
+      !evseLimitInBackoff(heldEvseOf(c), nowMs) &&
+      !evseLimitInFlight(heldEvseOf(c), c.limit, c.rateUnit, nowMs),
+  );
   // A refusal backoff of a retired default of the EVSE (the same profile id) holds its new one too.
   const retiredDefaultOf = (c: EvseDefaultCommand): AppliedEvseDefault | undefined =>
     previousById
@@ -312,13 +324,21 @@ export async function runSiteLoadManagement(
   const dueDefaultCommands = defaultCommands.filter(
     (c) =>
       !evseDefaultInBackoff(heldDefaultOf(c), nowMs) &&
-      !evseDefaultInBackoff(retiredDefaultOf(c), nowMs),
+      !evseDefaultInBackoff(retiredDefaultOf(c), nowMs) &&
+      !unchangedDefault(c),
   );
   const defaultsByStation = new Map<string, AppliedEvseDefault[]>();
   for (const command of defaultCommands) {
     const held = heldDefaultOf(command);
     const list = defaultsByStation.get(command.stationDbId) ?? [];
-    list.push(held != null && evseDefaultInBackoff(held, nowMs) ? held : { ...command.value });
+    // A skipped default keeps its record with this cycle's value, which it holds.
+    list.push(
+      held != null && evseDefaultInBackoff(held, nowMs)
+        ? held
+        : unchangedDefault(command)
+          ? defaultWithRecord(command.value, held)
+          : { ...command.value },
+    );
     defaultsByStation.set(command.stationDbId, list);
   }
   // A connector default whose id cannot be sent stays listed, never sent: it
@@ -348,6 +368,9 @@ export async function runSiteLoadManagement(
   const evsesByStation = new Map<string, AppliedEvseLimit[]>();
   for (const command of evseCommands) {
     const held = heldEvseOf(command);
+    // A released TxProfile whose clear the station accepted holds no limit: while
+    // its backoff runs it stays only a retired record, never a live EVSE limit.
+    if (held?.cleared === true && evseLimitInBackoff(held, nowMs)) continue;
     const list = evsesByStation.get(command.stationDbId) ?? [];
     list.push(
       held != null && evseLimitInBackoff(held, nowMs)
@@ -664,6 +687,7 @@ export async function runSiteLoadManagement(
       refresh: !changed,
     }),
     holdRaises,
+    ...(allocation.raiseHeld != null ? { raiseHeld: allocation.raiseHeld } : {}),
     counted: countedLimits(applied, previousById, storedLimits, nowMs),
     log,
     onLogFailure: (err) => {

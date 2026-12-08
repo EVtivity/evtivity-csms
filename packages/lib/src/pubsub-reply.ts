@@ -9,16 +9,44 @@ export interface AwaitReplyOptions {
   replyChannel: string;
   /** Id carried by the request and echoed in the reply. */
   commandId: string;
+  /** The longest wait from the send, also when a sent marker arrived. */
   timeoutMs: number;
   /** Publishes the request. Runs once the reply subscription is live, so no reply is missed. */
   send: () => Promise<unknown>;
+  /**
+   * Wait for the reply this long from the sent marker (`{ commandId, sent: true }`,
+   * published when the request actually goes out), within `timeoutMs`.
+   */
+  replyAfterSentMs?: number;
+  /** Give up when no sent marker arrived this long after the send (a request still queued). */
+  sentWithinMs?: number;
+}
+
+/**
+ * A progress marker on a reply channel: the request with this id went out to
+ * its receiver now. Never a reply.
+ */
+export interface SentMarker {
+  commandId: string;
+  sent: true;
+}
+
+/** True for a sent marker (`{ commandId, sent: true }`), which no waiter takes as its reply. */
+export function isSentMarker(value: unknown): value is SentMarker {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    (value as Record<string, unknown>)['sent'] === true
+  );
 }
 
 /**
  * Request/reply over pub/sub between processes: subscribes to the reply
  * channel, sends the request, and resolves with the first reply whose
- * `commandId` matches, or null when none arrives within `timeoutMs`. Subscribe
- * and send errors reject. The subscription is always released.
+ * `commandId` matches, or null when none arrives within `timeoutMs`. A sent
+ * marker is never a reply; with `replyAfterSentMs` it starts that wait, so a
+ * request that waits in a queue before it goes out is measured from its send.
+ * Subscribe and send errors reject. The subscription is always released.
  */
 export async function awaitPubSubReply<T extends { commandId: string }>(
   pubsub: PubSubClient,
@@ -37,19 +65,40 @@ export async function awaitPubSubReply<T extends { commandId: string }>(
 
   try {
     return await new Promise<T | null>((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      let afterSent: ReturnType<typeof setTimeout> | null = null;
+      const giveUp = (): void => {
+        if (settled) return;
         settled = true;
+        clearTimeout(timeout);
+        clearNotSent();
+        if (afterSent != null) clearTimeout(afterSent);
         release();
         resolve(null);
-      }, options.timeoutMs);
+      };
+      const timeout = setTimeout(giveUp, options.timeoutMs);
+      let notSent: ReturnType<typeof setTimeout> | null =
+        options.sentWithinMs != null ? setTimeout(giveUp, options.sentWithinMs) : null;
+      const clearNotSent = (): void => {
+        if (notSent != null) clearTimeout(notSent);
+        notSent = null;
+      };
 
       pubsub
         .subscribe(options.replyChannel, (raw: string) => {
           const parsed = tryParseJson(raw) as T | null | undefined;
           if (parsed == null || typeof parsed !== 'object') return;
           if (settled || parsed.commandId !== options.commandId) return;
+          if (isSentMarker(parsed)) {
+            clearNotSent();
+            if (options.replyAfterSentMs != null && afterSent == null) {
+              afterSent = setTimeout(giveUp, options.replyAfterSentMs);
+            }
+            return;
+          }
           settled = true;
           clearTimeout(timeout);
+          clearNotSent();
+          if (afterSent != null) clearTimeout(afterSent);
           release();
           resolve(parsed);
         })
@@ -65,6 +114,8 @@ export async function awaitPubSubReply<T extends { commandId: string }>(
         .catch((err: unknown) => {
           settled = true;
           clearTimeout(timeout);
+          clearNotSent();
+          if (afterSent != null) clearTimeout(afterSent);
           reject(err instanceof Error ? err : new Error(String(err)));
         });
     });

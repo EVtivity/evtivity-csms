@@ -55,7 +55,11 @@ import {
   evseDefaultInBackoff,
 } from '../load-limit-backoff.js';
 import { stationLimitClearDue } from '../load-limit-evse-records.js';
-import { limitRecordStatus, stationLimitRecordView } from '../load-limit-views.js';
+import {
+  limitRecordStatus,
+  stationLimitRecordView,
+  unboundLimitReasons,
+} from '../load-limit-views.js';
 import type { EvseSessionInfo, StationPowerInfo } from '../load-management-model.js';
 
 const NOW = Date.parse('2026-11-24T12:00:00Z');
@@ -208,15 +212,15 @@ describe('mightEnforceKw', () => {
     expect(mightEnforceKw(entry('a', done), { nowMs: NOW })).toBe(5);
   });
 
-  it('counts a lost send unbound through the next send until it is answered', () => {
-    // 20 accepted, 8 sent and lost, then 10 sent: no answer bounds the station.
+  it('counts a lost send at the higher of sent and held through the next send (owner decision 2026-12-07)', () => {
+    // 20 accepted, 8 sent and lost, then 10 sent: the station holds one of them.
     const lost = limitTransition(
       limitTransition(accepted(20), { type: 'send', commandId: 'n', kw: 8 }),
       { type: 'timeout', commandId: 'n' },
     );
-    expect(mightEnforceKw(entry('a', lost), { nowMs: NOW })).toBeNull();
+    expect(mightEnforceKw(entry('a', lost), { nowMs: NOW })).toBe(20);
     const next = limitTransition(lost, { type: 'send', commandId: 'n1', kw: 10 });
-    expect(mightEnforceKw(entry('a', next), { nowMs: NOW })).toBeNull();
+    expect(mightEnforceKw(entry('a', next), { nowMs: NOW })).toBe(20);
     const ok = limitTransition(next, { type: 'accepted', commandId: 'n1' });
     expect(mightEnforceKw(entry('a', ok), { nowMs: NOW })).toBe(10);
   });
@@ -568,7 +572,7 @@ describe('the send claims', () => {
     expect(out[0]?.evses?.map((e) => e.transactionId)).toEqual(['t1']);
   });
 
-  it('moves an unanswered or unpublished cut to lost with no bound', () => {
+  it('moves an unanswered or unpublished cut to lost at the higher of sent and held', () => {
     const sent = (kw: number, id: string): LimitRecord =>
       limitTransition(accepted(30), { type: 'send', commandId: id, kw });
     const locked = [entry('a', sent(20, 'ca')), entry('b', sent(20, 'cb'))];
@@ -576,8 +580,8 @@ describe('the send claims', () => {
       { stationDbId: 'a', commandId: 'ca', target: 'station' },
       { stationDbId: 'b', commandId: 'cb', target: 'station' },
     ]);
-    expect(out[0]?.limit).toMatchObject({ state: 'lost', mightKw: null });
-    expect(out[1]?.limit).toMatchObject({ state: 'lost', mightKw: null });
+    expect(out[0]?.limit).toMatchObject({ state: 'lost', mightKw: 30 });
+    expect(out[1]?.limit).toMatchObject({ state: 'lost', mightKw: 30 });
     // A failure of another command changes nothing.
     const other = entriesAfterFailures(locked, [
       { stationDbId: 'a', commandId: 'older', target: 'station' },
@@ -620,7 +624,13 @@ describe('the send claims', () => {
     const lost = entriesAfterFailures(sent, [
       { stationDbId: 'a', commandId: 'e1', target: 'evse', transactionId: 't1' },
     ]);
-    expect(lost[0]?.evses?.[0]?.limit).toMatchObject({ state: 'lost', mightKw: 4.3 });
+    // Bounded at the higher of the refresh and what it held (4 kW); the car's
+    // 4.3 kW reading still counts on top through the record's reading.
+    expect(lost[0]?.evses?.[0]?.limit).toMatchObject({
+      state: 'lost',
+      mightKw: 4,
+      reading: { kw: 4.3 },
+    });
   });
 
   it('counts a credit cut sent and lost with no bound', () => {
@@ -642,7 +652,8 @@ describe('the send claims', () => {
     const lost = entriesAfterFailures(out, [
       { stationDbId: 'a', commandId: 'cr', target: 'credit' },
     ]);
-    expect(mightEnforceKw(lost[0], { nowMs: NOW })).toBeNull();
+    // The credit profile the station holds is the new or the earlier one.
+    expect(mightEnforceKw(lost[0], { nowMs: NOW })).toBe(30);
   });
 });
 
@@ -879,7 +890,7 @@ describe('a held raise (energy assets unknown)', () => {
 describe('expireWaits', () => {
   const awaiting: LimitRecord = { state: 'awaiting', commandId: 'c-1', sentKw: 4, mightKw: 9 };
 
-  it('moves every awaiting record to lost, a cut with no bound', () => {
+  it('moves every awaiting record to lost, a cut at the higher of sent and held', () => {
     const [out] = expireWaits(
       [
         entry('a', awaiting, {
@@ -896,9 +907,9 @@ describe('expireWaits', () => {
       ],
       NOW,
     );
-    expect(out?.limit).toMatchObject({ state: 'lost', mightKw: null });
-    expect(out?.credit?.limit).toMatchObject({ state: 'lost', mightKw: null });
-    expect(out?.evses?.[0]?.limit).toMatchObject({ state: 'lost', mightKw: null });
+    expect(out?.limit).toMatchObject({ state: 'lost', mightKw: 9 });
+    expect(out?.credit?.limit).toMatchObject({ state: 'lost', mightKw: 9 });
+    expect(out?.evses?.[0]?.limit).toMatchObject({ state: 'lost', mightKw: 9 });
   });
 
   it('leaves other states alone', () => {
@@ -1449,5 +1460,168 @@ describe('stationLimitClearDue (the station limit of the earlier method)', () =>
     expect(mightEnforceKw(entries[0], { nowMs: NOW })).toBe(4);
     // Not due again while the clear waits for its answer.
     expect(stationLimitClearDue(entries[0], NOW)).toBe(false);
+  });
+});
+
+describe('unboundLimitReasons (the CSMS breach warning, issue 76)', () => {
+  const def = (evseNumber: number, limit?: LimitRecord) => ({
+    evseNumber,
+    unitId: null,
+    kind: 'ac' as const,
+    limitA: 6,
+    limitKw: 4.14,
+    rateUnit: 'A' as const,
+    stackLevel: 0 as const,
+    ratingKw: 11,
+    ...(limit != null ? { limit } : {}),
+  });
+  const send = (record: LimitRecord, kw: number): LimitRecord =>
+    limitTransition(record, { type: 'send', commandId: 'x', kw, evse: true });
+
+  it('names each EVSE default with no bound and why, and none that is bounded', () => {
+    const entry = {
+      stationId: 'EM4',
+      stationDbId: 'sta_em4',
+      allocatedKw: 20,
+      method: 'evse_defaults',
+      limit: { state: 'unknown', mightKw: null },
+      evseDefaults: [
+        def(1, acceptedLimit(4.14)),
+        def(2, send(UNKNOWN_LIMIT, 4.14)),
+        def(3, { state: 'refused', mightKw: null }),
+        def(4, { state: 'unknown', mightKw: null, sentProfileIds: [1000000104] }),
+        def(5),
+        def(
+          6,
+          limitTransition(
+            limitTransition(send(UNKNOWN_LIMIT, 4.14), {
+              type: 'accepted',
+              commandId: 'x',
+              atMs: 1,
+            }),
+            { type: 'read', session: true, reading: { kw: 9, atMs: 2 }, atMs: 3 },
+          ),
+        ),
+        // A lost cut from a known bound stays bounded: not listed.
+        def(7, limitTransition(send(acceptedLimit(6), 0), { type: 'timeout', commandId: 'x' })),
+      ],
+    } as unknown as AppliedAllocation;
+    expect(unboundLimitReasons(entry)).toEqual([
+      { evseNumber: 2, reason: 'late_answer' },
+      { evseNumber: 3, reason: 'refused' },
+      { evseNumber: 4, reason: 'limit_reset' },
+      { evseNumber: 5, reason: 'never_sent' },
+      { evseNumber: 6, reason: 'above_accepted_limit' },
+    ]);
+  });
+
+  it('names the station limit (EVSE null) of a station limited as a whole', () => {
+    // A cut from no known limit, not answered.
+    const lost = limitTransition(
+      limitTransition(UNKNOWN_LIMIT, { type: 'send', commandId: 's', kw: 4 }),
+      { type: 'timeout', commandId: 's' },
+    );
+    const entry = {
+      stationId: 'CS',
+      stationDbId: 'sta_cs',
+      allocatedKw: 4,
+      limit: lost,
+    } as unknown as AppliedAllocation;
+    expect(unboundLimitReasons(entry)).toEqual([{ evseNumber: null, reason: 'late_answer' }]);
+    expect(unboundLimitReasons({ ...entry, limit: acceptedLimit(4) })).toEqual([]);
+    expect(unboundLimitReasons(undefined)).toEqual([{ evseNumber: null, reason: 'never_sent' }]);
+  });
+
+  it('names an unanswered clear and a refused session stop by their own reason (review L3)', () => {
+    const clearing = limitTransition(acceptedLimit(4), { type: 'send', commandId: 'clr' });
+    const entry = {
+      stationId: 'CS',
+      stationDbId: 'sta_cs',
+      allocatedKw: 4,
+      limit: clearing,
+    } as unknown as AppliedAllocation;
+    expect(unboundLimitReasons(entry)).toEqual([
+      { evseNumber: null, reason: 'clear_not_answered' },
+    ]);
+    const stopRefused = {
+      ...entry,
+      limit: acceptedLimit(4),
+      sessionStops: [
+        {
+          sessionId: 'ses-1',
+          transactionId: 'tx-1',
+          commandId: 'stp',
+          sentAtMs: 1,
+          reply: 'rejected',
+        },
+      ],
+    } as unknown as AppliedAllocation;
+    expect(unboundLimitReasons(stopRefused)).toEqual([
+      { evseNumber: null, reason: 'stop_not_answered' },
+    ]);
+  });
+});
+
+describe('raises beside a cut default the car may not follow (issue 76, R6)', () => {
+  const def = (evseNumber: number, limit: LimitRecord) => ({
+    evseNumber,
+    unitId: null,
+    kind: 'ac' as const,
+    limitA: 8.7,
+    limitKw: 6,
+    rateUnit: 'A' as const,
+    stackLevel: 0 as const,
+    ratingKw: 22,
+    limit,
+  });
+  // EVSE 1 was cut from 18 kW to 6 kW and accepted; EVSE 2 idles at 0 kW.
+  const cut = limitTransition(
+    limitTransition(acceptedLimit(18), { type: 'send', commandId: 'c1', kw: 6, evse: true }),
+    { type: 'accepted', commandId: 'c1', atMs: 1_000 },
+  );
+  const idle = limitTransition(
+    limitTransition(acceptedLimit(0), { type: 'send', commandId: 'c0', kw: 0, evse: true }),
+    { type: 'accepted', commandId: 'c0', atMs: 500 },
+  );
+  const station = (first: LimitRecord) =>
+    [
+      {
+        stationId: 'EM4',
+        stationDbId: 'em4',
+        allocatedKw: 12,
+        method: 'evse_defaults',
+        limit: { state: 'unknown', mightKw: null },
+        evseDefaults: [def(1, first), def(2, idle)],
+      },
+    ] as unknown as AppliedAllocation[];
+  const raise: LimitSendCommand = {
+    stationDbId: 'em4',
+    commandId: 'r2',
+    kw: 6,
+    target: 'evseDefault',
+    evseNumber: 2,
+  };
+
+  it('holds the raise while the cut EVSE counts at what it held before', () => {
+    expect(() => entriesForRaises(station(cut), [raise], new Set(), 2_000)).toThrow(
+      RaiseBasisChanged,
+    );
+  });
+
+  it('sends the raise once a reading after the acceptance shows the car follows the cut', () => {
+    const followed = limitTransition(cut, {
+      type: 'read',
+      session: true,
+      reading: { kw: 5.9, atMs: 3_000 },
+      atMs: 3_000,
+    });
+    const sent = entriesForRaises(station(followed), [raise], new Set(), 4_000);
+    expect(sent[0]?.evseDefaults?.[1]?.limit).toMatchObject({ state: 'awaiting', sentKw: 6 });
+  });
+
+  it('checks only a station that got a raise and holds no reservation', () => {
+    expect(entriesForRaises(station(cut), [], new Set(), 2_000)).toHaveLength(1);
+    const reserved = station(cut).map((e) => ({ ...e, reserved: true }));
+    expect(entriesForRaises(reserved, [raise], new Set(), 2_000)).toHaveLength(1);
   });
 });

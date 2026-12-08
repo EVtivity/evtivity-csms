@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { Navigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { LegalDocumentList } from '@/components/legal/LegalDocumentList';
-import { LegalDocumentPanel } from '@/components/legal/LegalDocumentPanel';
 import { LoadingLogo } from '@/components/loading-logo';
 import { ErrorState } from '@/components/ui/content-state';
 import { useTab } from '@/hooks/use-tab';
@@ -12,17 +12,18 @@ import { useHasPermission } from '@/lib/auth';
 import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentForSub,
+  legalDocumentPath,
   type LegalDocumentSummary,
 } from '@/lib/legal-documents';
 
 /**
  * Settings > Legal Documents: the list of documents (the Terms of Service,
- * the Privacy Policy and the ones operators added), and one document's
- * editor when `sub` names its key.
+ * the Privacy Policy and the ones operators added). An older link that names
+ * a document by `sub` opens that document's page.
  */
 export function LegalDocumentsSettings(): React.JSX.Element {
   const canWrite = useHasPermission('legalDocuments:write');
-  const [sub, setSub] = useTab('', 'sub');
+  const [sub] = useTab('', 'sub');
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: [...LEGAL_DOCUMENTS_KEY, 'list'],
     queryFn: () => api.get<{ data: LegalDocumentSummary[] }>('/v1/legal-documents'),
@@ -40,20 +41,11 @@ export function LegalDocumentsSettings(): React.JSX.Element {
   }
 
   const selected = legalDocumentForSub(sub, data.data);
+  if (selected != null) return <Navigate replace to={legalDocumentPath(selected.key)} />;
 
   return (
     <div className="space-y-6">
-      {selected == null ? (
-        <LegalDocumentList documents={data.data} canWrite={canWrite} onOpen={setSub} />
-      ) : (
-        <LegalDocumentPanel
-          key={selected.key}
-          documentKey={selected.key}
-          onBack={() => {
-            setSub('');
-          }}
-        />
-      )}
+      <LegalDocumentList documents={data.data} canWrite={canWrite} />
     </div>
   );
 }

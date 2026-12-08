@@ -303,7 +303,9 @@ export function drizzleMock(): Record<string, unknown> {
 // against a controllable spy instead of the no-op fallback.
 // Each SetChargingProfile published with a commandId is answered on the
 // results channel, as the OCPP server's command listener does. `reply`
-// picks the station's answer; null sends none.
+// picks the station's answer; null sends none. A command that asks for a sent
+// marker (`notifySent`) gets it when it goes out: at once, or after `timing`'s
+// `sentAfterMs` (null: never), with the answer `replyAfterMs` after that.
 export const pubsubState = (() => {
   const handlers = new Map<string, Set<(raw: string) => void>>();
   const state = {
@@ -313,19 +315,39 @@ export const pubsubState = (() => {
     }),
     publish: vi.fn<(channel: string, message: string) => Promise<void>>(),
     answer: (_channel: string, _message: string): void => undefined,
+    timing: (_command: {
+      stationId: string;
+    }): { sentAfterMs: number | null; replyAfterMs: number } | null => null,
     // True: replies cannot be received (the no-op pub/sub without Redis).
     subscribeFails: false,
   };
   const answer = (channel: string, message: string): void => {
     if (channel !== 'ocpp_commands') return;
-    const command = JSON.parse(message) as { stationId: string; commandId?: string };
+    const command = JSON.parse(message) as {
+      stationId: string;
+      commandId?: string;
+      notifySent?: boolean;
+    };
     if (command.commandId == null) return;
-    const reply = state.reply(command);
-    if (reply == null) return;
-    const raw = JSON.stringify({ commandId: command.commandId, ...reply });
-    queueMicrotask(() => {
+    const deliver = (raw: string): void => {
       for (const handler of handlers.get('ocpp_command_results') ?? []) handler(raw);
-    });
+    };
+    const reply = state.reply(command);
+    const raw = reply == null ? null : JSON.stringify({ commandId: command.commandId, ...reply });
+    const marker = JSON.stringify({ commandId: command.commandId, sent: true });
+    const timing = state.timing(command);
+    if (timing == null) {
+      queueMicrotask(() => {
+        if (command.notifySent === true) deliver(marker);
+        if (raw != null) deliver(raw);
+      });
+      return;
+    }
+    if (timing.sentAfterMs == null) return;
+    setTimeout(() => {
+      if (command.notifySent === true) deliver(marker);
+      if (raw != null) setTimeout(() => deliver(raw), timing.replyAfterMs);
+    }, timing.sentAfterMs);
   };
   state.answer = answer;
   state.publish.mockImplementation(async (channel: string, message: string) => {

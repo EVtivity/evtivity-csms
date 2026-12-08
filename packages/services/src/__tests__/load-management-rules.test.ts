@@ -6,7 +6,7 @@
 // load-management-service-reviews.test.ts.
 
 import { describe, it, expect } from 'vitest';
-import type { EvseSessionInfo, StationPowerInfo } from '../load-management-model.js';
+import type { EvseSessionInfo, HierarchyNode, StationPowerInfo } from '../load-management-model.js';
 import type { AppliedAllocation, AppliedPause } from '../load-limit-records.js';
 import {
   belowFloorsKw,
@@ -23,6 +23,7 @@ import {
   pauseMayLift,
   pauseRecords,
   pauseVerdict,
+  raisesHeldBesideUnfollowed,
   stopReservationsKw,
   stopResendDue,
   withinFloor,
@@ -280,6 +281,30 @@ describe('R4 a station that ignores the pause', () => {
     const car = s({ drawA: 6, drawAAtMs: pausedAt + 2_000 });
     expect(verdictOf(car, evse(0))).toBe('ignored');
     expect(verdictOf(car, evse(1.38))).toBeNull();
+  });
+
+  it('judges on an accepted credit profile while the station limit is refused, until its end', () => {
+    const untilMs = pausedAt + 30_000;
+    const refused = entry(
+      { state: 'refused', sentKw: 0, refusals: 1 },
+      {
+        credit: {
+          limit: {
+            state: 'accepted',
+            commandId: 'cr',
+            sentKw: 0,
+            mightKw: 0,
+            acceptedAtMs: pausedAt + 1_000,
+          },
+          until: new Date(untilMs).toISOString(),
+        },
+      },
+    );
+    expect(verdictOf(s({ drawA: 6, drawAAtMs: pausedAt + 2_000 }), refused)).toBe('ignored');
+    // After its end the station falls back to a limit it refused: nothing is proven.
+    expect(verdictOf(s({ drawA: 6, drawAAtMs: untilMs }), refused)).toBeNull();
+    const noCredit = entry({ state: 'refused', sentKw: 0, refusals: 1 });
+    expect(verdictOf(s({ drawA: 6, drawAAtMs: pausedAt + 2_000 }), noCredit)).toBeNull();
   });
 
   it('keeps the first verdict', () => {
@@ -541,5 +566,140 @@ describe('R9 window', () => {
     expect(breachWindowOpen(2, 2)).toBe(true);
     expect(breachWindowOpen(2, 3)).toBe(true);
     expect(breachWindowOpen(2, 4)).toBe(false);
+  });
+});
+
+describe('raises beside a car that may not follow its cut default (R6, R8, review M2)', () => {
+  const nodeBase = {
+    unmanagedLoadKw: 0,
+    currentDrawKw: 0,
+    phases: 1,
+    breakerRatingAmps: 100,
+    voltageV: 230,
+    oversubscriptionRatio: 1,
+    phaseConnections: null,
+    phaseLoad: null,
+    perPhaseCapacityKw: null,
+    safetyMarginKw: 0,
+    children: [],
+  };
+  const circuit = (id: string, kw: number, stations: StationPowerInfo[]): HierarchyNode => ({
+    ...nodeBase,
+    type: 'circuit',
+    id,
+    name: id,
+    maxContinuousKw: kw,
+    stations,
+  });
+  // The eM4 on circuit A, the other station on circuit B, both under one panel.
+  const roots = (panelKw: number): HierarchyNode[] => [
+    {
+      ...nodeBase,
+      type: 'panel',
+      id: 'pnl',
+      name: 'pnl',
+      maxContinuousKw: panelKw,
+      stations: [],
+      children: [
+        circuit('a', 20, [station('em4', { circuitId: 'a' })]),
+        circuit('b', 20, [station('other', { circuitId: 'b' })]),
+      ],
+    },
+  ];
+  const allocations = [
+    { stationId: 'EM4', stationDbId: 'em4', allocatedKw: 10, currentDrawKw: 0 },
+    { stationId: 'OTHER', stationDbId: 'other', allocatedKw: 10, currentDrawKw: 0 },
+  ];
+
+  it('holds the station whose defaults count above its allocation, not one with room beside it', () => {
+    const held = raisesHeldBesideUnfollowed(
+      roots(40),
+      'equal_share',
+      new Map(),
+      allocations,
+      new Map([['em4', { kw: 16, raises: true }]]),
+    );
+    expect([...held]).toEqual(['em4']);
+  });
+
+  it('holds a station that shares a node without room for what the eM4 counts', () => {
+    const held = raisesHeldBesideUnfollowed(
+      roots(22),
+      'equal_share',
+      new Map(),
+      allocations,
+      new Map([['em4', { kw: 16, raises: true }]]),
+    );
+    expect([...held].sort()).toEqual(['em4', 'other']);
+  });
+
+  it('holds nothing while every default counts at what it sent; a null bound counts at the maximum', () => {
+    expect(
+      raisesHeldBesideUnfollowed(roots(22), 'equal_share', new Map(), allocations, new Map()).size,
+    ).toBe(0);
+    const unbound = new Map([['em4', { kw: null, raises: true }]]);
+    // The eM4 at its 22 kW maximum leaves 18 kW of the 40 kW panel: 'other' keeps its 10 kW.
+    expect([
+      ...raisesHeldBesideUnfollowed(roots(40), 'equal_share', new Map(), allocations, unbound),
+    ]).toEqual(['em4']);
+    expect(
+      [
+        ...raisesHeldBesideUnfollowed(roots(30), 'equal_share', new Map(), allocations, unbound),
+      ].sort(),
+    ).toEqual(['em4', 'other']);
+  });
+
+  it('weighs a station that raises nothing on the others, and holds every raise for an unknown maximum', () => {
+    // The eM4 raises nothing: its own raises are not in question, its excess still counts.
+    const held = raisesHeldBesideUnfollowed(
+      roots(22),
+      'equal_share',
+      new Map(),
+      allocations,
+      new Map([['em4', { kw: 16, raises: false }]]),
+    );
+    expect([...held]).toEqual(['other']);
+    // Compared with what each station is sent, not a plain share: 'other' sent 12 kW on a
+    // 40 kW panel keeps it beside 16 kW; sent 25 kW it does not.
+    const sent = (kw: number) => [allocations[0]!, { ...allocations[1]!, allocatedKw: kw }];
+    const count = new Map([['em4', { kw: 16, raises: false }]]);
+    const roomy = (): HierarchyNode[] => {
+      const r = roots(40);
+      for (const c of r[0]!.children) c.maxContinuousKw = 30;
+      return r;
+    };
+    expect(
+      raisesHeldBesideUnfollowed(roomy(), 'equal_share', new Map(), sent(12), count).size,
+    ).toBe(0);
+    expect([
+      ...raisesHeldBesideUnfollowed(roomy(), 'equal_share', new Map(), sent(25), count),
+    ]).toEqual(['other']);
+    const unknown = (): HierarchyNode[] => {
+      const r = roots(40);
+      r[0]!.children[0]!.stations = [station('em4', { circuitId: 'a', maxPowerKw: 0 })];
+      return r;
+    };
+    expect(
+      [
+        ...raisesHeldBesideUnfollowed(
+          unknown(),
+          'equal_share',
+          new Map(),
+          allocations,
+          new Map([['em4', { kw: null, raises: false }]]),
+        ),
+      ].sort(),
+    ).toEqual(['em4', 'other']);
+  });
+
+  it('does not hold the eM4 itself once its defaults fit its allocation', () => {
+    const held = raisesHeldBesideUnfollowed(
+      roots(40),
+      'equal_share',
+      new Map(),
+      allocations,
+      new Map([['em4', { kw: 10, raises: true }]]),
+    );
+    expect(held.size).toBe(0);
   });
 });

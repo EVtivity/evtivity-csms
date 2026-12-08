@@ -35,7 +35,7 @@ import {
 import { clearLoadManagementProfiles } from '@evtivity/services/load-management-send';
 import { clearPlanProfilesOnDisable } from '@evtivity/services/load-management-plan-bridge';
 import { entriesAfterConfigSave } from '@evtivity/services/load-limit-failures';
-import { stationLimitRecordView } from '@evtivity/services/load-limit-views';
+import { stationLimitRecordView, unboundLimitReasons } from '@evtivity/services/load-limit-views';
 import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { buildEvseLimitProfile } from '@evtivity/services/evse-limit-profiles';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
@@ -399,6 +399,12 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         unboundBreach: unboundBreachView(
           enabled ? parseUnboundBreach(config.unboundBreach) : null,
           new Map(status.stations.map((s) => [s.id, s.stationId])),
+          (stationDbId) => [
+            ...(status.stations.find((s) => s.id === stationDbId)?.foreignProfile === true
+              ? [{ evseNumber: null, reason: 'foreign_profile' as const }]
+              : []),
+            ...unboundLimitReasons(appliedEntries.get(stationDbId)),
+          ],
         ),
         simulatedEnergyAssetsAllowed: apiConfig.ENERGY_ASSETS_ALLOW_SIMULATED,
       };

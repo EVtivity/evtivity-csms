@@ -2,17 +2,27 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
+  EVSE_LIMIT_REPLY_BOUND_MS,
+  evseReplyMayCome,
   limitCleared,
   limitInBackoff,
   limitMightKw,
+  limitPartKw,
   UNKNOWN_LIMIT,
   type LimitRecord,
 } from '@evtivity/lib/load-limit-state';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
-import { type AppliedEvseDefault, type AppliedEvseLimit } from './evse-limit-profiles.js';
+import {
+  type AppliedEvseDefault,
+  type AppliedEvseLimit,
+  type EvseDefaultValue,
+} from './evse-limit-profiles.js';
 import { evseDefaultMightKw } from './load-limit-might.js';
 import { type AppliedAllocation, EPSILON_KW } from './load-limit-records.js';
 import { clearSent } from './load-limit-clears.js';
+import { LOAD_MANAGEMENT_REFRESH_MS } from './load-management-profiles.js';
+import type { ChargingRateUnit } from './load-management-model.js';
+import type { EvseLimitResult } from './load-management-rules.js';
 import { isLimitReserved } from './load-limit-reservations.js';
 
 // The EVSE default and TxProfile records of a station entry: what they may
@@ -107,8 +117,16 @@ export function withRetiredEvses(
     const record = e.limit ?? UNKNOWN_LIMIT;
     // The clear keeps a refusal backoff: no TxProfile of the transaction goes out before it (R7).
     const sent = clearSent(record, [clear]);
+    // A TxProfile send still unanswered may yet time out or be refused: its
+    // backoff must land on this record, so its accepted clear keeps it until then.
+    const inFlight =
+      (record.state === 'awaiting' || record.state === 'lost') &&
+      record.sentKw != null &&
+      record.sentAtMs != null;
     return {
       ...e,
+      ...(inFlight ? { answerDueUntilMs: (record.sentAtMs ?? 0) + EVSE_LIMIT_REPLY_BOUND_MS } : {}),
+      ...(inFlight && record.commandId != null ? { answerCommandId: record.commandId } : {}),
       limit: record.retryAfterMs != null ? { ...sent, retryAfterMs: record.retryAfterMs } : sent,
     };
   });
@@ -199,4 +217,130 @@ export function stationLimitClearDue(entry: AppliedAllocation | undefined, nowMs
 /** True for an entry of a station held by its EVSE defaults. */
 export function onEvseDefaults(entry: AppliedAllocation | undefined): boolean {
   return entry?.method === 'evse_defaults';
+}
+
+/**
+ * The record holds this send already: the station accepted it, or its CALL may
+ * still be answered (it may wait in the station's queue, one CALL at a time).
+ * Only the record counts, never the entry's value fields, which may hold a
+ * value that did not go out (a raise held back).
+ */
+function recordHasSend(
+  record: LimitRecord | undefined,
+  kw: number,
+  watts: boolean,
+  profileId: number | null,
+  nowMs: number,
+): boolean {
+  return (
+    record != null &&
+    (record.state === 'accepted' || evseReplyMayCome(record, nowMs)) &&
+    // Sent within the refresh period: a profile lost without a boot is sent again after it.
+    record.sentAtMs != null &&
+    nowMs - record.sentAtMs < LOAD_MANAGEMENT_REFRESH_MS &&
+    record.sentKw != null &&
+    Math.abs(record.sentKw - kw) <= EPSILON_KW &&
+    (record.sentInW === true) === watts &&
+    (profileId == null || (record.sentProfileIds ?? []).includes(profileId))
+  );
+}
+
+/**
+ * True while the send of this TxProfile, exactly as it would go out now, may
+ * still be answered (`evseReplyMayCome`): it is not sent again behind itself on
+ * the station's one connection (issue 76, review L4). An accepted TxProfile is
+ * sent again as before.
+ */
+export function evseLimitInFlight(
+  held: AppliedEvseLimit | undefined,
+  next: EvseLimitResult,
+  rateUnit: ChargingRateUnit,
+  nowMs: number,
+): boolean {
+  const record = held?.limit;
+  return (
+    held != null &&
+    record != null &&
+    evseReplyMayCome(record, nowMs) &&
+    record.sentKw != null &&
+    Math.abs(record.sentKw - next.limitKw) <= EPSILON_KW &&
+    (record.sentInW === true) === (rateUnit === 'W') &&
+    (held.phaseToUse ?? null) === (next.phaseToUse ?? null)
+  );
+}
+
+/**
+ * True when the station accepted this TxDefaultProfile exactly as it would go
+ * out now, or that send may still be answered: the same kW, unit and profile id
+ * (issue 76).
+ */
+export function evseDefaultUnchanged(
+  held: AppliedEvseDefault | undefined,
+  next: EvseDefaultValue,
+  profileId: number,
+  nowMs: number,
+): boolean {
+  return (
+    held != null &&
+    held.evseNumber === next.evseNumber &&
+    recordHasSend(held.limit, next.limitKw, next.rateUnit === 'W', profileId, nowMs)
+  );
+}
+/**
+ * True unless a station on EVSE defaults that holds no reservation counts above
+ * its allocation by its defaults' limit parts: each at the higher of its limit
+ * and what its EVSE held before, until a reading shows the car follows it (R6).
+ * A default with no bound never fits. Readings are left out: the hierarchy
+ * counts a draw above a limit as the draw.
+ */
+export function evseDefaultsWithinAllocation(entry: AppliedAllocation): boolean {
+  if (!onEvseDefaults(entry) || entry.reserved === true) return true;
+  let sumKw = 0;
+  for (const d of entry.evseDefaults ?? []) {
+    const part = d.limit == null ? null : limitPartKw(d.limit);
+    if (part == null) return false;
+    sumKw += part;
+  }
+  return sumKw <= entry.allocatedKw + EPSILON_KW * Math.max(1, (entry.evseDefaults ?? []).length);
+}
+
+/**
+ * What a station on EVSE defaults counts once `values` went out, while a car
+ * may not follow one of its defaults (a default counting above what it sent,
+ * R6): each EVSE at the higher of its new value and its part now, since a send
+ * keeps the part as the EVSE's earlier bound (`kw`, null when one has no
+ * bound), and whether this send raises one of its defaults (`raises`).
+ * Undefined while every default counts at what it sent.
+ */
+export function evseDefaultsCountAfterSendKw(
+  entry: AppliedAllocation | undefined,
+  values: readonly EvseDefaultValue[],
+): { kw: number | null; raises: boolean } | undefined {
+  if (entry == null || !onEvseDefaults(entry)) return undefined;
+  const held = new Map((entry.evseDefaults ?? []).map((d) => [d.evseNumber, d.limit]));
+  const above = [...held.values()].some((limit) => {
+    const part = limit == null ? null : limitPartKw(limit);
+    return part != null && limit?.sentKw != null && part > limit.sentKw + EPSILON_KW;
+  });
+  if (!above) return undefined;
+  const raises = values.some((value) => {
+    const sent = held.get(value.evseNumber)?.sentKw;
+    return sent == null || value.limitKw > sent + EPSILON_KW;
+  });
+  let sumKw = 0;
+  for (const value of values) {
+    const limit = held.get(value.evseNumber);
+    const part = limit == null ? null : limitPartKw(limit);
+    if (part == null) return { kw: null, raises };
+    sumKw += Math.max(value.limitKw, part);
+  }
+  return { kw: sumKw, raises };
+}
+
+/** An EVSE default value with the record its EVSE holds (a skipped, unchanged default). */
+export function defaultWithRecord(
+  value: EvseDefaultValue,
+  held: AppliedEvseDefault | undefined,
+): AppliedEvseDefault {
+  return held?.limit != null ? { ...value, limit: held.limit } : { ...value };
 }

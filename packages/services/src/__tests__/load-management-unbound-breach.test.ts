@@ -98,6 +98,19 @@ describe('unboundBreaches (I1 unavoidable breach)', () => {
     const found = unboundBreaches(tree(20, 25, ['sta_a']), reserved, new Set(['sta_a']));
     expect(found.map((n) => n.nodeId)).toEqual(['cir_a', 'pnl_a']);
   });
+
+  it('names the circuit of an unbound station of no known maximum, counted at the circuit', () => {
+    // Its reservation is the circuit's capacity: it never passes the circuit, yet may draw more.
+    const nodes = tree(20, 100, ['sta_a']);
+    const circuit = nodes[0]!.children[0]!;
+    circuit.stations = [{ ...station('sta_a'), maxPowerKw: 0 }];
+    const reserved = new Map([['sta_a', 20]]);
+    expect(unboundBreaches(nodes, reserved, new Set(['sta_a'])).map((n) => n.nodeId)).toEqual([
+      'cir_a',
+    ]);
+    // A rated station at the same reservation fits its circuit.
+    expect(unboundBreaches(tree(20, 100, ['sta_a']), reserved, new Set(['sta_a']))).toEqual([]);
+  });
 });
 
 describe('unitBoxBreaches', () => {

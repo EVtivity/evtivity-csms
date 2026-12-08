@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { TargetFilterFields, type TargetFilterValue } from '@/components/TargetFilterFields';
@@ -13,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
+import { DetailPage } from '@/components/ui/detail-page';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
@@ -112,12 +112,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/settings?tab=configuration" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('configTemplates.createTitle')}</h1>
-      </div>
-
+    <DetailPage backTo="/settings?tab=configuration" title={t('configTemplates.createTitle')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -231,6 +226,6 @@ export function ConfigTemplateCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

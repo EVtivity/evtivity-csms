@@ -196,5 +196,5 @@ export function SmartChargingTemplates({
 
   if (embedded) return content;
 
-  return <div className="px-4 py-4 md:px-6 md:py-6 space-y-6">{content}</div>;
+  return <div className="space-y-6">{content}</div>;
 }

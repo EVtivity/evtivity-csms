@@ -7,7 +7,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { BackButton } from '@/components/back-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { Copy, Upload, Eraser } from 'lucide-react';
 import { EditButton } from '@/components/edit-button';
@@ -17,6 +16,7 @@ import { CancelButton } from '@/components/cancel-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
@@ -361,20 +361,18 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   const editPurposes = editOcppVersion === '1.6' ? PURPOSES_16 : PURPOSES_21;
 
   return (
-    <div className="px-4 py-4 md:px-6 md:py-6 space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/smart-charging" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{template.name}</h1>
-          <CopyableId id={template.id} />
-        </div>
+    <DetailPage
+      backTo="/smart-charging"
+      title={template.name}
+      subtitle={<CopyableId id={template.id} />}
+      nav={
         <EntityNavButtons
           resource="smart-charging/templates"
           basePath="/smart-charging"
           currentId={id}
         />
-      </div>
-
+      }
+    >
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>{t('common.details')}</CardTitle>
@@ -1107,6 +1105,6 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
         <h2 className="text-xl font-semibold">{t('audit.history')}</h2>
         <EntityHistoryTab entityType="smart_charging_template" entityId={id ?? ''} />
       </div>
-    </div>
+    </DetailPage>
   );
 }

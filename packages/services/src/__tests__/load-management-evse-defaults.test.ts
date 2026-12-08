@@ -36,6 +36,7 @@ const {
   swappableRejectedUnits,
 } = await import('../load-management-rate-units.js');
 const { effectiveBalancingMode } = await import('../load-management-rules.js');
+const { LOAD_MANAGEMENT_REFRESH_MS } = await import('../load-management-profiles.js');
 
 const V = 230;
 const RATE = { rateUnit: 'A' as const, voltageV: V, phases: 3, profileId: 1_000_000_000 };
@@ -747,5 +748,164 @@ describe('the rate unit a station proved (B4a)', () => {
     expect(parseStationRateUnits('A,W')).toEqual(['A', 'W']);
     expect(parseStationRateUnits('W')).toEqual(['W']);
     expect(parseStationRateUnits(null)).toEqual([]);
+  });
+});
+
+describe('an EVSE default the station accepted as it would go out now (issue 76)', () => {
+  const NOW = 1_000_000;
+  const value = {
+    evseNumber: 3,
+    unitId: 'unit-2',
+    kind: 'ac' as const,
+    limitA: 10,
+    limitKw: 6.9,
+    rateUnit: 'A' as const,
+    stackLevel: 0 as const,
+    ratingKw: 22,
+  };
+  const accepted: LimitRecord = {
+    state: 'accepted',
+    commandId: 'd1',
+    sentKw: 6.9,
+    mightKw: 6.9,
+    sentAtMs: NOW - 60_000,
+    sentProfileIds: [1000000103],
+  };
+
+  it('is sent again once its own send is a refresh period old, however often the site sends (M1)', () => {
+    const held = { ...value, reason: 'station_share' as const, limit: accepted };
+    const refreshAt = NOW - 60_000 + LOAD_MANAGEMENT_REFRESH_MS;
+    expect(entries.evseDefaultUnchanged(held, value, 1000000103, refreshAt - 1)).toBe(true);
+    expect(entries.evseDefaultUnchanged(held, value, 1000000103, refreshAt)).toBe(false);
+    // A record of before the send time was kept is sent again.
+    const untimed = { ...accepted };
+    delete untimed.sentAtMs;
+    expect(entries.evseDefaultUnchanged({ ...held, limit: untimed }, value, 1000000103, NOW)).toBe(
+      false,
+    );
+  });
+
+  it('is unchanged only when accepted with the same value, unit, stack level and id', () => {
+    const held = { ...value, reason: 'station_share' as const, limit: accepted };
+    expect(entries.evseDefaultUnchanged(held, value, 1000000103, NOW)).toBe(true);
+    expect(
+      entries.evseDefaultUnchanged(held, { ...value, limitA: 8, limitKw: 5.52 }, 1000000103, NOW),
+    ).toBe(false);
+    // A stack level change comes with a method change, which retires the record.
+    expect(entries.evseDefaultUnchanged(held, { ...value, rateUnit: 'W' }, 1000000103, NOW)).toBe(
+      false,
+    );
+    expect(entries.evseDefaultUnchanged(held, value, 1000000104, NOW)).toBe(false);
+  });
+
+  it('is unchanged while that send may still be answered, until the reply bound', () => {
+    const inFlight: LimitRecord = {
+      state: 'awaiting',
+      commandId: 'd2',
+      sentKw: 6.9,
+      mightKw: 0,
+      priorLimitKw: 0,
+      sentAtMs: NOW - 20_000,
+      sentProfileIds: [1000000103],
+    };
+    expect(
+      entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW),
+    ).toBe(true);
+    expect(
+      entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW + 45_000),
+    ).toBe(false);
+    // A station limit record (no EVSE fields) or one without its send time is sent again.
+    const noTime = { ...inFlight };
+    delete noTime.sentAtMs;
+    expect(entries.evseDefaultUnchanged({ ...value, limit: noTime }, value, 1000000103, NOW)).toBe(
+      false,
+    );
+  });
+
+  it('counts a station after its send only when it raises beside a car that may not follow (review M2)', () => {
+    // EVSE 3 was cut from 22 kW to 6.9 kW, no reading since: it counts at 22 kW.
+    const cut: LimitRecord = { ...accepted, priorLimitKw: 22, acceptedAtMs: NOW - 5_000 };
+    const idle: LimitRecord = { ...accepted, sentKw: 0, mightKw: 0, priorLimitKw: 0 };
+    const entry = {
+      stationId: 'EM4',
+      stationDbId: 'em4',
+      allocatedKw: 13.8,
+      method: 'evse_defaults',
+      limit: { state: 'unknown', mightKw: null },
+      evseDefaults: [
+        { ...value, limit: cut },
+        { ...value, evseNumber: 4, limitKw: 0, limitA: 0, limit: idle },
+      ],
+    } as unknown as AppliedAllocation;
+    const same = [value, { ...value, evseNumber: 4, limitKw: 0, limitA: 0 }];
+    // No raise: it still counts above its share for the other stations.
+    expect(entries.evseDefaultsCountAfterSendKw(entry, same)).toEqual({ kw: 22, raises: false });
+    const raised = [value, { ...value, evseNumber: 4 }];
+    const after = entries.evseDefaultsCountAfterSendKw(entry, raised);
+    expect(after?.raises).toBe(true);
+    expect(after?.kw).toBeCloseTo(22 + 6.9);
+    const noBound = {
+      ...entry,
+      evseDefaults: [
+        { ...value, limit: cut },
+        { ...value, evseNumber: 4, limit: { state: 'refused', mightKw: null, sentKw: 0 } },
+      ],
+    } as unknown as AppliedAllocation;
+    expect(entries.evseDefaultsCountAfterSendKw(noBound, raised)).toEqual({
+      kw: null,
+      raises: true,
+    });
+  });
+
+  it('keeps a TxProfile in flight awaiting and unsent until its reply bound (review L4)', () => {
+    const inFlight: LimitRecord = {
+      state: 'awaiting',
+      commandId: 't2',
+      sentKw: 6.9,
+      mightKw: 0,
+      priorLimitKw: 0,
+      sentAtMs: NOW - 20_000,
+    };
+    const held = {
+      sessionId: 'ses-3',
+      transactionId: 'tx-3',
+      evseNumber: 3,
+      kind: 'ac' as const,
+      limitKw: 6.9,
+      limitA: 10,
+      phases: 3,
+      rateUnit: 'A' as const,
+      limit: inFlight,
+    };
+    const next = { ...held, reason: 'station_share' } as unknown as Parameters<
+      typeof entries.evseLimitInFlight
+    >[1];
+    expect(entries.evseLimitInFlight(held, next, 'A', NOW)).toBe(true);
+    expect(entries.evseLimitInFlight(held, { ...next, limitKw: 5.52 }, 'A', NOW)).toBe(false);
+    expect(entries.evseLimitInFlight(held, next, 'W', NOW)).toBe(false);
+    expect(entries.evseLimitInFlight(held, next, 'A', NOW + 45_000)).toBe(false);
+    const entry = {
+      stationId: 'EM4',
+      stationDbId: 'em4',
+      allocatedKw: 6.9,
+      limit: { state: 'accepted', commandId: 's', sentKw: 6.9, mightKw: 6.9 },
+      evses: [held],
+    } as unknown as AppliedAllocation;
+    // The 5 s confirmation wait passed: still awaiting while the answer may come, then lost.
+    expect(entries.expireWaits([entry], NOW)[0]?.evses?.[0]?.limit?.state).toBe('awaiting');
+    expect(entries.expireWaits([entry], NOW + 45_000)[0]?.evses?.[0]?.limit?.state).toBe('lost');
+  });
+
+  it('is never unchanged while the record was lost, refused, rebooted or never sent', () => {
+    for (const limit of [
+      { ...accepted, state: 'awaiting' as const },
+      { ...accepted, state: 'lost' as const },
+      { state: 'refused' as const, mightKw: null, sentKw: 6.9, sentProfileIds: [1000000103] },
+      { state: 'unknown' as const, mightKw: null, sentProfileIds: [1000000103] },
+    ]) {
+      expect(entries.evseDefaultUnchanged({ ...value, limit }, value, 1000000103, NOW)).toBe(false);
+    }
+    expect(entries.evseDefaultUnchanged({ ...value }, value, 1000000103, NOW)).toBe(false);
+    expect(entries.evseDefaultUnchanged(undefined, value, 1000000103, NOW)).toBe(false);
   });
 });

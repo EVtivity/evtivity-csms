@@ -923,7 +923,11 @@ describe('Load management routes', () => {
           },
         ],
       };
-      const get = async (isEnabled: boolean, unboundBreach: unknown) => {
+      const get = async (
+        isEnabled: boolean,
+        unboundBreach: unknown,
+        appliedAllocations: unknown = null,
+      ) => {
         setupDbResults([
           {
             siteId: VALID_SITE_ID,
@@ -931,6 +935,7 @@ describe('Load management routes', () => {
             isEnabled,
             departureBufferMinutes: 30,
             unboundBreach,
+            appliedAllocations,
           },
         ]);
         allocation(isEnabled);
@@ -942,16 +947,56 @@ describe('Load management routes', () => {
         expect(res.statusCode).toBe(200);
         return JSON.parse(res.body).unboundBreach as unknown;
       };
+      const nodes = [
+        {
+          nodeId: 'cir_1',
+          nodeName: 'Circuit',
+          nodeType: 'circuit',
+          stationIds: ['STATION-001', 'sta_unknown00001'],
+        },
+      ];
+      // Without a record the limits were never sent. A station the site status no longer
+      // knows is left out of the stations list, never shown by its internal id (review L3).
       expect(await get(true, breach)).toEqual({
         since: breach.since,
-        nodes: [
-          {
-            nodeId: 'cir_1',
-            nodeName: 'Circuit',
-            nodeType: 'circuit',
-            stationIds: ['STATION-001', 'sta_unknown00001'],
-          },
+        nodes,
+        stations: [
+          { stationId: 'STATION-001', limits: [{ evseNumber: null, reason: 'never_sent' }] },
         ],
+      });
+      // A station on EVSE defaults names each EVSE with no bound and why (issue 76).
+      const evseDefault = (evseNumber: number, limit: unknown) => ({
+        evseNumber,
+        unitId: null,
+        kind: 'ac',
+        limitA: 6,
+        limitKw: 4.14,
+        rateUnit: 'A',
+        stackLevel: 0,
+        ratingKw: 22,
+        limit,
+      });
+      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
+        '@evtivity/services/load-limit-records',
+      );
+      vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
+      const withRecords = (await get(true, breach, [
+        {
+          stationId: 'STATION-001',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 8.28,
+          method: 'evse_defaults',
+          limit: { state: 'unknown', mightKw: null },
+          evseDefaults: [
+            evseDefault(1, { state: 'accepted', commandId: 'a', sentKw: 4.14, mightKw: 4.14 }),
+            evseDefault(2, { state: 'refused', commandId: 'b', sentKw: 4.14, mightKw: null }),
+          ],
+        },
+      ])) as { stations: unknown[] };
+      vi.mocked(parseAppliedAllocations).mockImplementation(() => null);
+      expect(withRecords.stations[0]).toEqual({
+        stationId: 'STATION-001',
+        limits: [{ evseNumber: 2, reason: 'refused' }],
       });
       expect(await get(false, breach)).toBeNull();
       expect(await get(true, { since: breach.since, nodes: [] })).toBeNull();

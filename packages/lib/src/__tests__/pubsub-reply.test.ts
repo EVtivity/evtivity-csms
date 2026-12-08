@@ -134,3 +134,135 @@ describe('awaitPubSubReply', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('awaitPubSubReply measured from the sent marker (issue 76)', () => {
+  const marker = (commandId: string): string => JSON.stringify({ commandId, sent: true });
+
+  it('takes a reply 5 s after the send but 9 s after the publish', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    const promise = awaitPubSubReply<{ commandId: string; ok: boolean }>(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cut-16',
+      timeoutMs: 35_000,
+      replyAfterSentMs: 5_000,
+      send: async () => {},
+    });
+    // The CALL waits 4 s behind the station's other CALLs, then goes out.
+    await vi.advanceTimersByTimeAsync(4_000);
+    h.deliver(marker('cut-16'));
+    await vi.advanceTimersByTimeAsync(4_900);
+    h.deliver(JSON.stringify({ commandId: 'cut-16', ok: true }));
+    await expect(promise).resolves.toEqual({ commandId: 'cut-16', ok: true });
+  });
+
+  it('gives up 5 s after the send when no reply came', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    let done = false;
+    const promise = awaitPubSubReply(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cut-1',
+      timeoutMs: 35_000,
+      replyAfterSentMs: 5_000,
+      send: async () => {},
+    }).then((r) => {
+      done = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    h.deliver(marker('cut-1'));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(done).toBe(false);
+    // A second marker does not restart the wait.
+    h.deliver(marker('cut-1'));
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(promise).resolves.toBeNull();
+    expect(h.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends at the total bound when the marker never comes (a stuck queue)', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    let done = false;
+    const promise = awaitPubSubReply(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cut-2',
+      timeoutMs: 35_000,
+      replyAfterSentMs: 5_000,
+      send: async () => {},
+    }).then((r) => {
+      done = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(34_999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(promise).resolves.toBeNull();
+  });
+
+  it('ends at the total bound even after a late marker', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    const promise = awaitPubSubReply(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cut-3',
+      timeoutMs: 35_000,
+      replyAfterSentMs: 5_000,
+      send: async () => {},
+    });
+    await vi.advanceTimersByTimeAsync(33_000);
+    h.deliver(marker('cut-3'));
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(promise).resolves.toBeNull();
+  });
+
+  it('gives up when no marker came within the marker wait, and waits on once one came (review M3)', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    let done = false;
+    const queued = awaitPubSubReply(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cut-4',
+      timeoutMs: 15_000,
+      sentWithinMs: 10_000,
+      replyAfterSentMs: 5_000,
+      send: async () => {},
+    }).then((r) => {
+      done = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(queued).resolves.toBeNull();
+    // A marker within the wait keeps the reply wait of 5 s from it.
+    const sent = awaitPubSubReply<{ commandId: string; ok: boolean }>(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cut-5',
+      timeoutMs: 15_000,
+      sentWithinMs: 10_000,
+      replyAfterSentMs: 5_000,
+      send: async () => {},
+    });
+    await vi.advanceTimersByTimeAsync(9_000);
+    h.deliver(marker('cut-5'));
+    await vi.advanceTimersByTimeAsync(4_900);
+    h.deliver(JSON.stringify({ commandId: 'cut-5', ok: true }));
+    await expect(sent).resolves.toEqual({ commandId: 'cut-5', ok: true });
+  });
+
+  it('never takes a sent marker as the reply, also without a wait from the send', async () => {
+    vi.useFakeTimers();
+    const h = makeHarness();
+    const promise = awaitPubSubReply(h.pubsub, {
+      replyChannel: 'replies',
+      commandId: 'cmd-9',
+      timeoutMs: 1_000,
+      send: async () => {},
+    });
+    h.deliver(marker('cmd-9'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(promise).resolves.toBeNull();
+  });
+});

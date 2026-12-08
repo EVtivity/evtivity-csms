@@ -165,6 +165,63 @@ describe('CommandListener', () => {
     );
   });
 
+  it('publishes a sent marker when a command that asked for it goes out, not before (issue 76)', async () => {
+    let send: (() => void) | undefined;
+    let answer: ((response: Record<string, unknown>) => void) | undefined;
+    dispatcher.sendVersionAwareCommand.mockImplementationOnce(
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: () => void }) => {
+        send = options?.onSend;
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      },
+    );
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cut-16',
+        stationId: 'CS-001',
+        action: 'SetChargingProfile',
+        payload: {},
+        noQueue: true,
+        notifySent: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(send).toBeDefined();
+    });
+    const results = (): string[] =>
+      mockPublish.mock.calls
+        .filter(([channel]) => channel === 'ocpp_command_results')
+        .map(([, p]) => p);
+    // Queued behind the station's outstanding CALL: no marker yet.
+    expect(results()).toHaveLength(0);
+    send?.();
+    await vi.waitFor(() => {
+      expect(results()).toEqual([JSON.stringify({ commandId: 'cut-16', sent: true })]);
+    });
+    answer?.({ status: 'Accepted' });
+    await vi.waitFor(() => {
+      expect(results()).toHaveLength(2);
+    });
+    expect(JSON.parse(results()[1] ?? '{}')).toEqual({
+      commandId: 'cut-16',
+      response: { status: 'Accepted' },
+    });
+  });
+
+  it('publishes no sent marker for a command that did not ask for it', async () => {
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({ commandId: 'cmd-n', stationId: 'CS-001', action: 'Reset', payload: {} }),
+    );
+    await vi.waitFor(() => {
+      expect(mockPublish).toHaveBeenCalledWith('ocpp_command_results', expect.any(String));
+    });
+    const sentMarkers = mockPublish.mock.calls.filter(([, p]) => p.includes('"sent":true'));
+    expect(sentMarkers).toHaveLength(0);
+  });
+
   it('logs the outbound CALL when the dispatcher sends it, not when it is received', async () => {
     let send: (() => void) | undefined;
     let answer: ((response: Record<string, unknown>) => void) | undefined;

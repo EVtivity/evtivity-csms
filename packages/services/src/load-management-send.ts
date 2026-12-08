@@ -168,6 +168,8 @@ export function limitSendCommand(command: PreparedLimitCommand): LimitSendComman
       kw: command.kw,
       target: 'evseDefault',
       evseNumber: command.source.command.value.evseNumber,
+      // The record keeps the profile id, so an unchanged default is known by it.
+      profileId: command.source.command.profileId,
       ...(command.source.command.value.rateUnit === 'W' ? { watts: true } : {}),
     };
   }
@@ -207,6 +209,7 @@ async function publishPreparedCommand(
   pubsub: PubSubClient,
   command: PreparedLimitCommand,
   log: ServiceLogger,
+  notifySent = false,
 ): Promise<boolean> {
   // Never queued for an offline station: the limit would be stale on
   // reconnect, and the next cycle sends the current one (the station is
@@ -218,6 +221,7 @@ async function publishPreparedCommand(
       payload: command.payload,
       commandId: command.commandId,
       noQueue: true,
+      ...(notifySent ? { notifySent: true } : {}),
     });
     return true;
   } catch (err: unknown) {
@@ -428,12 +432,27 @@ export function limitCommands(
 
 /**
  * How long a send waits for the stations to answer its cuts before it sends
- * its raises. A raise published right after a cut can reach its station
+ * its raises, from the moment the OCPP server sends each cut to its station
+ * (its sent marker). A raise published right after a cut can reach its station
  * first (the cut waits behind another CALL of its station, or a slower
  * link), so for that moment the stations together hold more than the
  * capacity. Past this wait the raises are held for the next cycle.
  */
 export const LOAD_MANAGEMENT_CUT_CONFIRM_MS = 5_000;
+
+/**
+ * The longest a cut waits for its sent marker from its publish (review M3): a
+ * CALL still queued behind other CALLs of its station, a lost marker or an
+ * OCPP server of an earlier release ends the wait here and counts as
+ * unconfirmed, so no site holds its cycle for the OCPP server's 30 s queue
+ * timeout. Its record counts at the higher of sent and held (I3) and its late
+ * answer settles it; the raises wait for a later cycle.
+ */
+export const LOAD_MANAGEMENT_CUT_SENT_WAIT_MS = 10_000;
+
+/** The longest a cycle waits for its cuts: the marker wait plus the reply wait (I6). */
+export const LOAD_MANAGEMENT_CUT_MAX_WAIT_MS =
+  LOAD_MANAGEMENT_CUT_SENT_WAIT_MS + LOAD_MANAGEMENT_CUT_CONFIRM_MS;
 
 class CutNotPublished extends Error {}
 
@@ -463,10 +482,12 @@ function publishConfirmedCut(
       }>(pubsub, {
         replyChannel: OCPP_COMMAND_RESULTS_CHANNEL,
         commandId: command.commandId,
-        timeoutMs: LOAD_MANAGEMENT_CUT_CONFIRM_MS,
+        timeoutMs: LOAD_MANAGEMENT_CUT_MAX_WAIT_MS,
+        sentWithinMs: LOAD_MANAGEMENT_CUT_SENT_WAIT_MS,
+        replyAfterSentMs: LOAD_MANAGEMENT_CUT_CONFIRM_MS,
         send: async () => {
           state.sendStarted = true;
-          const sent = await publishPreparedCommand(pubsub, command, log);
+          const sent = await publishPreparedCommand(pubsub, command, log, true);
           markPublished(sent);
           // A cut that was not published gets no answer: stop waiting at once.
           if (!sent) throw new CutNotPublished();
@@ -974,6 +995,8 @@ export async function runLimitSend(input: {
   header: LoadAllocationHeader;
   logEntries: readonly LoadAllocationEntryInput[];
   holdRaises: boolean;
+  /** Stations whose raises wait this cycle (`raisesHeldBesideUnfollowed`): held, sent again next cycle. */
+  raiseHeld?: ReadonlySet<string>;
   /** What the allocation counted each station at; the raise claim checks it again. */
   counted: ReadonlyMap<string, CountedLimit>;
   log: ServiceLogger;
@@ -985,7 +1008,25 @@ export async function runLimitSend(input: {
    */
   waitsExpired?: boolean;
 }): Promise<{ claimed: boolean; outcome: AllocationSendOutcome | null }> {
-  const { siteId, send, log, nowMs } = input;
+  const { siteId, log, nowMs } = input;
+  const raiseHeld = input.raiseHeld ?? new Set<string>();
+  const heldRaises = [...input.send.evseRaises, ...input.send.stationRaises].filter((c) =>
+    raiseHeld.has(c.stationDbId),
+  );
+  const send: AllocationSend =
+    heldRaises.length === 0
+      ? input.send
+      : {
+          ...input.send,
+          evseRaises: input.send.evseRaises.filter((c) => !raiseHeld.has(c.stationDbId)),
+          stationRaises: input.send.stationRaises.filter((c) => !raiseHeld.has(c.stationDbId)),
+        };
+  if (heldRaises.length > 0) {
+    log.info(
+      { siteId, stationDbIds: [...new Set(heldRaises.map((c) => c.stationDbId))] },
+      'Load management raises held: a car may not follow its cut default, sent again next cycle',
+    );
+  }
   const retried = new Set(send.reservedStations);
   // A retry is fitted jointly, not checked as a cut against the station's own might.
   const cuts = [...send.stationCuts, ...send.evseCuts].map((c) =>
@@ -1060,7 +1101,7 @@ export async function runLimitSend(input: {
   if (!claimed) return { claimed: false, outcome: null };
   // A cycle that lost its site lock after the claim sends nothing.
   if (!(await loadManagementFenceHolds(client, siteId))) return { claimed: true, outcome: null };
-  const outcome = await dispatchAllocationSend(
+  const dispatched = await dispatchAllocationSend(
     siteId,
     {
       ...send,
@@ -1111,6 +1152,17 @@ export async function runLimitSend(input: {
       },
     },
   );
+  const outcome: AllocationSendOutcome =
+    heldRaises.length === 0
+      ? dispatched
+      : {
+          ...dispatched,
+          sent: false,
+          heldCommandIds: [
+            ...dispatched.heldCommandIds,
+            ...heldRaises.map((c) => ({ stationDbId: c.stationDbId, commandId: c.commandId })),
+          ],
+        };
   if (!outcome.sent) {
     try {
       await writeLoadManagementRecords(
@@ -1121,7 +1173,7 @@ export async function runLimitSend(input: {
             locked,
             outcome.failures,
             new Set(
-              send.stationRaises
+              input.send.stationRaises
                 .filter((c) => outcome.heldCommandIds.some((h) => h.commandId === c.commandId))
                 .map((c) => c.stationDbId),
             ),

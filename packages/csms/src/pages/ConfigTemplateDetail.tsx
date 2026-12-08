@@ -4,13 +4,13 @@
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { ConfigTemplateDetailsTab } from '@/components/config-template/DetailsTab';
 import type { TemplateDetail } from '@/components/config-template/DetailsTab';
 import { ConfigTemplatePushesTab } from '@/components/config-template/PushesTab';
 import { ConfigTemplateMatchingStationsTab } from '@/components/config-template/MatchingStationsTab';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { useTab } from '@/hooks/use-tab';
@@ -52,20 +52,18 @@ export function ConfigTemplateDetail(): React.JSX.Element {
   }
 
   return (
-    <div className="px-4 py-4 md:px-6 md:py-6 space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/settings?tab=configuration" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{template.name}</h1>
-          <CopyableId id={template.id} />
-        </div>
+    <DetailPage
+      backTo="/settings?tab=configuration"
+      title={template.name}
+      subtitle={<CopyableId id={template.id} />}
+      nav={
         <EntityNavButtons
           resource="config-templates"
           basePath="/station-configurations"
           currentId={id}
         />
-      </div>
-
+      }
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -91,6 +89,6 @@ export function ConfigTemplateDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="config_template" entityId={templateId} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

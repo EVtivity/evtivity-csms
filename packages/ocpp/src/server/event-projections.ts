@@ -991,12 +991,14 @@ export function registerProjections(
   // config push last; one statement keyed by the OCPP identity.
   safeSubscribe('ocpp.BootNotification', async (event: DomainEvent) => {
     try {
-      await markLoadManagementStale(sql, event.aggregateId);
+      // The records go unknown first, in one statement with applied_at: a cycle
+      // never reads applied_at null beside the records of before the boot.
       const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
       if (stationUuid != null) {
         // It may have lost its limits: unknown, reserved at what it may draw until it accepts one.
         await applyStationLimitEvent(sql, stationUuid, { type: 'boot' });
       }
+      await markLoadManagementStale(sql, event.aggregateId);
     } catch (err) {
       // fail-open: the cycle sends the limit again at the refresh interval.
       logger.warn(

@@ -82,7 +82,9 @@ export async function runCycle(
         const view = cycleView(spec, h.models, solar, nowMs);
         for (const m of h.models) {
           recordCycleReads(m, nowMs);
-          // The CSMS reads a car that ignores its pause now, at its 6 A (R2).
+          // The CSMS reads a car that ignores its pause now, at its 6 A (R2), only
+          // from a connected station: an offline one sends no reading.
+          if (!m.online) continue;
           for (const car of m.cars.values()) {
             if (car.keepsFloor === true) car.floorReadCycle ??= h.cyclesStarted;
           }
@@ -110,6 +112,12 @@ export async function runCycle(
       // The recorded breach of R7: checked against the harness at the read.
       recordBreach: (nodes) => {
         for (const node of nodes) h.recordedBreaches.add(node.nodeId);
+        if (nodes.length > 0) {
+          (h.breachCycles ??= []).push({
+            cycle: h.cyclesStarted,
+            nodes: nodes.map((n) => n.nodeId),
+          });
+        }
         return Promise.resolve();
       },
       stopSessions: async (choices) => {

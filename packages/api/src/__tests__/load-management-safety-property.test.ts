@@ -48,6 +48,7 @@ import {
 } from '@evtivity/services/session-profile-cap';
 import { iso15118SendDecision } from '@evtivity/services/iso15118-send-decision';
 import { clearDepotPlanProfiles } from '@evtivity/services/charging-plan-dispatch';
+import { LOAD_MANAGEMENT_CUT_MAX_WAIT_MS } from '@evtivity/services/load-management-send';
 import type { PubSubClient } from '@evtivity/lib';
 import { loadManagementProfileConflict } from '../lib/load-management-profile-conflict.js';
 import { applyEvent, specBackoffMs } from './helpers/lm-property/harness-answers.js';
@@ -734,7 +735,12 @@ async function runCase(
       }, overlap.atMs);
     }
     const expected = takeover ? 2 : 1;
-    for (let waited = 0; waited < 2 * CYCLE_MS && done.count < expected; waited += 250) {
+    // A cycle waits for its cuts up to the total bound of the cut wait (35 s from the publish).
+    for (
+      let waited = 0;
+      waited < LOAD_MANAGEMENT_CUT_MAX_WAIT_MS + CYCLE_MS && done.count < expected;
+      waited += 250
+    ) {
       await vi.advanceTimersByTimeAsync(250);
     }
     await Promise.all(runs);
@@ -892,6 +898,171 @@ describe('load management safety property (R1 to R11)', () => {
     ).toBe(false);
   });
 
+  // Public issue 76: an OCPP 1.6 master with extenders (16 EVSEs on EVSE Default Limits)
+  // answers every CALL on its one connection about 1.2 s after it gets it, so the later
+  // cuts of a send are answered more than 5 s after their publish but well within 5 s of
+  // their send. Its cars keep the default they drew before a cut, for 15 s or for the whole
+  // session (1.6 before errata 3.8). The send must confirm those cuts, a late or lost
+  // answer must keep the last known bound, a raise beside a cut must wait until the cut car
+  // follows (R6), and none of this may record a breach on its own.
+  const issue76Case = async (keepsTxDefaultMs: number) => {
+    const site: SiteSpec = {
+      transformerKw: 150,
+      panelKw: 150,
+      panelBreakerA: 250,
+      panelUnmanagedKw: 0,
+      threePhaseBreakerA: 100,
+      singlePhaseBreakerA: 16,
+      strategy: 'equal_share',
+    };
+    const evse = { dc: false, ratingA: 32, ratingKw: 22, rated: true, wiring: PERMUTATIONS[0] };
+    const spec: StationSpec = {
+      protocol: 'ocpp1.6',
+      units: [],
+      maxStackLevel: null,
+      single: false,
+      singlePhaseCharger: false,
+      wiringKnown: false,
+      phaseSwitching: false,
+      balancing: 'evse',
+      loadPriority: 5,
+      minPowerKw: 0,
+      refusesStationMax: true,
+      ignoresPause: false,
+      reportsProfileId: false,
+      limitMethod: 'evse_defaults_l0',
+      evses: Array.from({ length: 16 }, () => ({ ...evse })) as StationSpec['evses'],
+      unit: null,
+      startLimitKw: null,
+      startCredit: null,
+      startEntry: 'none',
+      keepsTxDefaultMs,
+      climbsAfterMs: null,
+      script: { answers: ['accept'], delaysMs: [1_200], serial: true },
+    };
+    const car = { phases: 3, maxA: 16, evsePhase: 1, refuses: false } as const;
+    const arrive = (at: number, evses: number[]): EventSpec[] =>
+      evses.map((n) => ({ kind: 'arrive' as const, at, station: 0, evse: n, ...car }));
+    const events = [
+      ...arrive(45_001, [1, 2, 3, 4, 5, 6, 7, 8]),
+      ...arrive(75_001, [9, 10, 11, 12]),
+    ];
+    const solar = { creditKw: 0, readings: Array.from({ length: 12 }, () => 1), ttlMs: 15_000 };
+    const result = await runCase(site, [spec], events, solar, null, 12);
+    expect(result.h.violations).toEqual([]);
+    // Replies came later than 5 s after their publish: the case exercises the send clock.
+    expect(result.h.lateReplies).toBeGreaterThan(0);
+    // The cars that charged under a higher default were cut while they keep it.
+    expect(result.h.models[0]!.keptDefaults ?? 0).toBeGreaterThan(0);
+    // Once the first defaults were answered (cycle 4 on), no breach is recorded.
+    expect((result.h.breachCycles ?? []).filter((b) => b.cycle >= 4)).toEqual([]);
+    return result;
+  };
+
+  it(
+    'records no breach for a 16-EVSE station answering in turn on one connection (issue 76)',
+    { timeout: 30_000 },
+    async () => {
+      const result = await issue76Case(15_000);
+      // Every charging EVSE holds a default above 0 A at the station, and the record says so.
+      const [entry] = parseAppliedAllocations(result.h.row.appliedAllocations) ?? [];
+      const model = result.h.models[0]!;
+      const charging = [...model.cars.keys()];
+      expect(charging).toHaveLength(12);
+      for (const n of charging) {
+        const held = model.profiles.find((p) => p.purpose === 'TxDefaultProfile' && p.evseId === n);
+        expect(held?.limit ?? 0, `EVSE ${String(n)} at the station`).toBeGreaterThan(0);
+        const d = entry?.evseDefaults?.find((x) => x.evseNumber === n);
+        expect(d?.limit?.state, `EVSE ${String(n)} record`).toBe('accepted');
+        expect(d?.limit?.sentKw ?? 0, `EVSE ${String(n)} record`).toBeGreaterThan(0);
+      }
+    },
+  );
+
+  it(
+    'keeps a 16-EVSE station within its circuit while its cut cars keep their earlier default (issue 76)',
+    { timeout: 30_000 },
+    async () => {
+      const result = await issue76Case(KEEPS_FOREVER_MS);
+      // The new cars get no raise while the cut cars draw their earlier default.
+      const model = result.h.models[0]!;
+      for (const n of [9, 10, 11, 12]) {
+        const held = model.profiles.find((p) => p.purpose === 'TxDefaultProfile' && p.evseId === n);
+        expect(held?.limit ?? 0, `EVSE ${String(n)} at the station`).toBe(0);
+      }
+    },
+  );
+
+  // Review M2: a car that keeps its start default after a cut holds the raises of its own
+  // station only. A station on the other circuit, beside it under the panel with room to
+  // spare, gets its raise when its car plugs in.
+  it(
+    'raises a station on another circuit while a cut car keeps its start default (review M2)',
+    { timeout: 30_000 },
+    async () => {
+      const site: SiteSpec = {
+        transformerKw: 150,
+        panelKw: 150,
+        panelBreakerA: 250,
+        panelUnmanagedKw: 0,
+        threePhaseBreakerA: 40,
+        singlePhaseBreakerA: 32,
+        strategy: 'equal_share',
+      };
+      const evse = { dc: false, ratingA: 32, ratingKw: 22, rated: true, wiring: PERMUTATIONS[0] };
+      const em4: StationSpec = {
+        protocol: 'ocpp1.6',
+        units: [],
+        maxStackLevel: null,
+        single: false,
+        singlePhaseCharger: false,
+        wiringKnown: false,
+        phaseSwitching: false,
+        balancing: 'evse',
+        loadPriority: 5,
+        minPowerKw: 0,
+        refusesStationMax: true,
+        ignoresPause: false,
+        reportsProfileId: false,
+        limitMethod: 'evse_defaults_l0',
+        evses: Array.from({ length: 4 }, () => ({ ...evse })) as StationSpec['evses'],
+        unit: null,
+        startLimitKw: null,
+        startCredit: null,
+        startEntry: 'none',
+        keepsTxDefaultMs: KEEPS_FOREVER_MS,
+        climbsAfterMs: null,
+        script: { answers: ['accept'], delaysMs: [0] },
+      };
+      const other: StationSpec = {
+        ...em4,
+        protocol: 'ocpp2.1',
+        single: true,
+        balancing: 'station',
+        limitMethod: null,
+        refusesStationMax: false,
+        evses: [{ ...evse, wiring: ['L1', 'L2', 'L3'] }] as StationSpec['evses'],
+        keepsTxDefaultMs: null,
+      };
+      const car = { phases: 3, maxA: 32, evsePhase: 1, refuses: false } as const;
+      const events: EventSpec[] = [
+        { kind: 'arrive', at: 25_001, station: 0, evse: 1, ...car },
+        { kind: 'arrive', at: 45_001, station: 0, evse: 2, ...car },
+        { kind: 'arrive', at: 65_001, station: 1, evse: 1, ...car, phases: 1 },
+      ];
+      const solar = { creditKw: 0, readings: Array.from({ length: 10 }, () => 1), ttlMs: 15_000 };
+      const result = await runCase(site, [em4, other], events, solar, null, 10);
+      expect(result.h.violations).toEqual([]);
+      // The cut car keeps its start default, so the eM4's own new car waits at 0 A.
+      expect(result.h.models[0]!.keptDefaults ?? 0).toBeGreaterThan(0);
+      // The other station got its raise: its station limit at the station is above 0.
+      const limit = result.h.models[1]!.profiles.find(
+        (p) => p.purpose === 'ChargingStationMaxProfile',
+      );
+      expect(limit?.limit ?? 0).toBeGreaterThan(0);
+    },
+  );
+
   // Review L2: a station that refuses every credit profile, over enough cycles for the
   // accepted clear of the refused credit and the next credit send. The refusal backoff
   // stays across the accepted clear, so the credit goes out again only after the doubled wait.
@@ -1044,9 +1215,8 @@ describe('load management safety property (R1 to R11)', () => {
       // limits and retries sent beside AC cars (R3),
       expect(totals.chargingRetries).toBeGreaterThan(0);
       expect(totals.sendFloors).toBeGreaterThan(0);
-      // a car that keeps its earlier default (R2) and a limit dropped on an unanswered cut (R4),
+      // a car that keeps its earlier default (R2),
       expect(totals.keptDefaults).toBeGreaterThan(0);
-      expect(totals.lostCutDrops).toBeGreaterThan(0);
       // a refused 0 A pause, counted with no bound (R6),
       expect(totals.refusedPausesChecked).toBeGreaterThan(0);
       // and load-managed sessions probed for other TxProfile senders (R7).

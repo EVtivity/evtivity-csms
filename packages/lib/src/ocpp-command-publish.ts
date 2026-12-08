@@ -36,6 +36,12 @@ export interface OcppCommand {
    * later (an OCPI partner's remote start or unlock).
    */
   noQueue?: boolean | undefined;
+  /**
+   * Ask the OCPP server for a sent marker (`{ commandId, sent: true }` on
+   * `ocpp_command_results`) when the CALL actually goes out to the station,
+   * after any wait behind the station's outstanding CALL.
+   */
+  notifySent?: boolean | undefined;
 }
 
 /**
@@ -57,6 +63,7 @@ export async function publishOcppCommand(
       payload: command.payload,
       ...(command.version != null ? { version: command.version } : {}),
       ...(command.noQueue === true ? { noQueue: true } : {}),
+      ...(command.notifySent === true ? { notifySent: true } : {}),
     }),
   );
   return commandId;

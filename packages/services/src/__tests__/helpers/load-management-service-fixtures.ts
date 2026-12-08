@@ -110,6 +110,7 @@ export function resetLoadManagementService(): void {
   });
   pubsubState.reply = () => ({ response: { status: 'Accepted' } });
   pubsubState.subscribeFails = false;
+  pubsubState.timing = () => null;
 }
 
 export function makeSession(overrides: Partial<EvseSessionInfo> = {}): EvseSessionInfo {

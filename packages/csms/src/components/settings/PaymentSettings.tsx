@@ -439,12 +439,12 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
       )}
       {showInvoicesTab && (
         <TabsContent value="invoices" className="mt-4 space-y-6">
+          <InvoiceTemplatesCard />
           {canReadSystemSettings && (
             <InvoiceSettings settings={settings} readOnly={systemSettingsReadOnly} />
           )}
           {showInvoiceCompanyCards && <InvoiceSellerSettings settings={settings} />}
           {showInvoiceCompanyCards && <InvoicePaymentSettings settings={settings} />}
-          <InvoiceTemplatesCard />
         </TabsContent>
       )}
       {hasAllSiteAccess && (

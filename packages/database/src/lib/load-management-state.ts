@@ -11,6 +11,7 @@ import {
 import {
   limitTransition,
   parseLimitRecord,
+  refusalBackoffMs,
   UNKNOWN_LIMIT,
   type LimitEvent,
   type LimitRecord,
@@ -221,8 +222,17 @@ function creditAfterAcceptedClear(
  */
 function clearedEvseRecord(value: unknown, atMs: number): Record<string, unknown> | null {
   const record = recordOf(value);
-  if (record.refusals == null || record.refusals <= 0 || record.commandId == null) return null;
-  if (record.retryAfterMs == null || record.retryAfterMs <= atMs) return null;
+  if (record.commandId == null) return null;
+  const backoffMs =
+    record.refusals != null && record.refusals > 0 && record.retryAfterMs != null
+      ? record.retryAfterMs
+      : 0;
+  // A TxProfile send released while unanswered may still time out or be refused
+  // (R7): the record stays until then, and no TxProfile of it goes out meanwhile.
+  const due = (value as Record<string, unknown>)['answerDueUntilMs'];
+  const answerDueMs = typeof due === 'number' && Number.isFinite(due) ? due : 0;
+  const holdUntilMs = Math.max(backoffMs, answerDueMs);
+  if (holdUntilMs <= atMs) return null;
   return {
     ...(value as Record<string, unknown>),
     cleared: true,
@@ -231,10 +241,51 @@ function clearedEvseRecord(value: unknown, atMs: number): Record<string, unknown
       commandId: record.commandId,
       sentKw: 0,
       mightKw: 0,
-      refusals: record.refusals,
-      retryAfterMs: record.retryAfterMs,
+      ...(record.refusals != null ? { refusals: record.refusals } : {}),
+      retryAfterMs: holdUntilMs,
     } satisfies LimitRecord,
   };
+}
+
+/**
+ * A refusal or timeout of a TxProfile whose transaction has only a retired
+ * record (released, its clear sent or accepted): the record backs off (R7),
+ * so no TxProfile of the transaction goes out before the backoff ends.
+ */
+function retiredEvseBackedOff(
+  entry: Record<string, unknown>,
+  transactionId: string,
+  commandId: string | null,
+  atMs: number,
+): Record<string, unknown> {
+  const raw = entry['retiredEvses'];
+  if (!Array.isArray(raw) || commandId == null) return entry;
+  const list = raw as unknown[];
+  // Only the answer of the send the release left unanswered, once: a duplicate or
+  // an older command moves nothing (review L2).
+  const matches = (e: unknown): e is Record<string, unknown> =>
+    e != null &&
+    typeof e === 'object' &&
+    (e as Record<string, unknown>)['transactionId'] === transactionId &&
+    (e as Record<string, unknown>)['answerCommandId'] === commandId;
+  if (!list.some(matches)) return entry;
+  const retiredEvses = list.map((e): unknown => {
+    if (!matches(e)) return e;
+    const item: Record<string, unknown> = { ...e };
+    delete item['answerCommandId'];
+    delete item['answerDueUntilMs'];
+    const record = recordOf(e);
+    const refusals = (record.refusals ?? 0) + 1;
+    return {
+      ...item,
+      limit: {
+        ...record,
+        refusals,
+        retryAfterMs: Math.max(record.retryAfterMs ?? 0, atMs + refusalBackoffMs(refusals)),
+      } satisfies LimitRecord,
+    };
+  });
+  return { ...entry, retiredEvses };
 }
 
 function recordOf(value: unknown): LimitRecord {
@@ -490,6 +541,23 @@ export function stationEntryAfterEvent(
       }
     }
     return next;
+  }
+  // A TxProfile refused or timed out after its release: the retired record backs off.
+  const liveTxProfile =
+    Array.isArray(entry['evses']) &&
+    (entry['evses'] as unknown[]).some(
+      (e) =>
+        e != null &&
+        typeof e === 'object' &&
+        (e as Record<string, unknown>)['transactionId'] ===
+          (event as { transactionId?: unknown }).transactionId,
+    );
+  if (
+    !liveTxProfile &&
+    ((event.type === 'evseReply' && !event.accepted) ||
+      (event.type === 'notSent' && event.transactionId != null && event.timedOut === true))
+  ) {
+    return retiredEvseBackedOff(entry, event.transactionId as string, event.commandId, atMs);
   }
   // The station no longer has the transaction: no TxProfile of it holds, retired or not.
   const current =

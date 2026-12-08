@@ -5,11 +5,11 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { useCreatedToast } from '@/components/saved-message';
 import { Card, CardContent } from '@/components/ui/card';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -59,11 +59,7 @@ export function InvoiceTemplateNew(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/settings/invoice-templates" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('invoiceTemplates.newTemplate')}</h1>
-      </div>
+    <DetailPage backTo="/settings/invoice-templates" title={t('invoiceTemplates.newTemplate')}>
       <form onSubmit={handleSubmit} noValidate className="space-y-6">
         <Card>
           <CardContent className="space-y-4 pt-6">
@@ -114,6 +110,6 @@ export function InvoiceTemplateNew(): React.JSX.Element {
           />
         </div>
       </form>
-    </div>
+    </DetailPage>
   );
 }

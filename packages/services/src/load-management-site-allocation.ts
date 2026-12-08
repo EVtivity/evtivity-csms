@@ -54,7 +54,9 @@ import {
   withPauseVerdicts,
   withPhaseWeights,
   withSendRateUnits,
+  raisesHeldBesideUnfollowed,
 } from './load-management-rules.js';
+import { evseDefaultsCountAfterSendKw } from './load-limit-evse-records.js';
 import type { AppliedEvseLimit, EvseDefaultValue } from './evse-limit-profiles.js';
 import {
   type HierarchyNode,
@@ -191,6 +193,8 @@ export interface SiteAllocation {
   unboundBreaches?: UnboundBreachNode[];
   /** The EVSE readings changed a record the cycle read: the cycle stores them (`withEvseReadings`). */
   readingsChanged?: true;
+  /** Stations whose raises wait beside a car that may not follow its cut default (R6, R8). */
+  raiseHeld?: Set<string>;
 }
 
 export async function allocateSite(input: {
@@ -450,6 +454,14 @@ export async function allocateSite(input: {
     if (plan.capKw != null) boxCaps.set(station.id, plan.capKw);
     if (!plan.carriesMinimum) boxShort.add(station.id);
   }
+  // A car that may not follow its cut default holds only the raises it shares a node with (M2).
+  const countAfterKw = new Map<string, { kw: number | null; raises: boolean }>();
+  for (const [id, values] of evseDefaults) {
+    if (reservedKw.has(id)) continue;
+    const kw = evseDefaultsCountAfterSendKw(previousEntries.get(id), values);
+    if (kw !== undefined) countAfterKw.set(id, kw);
+  }
+  const raiseHeld = raisesHeldBesideUnfollowed(tree, strategy, fixedKw, allocated, countAfterKw);
   const heldToBoxes = (a: AllocationResult): AllocationResult =>
     holdToBoxes(
       a,
@@ -499,6 +511,7 @@ export async function allocateSite(input: {
     heldStations,
     storedLimits,
     holdRaises: input.energyAssets === 'unknown',
+    ...(raiseHeld.size > 0 ? { raiseHeld } : {}),
     pauses,
     sessionEnds,
     ...(input.previous != null && previous != null && evseReadingsChanged(input.previous, previous)

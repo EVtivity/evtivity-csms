@@ -46,6 +46,8 @@ export interface LimitRecord {
   sentUntil?: string;
   /** When the station accepted `sentKw` (epoch ms, CSMS time). */
   acceptedAtMs?: number;
+  /** An EVSE limit: when its last send was recorded (epoch ms, CSMS time). */
+  sentAtMs?: number;
   /**
    * An EVSE limit: what the EVSE might hold before the last send by the limits
    * it was sent, its reading left out, kW (null: no bound, its rating). It
@@ -54,6 +56,12 @@ export interface LimitRecord {
    * transaction at the old one.
    */
   priorLimitKw?: number | null;
+  /**
+   * An EVSE limit: the bound in force when the EVSE's session started, kW (null:
+   * no bound), set by the first read that finds the session. A car kept at its
+   * start default (OCPP 1.6 before errata 3.8) never draws above it.
+   */
+  sessionStartKw?: number | null;
   /** An EVSE limit: the EVSE's latest meter reading in the limit's terms (kW, all its phases). */
   reading?: EvseReading;
   /**
@@ -69,6 +77,24 @@ export interface EvseReading {
   kw: number;
   /** When the station took it (epoch ms, station clock). */
   atMs: number;
+}
+
+/**
+ * How long the answer to an EVSE limit send may still come: the OCPP server
+ * drops a CALL queued behind an unanswered one after 30 s and gives up on a
+ * sent CALL after 30 s, and reports either. Until then the record keeps
+ * awaiting its answer, and the same limit is not sent again behind it.
+ */
+export const EVSE_LIMIT_REPLY_BOUND_MS = 65_000;
+
+/** True while an EVSE limit record awaits an answer that may still come (`EVSE_LIMIT_REPLY_BOUND_MS`). */
+export function evseReplyMayCome(record: LimitRecord, nowMs: number): boolean {
+  return (
+    record.state === 'awaiting' &&
+    record.priorLimitKw !== undefined &&
+    record.sentAtMs != null &&
+    nowMs - record.sentAtMs < EVSE_LIMIT_REPLY_BOUND_MS
+  );
 }
 
 /** The wait before a refused limit is sent again: 30 s, doubling per refusal in a row. */
@@ -133,6 +159,8 @@ export type LimitEvent =
       until?: string;
       /** An EVSE limit: the EVSE counts at what it might hold before, until a reading after the acceptance. */
       evse?: true;
+      /** When the send is recorded (epoch ms, CSMS time). */
+      atMs?: number;
     }
   /** `atMs`: when the reply arrived. */
   | { type: 'accepted'; commandId: string; atMs?: number }
@@ -221,7 +249,10 @@ export function limitPartKw(record: LimitRecord): number | null {
   ) {
     return kw;
   }
-  return record.priorLimitKw == null ? null : Math.max(kw, record.priorLimitKw);
+  // The car does not follow this limit: it keeps what it held before, or the
+  // default in force when its session started.
+  if (record.priorLimitKw == null || record.sessionStartKw === null) return null;
+  return Math.max(kw, record.priorLimitKw, record.sessionStartKw ?? 0);
 }
 
 function recordLimitKw(record: LimitRecord): number | null {
@@ -274,9 +305,12 @@ function acceptedBy(record: LimitRecord, atMs: number): boolean {
 }
 
 /** The EVSE fields an EVSE limit record keeps through a transition. */
-function evseOf(record: LimitRecord): Pick<LimitRecord, 'priorLimitKw' | 'reading'> {
+function evseOf(
+  record: LimitRecord,
+): Pick<LimitRecord, 'priorLimitKw' | 'sessionStartKw' | 'reading'> {
   return {
     ...(record.priorLimitKw !== undefined ? { priorLimitKw: record.priorLimitKw } : {}),
+    ...(record.sessionStartKw !== undefined ? { sessionStartKw: record.sessionStartKw } : {}),
     ...(record.reading != null ? { reading: { ...record.reading } } : {}),
   };
 }
@@ -288,14 +322,18 @@ function readTransition(
   const next: LimitRecord = { ...record };
   if (!event.session) {
     delete next.reading;
+    delete next.sessionStartKw;
     if (acceptedBy(record, event.atMs)) delete next.priorLimitKw;
-  } else if (event.reading != null) {
-    next.reading = { kw: event.reading.kw, atMs: event.reading.atMs };
+  } else {
+    // The first read of a session records the bound in force when it started.
+    if (record.sessionStartKw === undefined) next.sessionStartKw = limitPartKw(record);
+    if (event.reading != null) next.reading = { kw: event.reading.kw, atMs: event.reading.atMs };
   }
   // A read that finds the session but no new reading (the station offline, a
   // meter value not yet sent) keeps the last one: the car may still draw it (R6).
   const same =
     next.priorLimitKw === record.priorLimitKw &&
+    next.sessionStartKw === record.sessionStartKw &&
     next.reading?.kw === record.reading?.kw &&
     next.reading?.atMs === record.reading?.atMs;
   return same ? record : next;
@@ -305,6 +343,25 @@ function readTransition(
 function sentCut(record: LimitRecord): boolean {
   const before = record.priorLimitKw !== undefined ? record.priorLimitKw : record.mightKw;
   return record.sentKw != null && before != null && record.sentKw < before;
+}
+
+/** An EVSE limit record (a connector default or a TxProfile): its sends carry `evse`. */
+function isEvseRecord(record: LimitRecord): boolean {
+  return record.priorLimitKw !== undefined;
+}
+
+/**
+ * What an unanswered send leaves the record bounded at: the higher of what was
+ * sent and what the station might hold before it (owner decisions 2026-12-07,
+ * issue 76): the station holds one of the two, and only a boot, a refusal or a
+ * cleared profile may leave it with none. An unanswered clear has no bound.
+ */
+function unansweredBoundKw(record: LimitRecord): number | null {
+  if (record.sentKw == null) return limitMightKw(record);
+  if (isEvseRecord(record)) {
+    return record.priorLimitKw == null ? null : Math.max(record.sentKw, record.priorLimitKw);
+  }
+  return record.mightKw == null ? null : Math.max(record.sentKw, record.mightKw);
 }
 
 /** True when a new send over `record` leaves an earlier cut unanswered. */
@@ -335,7 +392,11 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
         }),
         ...(event.evse === true
           ? {
+              ...(event.atMs != null ? { sentAtMs: event.atMs } : {}),
               priorLimitKw: limitPartKw(record),
+              ...(record.sessionStartKw !== undefined
+                ? { sessionStartKw: record.sessionStartKw }
+                : {}),
               ...(record.reading != null ? { reading: { ...record.reading } } : {}),
             }
           : {}),
@@ -354,6 +415,8 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
         ...inW(record.sentInW === true, record.sentInW === true),
         ...sentOf(record),
         ...(event.atMs != null ? { acceptedAtMs: event.atMs } : {}),
+        // An EVSE limit keeps when it went out: an equal limit skipped later is sent again at the refresh.
+        ...(isEvseRecord(record) && record.sentAtMs != null ? { sentAtMs: record.sentAtMs } : {}),
         ...evseOf(record),
       };
     case 'read':
@@ -383,19 +446,19 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
             }
           : {};
       if (pending && record.commandId !== event.commandId && record.cutUnanswered === true) {
-        // An earlier cut timed out: the station may run without a bound until it answers.
-        const unbound: LimitRecord = { ...record, mightKw: null, ...backoff };
-        delete unbound.cutUnanswered;
-        return unbound;
+        // An earlier cut timed out: the record keeps the bound of its last send,
+        // which counts the earlier cut's bound too; the timeout backs it off.
+        const timedOut: LimitRecord = { ...record, ...backoff };
+        delete timedOut.cutUnanswered;
+        return timedOut;
       }
       if (record.state !== 'awaiting' || record.commandId !== event.commandId) {
         return Object.keys(backoff).length > 0 ? { ...record, ...backoff } : record;
       }
-      // A cut the station never answered leaves it with no bound until it answers (fail closed).
       return {
         ...record,
         state: 'lost',
-        mightKw: sentCut(record) ? null : limitMightKw(record),
+        mightKw: unansweredBoundKw(record),
         ...inW(record.sentInW === true, limitMayBeWatts(record)),
         ...backoff,
       };
@@ -463,12 +526,17 @@ export function parseLimitRecord(value: unknown): LimitRecord {
   }
   const retryAfterMs = num(v['retryAfterMs']);
   if (retryAfterMs != null) record.retryAfterMs = retryAfterMs;
+  const sentAtMs = num(v['sentAtMs']);
+  if (sentAtMs != null && (state === 'awaiting' || state === 'lost' || state === 'accepted')) {
+    record.sentAtMs = sentAtMs;
+  }
   const acceptedAtMs = num(v['acceptedAtMs']);
   if (acceptedAtMs != null && state === 'accepted') record.acceptedAtMs = acceptedAtMs;
   if ('priorLimitKw' in v && (state === 'accepted' || state === 'awaiting' || state === 'lost')) {
     // A previous value that does not read counts with no bound (fail closed).
     record.priorLimitKw = num(v['priorLimitKw']) ?? null;
   }
+  if ('sessionStartKw' in v) record.sessionStartKw = num(v['sessionStartKw']) ?? null;
   const reading = v['reading'];
   if (reading != null && typeof reading === 'object') {
     const kw = num((reading as Record<string, unknown>)['kw']);

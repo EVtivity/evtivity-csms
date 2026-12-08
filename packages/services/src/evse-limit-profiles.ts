@@ -45,6 +45,14 @@ export interface AppliedEvseLimit {
    * transaction goes out before it.
    */
   cleared?: true;
+  /**
+   * A released TxProfile whose last send may still be answered when its clear
+   * went out: until this time (epoch ms) a timeout or refusal of that send can
+   * still arrive and back it off (R7), so its accepted clear keeps the record.
+   */
+  answerDueUntilMs?: number;
+  /** The command of that send: only its answer backs the record off, once (review L2). */
+  answerCommandId?: string;
 }
 
 /** One TxProfile of a send: the limit of one charging EVSE. */
@@ -213,6 +221,12 @@ export function parseAppliedEvseLimits(value: unknown): AppliedEvseLimit[] {
       ...preconditioningOf(e['preconditioning']),
       ...(e['limit'] != null ? { limit: parseLimitRecord(e['limit']) } : {}),
       ...(e['cleared'] === true ? { cleared: true as const } : {}),
+      ...(typeof e['answerDueUntilMs'] === 'number' && Number.isFinite(e['answerDueUntilMs'])
+        ? { answerDueUntilMs: e['answerDueUntilMs'] }
+        : {}),
+      ...(typeof e['answerCommandId'] === 'string'
+        ? { answerCommandId: e['answerCommandId'] }
+        : {}),
     });
   }
   return result;

@@ -36,14 +36,17 @@ export function checkPauses(
   );
   // A pause counts once the cycle recorded it (its claim wrote the entry): a cycle
   // whose claim wrote nothing sent nothing, so its pause never reached a station.
-  const recorded = new Set(
+  const recordedAt = new Map(
     (parseAppliedAllocations(h.row.appliedAllocations) ?? [])
       .flatMap((e) => e.pauses ?? [])
       .flatMap((p) => {
         const tx = txOf.get(p.sessionId);
-        return tx == null ? [] : [tx];
+        return tx == null ? [] : [[tx, p.pausedAtMs] as const];
       }),
   );
+  const recorded = new Set(recordedAt.keys());
+  h.activeAtMs ??= new Map();
+  h.activeAtMs.set(nowMs, active);
   const before = h.pausedTransactions ?? new Map<string, { cycle: number; others: Set<string> }>();
   const next = new Map<string, { cycle: number; others: Set<string> }>();
   for (const tx of now) {
@@ -57,8 +60,17 @@ export function checkPauses(
   }
   for (const [tx, held] of before) {
     if (now.has(tx) || !active.has(tx) || !recorded.has(tx)) continue;
-    const freed = [...held.others].some((x) => !active.has(x));
-    const startedAtMs = h.pauseStartedAtMs?.get(tx) ?? nowMs;
+    // The recorded pause is the one the stations got: its root sessions are the
+    // sessions active at the read of the cycle that decided it (seed 1, case 2357:
+    // a pause decided by a worker whose claim lost the site, then decided again
+    // beside a car that has since left).
+    const pausedAtMs = recordedAt.get(tx);
+    const others =
+      pausedAtMs != null
+        ? new Set([...(h.activeAtMs.get(pausedAtMs) ?? held.others)].filter((x) => x !== tx))
+        : held.others;
+    const freed = [...others].some((x) => !active.has(x));
+    const startedAtMs = pausedAtMs ?? h.pauseStartedAtMs?.get(tx) ?? nowMs;
     if (!freed && nowMs - startedAtMs < PAUSE_HOLD_MS) {
       h.violations.push(
         `R3 hold: ${tx} resumed in cycle ${String(h.cyclesStarted)} before 15 minutes with no session ended`,

@@ -59,6 +59,26 @@ describe('TxProfile refusal backoff across a release', () => {
     expect(out.retiredEvses?.[0]?.limit).not.toHaveProperty('retryAfterMs');
   });
 
+  it('names the unanswered send the release leaves, whose answer alone backs it off (review L2)', () => {
+    const inFlight: AppliedEvseLimit = {
+      ...refused,
+      limit: {
+        state: 'awaiting',
+        commandId: 'tx-send-2',
+        sentKw: 1.518,
+        mightKw: 3,
+        priorLimitKw: 3,
+        sentAtMs: 40_000,
+      },
+    };
+    const [retired] =
+      withRetiredEvses(entry, [inFlight], new Map([['tx-1', 'clear-2']])).retiredEvses ?? [];
+    expect(retired).toMatchObject({ answerCommandId: 'tx-send-2', answerDueUntilMs: 105_000 });
+    const [answered] =
+      withRetiredEvses(entry, [refused], new Map([['tx-1', 'clear-1']])).retiredEvses ?? [];
+    expect(answered).not.toHaveProperty('answerCommandId');
+  });
+
   it('never clears a retired TxProfile again once its clear was accepted', () => {
     const cleared: AppliedEvseLimit = {
       ...refused,

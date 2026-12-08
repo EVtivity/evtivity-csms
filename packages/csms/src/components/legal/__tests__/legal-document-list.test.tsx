@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter } from 'react-router';
+import { BrowserRouter, Route, Routes } from 'react-router';
 
 // A translated error code must differ from its key, as getErrorMessage only uses a translation.
 vi.mock('react-i18next', () => ({
@@ -60,6 +60,7 @@ vi.mock('@/components/wysiwyg-editor', () => ({
 
 import type { LegalDocumentDetail, LegalDocumentSummary } from '@/lib/legal-documents';
 import { LegalDocumentsSettings } from '@/components/settings/LegalDocumentsSettings';
+import { LegalDocumentDetail as LegalDocumentPage } from '@/pages/LegalDocumentDetail';
 
 function summary(over: Partial<LegalDocumentSummary> & { key: string }): LegalDocumentSummary {
   return {
@@ -135,16 +136,27 @@ function serve(list: LegalDocumentSummary[]): void {
   });
 }
 
-function renderAt(search: string): void {
-  window.history.pushState({}, '', `/settings${search}`);
+function renderPath(path: string): void {
+  window.history.pushState({}, '', path);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <BrowserRouter>
       <QueryClientProvider client={client}>
-        <LegalDocumentsSettings />
+        <Routes>
+          <Route path="/settings" element={<LegalDocumentsSettings />} />
+          <Route path="/settings/legal-documents/:key" element={<LegalDocumentPage />} />
+        </Routes>
       </QueryClientProvider>
     </BrowserRouter>,
   );
+}
+
+function renderAt(search: string): void {
+  renderPath(`/settings${search}`);
+}
+
+function renderDocument(key: string): void {
+  renderPath(`/settings/legal-documents/${key}`);
 }
 
 beforeEach(() => {
@@ -465,7 +477,7 @@ describe('Archived documents', () => {
 
   it('opens an archived document read only, with its versions', async () => {
     serve([TERMS, PRIVACY, HOUSE]);
-    renderAt('?tab=content&sub=house-rules');
+    renderDocument('house-rules');
     expect(await screen.findByTestId('legal-document-archived')).toBeTruthy();
     expect(screen.queryByTestId('wysiwyg')).toBeNull();
     expect(screen.queryByLabelText('legalDocuments.requirement.label')).toBeNull();
@@ -486,36 +498,70 @@ describe('Document editor', () => {
     expect(within(card as HTMLElement).getByText('legalDocuments.description')).toBeTruthy();
     expect(screen.getAllByText('legalDocuments.description')).toHaveLength(1);
     cleanup();
-    renderAt('?tab=content&sub=charging-rules');
+    renderDocument('charging-rules');
     await screen.findByTestId('wysiwyg');
     expect(screen.queryByText('legalDocuments.description')).toBeNull();
   });
 
-  it('opens a document from its row by key and goes back to the list', async () => {
+  it('opens a document from its row on its own page with the standard header', async () => {
     serve([TERMS, PRIVACY, RULES]);
     renderAt('?tab=content');
     const rules = await screen.findByTestId('legal-document-row-charging-rules');
     fireEvent.click(within(rules).getByTestId('row-click-target'));
     expect(await screen.findByTestId('wysiwyg')).toBeTruthy();
-    expect(window.location.search).toContain('sub=charging-rules');
+    expect(window.location.pathname).toBe('/settings/legal-documents/charging-rules');
     expect(api.get).toHaveBeenCalledWith('/v1/legal-documents/charging-rules');
-    fireEvent.click(screen.getByRole('button', { name: /legalDocuments.documents.allDocuments/ }));
-    expect(await screen.findByTestId('legal-document-row-charging-rules')).toBeTruthy();
-    expect(window.location.search).not.toContain('sub=');
+    const header = screen.getByTestId('detail-page-header');
+    expect(within(header).getByRole('heading', { level: 1 }).textContent).toBe('Laderegeln');
+    expect(within(header).getByText('charging-rules')).toBeTruthy();
+    expect(within(header).getByText('legalDocuments.documents.draftBadge')).toBeTruthy();
+    expect(within(header).getByRole('button', { name: 'nav.back' })).toBeTruthy();
+    expect(screen.queryByTestId('legal-document-row-charging-rules')).toBeNull();
   });
 
-  it('keeps the old terms and privacy links working', async () => {
+  it('opens a newly added document on its page', async () => {
+    serve([TERMS, PRIVACY]);
+    api.post.mockResolvedValue({ id: 'ldc_x', key: 'charging-rules', names: {}, sortOrder: 2 });
+    renderAt('?tab=content');
+    fireEvent.click(await screen.findByTestId('legal-add-document'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('legalDocuments.documents.nameIn:Deutsch'), {
+      target: { value: 'Charging Rules' },
+    });
     serve([TERMS, PRIVACY, RULES]);
-    renderAt('?tab=content&sub=privacy');
-    expect(await screen.findByTestId('wysiwyg')).toBeTruthy();
-    expect(screen.getByText('Datenschutzerklärung')).toBeTruthy();
-    expect(api.get).toHaveBeenCalledWith('/v1/legal-documents/privacy_policy');
+    fireEvent.click(within(dialog).getByRole('button', { name: /legalDocuments.documents.add/ }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/settings/legal-documents/charging-rules');
+    });
+  });
+
+  it('redirects the old sub links, terms and privacy included, to the document page', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    for (const [sub, key, name] of [
+      ['privacy', 'privacy_policy', 'Datenschutzerklärung'],
+      ['terms', 'terms_of_service', 'Nutzungsbedingungen'],
+      ['charging-rules', 'charging-rules', 'Laderegeln'],
+    ] as const) {
+      renderAt(`?tab=content&sub=${sub}`);
+      expect(await screen.findByTestId('wysiwyg')).toBeTruthy();
+      expect(window.location.pathname).toBe(`/settings/legal-documents/${key}`);
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(name);
+      expect(api.get).toHaveBeenCalledWith(`/v1/legal-documents/${key}`);
+      cleanup();
+    }
+  });
+
+  it('shows the list for a sub that names no document', async () => {
+    serve([TERMS, PRIVACY, RULES]);
+    renderAt('?tab=content&sub=unknown');
+    expect(await screen.findByTestId('legal-document-row-charging-rules')).toBeTruthy();
+    expect(window.location.pathname).toBe('/settings');
   });
 
   it('renames a custom document and offers no rename for a system document', async () => {
     serve([TERMS, PRIVACY, RULES]);
     api.patch.mockResolvedValue({ changed: true, requirement: 'none' });
-    renderAt('?tab=content&sub=charging-rules');
+    renderDocument('charging-rules');
     fireEvent.click(await screen.findByRole('button', { name: /legalDocuments.documents.rename/ }));
     const dialog = screen.getByRole('dialog');
     const english = within(dialog).getByLabelText<HTMLInputElement>(
@@ -530,7 +576,7 @@ describe('Document editor', () => {
       });
     });
     cleanup();
-    renderAt('?tab=content&sub=charging-rules');
+    renderDocument('charging-rules');
     fireEvent.click(await screen.findByRole('button', { name: /legalDocuments.documents.rename/ }));
     const again = screen.getByRole('dialog');
     // Every language can be set; the last name cannot be removed.
@@ -553,7 +599,7 @@ describe('Document editor', () => {
       });
     });
     cleanup();
-    renderAt('?tab=content&sub=terms_of_service');
+    renderDocument('terms_of_service');
     await screen.findByTestId('wysiwyg');
     expect(screen.queryByRole('button', { name: /legalDocuments.documents.rename/ })).toBeNull();
   });
@@ -567,7 +613,7 @@ describe('Document editor', () => {
           ? Promise.resolve({ data: [], total: 0 })
           : Promise.resolve({ ...detail(RULES), current: null, currentVersion: null }),
     );
-    renderAt('?tab=content&sub=charging-rules');
+    renderDocument('charging-rules');
     expect(await screen.findByTestId('legal-warning-unpublished')).toBeTruthy();
     expect(screen.queryByTestId('legal-warning-template')).toBeNull();
     expect(screen.getByTestId('legal-current-version').textContent).toBe(

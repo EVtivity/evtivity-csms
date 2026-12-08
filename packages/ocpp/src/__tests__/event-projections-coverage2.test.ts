@@ -754,7 +754,20 @@ describe('Event projections - coverage round 2', () => {
           .filter((c) => !c.strings.join('').includes('site_load_management'))
           .every((c) => c.strings.join('').includes('SELECT')),
       ).toBe(true);
-      expect(sqlCalls[1]?.strings.join('')).toContain('UPDATE site_load_management');
+      expect(sqlCalls.some((c) => c.strings.join('').includes('UPDATE site_load_management'))).toBe(
+        true,
+      );
+    });
+
+    it('moves the limit records to unknown before it nulls applied_at of the site', async () => {
+      await setup();
+      setupSqlResults(STA);
+      await emit('ocpp.BootNotification', 'CS-1', {});
+      const at = (re: RegExp): number => sqlCalls.findIndex((c) => re.test(c.strings.join(' ')));
+      const records = at(/FOR UPDATE OF slm/);
+      const stale = at(/SET applied_at = NULL\s+FROM charging_stations/);
+      expect(records).toBeGreaterThanOrEqual(0);
+      expect(stale).toBeGreaterThan(records);
     });
 
     it('marks the Charging Limit Check out of date when a boot reports another firmware', async () => {

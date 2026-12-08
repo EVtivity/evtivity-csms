@@ -11,10 +11,10 @@ import {
   isValidLegalDocumentKey,
   legalTextFor,
 } from '@evtivity/lib/legal-documents';
-import { BackButton } from '@/components/back-button';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { DetailPage } from '@/components/ui/detail-page';
 import { ErrorState } from '@/components/ui/content-state';
 import { Label } from '@/components/ui/label';
 import { LanguageSelect } from '@/components/ui/language-select';
@@ -22,7 +22,7 @@ import { api } from '@/lib/api';
 import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentName,
-  legalDocumentSettingsPath,
+  legalDocumentPath,
   type LegalDocumentDetail,
   type LegalVersionDetail,
 } from '@/lib/legal-documents';
@@ -51,7 +51,7 @@ export function LegalDocumentVersion(): React.JSX.Element {
   });
 
   if (!valid) return <NotFound />;
-  const backTo = legalDocumentSettingsPath(key);
+  const backTo = legalDocumentPath(key);
   const documentName =
     documentQuery.data == null
       ? key
@@ -69,30 +69,29 @@ export function LegalDocumentVersion(): React.JSX.Element {
   const html = safeLegalHtml(legalTextFor(data.texts, lang));
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to={backTo} />
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold wrap-anywhere md:text-3xl">
-            {t('legalDocuments.version.title', {
-              document: documentName,
-              number: data.number,
-            })}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t('legalDocuments.current.published', {
-              number: data.number,
-              time: formatDateTime(data.publishedAt, timezone),
-              name: data.publishedByName ?? t('legalDocuments.versions.system'),
-            })}
-          </p>
-        </div>
-        {data.requiresRenewal ? (
+    <DetailPage
+      backTo={backTo}
+      title={t('legalDocuments.version.title', {
+        document: documentName,
+        number: data.number,
+      })}
+      subtitle={
+        <p className="text-sm text-muted-foreground">
+          {t('legalDocuments.current.published', {
+            number: data.number,
+            time: formatDateTime(data.publishedAt, timezone),
+            name: data.publishedByName ?? t('legalDocuments.versions.system'),
+          })}
+        </p>
+      }
+      badges={
+        data.requiresRenewal ? (
           <Badge variant="warning">{t('legalDocuments.versions.renewalRequired')}</Badge>
         ) : (
           <Badge variant="secondary">{t('legalDocuments.versions.renewalMinor')}</Badge>
-        )}
-      </div>
+        )
+      }
+    >
       {data.changeNote != null && (
         <p className="text-sm">
           <span className="font-medium">{t('legalDocuments.versions.changeNote')}: </span>
@@ -119,6 +118,6 @@ export function LegalDocumentVersion(): React.JSX.Element {
           />
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

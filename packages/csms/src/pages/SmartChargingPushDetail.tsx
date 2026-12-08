@@ -5,9 +5,9 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { DetailPage } from '@/components/ui/detail-page';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { BackButton } from '@/components/back-button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pagination } from '@/components/ui/pagination';
@@ -109,19 +109,13 @@ export function SmartChargingPushDetail(): React.JSX.Element {
   const totalPages = Math.ceil(push.stationsTotal / limit);
 
   return (
-    <div className="px-4 py-4 md:px-6 md:py-6 space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to={`/smart-charging/${push.templateId}`} />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">
-            {t('smartCharging.pushProgress')}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {formatDateTime(push.createdAt, timezone)}
-          </p>
-        </div>
-      </div>
-
+    <DetailPage
+      backTo={`/smart-charging/${push.templateId}`}
+      title={t('smartCharging.pushProgress')}
+      subtitle={
+        <p className="text-sm text-muted-foreground">{formatDateTime(push.createdAt, timezone)}</p>
+      }
+    >
       <Card>
         <CardHeader>
           <CardTitle>{t('smartCharging.pushProgress')}</CardTitle>
@@ -206,6 +200,6 @@ export function SmartChargingPushDetail(): React.JSX.Element {
           )}
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Button } from '@/components/ui/button';
@@ -14,6 +13,7 @@ import { DateTimeInput } from '@/components/ui/date-time-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
+import { DetailPage } from '@/components/ui/detail-page';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { TimeSlotEditor, type SchedulePeriod } from '@/components/smart-charging/TimeSlotEditor';
 import { api, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
@@ -156,12 +156,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/smart-charging" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('smartCharging.createTemplate')}</h1>
-      </div>
-
+    <DetailPage backTo="/smart-charging" title={t('smartCharging.createTemplate')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -511,6 +506,6 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

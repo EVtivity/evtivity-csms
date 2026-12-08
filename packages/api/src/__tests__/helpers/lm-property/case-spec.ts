@@ -98,7 +98,13 @@ export interface StationSpec {
   startCredit: { extraKw: number; validInMs: number } | null;
   startEntry: 'accepted' | 'stored' | 'none';
   script: StationScript;
-  /** Drops the limit it holds when a cut it never answers fails to install (review L1, R4). */
+  /**
+   * Review L1 modeled firmware that drops the limit it holds when a cut it never
+   * answers fails to install. Not modeled since owner decision 2026-12-07 (issue
+   * 76): an unanswered send counts at the higher of sent and held, and only a
+   * boot, a refusal or a cleared profile may leave a station without its limit.
+   * Kept on the recorded cases, read by nothing.
+   */
   dropsOnLostCut?: boolean;
 }
 

@@ -18,7 +18,7 @@ import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
 import { LOAD_ALLOCATION_REASONS } from '@evtivity/lib/load-allocation-reasons';
 import { loadManagementDefaultProfileId } from '@evtivity/lib/charging-profile-ids';
 import { nodeCapacityKw, ownFixedKw } from '@evtivity/services/load-management-rules';
-import { evseDefaultViews } from '@evtivity/services/load-limit-views';
+import { evseDefaultViews, type UnboundLimitReason } from '@evtivity/services/load-limit-views';
 import { type AppliedAllocation } from '@evtivity/services/load-limit-records';
 import { buildEvseDefaultProfile } from '@evtivity/services/evse-limit-profiles';
 import { stationChargingKind } from '@evtivity/lib/connector-power';
@@ -557,14 +557,23 @@ export async function evseLimitTimes(
   return result;
 }
 
+/** Why a limit of a station in the breach has no bound, by EVSE (null: the station limit). */
+export type UnboundLimitView = {
+  evseNumber: number | null;
+  reason: UnboundLimitReason | 'foreign_profile';
+};
+
 export function unboundBreachView(
   breach: ReturnType<typeof parseUnboundBreach>,
   ocppIds: ReadonlyMap<string, string>,
+  limitReasons: (stationDbId: string) => UnboundLimitView[] = () => [],
 ): {
   since: string;
   nodes: { nodeId: string; nodeName: string; nodeType: string; stationIds: string[] }[];
+  stations: { stationId: string; limits: UnboundLimitView[] }[];
 } | null {
   if (breach == null || breach.nodes.length === 0) return null;
+  const stationDbIds = [...new Set(breach.nodes.flatMap((n) => n.stationDbIds))];
   return {
     since: breach.since,
     nodes: breach.nodes.map((n) => ({
@@ -573,6 +582,11 @@ export function unboundBreachView(
       nodeType: n.nodeType,
       stationIds: n.stationDbIds.map((id) => ocppIds.get(id) ?? id),
     })),
+    // Only stations the site status knows: never an internal id (review L3).
+    stations: stationDbIds.flatMap((id) => {
+      const stationId = ocppIds.get(id);
+      return stationId == null ? [] : [{ stationId, limits: limitReasons(id) }];
+    }),
   };
 }
 
@@ -610,6 +624,38 @@ export const loadManagementItem = z
             }),
           )
           .describe('The nodes over their limit'),
+        stations: z
+          .array(
+            z.object({
+              stationId: z.string().describe('OCPP id of a station no limit bounds'),
+              limits: z
+                .array(
+                  z.object({
+                    evseNumber: z
+                      .number()
+                      .int()
+                      .nullable()
+                      .describe('The EVSE whose limit has no bound; null for the station limit'),
+                    reason: z
+                      .enum([
+                        'late_answer',
+                        'refused',
+                        'limit_reset',
+                        'above_accepted_limit',
+                        'never_sent',
+                        'clear_not_answered',
+                        'stop_not_answered',
+                        'foreign_profile',
+                      ])
+                      .describe(
+                        'late_answer: no answer in time; refused: the station refused it; limit_reset: the station rebooted, the profile was cleared or the load management settings or limit method changed; above_accepted_limit: the car draws above an accepted limit with no earlier bound; never_sent: no limit sent yet; clear_not_answered: the clear of an earlier limit was not answered; stop_not_answered: the stop of a session that ignored its pause was refused or not answered; foreign_profile: a charging profile set outside load management',
+                      ),
+                  }),
+                )
+                .describe('The limits of the station with no bound, each with its reason'),
+            }),
+          )
+          .describe('Every station of the breach once, with its unconfirmed limits'),
       })
       .nullable()
       .describe(

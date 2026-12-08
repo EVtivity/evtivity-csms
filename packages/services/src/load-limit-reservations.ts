@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
+  evseReplyMayCome,
   limitInBackoff,
   limitMightKw,
   limitTransition,
@@ -194,6 +195,11 @@ export function expireWaits(
     record.state === 'awaiting' && record.commandId != null
       ? limitTransition(record, { type: 'timeout', commandId: record.commandId, atMs: nowMs })
       : record;
+  // An EVSE limit (connector default or TxProfile) whose CALL may still wait in
+  // the station's queue keeps awaiting it: its answer settles it, and it is not
+  // sent again behind itself (issue 76, review L4).
+  const expireDefault = (record: LimitRecord): LimitRecord =>
+    evseReplyMayCome(record, nowMs) ? record : expire(record);
   return entries.map((entry) => ({
     ...entry,
     limit: expire(entry.limit),
@@ -201,12 +207,16 @@ export function expireWaits(
       ? { credit: { ...entry.credit, limit: expire(entry.credit.limit) } }
       : {}),
     ...(entry.evses != null
-      ? { evses: entry.evses.map((e) => (e.limit != null ? { ...e, limit: expire(e.limit) } : e)) }
+      ? {
+          evses: entry.evses.map((e) =>
+            e.limit != null ? { ...e, limit: expireDefault(e.limit) } : e,
+          ),
+        }
       : {}),
     ...(entry.evseDefaults != null
       ? {
           evseDefaults: entry.evseDefaults.map((d) =>
-            d.limit != null ? { ...d, limit: expire(d.limit) } : d,
+            d.limit != null ? { ...d, limit: expireDefault(d.limit) } : d,
           ),
         }
       : {}),

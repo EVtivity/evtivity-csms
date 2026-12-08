@@ -43,8 +43,8 @@ function entry(over: Partial<AuditEntry> = {}): AuditEntry {
 
 const onOpenChange = vi.fn();
 
-function SearchEcho(): React.JSX.Element {
-  return <p data-testid="settings-search">{useLocation().search}</p>;
+function PathEcho(): React.JSX.Element {
+  return <p data-testid="legal-path">{useLocation().pathname}</p>;
 }
 
 function renderDialog(e: AuditEntry): void {
@@ -53,7 +53,7 @@ function renderDialog(e: AuditEntry): void {
       <Routes>
         <Route path="/audit" element={<AuditEntryDialog entry={e} onOpenChange={onOpenChange} />} />
         <Route path="/sites/:id" element={<p>site page</p>} />
-        <Route path="/settings" element={<SearchEcho />} />
+        <Route path="/settings/legal-documents/:key" element={<PathEcho />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -127,8 +127,8 @@ describe('AuditEntryDialog', () => {
       }),
     );
     fireEvent.click(screen.getByText('audit.goToEntity'));
-    expect(screen.getByTestId('settings-search').textContent).toBe(
-      '?tab=content&sub=charging-rules',
+    expect(screen.getByTestId('legal-path').textContent).toBe(
+      '/settings/legal-documents/charging-rules',
     );
   });
 

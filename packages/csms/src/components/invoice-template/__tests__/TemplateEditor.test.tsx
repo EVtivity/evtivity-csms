@@ -309,6 +309,19 @@ describe('TemplateEditor', () => {
     expect(screen.getByRole('tab', { name: 'invoiceTemplates.tabs.preview' })).toBeTruthy();
   });
 
+  it('pins the preview beside the form from lg so its pages scroll on their own', () => {
+    renderEditor();
+    const column = screen.getByTestId('template-preview-column');
+    expect(column.className.split(' ')).toEqual(
+      expect.arrayContaining(['sticky', 'top-0', 'max-h-dvh', 'overflow-y-auto']),
+    );
+    expect(within(column).getByTestId('live-preview')).toBeTruthy();
+    cleanup();
+    wide.value = false;
+    renderEditor();
+    expect(screen.queryByTestId('template-preview-column')).toBeNull();
+  });
+
   it('previews and saves the page number corner, seller and recipient fields', async () => {
     putMock.mockResolvedValue(template());
     renderEditor();

@@ -97,16 +97,86 @@ describe('LoadManagement unavoidable breach (I1)', () => {
     expect(notice.textContent).not.toContain('loadManagement.unboundBreachWhy');
     const list = within(notice).getByTestId('unbound-breach-stations');
     expect(list.className).toContain('list-disc');
-    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
-      'CS-1',
-      'CS-2',
-      'CS-10',
-    ]);
+    expect(
+      within(list)
+        .getAllByTestId('unbound-breach-station')
+        .map((li) => li.textContent),
+    ).toEqual(['CS-1', 'CS-2', 'CS-10']);
     expect(notice.textContent).not.toContain('Utility Transformer');
     expect(notice.textContent).not.toContain('Box 1');
     const panel = notice.closest('[data-testid="tab-panel"]');
     expect(panel?.textContent).toContain('loadManagement.electricalInfrastructure');
     expect(panel?.textContent).not.toContain('loadManagement.electricalSafetyTitle');
+  });
+
+  it('names each unconfirmed EVSE with its reason, not the whole station (issue 76)', async () => {
+    apiMock.get.mockResolvedValue({
+      config: { strategy: 'equal_share', isEnabled: true },
+      hierarchy: [],
+      stations: [station('cs-1')],
+      unboundBreach: {
+        since: '2026-12-07T10:00:00.000Z',
+        nodes: [
+          { nodeId: 'cir_1', nodeName: 'EM4', nodeType: 'circuit', stationIds: ['EM4-1', 'CS-9'] },
+        ],
+        stations: [
+          {
+            stationId: 'EM4-1',
+            limits: [
+              { evseNumber: 14, reason: 'late_answer' },
+              { evseNumber: 3, reason: 'above_accepted_limit' },
+              { evseNumber: 5, reason: 'limit_reset' },
+              { evseNumber: 6, reason: 'refused' },
+              { evseNumber: 7, reason: 'never_sent' },
+              { evseNumber: 8, reason: 'clear_not_answered' },
+            ],
+          },
+          { stationId: 'CS-9', limits: [{ evseNumber: null, reason: 'foreign_profile' }] },
+        ],
+      },
+    });
+    renderTab();
+
+    const notice = await screen.findByTestId('unbound-breach');
+    const lists = within(notice).getAllByTestId('unbound-breach-limits');
+    const lines = (i: number): string[] =>
+      [...(lists[i]?.querySelectorAll('li') ?? [])].map((li) => li.textContent);
+    // CS-9 first (natural order), its station limit and reason.
+    expect(lines(0)).toEqual([
+      'loadManagement.unboundBreachLimit {"limit":"loadManagement.unboundBreachStationLimit","reason":"loadManagement.unboundBreachReason_foreign_profile"}',
+    ]);
+    // EM4-1: one line per EVSE in EVSE order, each with its own reason.
+    expect(lines(1)).toEqual(
+      [
+        [3, 'above_accepted_limit'],
+        [5, 'limit_reset'],
+        [6, 'refused'],
+        [7, 'never_sent'],
+        [8, 'clear_not_answered'],
+        [14, 'late_answer'],
+      ].map(
+        ([evse, reason]) =>
+          `loadManagement.unboundBreachLimit {"limit":"loadManagement.unboundBreachEvse {\\"evse\\":${String(evse)}}","reason":"loadManagement.unboundBreachReason_${String(reason)}"}`,
+      ),
+    );
+    expect(notice.textContent).not.toContain('cannot constrain');
+  });
+
+  it('says the limit is not confirmed for a station without detail (an earlier API)', async () => {
+    apiMock.get.mockResolvedValue({
+      config: { strategy: 'equal_share', isEnabled: true },
+      hierarchy: [],
+      stations: [station('cs-1')],
+      unboundBreach: {
+        since: '2026-12-07T10:00:00.000Z',
+        nodes: [{ nodeId: 'cir_1', nodeName: 'C', nodeType: 'circuit', stationIds: ['CS-1'] }],
+      },
+    });
+    renderTab();
+    const notice = await screen.findByTestId('unbound-breach');
+    expect(within(notice).getByTestId('unbound-breach-limits').textContent).toBe(
+      'loadManagement.unboundBreachReason_unknown',
+    );
   });
 
   it('shows nothing without a breach', async () => {

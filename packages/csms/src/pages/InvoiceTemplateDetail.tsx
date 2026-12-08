@@ -6,13 +6,13 @@ import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Archive, ArchiveRestore, Star } from 'lucide-react';
-import { BackButton } from '@/components/back-button';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { LoadingLogo } from '@/components/loading-logo';
 import { TemplateBadges } from '@/components/invoice-template/TemplateBadges';
 import { TemplateEditor } from '@/components/invoice-template/TemplateEditor';
 import { Button } from '@/components/ui/button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorState } from '@/components/ui/content-state';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -66,20 +66,14 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
   const canRestore = canWrite && archived;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <BackButton to="/settings/invoice-templates" />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold wrap-anywhere md:text-3xl">{data.name}</h1>
-              <TemplateBadges template={data} />
-            </div>
-            <CopyableId id={data.id} />
-          </div>
-        </div>
-        {(canMakeDefault || canArchive || canRestore) && (
-          <div className="flex flex-wrap items-start gap-2">
+    <DetailPage
+      backTo="/settings/invoice-templates"
+      title={data.name}
+      subtitle={<CopyableId id={data.id} />}
+      badges={<TemplateBadges template={data} />}
+      actions={
+        canMakeDefault || canArchive || canRestore ? (
+          <>
             {canMakeDefault && (
               <Button
                 size="header"
@@ -119,9 +113,10 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
                 {t('invoiceTemplates.restore')}
               </Button>
             )}
-          </div>
-        )}
-      </div>
+          </>
+        ) : undefined
+      }
+    >
       <p className="text-sm text-muted-foreground">
         {t('invoiceTemplates.assignedCount', {
           fleets: data.assignedFleets,
@@ -161,6 +156,6 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
           action.mutate('archive');
         }}
       />
-    </div>
+    </DetailPage>
   );
 }

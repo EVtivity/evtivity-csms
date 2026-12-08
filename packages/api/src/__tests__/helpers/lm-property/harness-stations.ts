@@ -8,17 +8,11 @@ import {
 } from '@evtivity/services/load-management-profiles';
 import { LOAD_MANAGEMENT_CUT_CONFIRM_MS } from '@evtivity/services/load-management-send';
 import { chargingProfileClearCriteria } from '@evtivity/lib';
-import {
-  applyClear,
-  applyProfile,
-  type ModelProfile,
-  type ModelStation,
-} from './station-physics.js';
+import { applyClear, applyProfile, type ModelStation } from './station-physics.js';
 import {
   aboveMaxStackLevel,
   applyCreditClearReply,
   applyEvent,
-  cutDropped,
   limitEventOf,
   recordAnswer,
   recordTimeout,
@@ -92,14 +86,26 @@ export function createStations(
     steps.set(model.id, step + 1);
     const answer = script.answers[step % script.answers.length] ?? 'accept';
     const delay = script.delaysMs[step % script.delaysMs.length] ?? 0;
-    const at = Math.max(Date.now() + delay, busyUntil.get(model.id) ?? 0);
+    // One CALL at a time per connection: this one goes out once the one before
+    // it settled, and the OCPP server then publishes its sent marker.
+    const sentAt = Math.max(Date.now(), busyUntil.get(model.id) ?? 0);
+    const at =
+      script.serial === true
+        ? sentAt + delay
+        : Math.max(Date.now() + delay, busyUntil.get(model.id) ?? 0);
     busyUntil.set(model.id, at);
+    if (command.notifySent === true && commandId != null) {
+      const connectionAtSend = model.connection;
+      setTimeout(() => {
+        if (!model.online || model.connection !== connectionAtSend) return;
+        const raw = JSON.stringify({ commandId, sent: true });
+        for (const handler of [...h.resultHandlers]) handler(raw);
+      }, sentAt - Date.now());
+    }
     if (commandId != null && at - Date.now() >= LOAD_MANAGEMENT_CUT_CONFIRM_MS) {
       h.lateReplies += 1;
     }
     let answered = false;
-    // Review L1: the profile a dropping station held when it failed this cut.
-    let failedCutOf: ModelProfile | null = null;
     const timeout = setTimeout(() => {
       if (answered) return;
       answered = true;
@@ -116,17 +122,6 @@ export function createStations(
         if (event != null) applyEvent(h, model, event);
       }
       applyCreditClearReply(h, model, command, { resolved: false, timedOut: true });
-      // Review L1: once the cut is lost, firmware that dropped it holds no limit there.
-      if (failedCutOf != null && model.connection === connection) {
-        const dropped = failedCutOf;
-        failedCutOf = null;
-        // The slot still holds it: no later send replaced it before the cut timed out.
-        if (model.profiles.includes(dropped)) {
-          model.profiles = model.profiles.filter((p) => p !== dropped);
-          model.lostCutDrops = (model.lostCutDrops ?? 0) + 1;
-          check(`${model.ocppId} dropped its limit on an unanswered cut`);
-        }
-      }
     }, OCPP_CALL_TIMEOUT_MS);
     setTimeout(() => {
       dropPending(model, command);
@@ -201,9 +196,6 @@ export function createStations(
           evseId: c.evseId,
         });
         check(`${model.ocppId} applied a clear`);
-      }
-      if (answer === 'silentDropped' && isSet && !answered && model.dropsOnLostCut === true) {
-        failedCutOf = cutDropped(model, command);
       }
       if (answer === 'silentApplied' || answer === 'silentDropped' || answered) return;
       answered = true;

@@ -5,6 +5,7 @@ import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { mightEnforceKw } from '@evtivity/services/load-limit-might';
 import {
   WORST_FILLS,
+  actualDraws,
   carPanelPhases,
   enforcedStationKw,
   maxUnitPhaseA,
@@ -62,6 +63,27 @@ function windowFloorsA(h: Harness, m: ModelStation, unitId: string): PhaseKw {
 }
 
 /**
+ * What climbing cars in unit box `unitId` draw above their last cycle read
+ * since they climbed back after following a lowered default (I13), A per
+ * phase. The counting rule lags by one meter interval (R6): the CSMS sees a
+ * climb at its next read, so the box may carry it until then and no longer.
+ */
+function unreadClimbsA(m: ModelStation, unitId: string, nowMs: number): PhaseKw {
+  const amps: PhaseKw = { L1: 0, L2: 0, L3: 0 };
+  if (m.climbsAfterMs == null) return amps;
+  const draws = actualDraws(m, nowMs);
+  for (const evse of m.evses) {
+    const car = m.cars.get(evse.number);
+    const kept = car?.keptDefault;
+    if (evse.unitId !== unitId || car == null || kept == null || nowMs < kept.sinceMs) continue;
+    if (car.read != null && car.read.atMs >= kept.sinceMs) continue;
+    const above = Math.max(0, (draws.get(evse.number)?.a ?? 0) - (car.read?.a ?? 0));
+    for (const p of carPanelPhases(m, evse, car)) amps[p] += above;
+  }
+  return amps;
+}
+
+/**
  * R1 for unit boxes, from the station models: no box carries more than its
  * continuous limit (`boxCapA`), now or from now on (a new car on every EVSE
  * under every profile set the station may hold, defaults the station may not
@@ -85,6 +107,7 @@ export function checkUnits(h: Harness, moment: string): void {
     for (const unit of m.units) {
       const capA = boxCapA(unit);
       const floorsA = windowFloorsA(h, m, unit.id);
+      const climbsA = h.strictNodes === true ? null : unreadClimbsA(m, unit.id, nowMs);
       for (const p of PHASES) {
         let filled = 0;
         for (const profiles of variants) {
@@ -99,6 +122,8 @@ export function checkUnits(h: Harness, moment: string): void {
           endFloorWindow(h, key);
           continue;
         }
+        // A climb the CSMS reads at its next cycle (R6 lag), bounded by that read.
+        if (climbsA != null && worst - climbsA[p] <= capA + 0.05) continue;
         const boxUnbound = m.evses.some(
           (e) => e.unitId === unit.id && partly.get(m.id)?.has(e.number) === true,
         );

@@ -37,7 +37,7 @@ describe('AUDIT_ENTITY_ROUTES', () => {
   it('opens a legal document by the key its audit rows keep as the snapshot', () => {
     const route = auditEntityRoute('legal_document');
     expect(route?.bySnapshot).toBe(true);
-    expect(route?.path('privacy_policy')).toBe('/settings?tab=content&sub=privacy_policy');
+    expect(route?.path('privacy_policy')).toBe('/settings/legal-documents/privacy_policy');
   });
 
   it('encodes the id and answers null for an unknown type', () => {

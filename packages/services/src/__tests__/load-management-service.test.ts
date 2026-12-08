@@ -15,7 +15,7 @@ import {
 import { type AppliedAllocation } from '../load-limit-records.js';
 import { mightEnforceKw } from '../load-limit-might.js';
 import { type HierarchyNode, type StationPowerInfo } from '../load-management-model.js';
-import { limitTransition, type LimitRecord } from '@evtivity/lib/load-limit-state';
+import { limitTransition, UNKNOWN_LIMIT, type LimitRecord } from '@evtivity/lib/load-limit-state';
 import { CREDIT_PROFILE_MAX_HOLD_MS } from '../load-limit-credit.js';
 import { limitReservations } from '../load-limit-reservations.js';
 import {
@@ -515,7 +515,15 @@ describe('runLoadManagementCycle', () => {
     expect(clears).toHaveLength(0);
     // The stored entry keeps what was sent last for tx-1 (L4): its kW, A and record,
     // never this cycle's unsent value, so the box bound and the session cap read it.
-    const claim = dbState.updateCalls.find((c) => c.table === 'siteLoadManagement');
+    // The claim is the write that records the send of tx-2 (the EVSE readings,
+    // with the session start bound, are stored first).
+    const claim = dbState.updateCalls.find(
+      (c) =>
+        c.table === 'siteLoadManagement' &&
+        (c.values['appliedAllocations'] as AppliedAllocation[] | undefined)?.[0]?.evses?.some(
+          (e) => e.transactionId === 'tx-2',
+        ) === true,
+    );
     const stored = (claim?.values['appliedAllocations'] as AppliedAllocation[])[0]?.evses?.find(
       (e) => e.transactionId === 'tx-1',
     );
@@ -807,18 +815,18 @@ describe('runLoadManagementCycle', () => {
     expect(limitsTo('CS-001')).toEqual([20000]);
     expect(limitsTo('CS-002')).toEqual([]);
     const stored = dbState.outcome.stored.at(-1) as Array<Record<string, unknown>>;
-    // The unanswered cut is lost with no bound until it is answered; the held
-    // raise left the other record as it was.
+    // The unanswered cut is lost at the 30 kW the station held before (it holds
+    // the cut or that); the held raise left the other record as it was.
     expect(stored.find((e) => e['stationDbId'] === 'sta_1')).toMatchObject({
-      limit: { state: 'lost', mightKw: null },
+      limit: { state: 'lost', mightKw: 30 },
     });
     expect(stored.find((e) => e['stationDbId'] === 'sta_2')).toMatchObject({
       limit: acceptedLimit(10),
     });
     expect(dbState.outcome.notSent.map((n) => n.stationDbId)).toEqual(['sta_2']);
 
-    // The next cycle, CS-001 still silent: it counts at its maximum, so CS-002
-    // is given no more than its 10 kW.
+    // The next cycle, CS-001 still silent: it counts at the 30 kW it held, so
+    // CS-002 is given no more than its 10 kW.
     pubsubState.publish.mockClear();
     twoStations(stored);
     vi.useFakeTimers();
@@ -1006,12 +1014,15 @@ describe('runLoadManagementCycle', () => {
     const a = stored.find((e) => e.stationDbId === 'sta_1');
     const b = stored.find((e) => e.stationDbId === 'sta_2');
     expect(mightEnforceKw(a, { nowMs: Date.now() })).toBe(11);
-    expect(b).toMatchObject({ limit: { state: 'lost', mightKw: null } });
-    // The unanswered cut leaves the station unbound: it is reserved at its 100 kW maximum.
+    expect(b).toMatchObject({ limit: { state: 'lost', mightKw: 30 } });
+    // The unanswered cut keeps the station at what it held (owner decision 2026-12-07):
+    // reserved at that bound, never at its 100 kW maximum.
     const stations = [
       makeStation({ id: 'sta_2', stationId: 'CS-002', maxPowerKw: 100, isOnline: true }),
     ];
-    expect(limitReservations(stations, stored, { nowMs: Date.now() }).get('sta_2')).toBe(100);
+    const reservedKw = limitReservations(stations, stored, { nowMs: Date.now() }).get('sta_2');
+    expect(reservedKw).toBe(mightEnforceKw(b, { nowMs: Date.now() }));
+    expect(reservedKw).toBeLessThan(100);
   });
 
   it('sends nothing when load management was turned off during the cycle', async () => {
@@ -2113,7 +2124,7 @@ describe('reservedStationLimitsKw', () => {
       for (const r of second.retries) expect(r.allocatedKw).toBeLessThanOrEqual(22 + 1e-6);
     });
 
-    it('counts an idle station whose cut was never answered at its maximum and names it in the breach (I1)', async () => {
+    it('counts an unanswered cut at what the station held, one from no known limit at its maximum and in the breach (I1)', async () => {
       const idle = (id: string): StationPowerInfo =>
         charger(id, {
           maxPowerKw: 22,
@@ -2144,16 +2155,25 @@ describe('reservedStationLimitsKw', () => {
         energyAssets: 'read',
         nowMs: Date.now(),
       });
-      // Unbound until it answers: its 22 kW maximum, not the 11 kW it held before the cut.
-      expect(result.reservedKw.get('s1')).toBe(22);
+      // Bounded at the 11 kW it held before the cut (owner decision 2026-12-07), not its maximum.
+      expect(result.reservedKw.get('s1')).toBe(11);
       expect(result.unboundBreaches).toEqual([]);
+      // A cut from no known limit that was never answered stays unbound.
+      const lostUnknown = limitTransition(
+        limitTransition(UNKNOWN_LIMIT, {
+          type: 'send',
+          commandId: 'cut',
+          kw: 2,
+        }),
+        { type: 'timeout', commandId: 'cut' },
+      );
       const tight = await allocateSite({
         siteId: 'site-1',
         strategy: 'equal_share',
         hierarchy: [node({ maxContinuousKw: 20, stations: stations.map((st) => ({ ...st })) })],
         stations,
         previous: [
-          { stationId: 'S1', stationDbId: 's1', allocatedKw: 2, limit: lost },
+          { stationId: 'S1', stationDbId: 's1', allocatedKw: 2, limit: lostUnknown },
           // s2 holds a known limit: a station without a record counts with no bound too.
           { stationId: 'S2', stationDbId: 's2', allocatedKw: 11, limit: acceptedLimit(22) },
         ] as never,

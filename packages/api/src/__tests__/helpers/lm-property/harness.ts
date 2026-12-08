@@ -43,6 +43,13 @@ export type Answer =
 export interface StationScript {
   answers: Answer[];
   delaysMs: number[];
+  /**
+   * One CALL at a time on the connection (OCPP-J): each goes out once the one
+   * before it is answered and is answered its delay after that (issue 76). Absent:
+   * every CALL is answered its delay after its publish, the model the recorded
+   * cases ran with.
+   */
+  serial?: boolean;
 }
 
 export interface Command {
@@ -50,6 +57,8 @@ export interface Command {
   action: string;
   commandId?: string;
   payload: Record<string, unknown>;
+  /** The caller asks for a sent marker when the CALL goes out (the cut waiter). */
+  notifySent?: boolean;
 }
 
 /** The in-memory `site_load_management` row. */
@@ -87,6 +96,8 @@ export interface Harness extends FloorWindowState {
   ignoringSince?: Map<string, number>;
   /** R3: when each paused transaction was first seen paused (the 15-minute hold). */
   pauseStartedAtMs?: Map<string, number>;
+  /** The transactions active at each cycle read, by its time: a recorded pause's root sessions. */
+  activeAtMs?: Map<number, Set<string>>;
   /** Pauses the R3 hold check saw. */
   pausesChecked?: number;
   /** Cycles started so far (the harness loop's own count). */
@@ -109,6 +120,8 @@ export interface Harness extends FloorWindowState {
   breachesAtRead: Set<string> | null;
   /** The nodes the running cycle recorded as an unavoidable breach (`recordBreach`). */
   recordedBreaches: Set<string>;
+  /** Every cycle that recorded a breach, with its nodes (fixed cases read it). */
+  breachCycles?: Array<{ cycle: number; nodes: string[] }>;
   /** Unavoidable breaches at a cycle's read checked against what the cycle recorded. */
   breachRecordsChecked: number;
   /** No breach is allowed (the start check of a case). */

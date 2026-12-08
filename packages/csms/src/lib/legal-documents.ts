@@ -30,9 +30,9 @@ const LEGACY_SUBS: Record<string, LegalDocumentKey> = {
   privacy: 'privacy_policy',
 };
 
-/** The Settings link of one document's editor. */
-export function legalDocumentSettingsPath(key: LegalDocumentKey): string {
-  return `/settings?tab=content&sub=${encodeURIComponent(key)}`;
+/** The page of one document: its requirement, editor and versions. */
+export function legalDocumentPath(key: LegalDocumentKey): string {
+  return `/settings/legal-documents/${encodeURIComponent(key)}`;
 }
 
 export type LegalTextsView = Record<string, string>;

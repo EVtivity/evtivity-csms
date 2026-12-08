@@ -8,6 +8,7 @@ import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import {
   dispatchAllocationSend,
   LOAD_MANAGEMENT_CUT_CONFIRM_MS,
+  LOAD_MANAGEMENT_CUT_SENT_WAIT_MS,
   clearLoadManagementProfiles,
   prepareAllocationSend,
   limitSendCommand,
@@ -924,6 +925,83 @@ describe('raises wait for the stations to confirm the cuts', () => {
         expect.objectContaining({ stationId: 'CS-002' }),
         'Load management limit cut not answered in time, raises held back',
       );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('measures the cut wait from the CALL send, not the publish (issue 76)', async () => {
+    vi.useFakeTimers();
+    try {
+      // The cut waits 4 s behind the station's other CALLs; the station answers
+      // 4.9 s after it got it, 8.9 s after the publish.
+      pubsubState.timing = (command) =>
+        command.stationId === 'CS-002' ? { sentAfterMs: 4_000, replyAfterMs: 4_900 } : null;
+      const log = makeLogger();
+      const send = dispatchAllocations(
+        'site-1',
+        allocations,
+        log,
+        new Date(),
+        new Map(),
+        previousKw,
+      );
+      await vi.advanceTimersByTimeAsync(8_900);
+      await expect(send).resolves.toBe(true);
+      expect(sentTo()).toEqual(['CS-002', 'CS-001']);
+      const cut = pubsubState.publish.mock.calls.find(
+        (c) => c[0] === 'ocpp_commands' && c[1].includes('CS-002'),
+      );
+      expect(JSON.parse(cut?.[1] ?? '{}')).toMatchObject({ notifySent: true, noQueue: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holds the raises when the answer comes more than 5 s after the CALL send', async () => {
+    vi.useFakeTimers();
+    try {
+      pubsubState.timing = (command) =>
+        command.stationId === 'CS-002' ? { sentAfterMs: 1_000, replyAfterMs: 5_100 } : null;
+      const send = dispatchAllocations(
+        'site-1',
+        allocations,
+        makeLogger(),
+        new Date(),
+        new Map(),
+        previousKw,
+      );
+      await vi.advanceTimersByTimeAsync(6_001);
+      await expect(send).resolves.toBe(false);
+      expect(sentTo()).toEqual(['CS-002']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the wait at the marker wait when the CALL never goes out (no sent marker)', async () => {
+    vi.useFakeTimers();
+    try {
+      pubsubState.timing = (command) =>
+        command.stationId === 'CS-002' ? { sentAfterMs: null, replyAfterMs: 0 } : null;
+      let settled = false;
+      const send = dispatchAllocations(
+        'site-1',
+        allocations,
+        makeLogger(),
+        new Date(),
+        new Map(),
+        previousKw,
+      ).then((ok) => {
+        settled = true;
+        return ok;
+      });
+      // No marker: the cycle stops waiting at the marker wait, never the 30 s queue timeout (M3).
+      await vi.advanceTimersByTimeAsync(LOAD_MANAGEMENT_CUT_SENT_WAIT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(send).resolves.toBe(false);
+      expect(sentTo()).toEqual(['CS-002']);
     } finally {
       vi.useRealTimers();
     }

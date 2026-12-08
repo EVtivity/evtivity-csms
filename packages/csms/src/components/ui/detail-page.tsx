@@ -1,0 +1,71 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import type * as React from 'react';
+import { BackButton } from '@/components/back-button';
+
+export interface DetailPageProps {
+  /** Default Back target when there is no browser history (`BackButton` `to`). */
+  backTo?: string;
+  /** Back target that always wins over the browser history (`BackButton` `forceTo`). */
+  backForceTo?: string;
+  /** The page title, drawn as the page `h1`. */
+  title: React.ReactNode;
+  /** Under the title: the copyable id, a key or a short line of text. */
+  subtitle?: React.ReactNode;
+  /** Badges after the title block (status, Default, Archived). */
+  badges?: React.ReactNode;
+  /** `EntityNavButtons` of a top-level detail page, right-aligned in the title row. */
+  nav?: React.ReactNode;
+  /** Header action buttons (`size="header"`), right-aligned from `sm`, full width on phones. */
+  actions?: React.ReactNode;
+  children?: React.ReactNode;
+}
+
+/**
+ * The shell of a detail, create or edit page: no padding of its own (the
+ * layout's `main` pads every page, like Settings), the header row (Back, title,
+ * subtitle, badges, Prev and Next or actions) and the page body below it.
+ */
+export function DetailPage({
+  backTo,
+  backForceTo,
+  title,
+  subtitle,
+  badges,
+  nav,
+  actions,
+  children,
+}: DetailPageProps): React.JSX.Element {
+  const titleRow = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="detail-page-header">
+      <BackButton
+        {...(backTo != null ? { to: backTo } : {})}
+        {...(backForceTo != null ? { forceTo: backForceTo } : {})}
+      />
+      <div className="min-w-0">
+        <h1 className="text-2xl font-bold wrap-anywhere md:text-3xl">{title}</h1>
+        {subtitle}
+      </div>
+      {badges}
+      {actions == null && nav}
+    </div>
+  );
+
+  return (
+    <div className="space-y-6" data-testid="detail-page">
+      {actions == null ? (
+        titleRow
+      ) : (
+        <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
+          {titleRow}
+          <div className="flex flex-wrap items-start gap-2" data-testid="detail-page-actions">
+            {actions}
+            {nav}
+          </div>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}

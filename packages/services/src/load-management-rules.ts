@@ -2886,7 +2886,12 @@ export function unboundBreaches(
       node.type === 'circuit'
         ? fixedLoadKw(node, held) > node.maxContinuousKw + BREACH_TOLERANCE_KW
         : weightedFixedKw(node, held) > nodeCapacityKw(node) + BREACH_TOLERANCE_KW;
-    if (over || overPhase(node, held)) {
+    // A station no limit bounds and of no known maximum is counted at its circuit's
+    // capacity, which never passes the circuit, yet it may draw more (fail closed).
+    const unrated =
+      node.type === 'circuit' &&
+      node.stations.some((s) => unboundIds.has(s.id) && held.has(s.id) && s.maxPowerKw <= 0);
+    if (over || unrated || overPhase(node, held)) {
       found.push({
         nodeId: node.id,
         nodeName: node.name,
@@ -3206,11 +3211,18 @@ export function pauseVerdict(
   if (pause.verdict != null) return pause.verdict;
   const acceptedAt = pauseInForceAtMs(pause, entry, session, shareKw);
   if (acceptedAt == null) return null;
+  // A credit profile carries the pause only until its end: a later reading proves nothing.
+  const untilMs = sessionLimitAccepted(entry, session)?.untilMs ?? Number.POSITIVE_INFINITY;
   if (session.kind === 'ac' && session.drawA != null && session.drawAAtMs != null) {
-    if (session.drawAAtMs < acceptedAt) return null;
+    if (session.drawAAtMs < acceptedAt || session.drawAAtMs >= untilMs) return null;
     return session.drawA > PAUSE_IGNORED_A ? 'ignored' : 'followed';
   }
-  if (session.drawKw == null || session.drawAtMs == null || session.drawAtMs < acceptedAt) {
+  if (
+    session.drawKw == null ||
+    session.drawAtMs == null ||
+    session.drawAtMs < acceptedAt ||
+    session.drawAtMs >= untilMs
+  ) {
     return null;
   }
   const thresholdKw =
@@ -3385,6 +3397,69 @@ export function reservedRoomKw(
   }).find((a) => a.stationDbId === id);
   const limit = Math.max(0, Math.min(reservation, result?.allocatedKw ?? 0));
   return { limit, original, retried };
+}
+
+/**
+ * R6 and R8 (issue 76, review M2): the stations whose raises wait this cycle
+ * because a car may not follow a cut EVSE default. `countAfter` holds, for each
+ * station with such a car, what it counts once its defaults went out (null: no
+ * bound) and whether it raises one of them. Its own raises wait while that
+ * count is above its allocation. Every such count above its allocation weighs
+ * on the others: the allocation runs again with those stations fixed at it
+ * (`fixedKw` the cycle's fixed stations), and every other station that then
+ * gets less than the allocation it is sent (`allocations`) waits too. A count
+ * with no bound, or a station whose maximum is not known, holds every raise.
+ */
+export function raisesHeldBesideUnfollowed(
+  roots: readonly HierarchyNode[],
+  strategy: LoadAllocationStrategy,
+  fixedKw: ReadonlyMap<string, number>,
+  allocations: readonly AllocationResult[],
+  countAfter: ReadonlyMap<string, { kw: number | null; raises: boolean }>,
+): Set<string> {
+  const held = new Set<string>();
+  const allocatedOf = new Map(allocations.map((a) => [a.stationDbId, a.allocatedKw]));
+  const above = new Map<string, number>();
+  for (const [id, { kw, raises }] of countAfter) {
+    if (kw != null && kw <= (allocatedOf.get(id) ?? 0) + EPSILON_KW) continue;
+    if (raises) held.add(id);
+    const bound = kw ?? stationMaximumOnTree(roots, id);
+    if (bound == null || !Number.isFinite(bound) || bound <= 0) {
+      // No bound: no other station's room is known beside it (fail closed).
+      for (const a of allocations) held.add(a.stationDbId);
+      return held;
+    }
+    above.set(id, bound);
+  }
+  if (above.size === 0) return held;
+  // The planner's slots are no plain share: the plain allocation with the excess
+  // fixed is compared with what each station is actually sent.
+  const plain = strategy === 'departure_aware' ? 'equal_share' : strategy;
+  const withExcess = new Map(fixedKw);
+  for (const [id, kw] of above) withExcess.set(id, kw);
+  const after = new Map(
+    computeHierarchicalAllocation(structuredClone([...roots]), plain, withExcess).map((a) => [
+      a.stationDbId,
+      a.allocatedKw,
+    ]),
+  );
+  for (const a of allocations) {
+    if (above.has(a.stationDbId) || fixedKw.has(a.stationDbId)) continue;
+    if (a.allocatedKw <= EPSILON_KW) continue;
+    if ((after.get(a.stationDbId) ?? 0) < a.allocatedKw - EPSILON_KW) held.add(a.stationDbId);
+  }
+  return held;
+}
+
+/** The most a station on the tree may draw (`stationMaximumKw`), null when it is not on the tree. */
+function stationMaximumOnTree(roots: readonly HierarchyNode[], id: string): number | null {
+  for (const node of roots) {
+    const station = node.stations.find((x) => x.id === id);
+    if (station != null) return stationMaximumKw(station);
+    const found = stationMaximumOnTree(node.children, id);
+    if (found != null) return found;
+  }
+  return null;
 }
 
 /**
