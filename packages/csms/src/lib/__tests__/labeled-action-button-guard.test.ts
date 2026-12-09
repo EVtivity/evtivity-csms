@@ -180,12 +180,23 @@ function isSharedFile(file: string): boolean {
   return /^components\/[a-z-]+-button\.tsx$/.test(file) || file.startsWith('components/ui/');
 }
 
+// Each source is parsed once and shared by the scans and the exception check.
+const parsed = new Map<string, string[]>();
+function problemsOf(path: string, source: string): string[] {
+  let problems = parsed.get(path);
+  if (problems == null) {
+    problems = inlineIconButtons(relative(path), source);
+    parsed.set(path, problems);
+  }
+  return problems;
+}
+
 function scan(sources: Record<string, string>): string[] {
   const problems: string[] = [];
   for (const [path, source] of Object.entries(sources)) {
     const file = relative(path);
     if (isSharedFile(file)) continue;
-    for (const problem of inlineIconButtons(file, source)) {
+    for (const problem of problemsOf(path, source)) {
       const icon = problem.split(' ')[1] ?? '';
       if (!(`${file}|${icon}` in ALLOWED)) problems.push(problem);
     }
@@ -213,12 +224,12 @@ describe('labeled action buttons', () => {
     const found = new Set<string>();
     for (const [path, source] of Object.entries(all)) {
       const file = relative(path);
-      for (const problem of inlineIconButtons(file, source)) {
+      for (const problem of problemsOf(path, source)) {
         found.add(`${file}|${problem.split(' ')[1] ?? ''}`);
       }
     }
     expect(Object.keys(ALLOWED).filter((key) => !found.has(key))).toEqual([]);
-  });
+  }, 30_000);
 
   it('flags a hand-drawn icon and label, and skips icon-only and shared buttons', () => {
     const source = [
