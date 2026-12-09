@@ -1,6 +1,6 @@
 {
   "name": "evtivity",
-  "version": "0.1.53-beta.20",
+  "version": "0.1.53-beta.21",
   "private": true,
   "type": "module",
   "workspaces": [
