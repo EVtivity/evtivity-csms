@@ -5,10 +5,10 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Ban, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { VoidButton } from '@/components/void-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
@@ -101,16 +101,12 @@ export function PaymentTerminalPaymentsTab({
                   })}
                 </span>
                 {canVoid && (
-                  <Button
-                    variant="outline"
-                    className="gap-1.5"
+                  <VoidButton
+                    label={t('paymentTerminals.payments.void')}
                     onClick={() => {
                       setVoidOpen(true);
                     }}
-                  >
-                    <Ban className="h-4 w-4" />
-                    {t('paymentTerminals.payments.void')}
-                  </Button>
+                  />
                 )}
               </div>
             </AlertDescription>

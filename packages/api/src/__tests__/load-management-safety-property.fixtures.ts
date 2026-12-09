@@ -596,6 +596,107 @@ export const PAUSE_ROOT_FROM_RECORDED_DECISION: unknown = [
 ];
 
 /**
+ * Issue 76, I4 (2026-12-08): a station that refuses every limit (never in force)
+ * gets a car once refused, on a 10 A circuit that carries one 6 A floor. R3 pauses
+ * that car, and the pause is not held 15 minutes (`held` false): it was decided
+ * while a limit of its station was not in force. Mutation-checked: a pause
+ * stamped held fails the property's I4 check here.
+ */
+export const PAUSE_HELD_ONLY_IN_FORCE: unknown = [
+  {
+    transformerKw: 30,
+    panelKw: 30,
+    panelBreakerA: 63,
+    panelUnmanagedKw: 0,
+    threePhaseBreakerA: 32,
+    singlePhaseBreakerA: 10,
+    strategy: 'equal_share',
+  },
+  [
+    [
+      {
+        protocol: 'ocpp1.6',
+        units: [],
+        maxStackLevel: null,
+        single: true,
+        singlePhaseCharger: false,
+        wiringKnown: false,
+        phaseSwitching: false,
+        balancing: 'station',
+        loadPriority: 1,
+        minPowerKw: 0,
+        refusesStationMax: true,
+        ignoresPause: false,
+        reportsProfileId: false,
+        dropsOnLostCut: true,
+        limitMethod: null,
+        evses: [{ dc: false, ratingA: 16, ratingKw: 20, rated: false, wiring: ['L1', 'L2', 'L3'] }],
+        unit: null,
+        startLimitKw: 0,
+        startCredit: null,
+        startEntry: 'accepted',
+        keepsTxDefaultMs: null,
+        climbsAfterMs: null,
+        script: { answers: ['reject'], delaysMs: [0] },
+      },
+      {
+        protocol: 'ocpp1.6',
+        units: [],
+        maxStackLevel: null,
+        single: true,
+        singlePhaseCharger: false,
+        wiringKnown: false,
+        phaseSwitching: false,
+        balancing: 'station',
+        loadPriority: 1,
+        minPowerKw: 0,
+        refusesStationMax: false,
+        ignoresPause: false,
+        reportsProfileId: false,
+        dropsOnLostCut: true,
+        limitMethod: null,
+        evses: [{ dc: false, ratingA: 16, ratingKw: 20, rated: false, wiring: ['L1', 'L2', 'L3'] }],
+        unit: null,
+        startLimitKw: 0,
+        startCredit: null,
+        startEntry: 'accepted',
+        keepsTxDefaultMs: null,
+        climbsAfterMs: null,
+        script: { answers: ['accept'], delaysMs: [0] },
+      },
+    ],
+    [
+      {
+        kind: 'arrive',
+        at: 0,
+        station: 1,
+        evse: 1,
+        phases: 1,
+        maxA: 10,
+        evsePhase: 1,
+        refuses: false,
+        tariffA: null,
+        tariffPriority: null,
+      },
+      {
+        kind: 'arrive',
+        at: 15000,
+        station: 0,
+        evse: 1,
+        phases: 1,
+        maxA: 10,
+        evsePhase: 1,
+        refuses: false,
+        tariffA: null,
+        tariffPriority: null,
+      },
+    ],
+  ],
+  { creditKw: 0, readings: [0, 0, 0, 0, 0], ttlMs: 15000 },
+  { cycle: 0, atMs: 1 },
+];
+
+/**
  * LM_PROPERTY_RUNS=3000, seed 1, case 113 (2026-12-07, found on this branch): a
  * released TxProfile kept as cleared while its send could still be answered was
  * carried as a live EVSE limit at 0 kW while the station held none (I7). A
@@ -5733,6 +5834,7 @@ export const REGRESSIONS: unknown[] = [
   TX_PROFILE_TIMEOUT_AFTER_RELEASE,
   TX_PROFILE_TIMEOUT_AFTER_RELEASE_2,
   PAUSE_ROOT_FROM_RECORDED_DECISION,
+  PAUSE_HELD_ONLY_IN_FORCE,
   CLEARED_TXPROFILE_NOT_LIVE,
   LOST_STATION_CUT_BOUNDED,
   OFFLINE_PAUSE_FLOOR_UNREAD,

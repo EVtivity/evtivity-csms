@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { FakeDb } from './helpers/fake-db.js';
-import type { LimitRecord } from '@evtivity/lib/load-limit-state';
+import { EVSE_LIMIT_REPLY_BOUND_MS, type LimitRecord } from '@evtivity/lib/load-limit-state';
 import type { AppliedAllocation } from '../load-limit-records.js';
 import type { StationEvseInfo, StationPowerInfo } from '../load-management-model.js';
 
@@ -811,8 +811,17 @@ describe('an EVSE default the station accepted as it would go out now (issue 76)
     expect(
       entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW),
     ).toBe(true);
+    // Until the reply bound (10 minutes, review L1): a limit queued 70 s still waits.
     expect(
-      entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW + 45_000),
+      entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW + 50_000),
+    ).toBe(true);
+    expect(
+      entries.evseDefaultUnchanged(
+        { ...value, limit: inFlight },
+        value,
+        1000000103,
+        NOW - 20_000 + EVSE_LIMIT_REPLY_BOUND_MS,
+      ),
     ).toBe(false);
     // A station limit record (no EVSE fields) or one without its send time is sent again.
     const noTime = { ...inFlight };
@@ -883,7 +892,10 @@ describe('an EVSE default the station accepted as it would go out now (issue 76)
     expect(entries.evseLimitInFlight(held, next, 'A', NOW)).toBe(true);
     expect(entries.evseLimitInFlight(held, { ...next, limitKw: 5.52 }, 'A', NOW)).toBe(false);
     expect(entries.evseLimitInFlight(held, next, 'W', NOW)).toBe(false);
-    expect(entries.evseLimitInFlight(held, next, 'A', NOW + 45_000)).toBe(false);
+    expect(entries.evseLimitInFlight(held, next, 'A', NOW + 50_000)).toBe(true);
+    expect(
+      entries.evseLimitInFlight(held, next, 'A', NOW - 20_000 + EVSE_LIMIT_REPLY_BOUND_MS),
+    ).toBe(false);
     const entry = {
       stationId: 'EM4',
       stationDbId: 'em4',
@@ -893,7 +905,14 @@ describe('an EVSE default the station accepted as it would go out now (issue 76)
     } as unknown as AppliedAllocation;
     // The 5 s confirmation wait passed: still awaiting while the answer may come, then lost.
     expect(entries.expireWaits([entry], NOW)[0]?.evses?.[0]?.limit?.state).toBe('awaiting');
-    expect(entries.expireWaits([entry], NOW + 45_000)[0]?.evses?.[0]?.limit?.state).toBe('lost');
+    // Queued 70 s (no queue age limit for a keyed limit, review L1): still awaiting.
+    expect(entries.expireWaits([entry], NOW + 50_000)[0]?.evses?.[0]?.limit?.state).toBe(
+      'awaiting',
+    );
+    expect(
+      entries.expireWaits([entry], NOW - 20_000 + EVSE_LIMIT_REPLY_BOUND_MS)[0]?.evses?.[0]?.limit
+        ?.state,
+    ).toBe('lost');
   });
 
   it('is never unchanged while the record was lost, refused, rebooted or never sent', () => {

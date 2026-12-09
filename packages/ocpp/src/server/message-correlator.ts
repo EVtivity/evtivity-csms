@@ -11,6 +11,12 @@ import { actionSchemaEntry } from './ocpp-registry.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** Charging profile messages: never queued ahead of a queued keyed limit (D7). */
+const PROFILE_ACTIONS: ReadonlySet<string> = new Set([
+  'SetChargingProfile',
+  'ClearChargingProfile',
+]);
+
 /**
  * The station did not answer a CALL within the correlator timeout. Callers
  * tell a station non-answer apart from a failure by this type, never by the
@@ -35,6 +41,18 @@ export class CommandQueueTimeoutError extends Error {
   }
 }
 
+/**
+ * A queued CALL was replaced, before it was sent, by a newer CALL with the same
+ * replace key (`SendCallOptions.replaceKey`). The station never saw it; the
+ * newer CALL goes out in its place.
+ */
+export class CommandReplacedError extends Error {
+  constructor(action: string, replaceKey: string) {
+    super(`${action} not sent: replaced by a newer ${action} for ${replaceKey} before it was sent`);
+    this.name = 'CommandReplacedError';
+  }
+}
+
 /** Options of one outgoing CALL. */
 export interface SendCallOptions {
   /**
@@ -44,13 +62,26 @@ export interface SendCallOptions {
    * A throw is logged and the CALL is still sent.
    */
   onSend?: () => void;
+  /**
+   * Marks the CALL as replaceable while it waits (load management limits only):
+   * a newer CALL with the same key takes its payload and queue place and this
+   * one is rejected with CommandReplacedError. A keyed CALL has no queue age
+   * limit, waits behind every queued unkeyed CALL, and is rejected with
+   * CommandQueueTimeoutError when a sent CALL of the lane times out.
+   */
+  replaceKey?: string;
 }
 
 interface QueuedCall {
   action: string;
-  timer: ReturnType<typeof setTimeout>;
-  start: () => void;
-  fail: (error: Error) => void;
+  /** Null for an unkeyed CALL. */
+  key: string | null;
+  payload: Record<string, unknown>;
+  options: SendCallOptions | undefined;
+  /** The queue age limit of an unkeyed CALL; null for a keyed one. */
+  timer: ReturnType<typeof setTimeout> | null;
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
 }
 
 /**
@@ -113,6 +144,26 @@ export class MessageCorrelator {
       return this.sendAndRelease(ws, session, lane, action, payload, options);
     }
 
+    const key = options?.replaceKey ?? null;
+    if (key != null) {
+      const queued = lane.queue.find((q) => q.key === key);
+      if (queued != null) {
+        // Replace in place: the newer value keeps the queue place, the older
+        // caller learns it was never sent.
+        this.logger.debug(
+          { stationId: session.stationId, action, replaceKey: key },
+          'Replaced a queued CALL with a newer one for the same target',
+        );
+        queued.reject(new CommandReplacedError(queued.action, key));
+        return new Promise<Record<string, unknown>>((resolve, reject) => {
+          queued.action = action;
+          queued.payload = payload;
+          queued.options = options;
+          queued.resolve = resolve;
+          queued.reject = reject;
+        });
+      }
+    }
     this.logger.debug(
       { stationId: session.stationId, action, queued: lane.queue.length + 1 },
       'Queued CALL behind the outstanding CALL to the station',
@@ -120,26 +171,47 @@ export class MessageCorrelator {
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const entry: QueuedCall = {
         action,
-        timer: setTimeout(() => {
+        key,
+        payload,
+        options,
+        timer: null,
+        resolve,
+        reject,
+      };
+      if (key == null) {
+        entry.timer = setTimeout(() => {
           const index = lane.queue.indexOf(entry);
           if (index >= 0) lane.queue.splice(index, 1);
           this.logger.warn(
             { stationId: session.stationId, action },
             'CALL not sent: the station did not answer the previous CALL in time',
           );
-          reject(new CommandQueueTimeoutError(action));
-        }, this.timeoutMs),
-        start: () => {
-          clearTimeout(entry.timer);
-          this.sendAndRelease(ws, session, lane, action, payload, options).then(resolve, reject);
-        },
-        fail: (error: Error) => {
-          clearTimeout(entry.timer);
-          reject(error);
-        },
-      };
-      lane.queue.push(entry);
+          entry.reject(new CommandQueueTimeoutError(action));
+        }, this.timeoutMs);
+        // Other commands go ahead of queued limits, in their own order. Charging
+        // profile messages never do: they reach the station in the order made (D7).
+        const firstKeyed = PROFILE_ACTIONS.has(action)
+          ? -1
+          : lane.queue.findIndex((q) => q.key != null);
+        if (firstKeyed < 0) lane.queue.push(entry);
+        else lane.queue.splice(firstKeyed, 0, entry);
+      } else {
+        lane.queue.push(entry);
+      }
     });
+  }
+
+  private startQueued(
+    ws: WebSocket,
+    session: SessionState,
+    lane: CallLane,
+    entry: QueuedCall,
+  ): void {
+    if (entry.timer != null) clearTimeout(entry.timer);
+    this.sendAndRelease(ws, session, lane, entry.action, entry.payload, entry.options).then(
+      entry.resolve,
+      entry.reject,
+    );
   }
 
   private laneFor(session: SessionState): CallLane {
@@ -168,10 +240,28 @@ export class MessageCorrelator {
         lane.busy = false;
         return;
       }
-      next.start();
+      this.startQueued(ws, session, lane, next);
     };
-    sent.then(release, release);
+    const failed = (err: unknown): void => {
+      // A station that stopped answering gets no queued limit (they would be
+      // stale): every queued keyed CALL ends as a queue drop. Unkeyed ones keep
+      // their own age limit.
+      if (err instanceof CommandTimeoutError) this.dropKeyed(session, lane);
+      release();
+    };
+    sent.then(release, failed);
     return sent;
+  }
+
+  private dropKeyed(session: SessionState, lane: CallLane): void {
+    const keyed = lane.queue.filter((q) => q.key != null);
+    if (keyed.length === 0) return;
+    lane.queue = lane.queue.filter((q) => q.key == null);
+    this.logger.warn(
+      { stationId: session.stationId, count: keyed.length },
+      'Queued limits not sent: the station did not answer the CALL in flight',
+    );
+    for (const q of keyed) q.reject(new CommandQueueTimeoutError(q.action));
   }
 
   private sendNow(
@@ -295,7 +385,8 @@ export class MessageCorrelator {
       );
     }
     for (const queued of waiting) {
-      queued.fail(new Error('Connection closed'));
+      if (queued.timer != null) clearTimeout(queued.timer);
+      queued.reject(new Error('Connection closed'));
     }
 
     if (session.pendingMessages.size > 0) {

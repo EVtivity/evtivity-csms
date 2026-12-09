@@ -764,6 +764,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
         phase: meterValues.phase,
         measurand: meterValues.measurand,
         timestamp: meterValues.timestamp,
+        receivedAt: meterValues.createdAt,
       })
       .from(meterValues)
       .where(
@@ -918,13 +919,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
   const phasePowerValues = powerRows.filter((r) => r.phase != null);
   const currentRows = readings.filter((r) => r.measurand === 'Current.Import');
   const evseCurrentA = latestEvsePhaseCurrentA(currentRows);
-  // When each EVSE's readings were taken: a cut counts as followed only from a later one.
-  const evseCurrentAtMs = latestEvsePhaseCurrentAtMs(currentRows);
-  const evsePowerAtMs = new Map<string, number>();
-  for (const row of powerRows) {
-    if (row.evseDbId == null || row.phase != null || evsePowerAtMs.has(row.evseDbId)) continue;
-    evsePowerAtMs.set(row.evseDbId, new Date(row.timestamp).getTime());
-  }
+  const { evseCurrentAtMs, evsePowerAtMs } = evseReadingTimes(powerRows, currentRows);
 
   const stationMaxPower = stationMaxPowerKw(connectorRows);
 
@@ -1208,4 +1203,35 @@ export function latestEvsePhaseCurrentA(
   const result = new Map(phaseless);
   for (const [evse, amps] of perPhase) result.set(evse, amps);
   return result;
+}
+
+interface TimedReading {
+  evseDbId: string | null;
+  value: string | number;
+  phase: string | null;
+  /** The station's timestamp; orders the readings. */
+  timestamp: Date | string;
+  /** When EVtivity stored it (`meter_values.created_at`). */
+  receivedAt?: Date | string | null;
+}
+
+/**
+ * When EVtivity received each EVSE's latest power and current reading, on the
+ * database clock of the limit acceptances: a limit counts as followed only from
+ * a later reading (D8, review M2). The station's clock (whole seconds, an offset)
+ * says nothing about that order. `powerRows` and `currentRows` come newest first.
+ */
+export function evseReadingTimes(
+  powerRows: readonly TimedReading[],
+  currentRows: readonly TimedReading[],
+): { evseCurrentAtMs: Map<string, number>; evsePowerAtMs: Map<string, number> } {
+  const evseCurrentAtMs = latestEvsePhaseCurrentAtMs(
+    currentRows.map((r) => ({ ...r, timestamp: r.receivedAt ?? r.timestamp })),
+  );
+  const evsePowerAtMs = new Map<string, number>();
+  for (const row of powerRows) {
+    if (row.evseDbId == null || row.phase != null || evsePowerAtMs.has(row.evseDbId)) continue;
+    evsePowerAtMs.set(row.evseDbId, new Date(row.receivedAt ?? row.timestamp).getTime());
+  }
+  return { evseCurrentAtMs, evsePowerAtMs };
 }

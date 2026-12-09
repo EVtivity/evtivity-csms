@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { liveHarness, priv, silenceConsole, type Harness, type Protocol } from './sim-harness.js';
+import type { StationConfig } from '../station-simulator.js';
+import {
+  call,
+  liveHarness,
+  priv,
+  silenceConsole,
+  type Harness,
+  type Protocol,
+} from './sim-harness.js';
 
 // goOffline and comeOnline: the station loses the connection, not power. The
 // transaction, the cable and the EVSE state stay; the transaction messages of
@@ -15,14 +23,18 @@ interface Link {
   delivered: Array<[string, Record<string, unknown>]>;
 }
 
-async function chargingStation(protocol: Protocol): Promise<Link> {
+async function chargingStation(protocol: Protocol, config?: Partial<StationConfig>): Promise<Link> {
   const delivered: Link['delivered'] = [];
   let connected = true;
-  const h = await liveHarness(protocol, (action, payload) => {
-    if (!connected) throw new Error('Not connected');
-    delivered.push([action, structuredClone(payload)]);
-    return undefined;
-  });
+  const h = await liveHarness(
+    protocol,
+    (action, payload) => {
+      if (!connected) throw new Error('Not connected');
+      delivered.push([action, structuredClone(payload)]);
+      return undefined;
+    },
+    config,
+  );
   const client = h.sim.client as unknown as Record<string, unknown>;
   client['isConnected'] = true;
   client['disconnect'] = vi.fn(() => {
@@ -252,6 +264,80 @@ describe('goOffline and comeOnline (1.6)', () => {
     expect(payloads(link, 'StopTransaction')).toEqual([]);
     const queue = priv(link.h, 'offlineMessageQueue') as Array<{ action: string }>;
     expect(queue.at(-1)?.action).toBe('StopTransaction');
+  });
+});
+
+// GitHub issue 76 (2026-12-08): after a CSMS restart without a power loss a real
+// ABL eM4 reconnects with a BootNotification and keeps its running transactions.
+describe('device profile abl_em4: BootNotification on reconnect', () => {
+  const em4 = { deviceProfile: 'abl_em4' } as const;
+
+  it('boots, reports connector 0 and Charging, and keeps the transaction', async () => {
+    const link = await chargingStation('ocpp1.6', em4);
+    const txId = ctxOf(link.h)['transactionId'];
+    await link.h.sim.goOffline();
+    await vi.advanceTimersByTimeAsync(65_000);
+    await link.h.sim.comeOnline();
+
+    const order = actions(link);
+    expect(order[0]).toBe('BootNotification');
+    expect(order.filter((a) => a === 'BootNotification')).toHaveLength(1);
+    expect(order).not.toContain('StopTransaction');
+    expect(order).not.toContain('StartTransaction');
+    expect(payloads(link, 'StatusNotification')).toEqual([
+      expect.objectContaining({ connectorId: 0, status: 'Available' }),
+      expect.objectContaining({ connectorId: 1, status: 'Charging' }),
+    ]);
+    expect(ctxOf(link.h)).toMatchObject({ transactionId: txId, cablePlugged: true });
+
+    // The meter loop keeps running under the same transaction id.
+    expect((priv(link.h, 'meterTimers') as Map<number, unknown>).has(1)).toBe(true);
+    link.delivered.length = 0;
+    await vi.advanceTimersByTimeAsync(31_000);
+    const live = payloads(link, 'MeterValues');
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.every((m) => m['transactionId'] === Number(txId))).toBe(true);
+  });
+
+  it('replays the offline messages in order after the boot and the statuses', async () => {
+    const link = await chargingStation('ocpp1.6', em4);
+    const t0 = Date.now();
+    await link.h.sim.goOffline();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await link.h.sim.suspendCharging(1, 'EV');
+    await vi.advanceTimersByTimeAsync(40_000);
+    await link.h.sim.resumeCharging(1);
+    await vi.advanceTimersByTimeAsync(40_000);
+    const tBack = Date.now();
+    const queued = (priv(link.h, 'offlineMessageQueue') as Array<{ action: string }>).length;
+    expect(queued).toBeGreaterThan(1);
+    await link.h.sim.comeOnline();
+
+    const order = actions(link);
+    expect(order.slice(0, 3)).toEqual([
+      'BootNotification',
+      'StatusNotification',
+      'StatusNotification',
+    ]);
+    expect(order.slice(3)).toEqual(Array<string>(queued).fill('MeterValues'));
+    const stamps = payloads(link, 'MeterValues').map((m) =>
+      Date.parse((m['meterValue'] as Array<{ timestamp: string }>)[0]?.timestamp ?? ''),
+    );
+    expect([...stamps].sort((a, b) => a - b)).toEqual(stamps);
+    expect(stamps.every((t) => t >= t0 && t <= tBack)).toBe(true);
+    expect(priv(link.h, 'offlineMessageQueue')).toEqual([]);
+  });
+
+  it('a power cycle still stops the interrupted transaction with PowerLoss', async () => {
+    const link = await chargingStation('ocpp1.6', em4);
+    await link.h.sim.simulatePowerCyclePreserveTransactions(1000);
+    expect(link.h.sim.client.reconnectNow).toHaveBeenCalledWith(1000);
+    await (call(link.h, 'onReconnect') as Promise<void>);
+    expect(actions(link).filter((a) => a === 'BootNotification')).toHaveLength(1);
+    expect(payloads(link, 'StopTransaction')).toEqual([
+      expect.objectContaining({ transactionId: 4242, reason: 'PowerLoss' }),
+    ]);
+    expect(ctxOf(link.h)['transactionId']).toBeNull();
   });
 });
 

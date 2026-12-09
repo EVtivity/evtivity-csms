@@ -6,7 +6,7 @@
 // retired record whose clear was accepted is never cleared again.
 
 import { describe, expect, it } from 'vitest';
-import { UNKNOWN_LIMIT } from '@evtivity/lib/load-limit-state';
+import { EVSE_LIMIT_REPLY_BOUND_MS, UNKNOWN_LIMIT } from '@evtivity/lib/load-limit-state';
 import type { AppliedEvseLimit } from '../evse-limit-profiles.js';
 import type { AppliedAllocation } from '../load-limit-records.js';
 import { evseLimitInBackoff } from '../load-limit-backoff.js';
@@ -73,7 +73,10 @@ describe('TxProfile refusal backoff across a release', () => {
     };
     const [retired] =
       withRetiredEvses(entry, [inFlight], new Map([['tx-1', 'clear-2']])).retiredEvses ?? [];
-    expect(retired).toMatchObject({ answerCommandId: 'tx-send-2', answerDueUntilMs: 105_000 });
+    expect(retired).toMatchObject({
+      answerCommandId: 'tx-send-2',
+      answerDueUntilMs: 40_000 + EVSE_LIMIT_REPLY_BOUND_MS,
+    });
     const [answered] =
       withRetiredEvses(entry, [refused], new Map([['tx-1', 'clear-1']])).retiredEvses ?? [];
     expect(answered).not.toHaveProperty('answerCommandId');

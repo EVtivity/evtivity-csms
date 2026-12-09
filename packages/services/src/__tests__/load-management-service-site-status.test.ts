@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getSitePowerStatus, withoutEndedSessionReadings } from '../load-management-site-status.js';
+import {
+  evseReadingTimes,
+  getSitePowerStatus,
+  withoutEndedSessionReadings,
+} from '../load-management-site-status.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import {
   makeStation,
@@ -856,5 +860,22 @@ describe('withoutEndedSessionReadings', () => {
       ],
     );
     expect(kept).toHaveLength(0);
+  });
+});
+
+describe('reading times by receipt (D8, review M2)', () => {
+  it('times each EVSE reading by when EVtivity received it, not the station clock', () => {
+    // The station stamps whole seconds, behind the acceptance; EVtivity received it after.
+    const row = {
+      evseDbId: 'evs_1',
+      value: '4100',
+      phase: null,
+      timestamp: '2026-12-08T10:00:05.000Z',
+      receivedAt: '2026-12-08T10:00:05.800Z',
+    };
+    const current = { ...row, value: '6', phase: 'L1' };
+    const { evsePowerAtMs, evseCurrentAtMs } = evseReadingTimes([row], [current]);
+    expect(evsePowerAtMs.get('evs_1')).toBe(Date.parse('2026-12-08T10:00:05.800Z'));
+    expect(evseCurrentAtMs.get('evs_1')).toBe(Date.parse('2026-12-08T10:00:05.800Z'));
   });
 });

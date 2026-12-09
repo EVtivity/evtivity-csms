@@ -42,6 +42,13 @@ export interface OcppCommand {
    * after any wait behind the station's outstanding CALL.
    */
   notifySent?: boolean | undefined;
+  /**
+   * Load management limits only: a CALL of this command still queued behind the
+   * station's outstanding CALL is replaced by this one (newest value, same queue
+   * place) and its own result says `replaced`. Keyed CALLs have no queue age
+   * limit and wait behind every other queued command.
+   */
+  replaceKey?: string | undefined;
 }
 
 /**
@@ -64,6 +71,9 @@ export async function publishOcppCommand(
       ...(command.version != null ? { version: command.version } : {}),
       ...(command.noQueue === true ? { noQueue: true } : {}),
       ...(command.notifySent === true ? { notifySent: true } : {}),
+      ...(command.replaceKey != null && command.replaceKey !== ''
+        ? { replaceKey: command.replaceKey }
+        : {}),
     }),
   );
   return commandId;

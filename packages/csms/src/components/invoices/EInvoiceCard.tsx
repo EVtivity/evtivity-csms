@@ -3,10 +3,9 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download } from 'lucide-react';
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { DownloadButton } from '@/components/download-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api';
@@ -89,15 +88,14 @@ export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JS
             {einvoice.status === 'missing' && (
               <p className="text-muted-foreground">{t('invoices.einvoice.missingHelp')}</p>
             )}
-            <Button
+            <DownloadButton
+              variant="default"
+              label={t('invoices.einvoice.download')}
               disabled={pending}
               onClick={() => {
                 download(einvoice.format);
               }}
-            >
-              <Download className="h-4 w-4" />
-              {t('invoices.einvoice.download')}
-            </Button>
+            />
           </div>
         ) : (
           <p className="text-muted-foreground">{t('invoices.einvoice.none')}</p>

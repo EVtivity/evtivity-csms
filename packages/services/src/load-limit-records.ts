@@ -88,6 +88,12 @@ export interface AppliedPause {
   rootSessionIds: string[];
   /** What the first reading after the station accepted the pause showed. */
   verdict?: 'followed' | 'ignored';
+  /**
+   * The pause was decided while every limit of its station was in force, so it
+   * holds 15 minutes. False: it lifts as soon as the floors fit. Absent (a pause
+   * stored before this field) reads as held.
+   */
+  held?: boolean;
 }
 
 /** One RequestStopTransaction load management sent, with its reply. */
@@ -152,6 +158,7 @@ export function parseAppliedPauses(value: unknown): AppliedPause[] {
       pausedAtMs: r['pausedAtMs'],
       rootSessionIds: roots,
       ...(verdict != null ? { verdict } : {}),
+      ...(typeof r['held'] === 'boolean' ? { held: r['held'] } : {}),
     });
   }
   return out;

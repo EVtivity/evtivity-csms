@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import pino from 'pino';
 import {
   CommandQueueTimeoutError,
+  CommandReplacedError,
   CommandTimeoutError,
   MessageCorrelator,
 } from '../server/message-correlator.js';
@@ -490,6 +491,375 @@ describe('MessageCorrelator', () => {
       expect(wsB.send).toHaveBeenCalledTimes(1);
       correlator.clearPending(sessionA);
       correlator.clearPending(sessionB);
+    });
+  });
+
+  // Issue 76 queue fix (owner decision D4): load management limits carry a
+  // replace key. A queued limit is replaced by a newer one for the same key,
+  // keyed CALLs have no queue age limit and wait behind every other CALL.
+  describe('replaceable limits (issue 76 queue fix)', () => {
+    type Ws = import('ws').default;
+    const frames = (ws: Ws): unknown[][] =>
+      vi.mocked(ws.send).mock.calls.map((c) => JSON.parse(c[0] as string) as unknown[]);
+    const sentPayloads = (ws: Ws): unknown[] => frames(ws).map((f) => f[3]);
+    const answerLast = (session: ReturnType<typeof createSessionState>, ws: Ws): void => {
+      const last = frames(ws).at(-1);
+      correlator.handleResponse(session, [3, last?.[1] as string, { status: 'Accepted' }]);
+    };
+    const limit = (n: number): Record<string, unknown> => ({ n });
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    };
+
+    it('Q2: replaces a queued keyed CALL in place with the newer payload; the older caller gets CommandReplacedError', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const hooks: string[] = [];
+      const older = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:1',
+        onSend: () => hooks.push('older'),
+      });
+      const other = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2), {
+        replaceKey: 'lm:2',
+      });
+      const newer = correlator.sendCall(ws, session, 'SetChargingProfile', limit(3), {
+        replaceKey: 'lm:1',
+        onSend: () => hooks.push('newer'),
+      });
+      await expect(older).rejects.toBeInstanceOf(CommandReplacedError);
+      answerLast(session, ws);
+      await inFlight;
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      // The newer value went out at the older one's place, ahead of lm:2.
+      expect(sentPayloads(ws)[1]).toEqual(limit(3));
+      answerLast(session, ws);
+      await expect(newer).resolves.toEqual({ status: 'Accepted' });
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(3));
+      expect(sentPayloads(ws)[2]).toEqual(limit(2));
+      answerLast(session, ws);
+      await other;
+      expect(sentPayloads(ws)).not.toContainEqual(limit(1));
+      // The sent marker hook of the replaced CALL never runs; the newer one's does.
+      expect(hooks).toEqual(['newer']);
+    });
+
+    // D7 (review H1): a clear of a profile never overtakes a queued set of it.
+    it('D7: an unkeyed ClearChargingProfile queues behind a queued keyed set, never ahead of it', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(
+        ws,
+        session,
+        'SetChargingProfile',
+        { profile: 7 },
+        {
+          replaceKey: 'lm:profile:7',
+        },
+      );
+      const set8 = correlator.sendCall(
+        ws,
+        session,
+        'SetChargingProfile',
+        { profile: 8 },
+        {
+          replaceKey: 'lm:profile:8',
+        },
+      );
+      const clear8 = correlator.sendCall(ws, session, 'ClearChargingProfile', {
+        chargingProfileId: 8,
+      });
+      const reset = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      for (let sent = 1; sent <= 4; sent += 1) {
+        await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(sent));
+        answerLast(session, ws);
+        await settle();
+      }
+      await Promise.all([inFlight, set8, clear8, reset]);
+      // Other commands still go ahead (Q4); the clear follows the set of profile 8.
+      expect(sentPayloads(ws)).toEqual([
+        { profile: 7 },
+        { type: 'OnIdle' },
+        { profile: 8 },
+        { chargingProfileId: 8 },
+      ]);
+    });
+
+    it('D7: a keyed clear takes the queue place of a queued set of the same profile', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const set8 = correlator.sendCall(
+        ws,
+        session,
+        'SetChargingProfile',
+        { profile: 8 },
+        {
+          replaceKey: 'lm:profile:8',
+        },
+      );
+      const set9 = correlator.sendCall(
+        ws,
+        session,
+        'SetChargingProfile',
+        { profile: 9 },
+        {
+          replaceKey: 'lm:profile:9',
+        },
+      );
+      const clear8 = correlator.sendCall(
+        ws,
+        session,
+        'ClearChargingProfile',
+        {
+          chargingProfileId: 8,
+        },
+        { replaceKey: 'lm:profile:8' },
+      );
+      await expect(set8).rejects.toBeInstanceOf(CommandReplacedError);
+      answerLast(session, ws);
+      await inFlight;
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      expect(frames(ws)[1]?.[2]).toBe('ClearChargingProfile');
+      answerLast(session, ws);
+      await clear8;
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(3));
+      answerLast(session, ws);
+      await set9;
+      expect(sentPayloads(ws)).toEqual([
+        { type: 'OnIdle' },
+        { chargingProfileId: 8 },
+        { profile: 9 },
+      ]);
+    });
+
+    it('Q2: never replaces a keyed CALL already sent; the newer one queues behind it', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const first = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:1',
+      });
+      const second = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2), {
+        replaceKey: 'lm:1',
+      });
+      expect(ws.send).toHaveBeenCalledTimes(1);
+      answerLast(session, ws);
+      await expect(first).resolves.toEqual({ status: 'Accepted' });
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      expect(sentPayloads(ws)).toEqual([limit(1), limit(2)]);
+      answerLast(session, ws);
+      await expect(second).resolves.toEqual({ status: 'Accepted' });
+    });
+
+    it('Q2: different keys (EVSE, purpose, profile id) never replace each other', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const keys = [
+        'lm:1:TxDefaultProfile:1000000002',
+        'lm:2:TxDefaultProfile:1000000002',
+        'lm:1:TxProfile:1000000002',
+        'lm:1:TxDefaultProfile:1000000003',
+      ];
+      const calls = keys.map((replaceKey, i) =>
+        correlator.sendCall(ws, session, 'SetChargingProfile', limit(i), { replaceKey }),
+      );
+      answerLast(session, ws);
+      await inFlight;
+      for (let i = 0; i < keys.length; i += 1) {
+        await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(i + 2));
+        answerLast(session, ws);
+        await expect(calls[i]).resolves.toEqual({ status: 'Accepted' });
+      }
+      expect(sentPayloads(ws).slice(1)).toEqual(keys.map((_, i) => limit(i)));
+    });
+
+    it('Q3: sends every keyed CALL of a 48 s round at 3 s per answer, none dropped at 30 s', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const outcomes: string[] = [];
+      const calls = Array.from({ length: 16 }, (_, i) => {
+        const call = correlator.sendCall(ws, session, 'SetChargingProfile', limit(i), {
+          replaceKey: `lm:${String(i + 1)}`,
+        });
+        call.then(
+          () => outcomes.push(`ok ${String(i)}`),
+          (err: unknown) => outcomes.push(`err ${String(i)} ${(err as Error).name}`),
+        );
+        return call;
+      });
+      for (let i = 0; i < 16; i += 1) {
+        await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(i + 1));
+        await vi.advanceTimersByTimeAsync(3_000);
+        answerLast(session, ws);
+        await settle();
+      }
+      await Promise.all(calls);
+      expect(ws.send).toHaveBeenCalledTimes(16);
+      expect(outcomes.filter((o) => o.startsWith('err'))).toEqual([]);
+    });
+
+    it('Q3: an unkeyed CALL queued 30 s still rejects with CommandQueueTimeoutError, as before', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const first = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const unanswered = correlator.sendCall(ws, session, 'GetLocalListVersion', {});
+      const unansweredCheck = expect(unanswered).rejects.toBeInstanceOf(CommandTimeoutError);
+      const queued = correlator.sendCall(ws, session, 'ClearCache', {});
+      const check = expect(queued).rejects.toBeInstanceOf(CommandQueueTimeoutError);
+      // A keyed CALL queued at the same time is not dropped by its age.
+      const keyed = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:1',
+      });
+      // The response timeout of the unanswered CALL ends the queued limit too (Q5).
+      const keyedCheck = expect(keyed).rejects.toBeInstanceOf(CommandQueueTimeoutError);
+      answerLast(session, ws);
+      await first;
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(ws.send).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await check;
+      await unansweredCheck;
+      await keyedCheck;
+      expect(frames(ws).map((f) => f[2])).toEqual(['Reset', 'GetLocalListVersion']);
+    });
+
+    it('Q4: an unkeyed CALL goes ahead of queued keyed ones; each kind stays FIFO', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const k1 = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:1',
+      });
+      const k2 = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2), {
+        replaceKey: 'lm:2',
+      });
+      const u1 = correlator.sendCall(ws, session, 'RequestStopTransaction', { transactionId: 'a' });
+      const u2 = correlator.sendCall(ws, session, 'ClearCache', {});
+      const all = [inFlight, u1, u2, k1, k2];
+      for (let i = 0; i < all.length; i += 1) {
+        await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(i + 1));
+        answerLast(session, ws);
+        await all[i];
+      }
+      expect(frames(ws).map((f) => f[2])).toEqual([
+        'Reset',
+        'RequestStopTransaction',
+        'ClearCache',
+        'SetChargingProfile',
+        'SetChargingProfile',
+      ]);
+      expect(sentPayloads(ws).slice(3)).toEqual([limit(1), limit(2)]);
+    });
+
+    it('Q5: a response timeout rejects every queued keyed CALL; a queued unkeyed CALL keeps its own 30 s', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const inFlightCheck = expect(inFlight).rejects.toBeInstanceOf(CommandTimeoutError);
+      const keyed = [1, 2].map((n) =>
+        correlator.sendCall(ws, session, 'SetChargingProfile', limit(n), {
+          replaceKey: `lm:${String(n)}`,
+        }),
+      );
+      const keyedChecks = keyed.map((k) =>
+        expect(k).rejects.toBeInstanceOf(CommandQueueTimeoutError),
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      const unkeyed = correlator.sendCall(ws, session, 'ClearCache', {});
+      await vi.advanceTimersByTimeAsync(10_000);
+      await inFlightCheck;
+      await Promise.all(keyedChecks);
+      // The unkeyed CALL (queued 10 s) is sent once the timed out CALL releases the lane.
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      expect(frames(ws)[1]?.[2]).toBe('ClearCache');
+      answerLast(session, ws);
+      await expect(unkeyed).resolves.toEqual({ status: 'Accepted' });
+    });
+
+    it('Q6: clearPending rejects queued keyed and unkeyed CALLs; onSend runs only for CALLs sent', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const sent: string[] = [];
+      const onSend = (name: string) => (): void => {
+        sent.push(name);
+      };
+      const inFlight = correlator.sendCall(ws, session, 'Reset', {}, { onSend: onSend('reset') });
+      const replacedCall = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:1',
+        onSend: onSend('replaced'),
+      });
+      const replacedCheck = expect(replacedCall).rejects.toBeInstanceOf(CommandReplacedError);
+      const keyed = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2), {
+        replaceKey: 'lm:1',
+        onSend: onSend('keyed'),
+      });
+      const unkeyed = correlator.sendCall(
+        ws,
+        session,
+        'ClearCache',
+        {},
+        { onSend: onSend('unkeyed') },
+      );
+      const checks = [inFlight, keyed, unkeyed].map((c) =>
+        expect(c).rejects.toThrow('Connection closed'),
+      );
+      correlator.clearPending(session);
+      await Promise.all(checks);
+      await replacedCheck;
+      expect(sent).toEqual(['reset']);
+    });
+
+    it('I9: holds at most one queued CALL per key after many replacements', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', {});
+      const calls = Array.from({ length: 10 }, (_, i) =>
+        correlator.sendCall(ws, session, 'SetChargingProfile', limit(i), { replaceKey: 'lm:1' }),
+      );
+      for (const c of calls.slice(0, -1)) {
+        await expect(c).rejects.toBeInstanceOf(CommandReplacedError);
+      }
+      answerLast(session, ws);
+      await inFlight;
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      answerLast(session, ws);
+      await expect(calls.at(-1)).resolves.toEqual({ status: 'Accepted' });
+      await settle();
+      expect(ws.send).toHaveBeenCalledTimes(2);
+      expect(sentPayloads(ws)[1]).toEqual(limit(9));
+    });
+
+    it('no key at all: FIFO, the 30 s queue drop and the response timeout behave as before', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const a = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1));
+      const b = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2));
+      const c = correlator.sendCall(ws, session, 'SetChargingProfile', limit(3));
+      const bCheck = expect(b).rejects.toBeInstanceOf(CommandTimeoutError);
+      const cCheck = expect(c).rejects.toBeInstanceOf(CommandQueueTimeoutError);
+      answerLast(session, ws);
+      await a;
+      await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(2));
+      expect(sentPayloads(ws)).toEqual([limit(1), limit(2)]);
+      // b goes unanswered: it times out at 30 s from its send; c, queued 30 s, is dropped unsent.
+      await vi.advanceTimersByTimeAsync(30_000);
+      await bCheck;
+      await cCheck;
+      expect(ws.send).toHaveBeenCalledTimes(2);
     });
   });
 });

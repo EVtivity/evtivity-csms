@@ -5,65 +5,31 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Power, PowerOff, RotateCcw, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { IdText } from '@/components/ui/id-text';
 import { useToast } from '@/components/ui/toast';
+import { CopyableId } from '@/components/copyable-id';
+import { DisableButton } from '@/components/disable-button';
+import { EditButton } from '@/components/edit-button';
+import { EnableButton } from '@/components/enable-button';
+import { RemoveButton } from '@/components/remove-button';
 import { DisabledWithReason } from '@/components/sim/DisabledWithReason';
-import { SimProviderStatusCard } from '@/components/sim/SimProviderStatusCard';
-import { SimRefreshCard } from '@/components/sim/SimRefreshCard';
-import {
-  providerName,
-  resetSuccessKey,
-  simErrorMessage,
-  simKey,
-} from '@/components/sim/sim-connectivity';
-import type { SimRefreshController } from '@/components/sim/use-sim-refresh';
+import { providerName, simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
-import { SimEditForm } from './SimEditForm';
+import { SimEditDialog } from './SimEditDialog';
 import type { SimDetailData } from './sim-detail';
 
-interface SimDetailsTabProps {
-  sim: SimDetailData;
-  controller: SimRefreshController;
-  timezone: string;
-}
-
 /**
- * The SIM, its CSMS status (Deactivate, Reactivate, Delete), the Refresh of
- * its provider data, the provider status and the label, notes and IMSI form.
+ * The SIM's own record: ICCID, IMSI, label, notes, CSMS status, provider and
+ * provider SIM ID, with the header actions Deactivate (or Reactivate), Edit
+ * (the label, notes and IMSI dialog) and Delete. The provider data lives on
+ * the Provider Data tab.
  */
 export function SimDetailsTab({
-  sim,
-  controller,
-  timezone,
-}: SimDetailsTabProps): React.JSX.Element {
-  const { t } = useTranslation();
-  const canWrite = useHasPermission('sims:write');
-  const inactiveReason = sim.status === 'inactive' ? t('sims.detail.inactiveReason') : null;
-
-  return (
-    <div className="space-y-6">
-      <SimInfoCard sim={sim} timezone={timezone} />
-      <SimRefreshCard
-        controller={controller}
-        title={t('sims.detail.refreshTitle')}
-        hint={t('sims.detail.refreshHint')}
-        disabledReason={inactiveReason}
-      />
-      <SimProviderCard sim={sim} controller={controller} timezone={timezone} />
-      {canWrite && <SimEditForm sim={sim} />}
-    </div>
-  );
-}
-
-function SimInfoCard({
   sim,
   timezone,
 }: {
@@ -74,12 +40,14 @@ function SimInfoCard({
   const { toast } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  // Deactivate, Reactivate and Delete reach SIMs of every site: all-site access.
+  // Edit needs sims:write; Deactivate, Reactivate and Delete reach SIMs of every
+  // site, so they also need all-site access.
   const canWrite = useHasPermission('sims:write');
   const allSites = useHasAllSiteAccess();
   const canManage = canWrite && allSites;
   const [statusOpen, setStatusOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const active = sim.status === 'active';
   const na = t('common.na');
 
@@ -118,56 +86,61 @@ function SimInfoCard({
   });
 
   const statusLabel = active ? t('sims.detail.deactivate') : t('sims.detail.reactivate');
+  const statusAction = active
+    ? t('sims.detail.actions.deactivate')
+    : t('sims.detail.actions.reactivate');
+  const openStatus = (): void => {
+    setStatusOpen(true);
+  };
   const deleteButton = (
-    <Button
-      variant="destructive"
-      className="gap-1.5"
+    <RemoveButton
+      label={t('common.delete')}
       disabled={sim.attachment != null}
       onClick={() => {
         setDeleteOpen(true);
       }}
-    >
-      <Trash2 className="h-4 w-4" />
-      {t('sims.detail.delete')}
-    </Button>
+    />
   );
 
   return (
     <TabPanel
-      title={t('sims.detail.tabs.details')}
+      title={t('common.details')}
       actions={
-        canManage ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant={active ? 'outline' : 'default'}
-              className="gap-1.5"
+        canWrite ? (
+          <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
+            {canManage &&
+              (active ? (
+                <DisableButton label={statusAction} onClick={openStatus} />
+              ) : (
+                <EnableButton label={statusAction} onClick={openStatus} />
+              ))}
+            <EditButton
+              label={t('common.edit')}
               onClick={() => {
-                setStatusOpen(true);
+                setEditOpen(true);
               }}
-            >
-              {active ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
-              {statusLabel}
-            </Button>
-            {sim.attachment != null ? (
-              <DisabledWithReason
-                reason={t('sims.detail.deleteAttachedReason')}
-                testId="sim-delete-disabled"
-              >
-                {deleteButton}
-              </DisabledWithReason>
-            ) : (
-              deleteButton
-            )}
+            />
+            {canManage &&
+              (sim.attachment != null ? (
+                <DisabledWithReason
+                  reason={t('sims.detail.deleteAttachedReason')}
+                  testId="sim-delete-disabled"
+                >
+                  {deleteButton}
+                </DisabledWithReason>
+              ) : (
+                deleteButton
+              ))}
           </div>
         ) : undefined
       }
     >
       <DescriptionList>
         <DescriptionItem label={t('sims.detail.iccid')}>
-          <IdText value={sim.iccid} />
+          <CopyableId id={sim.iccid} />
         </DescriptionItem>
         <DescriptionItem label={t('sims.detail.imsi')}>
-          {sim.imsi == null ? na : <IdText value={sim.imsi} />}
+          {sim.imsi == null ? na : <CopyableId id={sim.imsi} />}
         </DescriptionItem>
         <DescriptionItem label={t('sims.detail.label')}>
           <span className="wrap-anywhere">{sim.label ?? na}</span>
@@ -201,7 +174,7 @@ function SimInfoCard({
           {sim.provider == null ? na : providerName(sim.provider)}
         </DescriptionItem>
         <DescriptionItem label={t('sims.detail.providerRef')}>
-          {sim.providerRef == null ? na : <IdText value={sim.providerRef} />}
+          {sim.providerRef == null ? na : <CopyableId id={sim.providerRef} />}
         </DescriptionItem>
         <DescriptionItem label={t('sims.detail.created')}>
           {formatDateTime(sim.createdAt, timezone)}
@@ -234,108 +207,7 @@ function SimInfoCard({
           return false;
         }}
       />
+      {canWrite && <SimEditDialog sim={sim} open={editOpen} onOpenChange={setEditOpen} />}
     </TabPanel>
-  );
-}
-
-function SimProviderCard({ sim, controller, timezone }: SimDetailsTabProps): React.JSX.Element {
-  const { t } = useTranslation();
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-  const canWrite = useHasPermission('sims:write');
-  const [resetOpen, setResetOpen] = useState(false);
-  const inactive = sim.status === 'inactive';
-
-  const reset = useMutation({
-    mutationFn: () => api.post(`/v1/sims/${sim.id}/network-reset`, {}),
-    onSuccess: (reply) => {
-      setResetOpen(false);
-      toast({ variant: 'success', title: t(resetSuccessKey(reply)) });
-      void queryClient.invalidateQueries({ queryKey: simKey(sim.id) });
-    },
-    onError: (err) => {
-      toast({ variant: 'destructive', title: simErrorMessage(err, t) });
-    },
-  });
-
-  if (sim.provider == null) {
-    const notFound = sim.lookupMissReason === 'not_found';
-    return (
-      <TabPanel title={t('stations.sim.fromProviderTitle')}>
-        <div className="space-y-3 text-center" data-testid="sim-no-provider">
-          <p className="text-sm text-muted-foreground">
-            {notFound ? t('sims.detail.providerNotFound') : t('sims.detail.noProvider')}
-          </p>
-          {notFound && !inactive && (
-            <Button
-              variant="outline"
-              disabled={controller.refresh.isPending}
-              onClick={() => {
-                controller.refreshWithDays(true);
-              }}
-            >
-              {t('stations.sim.lookUpAgain')}
-            </Button>
-          )}
-        </div>
-      </TabPanel>
-    );
-  }
-
-  const canReset = canWrite && sim.capabilities?.networkReset === true;
-  const resetButton = (
-    <Button
-      variant="outline"
-      className="gap-1.5"
-      disabled={inactive}
-      onClick={() => {
-        setResetOpen(true);
-      }}
-    >
-      <RotateCcw className="h-4 w-4" />
-      {t('stations.sim.resetNetwork')}
-    </Button>
-  );
-
-  return (
-    <SimProviderStatusCard
-      provider={sim.provider}
-      capabilities={sim.capabilities}
-      status={sim.lastStatus}
-      statusFetchedAt={sim.statusFetchedAt}
-      network={sim.network}
-      recentAlerts={sim.recentAlerts}
-      showRecentAlerts
-      timezone={timezone}
-      stateLabel={t('sims.detail.providerStatus')}
-      noRecentAlertsLabel={t('sims.detail.noRecentAlerts')}
-      actions={
-        canReset ? (
-          inactive ? (
-            <DisabledWithReason
-              reason={t('sims.detail.inactiveReason')}
-              testId="sim-reset-disabled"
-            >
-              {resetButton}
-            </DisabledWithReason>
-          ) : (
-            resetButton
-          )
-        ) : null
-      }
-    >
-      <ConfirmDialog
-        open={resetOpen}
-        onOpenChange={setResetOpen}
-        title={t('stations.sim.resetNetwork')}
-        description={t('sims.detail.resetDescription')}
-        confirmLabel={t('stations.sim.resetNetwork')}
-        isPending={reset.isPending}
-        onConfirm={() => {
-          reset.mutate();
-          return false;
-        }}
-      />
-    </SimProviderStatusCard>
   );
 }

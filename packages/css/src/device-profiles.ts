@@ -21,6 +21,14 @@ export interface DeviceProfile {
     /** EVSEs 2n-1 and 2n (for evsesPerBox 2) form box n and share currentA per phase. */
     box?: { evsesPerBox: number; currentA: number };
   };
+  connection?: {
+    /**
+     * After a connection loss without a power loss, the device sends
+     * BootNotification on reconnect and keeps its running transactions (the
+     * specification resumes without one).
+     */
+    bootNotificationOnReconnect?: boolean;
+  };
   configuration?: {
     /** Configuration keys the device does not know (left out of GetConfiguration). */
     hiddenKeys?: readonly string[];
@@ -53,9 +61,11 @@ export const DEVICE_PROFILES: Readonly<Record<SimulatorDeviceProfileId, DevicePr
       'GitHub discussion 64, tester report 2026-11-26: ChargePointMaxProfile rejected, TxDefaultProfile at stack level 0 accepted, no smart charging configuration keys, GetCompositeSchedule per connector in A and W (-1 before any profile) and rejected for connector 0',
       'GitHub discussion 64, tester reply 2026-11-26T16:59:09Z (discussioncomment-19928076): TxDefaultProfile at stack level 0 Relative works, at stack level 0 Absolute answered Rejected, at stack level 1 (Relative and Absolute) not working, its answer not stated',
       'GitHub discussion 59: boxes of 2 connectors behind 3 x 32 A fuses',
+      'GitHub issue 76, reporter comment 2026-12-08: after a CSMS restart (no power loss) the master reconnected with a BootNotification (ABL, model 100000002, firmware 2.5, OCPP 1.6), EVSEs 1, 6 and 11 reported Charging and their sessions continued',
       'Untested on the device, left at the specification: ChangeConfiguration of the hidden keys, TxProfile, the answer to TxDefaultProfile at stack level 1 (kept Rejected), W unit on TxDefaultProfile',
     ],
     hardware: { box: { evsesPerBox: 2, currentA: 32 } },
+    connection: { bootNotificationOnReconnect: true },
     configuration: {
       hiddenKeys: [
         'SupportedFeatureProfiles',

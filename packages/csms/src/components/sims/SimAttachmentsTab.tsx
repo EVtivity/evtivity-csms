@@ -5,10 +5,12 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Link2, ShieldCheck, Unlink } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { AttachButton } from '@/components/attach-button';
+import { VerifyButton } from '@/components/verify-button';
+import { DetachButton } from '@/components/detach-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -120,17 +122,13 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
   });
 
   const attachButton = (
-    <Button
-      variant="outline"
-      className="gap-1.5"
+    <AttachButton
+      label={t('sims.detail.attachments.attach')}
       disabled={sim.status === 'inactive'}
       onClick={() => {
         setAttachOpen(true);
       }}
-    >
-      <Link2 className="h-4 w-4" />
-      {t('sims.detail.attachments.attach')}
-    </Button>
+    />
   );
 
   return (
@@ -150,28 +148,20 @@ function CurrentAttachmentCard({ sim, timezone }: SimAttachmentsTabProps): React
               attachButton
             ))}
           {attachment != null && !attachment.confirmed && canAttach && (
-            <Button
-              variant="outline"
-              className="gap-1.5"
+            <VerifyButton
+              label={t('stations.sim.confirmSim')}
               onClick={() => {
                 setConfirmOpen(true);
               }}
-            >
-              <ShieldCheck className="h-4 w-4" />
-              {t('stations.sim.confirmSim')}
-            </Button>
+            />
           )}
           {attachment != null && canWriteSims && (
-            <Button
-              variant="outline"
-              className="gap-1.5"
+            <DetachButton
+              label={t('sims.detail.attachments.detach')}
               onClick={() => {
                 setDetachOpen(true);
               }}
-            >
-              <Unlink className="h-4 w-4" />
-              {t('sims.detail.attachments.detach')}
-            </Button>
+            />
           )}
         </div>
       }

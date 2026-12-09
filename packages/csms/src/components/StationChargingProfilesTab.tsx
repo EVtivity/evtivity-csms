@@ -5,8 +5,11 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { RefreshCw, Upload, Eye, Trash2 } from 'lucide-react';
+import { Eye, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { RefreshButton } from '@/components/refresh-button';
+import { PushButton } from '@/components/push-button';
+import { RemoveButton } from '@/components/remove-button';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -256,22 +259,20 @@ export function StationChargingProfilesTab({
         actions={
           canManageProfiles ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!isOnline || isOcpp16 || isRefreshing}
+              <RefreshButton
+                label={isRefreshing ? t('stations.refreshing') : t('stations.refreshProfiles')}
+                disabled={!isOnline || isOcpp16}
+                isPending={isRefreshing}
                 onClick={() => {
                   refreshMutation.mutate();
                 }}
                 title={isOcpp16 ? t('stations.notSupportedOcpp16') : undefined}
-              >
-                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-                {isRefreshing ? t('stations.refreshing') : t('stations.refreshProfiles')}
-              </Button>
-              <Button variant="outline" size="sm" disabled={!isOnline} onClick={handleOpenPush}>
-                <Upload className="h-4 w-4" />
-                {t('stations.pushChargingProfile')}
-              </Button>
+              />
+              <PushButton
+                label={t('stations.pushChargingProfile')}
+                disabled={!isOnline}
+                onClick={handleOpenPush}
+              />
               <Button
                 variant="outline"
                 size="sm"
@@ -281,18 +282,13 @@ export function StationChargingProfilesTab({
                 <Eye className="h-4 w-4" />
                 {t('stations.viewComposite')}
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
+              <RemoveButton
+                label={t('stations.clearAllProfiles')}
                 disabled={!isOnline}
                 onClick={() => {
                   setClearAllDialogOpen(true);
                 }}
-                className="text-destructive"
-              >
-                <Trash2 className="h-4 w-4" />
-                {t('stations.clearAllProfiles')}
-              </Button>
+              />
             </div>
           ) : undefined
         }

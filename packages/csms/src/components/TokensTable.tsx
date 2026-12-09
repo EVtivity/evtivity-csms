@@ -14,7 +14,6 @@ import {
 } from '@/components/ui/table';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSort } from '@/hooks/use-list-sort';
-import { CopyableId } from '@/components/copyable-id';
 import { formatDate } from '@/lib/timezone';
 import type { ColumnMeta, ColumnVisibility } from '@/lib/column-visibility';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
@@ -180,9 +179,7 @@ export function TokensTable({
                 }}
               >
                 {isVisible('token') && (
-                  <TableCell>
-                    <CopyableId id={token.idToken} variant="table" className="text-link" />
-                  </TableCell>
+                  <TableCell className="font-medium text-link">{token.idToken}</TableCell>
                 )}
                 {isVisible('label') && (
                   <TableCell data-testid="token-label-cell">{token.label ?? ''}</TableCell>

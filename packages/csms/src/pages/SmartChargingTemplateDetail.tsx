@@ -8,12 +8,13 @@ import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
-import { Copy, Upload, Eraser } from 'lucide-react';
 import { EditButton } from '@/components/edit-button';
 import { RemoveButton } from '@/components/remove-button';
 import { SaveButton } from '@/components/save-button';
 import { CancelButton } from '@/components/cancel-button';
 import { Badge } from '@/components/ui/badge';
+import { DuplicateButton } from '@/components/duplicate-button';
+import { PushButton } from '@/components/push-button';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DetailPage } from '@/components/ui/detail-page';
@@ -380,38 +381,26 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
               {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
               {!editing && (
-                <Button
-                  variant="outline"
-                  className="gap-1.5"
+                <DuplicateButton
+                  label={t('common.duplicate')}
                   disabled={duplicateMutation.isPending}
                   onClick={() => {
                     setDuplicateOpen(true);
                   }}
-                >
-                  <Copy className="h-4 w-4" />
-                  {t('common.duplicate')}
-                </Button>
+                />
               )}
-              <Button
-                variant="outline"
-                className="gap-1.5"
+              <PushButton
+                label={t('smartCharging.push')}
                 onClick={() => {
                   setPushOpen(true);
                 }}
-              >
-                <Upload className="h-4 w-4" />
-                {t('smartCharging.push')}
-              </Button>
-              <Button
-                variant="outline"
-                className="gap-1.5 text-destructive hover:text-destructive"
+              />
+              <RemoveButton
+                label={t('smartCharging.clearFromStations')}
                 onClick={() => {
                   setClearOpen(true);
                 }}
-              >
-                <Eraser className="h-4 w-4" />
-                {t('smartCharging.clearFromStations')}
-              </Button>
+              />
               <RemoveButton
                 label={t('common.delete')}
                 onClick={() => {

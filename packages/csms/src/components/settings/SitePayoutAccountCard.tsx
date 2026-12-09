@@ -4,9 +4,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Copy, Mail, Plus, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Copy, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { EmailButton } from '@/components/email-button';
+import { CreateButton } from '@/components/create-button';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/components/ui/clipboard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -227,16 +229,13 @@ export function SitePayoutAccountCard({
   const requirements = view?.details?.requirementsDue ?? [];
 
   const emailButton = (
-    <Button
-      variant="outline"
+    <EmailButton
+      label={t('payments.payoutAccountEmailContact')}
       disabled={siteContactEmail == null}
       onClick={() => {
         setEmailOpen(true);
       }}
-    >
-      <Mail className="h-4 w-4" />
-      {t('payments.payoutAccountEmailContact')}
-    </Button>
+    />
   );
 
   return (
@@ -255,10 +254,7 @@ export function SitePayoutAccountCard({
           <div className="space-y-3">
             <p className="text-muted-foreground">{t('payments.payoutAccountNone')}</p>
             {canWrite && (
-              <Button onClick={openCreate}>
-                <Plus className="h-4 w-4" />
-                {t('payments.payoutAccountCreate')}
-              </Button>
+              <CreateButton label={t('payments.payoutAccountCreate')} onClick={openCreate} />
             )}
           </div>
         ) : (

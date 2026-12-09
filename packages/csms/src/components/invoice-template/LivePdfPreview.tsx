@@ -3,9 +3,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { DownloadButton } from '@/components/download-button';
 import { LoadingState } from '@/components/ui/content-state';
 import { getErrorMessage } from '@/lib/error-message';
 import { describeTemplateCode, templateProblems } from '@/lib/invoice-templates';
@@ -113,10 +112,11 @@ export function LivePdfPreview({ request, onProblems }: Props): React.JSX.Elemen
       <div className="flex flex-wrap items-center gap-2">
         {isUpdating && <Badge variant="info">{t('invoiceTemplates.preview.updating')}</Badge>}
         <div className="flex-1" />
-        <Button type="button" variant="outline" disabled={pdf == null} onClick={download}>
-          <Download className="h-4 w-4" />
-          {t('invoiceTemplates.preview.download')}
-        </Button>
+        <DownloadButton
+          label={t('invoiceTemplates.preview.download')}
+          disabled={pdf == null}
+          onClick={download}
+        />
       </div>
       {error != null && (
         <div className="text-sm text-destructive" role="alert">

@@ -4,7 +4,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, ShieldPlus } from 'lucide-react';
+import { ShieldPlus } from 'lucide-react';
+import { RefreshButton } from '@/components/refresh-button';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -103,19 +104,13 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
         actions={
           canManage ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              <Button
-                variant="outline"
-                size="sm"
+              <RefreshButton
+                label={t('stations.refreshConfigurations')}
+                isPending={queryInstalledMutation.isPending}
                 onClick={() => {
                   queryInstalledMutation.mutate();
                 }}
-                disabled={queryInstalledMutation.isPending}
-              >
-                <RefreshCw
-                  className={`h-4 w-4 ${queryInstalledMutation.isPending ? 'animate-spin' : ''}`}
-                />
-                {t('stations.refreshConfigurations')}
-              </Button>
+              />
               <Button
                 variant="outline"
                 size="sm"

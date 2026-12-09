@@ -90,6 +90,15 @@ describe('TokensTable', () => {
     expect(document.body.textContent).not.toContain('tok_internal_1');
   });
 
+  it('shows the RFID card value as plain text that opens the row, with no copy control', () => {
+    renderTable();
+    const first = screen.getByTestId('token-row-tok_internal_1');
+    const cell = within(first).getByText('RFID-0001');
+    expect(cell.tagName).toBe('TD');
+    expect(cell.className).toContain('text-link');
+    expect(within(first).queryByRole('button')).toBeNull();
+  });
+
   it('names the fleet that owns a card in a Fleet column, linked to the fleet', () => {
     renderTable();
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);

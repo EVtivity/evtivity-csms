@@ -5,13 +5,18 @@ import { Fragment, useEffect, useId, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { CheckCircle, ChevronDown, Download, FileMinus, Mail, Printer } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { BackButton } from '@/components/back-button';
+import { CreditNoteButton } from '@/components/credit-note-button';
+import { DownloadButton } from '@/components/download-button';
+import { EmailButton } from '@/components/email-button';
+import { MarkPaidButton } from '@/components/mark-paid-button';
+import { PrintButton } from '@/components/print-button';
+import { VoidButton } from '@/components/void-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { API_BASE_URL } from '@/lib/config';
 import { DriverInvoice, INVOICE_STATUS_VARIANT } from '@/components/driver/DriverInvoicesTab';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
@@ -127,8 +132,6 @@ function toDatetimeLocal(date: Date): string {
 }
 
 const CREDIT_REASON_MAX = 500;
-/** Header actions wrap and fill the row with 44 px touch targets below `sm`. */
-const HEADER_ACTION_CLASS = 'h-11 grow sm:h-10 sm:grow-0';
 const PAYMENT_REFERENCE_MAX = 200;
 
 /** The invoice PDF, the same file the Download and Print buttons use. */
@@ -429,48 +432,35 @@ export function InvoiceDetail(): React.JSX.Element {
           </div>
         </div>
         <div className="flex flex-wrap items-start gap-2" data-testid="invoice-actions">
-          <Button variant="outline" className={HEADER_ACTION_CLASS} onClick={handlePrint}>
-            <Printer className="mr-2 h-4 w-4" />
-            {t('invoices.print')}
-          </Button>
-          <Button variant="outline" className={HEADER_ACTION_CLASS} onClick={handleDownload}>
-            <Download className="mr-2 h-4 w-4" />
-            {t('invoices.download')}
-          </Button>
+          <PrintButton size="header" label={t('invoices.print')} onClick={handlePrint} />
+          <DownloadButton size="header" label={t('invoices.download')} onClick={handleDownload} />
           {canWrite && (invoice.driverId != null || isFleetInvoice) && (
-            <Button
-              variant="outline"
-              className={HEADER_ACTION_CLASS}
+            <EmailButton
+              size="header"
+              label={t('invoices.resend')}
               onClick={() => {
                 setResendOpen(true);
               }}
-            >
-              <Mail className="mr-2 h-4 w-4" />
-              {t('invoices.resend')}
-            </Button>
+            />
           )}
           {canMarkPaid && (
-            <Button variant="outline" className={HEADER_ACTION_CLASS} onClick={openMarkPaid}>
-              <CheckCircle className="mr-2 h-4 w-4" />
-              {t('invoices.markPaid')}
-            </Button>
+            <MarkPaidButton size="header" label={t('invoices.markPaid')} onClick={openMarkPaid} />
           )}
           {canCredit && (
-            <Button variant="destructive" className={HEADER_ACTION_CLASS} onClick={openCredit}>
-              <FileMinus className="mr-2 h-4 w-4" />
-              {t('invoices.issueCreditNote')}
-            </Button>
+            <CreditNoteButton
+              size="header"
+              label={t('invoices.issueCreditNote')}
+              onClick={openCredit}
+            />
           )}
           {canVoid && (
-            <Button
-              variant="destructive"
-              className={HEADER_ACTION_CLASS}
+            <VoidButton
+              size="header"
+              label={t('invoices.voidInvoice')}
               onClick={() => {
                 setVoidOpen(true);
               }}
-            >
-              {t('invoices.voidInvoice')}
-            </Button>
+            />
           )}
         </div>
       </div>

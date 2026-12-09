@@ -110,7 +110,7 @@ export function DriverTokenCreate(): React.JSX.Element {
             </div>
             <div className="space-y-2">
               <Label htmlFor="tokenType" className="leading-6">
-                {t('tokens.tokenType')}
+                {t('tokens.type')}
               </Label>
               <Select
                 id="tokenType"

@@ -3,8 +3,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DownloadButton } from '@/components/download-button';
 import {
   Dialog,
   DialogContent,
@@ -134,15 +135,12 @@ export function FileViewerDialog({
                 {t('supportCases.previewNotAvailable')}
               </p>
               {downloadUrl != null && (
-                <Button
-                  variant="outline"
+                <DownloadButton
+                  label={t('common.download')}
                   onClick={() => {
                     window.open(downloadUrl, '_blank', 'noopener,noreferrer');
                   }}
-                >
-                  <Download className="h-4 w-4" />
-                  {t('common.download')}
-                </Button>
+                />
               )}
             </div>
           )}
@@ -174,15 +172,12 @@ export function FileViewerDialog({
             </Button>
           </div>
           {downloadUrl != null && (
-            <Button
-              variant="outline"
+            <DownloadButton
+              label={t('common.download')}
               onClick={() => {
                 window.open(downloadUrl, '_blank', 'noopener,noreferrer');
               }}
-            >
-              <Download className="h-4 w-4" />
-              {t('common.download')}
-            </Button>
+            />
           )}
         </DialogFooter>
       </DialogContent>

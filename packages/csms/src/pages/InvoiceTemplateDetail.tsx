@@ -5,12 +5,13 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Archive, ArchiveRestore, Star } from 'lucide-react';
+import { Archive, ArchiveRestore } from 'lucide-react';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { LoadingLogo } from '@/components/loading-logo';
 import { TemplateBadges } from '@/components/invoice-template/TemplateBadges';
 import { TemplateEditor } from '@/components/invoice-template/TemplateEditor';
+import { MakeDefaultButton } from '@/components/make-default-button';
 import { Button } from '@/components/ui/button';
 import { DetailPage } from '@/components/ui/detail-page';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -75,17 +76,14 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
         canMakeDefault || canArchive || canRestore ? (
           <>
             {canMakeDefault && (
-              <Button
+              <MakeDefaultButton
                 size="header"
-                variant="outline"
+                label={t('invoiceTemplates.makeDefault')}
                 disabled={action.isPending}
                 onClick={() => {
                   action.mutate('default');
                 }}
-              >
-                <Star className="h-4 w-4" />
-                {t('invoiceTemplates.makeDefault')}
-              </Button>
+              />
             )}
             {canArchive && (
               <Button

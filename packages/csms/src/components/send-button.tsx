@@ -9,17 +9,20 @@ interface SendButtonProps {
   type?: 'button' | 'submit';
   label: string;
   onClick: () => void;
+  /** `default` (the brand blue) when it is the main action of its area, else `outline`. */
+  variant?: 'default' | 'outline';
   disabled?: boolean;
 }
 
 export function SendButton({
   label,
   onClick,
+  variant = 'default',
   disabled,
   type = 'button',
 }: SendButtonProps): React.JSX.Element {
   return (
-    <Button type={type} className="gap-1.5" disabled={disabled} onClick={onClick}>
+    <Button type={type} variant={variant} className="gap-1.5" disabled={disabled} onClick={onClick}>
       <Send className="h-4 w-4" />
       {label}
     </Button>

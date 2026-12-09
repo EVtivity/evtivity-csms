@@ -3,9 +3,10 @@
 
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Download } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { DownloadButton } from '@/components/download-button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -67,10 +68,7 @@ export function RecoveryCodesDisplay({
       </ul>
       <div className="flex flex-wrap gap-2">
         <CopyButton value={codes.join('\n')} text={t('profile.recoveryCodesCopy')} size="default" />
-        <Button type="button" variant="outline" onClick={download}>
-          <Download className="h-4 w-4" />
-          {t('profile.recoveryCodesDownload')}
-        </Button>
+        <DownloadButton label={t('profile.recoveryCodesDownload')} onClick={download} />
         <Button onClick={onDone}>{t('profile.recoveryCodesDone')}</Button>
       </div>
     </div>

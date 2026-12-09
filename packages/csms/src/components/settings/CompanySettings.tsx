@@ -4,7 +4,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Upload } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   DEFAULT_CURRENCY,
@@ -35,7 +34,7 @@ import { CountrySelect } from '@/components/ui/country-select';
 import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { LanguageSelect } from '@/components/ui/language-select';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
-import { Button } from '@/components/ui/button';
+import { UploadButton } from '@/components/upload-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -398,17 +397,13 @@ export function CompanySettings({
                 <p className="text-sm text-muted-foreground">{t('settings.noLogo')}</p>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
+                <UploadButton
+                  label={t('settings.uploadLogo')}
                   onClick={() => {
                     logoInputRef.current?.click();
                   }}
                   disabled={logoUploadMutation.isPending}
-                >
-                  <Upload className="h-4 w-4" />
-                  {t('settings.uploadLogo')}
-                </Button>
+                />
               </div>
             </div>
             <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
@@ -456,17 +451,13 @@ export function CompanySettings({
               <p className="text-sm text-muted-foreground">{t('settings.noIcon')}</p>
             )}
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
+              <UploadButton
+                label={t('settings.uploadSvg')}
                 onClick={() => {
                   fileInputRef.current?.click();
                 }}
                 disabled={uploadMutation.isPending}
-              >
-                <Upload className="h-4 w-4" />
-                {t('settings.uploadSvg')}
-              </Button>
+              />
             </div>
             <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
           </div>
@@ -496,17 +487,13 @@ export function CompanySettings({
                 <p className="text-sm text-muted-foreground">{t('settings.noFavicon')}</p>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
+                <UploadButton
+                  label={t('settings.uploadFavicon')}
                   onClick={() => {
                     faviconInputRef.current?.click();
                   }}
                   disabled={faviconUploadMutation.isPending}
-                >
-                  <Upload className="h-4 w-4" />
-                  {t('settings.uploadFavicon')}
-                </Button>
+                />
               </div>
             </div>
             <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
@@ -535,17 +522,13 @@ export function CompanySettings({
                 <p className="text-sm text-muted-foreground">{t('settings.noOgImage')}</p>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
+                <UploadButton
+                  label={t('settings.uploadOgImage')}
                   onClick={() => {
                     ogImageInputRef.current?.click();
                   }}
                   disabled={ogImageUploadMutation.isPending}
-                >
-                  <Upload className="h-4 w-4" />
-                  {t('settings.uploadOgImage')}
-                </Button>
+                />
               </div>
             </div>
             <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>

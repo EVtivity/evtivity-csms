@@ -12,9 +12,12 @@ import {
   belowFloorsKw,
   breachInputs,
   breachWindowOpen,
+  pauseHeldInForce,
   pauseInForceAtMs,
+  pauseShortfalls,
   retryCreditCapKw,
   chooseSessionEnds,
+  computeHierarchicalAllocation,
   cutsBeforeRaises,
   decidePauses,
   idleLimits,
@@ -24,10 +27,14 @@ import {
   pauseRecords,
   pauseVerdict,
   raisesHeldBesideUnfollowed,
+  reservedStationLimitsKw,
+  sessionFloorsKw,
+  shortfalls,
   stopReservationsKw,
   stopResendDue,
   withinFloor,
   withoutPausedSessions,
+  type Shortfall,
 } from '../load-management-rules.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
@@ -120,6 +127,12 @@ describe('R2 sharing: a paused session takes no share', () => {
   });
 });
 
+/** A circuit shortfall at each station (R3). */
+const at = (...ids: string[]): Shortfall[] =>
+  ids.map((stationDbId) => ({ stationDbId, unitId: null }));
+/** The two views of a shortfall: the same short stations in each. */
+const views = (ids: string[]) => ({ capacity: at(...ids), send: at(...ids) });
+
 describe('R3 too many cars', () => {
   const low = station('low', {
     loadPriority: 1,
@@ -131,16 +144,16 @@ describe('R3 too many cars', () => {
   });
 
   it('pauses the lowest priority first, then the session that started last', () => {
-    const pick = nextPause([low, high], new Set(['high']), new Set(), new Set());
+    const pick = nextPause([low, high], at('high'), new Set(), new Set());
     expect(pick?.session.sessionId).toBe('low-2');
-    const second = nextPause([low, high], new Set(['high']), new Set(), new Set(['low-2']));
+    const second = nextPause([low, high], at('high'), new Set(), new Set(['low-2']));
     expect(second?.session.sessionId).toBe('low-1');
   });
 
   it('breaks a start time tie by the higher station id', () => {
     const a = station('a', { sessions: [session('a-1', '2026-11-27T08:00:00Z')] });
     const b = station('b', { sessions: [session('b-1', '2026-11-27T08:00:00Z')] });
-    expect(nextPause([a, b], new Set(['a']), new Set(), new Set())?.station.id).toBe('b');
+    expect(nextPause([a, b], at('a'), new Set(), new Set())?.station.id).toBe('b');
   });
 
   it('pauses only on a circuit with a short station, never at a held station', () => {
@@ -149,8 +162,8 @@ describe('R3 too many cars', () => {
       loadPriority: 0,
       sessions: [session('o-1', '2026-11-27T11:00:00Z')],
     });
-    expect(nextPause([low, other], new Set(['low']), new Set(), new Set())?.station.id).toBe('low');
-    expect(nextPause([low], new Set(['low']), new Set(['low']), new Set())).toBeNull();
+    expect(nextPause([low, other], at('low'), new Set(), new Set())?.station.id).toBe('low');
+    expect(nextPause([low], at('low'), new Set(['low']), new Set())).toBeNull();
   });
 
   it('holds a pause 15 minutes unless a session under its root ended, never one being ended', () => {
@@ -165,16 +178,18 @@ describe('R3 too many cars', () => {
   it('pauses as many sessions as the shortfall needs in one call', async () => {
     // Short until two sessions are paused.
     const shortWith = async (paused: ReadonlySet<string>) =>
-      Promise.resolve(paused.size >= 2 ? new Set<string>() : new Set(['low']));
-    const paused = await decidePauses({
+      Promise.resolve(views(paused.size >= 2 ? [] : ['low']));
+    const decision = await decidePauses({
       strategy: 'equal_share',
       stations: [low, high],
-      held: new Set(),
+      limitCheckHeld: new Set(),
       pauses: [],
       nowMs: NOW,
       shortWith,
+      inForce: () => true,
+      rootOf: () => 'root',
     });
-    expect([...paused]).toEqual(['low-2', 'low-1']);
+    expect([...decision.paused]).toEqual(['low-2', 'low-1']);
   });
 
   it('lifts a held pause in the resume order only while the floors still fit', async () => {
@@ -182,38 +197,43 @@ describe('R3 too many cars', () => {
     const pauses = [pause('low-1', old), pause('high-1', old)];
     // Room for one of the two: the one that fits first is the highest priority.
     const shortWith = async (paused: ReadonlySet<string>) =>
-      Promise.resolve(paused.size === 0 ? new Set(['low']) : new Set<string>());
-    const paused = await decidePauses({
+      Promise.resolve(views(paused.size === 0 ? ['low'] : []));
+    const decision = await decidePauses({
       strategy: 'equal_share',
       stations: [low, high],
-      held: new Set(),
+      limitCheckHeld: new Set(),
       pauses,
       nowMs: NOW,
       shortWith,
+      inForce: () => true,
+      rootOf: () => 'root',
     });
-    expect([...paused]).toEqual(['low-1']);
+    expect([...decision.paused]).toEqual(['low-1']);
   });
 
   it('keeps a pause still in its hold and drops the pause of a session that ended', async () => {
-    const paused = await decidePauses({
+    const decision = await decidePauses({
       strategy: 'equal_share',
       stations: [low],
-      held: new Set(),
+      limitCheckHeld: new Set(),
       pauses: [pause('low-2', NOW - 1_000, { rootSessionIds: ['low-1'] }), pause('gone', NOW)],
       nowMs: NOW,
-      shortWith: async () => Promise.resolve(new Set<string>()),
+      shortWith: async () => Promise.resolve(views([])),
+      inForce: () => true,
+      rootOf: () => 'root',
     });
-    expect([...paused]).toEqual(['low-2']);
+    expect([...decision.paused]).toEqual(['low-2']);
   });
 
   it('records a new pause before its send with the time and the other sessions of its root', () => {
-    const records = pauseRecords([low, high], new Set(['low-2']), [], () => 'root', NOW);
+    const inForce = () => true;
+    const records = pauseRecords([low, high], new Set(['low-2']), [], () => 'root', NOW, inForce);
     expect(records.get('low')).toEqual([
-      { sessionId: 'low-2', pausedAtMs: NOW, rootSessionIds: ['low-1', 'high-1'] },
+      { sessionId: 'low-2', pausedAtMs: NOW, rootSessionIds: ['low-1', 'high-1'], held: true },
     ]);
     // A held pause keeps its time (a crash or restart resends the same pause).
     const held = pause('low-2', NOW - 5_000, { verdict: 'followed' });
-    const kept = pauseRecords([low], new Set(['low-2']), [held], () => 'root', NOW);
+    const kept = pauseRecords([low], new Set(['low-2']), [held], () => 'root', NOW, inForce);
     expect(kept.get('low')).toEqual([held]);
   });
 });
@@ -701,5 +721,181 @@ describe('raises beside a car that may not follow its cut default (R6, R8, revie
       new Map([['em4', { kw: 10, raises: true }]]),
     );
     expect(held.size).toBe(0);
+  });
+});
+
+describe('R3 a reserved Whole-Station Limit station whose floors pass its retry room', () => {
+  // Three 6 A floors on one 230 V phase are 4.14 kW, two are 2.76 kW.
+  interface Site {
+    circuitKw: number;
+    reserved: Map<string, number>;
+    committed: Map<string, number>;
+    might: Map<string, number>;
+  }
+  const node = {
+    unmanagedLoadKw: 0,
+    currentDrawKw: 0,
+    phases: 1,
+    breakerRatingAmps: 500,
+    voltageV: 230,
+    oversubscriptionRatio: 1,
+    phaseConnections: null,
+    phaseLoad: null,
+    perPhaseCapacityKw: null,
+    safetyMarginKw: 0,
+  };
+  const circuit = (kw: number): HierarchyNode => ({
+    ...node,
+    type: 'circuit',
+    id: 'c1',
+    name: 'c1',
+    maxContinuousKw: kw,
+    children: [],
+    stations: [
+      station('ws', {
+        sessions: [
+          session('ws-1', '2026-11-27T08:00:00Z'),
+          session('ws-2', '2026-11-27T09:00:00Z'),
+          session('ws-3', '2026-11-27T10:00:00Z'),
+        ],
+      }),
+      // First in the pause order, on the same circuit, with room of its own.
+      station('other', { loadPriority: 1, sessions: [session('o-1', '2026-11-27T11:00:00Z')] }),
+    ],
+  });
+  const roots = (kw: number): HierarchyNode[] => [
+    {
+      ...node,
+      type: 'panel',
+      id: 'p1',
+      name: 'p1',
+      maxContinuousKw: 100,
+      stations: [],
+      children: [circuit(kw)],
+    },
+  ];
+  const circuitOf = (tree: HierarchyNode[]): HierarchyNode | undefined => tree[0]?.children[0];
+  const fitted = (site: Site, atZero: ReadonlySet<string>) => {
+    const tree = withoutPausedSessions(roots(site.circuitKw), atZero);
+    const allocations = computeHierarchicalAllocation(tree, 'equal_share', site.reserved);
+    const view = {
+      tree,
+      stations: circuitOf(tree)?.stations ?? [],
+      allocations,
+      allowances: [],
+      reservedKw: site.reserved,
+      strategy: 'equal_share' as const,
+      boxedKw: (a: { allocatedKw: number }) => a.allocatedKw,
+      floorsFitBoxes: () => true,
+      shortBoxes: () => [],
+    };
+    return {
+      tree,
+      allocations,
+      short: {
+        capacity: shortfalls({ ...view, roomAtReservation: false }),
+        send: shortfalls({
+          ...view,
+          roomAtReservation: true,
+          committedKw: site.committed,
+          retryBoundKw: site.might,
+        }),
+      },
+    };
+  };
+  const expectOnlyLastWaits = async (site: Site): Promise<void> => {
+    const decision = await decidePauses({
+      strategy: 'equal_share',
+      stations: circuit(site.circuitKw).stations,
+      limitCheckHeld: new Set(),
+      pauses: [],
+      nowMs: NOW,
+      shortWith: async (atZero) => Promise.resolve(fitted(site, atZero).short),
+      inForce: (id) => !site.reserved.has(id),
+      rootOf: () => 'c1',
+    });
+    expect([...decision.paused]).toEqual([]);
+    expect([...decision.waiting]).toEqual(['ws-3']);
+    expect([...decision.records.values()].flat()).toEqual([]);
+    // The retry carries the two floors left, never 0 for all three.
+    const { tree, allocations } = fitted(site, decision.waiting);
+    const retry = reservedStationLimitsKw(
+      tree,
+      'equal_share',
+      site.reserved,
+      allocations,
+      ['ws'],
+      site.committed,
+      site.might,
+    );
+    const two = circuitOf(tree)?.stations.find((s) => s.id === 'ws');
+    expect(two?.sessions?.map((s) => s.sessionId)).toEqual(['ws-1', 'ws-2']);
+    expect(retry.get('ws')).toBeGreaterThanOrEqual(sessionFloorsKw(two as StationPowerInfo) - 1e-9);
+  };
+
+  it('fits the stack level 1 bound: two sessions keep their floors, only the last one waits', async () => {
+    await expectOnlyLastWaits({
+      circuitKw: 100,
+      reserved: new Map([['ws', 22]]),
+      committed: new Map(),
+      might: new Map([['ws', 3.5]]),
+    });
+  });
+
+  it('fits the room left beside what another station might enforce: only the last one waits', async () => {
+    // The other station is allocated 5.8 kW but might still enforce 7 kW: 3 kW are left.
+    await expectOnlyLastWaits({
+      circuitKw: 10,
+      reserved: new Map([['ws', 4.2]]),
+      committed: new Map([['other', 7]]),
+      might: new Map(),
+    });
+  });
+});
+
+describe('R3 the two pause views and the in-force rule live in the rules (review L3)', () => {
+  it('counts unbound EVSE ratings in the boxes only in the send view', () => {
+    const calls: boolean[] = [];
+    pauseShortfalls({
+      tree: [],
+      stations: [station('s1')],
+      allocations: [],
+      allowances: [],
+      reservedKw: new Map(),
+      strategy: 'equal_share',
+      boxedKw: (a) => a.allocatedKw,
+      floorsFitBoxes: () => true,
+      boxesShort: (_s, countUnbound) => {
+        calls.push(countUnbound);
+        return countUnbound ? ['u1'] : [];
+      },
+      committedKw: new Map(),
+      retryBoundKw: new Map(),
+    });
+    expect(calls).toEqual([false, true]);
+  });
+
+  it('names a box short in the send view only, so a session waits there and none pauses', () => {
+    const views = pauseShortfalls({
+      tree: [],
+      stations: [station('s1')],
+      allocations: [],
+      allowances: [],
+      reservedKw: new Map(),
+      strategy: 'equal_share',
+      boxedKw: (a) => a.allocatedKw,
+      floorsFitBoxes: () => true,
+      boxesShort: (_s, countUnbound) => (countUnbound ? ['u1'] : []),
+      committedKw: new Map(),
+      retryBoundKw: new Map(),
+    });
+    expect(views.capacity).toEqual([]);
+    expect(views.send).toEqual([{ stationDbId: 's1', unitId: 'u1' }]);
+  });
+
+  it('holds a new pause only when the station is not reserved and every limit is in force', () => {
+    expect(pauseHeldInForce(false, true)).toBe(true);
+    expect(pauseHeldInForce(true, true)).toBe(false);
+    expect(pauseHeldInForce(false, false)).toBe(false);
   });
 });

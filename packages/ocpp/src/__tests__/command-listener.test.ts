@@ -9,7 +9,11 @@ import {
   clearIssuedCentralTokens,
   isIssuedCentralToken,
 } from '../authorization/issued-central-tokens.js';
-import { CommandQueueTimeoutError, CommandTimeoutError } from '../server/message-correlator.js';
+import {
+  CommandQueueTimeoutError,
+  CommandReplacedError,
+  CommandTimeoutError,
+} from '../server/message-correlator.js';
 import { Ocpp201CommandError } from '../server/ocpp201/to-ocpp201.js';
 
 vi.mock('../protocol/message-types.js', () => ({
@@ -1423,6 +1427,64 @@ describe('CommandListener', () => {
         payload: expect.objectContaining({ notSent: true, timedOut: true }),
       }),
     );
+  });
+
+  // Issue 76 queue fix (Q1, L1): the replace key reaches the dispatcher, and a
+  // CALL a newer limit replaced comes back as replaced, never as a failure or timeout.
+  it('passes the replace key to the dispatcher and reports a replaced limit as replaced', async () => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
+      new CommandReplacedError('SetChargingProfile', 'lm:1:TxDefaultProfile:1000000002'),
+    );
+    await createAndStart();
+    const payload = { evseId: 1, chargingProfile: { id: 1000000002 } };
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-cp-replaced',
+        stationId: 'CS-001',
+        action: 'SetChargingProfile',
+        payload,
+        noQueue: true,
+        replaceKey: 'lm:1:TxDefaultProfile:1000000002',
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        mockPublish.mock.calls.filter(([channel]) => channel === 'ocpp_command_results'),
+      ).toHaveLength(1);
+    });
+    expect(dispatcher.sendVersionAwareCommand).toHaveBeenCalledWith(
+      'CS-001',
+      'SetChargingProfile',
+      payload,
+      expect.objectContaining({ replaceKey: 'lm:1:TxDefaultProfile:1000000002' }),
+    );
+    const result = JSON.parse(
+      mockPublish.mock.calls.find(([channel]) => channel === 'ocpp_command_results')?.[1] ?? '{}',
+    ) as Record<string, unknown>;
+    expect(result).toMatchObject({ commandId: 'cmd-cp-replaced', replaced: true });
+    expect(result).not.toHaveProperty('timedOut');
+    const event = vi
+      .mocked(eventBus.publish)
+      .mock.calls.map(([e]) => e as { eventType: string; payload: Record<string, unknown> })
+      .find((e) => e.eventType === 'command.SetChargingProfile');
+    expect(event?.payload).toMatchObject({ replaced: true, commandId: 'cmd-cp-replaced' });
+    expect(event?.payload).not.toHaveProperty('notSent');
+    expect(event?.payload).not.toHaveProperty('timedOut');
+  });
+
+  it('sends no replace key to the dispatcher for a command without one', async () => {
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({ commandId: 'cmd-reset', stationId: 'CS-001', action: 'Reset', payload: {} }),
+    );
+    await vi.waitFor(() => {
+      expect(dispatcher.sendVersionAwareCommand).toHaveBeenCalled();
+    });
+    const options = dispatcher.sendVersionAwareCommand.mock.calls[0]?.[3] as Record<
+      string,
+      unknown
+    >;
+    expect(options).not.toHaveProperty('replaceKey');
   });
 
   it('publishes an offline SetChargingProfile as not sent with its command id', async () => {

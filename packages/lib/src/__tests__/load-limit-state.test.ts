@@ -5,6 +5,10 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import {
   acceptedLimit,
+  awaitsFollowReading,
+  cutAwaitsFollowReading,
+  followReadingDue,
+  followReadingDueAfter,
   limitCleared,
   limitInBackoff,
   limitMightKw,
@@ -722,5 +726,208 @@ describe('late and lost replies keep the last known EVSE bound (issue 76, owner 
     expect(read(atStart, null, 4_000, false).sessionStartKw).toBeUndefined();
     expect(parseLimitRecord({ ...atStart, sessionStartKw: 'x' }).sessionStartKw).toBeNull();
     expect(parseLimitRecord({ ...atStart }).sessionStartKw).toBe(7);
+  });
+});
+
+describe('D5: a car that followed an accepted limit keeps it as its bound (issue 76, cause C)', () => {
+  const send = (record: LimitRecord, commandId: string, kw: number): LimitRecord =>
+    limitTransition(record, { type: 'send', commandId, kw, evse: true });
+  const accept = (record: LimitRecord, commandId: string, atMs: number): LimitRecord =>
+    limitTransition(record, { type: 'accepted', commandId, atMs });
+  const read = (record: LimitRecord, kw: number | null, atMs: number) =>
+    limitTransition(record, {
+      type: 'read',
+      session: true,
+      reading: kw == null ? null : { kw, atMs },
+      atMs,
+    });
+  // A session that ran through a boot: first read while the record was unknown.
+  const booted = read(limitTransition(acceptedLimit(22), { type: 'boot' }), 9.9, 1_000);
+  const sent8 = accept(send(booted, 'c1', 8.3), 'c1', 2_000);
+
+  it('a session through a boot gets its bound from the first reading that follows', () => {
+    expect(booted.sessionStartKw).toBeNull();
+    // Accepted, no reading since: still no bound (unchanged, the safe side).
+    expect(limitPartKw(sent8)).toBeNull();
+    const followed = read(sent8, 8.2, 3_000);
+    expect(followed.sessionStartKw).toBe(8.3);
+    expect(limitPartKw(followed)).toBe(8.3);
+  });
+
+  it('a raise and a resend of the same value after that do not unbind it', () => {
+    const followed = read(sent8, 8.2, 3_000);
+    const raised = accept(send(followed, 'c2', 16.6), 'c2', 4_000);
+    expect(limitPartKw(raised)).toBe(16.6);
+    const resent = accept(send(followed, 'c3', 8.3), 'c3', 4_000);
+    expect(limitPartKw(resent)).toBe(8.3);
+    // A cut not yet followed still counts at what the EVSE held before.
+    const cut = accept(send(read(raised, 16.5, 5_000), 'c4', 4.1), 'c4', 6_000);
+    expect(limitPartKw(cut)).toBe(16.6);
+    // A car that climbs back above its limit counts at its reading.
+    const climbed = read(resent, 12, 7_000);
+    expect(limitMightKw(climbed)).toBe(12);
+  });
+
+  it('a car above its limit, or read before the acceptance, never earns the bound', () => {
+    const above = read(sent8, 8.3 + 0.7, 3_000);
+    expect(above.sessionStartKw).toBeNull();
+    expect(limitPartKw(above)).toBeNull();
+    const before = read(sent8, 8.2, 1_999);
+    expect(before.sessionStartKw).toBeNull();
+    // Within the tolerance it follows.
+    expect(read(sent8, 8.3 + 0.69, 3_000).sessionStartKw).toBe(8.3);
+  });
+
+  it('a boot drops the bound again, and so does a read with no session', () => {
+    const followed = read(sent8, 8.2, 3_000);
+    const rebooted = limitTransition(followed, { type: 'boot' });
+    expect(rebooted.sessionStartKw).toBeUndefined();
+    const again = accept(send(read(rebooted, 8.2, 4_000), 'c5', 8.3), 'c5', 5_000);
+    expect(limitPartKw(again)).toBeNull();
+    const ended = limitTransition(followed, {
+      type: 'read',
+      session: false,
+      reading: null,
+      atMs: 9_000,
+    });
+    expect(ended.sessionStartKw).toBeUndefined();
+  });
+
+  it('keeps the highest limit the car followed when it later follows a lower one', () => {
+    const raised = read(
+      accept(send(read(sent8, 8.2, 3_000), 'c2', 16.6), 'c2', 4_000),
+      16.5,
+      5_000,
+    );
+    expect(raised.sessionStartKw).toBe(16.6);
+    const cutFollowed = read(accept(send(raised, 'c3', 4.1), 'c3', 6_000), 4, 7_000);
+    expect(cutFollowed.sessionStartKw).toBe(16.6);
+    // A later raise not yet followed counts at least at that bound.
+    expect(limitPartKw(accept(send(cutFollowed, 'c4', 8.3), 'c4', 8_000))).toBe(16.6);
+  });
+});
+
+describe('D8: only a draw near the limit, or a drop to it, earns the session bound (review M1)', () => {
+  const send = (record: LimitRecord, commandId: string, kw: number): LimitRecord =>
+    limitTransition(record, { type: 'send', commandId, kw, evse: true });
+  const accept = (record: LimitRecord, commandId: string, atMs: number): LimitRecord =>
+    limitTransition(record, { type: 'accepted', commandId, atMs });
+  const read = (record: LimitRecord, kw: number, atMs: number) =>
+    limitTransition(record, { type: 'read', session: true, reading: { kw, atMs }, atMs });
+  const boot = (record: LimitRecord): LimitRecord => limitTransition(record, { type: 'boot' });
+
+  it('a 1.6 car in SuspendedEV that reads 0, then resumes at its start default, never earns a bound', () => {
+    // Through a boot, the car suspended: its first read shows 0.
+    const suspended = read(boot(acceptedLimit(22)), 0, 1_000);
+    const atZero = read(accept(send(suspended, 'c1', 0), 'c1', 2_000), 0, 3_000);
+    expect(atZero.sessionStartKw).toBeNull();
+    const raised = accept(send(atZero, 'c2', 4.14), 'c2', 4_000);
+    // Still counted with no bound: its neighbour's raise waits.
+    expect(limitPartKw(raised)).toBeNull();
+    // It resumes at its start default, 32 A: no proof either.
+    const resumed = read(raised, 22.08, 5_000);
+    expect(resumed.sessionStartKw).toBeNull();
+    expect(limitPartKw(resumed)).toBeNull();
+  });
+
+  it('a reading of 0 under a 6 A limit proves nothing; one near 6 A does', () => {
+    const booted = read(boot(acceptedLimit(22)), 4.1, 1_000);
+    const at6 = accept(send(booted, 'c1', 4.14), 'c1', 2_000);
+    expect(read(at6, 0, 3_000).sessionStartKw).toBeNull();
+    expect(read(at6, 4.14 - 0.69, 3_000).sessionStartKw).toBe(4.14);
+    expect(read(at6, 4.14 - 0.7, 3_000).sessionStartKw).toBeNull();
+  });
+
+  it('a car that drew before and comes down to a 0 A limit earns the bound', () => {
+    const drawing = read(boot(acceptedLimit(22)), 9.9, 1_000);
+    const atZero = read(accept(send(drawing, 'c1', 0), 'c1', 2_000), 0, 3_000);
+    expect(atZero.sessionStartKw).toBe(0);
+    // A car that read 0 before as well proves nothing by reading 0 again.
+    const idle = read(boot(acceptedLimit(22)), 0.5, 1_000);
+    expect(read(accept(send(idle, 'c1', 0), 'c1', 2_000), 0, 3_000).sessionStartKw).toBeNull();
+  });
+});
+
+describe('D9: an accepted cut not yet followed asks for a reading', () => {
+  const send = (record: LimitRecord, commandId: string, kw: number): LimitRecord =>
+    limitTransition(record, { type: 'send', commandId, kw, evse: true });
+  const accept = (record: LimitRecord, commandId: string, atMs: number): LimitRecord =>
+    limitTransition(record, { type: 'accepted', commandId, atMs });
+  const read = (record: LimitRecord, kw: number | null, atMs: number, session = true) =>
+    limitTransition(record, {
+      type: 'read',
+      session,
+      reading: kw == null || !session ? null : { kw, atMs },
+      atMs,
+    });
+  // A car charging at 16 A (11 kW) whose session has a bound: it followed its limit.
+  const charging = read(
+    accept(send(read(acceptedLimit(11), 0, 500), 'c1', 11), 'c1', 1_000),
+    10.9,
+    2_000,
+  );
+  const cut = accept(send(charging, 'c2', 4.1), 'c2', 3_000);
+
+  it('asks for a cut that still counts at the limit the EVSE held before', () => {
+    expect(charging.sessionStartKw).toBe(11);
+    expect(limitPartKw(cut)).toBe(11);
+    expect(cutAwaitsFollowReading(cut)).toBe(true);
+    expect(awaitsFollowReading(cut)).toBe(false);
+    expect(followReadingDue(cut, 'c2')).toBe(true);
+  });
+
+  it("asks only for the reply of the record's own send", () => {
+    expect(followReadingDue(cut, 'c1')).toBe(false);
+  });
+
+  it('asks nothing once a reading after the acceptance shows the car follows', () => {
+    const followed = read(cut, 4.0, 3_500);
+    expect(limitPartKw(followed)).toBe(4.1);
+    expect(cutAwaitsFollowReading(followed)).toBe(false);
+    // A reading from before the acceptance proves nothing: it still asks.
+    expect(cutAwaitsFollowReading(read(cut, 4.0, 2_900))).toBe(true);
+  });
+
+  it('asks nothing for a raise or a resend of the same value', () => {
+    const raised = accept(send(charging, 'c3', 16.6), 'c3', 3_000);
+    expect(cutAwaitsFollowReading(raised)).toBe(false);
+    expect(followReadingDue(raised, 'c3')).toBe(false);
+    const resent = accept(send(charging, 'c4', 11), 'c4', 3_000);
+    expect(cutAwaitsFollowReading(resent)).toBe(false);
+  });
+
+  it('asks nothing for an EVSE without a session or a cut not accepted', () => {
+    const idle = accept(send(read(charging, null, 2_500, false), 'c5', 0), 'c5', 3_000);
+    expect(idle.sessionStartKw).toBeUndefined();
+    expect(cutAwaitsFollowReading(idle)).toBe(false);
+    expect(cutAwaitsFollowReading(send(charging, 'c6', 4.1))).toBe(false);
+    expect(cutAwaitsFollowReading(acceptedLimit(4))).toBe(false);
+  });
+
+  it('asks a second time only while no reading since the acceptance proves the cut', () => {
+    // The car still draws its old 11 kW: ask again.
+    expect(followReadingDueAfter(cut, 'c2', { kw: 10.9, atMs: 3_200 }, 9_000)).toBe(true);
+    // It came down to the cut: no second ask.
+    expect(followReadingDueAfter(cut, 'c2', { kw: 4.0, atMs: 3_200 }, 9_000)).toBe(false);
+    // A reading from before the acceptance, or none: ask again.
+    expect(followReadingDueAfter(cut, 'c2', { kw: 4.0, atMs: 2_900 }, 9_000)).toBe(true);
+    expect(followReadingDueAfter(cut, 'c2', null, 9_000)).toBe(true);
+    // Never for another send's reply, never for an EVSE without a session.
+    expect(followReadingDueAfter(cut, 'c1', { kw: 10.9, atMs: 3_200 }, 9_000)).toBe(false);
+    const idle = accept(send(read(charging, null, 2_500, false), 'c5', 0), 'c5', 3_000);
+    expect(followReadingDueAfter(idle, 'c5', { kw: 3, atMs: 3_200 }, 9_000)).toBe(false);
+  });
+
+  it('asks a second time after a boot until a reading earns the session its bound (D6)', () => {
+    const booted = read(limitTransition(acceptedLimit(22), { type: 'boot' }), 9.9, 1_000);
+    const sent = accept(send(booted, 'c8', 8.3), 'c8', 2_000);
+    expect(followReadingDueAfter(sent, 'c8', { kw: 15, atMs: 2_500 }, 9_000)).toBe(true);
+    expect(followReadingDueAfter(sent, 'c8', { kw: 8.2, atMs: 2_500 }, 9_000)).toBe(false);
+  });
+
+  it('asks for a cut from a limit with no bound', () => {
+    const fromUnbound = accept(send(read(UNKNOWN_LIMIT, 10, 500), 'c7', 4.1), 'c7', 1_000);
+    expect(fromUnbound.priorLimitKw).toBeNull();
+    expect(cutAwaitsFollowReading(fromUnbound)).toBe(true);
   });
 });

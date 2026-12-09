@@ -1795,10 +1795,14 @@
       "inactive": "Inactiva"
     },
     "detail": {
+      "actions": {
+        "deactivate": "Desactivar",
+        "reactivate": "Reactivar"
+      },
       "notFound": "SIM no encontrada.",
       "tabs": {
         "details": "Detalles",
-        "sessions": "Sesiones",
+        "providerData": "Datos del proveedor",
         "attachments": "Asignaciones",
         "history": "Historial"
       },
@@ -3205,8 +3209,6 @@
     "type": "Tipo",
     "driver": "Conductor",
     "driverId": "ID de conductor",
-    "tokenValue": "Valor del token",
-    "tokenType": "Tipo de token",
     "noTokensFound": "No se encontraron tokens",
     "noTokens": "Sin tokens",
     "idToken": "Token de ID",

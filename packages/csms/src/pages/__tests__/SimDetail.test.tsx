@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // The SIM page: header, the Details tab (CSMS status apart from the provider
-// status, Refresh, Network Reset, Edit, Deactivate, Reactivate, Delete), the
-// Sessions tab, the Attachments tab and the History tab, each write hidden or
-// disabled as its route requires.
+// status, Deactivate, Reactivate, Edit dialog, Delete), the Provider Data tab
+// (Refresh, provider status, Network Reset, timeline), the Attachments tab and
+// the History tab, each write hidden or disabled as its route requires.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -296,28 +296,79 @@ describe('SimDetail header', () => {
   });
 });
 
+const PROVIDER_TAB = '/sims/sim_1?tab=provider-data';
+
+describe('SimDetail tabs', () => {
+  it('has Details, Provider Data, Attachments and History, and no Sessions tab', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'sims.detail.tabs.details',
+      'sims.detail.tabs.providerData',
+      'sims.detail.tabs.attachments',
+      'sims.detail.tabs.history',
+    ]);
+  });
+
+  it('keeps the provider data off the Details tab', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    expect(screen.queryByRole('button', { name: 'stations.sim.refresh' })).toBeNull();
+    expect(screen.queryByText('sims.detail.providerStatus')).toBeNull();
+    expect(screen.queryByText('stations.sim.timelineTitle')).toBeNull();
+  });
+
+  it('shows Refresh, the provider status and the timeline once each on Provider Data', async () => {
+    renderPage(PROVIDER_TAB);
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    expect(screen.getAllByRole('button', { name: 'stations.sim.refresh' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'stations.sim.customRange' })).toHaveLength(1);
+    expect(screen.getByText('sims.detail.providerStatus')).toBeDefined();
+    expect(screen.getByText('stations.sim.timelineTitle')).toBeDefined();
+    expect(screen.queryByText('sims.detail.csmsStatus')).toBeNull();
+  });
+});
+
 describe('SimDetail Details tab', () => {
-  it('shows the CSMS status and the provider status with distinct labels', async () => {
+  it('shows the CSMS status on Details and the provider status on Provider Data', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
     expect(screen.getByText('sims.detail.csmsStatus')).toBeDefined();
-    expect(screen.getByText('sims.detail.providerStatus')).toBeDefined();
     expect(screen.getByText('sims.csmsStatus.active')).toBeDefined();
+    fireEvent.click(screen.getByRole('tab', { name: 'sims.detail.tabs.providerData' }));
+    expect(await screen.findByText('sims.detail.providerStatus')).toBeDefined();
     expect(screen.getByText('stations.sim.state.suspended')).toBeDefined();
   });
 
-  it('shows the ICCID, IMSI and provider id as copyable ids', async () => {
+  it('shows the ICCID, IMSI and provider id with the shared copyable id', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    const ids = screen.getAllByTestId('id-text').map((el) => el.textContent);
-    expect(ids).toEqual(
-      expect.arrayContaining(['8944500102198304826', '234500000000001', '123456']),
-    );
+    for (const value of ['8944500102198304826', '234500000000001', '123456']) {
+      const id = screen.getByTitle(value);
+      expect(id.closest('button'), value).not.toBeNull();
+    }
+    expect(screen.queryByTestId('id-text')).toBeNull();
+  });
+
+  it('shows the header actions Deactivate, Edit and Delete in that order', async () => {
+    detail = simDetail({ attachment: null });
+    renderPage();
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    const names = ['sims.detail.actions.deactivate', 'common.edit', 'common.delete'];
+    const buttons = names.map((name) => screen.getByRole('button', { name }));
+    for (let i = 1; i < buttons.length; i++) {
+      const prev = buttons[i - 1];
+      const next = buttons[i];
+      if (prev == null || next == null) throw new Error('missing button');
+      expect(prev.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.queryByText('sims.detail.editTitle')).toBeNull();
+    expect(screen.queryByLabelText('sims.detail.label')).toBeNull();
   });
 
   it('refreshes the SIM for the chosen period and shows the provider line only', async () => {
     apiMock.post.mockResolvedValueOnce({ provider: { result: 'ok', sessionsStored: 2 } });
-    renderPage();
+    renderPage(PROVIDER_TAB);
     await screen.findByRole('heading', { name: 'Depot spare' });
     fireEvent.click(screen.getByRole('button', { name: 'stations.sim.refresh' }));
     await waitFor(() => {
@@ -329,7 +380,7 @@ describe('SimDetail Details tab', () => {
 
   it('disables Refresh, Network Reset and Attach with the reason while the SIM is inactive', async () => {
     detail = simDetail({ status: 'inactive', attachment: null });
-    renderPage();
+    renderPage(PROVIDER_TAB);
     await screen.findByRole('heading', { name: 'Depot spare' });
     const refresh = screen.getByRole('button', { name: 'stations.sim.refresh' });
     expect((refresh as HTMLButtonElement).disabled).toBe(true);
@@ -344,7 +395,7 @@ describe('SimDetail Details tab', () => {
   });
 
   it('resets the network after the confirmation', async () => {
-    renderPage();
+    renderPage(PROVIDER_TAB);
     await screen.findByRole('heading', { name: 'Depot spare' });
     fireEvent.click(screen.getByRole('button', { name: 'stations.sim.resetNetwork' }));
     const dialog = screen.getByRole('dialog');
@@ -357,7 +408,10 @@ describe('SimDetail Details tab', () => {
   it('deactivates the SIM after the confirmation', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.deactivate' }));
+    const button = screen.getByRole('button', { name: 'sims.detail.actions.deactivate' });
+    // The shared Deactivate button: destructive, as on the station and payment terminal pages.
+    expect(button.className).toContain('bg-destructive');
+    fireEvent.click(button);
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'sims.detail.deactivate' }));
     await waitFor(() => {
@@ -365,12 +419,16 @@ describe('SimDetail Details tab', () => {
     });
   });
 
-  it('reactivates an inactive SIM after the confirmation', async () => {
+  it('reactivates an inactive SIM after the confirmation, in the same place', async () => {
     detail = simDetail({ status: 'inactive', attachment: null });
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    expect(screen.queryByRole('button', { name: 'sims.detail.deactivate' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.reactivate' }));
+    expect(screen.queryByRole('button', { name: 'sims.detail.actions.deactivate' })).toBeNull();
+    const button = screen.getByRole('button', { name: 'sims.detail.actions.reactivate' });
+    expect(button.className).toContain('bg-success');
+    const edit = screen.getByRole('button', { name: 'common.edit' });
+    expect(button.compareDocumentPosition(edit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(button);
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'sims.detail.reactivate' }));
     await waitFor(() => {
@@ -381,7 +439,7 @@ describe('SimDetail Details tab', () => {
   it('disables Delete with the reason while the SIM is attached', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    const del = screen.getByRole('button', { name: 'sims.detail.delete' });
+    const del = screen.getByRole('button', { name: 'common.delete' });
     expect((del as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('sim-delete-disabled').textContent).toContain(
       'sims.detail.deleteAttachedReason',
@@ -392,7 +450,7 @@ describe('SimDetail Details tab', () => {
     detail = simDetail({ attachment: null });
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'sims.detail.delete' }));
     await waitFor(() => {
@@ -407,14 +465,13 @@ describe('SimDetail Details tab', () => {
     authState.permissions = ['sims:read'];
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    for (const name of [
-      'sims.detail.deactivate',
-      'sims.detail.delete',
-      'stations.sim.resetNetwork',
-      'common.save',
-    ]) {
+    for (const name of ['sims.detail.actions.deactivate', 'common.edit', 'common.delete']) {
       expect(screen.queryByRole('button', { name }), name).toBeNull();
     }
+    cleanup();
+    renderPage(PROVIDER_TAB);
+    await screen.findByRole('heading', { name: 'Depot spare' });
+    expect(screen.queryByRole('button', { name: 'stations.sim.resetNetwork' })).toBeNull();
     // Refresh needs sims:read only.
     expect(screen.getByRole('button', { name: 'stations.sim.refresh' })).toBeDefined();
   });
@@ -424,21 +481,29 @@ describe('SimDetail Details tab', () => {
     detail = simDetail({ attachment: { ...ATTACHMENT, confirmed: true } });
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
-    expect(screen.queryByRole('button', { name: 'sims.detail.deactivate' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'sims.detail.delete' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'stations.sim.resetNetwork' })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'common.save' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'sims.detail.actions.deactivate' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.delete' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'common.edit' })).toBeDefined();
+    fireEvent.click(screen.getByRole('tab', { name: 'sims.detail.tabs.providerData' }));
+    expect(await screen.findByRole('button', { name: 'stations.sim.resetNetwork' })).toBeDefined();
   });
 });
 
-describe('SimDetail Edit form', () => {
+async function openEdit(): Promise<HTMLElement> {
+  renderPage();
+  await screen.findByRole('heading', { name: 'Depot spare' });
+  fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+  return screen.getByRole('dialog', { name: 'sims.detail.editTitle' });
+}
+
+describe('SimDetail Edit dialog', () => {
   it('disables Save until a value changes, and again once it is changed back', async () => {
-    renderPage();
-    await screen.findByRole('heading', { name: 'Depot spare' });
-    const save = screen.getByRole('button', { name: 'common.save' });
+    const dialog = await openEdit();
+    const save = within(dialog).getByRole('button', { name: 'common.save' });
     expect((save as HTMLButtonElement).disabled).toBe(true);
-    const label = screen.getByLabelText('sims.detail.label');
+    const label = within(dialog).getByLabelText('sims.detail.label');
     const loaded = (label as HTMLInputElement).value;
+    expect(loaded).toBe('Depot spare');
     fireEvent.change(label, { target: { value: `${loaded} 2` } });
     expect((save as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(label, { target: { value: loaded } });
@@ -446,27 +511,29 @@ describe('SimDetail Edit form', () => {
   });
 
   it('keeps Save enabled with invalid values, shows field errors only after a submit, and sends nothing then', async () => {
-    renderPage();
-    await screen.findByRole('heading', { name: 'Depot spare' });
-    const imsi = screen.getByLabelText('sims.detail.imsi');
+    const dialog = await openEdit();
+    const imsi = within(dialog).getByLabelText('sims.detail.imsi');
     fireEvent.change(imsi, { target: { value: '12ab' } });
     expect(screen.queryByText('sims.detail.imsiInvalid')).toBeNull();
-    expect(screen.getByText('settings.unsavedChanges')).toBeDefined();
-    const save = screen.getByRole('button', { name: 'common.save' });
+    const save = within(dialog).getByRole('button', { name: 'common.save' });
     expect((save as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(save);
     expect(await screen.findByText('sims.detail.imsiInvalid')).toBeDefined();
     expect(apiMock.patch).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeDefined();
   });
 
-  it('saves the label, notes and IMSI, an emptied field as null', async () => {
-    renderPage();
-    await screen.findByRole('heading', { name: 'Depot spare' });
-    fireEvent.change(screen.getByLabelText('sims.detail.label'), { target: { value: 'Spare 2' } });
-    fireEvent.change(screen.getByLabelText('sims.detail.notes'), { target: { value: '' } });
-    const form = screen.getByLabelText('sims.detail.label').closest('form');
+  it('saves the label, notes and IMSI, an emptied field as null, and closes', async () => {
+    const dialog = await openEdit();
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.label'), {
+      target: { value: 'Spare 2' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.notes'), {
+      target: { value: '' },
+    });
+    const form = within(dialog).getByLabelText('sims.detail.label').closest('form');
     expect(form?.noValidate).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(apiMock.patch).toHaveBeenCalledWith('/v1/sims/sim_1', {
         label: 'Spare 2',
@@ -474,53 +541,54 @@ describe('SimDetail Edit form', () => {
         imsi: '234500000000001',
       });
     });
-  });
-});
-
-describe('SimDetail Edit form, trimmed values', () => {
-  it('shows Saved, not Unsaved Changes, after saving a value with a trailing space', async () => {
-    let saved = detail;
-    apiMock.get.mockImplementation((url: string) =>
-      url === '/v1/sims/sim_1' ? Promise.resolve(saved) : routeGet(url),
-    );
-    apiMock.patch.mockImplementation((_url: string, body: Record<string, unknown>) => {
-      saved = { ...saved, ...body };
-      return Promise.resolve(saved);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
     });
-    renderPage();
-    await screen.findByRole('heading', { name: 'Depot spare' });
-    fireEvent.change(screen.getByLabelText('sims.detail.label'), {
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ title: 'common.saved' }));
+  });
+
+  it('saves a trimmed value', async () => {
+    const dialog = await openEdit();
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.label'), {
       target: { value: 'Depot 3 ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(apiMock.patch).toHaveBeenCalledWith(
         '/v1/sims/sim_1',
         expect.objectContaining({ label: 'Depot 3' }),
       );
     });
-    await waitFor(() => {
-      expect(screen.queryByText('settings.unsavedChanges')).toBeNull();
-    });
-    const save = screen.getByRole('button', { name: 'common.save' });
-    expect((save as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('treats a value that differs only by spaces as unchanged', async () => {
-    renderPage();
-    await screen.findByRole('heading', { name: 'Depot spare' });
-    fireEvent.change(screen.getByLabelText('sims.detail.label'), {
+    const dialog = await openEdit();
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.label'), {
       target: { value: ' Depot spare ' },
     });
-    expect(screen.queryByText('settings.unsavedChanges')).toBeNull();
-    const save = screen.getByRole('button', { name: 'common.save' });
+    const save = within(dialog).getByRole('button', { name: 'common.save' });
     expect((save as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('drops unsaved changes on Cancel and loads the SIM again on the next open', async () => {
+    const dialog = await openEdit();
+    fireEvent.change(within(dialog).getByLabelText('sims.detail.label'), {
+      target: { value: 'Changed' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('sims.detail.label')).toHaveProperty(
+      'value',
+      'Depot spare',
+    );
+    expect(apiMock.patch).not.toHaveBeenCalled();
   });
 });
 
-describe('SimDetail Sessions tab', () => {
+describe('SimDetail Provider Data tab', () => {
   it('reads the SIM timeline', async () => {
-    renderPage('/sims/sim_1?tab=sessions');
+    renderPage(PROVIDER_TAB);
     await screen.findByRole('heading', { name: 'Depot spare' });
     await waitFor(() => {
       expect(
@@ -549,7 +617,7 @@ describe('SimDetail inactive SIM timeline', () => {
           })
         : routeGet(url),
     );
-    renderPage('/sims/sim_1?tab=sessions');
+    renderPage(PROVIDER_TAB);
     const gap = await screen.findByTestId('sim-timeline-gap');
     const fetch = within(gap).getByRole('button', { name: 'stations.sim.fetch' });
     expect((fetch as HTMLButtonElement).disabled).toBe(true);
@@ -566,7 +634,7 @@ describe('SimDetail inactive SIM timeline', () => {
 
 describe('SimDetail no recent alerts', () => {
   it('says no SIM alerts are stored for this SIM, not for a station', async () => {
-    renderPage();
+    renderPage(PROVIDER_TAB);
     await screen.findByRole('heading', { name: 'Depot spare' });
     expect(screen.getByText('sims.detail.noRecentAlerts')).toBeDefined();
     expect(screen.queryByText('stations.sim.noRecentAlerts')).toBeNull();
@@ -691,7 +759,7 @@ describe('SimDetail station tab freshness', () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
     const spy = vi.spyOn(client, 'invalidateQueries');
-    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.deactivate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.actions.deactivate' }));
     fireEvent.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'sims.detail.deactivate' }),
     );
@@ -703,7 +771,7 @@ describe('SimDetail station tab freshness', () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Depot spare' });
     const deleteSpy = vi.spyOn(client, 'invalidateQueries');
-    fireEvent.click(screen.getByRole('button', { name: 'sims.detail.delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
     fireEvent.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'sims.detail.delete' }),
     );

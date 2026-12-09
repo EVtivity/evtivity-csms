@@ -16,6 +16,7 @@ import { DateTimeInput } from '@/components/ui/date-time-input';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { CopyableId } from '@/components/copyable-id';
 import { TokenStatusBadge } from '@/components/token/TokenStatusBadge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -206,7 +207,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
           <form onSubmit={handleSave} noValidate className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="edit-idToken" className="leading-6">
-                {t('tokens.tokenValue')}
+                {t('tokens.token')}
               </Label>
               <Input
                 id="edit-idToken"
@@ -236,7 +237,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-tokenType" className="leading-6">
-                {t('tokens.tokenType')}
+                {t('tokens.type')}
               </Label>
               <Select
                 id="edit-tokenType"
@@ -341,11 +342,13 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
         ) : (
           <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             <div>
-              <dt className="text-muted-foreground">{t('tokens.tokenValue')}</dt>
-              <dd className="font-medium">{token.idToken}</dd>
+              <dt className="text-muted-foreground">{t('tokens.token')}</dt>
+              <dd className="font-medium">
+                <CopyableId id={token.idToken} />
+              </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">{t('tokens.tokenType')}</dt>
+              <dt className="text-muted-foreground">{t('tokens.type')}</dt>
               <dd className="font-medium">{token.tokenType}</dd>
             </div>
             <div>

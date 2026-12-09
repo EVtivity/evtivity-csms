@@ -620,6 +620,9 @@ export class StationSimulator {
   private readonly evseInvalidIdMaxEnergy = new Map<number, number>();
   // EVSEs this station suspended because their AC limit fell below AC_MIN_CURRENT_A
   private readonly evseMinCurrentPaused = new Set<number>();
+  // The limit each EVSE's meter last applied (meterLimit key), so a recheck touches only moved limits
+  private readonly evseAppliedLimits = new Map<number, string>();
+  private limitRecheckTimer: ReturnType<typeof setTimeout> | null = null;
   // Per-EVSE last reported local cost (for RunningCost event dedup)
   private readonly evseLastLocalCost = new Map<number, number>();
 
@@ -1293,6 +1296,10 @@ export class StationSimulator {
     // Stop all meter timers
     for (const [evseId] of this.meterTimers) {
       this.stopMeterLoop(evseId);
+    }
+    if (this.limitRecheckTimer != null) {
+      clearTimeout(this.limitRecheckTimer);
+      this.limitRecheckTimer = null;
     }
     for (const evseId of Array.from(this.txEndedTimers.keys())) {
       this.stopTxEndedSampling(evseId);
@@ -3744,6 +3751,7 @@ export class StationSimulator {
       if (maxOffline == null || profile['invalidAfterOfflineDuration'] !== true) continue;
       if (offlineMs > maxOffline * 1000 && profile['_invalidated'] !== true) {
         this.chargingProfilesCache.set(id, { ...profile, _invalidated: true });
+        this.scheduleLimitRecheck();
       }
     }
   }
@@ -5766,6 +5774,7 @@ export class StationSimulator {
             _setAt: new Date().toISOString(),
             ...(txIdNow != null ? { _transactionId: txIdNow } : {}),
           });
+          this.scheduleLimitRecheck();
         }
 
         return { status: 'Accepted' };
@@ -5796,6 +5805,7 @@ export class StationSimulator {
             .map(([profileId]) => profileId);
           if (matches16.length === 0) return { status: 'Unknown' };
           for (const profileId of matches16) this.chargingProfilesCache.delete(profileId);
+          this.scheduleLimitRecheck();
           console.log(`[${this.config.stationId}] ClearChargingProfile: power limits cleared`);
           return { status: 'Accepted' };
         }
@@ -5828,6 +5838,7 @@ export class StationSimulator {
         }
 
         if (cleared) {
+          this.scheduleLimitRecheck();
           console.log(`[${this.config.stationId}] ClearChargingProfile: power limits cleared`);
           return { status: 'Accepted' };
         }
@@ -9216,7 +9227,11 @@ export class StationSimulator {
     const reboot = this.rebootOnReconnect || this.bootStatus !== 'Accepted';
     this.rebootOnReconnect = false;
     if (!reboot) {
-      await this.resumeAfterConnectionLoss();
+      if (this.deviceProfile?.connection?.bootNotificationOnReconnect === true) {
+        await this.bootAfterConnectionLoss();
+      } else {
+        await this.resumeAfterConnectionLoss();
+      }
       return;
     }
     this.offlineSince = null;
@@ -9448,6 +9463,34 @@ export class StationSimulator {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[${this.config.stationId}] Resume after connection loss failed: ${msg}`);
+    }
+  }
+
+  /**
+   * Connection restored without a reboot on a device that boots anyway
+   * (device profile connection.bootNotificationOnReconnect, ABL eM4 per GitHub
+   * issue 76): BootNotification, then connector 0 and every connector's real
+   * status (Charging where a transaction runs), then the queued messages in
+   * order. The transactions, their ids and meter loops keep running. 1.6
+   * BootNotification carries no reason; the boot is recorded as Unknown.
+   */
+  private async bootAfterConnectionLoss(): Promise<void> {
+    try {
+      await this.updateStationStatus('booting');
+      await this.sendBootNotification('Unknown');
+      // Pending/Rejected: the boot retry timer reports the statuses once Accepted.
+      if (this.bootStatus !== 'Accepted') return;
+      await this.sendChargePointStatus16();
+      for (const evse of this.config.evses) {
+        const current = this.evseConnectorStatus.get(evse.evseId) ?? 'Available';
+        await this.sendStatusNotification(evse.evseId, evse.connectorId, current);
+      }
+      await this.replayOfflineQueue();
+      this.offlineSince = null;
+      this.statusesAtDisconnect = null;
+      await this.updateStationStatus('available');
+    } catch (err) {
+      logger.warn({ err, stationId: this.config.stationId }, 'Boot after connection loss failed');
     }
   }
 
@@ -10061,6 +10104,7 @@ export class StationSimulator {
       clearInterval(timer);
       this.meterTimers.delete(evseId);
     }
+    this.evseAppliedLimits.delete(evseId);
   }
 
   /**
@@ -10667,8 +10711,19 @@ export class StationSimulator {
     gen: MeterValueGenerator,
     idle: boolean,
   ): { belowMinimum: boolean } {
+    return this.applyMeterLimit(evseId, gen, idle, 'tick');
+  }
+
+  /** The limit the EVSE's meter follows now, with a key that changes when any part of it does. */
+  private meterLimit(evseId: number): {
+    belowMinimum: boolean;
+    phases: number;
+    phaseToUse: number | null;
+    carLimitW: number | null;
+    powerLimitW: number | null;
+    key: string;
+  } {
     const { belowMinimum, phases, phaseToUse } = this.evseLimit(evseId);
-    gen.setPhasesInUse(phases, phaseToUse);
     // The car takes at most its own limit; the station limit and its pause rules are unchanged.
     const evse = this.config.evses.find((e) => e.evseId === evseId);
     const car =
@@ -10680,9 +10735,64 @@ export class StationSimulator {
             evse.voltage,
             phases,
           );
-    gen.setCarLimitW(car);
-    gen.tick(idle, belowMinimum ? 0 : this.powerLimitFor(evseId));
-    return { belowMinimum };
+    const powerLimitW = belowMinimum ? 0 : this.powerLimitFor(evseId);
+    return {
+      belowMinimum,
+      phases,
+      phaseToUse,
+      carLimitW: car,
+      powerLimitW,
+      key: [powerLimitW, belowMinimum, phases, phaseToUse, car].map(String).join('|'),
+    };
+  }
+
+  /**
+   * Sets the EVSE's meter to its limit now: `tick` advances the meter one
+   * interval, `draw` only changes the power it draws. An AC limit below 6 A draws nothing.
+   */
+  private applyMeterLimit(
+    evseId: number,
+    gen: MeterValueGenerator,
+    idle: boolean,
+    mode: 'tick' | 'draw',
+    limit = this.meterLimit(evseId),
+  ): { belowMinimum: boolean } {
+    gen.setPhasesInUse(limit.phases, limit.phaseToUse);
+    gen.setCarLimitW(limit.carLimitW);
+    if (mode === 'tick') gen.tick(idle, limit.powerLimitW);
+    else gen.draw(idle, limit.powerLimitW);
+    this.evseAppliedLimits.set(evseId, limit.key);
+    return { belowMinimum: limit.belowMinimum };
+  }
+
+  /**
+   * Applies a changed limit at once, as a charger changes its pilot signal on
+   * accepting a profile: each charging EVSE whose limit moved draws the new
+   * power and pauses or resumes, without advancing its meter. The next periodic
+   * reading shows the new power.
+   */
+  private recheckEvseLimits(): void {
+    for (const evse of this.config.evses) {
+      const evseId = evse.evseId;
+      const gen = this.meterGens.get(evseId);
+      if (gen == null || !this.meterTimers.has(evseId)) continue;
+      if (this.getActiveTransactionSync(evseId) == null) continue;
+      const limit = this.meterLimit(evseId);
+      if (limit.key === this.evseAppliedLimits.get(evseId)) continue;
+      const idle = this.evseIdle.get(evseId) ?? false;
+      const draw = this.applyMeterLimit(evseId, gen, idle, 'draw', limit);
+      this.followMinimumCurrent(evseId, draw.belowMinimum);
+    }
+  }
+
+  /** Rechecks the EVSE limits once the current handler finished, so a reply goes out first. */
+  private scheduleLimitRecheck(): void {
+    if (this.limitRecheckTimer != null) return;
+    this.limitRecheckTimer = setTimeout(() => {
+      this.limitRecheckTimer = null;
+      if (this.destroyed) return;
+      this.recheckEvseLimits();
+    }, 0);
   }
 
   /**
@@ -11225,6 +11335,8 @@ export class StationSimulator {
     // Track in memory for sync access
     this.activeTransactionIds.set(evseId, txId);
     this.stampTxProfiles(evseId, txId);
+    // A new transaction takes its share of the station and box limits from the others.
+    this.scheduleLimitRecheck();
 
     // Mark default tariffs as in use for this transaction (OCPP 2.1 only)
     if (!this.is16) {
@@ -11297,6 +11409,8 @@ export class StationSimulator {
         this.chargingProfilesCache.delete(profileId);
       }
     }
+    // The other transactions get back the share of the station and box limits.
+    this.scheduleLimitRecheck();
 
     try {
       await this.sql`

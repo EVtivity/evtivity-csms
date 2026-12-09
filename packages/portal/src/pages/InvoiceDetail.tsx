@@ -5,9 +5,8 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { DownloadButton } from '@/components/download-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorCard } from '@/components/ui/error-card';
 import { useToast } from '@/components/ui/toast';
@@ -154,31 +153,25 @@ export function InvoiceDetail(): React.JSX.Element {
           {invoice.creditReason != null && invoice.creditReason !== '' && (
             <Row label={t('invoices.reason')} value={invoice.creditReason} />
           )}
-          <Button
-            variant="outline"
-            className="w-full"
+          <DownloadButton
+            label={t('invoices.downloadPdf')}
+            fullWidth
             disabled={downloading}
             onClick={() => {
               void handleDownload(invoice);
             }}
-            data-testid="invoice-download-pdf"
-          >
-            <Download className="mr-2 h-4 w-4" />
-            {t('invoices.downloadPdf')}
-          </Button>
+            testId="invoice-download-pdf"
+          />
           {invoice.einvoiceFormat != null && (
-            <Button
-              variant="outline"
-              className="w-full"
+            <DownloadButton
+              label={t('invoices.downloadEInvoice')}
+              fullWidth
               disabled={downloading}
               onClick={() => {
                 void handleEInvoiceDownload(invoice);
               }}
-              data-testid="invoice-download-einvoice"
-            >
-              <Download className="mr-2 h-4 w-4" />
-              {t('invoices.downloadEInvoice')}
-            </Button>
+              testId="invoice-download-einvoice"
+            />
           )}
         </CardContent>
       </Card>

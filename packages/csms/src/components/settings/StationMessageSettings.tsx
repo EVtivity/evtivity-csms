@@ -6,9 +6,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Info, RotateCcw } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { SaveButton } from '@/components/save-button';
-import { Button } from '@/components/ui/button';
+import { ResetButton } from '@/components/reset-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -728,17 +728,13 @@ export function StationMessageSettings({
                       );
                     }}
                   />
-                  <Button
-                    type="button"
-                    variant="outline"
+                  <ResetButton
+                    label={t('messages.resetToDefault')}
                     onClick={() => {
                       setResetOpen(true);
                     }}
                     disabled={resetMutation.isPending}
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    {t('messages.resetToDefault')}
-                  </Button>
+                  />
                 </div>
               )}
             </div>

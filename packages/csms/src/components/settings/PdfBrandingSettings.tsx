@@ -4,7 +4,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw } from 'lucide-react';
 import {
   MAX_PDF_FOOTER_LENGTH,
   MAX_PDF_FOOTER_LINES,
@@ -16,7 +15,7 @@ import {
 } from '@evtivity/lib/pdf-branding';
 import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
-import { Button } from '@/components/ui/button';
+import { ResetButton } from '@/components/reset-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
 import { Label } from '@/components/ui/label';
@@ -156,18 +155,13 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
                   {t('settings.pdfLogoUpload')}
                 </FileUploadButton>
                 {!isDefaultLogo && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
+                  <ResetButton
+                    label={t('settings.pdfLogoReset')}
                     disabled={!canWrite || logoMutation.isPending}
                     onClick={() => {
                       logoMutation.mutate('');
                     }}
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    {t('settings.pdfLogoReset')}
-                  </Button>
+                  />
                 )}
               </div>
             </div>

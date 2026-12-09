@@ -8,6 +8,7 @@ import {
   unboundEvseDefaults,
   heldForLimitCheck,
   limitReservations,
+  stationLimitsInForce,
 } from './load-limit-reservations.js';
 import { creditMayHold, type AppliedCredit } from './load-limit-credit.js';
 import {
@@ -27,17 +28,18 @@ import {
   breachInputs,
   chooseSessionEnds,
   computeHierarchicalAllocation,
-  connectorFloorsFitBoxes,
   decidePauses,
   evseDefaultLimits,
   type EvseLimitResult,
   holdToBoxes,
   idleLimits,
   onEvseDefaultsMethod,
-  pauseRecords,
+  type PauseShortfalls,
   reservedStationLimitsKw,
   selectSessionPhases,
-  shortStations,
+  shortConnectorBoxes,
+  pauseHeldInForce,
+  pauseShortfalls,
   stopReservationsKw,
   type SessionEndChoice,
   sessionFloorsKw,
@@ -247,18 +249,32 @@ export async function allocateSite(input: {
   const heldStations = new Set(managed.filter((s) => heldForLimitCheck(s)).map((s) => s.id));
   const sessionPlanKw = new Map<string, number>();
   const sessionPreconditioning = new Map<string, PreconditioningWindow>();
-  // Floors a unit box cannot carry count as not fitting: a session there is paused.
-  // Floors a unit box cannot carry count as not fitting: a session there is paused.
+  // Unit boxes that cannot carry their floors: on EVSE defaults each box is its own
+  // node (I3), else the box hold limits the whole station.
   const floorsFitBoxes = (station: StationPowerInfo): boolean =>
-    onEvseDefaultsMethod(station)
-      ? connectorFloorsFitBoxes(station, rates.get(station.id))
-      : boxPlanOf(station).carriesMinimum;
+    onEvseDefaultsMethod(station) || boxPlanOf(station).carriesMinimum;
+  const boxesShort = (station: StationPowerInfo, countUnbound: boolean): readonly string[] =>
+    shortConnectorBoxes(station, rates.get(station.id), { countUnbound });
   const boxedKw = (a: AllocationResult, station: StationPowerInfo): number => {
-    if (onEvseDefaultsMethod(station)) return floorsFitBoxes(station) ? a.allocatedKw : 0;
+    if (onEvseDefaultsMethod(station)) return a.allocatedKw;
     const plan = boxPlanOf(station);
     return holdToBoxes(a, station, plan.capKw ?? undefined, plan.carriesMinimum).allocatedKw;
   };
   const fitStrategy = strategy === 'departure_aware' ? 'equal_share' : strategy;
+  const committedKw = new Map<string, number>();
+  const reservedMightKw = new Map<string, number>();
+  for (const station of managed) {
+    const entry = previousEntries.get(station.id);
+    const storedLimit = storedLimits.get(station.id) ?? null;
+    if (reservedKw.has(station.id)) {
+      // Its retry is a station limit: never above the stack level 1 limit it may hold.
+      const base = baseMightKw(entry, storedLimit);
+      if (base != null) reservedMightKw.set(station.id, base);
+      continue;
+    }
+    const kw = mightEnforceKw(entry, { nowMs, storedLimit });
+    if (kw != null) committedKw.set(station.id, kw);
+  }
   // One allocation with the `paused` sessions taken out, and the stations whose floors do not fit.
   interface Fitted {
     tree: HierarchyNode[];
@@ -266,18 +282,18 @@ export async function allocateSite(input: {
     allocations: AllocationResult[];
     allowances: AllocationResult[];
     fixedKw: Map<string, number>;
-    short: Set<string>;
+    short: PauseShortfalls;
   }
   const fittedBy = new Map<string, Fitted>();
   let firstPass = true;
-  const allocateWith = async (paused: ReadonlySet<string>): Promise<Fitted> => {
-    const key = [...paused].sort().join(',');
+  const allocateWith = async (atZero: ReadonlySet<string>): Promise<Fitted> => {
+    const key = [...atZero].sort().join(',');
     const cached = fittedBy.get(key);
     if (cached != null) return cached;
-    const tree = withoutPausedSessions(hierarchy, paused);
+    const tree = withoutPausedSessions(hierarchy, atZero);
     const stations: StationPowerInfo[] = [];
     managedStations(tree, stations);
-    const allowances = idleLimits(managed, reservedKw, paused);
+    const allowances = idleLimits(managed, reservedKw, atZero);
     const fixedKw = new Map(reservedKw);
     for (const a of allowances) fixedKw.set(a.stationDbId, a.allocatedKw);
     const replan = input.replan === true && firstPass;
@@ -294,7 +310,7 @@ export async function allocateSite(input: {
               sessionPreconditioning,
             })
           : computeHierarchicalAllocation(tree, strategy, fixedKw);
-    const short = shortStations({
+    const short: PauseShortfalls = pauseShortfalls({
       tree,
       stations,
       allocations,
@@ -303,32 +319,54 @@ export async function allocateSite(input: {
       strategy: fitStrategy,
       boxedKw,
       floorsFitBoxes,
+      boxesShort,
+      committedKw,
+      retryBoundKw: reservedMightKw,
     });
     const fitted = { tree, stations, allocations, allowances, fixedKw, short };
     fittedBy.set(key, fitted);
     return fitted;
   };
-  const heldPauses = (previous ?? []).flatMap((e) => e.pauses ?? []);
-  const paused = await decidePauses({
-    stations: managed,
-    held: heldStations,
-    pauses: heldPauses,
-    nowMs,
-    shortWith: async (set) => (await allocateWith(set)).short,
-    strategy: fitStrategy,
-  });
-  const fitted = await allocateWith(paused);
-  const { tree, allowances, fixedKw } = fitted;
-  const treeManaged = fitted.stations;
-  const treeById = new Map(treeManaged.map((s) => [s.id, s]));
   const rootOf = new Map<string, string>();
   for (const root of hierarchy) {
     const under: StationPowerInfo[] = [];
     managedStations([root], under);
     for (const s of under) rootOf.set(s.id, root.id);
   }
+  const heldPauses = (previous ?? []).flatMap((e) => e.pauses ?? []);
+  const decision = await decidePauses({
+    stations: managed,
+    limitCheckHeld: heldStations,
+    pauses: heldPauses,
+    nowMs,
+    shortWith: async (set) => (await allocateWith(set)).short,
+    strategy: fitStrategy,
+    // Every limit record in force (I4); a reserved station never is.
+    inForce: (id) => {
+      const station = byStation.get(id);
+      return (
+        station != null &&
+        pauseHeldInForce(
+          reservedKw.has(id),
+          stationLimitsInForce(
+            station,
+            previousEntries.get(id),
+            nowMs,
+            storedLimits.get(id) ?? null,
+          ),
+        )
+      );
+    },
+    rootOf: (id) => rootOf.get(id) ?? id,
+  });
+  // Every session sent 0 A this cycle: the paused ones and those waiting for a reply (I5).
+  const paused = new Set([...decision.paused, ...decision.waiting]);
+  const fitted = await allocateWith(paused);
+  const { tree, allowances, fixedKw } = fitted;
+  const treeManaged = fitted.stations;
+  const treeById = new Map(treeManaged.map((s) => [s.id, s]));
   const pauses = withPauseVerdicts(
-    pauseRecords(managed, paused, heldPauses, (id) => rootOf.get(id) ?? id, nowMs),
+    decision.records,
     previousEntries,
     byStation,
     // The share each station's limit carries this cycle, its paused sessions left out.
@@ -346,20 +384,6 @@ export async function allocateSite(input: {
   const retryIds = retryStationIds(managed, previous, nowMs, storedLimits, {
     includeCreditHeld: true,
   }).filter((id) => !stopsUnanswered.has(id));
-  const committedKw = new Map<string, number>();
-  const reservedMightKw = new Map<string, number>();
-  for (const station of managed) {
-    const entry = previousEntries.get(station.id);
-    const storedLimit = storedLimits.get(station.id) ?? null;
-    if (reservedKw.has(station.id)) {
-      // Its retry is a station limit: never above the stack level 1 limit it may hold.
-      const base = baseMightKw(entry, storedLimit);
-      if (base != null) reservedMightKw.set(station.id, base);
-      continue;
-    }
-    const kw = mightEnforceKw(entry, { nowMs, storedLimit });
-    if (kw != null) committedKw.set(station.id, kw);
-  }
   const retryLimits = reservedStationLimitsKw(
     tree,
     strategy,

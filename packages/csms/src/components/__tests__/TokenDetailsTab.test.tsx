@@ -275,6 +275,24 @@ describe('TokenDetailsTab expiry and deactivation', () => {
   });
 });
 
+describe('TokenDetailsTab token value', () => {
+  it('shows the value as a copyable id under Token, and the type under Type', () => {
+    renderTab(null);
+    expect(screen.getByText('tokens.token')).toBeDefined();
+    expect(screen.getByText('tokens.type')).toBeDefined();
+    const value = screen.getByTitle('CARD-1');
+    expect(value.closest('button')).not.toBeNull();
+    expect(screen.getByText('ISO14443')).toBeDefined();
+  });
+
+  it('labels the edit fields Token and Type', () => {
+    renderTab(null);
+    fireEvent.click(screen.getByText('common.edit'));
+    expect(screen.getByLabelText('tokens.token')).toHaveProperty('value', 'CARD-1');
+    expect(screen.getByLabelText('tokens.type')).toHaveProperty('value', 'ISO14443');
+  });
+});
+
 describe('TokenDetailsTab label', () => {
   it('leaves the label to the page header and edits it in the form', () => {
     renderTab(null, { label: 'Pool RFID card, fleet 3' });

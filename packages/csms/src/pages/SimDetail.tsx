@@ -16,7 +16,7 @@ import { SimRefreshRangeDialog } from '@/components/sim/SimRefreshCard';
 import { useSimRefresh } from '@/components/sim/use-sim-refresh';
 import { SimAttachmentsTab } from '@/components/sims/SimAttachmentsTab';
 import { SimDetailsTab } from '@/components/sims/SimDetailsTab';
-import { SimSessionsTab } from '@/components/sims/SimSessionsTab';
+import { SimProviderDataTab } from '@/components/sims/SimProviderDataTab';
 import { simDetailKey, type SimDetailData } from '@/components/sims/sim-detail';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useTab } from '@/hooks/use-tab';
@@ -97,7 +97,7 @@ function SimDetailView({ sim }: { sim: SimDetailData }): React.JSX.Element {
   const timezone = useUserTimezone();
   const canReadAudit = useHasPermission('audit:read');
   const [activeTab, setActiveTab] = useTab('details');
-  // One Refresh state for the Details and Sessions tabs: a Refresh moves the timeline window.
+  // The Refresh state of the Provider Data tab lives here, so it survives a tab switch.
   const controller = useSimRefresh({ kind: 'sim', simId: sim.id }, sim);
 
   return (
@@ -114,7 +114,7 @@ function SimDetailView({ sim }: { sim: SimDetailData }): React.JSX.Element {
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('sims.detail.tabs.details')}</TabsTrigger>
-          <TabsTrigger value="sessions">{t('sims.detail.tabs.sessions')}</TabsTrigger>
+          <TabsTrigger value="provider-data">{t('sims.detail.tabs.providerData')}</TabsTrigger>
           <TabsTrigger value="attachments">{t('sims.detail.tabs.attachments')}</TabsTrigger>
           {canReadAudit && (
             <TabsTrigger value="history">{t('sims.detail.tabs.history')}</TabsTrigger>
@@ -122,11 +122,11 @@ function SimDetailView({ sim }: { sim: SimDetailData }): React.JSX.Element {
         </TabsList>
 
         <TabsContent value="details">
-          <SimDetailsTab sim={sim} controller={controller} timezone={timezone} />
+          <SimDetailsTab sim={sim} timezone={timezone} />
         </TabsContent>
 
-        <TabsContent value="sessions">
-          <SimSessionsTab sim={sim} controller={controller} timezone={timezone} />
+        <TabsContent value="provider-data">
+          <SimProviderDataTab sim={sim} controller={controller} timezone={timezone} />
         </TabsContent>
 
         <TabsContent value="attachments">

@@ -539,6 +539,18 @@ export function stationEntryAfterEvent(
             : e,
         );
       }
+      // A boot clears the pauses of the station's sessions: load management decides
+      // again once its limits are in force. A pause judged ignored stays (R4).
+      if (Array.isArray(entry['pauses'])) {
+        const ignored = (entry['pauses'] as unknown[]).filter(
+          (p) =>
+            p != null &&
+            typeof p === 'object' &&
+            (p as Record<string, unknown>)['verdict'] === 'ignored',
+        );
+        if (ignored.length > 0) next['pauses'] = ignored;
+        else delete next['pauses'];
+      }
     }
     return next;
   }

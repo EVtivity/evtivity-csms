@@ -57,9 +57,11 @@ export interface LimitRecord {
    */
   priorLimitKw?: number | null;
   /**
-   * An EVSE limit: the bound in force when the EVSE's session started, kW (null:
-   * no bound), set by the first read that finds the session. A car kept at its
-   * start default (OCPP 1.6 before errata 3.8) never draws above it.
+   * An EVSE limit: the session's bound, kW (null: no bound). The first read that
+   * finds the session sets it to the bound in force then; a reading after an
+   * accepted limit at or below it (within the tolerance) raises it to that limit
+   * for the rest of the session (D5). A car kept at its start default (OCPP 1.6
+   * before errata 3.8) never draws above it.
    */
   sessionStartKw?: number | null;
   /** An EVSE limit: the EVSE's latest meter reading in the limit's terms (kW, all its phases). */
@@ -75,17 +77,24 @@ export interface LimitRecord {
 /** One meter reading of an EVSE, converted to the terms its limit counts in. */
 export interface EvseReading {
   kw: number;
-  /** When the station took it (epoch ms, station clock). */
+  /** When EVtivity received it (epoch ms, `meter_values.created_at`). */
   atMs: number;
 }
 
 /**
- * How long the answer to an EVSE limit send may still come: the OCPP server
- * drops a CALL queued behind an unanswered one after 30 s and gives up on a
- * sent CALL after 30 s, and reports either. Until then the record keeps
- * awaiting its answer, and the same limit is not sent again behind it.
+ * How long the answer to an EVSE limit send may still come. A station's lane
+ * holds at most one keyed CALL per profile (18 on a 16-EVSE master), and the
+ * reading requests of accepted limits go ahead of them: at most one per accepted
+ * limit, two when the first was answered within 6 s. Unkeyed CALLs leave the
+ * queue within 30 s, and the first response timeout drops every queued keyed
+ * CALL. With every answer taking `a` seconds the last limit is answered within
+ * 30 + 55a s (a <= 6 s) or 30 + 37a s: inside 10 minutes while a <= 15 s. A
+ * slower station passes it: its record is then lost and resent in place,
+ * counted at the higher of sent and held. Every end (an answer, a replacement, a
+ * drop, a disconnect) reports a result; this bound only covers a lost one. Until
+ * then the record keeps awaiting its answer and the same limit is not resent.
  */
-export const EVSE_LIMIT_REPLY_BOUND_MS = 65_000;
+export const EVSE_LIMIT_REPLY_BOUND_MS = 10 * 60_000;
 
 /** True while an EVSE limit record awaits an answer that may still come (`EVSE_LIMIT_REPLY_BOUND_MS`). */
 export function evseReplyMayCome(record: LimitRecord, nowMs: number): boolean {
@@ -255,6 +264,57 @@ export function limitPartKw(record: LimitRecord): number | null {
   return Math.max(kw, record.priorLimitKw, record.sessionStartKw ?? 0);
 }
 
+/**
+ * An accepted EVSE limit whose session has no bound yet (it ran through a boot):
+ * a reading after this acceptance at or below the limit gives it one (D5), so the
+ * CSMS asks the station for that reading at once (D6).
+ */
+export function awaitsFollowReading(record: LimitRecord): boolean {
+  return record.state === 'accepted' && record.sessionStartKw === null;
+}
+
+/**
+ * An accepted EVSE limit that cut what the EVSE held before (`priorLimitKw`, or
+ * a prior with no bound) for a session the last read found, while no reading
+ * after the acceptance shows the car follows it: it counts at the prior limit
+ * (R6) and holds the raises beside it, so the CSMS asks for that reading at once (D9).
+ */
+export function cutAwaitsFollowReading(record: LimitRecord): boolean {
+  if (record.state !== 'accepted' || record.sentKw == null) return false;
+  if (record.priorLimitKw === undefined || record.sessionStartKw === undefined) return false;
+  const cut = record.priorLimitKw === null || record.sentKw < record.priorLimitKw;
+  return cut && !followedSinceAccepted(record, record.sentKw);
+}
+
+/**
+ * True when the accepted reply of `commandId` leaves its EVSE record waiting for
+ * a reading the CSMS asks for (D6, D9): only the reply of the record's own send.
+ */
+export function followReadingDue(record: LimitRecord, commandId: string): boolean {
+  return (
+    record.commandId === commandId &&
+    (awaitsFollowReading(record) || cutAwaitsFollowReading(record))
+  );
+}
+
+/**
+ * `followReadingDue` once the EVSE's latest reading is read as a cycle would
+ * read it (`atMs`: now, CSMS time): the second ask (D9) goes out only when no
+ * reading since the acceptance proves the car follows. An EVSE the last read
+ * found no session on asks nothing.
+ */
+export function followReadingDueAfter(
+  record: LimitRecord,
+  commandId: string,
+  reading: EvseReading | null,
+  atMs: number,
+): boolean {
+  if (reading == null || record.sessionStartKw === undefined) {
+    return followReadingDue(record, commandId);
+  }
+  return followReadingDue(readTransition(record, { session: true, reading, atMs }), commandId);
+}
+
 function recordLimitKw(record: LimitRecord): number | null {
   switch (record.state) {
     case 'unknown':
@@ -297,6 +357,23 @@ function readSinceAccepted(record: LimitRecord): boolean {
   );
 }
 
+/**
+ * D8: a reading proves the car follows a limit only when it is near the limit
+ * and shows a draw (not near 0 kW, which a car in SuspendedEV reads under any
+ * limit), or when it came down to the limit from the reading before.
+ */
+function provesFollow(
+  reading: EvseReading,
+  limitKw: number,
+  before: EvseReading | undefined,
+): boolean {
+  if (Math.abs(reading.kw - limitKw) > EVSE_FOLLOW_TOLERANCE_KW) return false;
+  if (reading.kw > EVSE_FOLLOW_TOLERANCE_KW) return true;
+  return (
+    before != null && before.atMs < reading.atMs && before.kw > limitKw + EVSE_FOLLOW_TOLERANCE_KW
+  );
+}
+
 /** The record is accepted and its acceptance was at or before `atMs`. */
 function acceptedBy(record: LimitRecord, atMs: number): boolean {
   return (
@@ -328,6 +405,17 @@ function readTransition(
     // The first read of a session records the bound in force when it started.
     if (record.sessionStartKw === undefined) next.sessionStartKw = limitPartKw(record);
     if (event.reading != null) next.reading = { kw: event.reading.kw, atMs: event.reading.atMs };
+    // A car seen following an accepted limit keeps it as its bound until the session
+    // ends, a boot or an accepted clear: a later send no longer leaves it unbound (D5).
+    const sentKw = next.state === 'accepted' ? next.sentKw : undefined;
+    if (
+      sentKw != null &&
+      event.reading != null &&
+      readSinceAccepted(next) &&
+      provesFollow(event.reading, sentKw, record.reading)
+    ) {
+      next.sessionStartKw = Math.max(next.sessionStartKw ?? sentKw, sentKw);
+    }
   }
   // A read that finds the session but no new reading (the station offline, a
   // meter value not yet sent) keeps the last one: the car may still draw it (R6).

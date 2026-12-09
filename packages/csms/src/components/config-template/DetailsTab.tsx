@@ -5,13 +5,14 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Copy, Upload } from 'lucide-react';
+import { Upload } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
 import { EditButton } from '@/components/edit-button';
 import { PushButton } from '@/components/push-button';
 import { RemoveButton } from '@/components/remove-button';
 import { SaveButton } from '@/components/save-button';
 import { TargetFilterFields, type TargetFilterValue } from '@/components/TargetFilterFields';
+import { DuplicateButton } from '@/components/duplicate-button';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -239,17 +240,13 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
               <EditButton label={t('common.edit')} onClick={startEdit} />
             )}
             {!editing && canManageTemplate && (
-              <Button
-                variant="outline"
-                className="gap-1.5"
+              <DuplicateButton
+                label={t('common.duplicate')}
                 disabled={duplicateMutation.isPending}
                 onClick={() => {
                   setDuplicateOpen(true);
                 }}
-              >
-                <Copy className="h-4 w-4" />
-                {t('common.duplicate')}
-              </Button>
+              />
             )}
             {!editing && canManageTemplate && (
               <PushButton

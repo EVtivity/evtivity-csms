@@ -4,11 +4,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Send, Trash2 } from 'lucide-react';
 import { isUiLanguage, type UiLanguage } from '@evtivity/lib/languages';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage, useSavedToast } from '@/components/saved-message';
 import { WysiwygEditor } from '@/components/wysiwyg-editor';
+import { RefreshButton } from '@/components/refresh-button';
+import { RemoveButton } from '@/components/remove-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -200,6 +202,7 @@ export function LegalDraftEditor({
           <div className="flex flex-wrap items-center gap-2">
             <SaveButton
               type="button"
+              variant="outline"
               isPending={save.isPending}
               label={t('legalDocuments.editor.saveDraft')}
               onClick={() => {
@@ -207,17 +210,12 @@ export function LegalDraftEditor({
               }}
             />
             {doc.hasDraft && (
-              <Button
-                type="button"
-                variant="outline"
-                className="gap-1.5"
+              <RemoveButton
+                label={t('legalDocuments.editor.discardDraft')}
                 onClick={() => {
                   setConfirmDiscard(true);
                 }}
-              >
-                <Trash2 className="h-4 w-4" />
-                {t('legalDocuments.editor.discardDraft')}
-              </Button>
+              />
             )}
             <Button
               type="button"
@@ -246,17 +244,12 @@ export function LegalDraftEditor({
         {conflict && (
           <div className="flex flex-wrap items-center gap-2" data-testid="legal-draft-conflict">
             <p className="text-sm text-destructive">{t('errors.LEGAL_DOCUMENT_DRAFT_CHANGED')}</p>
-            <Button
-              type="button"
-              variant="outline"
-              className="gap-1.5"
+            <RefreshButton
+              label={t('legalDocuments.editor.reload')}
               onClick={() => {
                 void reload();
               }}
-            >
-              <RefreshCw className="h-4 w-4" />
-              {t('legalDocuments.editor.reload')}
-            </Button>
+            />
           </div>
         )}
         {save.isError && !conflict && (

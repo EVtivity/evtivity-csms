@@ -4,9 +4,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Mail } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { EmailButton } from '@/components/email-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -67,16 +66,13 @@ export function DriverPortalAccessCard({
     access.status === 'invited' ? t('drivers.resendInvite') : t('drivers.invitePortal');
 
   const inviteButton = (
-    <Button
-      variant="outline"
+    <EmailButton
+      label={inviteLabel}
       disabled={disabledReason != null}
       onClick={() => {
         setConfirmOpen(true);
       }}
-    >
-      <Mail className="h-4 w-4" />
-      {inviteLabel}
-    </Button>
+    />
   );
 
   return (

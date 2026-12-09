@@ -154,7 +154,7 @@ export function evseDefaultMightKw(evseDefault: AppliedEvseDefault): number | nu
  * without a reading or its time.
  */
 export function evseReadingKw(
-  session: EvseSessionInfo,
+  session: Pick<EvseSessionInfo, 'drawKw' | 'drawAtMs' | 'drawA' | 'drawAAtMs'>,
   value: { kind: 'ac' | 'dc'; limitA: number | null; limitKw: number; rateUnit: ChargingRateUnit },
   phases: number,
   voltageV: number | undefined,

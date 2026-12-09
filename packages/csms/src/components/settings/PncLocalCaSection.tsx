@@ -4,9 +4,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldPlus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { CreateButton } from '@/components/create-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -165,24 +164,20 @@ export function PncLocalCaSection({
           </span>
         )}
         {canWrite && ca != null && !ca.configured && (
-          <Button
+          <CreateButton
+            label={t('settings.pncLocalCaCreate')}
             onClick={() => {
               setConfirmOpen(true);
             }}
-          >
-            <ShieldPlus className="h-4 w-4" />
-            {t('settings.pncLocalCaCreate')}
-          </Button>
+          />
         )}
         {canWrite && ca?.configured === true && !ca.cpoSubCa && (
-          <Button
+          <CreateButton
+            label={t('settings.pncLocalCpoCreate')}
             onClick={() => {
               setCpoConfirmOpen(true);
             }}
-          >
-            <ShieldPlus className="h-4 w-4" />
-            {t('settings.pncLocalCpoCreate')}
-          </Button>
+          />
         )}
       </div>
       {ca?.configured === true && (

@@ -4,12 +4,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Send } from 'lucide-react';
 import { useTab } from '@/hooks/use-tab';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { SaveButton } from '@/components/save-button';
 import { WebhookSigningSecret } from '@/components/settings/WebhookSigningSecret';
 import { CopyableId } from '@/components/copyable-id';
+import { SendButton } from '@/components/send-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -358,8 +358,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 placeholder="test@example.com"
                 className="w-64"
               />
-              <Button
+              <SendButton
                 variant="outline"
+                label={t('settings.testNotification')}
                 onClick={() => {
                   testNotificationMutation.mutate({
                     channel: 'email',
@@ -371,10 +372,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   smtpHost === '' ||
                   testEmailRecipient.trim() === ''
                 }
-              >
-                <Send className="h-4 w-4" />
-                {t('settings.testNotification')}
-              </Button>
+              />
             </div>
             {smtpMutation.isSuccess && <SavedMessage>{t('settings.smtpSaved')}</SavedMessage>}
             {smtpMutation.isError && (
@@ -461,8 +459,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 placeholder="+15551234567"
                 className="w-64"
               />
-              <Button
+              <SendButton
                 variant="outline"
+                label={t('settings.testNotification')}
                 onClick={() => {
                   testNotificationMutation.mutate({
                     channel: 'sms',
@@ -474,10 +473,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   twilioAccountSid === '' ||
                   testSmsRecipient.trim() === ''
                 }
-              >
-                <Send className="h-4 w-4" />
-                {t('settings.testNotification')}
-              </Button>
+              />
             </div>
             {twilioMutation.isSuccess && <SavedMessage>{t('settings.twilioSaved')}</SavedMessage>}
             {twilioMutation.isError && (

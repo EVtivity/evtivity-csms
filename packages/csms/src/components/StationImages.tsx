@@ -4,9 +4,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Trash2, Plus, ImageIcon, X, Star } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Trash2, ImageIcon, X, Star } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { TabPanel } from '@/components/ui/tab-panel';
+import { UploadButton } from '@/components/upload-button';
+import { MakeDefaultButton } from '@/components/make-default-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -309,16 +311,15 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
               {t('stations.noImagesDescription')}
             </p>
           </div>
-          <Button
+          <UploadButton
+            variant="default"
+            label={t('stations.uploadImages')}
             onClick={() => {
               storage.guard(() => {
                 fileInputRef.current?.click();
               });
             }}
-          >
-            <Plus className="h-4 w-4" />
-            {t('stations.uploadImages')}
-          </Button>
+          />
         </div>
         <input
           ref={fileInputRef}
@@ -352,17 +353,16 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
               })}
             </div>
           )}
-          <Button
+          <UploadButton
+            variant="default"
+            label={t('stations.uploadImages')}
             disabled={uploading}
             onClick={() => {
               storage.guard(() => {
                 fileInputRef.current?.click();
               });
             }}
-          >
-            <Plus className="h-4 w-4" />
-            {t('stations.uploadImages')}
-          </Button>
+          />
         </div>
       }
     >
@@ -524,10 +524,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
                 {t('stations.mainImage')}
               </Badge>
             ) : (
-              <Button variant="outline" onClick={handleSetMain}>
-                <Star className="h-4 w-4" />
-                {t('stations.setAsMain')}
-              </Button>
+              <MakeDefaultButton label={t('stations.setAsMain')} onClick={handleSetMain} />
             )}
             <Button
               variant="ghost"

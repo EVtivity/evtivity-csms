@@ -96,6 +96,14 @@ import {
   startBootLostWait,
 } from './session-lifecycle/boot-lost-sessions.js';
 import { getString } from './projection-support/payload.js';
+import {
+  createFollowReadingLedger,
+  createFollowReadingRefusals,
+  createFollowReadingRetries,
+  forgetFollowReadingStation,
+  requestFollowReading,
+} from './load-management-follow-reading.js';
+import type { EvseLimitTarget } from '@evtivity/services/load-limit-views';
 import { SESSION_ENDED_BY_CSMS } from './csms-session-end.js';
 import {
   buildDataPlanCommands,
@@ -3147,6 +3155,35 @@ export function registerProjections(
 
   // Moves the limit record of the station or of the TxProfile's transaction
   // (`applyStationLimitEvent`). Fail-open: the next cycle sends again.
+  // The reading requests of accepted EVSE limits (D6, D9): at most two per EVSE and
+  // send, the second one after a wait, cancelled when the station disconnects. A
+  // station that refuses one is asked nothing more until it connects again.
+  const followReadingDeps = {
+    sql,
+    pubsub,
+    logger,
+    ledger: createFollowReadingLedger(),
+    retries: createFollowReadingRetries(),
+    refusals: createFollowReadingRefusals(),
+  };
+
+  // A session with no bound yet (D6) or a cut not yet followed (D9) waits for a
+  // reading after this acceptance: ask for it now instead of at the meter interval.
+  async function askForFollowReading(
+    event: DomainEvent,
+    stationUuid: string,
+    target: EvseLimitTarget,
+  ): Promise<void> {
+    const commandId = eventCommandId(event);
+    if (commandId == null) return;
+    await requestFollowReading(
+      followReadingDeps,
+      { stationUuid, stationOcppId: event.aggregateId },
+      target,
+      commandId,
+    );
+  }
+
   async function applyLimitEvent(
     event: DomainEvent,
     stationUuid: string,
@@ -3266,6 +3303,7 @@ export function registerProjections(
             },
         'Recording the reply to the per-EVSE limit failed',
       );
+      if (accepted) await askForFollowReading(event, stationUuid, { transactionId });
       return;
     }
     if (evseDefault != null) {
@@ -3280,6 +3318,7 @@ export function registerProjections(
         },
         'Recording the reply to the EVSE default limit failed',
       );
+      if (accepted) await askForFollowReading(event, stationUuid, { evseNumber: evseDefault });
       return;
     }
     if (isLoadManagementCreditProfile(profile)) {
@@ -3410,6 +3449,12 @@ export function registerProjections(
     // otherwise the on-station state is unchanged and we'd be lying about it.
     const response = event.payload.response as { status?: string } | undefined;
     const accepted = response?.status === 'Accepted';
+    // Replaced by a newer limit for the same target before it was sent: the
+    // record belongs to the newer send, so nothing here moves it.
+    if (event.payload.replaced === true) {
+      await recordAllocationReply(event, stationUuid, 'not_sent');
+      return;
+    }
     // No answer, or a send failure: the station never decided on the profile.
     if (event.payload.notSent === true) {
       await recordAllocationReply(event, stationUuid, 'not_sent');
@@ -4137,6 +4182,8 @@ export function registerProjections(
   // A station that reconnected without a boot may have lost a limit sent while
   // it was away: send its limits again, and compute the site again at once.
   safeSubscribe('station.Connected', async (event: DomainEvent) => {
+    // A reconnected station may answer reading requests again.
+    forgetFollowReadingStation(followReadingDeps, event.aggregateId);
     try {
       await markLoadManagementStale(sql, event.aggregateId);
     } catch (err) {
@@ -4150,6 +4197,8 @@ export function registerProjections(
   });
 
   safeSubscribe('station.Disconnected', async (event: DomainEvent) => {
+    // A second reading request is never sent to a station that went away.
+    forgetFollowReadingStation(followReadingDeps, event.aggregateId);
     await recomputeLoadManagement(event.aggregateId, 'station_disconnected');
   });
 

@@ -3,7 +3,8 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Eye, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Check, Eye, SlidersHorizontal } from 'lucide-react';
+import { ResetButton } from '@/components/reset-button';
 import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -80,18 +81,15 @@ export function DashboardCustomizeBar({
           )}
         </div>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        className="shrink-0"
-        disabled={isResetting}
-        onClick={() => {
-          setConfirmReset(true);
-        }}
-      >
-        <RotateCcw className="h-4 w-4" />
-        {t('dashboard.resetLayout')}
-      </Button>
+      <div className="shrink-0">
+        <ResetButton
+          label={t('dashboard.resetLayout')}
+          disabled={isResetting}
+          onClick={() => {
+            setConfirmReset(true);
+          }}
+        />
+      </div>
       <ConfirmDialog
         open={confirmReset}
         onOpenChange={setConfirmReset}

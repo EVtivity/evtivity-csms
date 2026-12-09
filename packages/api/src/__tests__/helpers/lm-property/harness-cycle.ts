@@ -104,7 +104,7 @@ export async function runCycle(
             nowMs,
           });
         const allocation = await allocateOn(view, previous);
-        checkPauses(h, view.stations, allocation, nowMs);
+        checkPauses(h, view.stations, allocation, nowMs, previous);
         checkIdleEvses(h, view.stations, allocation, `cycle ${String(h.cyclesStarted)}`);
         return { status: { totalDrawKw: 0, stations: view.stations }, ...allocation };
       },

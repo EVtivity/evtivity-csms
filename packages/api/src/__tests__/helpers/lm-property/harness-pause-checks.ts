@@ -4,7 +4,10 @@
 import type { SiteAllocation } from '@evtivity/services/load-management-site-allocation';
 import type { StationPowerInfo } from '@evtivity/services/load-management-model';
 import { refusalBackoffMs } from '@evtivity/lib/load-limit-state';
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
+import {
+  parseAppliedAllocations,
+  type AppliedAllocation,
+} from '@evtivity/services/load-limit-records';
 import { actualDraws, cloneStation } from './station-physics.js';
 import { type Harness } from './harness.js';
 
@@ -23,7 +26,9 @@ export function checkPauses(
   stations: readonly StationPowerInfo[],
   allocation: SiteAllocation,
   nowMs: number,
+  previous: readonly AppliedAllocation[] | null = null,
 ): void {
+  checkHeldOnInForce(h, allocation, nowMs, previous);
   const active = new Set(stations.flatMap((s) => (s.sessions ?? []).map((x) => x.transactionId)));
   const txOf = new Map(
     stations.flatMap((s) => (s.sessions ?? []).map((x) => [x.sessionId, x.transactionId] as const)),
@@ -42,6 +47,16 @@ export function checkPauses(
       .flatMap((p) => {
         const tx = txOf.get(p.sessionId);
         return tx == null ? [] : [[tx, p.pausedAtMs] as const];
+      }),
+  );
+  // I4: a pause decided while a limit of its station was not in force holds no 15 minutes.
+  const unheld = new Set(
+    (parseAppliedAllocations(h.row.appliedAllocations) ?? [])
+      .flatMap((e) => e.pauses ?? [])
+      .filter((p) => p.held === false)
+      .flatMap((p) => {
+        const tx = txOf.get(p.sessionId);
+        return tx == null ? [] : [tx];
       }),
   );
   const recorded = new Set(recordedAt.keys());
@@ -71,7 +86,7 @@ export function checkPauses(
         : held.others;
     const freed = [...others].some((x) => !active.has(x));
     const startedAtMs = pausedAtMs ?? h.pauseStartedAtMs?.get(tx) ?? nowMs;
-    if (!freed && nowMs - startedAtMs < PAUSE_HOLD_MS) {
+    if (!freed && !unheld.has(tx) && nowMs - startedAtMs < PAUSE_HOLD_MS) {
       h.violations.push(
         `R3 hold: ${tx} resumed in cycle ${String(h.cyclesStarted)} before 15 minutes with no session ended`,
       );
@@ -82,6 +97,41 @@ export function checkPauses(
   h.pausedTransactions = next;
   h.pausesChecked = (h.pausesChecked ?? 0) + now.size;
   checkIgnoredPauses(h, nowMs);
+}
+
+/**
+ * Issue 76, I4: a pause decided this cycle holds 15 minutes (`held` true) only
+ * when every limit record its station held before the cycle was in force:
+ * accepted, or awaiting a reply with a known bound. Read from the stored
+ * records the cycle started from, never from what the service derived.
+ */
+function checkHeldOnInForce(
+  h: Harness,
+  allocation: SiteAllocation,
+  nowMs: number,
+  previous: readonly AppliedAllocation[] | null,
+): void {
+  const byStation = new Map((previous ?? []).map((e) => [e.stationDbId, e]));
+  const inForce = (r: { state: string; mightKw?: number | null } | undefined): boolean =>
+    r == null || r.state === 'accepted' || (r.state === 'awaiting' && r.mightKw != null);
+  for (const [stationDbId, list] of allocation.pauses ?? []) {
+    for (const p of list) {
+      if (p.pausedAtMs !== nowMs || p.held !== true) continue;
+      const entry = byStation.get(stationDbId);
+      const model = h.models.find((m) => m.id === stationDbId);
+      const records =
+        entry == null
+          ? []
+          : entry.method === 'evse_defaults'
+            ? (entry.evseDefaults ?? []).map((d) => d.limit)
+            : [entry.limit, ...(entry.evses ?? []).map((e) => e.limit)];
+      if (entry == null || model?.online === false || !records.every((r) => inForce(r))) {
+        h.violations.push(
+          `I4: pause of ${p.sessionId} held in cycle ${String(h.cyclesStarted)} though a limit of ${stationDbId} was not in force`,
+        );
+      }
+    }
+  }
 }
 
 /**

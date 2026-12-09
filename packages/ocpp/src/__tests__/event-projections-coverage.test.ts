@@ -356,6 +356,44 @@ vi.mock('../services/pki/certificate-projections.js', () => ({
 
 const mockComputeAndSendChargingProfile = vi.fn().mockResolvedValue(undefined);
 
+// The reading requests of accepted EVSE limits (D6, D9): the real module, watched.
+const followReading = vi.hoisted(() => ({
+  request: vi.fn(),
+  cancelStation: vi.fn(),
+  clearRefusal: vi.fn(),
+}));
+vi.mock('../server/load-management-follow-reading.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../server/load-management-follow-reading.js')>();
+  return {
+    ...actual,
+    requestFollowReading: (...args: Parameters<typeof actual.requestFollowReading>) => {
+      followReading.request(...args);
+      return actual.requestFollowReading(...args);
+    },
+    createFollowReadingRetries: () => {
+      const retries = actual.createFollowReadingRetries();
+      return {
+        ...retries,
+        cancelStation: (stationOcppId: string) => {
+          followReading.cancelStation(stationOcppId);
+          retries.cancelStation(stationOcppId);
+        },
+      };
+    },
+    createFollowReadingRefusals: () => {
+      const refusals = actual.createFollowReadingRefusals();
+      return {
+        ...refusals,
+        clear: (stationOcppId: string) => {
+          followReading.clearRefusal(stationOcppId);
+          refusals.clear(stationOcppId);
+        },
+      };
+    },
+  };
+});
+
 vi.mock('../services/charging-profile-computer.js', () => ({
   computeAndSendChargingProfile: mockComputeAndSendChargingProfile,
 }));
@@ -554,6 +592,73 @@ describe('Event projections - coverage expansion', () => {
         }),
       );
       expect(triggers()).toHaveLength(0);
+    });
+  });
+
+  describe('command.SetChargingProfile - reading request of an accepted per-EVSE TxProfile (D9)', () => {
+    const txProfile = (status: string) =>
+      makeDomainEvent('command.SetChargingProfile', 'CS-001', {
+        commandId: 'cmd-tx',
+        request: {
+          evseId: 2,
+          chargingProfile: {
+            id: 1_000_000_042,
+            stackLevel: 1,
+            chargingProfilePurpose: 'TxProfile',
+            chargingProfileKind: 'Absolute',
+            transactionId: 'tx-9',
+            chargingSchedule: [
+              {
+                id: 1,
+                chargingRateUnit: 'A',
+                chargingSchedulePeriod: [{ startPeriod: 0, limit: 6 }],
+              },
+            ],
+          },
+        },
+        response: { status },
+      });
+
+    it('asks for the reading of the accepted TxProfile by its transaction and command', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }]);
+      await eventBus.emit('command.SetChargingProfile', txProfile('Accepted'));
+      expect(followReading.request).toHaveBeenCalledWith(
+        expect.anything(),
+        { stationUuid: 'sta_000000000001', stationOcppId: 'CS-001' },
+        { transactionId: 'tx-9' },
+        'cmd-tx',
+      );
+    });
+
+    it('asks nothing for a refused TxProfile', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }]);
+      await eventBus.emit('command.SetChargingProfile', txProfile('Rejected'));
+      expect(followReading.request).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('station.Disconnected and station.Connected - reading requests (D9)', () => {
+    it('cancels the second asks and clears the refusal mark of a station that disconnects', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }]);
+      await eventBus.emit(
+        'station.Disconnected',
+        makeDomainEvent('station.Disconnected', 'CS-001', { stationId: 'CS-001' }),
+      );
+      expect(followReading.cancelStation).toHaveBeenCalledWith('CS-001');
+      expect(followReading.clearRefusal).toHaveBeenCalledWith('CS-001');
+    });
+
+    it('clears the refusal mark of a station that connects again', async () => {
+      await setup();
+      setupSqlResults([{ id: 'sta_000000000001' }]);
+      await eventBus.emit(
+        'station.Connected',
+        makeDomainEvent('station.Connected', 'CS-001', { stationId: 'CS-001' }),
+      );
+      expect(followReading.clearRefusal).toHaveBeenCalledWith('CS-001');
     });
   });
 

@@ -45,13 +45,13 @@ export interface EvseSessionInfo {
   startedAt: Date;
   /** The EVSE's latest measured draw in kW; null without a reading. */
   drawKw?: number | null;
-  /** When that reading was taken (station clock, epoch ms); null without one. */
+  /** When EVtivity received that reading (epoch ms); null without one. */
   drawAtMs?: number | null;
   /** The EVSE limit last sent for this session in kW; null when none was sent. */
   heldLimitKw?: number | null;
   /** The highest latest `Current.Import` phase reading of the EVSE, A; null without one. */
   drawA?: number | null;
-  /** When the oldest of those phase readings was taken (station clock, epoch ms); null without one. */
+  /** When EVtivity received the oldest of those phase readings (epoch ms); null without one. */
   drawAAtMs?: number | null;
   /** The EVSE limit last sent for this session in A per phase; null when none or in W. */
   heldLimitA?: number | null;

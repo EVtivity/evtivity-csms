@@ -13,6 +13,8 @@ interface SaveButtonProps {
   onClick?: () => void;
   disabled?: boolean;
   label?: string;
+  /** `default` (the brand blue) unless another action is the area's main one, then `outline`. */
+  variant?: 'default' | 'outline';
 }
 
 export function SaveButton({
@@ -21,6 +23,7 @@ export function SaveButton({
   onClick,
   disabled,
   label,
+  variant = 'default',
 }: SaveButtonProps): React.JSX.Element {
   const { t } = useTranslation();
   const [showSpinner, setShowSpinner] = useState(false);
@@ -46,6 +49,7 @@ export function SaveButton({
   return (
     <Button
       type={type}
+      variant={variant}
       onClick={onClick}
       disabled={disabled ?? spinning}
       className="relative gap-1.5"

@@ -1138,6 +1138,54 @@ describe('send ordering on the enforced limit (review items 1, 2, 4, 7, 8)', () 
     expect(sentTo()).toEqual(['CS-002', 'CS-001']);
   });
 
+  // Issue 76 queue fix, L1: a newer limit replaced the cut in the OCPP server's
+  // queue before it was sent. Its record belongs to the newer send: no failure
+  // (never lost, no backoff, nothing for R7), and this send's raises still wait.
+  it('L1: a cut replaced before it was sent is no failure, and the raises wait', async () => {
+    pubsubState.reply = (command) =>
+      command.stationId === 'CS-002'
+        ? { error: 'replaced by a newer SetChargingProfile', replaced: true }
+        : { response: { status: 'Accepted' } };
+    const outcome = await dispatchAllocationSend(
+      'site-1',
+      prepareAllocationSend(cutAndRaise, new Date(), new Map(), previous),
+      makeLogger(),
+    );
+    expect(outcome.failures).toEqual([]);
+    expect(outcome.sent).toBe(false);
+    expect(outcome.heldCommandIds.map((h) => h.stationDbId)).toEqual(['sta_1']);
+    expect(sentTo()).toEqual(['CS-002']);
+  });
+
+  // L2: the reply wait starts at the sent marker; the time the cut waited in
+  // the station's queue (40 s here, behind a full round of limits) never counts.
+  it('L2: a cut sent 40 s after its publish and answered 1 s later is confirmed', async () => {
+    vi.useFakeTimers();
+    try {
+      pubsubState.timing = (command) =>
+        command.stationId === 'CS-002' ? { sentAfterMs: 40_000, replyAfterMs: 1_000 } : null;
+      const sending = dispatchAllocationSend(
+        'site-1',
+        prepareAllocationSend(cutAndRaise, new Date(), new Map(), previous),
+        makeLogger(),
+      );
+      await vi.advanceTimersByTimeAsync(41_001);
+      const outcome = await sending;
+      expect(outcome).toMatchObject({ sent: true, failures: [], heldCommandIds: [] });
+      expect(sentTo()).toEqual(['CS-002', 'CS-001']);
+      // Every limit goes out with its replace key: the id of the profile it sets (D7).
+      const published = pubsubState.publish.mock.calls
+        .filter((c) => c[0] === 'ocpp_commands')
+        .map((c) => JSON.parse(c[1]) as { replaceKey?: string });
+      expect(published.map((p) => p.replaceKey)).toEqual([
+        `lm:profile:${String(LOAD_MANAGEMENT_PROFILE_ID)}`,
+        `lm:profile:${String(LOAD_MANAGEMENT_PROFILE_ID)}`,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends the cut unconfirmed when replies cannot be received, and holds the raise (item 8)', async () => {
     pubsubState.subscribeFails = true;
     const log = makeLogger();

@@ -11,10 +11,11 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Map as MapIcon, RotateCcw } from 'lucide-react';
+import { Map as MapIcon } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { ResetButton } from '@/components/reset-button';
+import { buttonVariants } from '@/components/ui/button';
 import { SiteCombobox } from '@/components/site-combobox';
 import { EmptyState } from '@/components/ui/content-state';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -138,17 +139,12 @@ export function SiteLayoutWidget({
             }}
           />
           {webgl && view.stations.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
+            <ResetButton
+              label={t('dashboard.siteLayout.resetView')}
               onClick={() => {
                 setFitKey((k) => k + 1);
               }}
-            >
-              <RotateCcw className="h-4 w-4" />
-              {t('dashboard.siteLayout.resetView')}
-            </Button>
+            />
           )}
           <Link
             to={`/sites/${encodeURIComponent(siteId)}?tab=layout`}

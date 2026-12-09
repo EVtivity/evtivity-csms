@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Download } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useQrIcon } from '@/hooks/use-qr-icon';
-import { Button } from '@/components/ui/button';
+import { DownloadButton } from '@/components/download-button';
 import { PORTAL_BASE_URL } from '@/lib/config';
 
 export interface QrCodeCardProps {
@@ -55,8 +54,8 @@ export function QrCodeCard({
           {portalUrl}
         </a>
       )}
-      <Button
-        variant="outline"
+      <DownloadButton
+        label={t('common.download')}
         size="sm"
         onClick={() => {
           const svg = document.getElementById(svgId);
@@ -70,10 +69,7 @@ export function QrCodeCard({
           a.click();
           URL.revokeObjectURL(url);
         }}
-      >
-        <Download className="h-4 w-4" />
-        {t('common.download')}
-      </Button>
+      />
     </div>
   );
 }

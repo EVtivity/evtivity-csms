@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { StationConfig } from '../station-simulator.js';
-import { liveHarness, priv, silenceConsole, type Harness } from './sim-harness.js';
+import { defaultResponse, liveHarness, priv, silenceConsole, type Harness } from './sim-harness.js';
 
 const T0 = Date.parse('2026-11-01T02:00:00.000Z');
 
@@ -451,5 +451,274 @@ describe('Car charge limit', () => {
     await chargingCar(h, { maxAcCurrentA: 5 });
     // 22 kW EVSE, no car limit: above what 5 A would allow.
     expect(powerW(h)).toBeGreaterThan(5 * 230 * 3);
+  });
+});
+
+// A charger changes its pilot signal within seconds of accepting a profile: the
+// limit applies at once, not at the next meter reading (60 s apart here, as on the LAN).
+describe('A limit change applies at once', () => {
+  const TICK_MS = 60_000;
+  // 11.5 A x 230 V x 3 phases.
+  const W_11_5_A = 7935;
+
+  type Protocol = 'ocpp1.6' | 'ocpp2.0.1' | 'ocpp2.1';
+
+  function slowMeter(h: Harness, protocol: Protocol): void {
+    const key =
+      protocol === 'ocpp1.6' ? 'MeterValueSampleInterval' : 'SampledDataCtrlr.TxUpdatedInterval';
+    (priv(h, 'configVariables') as Map<string, { value: string; readonly: boolean }>).set(key, {
+      value: String(TICK_MS / 1000),
+      readonly: false,
+    });
+  }
+
+  function energyWh(h: Harness, evseId = 1): number {
+    return (priv(h, 'meterGens') as Map<number, { energyWh: number }>).get(evseId)?.energyWh ?? 0;
+  }
+
+  function readings(h: Harness): number {
+    return (
+      h.sent('MeterValues').length +
+      h.sent('TransactionEvent').filter((e) => e['triggerReason'] === 'MeterValuePeriodic').length
+    );
+  }
+
+  async function startSlow(h: Harness, protocol: Protocol): Promise<string> {
+    slowMeter(h, protocol);
+    await h.sim.plugIn(1);
+    const txId = await h.sim.startCharging(1, 'CARD-1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    return txId;
+  }
+
+  /** Lets the accepted reply go out and the recheck run, long before the next meter tick. */
+  async function afterReply(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it.each(['ocpp2.0.1', 'ocpp2.1'] as const)(
+    '%s: pauses at 0 A and charges at 11.5 A right after the reply, once each',
+    async (protocol) => {
+      const h = await liveHarness(protocol);
+      const txId = await startSlow(h, protocol);
+      h.sendCall.mockClear();
+
+      expect(await h.invoke('SetChargingProfile', txProfile21(txId, 0))).toEqual({
+        status: 'Accepted',
+      });
+      await afterReply();
+      expect(chargingStates(h)).toEqual(['SuspendedEVSE']);
+      expect(powerW(h)).toBe(0);
+
+      const energyBefore = energyWh(h);
+      await h.invoke('SetChargingProfile', txProfile21(txId, 11.5));
+      await afterReply();
+      expect(chargingStates(h)).toEqual(['SuspendedEVSE', 'Charging']);
+      expect(powerW(h)).toBeGreaterThan(0.96 * W_11_5_A);
+      expect(powerW(h)).toBeLessThanOrEqual(W_11_5_A);
+      // No meter tick ran: no reading sent and the energy register unchanged.
+      expect(readings(h)).toBe(0);
+      expect(energyWh(h)).toBe(energyBefore);
+
+      // The next periodic reading carries the new power and repeats no state.
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+      expect(readings(h)).toBe(1);
+      expect(chargingStates(h)).toEqual(['SuspendedEVSE', 'Charging']);
+      expect(powerW(h)).toBeGreaterThan(0.96 * W_11_5_A);
+      expect(h.violations).toEqual([]);
+    },
+  );
+
+  it('1.6: reports SuspendedEVSE and Charging right after the reply, once each', async () => {
+    const h = await liveHarness('ocpp1.6');
+    await startSlow(h, 'ocpp1.6');
+    h.sendCall.mockClear();
+
+    await h.invoke('SetChargingProfile', txProfile16(0));
+    await afterReply();
+    expect(statuses(h)).toEqual(['SuspendedEVSE']);
+    expect(powerW(h)).toBe(0);
+
+    await h.invoke('SetChargingProfile', txProfile16(11.5));
+    await afterReply();
+    expect(statuses(h)).toEqual(['SuspendedEVSE', 'Charging']);
+    expect(powerW(h)).toBeGreaterThan(0.96 * W_11_5_A);
+    expect(powerW(h)).toBeLessThanOrEqual(W_11_5_A);
+    expect(readings(h)).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(readings(h)).toBe(1);
+    expect(statuses(h)).toEqual(['SuspendedEVSE', 'Charging']);
+  });
+
+  it('2.1: a cut to 3 A pauses at once, and the same profile again reports nothing', async () => {
+    const h = await liveHarness('ocpp2.1');
+    const txId = await startSlow(h, 'ocpp2.1');
+    expect(powerW(h)).toBeGreaterThan(0);
+    h.sendCall.mockClear();
+
+    await h.invoke('SetChargingProfile', txProfile21(txId, 3));
+    await afterReply();
+    expect(chargingStates(h)).toEqual(['SuspendedEVSE']);
+    expect(powerW(h)).toBe(0);
+
+    await h.invoke('SetChargingProfile', txProfile21(txId, 3));
+    await afterReply();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(chargingStates(h)).toEqual(['SuspendedEVSE']);
+  });
+
+  it('2.1: a ClearChargingProfile of the limiting profile resumes at once', async () => {
+    const h = await liveHarness('ocpp2.1');
+    const txId = await startSlow(h, 'ocpp2.1');
+    await h.invoke('SetChargingProfile', txProfile21(txId, 3));
+    await afterReply();
+    h.sendCall.mockClear();
+
+    expect(await h.invoke('ClearChargingProfile', { chargingProfileId: 3000 })).toEqual({
+      status: 'Accepted',
+    });
+    await afterReply();
+    expect(chargingStates(h)).toEqual(['Charging']);
+    expect(powerW(h)).toBeGreaterThan(0);
+    expect(readings(h)).toBe(0);
+  });
+
+  it('1.6: a ClearChargingProfile of the limiting profile resumes at once', async () => {
+    const h = await liveHarness('ocpp1.6');
+    await startSlow(h, 'ocpp1.6');
+    await h.invoke('SetChargingProfile', txProfile16(3));
+    await afterReply();
+    h.sendCall.mockClear();
+
+    expect(await h.invoke('ClearChargingProfile', { id: 30 })).toEqual({ status: 'Accepted' });
+    await afterReply();
+    expect(statuses(h)).toEqual(['Charging']);
+    expect(powerW(h)).toBeGreaterThan(0);
+  });
+
+  it('2.1: never pauses a DC EVSE, and its power follows the cut at once', async () => {
+    const h = await liveHarness('ocpp2.1');
+    (h.p['config'] as StationConfig).evses = [
+      {
+        evseId: 1,
+        connectorId: 1,
+        connectorType: 'dc_ccs2',
+        maxPowerW: 150000,
+        phases: 3,
+        voltage: 400,
+      },
+    ];
+    const txId = await startSlow(h, 'ocpp2.1');
+    const before = powerW(h);
+    h.sendCall.mockClear();
+    await h.invoke('SetChargingProfile', txProfile21(txId, 5));
+    await afterReply();
+    expect(chargingStates(h)).toEqual([]);
+    expect(powerW(h)).toBeGreaterThan(0);
+    expect(powerW(h)).toBeLessThan(before);
+    expect(powerW(h)).toBeLessThanOrEqual(limitFor(h) ?? Infinity);
+  });
+
+  describe('abl_em4 box of two EVSEs (1.6)', () => {
+    const BOX_W = 32 * 230 * 3;
+
+    async function em4(): Promise<Harness> {
+      // Each StartTransaction gets its own id, as from a real Central System.
+      let nextTxId = 100;
+      const respond = (action: string): unknown =>
+        action === 'StartTransaction'
+          ? { transactionId: nextTxId++, idTagInfo: { status: 'Accepted' } }
+          : defaultResponse(action);
+      const h = await liveHarness('ocpp1.6', respond, {
+        deviceProfile: 'abl_em4',
+        evses: [1, 2, 3, 4].map((n) => ({
+          evseId: n,
+          connectorId: n,
+          connectorType: 'ac_type2' as const,
+          maxPowerW: 22000,
+          phases: 3,
+          voltage: 230,
+        })),
+      });
+      slowMeter(h, 'ocpp1.6');
+      return h;
+    }
+
+    async function charge(h: Harness, evseId: number): Promise<void> {
+      await h.sim.plugIn(evseId);
+      await h.sim.startCharging(evseId, `CARD-${String(evseId)}`);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+
+    function connectorStatuses(h: Harness, connectorId: number): unknown[] {
+      return h
+        .sent('StatusNotification')
+        .filter((s) => s['connectorId'] === connectorId)
+        .map((s) => s['status']);
+    }
+
+    function defaultProfile(limitA: number): Record<string, unknown> {
+      return {
+        connectorId: 0,
+        csChargingProfiles: {
+          chargingProfileId: 50,
+          stackLevel: 0,
+          chargingProfilePurpose: 'TxDefaultProfile',
+          chargingProfileKind: 'Relative',
+          chargingSchedule: {
+            chargingRateUnit: 'A',
+            chargingSchedulePeriod: [{ startPeriod: 0, limit: limitA }],
+          },
+        },
+      };
+    }
+
+    it('halves the first EVSE at once when the second of its box starts, and leaves the other box', async () => {
+      const h = await em4();
+      await charge(h, 1);
+      await charge(h, 3);
+      const otherBox = powerW(h, 3);
+      expect(powerW(h, 1)).toBeGreaterThan(BOX_W / 2);
+
+      await h.sim.plugIn(2);
+      await h.sim.startCharging(2, 'CARD-2');
+      await afterReply();
+      expect(powerW(h, 1)).toBeLessThanOrEqual(BOX_W / 2);
+      expect(powerW(h, 1)).toBeGreaterThan(0.96 * (BOX_W / 2));
+      expect(powerW(h, 3)).toBe(otherBox);
+
+      // The second one stops: the first gets the whole box again at once.
+      await h.sim.stopCharging(2);
+      await afterReply();
+      expect(powerW(h, 1)).toBeGreaterThan(BOX_W / 2);
+    });
+
+    it('pauses and resumes both EVSEs of the box at once on a connector 0 TxDefaultProfile', async () => {
+      const h = await em4();
+      await charge(h, 1);
+      await charge(h, 2);
+      h.sendCall.mockClear();
+
+      expect(await h.invoke('SetChargingProfile', defaultProfile(5))).toEqual({
+        status: 'Accepted',
+      });
+      await afterReply();
+      expect(connectorStatuses(h, 1)).toEqual(['SuspendedEVSE']);
+      expect(connectorStatuses(h, 2)).toEqual(['SuspendedEVSE']);
+      expect(powerW(h, 1)).toBe(0);
+      expect(powerW(h, 2)).toBe(0);
+
+      await h.invoke('SetChargingProfile', defaultProfile(11.5));
+      await afterReply();
+      expect(connectorStatuses(h, 1)).toEqual(['SuspendedEVSE', 'Charging']);
+      expect(connectorStatuses(h, 2)).toEqual(['SuspendedEVSE', 'Charging']);
+      expect(powerW(h, 1)).toBeGreaterThan(0.96 * W_11_5_A);
+      expect(powerW(h, 2)).toBeLessThanOrEqual(W_11_5_A);
+
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+      expect(connectorStatuses(h, 1)).toEqual(['SuspendedEVSE', 'Charging']);
+      expect(connectorStatuses(h, 2)).toEqual(['SuspendedEVSE', 'Charging']);
+    });
   });
 });

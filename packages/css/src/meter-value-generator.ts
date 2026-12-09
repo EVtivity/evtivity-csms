@@ -126,7 +126,6 @@ export class MeterValueGenerator {
     this.singlePhase = phaseToUse === 2 ? 'L2' : phaseToUse === 3 ? 'L3' : 'L1';
   }
 
-  /** Call once per meter interval to advance simulation state */
   /**
    * The plugged-in car's own limit (W), or null for none: an AC car never takes
    * more, and a DC car tapers from it instead of the EVSE maximum.
@@ -135,29 +134,39 @@ export class MeterValueGenerator {
     this.carLimitW = limitW != null && Number.isFinite(limitW) && limitW > 0 ? limitW : null;
   }
 
+  /** Call once per meter interval to advance simulation state */
   tick(idle: boolean, powerLimitW: number | null): void {
     this.tickCount++;
+    this.draw(idle, powerLimitW);
 
     if (idle) {
-      this.powerW = 0;
-      this.currentA = 0;
-      this.voltage = this.profile.voltage;
       // Temperature slowly cools down when idle
       this.temperature = Math.max(25, this.temperature - 0.2);
     } else {
-      if (isAcConnector(this.profile.connectorType)) {
-        this.tickAc(powerLimitW);
-      } else {
-        this.tickDc(powerLimitW);
-      }
-
+      this.addEnergy();
       this.temperature = Math.min(45, 25 + this.tickCount * 0.5);
     }
 
     this.frequency = 49.9 + Math.random() * 0.2;
   }
 
-  private tickAc(powerLimitW: number | null): void {
+  /**
+   * Sets the power, current and voltage the EV draws under a limit without
+   * advancing the meter: the energy register and the SoC stay as they are.
+   */
+  draw(idle: boolean, powerLimitW: number | null): void {
+    if (idle) {
+      this.powerW = 0;
+      this.currentA = 0;
+      this.voltage = this.profile.voltage;
+    } else if (isAcConnector(this.profile.connectorType)) {
+      this.drawAc(powerLimitW);
+    } else {
+      this.drawDc(powerLimitW);
+    }
+  }
+
+  private drawAc(powerLimitW: number | null): void {
     // The car draws 97 to 100 percent of what it may take: the lower of the EVSE
     // maximum on its phases, the station's limit and its own limit.
     const phaseShare = this.phasesInUse / Math.max(1, this.profile.phases);
@@ -170,7 +179,6 @@ export class MeterValueGenerator {
     );
 
     this.powerW = this.soc >= 100 ? 0 : power;
-    this.addEnergy();
     this.voltage = this.profile.voltage - 2 + Math.random() * 4;
     this.currentA = this.powerW / this.voltage / this.phasesInUse;
   }
@@ -187,7 +195,7 @@ export class MeterValueGenerator {
     this.soc = Math.min(100, this.soc + exactWh / (this.capacityKwh * 10));
   }
 
-  private tickDc(powerLimitW: number | null): void {
+  private drawDc(powerLimitW: number | null): void {
     const isChademo = this.profile.connectorType === 'dc_chademo';
 
     // DC voltage range depends on connector type
@@ -220,7 +228,6 @@ export class MeterValueGenerator {
     }
 
     this.powerW = this.soc >= 100 ? 0 : power;
-    this.addEnergy();
     this.currentA = this.powerW / this.voltage; // DC is single phase
   }
 

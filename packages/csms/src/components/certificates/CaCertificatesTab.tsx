@@ -6,8 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Upload, RefreshCw, Trash2, Info } from 'lucide-react';
+import { Trash2, Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { RefreshButton } from '@/components/refresh-button';
+import { UploadButton } from '@/components/upload-button';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -36,7 +38,6 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { FilterPopover } from '@/components/FilterBar';
 import { certificateStatusVariant } from '@/lib/status-variants';
 import { useHasCompanyWidePermission } from '@/lib/auth';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { Textarea } from '@/components/ui/textarea';
 
 /** The sort keys of `GET /v1/pnc/ca-certificates` (the API list sort definition in `lib/sorts/`). */
@@ -129,32 +130,22 @@ export function CaCertificatesTab(): React.JSX.Element {
               {/* Phones: the buttons share one full-width row, the filter icon keeps its size. */}
               <div className="flex flex-wrap items-center gap-2">
                 {canManageTrustStore && (
-                  <>
-                    <Button
-                      className="grow sm:grow-0"
-                      variant="outline"
+                  <div className="flex grow flex-wrap gap-2 *:grow sm:grow-0 sm:*:grow-0">
+                    <RefreshButton
+                      label={t('pnc.refreshRootCerts')}
+                      isPending={refreshRootsMutation.isPending}
                       onClick={() => {
                         refreshRootsMutation.mutate();
                       }}
-                      disabled={refreshRootsMutation.isPending}
-                    >
-                      {refreshRootsMutation.isPending ? (
-                        <ButtonSpinner />
-                      ) : (
-                        <RefreshCw className="h-4 w-4" />
-                      )}
-                      {t('pnc.refreshRootCerts')}
-                    </Button>
-                    <Button
-                      className="grow sm:grow-0"
+                    />
+                    <UploadButton
+                      variant="default"
+                      label={t('pnc.uploadCaCert')}
                       onClick={() => {
                         setUploadOpen(true);
                       }}
-                    >
-                      <Upload className="h-4 w-4" />
-                      {t('pnc.uploadCaCert')}
-                    </Button>
-                  </>
+                    />
+                  </div>
                 )}
                 <Select
                   aria-label={t('common.status')}

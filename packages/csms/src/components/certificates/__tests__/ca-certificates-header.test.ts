@@ -12,6 +12,11 @@ describe('CA certificates header on phones', () => {
     expect(source).toContain('<div className="flex flex-wrap items-center gap-2">');
     // The old column stretched every control, the filter icon included, to full width.
     expect(source).not.toContain('*:w-full');
-    expect((source.match(/className="grow sm:grow-0"/g) ?? []).length).toBe(2);
+    // Refresh and Upload share a growing row of their own; the filter select keeps its size.
+    expect(source).toContain(
+      '<div className="flex grow flex-wrap gap-2 *:grow sm:grow-0 sm:*:grow-0">',
+    );
+    expect(source).toContain('<RefreshButton');
+    expect(source).toContain('<UploadButton');
   });
 });

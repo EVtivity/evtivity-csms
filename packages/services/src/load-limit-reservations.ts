@@ -60,6 +60,26 @@ export function heldByForeignProfile(
 }
 
 /**
+ * Issue 76, I4: every limit record of the station is in force as sent: it is
+ * not reserved (`isLimitReserved`), and no EVSE TxProfile, retired TxProfile or
+ * retired default of it waits for, lost or was refused its answer. A pause
+ * decided while this is false holds no 15 minutes.
+ */
+export function stationLimitsInForce(
+  station: Pick<StationPowerInfo, 'isOnline'> &
+    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile'>>,
+  entry: AppliedAllocation | undefined,
+  nowMs: number,
+  storedLimit: StoredLimit | null = null,
+): boolean {
+  if (isLimitReserved(station, entry, nowMs, storedLimit)) return false;
+  if ((entry?.retiredDefaults ?? []).length > 0 || (entry?.retiredEvses ?? []).length > 0) {
+    return false;
+  }
+  return (entry?.evses ?? []).every((e) => e.limit == null || !recordNotInForce(e.limit));
+}
+
+/**
  * True when the station is a fixed load at its draw bound: offline (it keeps
  * what it holds and may start a session), held by a Charging Limit Check or a
  * foreign profile, or a record of it is not in force as sent.

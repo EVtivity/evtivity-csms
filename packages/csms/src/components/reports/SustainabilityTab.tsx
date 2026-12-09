@@ -6,8 +6,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import { Download, Leaf, Zap, Activity, TreePine } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Leaf, Zap, Activity, TreePine } from 'lucide-react';
+import { ExportButton } from '@/components/export-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DateInput } from '@/components/ui/date-input';
 import {
@@ -179,10 +179,9 @@ export function SustainabilityTab(): React.JSX.Element {
             min={fromDate}
             max={today.toISOString().split('T')[0] ?? ''}
           />
-          <Button variant="outline" size="sm" onClick={handleExportCsv} className="ml-auto">
-            <Download className="h-4 w-4" />
-            {t('sustainability.exportCsv')}
-          </Button>
+          <div className="ml-auto">
+            <ExportButton label={t('sustainability.exportCsv')} onClick={handleExportCsv} />
+          </div>
           <SiteCombobox
             aria-label={t('common.filterBySite')}
             value={siteId}

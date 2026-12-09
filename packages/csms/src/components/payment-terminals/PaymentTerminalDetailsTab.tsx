@@ -5,10 +5,11 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Info, Link2, Unlink } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { AttachButton } from '@/components/attach-button';
+import { DetachButton } from '@/components/detach-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { IdText } from '@/components/ui/id-text';
@@ -289,9 +290,13 @@ function TerminalPairingPanel({
       actions={
         canPair ? (
           <div className="flex flex-wrap gap-2">
-            <Button
+            <AttachButton
               variant={pairingLabel == null ? 'default' : 'outline'}
-              className="gap-1.5"
+              label={
+                pairingLabel == null
+                  ? t('paymentTerminals.pairing.pair')
+                  : t('paymentTerminals.pairing.change')
+              }
               onClick={() => {
                 setPairing({
                   stationId: terminal.stationId ?? '',
@@ -301,23 +306,14 @@ function TerminalPairingPanel({
                 pair.reset();
                 setPairOpen(true);
               }}
-            >
-              <Link2 className="h-4 w-4" />
-              {pairingLabel == null
-                ? t('paymentTerminals.pairing.pair')
-                : t('paymentTerminals.pairing.change')}
-            </Button>
+            />
             {pairingLabel != null && (
-              <Button
-                variant="outline"
-                className="gap-1.5"
+              <DetachButton
+                label={t('paymentTerminals.pairing.unpair')}
                 onClick={() => {
                   setUnpairOpen(true);
                 }}
-              >
-                <Unlink className="h-4 w-4" />
-                {t('paymentTerminals.pairing.unpair')}
-              </Button>
+              />
             )}
           </div>
         ) : undefined

@@ -11,6 +11,8 @@ interface RefreshButtonProps {
   onClick: () => void;
   disabled?: boolean;
   isPending?: boolean;
+  /** Tells why the button is disabled (a tooltip on hover). */
+  title?: string | undefined;
 }
 
 export function RefreshButton({
@@ -18,6 +20,7 @@ export function RefreshButton({
   onClick,
   disabled,
   isPending,
+  title,
   type = 'button',
 }: RefreshButtonProps): React.JSX.Element {
   return (
@@ -27,6 +30,7 @@ export function RefreshButton({
       className="gap-1.5"
       disabled={disabled === true || isPending === true}
       onClick={onClick}
+      title={title}
     >
       <RefreshCw className={`h-4 w-4 ${isPending === true ? 'animate-spin' : ''}`} />
       {label}

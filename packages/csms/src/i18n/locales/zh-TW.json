@@ -1795,10 +1795,14 @@
       "inactive": "未啟用"
     },
     "detail": {
+      "actions": {
+        "deactivate": "停用",
+        "reactivate": "重新啟用"
+      },
       "notFound": "找不到 SIM。",
       "tabs": {
         "details": "詳細資料",
-        "sessions": "工作階段",
+        "providerData": "供應商資料",
         "attachments": "關聯",
         "history": "歷程記錄"
       },
@@ -3205,8 +3209,6 @@
     "type": "型別",
     "driver": "駕駛員",
     "driverId": "駕駛員 ID",
-    "tokenValue": "權杖值",
-    "tokenType": "權杖型別",
     "noTokensFound": "找不到權杖",
     "noTokens": "無權杖",
     "idToken": "ID 權杖",

@@ -6,8 +6,11 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, RotateCcw, ShieldCheck, Unlink } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { DetachButton } from '@/components/detach-button';
+import { ResetButton } from '@/components/reset-button';
+import { VerifyButton } from '@/components/verify-button';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -294,17 +297,13 @@ function SimCard({
     canReadSims && attachment != null && (confirmed || allSites) ? attachment.simId : null;
   const na = t('common.na');
   const resetButton = (disabled: boolean): React.JSX.Element => (
-    <Button
-      variant="outline"
-      className="gap-1.5"
+    <ResetButton
+      label={t('stations.sim.resetNetwork')}
       disabled={disabled}
       onClick={() => {
         setResetOpen(true);
       }}
-    >
-      <RotateCcw className="h-4 w-4" />
-      {t('stations.sim.resetNetwork')}
-    </Button>
+    />
   );
 
   return (
@@ -320,16 +319,12 @@ function SimCard({
       actions={
         <>
           {attachment != null && !confirmed && canWrite && allSites && (
-            <Button
-              variant="outline"
-              className="gap-1.5"
+            <VerifyButton
+              label={t('stations.sim.confirmSim')}
               onClick={() => {
                 setConfirmOpen(true);
               }}
-            >
-              <ShieldCheck className="h-4 w-4" />
-              {t('stations.sim.confirmSim')}
-            </Button>
+            />
           )}
           {canReset &&
             (confirmed ? (
@@ -343,16 +338,12 @@ function SimCard({
               </DisabledWithReason>
             ))}
           {canWrite && attachment != null && (
-            <Button
-              variant="outline"
-              className="gap-1.5"
+            <DetachButton
+              label={t('stations.sim.detachSim')}
               onClick={() => {
                 setDetachOpen(true);
               }}
-            >
-              <Unlink className="h-4 w-4" />
-              {t('stations.sim.detachSim')}
-            </Button>
+            />
           )}
         </>
       }

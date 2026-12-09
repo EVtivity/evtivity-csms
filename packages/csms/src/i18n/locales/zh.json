@@ -1795,10 +1795,14 @@
       "inactive": "未激活"
     },
     "detail": {
+      "actions": {
+        "deactivate": "停用",
+        "reactivate": "重新启用"
+      },
       "notFound": "未找到 SIM。",
       "tabs": {
         "details": "详情",
-        "sessions": "会话",
+        "providerData": "提供商数据",
         "attachments": "关联",
         "history": "历史"
       },
@@ -3205,8 +3209,6 @@
     "type": "类型",
     "driver": "驾驶员",
     "driverId": "驾驶员 ID",
-    "tokenValue": "令牌值",
-    "tokenType": "令牌类型",
     "noTokensFound": "未找到令牌",
     "noTokens": "无令牌",
     "idToken": "ID 令牌",

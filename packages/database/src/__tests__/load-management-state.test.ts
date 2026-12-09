@@ -171,6 +171,23 @@ describe('stationEntryAfterEvent', () => {
     expect(other['limit']).toEqual(awaiting);
   });
 
+  // Issue 76, I6 (owner decision D2): a boot clears the pauses of the station's
+  // sessions; a pause judged ignored stays, its session is being ended (R4, I7).
+  it('clears the pauses on a boot, keeps an ignored one, and a clear keeps them all', () => {
+    const followed = { sessionId: 's1', pausedAtMs: 1, rootSessionIds: [], verdict: 'followed' };
+    const unjudged = { sessionId: 's2', pausedAtMs: 2, rootSessionIds: ['s1'], held: false };
+    const ignored = { sessionId: 's3', pausedAtMs: 3, rootSessionIds: [], verdict: 'ignored' };
+    const booted = stationEntryAfterEvent(
+      { ...base, pauses: [followed, unjudged, ignored] },
+      { type: 'boot' },
+    );
+    expect(booted['pauses']).toEqual([ignored]);
+    const none = stationEntryAfterEvent({ ...base, pauses: [followed] }, { type: 'boot' });
+    expect(none).not.toHaveProperty('pauses');
+    const cleared = stationEntryAfterEvent({ ...base, pauses: [followed] }, { type: 'cleared' });
+    expect(cleared['pauses']).toEqual([followed]);
+  });
+
   it('makes a boot and a clear unknown; a boot also ends the EVSE records', () => {
     const evse = {
       transactionId: 't1',

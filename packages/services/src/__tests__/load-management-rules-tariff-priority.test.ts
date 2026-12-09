@@ -390,23 +390,28 @@ describe('decidePauses resume order by rank (review M2)', () => {
   });
   // Room for one of the two paused cars only.
   const shortWith = async (paused: ReadonlySet<string>) =>
-    paused.size >= 1 ? new Set<string>() : new Set(['a']);
+    Promise.resolve({
+      capacity: paused.size >= 1 ? [] : [{ stationDbId: 'a', unitId: null }],
+      send: [],
+    });
   const decide = (strategy: 'priority_based' | 'equal_share') =>
     decidePauses({
       stations: [s],
-      held: new Set(),
+      limitCheckHeld: new Set(),
       pauses: [pauseOf('ses_1'), pauseOf('ses_2')],
       nowMs: 60 * 60_000,
       shortWith,
       strategy,
+      inForce: () => true,
+      rootOf: () => 'root',
     });
 
   it('lifts the Premium pause first under the Priority strategy', async () => {
-    expect([...(await decide('priority_based'))]).toEqual(['ses_1']);
+    expect([...(await decide('priority_based')).paused]).toEqual(['ses_1']);
   });
 
   it('lifts the earlier session first under Equal Share, as before', async () => {
-    expect([...(await decide('equal_share'))]).toEqual(['ses_2']);
+    expect([...(await decide('equal_share')).paused]).toEqual(['ses_2']);
   });
 });
 
@@ -416,7 +421,7 @@ describe('nextPause by rank (I4)', () => {
     session(1, EMPLOYEE, { startedAt: new Date('2026-12-02T09:00:00Z') }),
     session(2, PREMIUM, { startedAt: new Date('2026-12-02T09:30:00Z') }),
   ]);
-  const short = new Set(['a']);
+  const short = [{ stationDbId: 'a', unitId: null }];
 
   it('pauses the lowest tariff priority first under the Priority strategy', () => {
     expect(nextPause([s], short, new Set(), new Set(), 'priority_based')?.session.sessionId).toBe(
@@ -433,7 +438,13 @@ describe('nextPause by rank (I4)', () => {
   it('pauses on the lower-priority station first, whatever the tariff', () => {
     const high = station('h', 8, [session(3, EMPLOYEE)]);
     const low = station('l', 3, [session(4, PREMIUM)]);
-    const pick = nextPause([high, low], new Set(['h']), new Set(), new Set(), 'priority_based');
+    const pick = nextPause(
+      [high, low],
+      [{ stationDbId: 'h', unitId: null }],
+      new Set(),
+      new Set(),
+      'priority_based',
+    );
     expect(pick?.station.id).toBe('l');
   });
 });

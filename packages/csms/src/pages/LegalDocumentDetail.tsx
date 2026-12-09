@@ -5,14 +5,13 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { SquarePen } from 'lucide-react';
 import { isSystemLegalDocumentKey, isValidLegalDocumentKey } from '@evtivity/lib/legal-documents';
 import { CopyableId } from '@/components/copyable-id';
 import { LegalDocumentPanel } from '@/components/legal/LegalDocumentPanel';
 import { LegalDocumentRenameDialog } from '@/components/legal/LegalDocumentRenameDialog';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { EditButton } from '@/components/edit-button';
 import { ErrorState } from '@/components/ui/content-state';
 import { DetailPage } from '@/components/ui/detail-page';
 import { api } from '@/lib/api';
@@ -83,17 +82,13 @@ export function LegalDocumentDetail(): React.JSX.Element {
       }
       actions={
         canWrite && !data.system ? (
-          <Button
-            type="button"
+          <EditButton
             size="header"
-            variant="outline"
+            label={t('legalDocuments.documents.rename')}
             onClick={() => {
               setRenaming(true);
             }}
-          >
-            <SquarePen className="h-4 w-4" />
-            {t('legalDocuments.documents.rename')}
-          </Button>
+          />
         ) : undefined
       }
     >

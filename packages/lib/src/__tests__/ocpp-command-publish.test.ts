@@ -38,6 +38,24 @@ describe('publishOcppCommand', () => {
     });
   });
 
+  // Issue 76 queue fix (Q1): the replace key goes with the command; without one
+  // the message carries no key, so the OCPP server queues it as before.
+  it('passes a replace key, and none when the caller sets none', async () => {
+    const { pubsub, publish } = makePubSub();
+    await publishOcppCommand(pubsub, {
+      stationId: 'CS-1',
+      action: 'SetChargingProfile',
+      payload: {},
+      replaceKey: 'lm:1:TxDefaultProfile:1000000002',
+    });
+    await publishOcppCommand(pubsub, { stationId: 'CS-1', action: 'Reset', payload: {} });
+    const sent = publish.mock.calls.map(
+      (c) => JSON.parse((c as unknown as [string, string])[1]) as Record<string, unknown>,
+    );
+    expect(sent[0]).toMatchObject({ replaceKey: 'lm:1:TxDefaultProfile:1000000002' });
+    expect(sent[1]).not.toHaveProperty('replaceKey');
+  });
+
   it('keeps a given command id and version', async () => {
     const { pubsub, publish } = makePubSub();
 

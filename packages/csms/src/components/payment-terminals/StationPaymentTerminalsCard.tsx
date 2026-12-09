@@ -5,9 +5,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { AttachButton } from '@/components/attach-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Label } from '@/components/ui/label';
@@ -109,9 +108,8 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
       actions={
         canPair ? (
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              className="gap-1.5"
+            <AttachButton
+              label={t('paymentTerminals.pairing.pair')}
               onClick={() => {
                 setTerminalId('');
                 setPairing({ stationId, evseId: '' });
@@ -119,10 +117,7 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
                 pair.reset();
                 setPairOpen(true);
               }}
-            >
-              <Link2 className="h-4 w-4" />
-              {t('paymentTerminals.pairing.pair')}
-            </Button>
+            />
             <CreateButton
               label={t('paymentTerminals.create')}
               onClick={() => {

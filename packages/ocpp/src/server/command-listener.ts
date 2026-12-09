@@ -16,7 +16,11 @@ import {
   tryParseJson,
 } from '@evtivity/lib';
 import type { CommandDispatcher } from './command-dispatcher.js';
-import { CommandQueueTimeoutError, CommandTimeoutError } from './message-correlator.js';
+import {
+  CommandQueueTimeoutError,
+  CommandReplacedError,
+  CommandTimeoutError,
+} from './message-correlator.js';
 import { Ocpp201CommandError } from './ocpp201/to-ocpp201.js';
 import { publishMessageLog } from './message-log.js';
 import {
@@ -69,6 +73,8 @@ interface CommandPayload {
   noQueue?: boolean;
   /** Publish a sent marker when the CALL goes out (publishOcppCommand `notifySent`). */
   notifySent?: boolean;
+  /** A queued CALL with this key is replaced by this one (publishOcppCommand `replaceKey`). */
+  replaceKey?: string;
 }
 
 export interface CommandListenerOptions {
@@ -159,6 +165,10 @@ export class CommandListener {
     const { commandId, stationId, action, payload, version } = command;
     const noQueue = command.noQueue === true;
     const notifySent = command.notifySent === true;
+    const replaceKey =
+      typeof command.replaceKey === 'string' && command.replaceKey !== ''
+        ? command.replaceKey
+        : undefined;
     this.logger.info({ commandId, stationId, action }, 'Received command from event source');
 
     // In multi-instance mode, skip commands for stations owned by another instance
@@ -188,6 +198,7 @@ export class CommandListener {
     // station's outstanding CALL, so the log follows the wire order.
     const messageId = commandId ?? crypto.randomUUID();
     const sendOptions = {
+      ...(replaceKey != null ? { replaceKey } : {}),
       onSend: (): void => {
         publishMessageLog(this.eventBus, {
           stationId,
@@ -446,6 +457,33 @@ export class CommandListener {
           RESULTS_CHANNEL,
           JSON.stringify({ commandId, error: 'Station offline, command queued', queued: true }),
         );
+        return;
+      }
+
+      // A newer command for the same target took this one's queue place before
+      // it was sent: not a failure, not a timeout. Load management leaves the
+      // record to the newer send (it never becomes lost).
+      if (err instanceof CommandReplacedError) {
+        this.logger.debug({ stationId, action, replaceKey }, 'Command replaced before it was sent');
+        if (action === 'SetChargingProfile') {
+          void this.eventBus.publish({
+            eventType: 'command.SetChargingProfile',
+            aggregateType: 'ChargingStation',
+            aggregateId: stationId,
+            payload: {
+              request: payload,
+              error: errorMessage,
+              replaced: true,
+              ...(commandId != null ? { commandId } : {}),
+            },
+          });
+        }
+        if (commandId != null) {
+          await this.pubsub.publish(
+            RESULTS_CHANNEL,
+            JSON.stringify({ commandId, error: errorMessage, replaced: true }),
+          );
+        }
         return;
       }
 

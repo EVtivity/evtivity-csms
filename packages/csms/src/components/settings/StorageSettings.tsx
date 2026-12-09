@@ -5,10 +5,10 @@ import { useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Info, Send } from 'lucide-react';
+import { CheckCircle2, Info } from 'lucide-react';
 import { useTab } from '@/hooks/use-tab';
 import { SaveButton } from '@/components/save-button';
-import { Button } from '@/components/ui/button';
+import { SendButton } from '@/components/send-button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -715,16 +715,14 @@ function StorageProviderForm({
           onClick={save}
         />
         {isActive && (
-          <Button
+          <SendButton
             variant="outline"
+            label={t('settings.storage.test')}
             onClick={() => {
               testMutation.mutate();
             }}
             disabled={testMutation.isPending}
-          >
-            <Send className="h-4 w-4" />
-            {t('settings.storage.test')}
-          </Button>
+          />
         )}
       </div>
       {isActive && (

@@ -100,15 +100,12 @@ export function SimTimelineCard({
   lastFetchedAt,
   reportingDelayHours,
   disabledReason = null,
-  title,
 }: {
   controller: SimRefreshController;
   timezone: string;
   lastFetchedAt: string | null;
   reportingDelayHours: number | null;
   disabledReason?: string | null;
-  /** The card title; the SIM Sessions tab passes its tab label. */
-  title?: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { source, info, range } = controller;
@@ -151,7 +148,7 @@ export function SimTimelineCard({
   });
 
   return (
-    <TabPanel title={title ?? t('stations.sim.timelineTitle')} bodyClassName="space-y-4">
+    <TabPanel title={t('stations.sim.timelineTitle')} bodyClassName="space-y-4">
       <div className="space-y-2">
         <Label htmlFor="sim-timeline-range">{t('stations.sim.timelineRange')}</Label>
         <Select

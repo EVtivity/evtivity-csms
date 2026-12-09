@@ -1,12 +1,19 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { limitCleared, limitMightKw, type LimitRecord } from '@evtivity/lib/load-limit-state';
+import {
+  followReadingDue,
+  followReadingDueAfter,
+  limitCleared,
+  limitMightKw,
+  type LimitRecord,
+} from '@evtivity/lib/load-limit-state';
+import { evseReadingKw } from './load-limit-might.js';
 import type { ChargingRateUnit } from './load-management-model.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
 import { onEvseDefaults } from './load-limit-evse-records.js';
 import { stationStopsNotInForce } from './load-management-rules.js';
-import { type AppliedAllocation } from './load-limit-records.js';
+import { parseAppliedAllocations, type AppliedAllocation } from './load-limit-records.js';
 
 // The views of a station's limit records for the API replies.
 
@@ -161,4 +168,47 @@ function recordReasons(
       ? unboundReason(entry.credit.limit)
       : null;
   return credit != null ? [{ evseNumber: null, reason: credit }] : result;
+}
+
+/** The EVSE limit a reply answers: an EVSE default by EVSE number, a TxProfile by transaction. */
+export type EvseLimitTarget = { evseNumber: number } | { transactionId: string };
+
+/** An EVSE's latest reading as the projection reads it back (receipt time, epoch ms). */
+export interface EvseFollowReading {
+  drawKw: number | null;
+  drawAtMs: number | null;
+  drawA: number | null;
+  drawAAtMs: number | null;
+}
+
+/**
+ * D6 and D9: the EVSE number to ask a reading of when the station accepted the
+ * EVSE limit of `target` sent as `commandId` and its record waits for one (no
+ * session bound yet, or a cut not yet followed); null when none is due. With
+ * `read` (the second ask) the EVSE's latest reading is read first, so a reading
+ * that proves the car follows asks nothing (`applied` is the stored
+ * `applied_allocations`).
+ */
+export function evseLimitAwaitsReading(
+  applied: unknown,
+  stationDbId: string,
+  target: EvseLimitTarget,
+  commandId: string,
+  read?: { reading: EvseFollowReading; nowMs: number },
+): { evseNumber: number } | null {
+  const entry = (parseAppliedAllocations(applied) ?? []).find((e) => e.stationDbId === stationDbId);
+  const limit =
+    'transactionId' in target
+      ? entry?.evses?.find((e) => e.transactionId === target.transactionId)
+      : entry?.evseDefaults?.find((d) => d.evseNumber === target.evseNumber);
+  if (limit?.limit == null) return null;
+  const reading =
+    read == null
+      ? null
+      : evseReadingKw(read.reading, limit, 'phases' in limit ? (limit.phases ?? 3) : 3, undefined);
+  const due =
+    read == null
+      ? followReadingDue(limit.limit, commandId)
+      : followReadingDueAfter(limit.limit, commandId, reading, read.nowMs);
+  return due ? { evseNumber: limit.evseNumber } : null;
 }

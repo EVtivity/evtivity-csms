@@ -205,6 +205,19 @@ function sendFailure(command: PreparedLimitCommand): LimitSendFailure {
   };
 }
 
+/**
+ * The replace key of a load management limit (issue 76, Q1): its EVSE (1.6
+ * connector), purpose and profile id. A newer limit for the same target
+ * replaces one still queued at the OCPP server; the lane is the station's
+ * connection, so the key needs no station.
+ */
+export function limitReplaceKey(payload: Record<string, unknown>): string {
+  // A station holds one profile per id and a set of that id replaces it, so a
+  // set and a clear of one id share a key: neither passes the other (D7).
+  const profile = (payload['chargingProfile'] ?? {}) as Record<string, unknown>;
+  return `lm:profile:${String(profile['id'] ?? payload['chargingProfileId'])}`;
+}
+
 async function publishPreparedCommand(
   pubsub: PubSubClient,
   command: PreparedLimitCommand,
@@ -221,6 +234,7 @@ async function publishPreparedCommand(
       payload: command.payload,
       commandId: command.commandId,
       noQueue: true,
+      replaceKey: limitReplaceKey(command.payload),
       ...(notifySent ? { notifySent: true } : {}),
     });
     return true;
@@ -315,10 +329,12 @@ export async function clearLoadManagementProfiles(
       return [profileId, loadManagementCreditProfileId(profileId), ...defaultIds].map(
         async (chargingProfileId) => {
           try {
+            const payload = { chargingProfileId };
             await publishOcppCommand(pubsub, {
               stationId,
               action: 'ClearChargingProfile',
-              payload: { chargingProfileId },
+              payload,
+              replaceKey: limitReplaceKey(payload),
             });
             return true;
           } catch (err: unknown) {
@@ -441,16 +457,18 @@ export function limitCommands(
 export const LOAD_MANAGEMENT_CUT_CONFIRM_MS = 5_000;
 
 /**
- * The longest a cut waits for its sent marker from its publish (review M3): a
- * CALL still queued behind other CALLs of its station, a lost marker or an
- * OCPP server of an earlier release ends the wait here and counts as
- * unconfirmed, so no site holds its cycle for the OCPP server's 30 s queue
- * timeout. Its record counts at the higher of sent and held (I3) and its late
- * answer settles it; the raises wait for a later cycle.
+ * The longest a cut waits for its sent marker from its publish: a backstop for
+ * a lost marker or an OCPP server of an earlier release only (issue 76, L2).
+ * Queue time behind the station's other CALLs never counts toward the reply
+ * wait, which starts at the marker: a limit is never dropped from the queue
+ * while its station keeps answering, and a station that stops answering ends
+ * every queued limit with its CALL's 30 s response timeout. Past this wait the
+ * cut counts as unconfirmed: its record counts at the higher of sent and held
+ * (I3), its late answer settles it, and the raises wait for a later cycle.
  */
-export const LOAD_MANAGEMENT_CUT_SENT_WAIT_MS = 10_000;
+export const LOAD_MANAGEMENT_CUT_SENT_WAIT_MS = 120_000;
 
-/** The longest a cycle waits for its cuts: the marker wait plus the reply wait (I6). */
+/** The longest a cycle waits for a cut: the marker backstop plus the reply wait (I6). */
 export const LOAD_MANAGEMENT_CUT_MAX_WAIT_MS =
   LOAD_MANAGEMENT_CUT_SENT_WAIT_MS + LOAD_MANAGEMENT_CUT_CONFIRM_MS;
 
@@ -463,22 +481,26 @@ class CutNotPublished extends Error {}
  * replies cannot be received (no pub/sub subscription) the cut is still
  * published, and counts as unconfirmed.
  */
+/** How an awaited cut ended: accepted, replaced by a newer limit before it was sent (L1), or not. */
+type CutOutcome = 'accepted' | 'replaced' | 'unconfirmed';
+
 function publishConfirmedCut(
   pubsub: PubSubClient,
   command: PreparedLimitCommand,
   log: ServiceLogger,
-): { published: Promise<boolean>; confirmed: Promise<boolean> } {
+): { published: Promise<boolean>; confirmed: Promise<CutOutcome> } {
   let markPublished: (sent: boolean) => void = () => undefined;
   const published = new Promise<boolean>((resolve) => {
     markPublished = resolve;
   });
   const state = { sendStarted: false };
-  const confirmed = (async (): Promise<boolean> => {
+  const confirmed = (async (): Promise<CutOutcome> => {
     try {
       const reply = await awaitPubSubReply<{
         commandId: string;
         response?: Record<string, unknown>;
         error?: string;
+        replaced?: boolean;
       }>(pubsub, {
         replyChannel: OCPP_COMMAND_RESULTS_CHANNEL,
         commandId: command.commandId,
@@ -498,26 +520,29 @@ function publishConfirmedCut(
           { stationId: command.stationId, commandId: command.commandId },
           'Load management limit cut not answered in time, raises held back',
         );
-        return false;
+        return 'unconfirmed';
       }
       // An answer can arrive before the publish call returns: it proves the publish.
       markPublished(true);
-      return reply.error == null && reply.response?.['status'] === 'Accepted';
+      if (reply.replaced === true) return 'replaced';
+      return reply.error == null && reply.response?.['status'] === 'Accepted'
+        ? 'accepted'
+        : 'unconfirmed';
     } catch (err: unknown) {
-      if (err instanceof CutNotPublished) return false;
+      if (err instanceof CutNotPublished) return 'unconfirmed';
       if (!state.sendStarted) {
         log.warn(
           { err, stationId: command.stationId },
           'Load management limit cut replies cannot be received, the cut is sent unconfirmed',
         );
         markPublished(await publishPreparedCommand(pubsub, command, log));
-        return false;
+        return 'unconfirmed';
       }
       log.error(
         { err, stationId: command.stationId },
         'Load management limit cut reply not read, raises held back',
       );
-      return false;
+      return 'unconfirmed';
     } finally {
       markPublished(false);
     }
@@ -532,13 +557,15 @@ async function dispatchEvseLimitRelease(
 ): Promise<boolean> {
   try {
     // Not queued: a late clear could remove a TxProfile sent after it.
+    const payload = {
+      chargingProfileId: chargingNeedsProfileId(release.stationId, release.transactionId),
+    };
     await publishOcppCommand(pubsub, {
       stationId: release.stationId,
       action: 'ClearChargingProfile',
-      payload: {
-        chargingProfileId: chargingNeedsProfileId(release.stationId, release.transactionId),
-      },
+      payload,
       noQueue: true,
+      replaceKey: limitReplaceKey(payload),
       ...(release.commandId != null ? { commandId: release.commandId } : {}),
     });
     return true;
@@ -555,12 +582,14 @@ async function dispatchEvseDefaultRelease(
 ): Promise<boolean> {
   try {
     // Not queued: a late clear could remove a default sent after it.
+    const payload = { chargingProfileId: release.chargingProfileId };
     await publishOcppCommand(pubsub, {
       stationId: release.stationId,
       action: 'ClearChargingProfile',
-      payload: { chargingProfileId: release.chargingProfileId },
+      payload,
       commandId: release.commandId,
       noQueue: true,
+      replaceKey: limitReplaceKey(payload),
     });
     return true;
   } catch (err: unknown) {
@@ -707,12 +736,14 @@ async function dispatchCreditClear(
 ): Promise<boolean> {
   try {
     // Not queued: a late clear could remove a credit profile sent after it.
+    const payload = { chargingProfileId: clear.chargingProfileId };
     await publishOcppCommand(pubsub, {
       stationId: clear.stationId,
       action: 'ClearChargingProfile',
-      payload: { chargingProfileId: clear.chargingProfileId },
+      payload,
       commandId: clear.commandId,
       noQueue: true,
+      replaceKey: limitReplaceKey(payload),
     });
     return true;
   } catch (err: unknown) {
@@ -765,6 +796,9 @@ export async function dispatchAllocationSend(
   // raise published after it could reach its own station first. A station
   // counted at a reservation, and a cut that lowers nothing, are not awaited.
   const unconfirmed: PreparedLimitCommand[] = [];
+  // Cuts a newer limit replaced in the OCPP server's queue: never a failure
+  // (their record belongs to the newer send, L1), but this send's raises wait.
+  const replaced: PreparedLimitCommand[] = [];
   const waits: Promise<void>[] = [];
   const cutGroup = async (
     group: readonly PreparedLimitCommand[],
@@ -779,8 +813,9 @@ export async function dispatchAllocationSend(
       const command = group[i];
       if (wait == null || command == null) continue;
       waits.push(
-        wait.confirmed.then((ok) => {
-          if (!ok) unconfirmed.push(command);
+        wait.confirmed.then((outcome) => {
+          if (outcome === 'unconfirmed') unconfirmed.push(command);
+          if (outcome === 'replaced') replaced.push(command);
         }),
       );
     }
@@ -825,7 +860,7 @@ export async function dispatchAllocationSend(
 
   // One hold rule: a raise goes out only on top of confirmed cuts and once the
   // raise claim recorded it (the claim is fenced and checks every station again).
-  let raisesGo = unpublishedCuts.length === 0 && unconfirmed.length === 0;
+  let raisesGo = unpublishedCuts.length === 0 && unconfirmed.length === 0 && replaced.length === 0;
   if (raiseCount > 0 && raisesGo && hooks.beforeRaises != null) {
     raisesGo = await hooks.beforeRaises();
   }

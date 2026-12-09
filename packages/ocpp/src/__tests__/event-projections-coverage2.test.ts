@@ -1734,6 +1734,25 @@ describe('Event projections - coverage round 2', () => {
       ]);
     });
 
+    // Issue 76 queue fix, L1: a limit replaced in the OCPP server's queue before it
+    // was sent moves no record (it belongs to the newer send): never lost, no backoff.
+    it('moves no limit record for a limit replaced before it was sent (L1)', async () => {
+      mockRecordAllocationReply.mockResolvedValue(1);
+      await setup();
+      setupSqlResults(STA);
+      await emit('command.SetChargingProfile', 'CS-1', {
+        error: 'replaced by a newer SetChargingProfile',
+        replaced: true,
+        request: loadManagementRequest('A'),
+        commandId: 'cmd-old',
+      });
+      expect(mockRecordAllocationReply.mock.calls.map((c) => c.slice(1))).toEqual([
+        ['sta_0001', 'cmd-old', 'not_sent'],
+      ]);
+      // Only the station lookup ran: no site row was read or locked for a record.
+      expect(sqlCalls.filter((c) => /site_load_management/.test(c.strings.join(' ')))).toEqual([]);
+    });
+
     it('stores no allocation reply for an event without a command id', async () => {
       await setup();
       setupSqlResults(STA, [], [], [{ site_id: null }], []);

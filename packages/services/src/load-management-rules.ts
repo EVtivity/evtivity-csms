@@ -1199,15 +1199,29 @@ export function connectorFloorsFitBoxes(
   station: StationPowerInfo,
   rate: StationRate | undefined,
 ): boolean {
-  if (!isEvseDefaultsMethod(effectiveLimitMethod(station))) return true;
+  return shortConnectorBoxes(station, rate).length === 0;
+}
+
+/**
+ * The unit boxes of a station on the connector method that cannot carry the
+ * 6 A floors of their charging EVSEs (see `connectorFloorsFitBoxes`).
+ * `countUnbound` false leaves out an unbound default's rating: the capacity
+ * view of a pause decision reads no send state (I5).
+ */
+export function shortConnectorBoxes(
+  station: StationPowerInfo,
+  rate: StationRate | undefined,
+  options: { countUnbound?: boolean } = {},
+): string[] {
+  if (!isEvseDefaultsMethod(effectiveLimitMethod(station))) return [];
   const shape = defaultSlots(station, rate);
-  if (shape == null) return true;
+  if (shape == null) return [];
   const voltageV = rate?.voltageV ?? station.circuitVoltageV ?? 0;
   const phases = rate?.phases ?? station.circuitPhases ?? 1;
   const sessions = new Map((station.sessions ?? []).map((s) => [s.evseNumber, s]));
   const budgets = new Map((station.unitBudgets ?? []).map((b) => [b.unitId, b]));
   const need = new Map<string, Map<string, number>>();
-  const unbound = new Set(station.unboundEvseNumbers ?? []);
+  const unbound = new Set(options.countUnbound === false ? [] : (station.unboundEvseNumbers ?? []));
   for (const slot of shape.slots) {
     const session = sessions.get(slot.evse.evseNumber);
     const unitId = slot.evse.unitId;
@@ -1233,11 +1247,13 @@ export function connectorFloorsFitBoxes(
     for (const p of labels) box.set(p, (box.get(p) ?? 0) + amps);
     need.set(unitId, box);
   }
-  return [...need].every(([key, onPhase]) => {
-    const budget = budgets.get(key);
-    const room = budget == null ? null : unitContinuousA(budget);
-    return room == null || [...onPhase.values()].every((a) => a <= room + EPSILON);
-  });
+  return [...need]
+    .filter(([key, onPhase]) => {
+      const budget = budgets.get(key);
+      const room = budget == null ? null : unitContinuousA(budget);
+      return room != null && [...onPhase.values()].some((a) => a > room + EPSILON);
+    })
+    .map(([key]) => key);
 }
 
 function fillDefaults(
@@ -3045,24 +3061,78 @@ function resumeFirst(strategy: LoadAllocationStrategy): (a: Candidate, b: Candid
 }
 
 /**
- * R3: the next session to pause while `short` names stations whose floors do
- * not fit, from the stations on the circuits of the short ones, never one of
+ * One node whose floors do not fit (R3): a station allocated below the floors
+ * of its sessions (its circuit is short, `unitId` null), or a unit box of a
+ * station on EVSE Default Limits that cannot carry its sessions' floors.
+ */
+export interface Shortfall {
+  stationDbId: string;
+  unitId: string | null;
+  /** A reserved station whose retry room cannot carry its floors: only its own sessions wait. */
+  ownSessions?: boolean;
+}
+
+/**
+ * The shortfalls of one allocation in two views. `capacity`: the floors
+ * against what the nodes carry, each station counted at the highest limit it
+ * might enforce (I1), with no send state read as a shortage (I5): no room
+ * capped at a reservation, no unbound EVSE rating in its box. Only this view
+ * pauses (R3). `send`: today's limits as they may go out, a reserved station
+ * at the room its retry is fitted to and an unbound EVSE at its rating in its
+ * box (I1, R8): a session that does not fit there waits at 0 A this cycle with
+ * no pause record.
+ */
+export interface PauseShortfalls {
+  capacity: readonly Shortfall[];
+  send: readonly Shortfall[];
+}
+
+/** What `decidePauses` returns: the sessions sent 0 A this cycle and the pause records. */
+export interface PauseDecision {
+  /** Sessions paused (R3), each with a pause record. */
+  paused: Set<string>;
+  /** Sessions sent 0 A this cycle only, no pause record (I5): their limit waits for a reply. */
+  waiting: Set<string>;
+  /** The pause records of each station, by station database id. */
+  records: Map<string, AppliedPause[]>;
+}
+
+/**
+ * R3: the next session to pause while `short` names nodes whose floors do not
+ * fit, only from the sessions under a short node (I3): the sessions of a short
+ * unit box, or of the stations on the circuit of a short station. Never one of
  * a station a Charging Limit Check holds (`held`) and never one paused already.
  */
 export function nextPause(
   stations: readonly StationPowerInfo[],
-  short: ReadonlySet<string>,
+  short: readonly Shortfall[],
   held: ReadonlySet<string>,
   paused: ReadonlySet<string>,
   strategy: LoadAllocationStrategy = 'equal_share',
 ): Candidate | null {
   const circuitOf = (s: StationPowerInfo): string => s.circuitId ?? s.id;
-  const circuits = new Set(stations.filter((s) => short.has(s.id)).map(circuitOf));
+  const byId = new Map(stations.map((s) => [s.id, s]));
+  const circuits = new Set<string>();
+  const boxes = new Set<string>();
+  const own = new Set<string>();
+  for (const node of short) {
+    const station = byId.get(node.stationDbId);
+    if (station == null) continue;
+    if (node.ownSessions === true) own.add(station.id);
+    else if (node.unitId == null) circuits.add(circuitOf(station));
+    else boxes.add(`${station.id}\u0000${node.unitId}`);
+  }
   const [pick] = stations
-    .filter((s) => !held.has(s.id) && circuits.has(circuitOf(s)))
+    .filter((s) => !held.has(s.id))
     .flatMap((station) =>
       (station.sessions ?? [])
-        .filter((session) => !paused.has(session.sessionId))
+        .filter(
+          (session) =>
+            !paused.has(session.sessionId) &&
+            (own.has(station.id) ||
+              circuits.has(circuitOf(station)) ||
+              (session.unitId != null && boxes.has(`${station.id}\u0000${session.unitId}`))),
+        )
         .map((session) => ({ station, session })),
     )
     .sort(pauseFirst(strategy));
@@ -3071,7 +3141,9 @@ export function nextPause(
 
 /**
  * R3: a pause may lift once it is 15 minutes old, or at once when a session
- * under its root node ended since; never while its session is being ended (R4).
+ * under its root node ended since, or at once when it was decided while a limit
+ * of its station was not in force (`held` false, I4); never while its session
+ * is being ended (R4, I7).
  */
 export function pauseMayLift(
   pause: AppliedPause,
@@ -3079,27 +3151,37 @@ export function pauseMayLift(
   nowMs: number,
 ): boolean {
   if (pause.verdict === 'ignored') return false;
+  if (pause.held === false) return true;
   if (nowMs - pause.pausedAtMs >= PAUSE_HOLD_MS) return true;
   return pause.rootSessionIds.some((id) => !activeSessionIds.has(id));
 }
 
 /**
- * R3: the paused sessions of this cycle. It starts from the pauses held (their
- * sessions still active), lifts each that may lift in the resume order when the
- * floors still fit without it, then pauses in the pause order until no station
- * is short. `shortWith` allocates with a set of paused sessions and names the
- * short stations.
+ * R3: the paused and waiting sessions of this cycle. It starts from the pauses
+ * held (their sessions still active), lifts each that may lift in the resume
+ * order when the floors fit without it in the capacity view, then pauses in the
+ * pause order, from the sessions under a short node, until the capacity view
+ * has no shortfall (I2, I3). Then every session the send view still cannot
+ * carry waits at 0 A, in the same order, with no pause record (I5). A new pause
+ * holds 15 minutes only when every limit of its station was in force
+ * (`inForce`, I4). `shortWith` allocates with a set of sessions at 0 A and
+ * names the shortfalls of both views.
  */
 export async function decidePauses(input: {
   stations: readonly StationPowerInfo[];
-  held: ReadonlySet<string>;
+  /** Stations a Charging Limit Check holds: none of their sessions is paused. */
+  limitCheckHeld: ReadonlySet<string>;
   pauses: readonly AppliedPause[];
   nowMs: number;
-  shortWith: (paused: ReadonlySet<string>) => Promise<ReadonlySet<string>>;
+  shortWith: (atZero: ReadonlySet<string>) => Promise<PauseShortfalls>;
   /** The site strategy: under `priority_based` the pause and resume order use the tariff priority. */
   strategy: LoadAllocationStrategy;
-}): Promise<Set<string>> {
-  const { stations, held, nowMs, shortWith, strategy } = input;
+  /** True when every limit record of the station is in force as sent. */
+  inForce: (stationDbId: string) => boolean;
+  /** The root node of each station: a new pause names the other sessions under it. */
+  rootOf: (stationDbId: string) => string;
+}): Promise<PauseDecision> {
+  const { stations, limitCheckHeld, nowMs, shortWith, strategy } = input;
   const active = new Set(stations.flatMap((s) => (s.sessions ?? []).map((x) => x.sessionId)));
   const pauses = input.pauses.filter((p) => active.has(p.sessionId));
   const paused = new Set(pauses.map((p) => p.sessionId));
@@ -3113,28 +3195,41 @@ export async function decidePauses(input: {
     .filter((p) => pauseMayLift(p, active, nowMs))
     .flatMap((p) => {
       const c = candidates.get(p.sessionId);
-      return c != null && !held.has(c.station.id) ? [c] : [];
+      return c != null && !limitCheckHeld.has(c.station.id) ? [c] : [];
     })
     .sort(resumeFirst(strategy));
   for (const c of liftable) {
     const trial = new Set(paused);
     trial.delete(c.session.sessionId);
-    if ((await shortWith(trial)).size === 0) paused.delete(c.session.sessionId);
+    if ((await shortWith(trial)).capacity.length === 0) paused.delete(c.session.sessionId);
   }
   const limit = candidates.size;
   for (let i = 0; i <= limit; i++) {
-    const short = await shortWith(paused);
-    if (short.size === 0) break;
-    const pick = nextPause(stations, short, held, paused, strategy);
+    const short = (await shortWith(paused)).capacity;
+    if (short.length === 0) break;
+    const pick = nextPause(stations, short, limitCheckHeld, paused, strategy);
     if (pick == null) break;
     paused.add(pick.session.sessionId);
   }
-  return paused;
+  const atZero = new Set(paused);
+  const waiting = new Set<string>();
+  for (let i = 0; i <= limit; i++) {
+    const short = (await shortWith(atZero)).send;
+    if (short.length === 0) break;
+    const pick = nextPause(stations, short, limitCheckHeld, atZero, strategy);
+    if (pick == null) break;
+    atZero.add(pick.session.sessionId);
+    waiting.add(pick.session.sessionId);
+  }
+  const records = pauseRecords(stations, paused, pauses, input.rootOf, nowMs, input.inForce);
+  return { paused, waiting, records };
 }
 
 /**
  * The pause records of each station after this cycle: a held pause keeps its
- * time and verdict, a new one is stamped now with the sessions under its root.
+ * time, verdict and hold, a new one is stamped now with the sessions under its
+ * root and holds 15 minutes only when every limit of its station was in force
+ * (`inForce`, I4).
  */
 export function pauseRecords(
   stations: readonly StationPowerInfo[],
@@ -3142,6 +3237,7 @@ export function pauseRecords(
   held: readonly AppliedPause[],
   rootOf: (stationDbId: string) => string,
   nowMs: number,
+  inForce: (stationDbId: string) => boolean,
 ): Map<string, AppliedPause[]> {
   const heldById = new Map(held.map((p) => [p.sessionId, p]));
   const sessionsOfRoot = new Map<string, string[]>();
@@ -3163,6 +3259,7 @@ export function pauseRecords(
             rootSessionIds: (sessionsOfRoot.get(rootOf(station.id)) ?? []).filter(
               (id) => id !== s.sessionId,
             ),
+            held: inForce(station.id),
           },
       );
     if (records.length > 0) out.set(station.id, records);
@@ -3353,6 +3450,7 @@ export function reservedRoomKw(
   allocations: readonly AllocationResult[],
   id: string,
   committedKw: ReadonlyMap<string, number>,
+  options: { capAtReservation?: boolean } = {},
 ): { limit: number; original: StationPowerInfo; retried: StationPowerInfo } | null {
   const tree = structuredClone(base);
   const found: { original: StationPowerInfo | null; retried: StationPowerInfo | null } = {
@@ -3392,10 +3490,16 @@ export function reservedRoomKw(
     }
   }
   const reservation = reservedKw.get(id) ?? 0;
-  const result = computeHierarchicalAllocation(tree, strategy, fixed, {
-    kw: new Map([[id, reservation]]),
-  }).find((a) => a.stationDbId === id);
-  const limit = Math.max(0, Math.min(reservation, result?.allocatedKw ?? 0));
+  // Uncapped (the capacity view, I5): the room its sessions get beside the others.
+  const capped = options.capAtReservation !== false;
+  const result = computeHierarchicalAllocation(
+    tree,
+    strategy,
+    fixed,
+    capped ? { kw: new Map([[id, reservation]]) } : undefined,
+  ).find((a) => a.stationDbId === id);
+  const allocated = result?.allocatedKw ?? 0;
+  const limit = Math.max(0, capped ? Math.min(reservation, allocated) : allocated);
   return { limit, original, retried };
 }
 
@@ -3620,12 +3724,16 @@ export function breachWindowOpen(readCycle: number, cyclesEnded: number): boolea
 // ---------------------------------------------------------------------------
 
 /**
- * R3: the stations whose floors do not fit this allocation: allocated below
- * the floors of the sessions it carries after its unit box hold (`boxedKw`),
- * or reserved, charging and given less room than its floors beside the others,
- * or with unit boxes that cannot carry its floors.
+ * R3: the nodes whose floors do not fit this allocation (`Shortfall`): a
+ * station allocated below the floors of the sessions it carries after its unit
+ * box hold (`boxedKw`); a reserved, charging station given less room than its
+ * floors beside the others, or whose unit boxes cannot carry its floors
+ * (`floorsFitBoxes`); a unit box of a station on EVSE Default Limits that
+ * cannot carry its sessions' floors (`shortBoxes`). `roomAtReservation`: the
+ * send view caps a reserved station's room at its reservation (R8); the
+ * capacity view does not (I5).
  */
-export function shortStations(input: {
+export function shortfalls(input: {
   tree: readonly HierarchyNode[];
   stations: readonly StationPowerInfo[];
   allocations: readonly AllocationResult[];
@@ -3634,28 +3742,103 @@ export function shortStations(input: {
   strategy: LoadAllocationStrategy;
   boxedKw: (a: AllocationResult, station: StationPowerInfo) => number;
   floorsFitBoxes: (station: StationPowerInfo) => boolean;
-}): Set<string> {
+  shortBoxes: (station: StationPowerInfo) => readonly string[];
+  roomAtReservation: boolean;
+  /** The send view: each other station at what it might enforce, as its retry is fitted (R10). */
+  committedKw?: ReadonlyMap<string, number>;
+  /** The send view: the stack level 1 bound of each reserved station, which caps its retry. */
+  retryBoundKw?: ReadonlyMap<string, number>;
+}): Shortfall[] {
   const { stations, allocations, reservedKw } = input;
   const byId = new Map(stations.map((st) => [st.id, st]));
-  const short = new Set<string>();
+  const short = new Map<string, Shortfall>();
+  const add = (stationDbId: string, unitId: string | null, ownSessions = false): void => {
+    short.set(`${stationDbId}\u0000${unitId ?? ''}`, {
+      stationDbId,
+      unitId,
+      ...(ownSessions ? { ownSessions } : {}),
+    });
+  };
   for (const a of allocations) {
     const station = byId.get(a.stationDbId);
     if (station != null && belowFloorsKw(station, input.boxedKw(a, station)) != null) {
-      short.add(a.stationDbId);
+      add(a.stationDbId, null);
     }
+  }
+  for (const station of stations) {
+    for (const unitId of input.shortBoxes(station)) add(station.id, unitId);
   }
   const base = withoutAssetReadings(input.tree);
   const others = [...allocations, ...input.allowances];
   for (const station of stations) {
     if (!station.isOnline || !reservedKw.has(station.id) || !mayBeCharging(station)) continue;
     if (!input.floorsFitBoxes(station)) {
-      short.add(station.id);
+      add(station.id, null);
       continue;
     }
-    const room = reservedRoomKw(base, input.strategy, reservedKw, others, station.id, new Map());
-    if (room != null && room.limit < sessionFloorsKw(station) - EPSILON_KW) short.add(station.id);
+    if (input.roomAtReservation) {
+      // The room its retry gets (R10): its own sessions wait, in the pause order, until the rest fit.
+      const room = reservedRoomKw(
+        base,
+        input.strategy,
+        reservedKw,
+        others,
+        station.id,
+        input.committedKw ?? new Map(),
+      );
+      const kw = Math.min(room?.limit ?? 0, input.retryBoundKw?.get(station.id) ?? Infinity);
+      if (room != null && kw < sessionFloorsKw(station) - EPSILON_KW) add(station.id, null, true);
+      continue;
+    }
+    const room = reservedRoomKw(base, input.strategy, reservedKw, others, station.id, new Map(), {
+      capAtReservation: false,
+    });
+    if (room != null && room.limit < sessionFloorsKw(station) - EPSILON_KW) add(station.id, null);
   }
-  return short;
+  return [...short.values()];
+}
+
+/**
+ * R3: the two pause views of one allocation. Capacity (pauses, I5): no room
+ * capped at a reservation, no unbound EVSE rating in its box. Send (waiting, I1,
+ * R8): a reserved station at the room its retry is fitted to (every other
+ * station at what it might enforce, `committedKw`, capped at its stack level 1
+ * bound, `retryBoundKw`), an unbound EVSE at its rating in its box.
+ */
+export function pauseShortfalls(input: {
+  tree: readonly HierarchyNode[];
+  stations: readonly StationPowerInfo[];
+  allocations: readonly AllocationResult[];
+  allowances: readonly AllocationResult[];
+  reservedKw: ReadonlyMap<string, number>;
+  strategy: LoadAllocationStrategy;
+  boxedKw: (a: AllocationResult, station: StationPowerInfo) => number;
+  floorsFitBoxes: (station: StationPowerInfo) => boolean;
+  /** The unit boxes of a station that cannot carry its floors, unbound EVSEs at their rating or not. */
+  boxesShort: (station: StationPowerInfo, countUnbound: boolean) => readonly string[];
+  committedKw: ReadonlyMap<string, number>;
+  retryBoundKw: ReadonlyMap<string, number>;
+}): PauseShortfalls {
+  const { boxesShort, committedKw, retryBoundKw, ...view } = input;
+  return {
+    capacity: shortfalls({
+      ...view,
+      shortBoxes: (station) => boxesShort(station, false),
+      roomAtReservation: false,
+    }),
+    send: shortfalls({
+      ...view,
+      shortBoxes: (station) => boxesShort(station, true),
+      roomAtReservation: true,
+      committedKw,
+      retryBoundKw,
+    }),
+  };
+}
+
+/** I4: a new pause holds 15 minutes only when its station is not reserved and every limit of it is in force. */
+export function pauseHeldInForce(reserved: boolean, limitsInForce: boolean): boolean {
+  return !reserved && limitsInForce;
 }
 
 /** R7: the rating each station with a refused or unanswered stop counts at until it answers. */
