@@ -11,6 +11,7 @@ import {
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
+import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
 import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-region';
 import {
   EINVOICE_FORMATS,
@@ -29,6 +30,8 @@ import {
   clearDriverRfidSelfServiceCache,
   clearCsmsUpdateCheckSettingCache,
   RFID_SELF_SERVICE_SETTING_KEY,
+  SESSIONS_AT_ONCE_SETTING_KEY,
+  clearSessionsAtOnceCache,
   STATION_UNITS_SETTING_KEY,
   clearStationUnitsFeatureCache,
   isStationUnitsFeatureEnabled,
@@ -251,6 +254,18 @@ function announceRfidSelfServiceSwitch(): void {
     .publish('cache_invalidate', JSON.stringify({ kind: 'rfid_self_service' }))
     .catch((err: unknown) => {
       logger.warn({ err }, 'RFID self-service switch not published, peers refresh within 60s');
+    });
+}
+
+// How many sessions an RFID card may run at once: this process clears its
+// cached value, and every API and OCPP process clears its own at once
+// (cache_invalidate kind sessions_at_once). A lost publish leaves the 60 s TTL.
+function announceSessionsAtOnceChange(): void {
+  clearSessionsAtOnceCache();
+  void getPubSub()
+    .publish('cache_invalidate', JSON.stringify({ kind: 'sessions_at_once' }))
+    .catch((err: unknown) => {
+      logger.warn({ err }, 'Sessions at once change not published, peers refresh within 60s');
     });
 }
 
@@ -502,6 +517,8 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   }
   // A security control: a stored string would read as off, so only a boolean saves.
   if (key === RFID_SELF_SERVICE_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
+  // Decides how many sessions a card may start: a whole number from 1 to 100 only.
+  if (key === SESSIONS_AT_ONCE_SETTING_KEY) return isSessionsAtOnceValue(value) ? { value } : null;
   // Off is refused while stations use units, so only a boolean saves.
   if (key === STATION_UNITS_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
   // The update check off switch: only false turns it off, so only a boolean saves.
@@ -828,6 +845,9 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
       code: 'VALIDATION_ERROR',
     };
   }
+  if (key === SESSIONS_AT_ONCE_SETTING_KEY) {
+    return { error: `${key} must be a whole number from 1 to 100`, code: 'VALIDATION_ERROR' };
+  }
   if (
     key === INVOICE_EPC_QR_ENABLED_KEY ||
     key === INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY ||
@@ -936,6 +956,7 @@ function clearCachesForKey(key: string): void {
   if (key === 'support.enabled') clearSupportCache();
   if (key === UPDATE_CHECK_SETTING_KEY) clearCsmsUpdateCheckSettingCache();
   if (key === RFID_SELF_SERVICE_SETTING_KEY) announceRfidSelfServiceSwitch();
+  if (key === SESSIONS_AT_ONCE_SETTING_KEY) announceSessionsAtOnceChange();
   if (key === STATION_UNITS_SETTING_KEY) announceStationUnitsSwitch();
   if (key === 'fleet.enabled') clearFleetCache();
   if (key === 'fleetCharging.enabled') clearFleetChargingSettingCache();
@@ -1726,9 +1747,15 @@ export function settingsRoutes(app: FastifyInstance): void {
         isDedicatedRouteSetting(key) ||
         isStorageSettingKey(key) ||
         key === RFID_SELF_SERVICE_SETTING_KEY ||
+        key === SESSIONS_AT_ONCE_SETTING_KEY ||
         key === STATION_UNITS_SETTING_KEY
       ) {
-        const { error } = invalidSettingError(key);
+        // Sessions at once is always set: a delete would read as the default 1
+        // without the operator choosing it.
+        const error =
+          key === SESSIONS_AT_ONCE_SETTING_KEY
+            ? `${key} cannot be deleted: set a whole number from 1 to 100 instead`
+            : invalidSettingError(key).error;
         await reply.status(400).send({ error, code: 'VALIDATION_ERROR' });
         return;
       }

@@ -12,6 +12,7 @@ import {
   sites,
   driverTokens,
   inOperatorStation,
+  getSessionsAtOncePerCard,
 } from '@evtivity/database';
 import {
   sessionChargingPointColumns,
@@ -99,6 +100,13 @@ const tokenItem = z
       .optional()
       .describe('The sites of scope sites, empty for another scope; returned by the token detail'),
     fleetName: z.string().nullable().describe('Name of the fleet that owns the card, null if none'),
+    companySessionsAtOnce: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        'The company setting rfid.sessionsAtOncePerCard, which applies while the card has no sessions at once value; returned by the token detail',
+      ),
     createdAt: z.coerce.date().describe('Timestamp when the token was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the token was last updated'),
     driverFirstName: z
@@ -335,8 +343,10 @@ const FLEET_CARD_PERMISSION = {
 
 /**
  * Fleet RFID cards are a feature permission on this shared route: a card's
- * fleet, its monthly limit, charge scope, sites and usage limits and every write of a card that has a fleet need
- * fleetCards:write on top of drivers:write. True when the reply was sent; the
+ * fleet, its monthly limit, charge scope, sites and fleet card limits and every
+ * write of a card that has a fleet need fleetCards:write on top of
+ * drivers:write. Sessions at once of a card without a fleet needs drivers:write
+ * only. True when the reply was sent; the
  * token service checks again on the locked row (fleetCardsWrite).
  */
 async function refuseFleetCardPermission(
@@ -349,7 +359,6 @@ async function refuseFleetCardPermission(
     chargeScope?: string | undefined;
     chargeSiteIds?: readonly string[] | undefined;
     dailySessionLimit?: number | null | undefined;
-    concurrentSessionLimit?: number | null | undefined;
     monthlyEnergyLimitKwh?: number | null | undefined;
   },
 ): Promise<boolean> {
@@ -360,7 +369,6 @@ async function refuseFleetCardPermission(
     (check.chargeScope != null && check.chargeScope !== 'network') ||
     (check.chargeSiteIds != null && check.chargeSiteIds.length > 0) ||
     check.dailySessionLimit != null ||
-    check.concurrentSessionLimit != null ||
     check.monthlyEnergyLimitKwh != null;
   if (!fieldSet && !(await tokenService.anyFleetCard(check.tokenIds ?? []))) return false;
   await reply.status(403).send(FLEET_CARD_PERMISSION);
@@ -653,7 +661,7 @@ export function tokenRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Token not found', code: 'TOKEN_NOT_FOUND' });
         return;
       }
-      return token;
+      return { ...token, companySessionsAtOnce: await getSessionsAtOncePerCard() };
     },
   );
 

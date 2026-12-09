@@ -718,6 +718,7 @@ async function seed(): Promise<void> {
     // off so the portal Register page returns 403 PORTAL_REGISTRATION_DISABLED.
     'portal.registrationEnabled': true,
     'portal.rfidSelfServiceEnabled': true,
+    'rfid.sessionsAtOncePerCard': 1,
     // Stations may group their EVSEs into physical units (a master box and its
     // extenders). Off until an operator turns it on.
     'stationUnits.enabled': false,

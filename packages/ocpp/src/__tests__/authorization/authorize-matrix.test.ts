@@ -210,6 +210,9 @@ vi.mock('@evtivity/database', async () => ({
   loadCardChargePlace: () => Promise.resolve(null),
   resolveAccountBilling: () => Promise.resolve(null),
   readUsageLimits: () => Promise.resolve(null),
+  // The company sessions-at-once setting at its default of 1 (I2: the default
+  // decides as before). Not traced, like the fleet card readers above.
+  getSessionsAtOncePerCard: () => Promise.resolve(1),
   spendLeftCents: () => null,
   isSiteFreeVendEnabledByStation: () => setting('freeVend', h.state.freeVend),
   // The station tariff builder over the resolved tariff, with the lib mapping

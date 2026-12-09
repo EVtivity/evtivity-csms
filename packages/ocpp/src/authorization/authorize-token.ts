@@ -22,6 +22,7 @@ import {
   USAGE_LIMIT_REASON,
   usageLimitAuthorizeStatus,
 } from '@evtivity/lib/fleet-usage-limits';
+import { SESSIONS_AT_ONCE_MAX, sessionsAtOnce } from '@evtivity/lib/sessions-at-once';
 import { pickStationTokenRows, stationTokenCondition } from './station-token-match.js';
 import {
   client,
@@ -30,6 +31,7 @@ import {
   loadFleetCardAccountCredit,
   readCardMonthlyLimit,
   readUsageLimits,
+  getSessionsAtOncePerCard,
   spendLeftCents,
   loadCardChargePlace,
   resolveAccountBilling,
@@ -336,6 +338,7 @@ const TOKEN_COLUMNS = {
   revokedAt: driverTokens.revokedAt,
   prepaidBalanceCents: driverTokens.prepaidBalanceCents,
   monthlyLimitCents: driverTokens.monthlyLimitCents,
+  concurrentSessionLimit: driverTokens.concurrentSessionLimit,
   // Null for a token without a driver (left join).
   driverIsActive: drivers.isActive,
   driverSimulatorOnly: drivers.simulatorOnly,
@@ -352,6 +355,7 @@ interface TokenRow {
   revokedAt: Date | null;
   prepaidBalanceCents: number | null;
   monthlyLimitCents?: number | null;
+  concurrentSessionLimit?: number | null;
   driverIsActive: boolean | null;
   driverSimulatorOnly?: boolean | null;
 }
@@ -410,6 +414,9 @@ function acceptedToken(row: TokenRow, echoGroupId: boolean): AuthorizeDecision {
     ...(row.driverSimulatorOnly === true ? { driverSimulatorOnly: true } : {}),
     ...(row.fleetId != null ? { fleetCardFleetId: row.fleetId } : {}),
     ...(row.fleetId != null && row.monthlyLimitCents != null ? { cardMonthlyLimited: true } : {}),
+    ...(row.concurrentSessionLimit != null
+      ? { cardSessionsAtOnce: row.concurrentSessionLimit }
+      : {}),
     expiresAt: row.expiresAt,
     prepaid: false,
     prepaidBalanceCents: row.prepaidBalanceCents ?? null,
@@ -805,13 +812,15 @@ async function notFound(
 }
 
 /**
- * A driver token already in an active session gets ConcurrentTx. Only an
- * accepted driver token is checked: the other sources do not write
- * `charging_sessions.token_id`. An Autocharge vehicle is checked the same
- * way against the active sessions it authorized itself. The session of the message's own transaction
- * at this station is not counted, matched by the station row id or, when the
- * context has none, by the station's OCPP id. A failed lookup keeps the
- * decision.
+ * A driver token whose active sessions reach its sessions-at-once limit gets
+ * ConcurrentTx. The limit is `sessionsAtOnce` of the card (a prepaid card 1,
+ * else the card's own value, else the company setting, else 1). Only an accepted driver token is
+ * checked: the other sources do not write `charging_sessions.token_id`. An
+ * Autocharge vehicle is checked against the active sessions it authorized
+ * itself, always at one session. The session of the message's own
+ * transaction at this station is not counted, matched by the station row id
+ * or, when the context has none, by the station's OCPP id. A failed lookup
+ * keeps the decision.
  */
 async function checkConcurrentTransaction(
   input: AuthorizeTokenInput,
@@ -839,7 +848,7 @@ async function checkConcurrentTransaction(
         .limit(1);
       ownStationDbId = station?.id ?? null;
     }
-    const [active] = await db
+    const active = await db
       .select({ id: chargingSessions.id })
       .from(chargingSessions)
       .where(
@@ -859,13 +868,19 @@ async function checkConcurrentTransaction(
             : undefined,
         ),
       )
-      .limit(1);
-    if (active == null) return decision;
+      .limit(SESSIONS_AT_ONCE_MAX);
+    const first = active[0];
+    if (first == null) return decision;
+    const limit =
+      decision.matchedTokenId != null
+        ? await cardSessionsAtOnce(input, decision, logger)
+        : AUTOCHARGE_SESSIONS;
+    if (active.length < limit) return decision;
     return {
       ...decision,
       status: 'concurrent_tx',
       outcome: 'concurrent_tx',
-      reason: `concurrent_session ${active.id}`,
+      reason: `concurrent_session ${first.id}`,
       echoGroupId: false,
     };
   } catch (err) {
@@ -875,6 +890,39 @@ async function checkConcurrentTransaction(
     );
     return decision;
   }
+}
+
+/** An Autocharge vehicle runs one session at a time; the card limit does not apply to it. */
+const AUTOCHARGE_SESSIONS = 1;
+
+/**
+ * How many sessions the accepted card may run at once. The company setting is
+ * read only for a postpaid card without its own value, and only once the card
+ * has an active session, so a card with none costs no read. A failed read
+ * counts as 1 (one session per card), never as no limit.
+ */
+async function cardSessionsAtOnce(
+  input: AuthorizeTokenInput,
+  decision: AuthorizeDecision,
+  logger: Logger,
+): Promise<number> {
+  const card = {
+    prepaid: decision.prepaidBalanceCents != null,
+    limit: decision.cardSessionsAtOnce ?? null,
+  };
+  let companyLimit: number | null = null;
+  if (!card.prepaid && card.limit == null) {
+    try {
+      companyLimit = await getSessionsAtOncePerCard();
+    } catch (err) {
+      logger.warn(
+        { err, stationId: input.stationId, idToken: input.token.value },
+        'Sessions at once setting read failed; counting one session per card',
+      );
+      companyLimit = 1;
+    }
+  }
+  return sessionsAtOnce(card, companyLimit);
 }
 
 /**

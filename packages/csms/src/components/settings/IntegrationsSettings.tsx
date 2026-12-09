@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useTab } from '@/hooks/use-tab';
 import { AutochargeSettings } from '@/components/settings/AutochargeSettings';
 import { RfidSelfServiceSettings } from '@/components/settings/RfidSelfServiceSettings';
+import { SessionsAtOnceSettings } from '@/components/settings/SessionsAtOnceSettings';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
@@ -951,8 +952,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
       <TabsContent value="station" className="mt-4">
         <StationUnitsSettings settings={settings} />
       </TabsContent>
-      <TabsContent value="rfidCards" className="mt-4">
+      <TabsContent value="rfidCards" className="mt-4 space-y-4">
         <RfidSelfServiceSettings settings={settings} />
+        <SessionsAtOnceSettings settings={settings} />
       </TabsContent>
       <TabsContent value="fleet" className="mt-4">
         <Card>

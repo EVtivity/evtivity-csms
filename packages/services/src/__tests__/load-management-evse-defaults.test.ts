@@ -928,3 +928,53 @@ describe('an EVSE default the station accepted as it would go out now (issue 76)
     expect(entries.evseDefaultUnchanged(undefined, value, 1000000103, NOW)).toBe(false);
   });
 });
+
+// Issue 76 follow-up: a charging car that reads 0 A (SuspendedEV) keeps its default and
+// charges at it when it resumes; only a paused EVSE counts its reading.
+describe('a charging car that reads 0 A on EVSE defaults (issue 76)', () => {
+  const withTariffCar = (
+    evseNumbers: number[],
+    reading: { drawA: number; drawKw: number } | null,
+  ): StationPowerInfo =>
+    master({
+      limitMethod: 'evse_defaults_l0',
+      sessions: (master().sessions ?? [])
+        .filter((s) => evseNumbers.includes(s.evseNumber))
+        .map((s) =>
+          s.evseNumber === 1
+            ? {
+                ...s,
+                tariffMaxCurrentA: 16,
+                ...(reading == null ? {} : { ...reading, drawAtMs: 1, drawAAtMs: 1 }),
+              }
+            : s,
+        ),
+    });
+  const limitOf = (station: StationPowerInfo, kw: number): number | null | undefined =>
+    evseDefaultLimits(station, kw, RATE).find((v) => v.evseNumber === 1)?.limitA;
+  const sharedKw = 40 * PER_A;
+  const idle = { drawA: 0, drawKw: 0 };
+
+  it('keeps the even share and the 16 A cap of a 16 A tariff car that reads 0 A', () => {
+    // Four cars on 40 A: each gets 10 A, the car reading 0 A too.
+    expect(limitOf(withTariffCar([1, 2, 3, 4], null), sharedKw)).toBe(10);
+    expect(limitOf(withTariffCar([1, 2, 3, 4], idle), sharedKw)).toBe(10);
+    expect(evseDefaultLimits(withTariffCar([1, 2, 3, 4], idle), sharedKw, RATE)).toEqual(
+      evseDefaultLimits(withTariffCar([1, 2, 3, 4], null), sharedKw, RATE),
+    );
+    // Two cars with room: the tariff car holds its 16 A cap, reading 0 A or not.
+    expect(limitOf(withTariffCar([1, 3], null), 88)).toBe(16);
+    expect(limitOf(withTariffCar([1, 3], idle), 88)).toBe(16);
+    expect(evseDefaultLimits(withTariffCar([1, 3], idle), 88, RATE)).toEqual(
+      evseDefaultLimits(withTariffCar([1, 3], null), 88, RATE),
+    );
+  });
+
+  it('leaves the default unchanged when the car draws again, at 16 A once fewer cars share', () => {
+    const resumed = { drawA: 10, drawKw: 10 * PER_A };
+    expect(limitOf(withTariffCar([1, 2, 3, 4], resumed), sharedKw)).toBe(10);
+    // Two cars leave: the same 40 A gives the tariff car its 16 A cap, drawing or not.
+    expect(limitOf(withTariffCar([1, 3], { drawA: 16, drawKw: 16 * PER_A }), sharedKw)).toBe(16);
+    expect(limitOf(withTariffCar([1, 3], idle), sharedKw)).toBe(16);
+  });
+});

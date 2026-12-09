@@ -47,6 +47,7 @@ import {
   toDate,
   isOperatorStation,
   operatorStationSql,
+  siteLiveDrawKwSql,
   inOperatorStation,
   SITE_INSIGHT_SUPPRESSION_SOURCES,
   siteInsightsOperatorSuppressedSql,
@@ -583,20 +584,7 @@ const siteSelect = {
       AND me.status = 'active'
   )`,
   maxPowerKw: sql<number | null>`null::numeric`,
-  totalDrawKw: sql<number>`coalesce((
-    SELECT sum(latest.kw)
-    FROM (
-      SELECT DISTINCT ON (mv.station_id)
-        CASE WHEN mv.unit = 'kW' THEN mv.value::numeric ELSE mv.value::numeric / 1000 END AS kw
-      FROM meter_values mv
-      INNER JOIN charging_stations cs ON cs.id = mv.station_id
-      WHERE cs.site_id = ${sites.id}
-        AND ${sql.raw(operatorStationSql('cs'))}
-        AND mv.measurand = 'Power.Active.Import'
-        AND mv.timestamp >= now() - interval '60 seconds'
-      ORDER BY mv.station_id, mv.timestamp DESC
-    ) latest
-  ), 0)`,
+  totalDrawKw: sql<number>`${sql.raw(siteLiveDrawKwSql('sites.id'))}`,
 };
 
 const siteItem = z

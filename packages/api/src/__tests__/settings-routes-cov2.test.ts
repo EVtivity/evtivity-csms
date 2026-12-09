@@ -31,6 +31,7 @@ const { state, rec, mocks } = vi.hoisted(() => ({
     clearRoamingCache: vi.fn(),
     clearSupportCache: vi.fn(),
     clearDriverRfidSelfServiceCache: vi.fn(),
+    clearSessionsAtOnceCache: vi.fn(),
     clearCsmsUpdateCheckSettingCache: vi.fn(),
     clearFleetCache: vi.fn(),
     clearFleetChargingSettingCache: vi.fn(),
@@ -100,6 +101,8 @@ vi.mock('@evtivity/database', () => ({
   clearDriverRfidSelfServiceCache: mocks.clearDriverRfidSelfServiceCache,
   clearCsmsUpdateCheckSettingCache: mocks.clearCsmsUpdateCheckSettingCache,
   RFID_SELF_SERVICE_SETTING_KEY: 'portal.rfidSelfServiceEnabled',
+  SESSIONS_AT_ONCE_SETTING_KEY: 'rfid.sessionsAtOncePerCard',
+  clearSessionsAtOnceCache: mocks.clearSessionsAtOnceCache,
   STATION_UNITS_SETTING_KEY: 'stationUnits.enabled',
   isStationUnitsFeatureEnabled: mocks.isStationUnitsFeatureEnabled,
   clearStationUnitsFeatureCache: mocks.clearStationUnitsFeatureCache,
@@ -699,6 +702,72 @@ describe('settings routes (cov2)', () => {
     expect(rec.deletes).toBe(0);
     expect(mocks.clearDriverRfidSelfServiceCache).not.toHaveBeenCalled();
     expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
+  describe('Sessions at once per RFID card (rfid.sessionsAtOncePerCard)', () => {
+    const KEY = 'rfid.sessionsAtOncePerCard';
+
+    it.each([[0], [101], [1.5], ['2'], [null], [true], [-1]])(
+      'PUT refuses the value %j',
+      async (value) => {
+        mocks.publish.mockClear();
+        const res = await app.inject({
+          method: 'PUT',
+          url: `/settings/${KEY}`,
+          headers: auth,
+          payload: { value },
+        });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toEqual({
+          error: `${KEY} must be a whole number from 1 to 100`,
+          code: 'VALIDATION_ERROR',
+        });
+        expect(rec.values).toEqual([]);
+        expect(mocks.clearSessionsAtOnceCache).not.toHaveBeenCalled();
+        expect(mocks.publish).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['PUT', 1],
+      ['PUT', 100],
+      ['PATCH', 3],
+    ] as const)(
+      '%s stores %j and tells every API and OCPP process to drop its cached value',
+      async (method, value) => {
+        setupDbResults([], [{ key: KEY, value }]);
+        mocks.publish.mockClear();
+        const res = await app.inject({
+          method,
+          url: `/settings/${KEY}`,
+          headers: auth,
+          payload: { value },
+        });
+        expect(res.statusCode, res.body).toBeLessThan(300);
+        // PUT inserts the row (recorded), PATCH updates it.
+        if (method === 'PUT') {
+          expect(rec.values).toContainEqual(expect.objectContaining({ key: KEY, value }));
+        }
+        expect(mocks.clearSessionsAtOnceCache).toHaveBeenCalledTimes(1);
+        expect(mocks.publish).toHaveBeenCalledWith(
+          'cache_invalidate',
+          JSON.stringify({ kind: 'sessions_at_once' }),
+        );
+      },
+    );
+
+    it('DELETE answers 400: the setting is always set', async () => {
+      setupDbResults([{ key: KEY, value: 2 }]);
+      mocks.publish.mockClear();
+      const res = await app.inject({ method: 'DELETE', url: `/settings/${KEY}`, headers: auth });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({
+        error: `${KEY} cannot be deleted: set a whole number from 1 to 100 instead`,
+        code: 'VALIDATION_ERROR',
+      });
+      expect(rec.deletes).toBe(0);
+      expect(mocks.clearSessionsAtOnceCache).not.toHaveBeenCalled();
+    });
   });
 
   describe('Enable Station Units (stationUnits.enabled)', () => {

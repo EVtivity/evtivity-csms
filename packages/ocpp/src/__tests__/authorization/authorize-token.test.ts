@@ -65,6 +65,8 @@ const h = vi.hoisted(() => {
     autochargeOn: boolean;
     vehicleLookups: { value: string; type: string }[];
     accountCreditExclusions: ({ stationId: string; transactionId: string } | undefined)[];
+    sessionsAtOnceSetting: number | Error;
+    sessionsAtOnceReads: number;
   } = {
     TABLE,
     table,
@@ -88,6 +90,8 @@ const h = vi.hoisted(() => {
     autochargeOn: true,
     vehicleLookups: [],
     accountCreditExclusions: [],
+    sessionsAtOnceSetting: 1,
+    sessionsAtOnceReads: 0,
   };
   return state;
 });
@@ -173,6 +177,12 @@ vi.mock('@evtivity/database', async () => ({
     h.usageCalls.push(subject);
     return h.usage instanceof Error ? Promise.reject(h.usage) : Promise.resolve(h.usage);
   },
+  getSessionsAtOncePerCard: () => {
+    h.sessionsAtOnceReads++;
+    return h.sessionsAtOnceSetting instanceof Error
+      ? Promise.reject(h.sessionsAtOnceSetting)
+      : Promise.resolve(h.sessionsAtOnceSetting);
+  },
   loadCardChargePlace: () =>
     h.chargePlace instanceof Error ? Promise.reject(h.chargePlace) : Promise.resolve(h.chargePlace),
   db: { select: selectFn },
@@ -211,6 +221,7 @@ vi.mock('@evtivity/database', async () => ({
     'revokedAt',
     'prepaidBalanceCents',
     'monthlyLimitCents',
+    'concurrentSessionLimit',
   ]),
   drivers: h.table('drivers', ['id', 'isActive']),
   guestSessions: h.table('guest_sessions', ['sessionToken', 'status', 'stationOcppId']),
@@ -316,6 +327,8 @@ beforeEach(() => {
   h.autochargeOn = true;
   h.vehicleLookups = [];
   h.accountCreditExclusions = [];
+  h.sessionsAtOnceSetting = 1;
+  h.sessionsAtOnceReads = 0;
 });
 
 afterAll(() => {
@@ -1132,6 +1145,186 @@ describe('authorizeToken: concurrent transaction', () => {
     ];
     const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
     expect(d).toMatchObject({ status: 'concurrent_tx', prepaid: false });
+  });
+});
+
+describe('authorizeToken: sessions at once per card', () => {
+  function active(id: string, extra: Row = {}): Row {
+    return { id, tokenId: 'tok-1', status: 'active', stationId: 'sta_db_9', ...extra };
+  }
+
+  function fleetCard(fields: Partial<Row> = {}): Row {
+    return token({
+      id: 'tok-1',
+      idToken: 'TAG',
+      tokenType: 'ISO14443',
+      fleetId: 'flt_1',
+      driverId: null,
+      concurrentSessionLimit: 2,
+      ...fields,
+    });
+  }
+
+  it.each([
+    ['authorize', null],
+    ['authorize', 'ISO14443'],
+    ['tx_start', null],
+  ] as const)(
+    '%s (%s) accepts a fleet card with limit 2 and one active session',
+    async (context, type) => {
+      h.tables['driver_tokens'] = [fleetCard()];
+      h.tables['charging_sessions'] = [active('ses-1')];
+      const d = await authorizeToken(input(context, 'TAG', type), logger);
+      expect(d).toMatchObject({ status: 'accepted', matchedTokenId: 'tok-1' });
+      expect(tables()).toContain('charging_sessions');
+    },
+  );
+
+  it.each([
+    ['authorize', null],
+    ['authorize', 'ISO14443'],
+    ['tx_start', null],
+  ] as const)(
+    '%s (%s) refuses a fleet card with limit 2 and two active sessions',
+    async (context, type) => {
+      h.tables['driver_tokens'] = [fleetCard()];
+      h.tables['charging_sessions'] = [active('ses-1'), active('ses-2')];
+      const d = await authorizeToken(input(context, 'TAG', type), logger);
+      expect(d).toMatchObject({
+        status: 'concurrent_tx',
+        outcome: 'concurrent_tx',
+        reason: 'concurrent_session ses-1',
+        echoGroupId: false,
+      });
+    },
+  );
+
+  it('accepts a card with limit 3 and two active sessions, refuses it at three', async () => {
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: 3 })];
+    h.tables['charging_sessions'] = [active('ses-1'), active('ses-2')];
+    expect((await authorizeToken(input('authorize', 'TAG', null), logger)).status).toBe('accepted');
+    h.tables['charging_sessions'] = [active('ses-1'), active('ses-2'), active('ses-3')];
+    expect((await authorizeToken(input('authorize', 'TAG', null), logger)).status).toBe(
+      'concurrent_tx',
+    );
+  });
+
+  it('refuses a prepaid card with a value of 2 and one active session', async () => {
+    h.tables['driver_tokens'] = [
+      token({
+        id: 'tok-1',
+        idToken: 'TAG',
+        tokenType: 'ISO14443',
+        prepaidBalanceCents: 1500,
+        concurrentSessionLimit: 2,
+      }),
+    ];
+    h.tables['charging_sessions'] = [active('ses-1')];
+    for (const [context, type] of [
+      ['authorize', null],
+      ['authorize', 'ISO14443'],
+      ['tx_start', null],
+    ] as const) {
+      const d = await authorizeToken(input(context, 'TAG', type), logger);
+      expect(d).toMatchObject({ status: 'concurrent_tx', reason: 'concurrent_session ses-1' });
+    }
+    const started = await authorizeToken(
+      input('tx_start', 'TAG', 'ISO14443', { transactionId: 'tx-2' }),
+      logger,
+    );
+    expect(started).toMatchObject({ status: 'concurrent_tx', reason: 'concurrent_session ses-1' });
+  });
+
+  it('refuses a card without a value and one active session', async () => {
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: null })];
+    h.tables['charging_sessions'] = [active('ses-1')];
+    const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(d).toMatchObject({ status: 'concurrent_tx', reason: 'concurrent_session ses-1' });
+    expect(d).not.toHaveProperty('cardSessionsAtOnce');
+  });
+
+  it('does not count the session of its own transaction against the limit', async () => {
+    h.tables['driver_tokens'] = [fleetCard()];
+    h.tables['charging_sessions'] = [
+      active('ses-own', { stationId: 'sta_db_1', transactionId: 'tx-1' }),
+      active('ses-other'),
+    ];
+    const own = await authorizeToken(
+      input('tx_start', 'TAG', null, { transactionId: 'tx-1' }),
+      logger,
+    );
+    expect(own.status).toBe('accepted');
+    const other = await authorizeToken(
+      input('tx_start', 'TAG', null, { transactionId: 'tx-2' }),
+      logger,
+    );
+    expect(other).toMatchObject({ status: 'concurrent_tx' });
+  });
+
+  it('accepts a card without a value at the company setting of 2 with one active session', async () => {
+    h.sessionsAtOnceSetting = 2;
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: null })];
+    h.tables['charging_sessions'] = [active('ses-1')];
+    for (const [context, type] of [
+      ['authorize', null],
+      ['authorize', 'ISO14443'],
+      ['tx_start', null],
+    ] as const) {
+      expect((await authorizeToken(input(context, 'TAG', type), logger)).status).toBe('accepted');
+    }
+    h.tables['charging_sessions'] = [active('ses-1'), active('ses-2')];
+    const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(d).toMatchObject({ status: 'concurrent_tx', reason: 'concurrent_session ses-1' });
+  });
+
+  it('takes the card value over the company setting', async () => {
+    h.sessionsAtOnceSetting = 5;
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: 1 })];
+    h.tables['charging_sessions'] = [active('ses-1')];
+    const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(d.status).toBe('concurrent_tx');
+    expect(h.sessionsAtOnceReads).toBe(0);
+  });
+
+  it('keeps a prepaid card at one session whatever the company setting', async () => {
+    h.sessionsAtOnceSetting = 3;
+    h.tables['driver_tokens'] = [
+      token({ id: 'tok-1', idToken: 'TAG', tokenType: 'ISO14443', prepaidBalanceCents: 1500 }),
+    ];
+    h.tables['charging_sessions'] = [active('ses-1')];
+    const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(d).toMatchObject({ status: 'concurrent_tx', reason: 'concurrent_session ses-1' });
+    expect(h.sessionsAtOnceReads).toBe(0);
+  });
+
+  it('counts one session per card when the setting read fails', async () => {
+    h.sessionsAtOnceSetting = new Error('db down');
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: null })];
+    h.tables['charging_sessions'] = [active('ses-1')];
+    const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(d).toMatchObject({ status: 'concurrent_tx', reason: 'concurrent_session ses-1' });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the company setting only when the card has an active session', async () => {
+    h.sessionsAtOnceSetting = 3;
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: null })];
+    h.tables['charging_sessions'] = [];
+    expect((await authorizeToken(input('authorize', 'TAG', null), logger)).status).toBe('accepted');
+    expect(h.sessionsAtOnceReads).toBe(0);
+    h.tables['charging_sessions'] = [active('ses-1')];
+    expect((await authorizeToken(input('authorize', 'TAG', null), logger)).status).toBe('accepted');
+    expect(h.sessionsAtOnceReads).toBe(1);
+  });
+
+  it('tx_start (typed) does not check a postpaid card at its limit', async () => {
+    h.tables['driver_tokens'] = [fleetCard({ concurrentSessionLimit: 1 })];
+    h.tables['charging_sessions'] = [active('ses-1'), active('ses-2')];
+    const d = await authorizeToken(
+      input('tx_start', 'TAG', 'ISO14443', { transactionId: 'tx-3' }),
+      logger,
+    );
+    expect(d.status).toBe('accepted');
   });
 });
 
@@ -2012,6 +2205,8 @@ describe('Autocharge vehicles', () => {
   });
 
   it('answers ConcurrentTx when the vehicle runs an Autocharge session elsewhere', async () => {
+    // The company sessions-at-once setting does not apply to an Autocharge vehicle.
+    h.sessionsAtOnceSetting = 3;
     h.vehicle = VEHICLE;
     h.tables['charging_sessions'] = [
       {

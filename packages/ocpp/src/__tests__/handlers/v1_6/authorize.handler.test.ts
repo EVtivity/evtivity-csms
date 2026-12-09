@@ -19,6 +19,8 @@ vi.mock('@evtivity/database', async () => {
     ...(await vi.importActual<Record<string, unknown>>(
       '../../../../../database/src/lib/station-token-match.js',
     )),
+    // The company sessions-at-once setting at its default of 1.
+    getSessionsAtOncePerCard: () => Promise.resolve(1),
     db: { select: selectFn, insert: insertFn },
     driverTokens: { id: 'id', driverId: 'driver_id', idToken: 'id_token', isActive: 'is_active' },
     drivers: { id: 'id', isActive: 'is_active' },

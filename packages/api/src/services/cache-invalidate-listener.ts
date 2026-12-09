@@ -7,6 +7,7 @@ import { clearNotificationSettingsCache, clearStationMessageCache } from '@evtiv
 import {
   clearAiSettingsCache,
   clearDriverRfidSelfServiceCache,
+  clearSessionsAtOnceCache,
   clearStationUnitsFeatureCache,
   clearSecuritySettingsCache,
   clearStationMessageSettingsCache,
@@ -32,6 +33,7 @@ interface CacheInvalidateMessage {
     | 'station_message'
     | 'sim_settings'
     | 'rfid_self_service'
+    | 'sessions_at_once'
     | 'station_units'
     | 'ai_settings'
     | 'legal_documents'
@@ -68,6 +70,9 @@ interface CacheInvalidateMessage {
  * `rfid_self_service` comes from a save or delete of
  * `portal.rfidSelfServiceEnabled`: every pod drops its cached value, so a
  * switch to off refuses driver card writes everywhere at once.
+ *
+ * `sessions_at_once` comes from a save of `rfid.sessionsAtOncePerCard`: every
+ * pod drops its cached value (the OCPP server reads it at Authorize).
  *
  * `station_units` comes from a save of `stationUnits.enabled`: every pod
  * drops its cached value, so the unit controls follow the switch at once.
@@ -117,6 +122,9 @@ export async function startCacheInvalidateListener(
         return;
       case 'rfid_self_service':
         clearDriverRfidSelfServiceCache();
+        return;
+      case 'sessions_at_once':
+        clearSessionsAtOnceCache();
         return;
       case 'station_units':
         clearStationUnitsFeatureCache();

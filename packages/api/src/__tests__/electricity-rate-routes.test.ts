@@ -74,6 +74,7 @@ vi.mock('../middleware/rbac.js', () => ({
 vi.mock('@evtivity/database', async () => ({
   stationUnits: {},
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
+  siteLiveDrawKwSql: vi.fn((siteId: string) => `SITE_LIVE_DRAW(${siteId})`),
   ...(await import('@evtivity/database/src/lib/ai-insight-suppression.js')),
   ...(await import('./helpers/departure-schema-mocks.js')).departureSchemaMocks(),
   db: {

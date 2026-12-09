@@ -11,7 +11,11 @@ import type {
   NotificationDispatchResult,
   PubSubClient,
 } from '@evtivity/lib';
-import { getWebhookAllowedPrivateHosts, pgConnectionErrorKind } from '@evtivity/database';
+import {
+  clearSessionsAtOnceCache,
+  getWebhookAllowedPrivateHosts,
+  pgConnectionErrorKind,
+} from '@evtivity/database';
 import type { ProjectionAttempt } from './projection-retry.js';
 import {
   getNotificationSettings,
@@ -132,6 +136,10 @@ export async function subscribeOcppEventSettingsInvalidation(
         // One-shot station messages render here.
         clearStationMessageCache();
         clearStationMessageSettingsCache();
+      }
+      if (msg.kind === 'sessions_at_once') {
+        // The ConcurrentTx step of the authorize pipeline reads it.
+        clearSessionsAtOnceCache();
       }
       if (msg.kind === 'sim_settings') {
         // The low signal monitor sync after a boot reads them.

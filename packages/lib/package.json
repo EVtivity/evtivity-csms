@@ -17,6 +17,9 @@
     "./fleet-usage-limits": {
       "import": "./src/fleet-usage-limits.ts"
     },
+    "./sessions-at-once": {
+      "import": "./src/sessions-at-once.ts"
+    },
     "./fleet-card": {
       "import": "./src/fleet-card.ts"
     },

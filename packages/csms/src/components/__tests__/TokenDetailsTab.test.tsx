@@ -341,3 +341,70 @@ describe('TokenDetailsTab label', () => {
     });
   });
 });
+
+describe('TokenDetailsTab sessions at once', () => {
+  it('shows the company setting for a card without a value', () => {
+    renderTab(null, { concurrentSessionLimit: null, companySessionsAtOnce: 3 });
+    expect(screen.getByTestId('token-sessions-at-once').textContent).toBe(
+      'tokens.sessionsAtOnceCompany',
+    );
+  });
+
+  it('shows the card value, and 1 for a prepaid card', () => {
+    renderTab(null, { concurrentSessionLimit: 4, companySessionsAtOnce: 1 });
+    expect(screen.getByTestId('token-sessions-at-once').textContent).toBe('4');
+    cleanup();
+    renderTab(500, { concurrentSessionLimit: 4, companySessionsAtOnce: 1 });
+    expect(screen.getByTestId('token-sessions-at-once').textContent).toBe(
+      'tokens.sessionsAtOncePrepaid',
+    );
+  });
+
+  it('saves a card value, and null when it is emptied', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab(null, { concurrentSessionLimit: null, companySessionsAtOnce: 1 });
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.change(screen.getByLabelText('tokens.sessionsAtOnce'), { target: { value: '3' } });
+    submitForm('tokens.sessionsAtOnce');
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/tokens/dtk_1',
+        expect.objectContaining({ concurrentSessionLimit: 3 }),
+      );
+    });
+    cleanup();
+    patchMock.mockReset();
+    patchMock.mockResolvedValue({});
+    renderTab(null, { concurrentSessionLimit: 3, companySessionsAtOnce: 1 });
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.change(screen.getByLabelText('tokens.sessionsAtOnce'), { target: { value: '' } });
+    submitForm('tokens.sessionsAtOnce');
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/tokens/dtk_1',
+        expect.objectContaining({ concurrentSessionLimit: null }),
+      );
+    });
+  });
+
+  it('sends no value when it did not change', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab(null, { concurrentSessionLimit: 2, companySessionsAtOnce: 1 });
+    fireEvent.click(screen.getByText('common.edit'));
+    submitForm('tokens.sessionsAtOnce');
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalled();
+    });
+    const body = patchMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(body).not.toHaveProperty('concurrentSessionLimit');
+  });
+
+  it.each([['0'], ['101'], ['1.5']])('refuses %j without saving', (value) => {
+    renderTab(null, { concurrentSessionLimit: null, companySessionsAtOnce: 1 });
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.change(screen.getByLabelText('tokens.sessionsAtOnce'), { target: { value } });
+    submitForm('tokens.sessionsAtOnce');
+    expect(screen.getByText('tokens.sessionsAtOnceInvalid')).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+  });
+});

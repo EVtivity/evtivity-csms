@@ -50,6 +50,7 @@ import {
   ValidationError,
 } from '@evtivity/lib';
 import { isFleetUserCardType, isOcppIdTokenType } from '@evtivity/lib/id-token-types';
+import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
 import {
   cardIdMatchKey,
   isVehicleIdType,
@@ -473,19 +474,43 @@ export interface CardUsageFields {
   monthlyEnergyLimitKwh?: number | null | undefined;
 }
 
-const CARD_USAGE_LIMIT_FIELDS = [
+// The usage limits only a fleet card takes. Sessions at once
+// (`concurrentSessionLimit`) is a value of any card, checked on its own.
+const FLEET_CARD_LIMIT_FIELDS = [
   ['dailySessionLimit', USAGE_LIMIT_BOUNDS.cardDailySessions],
-  ['concurrentSessionLimit', USAGE_LIMIT_BOUNDS.cardConcurrentSessions],
   ['monthlyEnergyLimitKwh', USAGE_LIMIT_BOUNDS.cardMonthlyEnergyKwh],
 ] as const;
 
-/** True when a write sets a charge scope other than `network`, sites or a usage limit. */
+/**
+ * True when a write sets what only a fleet card takes: a charge scope other
+ * than `network`, sites or a fleet card limit. Sessions at once is left out:
+ * an operator with `drivers:write` sets it on a card without a fleet.
+ */
 function setsCardUsageFields(data: CardUsageFields): boolean {
   return (
     (data.chargeScope != null && data.chargeScope !== 'network') ||
     (data.chargeSiteIds != null && data.chargeSiteIds.length > 0) ||
-    CARD_USAGE_LIMIT_FIELDS.some(([field]) => data[field] != null)
+    FLEET_CARD_LIMIT_FIELDS.some(([field]) => data[field] != null)
   );
+}
+
+/**
+ * Sessions at once of a card: a whole number from 1 to 100, or null for the
+ * company setting. Any card takes one, a prepaid card too (it still runs one
+ * session at a time); a driver never sets it.
+ */
+function assertSessionsAtOnce(actor: TokenActor, value: number | null | undefined): void {
+  if (value === undefined) return;
+  if (actor.type === 'driver') {
+    throw new ValidationError('Only an operator sets sessions at once', {
+      field: 'concurrentSessionLimit',
+    });
+  }
+  if (value != null && !isSessionsAtOnceValue(value)) {
+    throw new ValidationError('Sessions at once must be a whole number from 1 to 100', {
+      field: 'concurrentSessionLimit',
+    });
+  }
 }
 
 /**
@@ -508,7 +533,7 @@ function assertCardUsageFields(fleetId: string | null, data: CardUsageFields): v
       field: 'chargeSiteIds',
     });
   }
-  for (const [field, bounds] of CARD_USAGE_LIMIT_FIELDS) {
+  for (const [field, bounds] of FLEET_CARD_LIMIT_FIELDS) {
     const value = data[field];
     if (value == null) continue;
     if (fleetId == null) {
@@ -1211,6 +1236,7 @@ export async function createToken(
   assertTokenLabel(data.label);
   assertCardMonthlyLimit(fleetId, data.monthlyLimitCents ?? null);
   assertCardUsageFields(fleetId, data);
+  assertSessionsAtOnce(actor, data.concurrentSessionLimit);
   const chargeScope = data.chargeScope ?? 'network';
   const byFleetUser = options.fleet?.byFleetUser === true;
   const label = normalizeTokenLabel(data.label);
@@ -1451,12 +1477,13 @@ export async function updateToken(
       );
     }
   }
+  assertSessionsAtOnce(actor, data.concurrentSessionLimit);
   if (
     actor.type === 'driver' &&
     (data.fleetId !== undefined ||
       data.chargeScope !== undefined ||
       data.chargeSiteIds !== undefined ||
-      CARD_USAGE_LIMIT_FIELDS.some(([field]) => data[field] !== undefined))
+      FLEET_CARD_LIMIT_FIELDS.some(([field]) => data[field] !== undefined))
   ) {
     throw new TokenManagedByFleetError();
   }
@@ -1608,8 +1635,9 @@ export async function updateToken(
       if (data.monthlyLimitCents !== undefined || nextFleetId == null) {
         assertCardMonthlyLimit(nextFleetId, data.monthlyLimitCents ?? null);
       }
-      // A card that leaves its fleet charges everywhere again, without usage
-      // limits or sites; a card that stays checks what the request sends.
+      // A card that leaves its fleet charges everywhere again, without fleet
+      // card limits or sites, and keeps its sessions at once value; a card
+      // that stays checks what the request sends.
       assertCardUsageFields(nextFleetId, data);
       const sitesBefore =
         current.fleetId == null ? [] : ((await chargeSitesOfTokens([id], tx)).get(id) ?? []);
@@ -1617,7 +1645,7 @@ export async function updateToken(
       let sitesAfter = sitesBefore;
       if (nextFleetId == null) {
         usageValues['chargeScope'] = 'network';
-        for (const [field] of CARD_USAGE_LIMIT_FIELDS) usageValues[field] = null;
+        for (const [field] of FLEET_CARD_LIMIT_FIELDS) usageValues[field] = null;
         sitesAfter = [];
       } else {
         const nextScope = data.chargeScope ?? current.chargeScope;

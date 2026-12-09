@@ -88,6 +88,7 @@ vi.mock('@evtivity/database', async () => {
     stationUnits: {},
     ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
+    getSessionsAtOncePerCard: vi.fn(() => Promise.resolve(2)),
     currentAuditViaAi: () => undefined,
     db,
     client: {},
@@ -671,6 +672,8 @@ describe('Token routes - handler logic', () => {
       const body = response.json();
       expect(body.idToken).toBe('RFID001');
       expect(body.driverFirstName).toBe('John');
+      // The company sessions-at-once setting the card follows without its own value.
+      expect(body.companySessionsAtOnce).toBe(2);
     });
 
     it('returns 404 when token not found', async () => {

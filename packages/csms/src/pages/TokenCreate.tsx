@@ -14,6 +14,10 @@ import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { TokenFleetSelect } from '@/components/token/TokenFleetSelect';
+import {
+  TokenSessionsAtOnceField,
+  parseSessionsAtOnceInput,
+} from '@/components/token/TokenSessionsAtOnceField';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useCreatedToast } from '@/components/saved-message';
@@ -36,6 +40,7 @@ export function TokenCreate(): React.JSX.Element {
   const [label, setLabel] = useState('');
   const [selectedDriver, setSelectedDriver] = useState<{ id: string; name: string } | null>(null);
   const [fleetId, setFleetId] = useState('');
+  const [sessionsAtOnce, setSessionsAtOnce] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const createMutation = useMutation({
@@ -45,6 +50,7 @@ export function TokenCreate(): React.JSX.Element {
       driverId?: string;
       label?: string;
       fleetId?: string;
+      concurrentSessionLimit?: number;
     }) => api.post<Token>('/v1/tokens', body),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['tokens'] });
@@ -56,6 +62,9 @@ export function TokenCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!idToken.trim()) errors.idToken = t('validation.required');
+    if (parseSessionsAtOnceInput(sessionsAtOnce) === undefined) {
+      errors.sessionsAtOnce = t('tokens.sessionsAtOnceInvalid');
+    }
     return errors;
   }
 
@@ -65,12 +74,14 @@ export function TokenCreate(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
+    const sessionsValue = parseSessionsAtOnceInput(sessionsAtOnce);
     createMutation.mutate({
       idToken,
       tokenType,
       ...(label.trim() !== '' ? { label: label.trim() } : {}),
       ...(selectedDriver ? { driverId: selectedDriver.id } : {}),
       ...(fleetId !== '' ? { fleetId } : {}),
+      ...(sessionsValue != null ? { concurrentSessionLimit: sessionsValue } : {}),
     });
   }
 
@@ -137,6 +148,12 @@ export function TokenCreate(): React.JSX.Element {
               <DriverCombobox value={selectedDriver} onSelect={setSelectedDriver} />
             </div>
             <TokenFleetSelect id="fleetId" value={fleetId} onChange={setFleetId} />
+            <TokenSessionsAtOnceField
+              id="sessionsAtOnce"
+              value={sessionsAtOnce}
+              onChange={setSessionsAtOnce}
+              error={hasSubmitted ? errors.sessionsAtOnce : undefined}
+            />
             {createMutation.isError && (
               <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
             )}

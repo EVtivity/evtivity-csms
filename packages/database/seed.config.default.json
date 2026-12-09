@@ -179,6 +179,7 @@
     "sim.signal.fairDbm": -85,
     "portal.registrationEnabled": true,
     "portal.rfidSelfServiceEnabled": true,
+    "rfid.sessionsAtOncePerCard": 1,
     "stationUnits.enabled": false,
     "mobile.attestation.enabled": false,
     "mobile.attestation.ios.teamId": "",

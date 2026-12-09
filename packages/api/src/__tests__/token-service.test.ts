@@ -2492,7 +2492,6 @@ describe('fleet card charge scope and usage limits', () => {
       ['chargeScope', { chargeScope: 'fleet_stations' as const }],
       ['chargeSiteIds', { chargeSiteIds: ['sit_000000000001'] }],
       ['dailySessionLimit', { dailySessionLimit: 5 }],
-      ['concurrentSessionLimit', { concurrentSessionLimit: 1 }],
       ['monthlyEnergyLimitKwh', { monthlyEnergyLimitKwh: 100 }],
     ])('refuses %s on a card without a fleet, before any read', async (field, extra) => {
       const err = await createToken(
@@ -2548,6 +2547,69 @@ describe('fleet card charge scope and usage limits', () => {
           updateToken('dtk_1', extra, { type: 'driver', driverId: 'drv_1' }),
         ).rejects.toBeInstanceOf(TokenManagedByFleetError);
       }
+      expect(databaseModule.db.transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sessions at once on any card', () => {
+    const plainCard = { ...card, fleetId: null };
+
+    it('takes a value on a card without a fleet, without fleetCards:write', async () => {
+      setupDbResults([], [], [{ ...plainCard, concurrentSessionLimit: 3 }]);
+      const values = vi.fn();
+      vi.mocked(databaseModule.db.insert).mockImplementationOnce((() => {
+        const chain = makeChain();
+        chain['values'] = vi.fn((v: unknown) => {
+          values(v);
+          return chain;
+        });
+        return chain;
+      }) as never);
+      await expect(
+        createToken(
+          { idToken: 'CARD-1', tokenType: 'ISO14443', concurrentSessionLimit: 3 },
+          operator,
+          { fleetCardsWrite: false },
+        ),
+      ).resolves.toMatchObject({ id: 'dtk_1' });
+      expect(values).toHaveBeenCalledWith(
+        expect.objectContaining({ concurrentSessionLimit: 3, fleetId: null }),
+      );
+    });
+
+    it('updates the value of a card without a fleet, without fleetCards:write', async () => {
+      setupDbResults([plainCard], [{ ...plainCard, concurrentSessionLimit: 4 }]);
+      const tx = captureTx();
+      await updateToken('dtk_1', { concurrentSessionLimit: 4 }, operator, {
+        fleetCardsWrite: false,
+      });
+      expect(tx.set).toHaveBeenCalledWith(expect.objectContaining({ concurrentSessionLimit: 4 }));
+    });
+
+    it.each([[0], [101], [1.5], [-1]])('refuses the value %j before any read', async (value) => {
+      const err = await createToken(
+        { idToken: 'CARD-1', tokenType: 'ISO14443', concurrentSessionLimit: value },
+        operator,
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ValidationError);
+      expect(err).toMatchObject({ details: { field: 'concurrentSessionLimit' } });
+      expect(databaseModule.db.select).not.toHaveBeenCalled();
+    });
+
+    it('refuses a driver setting it, on create and on update, before any read', async () => {
+      const driver = { type: 'driver' as const, driverId: 'drv_1' };
+      for (const value of [2, null]) {
+        await expect(
+          createToken(
+            { idToken: 'CARD-1', tokenType: 'ISO14443', concurrentSessionLimit: value },
+            driver,
+          ),
+        ).rejects.toMatchObject({ details: { field: 'concurrentSessionLimit' } });
+        await expect(
+          updateToken('dtk_1', { concurrentSessionLimit: value }, driver),
+        ).rejects.toMatchObject({ details: { field: 'concurrentSessionLimit' } });
+      }
+      expect(databaseModule.db.select).not.toHaveBeenCalled();
       expect(databaseModule.db.transaction).not.toHaveBeenCalled();
     });
   });
@@ -2682,7 +2744,7 @@ describe('fleet card charge scope and usage limits', () => {
   });
 
   describe('updateToken', () => {
-    it('resets the scope, sites and limits of a card that leaves its fleet', async () => {
+    it('resets the scope, sites and fleet card limits of a card that leaves its fleet, keeping sessions at once', async () => {
       const current = {
         ...card,
         chargeScope: 'sites',
@@ -2702,10 +2764,10 @@ describe('fleet card charge scope and usage limits', () => {
           fleetId: null,
           chargeScope: 'network',
           dailySessionLimit: null,
-          concurrentSessionLimit: null,
           monthlyEnergyLimitKwh: null,
         }),
       );
+      expect(tx.set.mock.calls[0]?.[0]).not.toHaveProperty('concurrentSessionLimit');
       expect(tx.deleted).toHaveBeenCalledWith(databaseModule.driverTokenChargeSites);
       expect(tx.values).not.toHaveBeenCalledWith(
         databaseModule.driverTokenChargeSites,

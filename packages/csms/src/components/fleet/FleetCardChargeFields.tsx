@@ -46,7 +46,8 @@ export const CARD_USAGE_LIMIT_FIELDS: readonly {
 export type CardUsageLimitInputs = Record<CardUsageLimitField, string>;
 
 /**
- * A whole-number limit typed in a field: null for an empty field (no limit),
+ * A whole-number limit typed in a field: null for an empty field (no limit; an
+ * empty sessions-at-once value follows the company setting),
  * the number within its bounds, else 'invalid'.
  */
 export function parseUsageLimitInput(

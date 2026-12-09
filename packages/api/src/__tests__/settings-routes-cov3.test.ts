@@ -100,6 +100,8 @@ vi.mock('@evtivity/database', () => ({
   clearDriverRfidSelfServiceCache: mocks.clearDriverRfidSelfServiceCache,
   clearCsmsUpdateCheckSettingCache: mocks.clearCsmsUpdateCheckSettingCache,
   RFID_SELF_SERVICE_SETTING_KEY: 'portal.rfidSelfServiceEnabled',
+  SESSIONS_AT_ONCE_SETTING_KEY: 'rfid.sessionsAtOncePerCard',
+  clearSessionsAtOnceCache: vi.fn(),
   STATION_UNITS_SETTING_KEY: 'stationUnits.enabled',
   isStationUnitsFeatureEnabled: mocks.isStationUnitsFeatureEnabled,
   clearStationUnitsFeatureCache: mocks.clearStationUnitsFeatureCache,

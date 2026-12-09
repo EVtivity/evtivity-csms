@@ -32,6 +32,10 @@ import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currenc
 import { useSavedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import { TokenFleetSelect } from '@/components/token/TokenFleetSelect';
+import {
+  TokenSessionsAtOnceField,
+  parseSessionsAtOnceInput,
+} from '@/components/token/TokenSessionsAtOnceField';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 
 interface TokenData {
@@ -54,6 +58,10 @@ interface TokenData {
   /** The fleet that owns the card, null for a driver's own card. */
   fleetId?: string | null;
   fleetName?: string | null;
+  /** The card's own sessions at once value, null for the company setting. */
+  concurrentSessionLimit?: number | null;
+  /** The company setting the card follows without its own value. */
+  companySessionsAtOnce?: number;
 }
 
 interface TokenDetailsTabProps {
@@ -82,6 +90,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
   const [expiresAt, setExpiresAt] = useState('');
   const [isPrepaid, setIsPrepaid] = useState(false);
   const [prepaidBalance, setPrepaidBalance] = useState('');
+  const [sessionsAtOnce, setSessionsAtOnce] = useState('');
   // The balance the form was opened with: a save sends a balance only when
   // the operator changed it, with this value as the expected one, so a debit
   // in between is never overwritten (409 PREPAID_BALANCE_CONFLICT).
@@ -101,6 +110,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
       expiresAt?: string | null;
       prepaidBalanceCents?: number | null;
       expectedPrepaidBalanceCents?: number | null;
+      concurrentSessionLimit?: number | null;
     }) => api.patch<TokenData>(`/v1/tokens/${token.id}`, body),
     onSuccess: () => {
       savedToast();
@@ -130,6 +140,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     setIsActive(token.isActive);
     setFleetId(token.fleetId ?? '');
     setExpiresAt(token.expiresAt != null ? formatDateTimeLocal(new Date(token.expiresAt)) : '');
+    setSessionsAtOnce(
+      token.concurrentSessionLimit != null ? String(token.concurrentSessionLimit) : '',
+    );
     setIsPrepaid(token.prepaidBalanceCents != null);
     setLoadedBalanceCents(token.prepaidBalanceCents ?? null);
     setPrepaidBalance(
@@ -154,6 +167,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     if (expiresAt.trim() !== '' && !Number.isFinite(new Date(expiresAt).getTime())) {
       errors.expiresAt = t('validation.invalidValue');
     }
+    if (parseSessionsAtOnceInput(sessionsAtOnce) === undefined) {
+      errors.sessionsAtOnce = t('tokens.sessionsAtOnceInvalid');
+    }
     if (isPrepaid) {
       if (prepaidBalance.trim() === '') {
         errors.prepaidBalance = t('validation.required');
@@ -171,6 +187,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
     const balanceCents = isPrepaid ? parseMajorInputToCents(prepaidBalance) : null;
+    const sessionsValue = parseSessionsAtOnceInput(sessionsAtOnce) ?? null;
     updateMutation.mutate({
       idToken,
       tokenType,
@@ -181,6 +198,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
       expiresAt: expiresAt.trim() !== '' ? new Date(expiresAt).toISOString() : null,
       ...(balanceCents !== loadedBalanceCents
         ? { prepaidBalanceCents: balanceCents, expectedPrepaidBalanceCents: loadedBalanceCents }
+        : {}),
+      ...(sessionsValue !== (token.concurrentSessionLimit ?? null)
+        ? { concurrentSessionLimit: sessionsValue }
         : {}),
     });
   }
@@ -326,6 +346,13 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                 )}
               </div>
             )}
+            <TokenSessionsAtOnceField
+              id="edit-sessionsAtOnce"
+              value={sessionsAtOnce}
+              onChange={setSessionsAtOnce}
+              companyValue={token.companySessionsAtOnce}
+              error={hasSubmitted ? validationErrors.sessionsAtOnce : undefined}
+            />
             {updateMutation.isError && (
               <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
             )}
@@ -424,6 +451,18 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                   // Never an amount without its currency.
                   <span className="text-muted-foreground">{t('common.loading')}</span>
                 )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">{t('tokens.sessionsAtOnce')}</dt>
+              <dd className="font-medium" data-testid="token-sessions-at-once">
+                {token.prepaidBalanceCents != null
+                  ? t('tokens.sessionsAtOncePrepaid')
+                  : token.concurrentSessionLimit != null
+                    ? token.concurrentSessionLimit
+                    : t('tokens.sessionsAtOnceCompany', {
+                        count: token.companySessionsAtOnce ?? 1,
+                      })}
               </dd>
             </div>
             <div>

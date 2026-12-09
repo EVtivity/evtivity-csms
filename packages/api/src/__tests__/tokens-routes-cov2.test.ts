@@ -96,6 +96,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
+  getSessionsAtOncePerCard: vi.fn(() => Promise.resolve(1)),
   evses: {},
   connectors: {},
   stationUnits: {},

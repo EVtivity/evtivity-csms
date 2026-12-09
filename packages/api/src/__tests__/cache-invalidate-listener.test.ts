@@ -19,6 +19,7 @@ const { handlers, mocks } = vi.hoisted(() => ({
     closeDriverEventStreams: vi.fn(),
     clearSimCaches: vi.fn(),
     clearDriverRfidSelfServiceCache: vi.fn(),
+    clearSessionsAtOnceCache: vi.fn(),
     clearAiSettingsCache: vi.fn(),
     clearLegalVersionsCache: vi.fn(),
   },
@@ -41,6 +42,7 @@ vi.mock('@evtivity/database', () => ({
   clearStationMessageSettingsCache: mocks.clearStationMessageSettingsCache,
   clearSystemSettingsCache: mocks.clearSystemSettingsCache,
   clearDriverRfidSelfServiceCache: mocks.clearDriverRfidSelfServiceCache,
+  clearSessionsAtOnceCache: mocks.clearSessionsAtOnceCache,
   clearAiSettingsCache: mocks.clearAiSettingsCache,
   clearLegalVersionsCache: mocks.clearLegalVersionsCache,
 }));
@@ -102,6 +104,13 @@ describe('startCacheInvalidateListener', () => {
 
     expect(mocks.clearDriverRfidSelfServiceCache).toHaveBeenCalledTimes(1);
     expect(mocks.clearSimCaches).not.toHaveBeenCalled();
+  });
+
+  it('drops the cached sessions at once value on sessions_at_once', async () => {
+    await deliver({ kind: 'sessions_at_once' });
+
+    expect(mocks.clearSessionsAtOnceCache).toHaveBeenCalledTimes(1);
+    expect(mocks.clearDriverRfidSelfServiceCache).not.toHaveBeenCalled();
   });
 
   it('drops the cached AI settings on ai_settings', async () => {

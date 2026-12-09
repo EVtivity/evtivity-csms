@@ -127,6 +127,11 @@ export interface AuthorizeDecision {
    * transactionLimit.maxCost.
    */
   cardMonthlyLimited?: boolean;
+  /**
+   * The accepted card's own sessions-at-once value (`concurrent_session_limit`),
+   * absent when the card has none. ConcurrentTx reads it through `sessionsAtOnce`.
+   */
+  cardSessionsAtOnce?: number;
   /** The 2.1 response echoes the token as groupIdToken. */
   echoGroupId: boolean;
 }

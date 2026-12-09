@@ -73,6 +73,7 @@ import {
   driverBillingAddressItem,
 } from '../lib/driver-billing-address-schema.js';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
+import { SESSIONS_AT_ONCE_MAX } from '@evtivity/lib/sessions-at-once';
 import type { JwtPayload } from '../plugins/auth.js';
 import {
   AppError,
@@ -430,6 +431,16 @@ const createTokenBody = z.object({
   )
     .nullable()
     .optional(),
+  concurrentSessionLimit: z
+    .number()
+    .int()
+    .min(1)
+    .max(SESSIONS_AT_ONCE_MAX)
+    .nullable()
+    .optional()
+    .describe(
+      'Sessions at once: most charging sessions the card may run at the same time (1 to 100). Null or left out uses the company setting rfid.sessionsAtOncePerCard. A prepaid card always runs one',
+    ),
 });
 
 const driverSessionItem = z
@@ -1238,7 +1249,15 @@ export function driverRoutes(app: FastifyInstance): void {
       const body = request.body as z.infer<typeof createTokenBody>;
       try {
         const token = await tokenService.createToken(
-          { driverId: id, idToken: body.idToken, tokenType: body.tokenType, label: body.label },
+          {
+            driverId: id,
+            idToken: body.idToken,
+            tokenType: body.tokenType,
+            label: body.label,
+            ...(body.concurrentSessionLimit !== undefined
+              ? { concurrentSessionLimit: body.concurrentSessionLimit }
+              : {}),
+          },
           tokenService.tokenActorOf(getAuditActor(request)),
           // A re-added fleet card of the driver needs the fleet card permission.
           { fleetCardsWrite: await requestHasPermission(request, 'fleetCards:write') },

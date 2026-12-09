@@ -40,7 +40,7 @@ export const cardUsageBodyFields = {
   ),
   concurrentSessionLimit: limit(
     USAGE_LIMIT_BOUNDS.cardConcurrentSessions,
-    'Most sessions of the card at once, fleet cards only',
+    'Sessions at once: most charging sessions the card may run at the same time, any card. Null uses the company setting rfid.sessionsAtOncePerCard. A prepaid card always runs one',
   ),
   monthlyEnergyLimitKwh: limit(
     USAGE_LIMIT_BOUNDS.cardMonthlyEnergyKwh,
@@ -58,7 +58,10 @@ export const cardUsageResponseFields = {
     .number()
     .nullable()
     .describe('Most sessions per calendar day, null for none'),
-  concurrentSessionLimit: z.number().nullable().describe('Most sessions at once, null for none'),
+  concurrentSessionLimit: z
+    .number()
+    .nullable()
+    .describe('Sessions at once of the card, null for the company setting'),
   monthlyEnergyLimitKwh: z
     .number()
     .nullable()

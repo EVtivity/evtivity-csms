@@ -1093,5 +1093,7 @@ export type {
   UsageLimitScope,
   UsageLimitState,
 } from './fleet-usage-limits.js';
+export { SESSIONS_AT_ONCE_MAX, isSessionsAtOnceValue, sessionsAtOnce } from './sessions-at-once.js';
+export type { SessionsAtOnceCard } from './sessions-at-once.js';
 export { SETTING_KEY_PATTERN, isWellFormedSettingKey } from './setting-key.js';
 export { isValidAbn, normalizeVatId, vatIdFormatProblem } from './vat-id-format.js';

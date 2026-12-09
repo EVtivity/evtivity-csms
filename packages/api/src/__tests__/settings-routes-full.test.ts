@@ -64,6 +64,8 @@ vi.mock('@evtivity/database', () => ({
   isDriverRfidSelfServiceEnabled: vi.fn(() => Promise.resolve(true)),
   clearDriverRfidSelfServiceCache: vi.fn(),
   RFID_SELF_SERVICE_SETTING_KEY: 'portal.rfidSelfServiceEnabled',
+  SESSIONS_AT_ONCE_SETTING_KEY: 'rfid.sessionsAtOncePerCard',
+  clearSessionsAtOnceCache: vi.fn(),
   STATION_UNITS_SETTING_KEY: 'stationUnits.enabled',
   isStationUnitsFeatureEnabled: vi.fn(() => Promise.resolve(true)),
   clearStationUnitsFeatureCache: vi.fn(),

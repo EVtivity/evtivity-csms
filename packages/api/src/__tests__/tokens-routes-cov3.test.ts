@@ -96,6 +96,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
+  getSessionsAtOncePerCard: vi.fn(() => Promise.resolve(1)),
   evses: {},
   connectors: {},
   stationUnits: {},
@@ -189,7 +190,6 @@ describe('token routes error mapping (cov3)', () => {
       ['a charge scope', { chargeScope: 'fleet_stations' }],
       ['charge sites', { chargeSiteIds: ['sit_000000000001'] }],
       ['a daily session limit', { dailySessionLimit: 3 }],
-      ['a concurrent session limit', { concurrentSessionLimit: 1 }],
       ['a monthly energy limit', { monthlyEnergyLimitKwh: 100 }],
     ])('refuses POST /tokens with %s, before any write', async (_name, extra) => {
       fleetCardsPerm.granted = false;
@@ -234,7 +234,6 @@ describe('token routes error mapping (cov3)', () => {
         { monthlyLimitCents: 100 },
         { chargeScope: 'sites', chargeSiteIds: ['sit_000000000001'] },
         { dailySessionLimit: 2 },
-        { concurrentSessionLimit: 2 },
         { monthlyEnergyLimitKwh: 2 },
       ]) {
         const res = await app.inject({
@@ -245,6 +244,52 @@ describe('token routes error mapping (cov3)', () => {
         });
         expect(res.statusCode).toBe(403);
       }
+      expect(svc.updateToken).not.toHaveBeenCalled();
+    });
+
+    it('lets sessions at once of a card without a fleet through on drivers:write', async () => {
+      fleetCardsPerm.granted = false;
+      svc.anyFleetCard.mockResolvedValue(false);
+      svc.updateToken.mockResolvedValue(token({ concurrentSessionLimit: 3 }));
+      svc.createToken.mockResolvedValue(token({ concurrentSessionLimit: 3 }));
+      const patch = await app.inject({
+        method: 'PATCH',
+        url: `/tokens/${TOKEN_ID}`,
+        headers: auth,
+        payload: { concurrentSessionLimit: 3 },
+      });
+      expect(patch.statusCode).toBe(200);
+      expect(svc.updateToken).toHaveBeenCalledWith(
+        TOKEN_ID,
+        { concurrentSessionLimit: 3 },
+        expect.anything(),
+        { fleetCardsWrite: false },
+      );
+      const post = await app.inject({
+        method: 'POST',
+        url: '/tokens',
+        headers: auth,
+        payload: { idToken: 'RFID-1', tokenType: 'ISO14443', concurrentSessionLimit: 3 },
+      });
+      expect(post.statusCode).toBe(201);
+      expect(svc.createToken).toHaveBeenCalledWith(
+        expect.objectContaining({ concurrentSessionLimit: 3 }),
+        expect.anything(),
+        expect.objectContaining({ fleetCardsWrite: false }),
+      );
+    });
+
+    it('still refuses sessions at once of a fleet card without fleetCards:write', async () => {
+      fleetCardsPerm.granted = false;
+      svc.anyFleetCard.mockResolvedValue(true);
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/tokens/${TOKEN_ID}`,
+        headers: auth,
+        payload: { concurrentSessionLimit: 3 },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject(refused);
       expect(svc.updateToken).not.toHaveBeenCalled();
     });
 
@@ -269,6 +314,8 @@ describe('token routes error mapping (cov3)', () => {
       [{ chargeSiteIds: Array.from({ length: 101 }, () => 'sit_000000000001') }],
       [{ dailySessionLimit: 0 }],
       [{ concurrentSessionLimit: 101 }],
+      [{ concurrentSessionLimit: 0 }],
+      [{ concurrentSessionLimit: 1.5 }],
       [{ monthlyEnergyLimitKwh: 1_000_001 }],
       [{ chargeScope: 'partners' }],
     ])('refuses %j at the schema', async (payload) => {

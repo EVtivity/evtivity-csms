@@ -2289,3 +2289,10 @@ ALTER TABLE "station_audit_log" ADD COLUMN IF NOT EXISTS "audit_site_id" text;
 --> statement-breakpoint
 ALTER TABLE "local_auth_list_audit_log" ADD COLUMN IF NOT EXISTS "audit_site_id" text;
 -- end of station audit site block
+--> statement-breakpoint
+-- Sessions at once per RFID card (GitHub discussion 77): how many charging
+-- sessions one card may run at the same time when the card has no value of
+-- its own. 1 keeps one session per card, the behavior before this setting.
+INSERT INTO settings ("key", "value") VALUES ('rfid.sessionsAtOncePerCard', '1'::jsonb)
+ON CONFLICT ("key") DO NOTHING;
+-- end of sessions at once block

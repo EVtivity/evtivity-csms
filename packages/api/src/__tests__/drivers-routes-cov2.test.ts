@@ -701,6 +701,43 @@ describe('Driver routes (operator), uncovered paths', () => {
   });
 
   describe('POST /drivers/:id/tokens', () => {
+    it('passes sessions at once to the token service and refuses a value out of range', async () => {
+      createTokenMock.mockResolvedValueOnce({
+        id: 'dtk_000000000001',
+        driverId: DRIVER_ID,
+        idToken: 'RFID-1',
+        tokenType: 'ISO14443',
+        label: null,
+        isActive: true,
+        concurrentSessionLimit: 2,
+        createdAt: new Date('2026-12-09T00:00:00Z'),
+        updatedAt: new Date('2026-12-09T00:00:00Z'),
+      });
+      const res = await app.inject({
+        method: 'POST',
+        url: `/drivers/${DRIVER_ID}/tokens`,
+        headers: auth,
+        payload: { idToken: 'RFID-1', tokenType: 'ISO14443', concurrentSessionLimit: 2 },
+      });
+      expect(res.statusCode).toBe(201);
+      expect(createTokenMock).toHaveBeenCalledWith(
+        expect.objectContaining({ driverId: DRIVER_ID, concurrentSessionLimit: 2 }),
+        expect.anything(),
+        expect.anything(),
+      );
+      createTokenMock.mockClear();
+      for (const value of [0, 101, 1.5]) {
+        const refused = await app.inject({
+          method: 'POST',
+          url: `/drivers/${DRIVER_ID}/tokens`,
+          headers: auth,
+          payload: { idToken: 'RFID-1', tokenType: 'ISO14443', concurrentSessionLimit: value },
+        });
+        expect(refused.statusCode).toBe(400);
+      }
+      expect(createTokenMock).not.toHaveBeenCalled();
+    });
+
     it('returns 404 when the token service finds no driver', async () => {
       createTokenMock.mockRejectedValueOnce(new tokenService.TokenDriverNotFoundError(DRIVER_ID));
       const res = await app.inject({

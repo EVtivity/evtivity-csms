@@ -18,6 +18,7 @@ const mockClearStationMessageCache = vi.fn();
 const mockClearStationMessageSettingsCache = vi.fn();
 const mockClearAutochargeCache = vi.fn();
 const mockClearSimSettingsCache = vi.fn();
+const mockClearSessionsAtOnceCache = vi.fn();
 const mockGetWebhookAllowedPrivateHosts = vi.fn().mockResolvedValue([]);
 
 vi.mock('@evtivity/database', async () => ({
@@ -30,6 +31,9 @@ vi.mock('@evtivity/database', async () => ({
   },
   clearSimSettingsCache: () => {
     mockClearSimSettingsCache();
+  },
+  clearSessionsAtOnceCache: () => {
+    mockClearSessionsAtOnceCache();
   },
   getWebhookAllowedPrivateHosts: () => mockGetWebhookAllowedPrivateHosts(),
 }));
@@ -830,6 +834,25 @@ describe('subscribeOcppEventSettingsInvalidation', () => {
     expect(mockClearSimSettingsCache).not.toHaveBeenCalled();
     handler!(JSON.stringify({ kind: 'sim_settings' }));
     expect(mockClearSimSettingsCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the sessions at once cache on a sessions_at_once message', async () => {
+    const mod = notificationDispatcherModule;
+    let handler: ((p: string) => void) | null = null;
+    const pubsub = {
+      publish: vi.fn(),
+      subscribe: vi.fn((_channel: string, h: (p: string) => void) => {
+        handler = h;
+        return Promise.resolve({ unsubscribe: vi.fn().mockResolvedValue(undefined) });
+      }),
+      close: vi.fn(),
+    };
+    await mod.subscribeOcppEventSettingsInvalidation(pubsub);
+    mockClearSessionsAtOnceCache.mockClear();
+    handler!(JSON.stringify({ kind: 'sim_settings' }));
+    expect(mockClearSessionsAtOnceCache).not.toHaveBeenCalled();
+    handler!(JSON.stringify({ kind: 'sessions_at_once' }));
+    expect(mockClearSessionsAtOnceCache).toHaveBeenCalledTimes(1);
   });
 });
 

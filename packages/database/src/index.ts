@@ -4,6 +4,7 @@
 export * from './schema/index.js';
 export { db, client } from './config.js';
 export { sessionSiteIdSql } from './lib/session-site.js';
+export { siteLiveDrawKwSql, SITE_LIVE_DRAW_WINDOW_SECONDS } from './lib/site-live-draw.js';
 export { toDate, toDateOrNull, toIsoOrNull } from './lib/raw-timestamp.js';
 export type { RawTimestamp } from './lib/raw-timestamp.js';
 export { PgEventPersistence } from './event-persistence.js';
@@ -52,6 +53,11 @@ export {
   clearDriverRfidSelfServiceCache,
   RFID_SELF_SERVICE_SETTING_KEY,
 } from './lib/rfid-self-service-setting.js';
+export {
+  getSessionsAtOncePerCard,
+  clearSessionsAtOnceCache,
+  SESSIONS_AT_ONCE_SETTING_KEY,
+} from './lib/sessions-at-once-setting.js';
 export {
   getCurrentLegalVersions,
   clearLegalVersionsCache,
