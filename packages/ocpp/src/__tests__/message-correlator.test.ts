@@ -636,6 +636,74 @@ describe('MessageCorrelator', () => {
       ]);
     });
 
+    // Review OE-L1: replacing in place would send the newer limit ahead of a
+    // profile message made before it, and a clear could then remove it.
+    it('Q2: a replaced keyed limit never goes out ahead of a profile message queued after the replaced one', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const older = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:profile:8',
+      });
+      const other = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2), {
+        replaceKey: 'lm:profile:9',
+      });
+      const clear = correlator.sendCall(ws, session, 'ClearChargingProfile', {
+        chargingProfilePurpose: 'TxDefaultProfile',
+      });
+      const newer = correlator.sendCall(ws, session, 'SetChargingProfile', limit(3), {
+        replaceKey: 'lm:profile:8',
+      });
+      await expect(older).rejects.toBeInstanceOf(CommandReplacedError);
+      for (let sent = 1; sent <= 4; sent += 1) {
+        await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(sent));
+        answerLast(session, ws);
+        await settle();
+      }
+      await Promise.all([inFlight, other, clear, newer]);
+      expect(sentPayloads(ws)).toEqual([
+        { type: 'OnIdle' },
+        limit(2),
+        { chargingProfilePurpose: 'TxDefaultProfile' },
+        limit(3),
+      ]);
+      // Still one queued CALL per key (I9): the older value never went out.
+      expect(sentPayloads(ws)).not.toContainEqual(limit(1));
+    });
+
+    it('Q2: a replaced keyed limit keeps its place when no profile message of another sender waits behind it', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const inFlight = correlator.sendCall(ws, session, 'Reset', { type: 'OnIdle' });
+      const older = correlator.sendCall(ws, session, 'SetChargingProfile', limit(1), {
+        replaceKey: 'lm:profile:8',
+      });
+      const other = correlator.sendCall(ws, session, 'SetChargingProfile', limit(2), {
+        replaceKey: 'lm:profile:9',
+      });
+      const trigger = correlator.sendCall(ws, session, 'TriggerMessage', {
+        requestedMessage: 'MeterValues',
+      });
+      const newer = correlator.sendCall(ws, session, 'SetChargingProfile', limit(3), {
+        replaceKey: 'lm:profile:8',
+      });
+      await expect(older).rejects.toBeInstanceOf(CommandReplacedError);
+      for (let sent = 1; sent <= 4; sent += 1) {
+        await vi.waitFor(() => expect(ws.send).toHaveBeenCalledTimes(sent));
+        answerLast(session, ws);
+        await settle();
+      }
+      await Promise.all([inFlight, other, trigger, newer]);
+      expect(sentPayloads(ws)).toEqual([
+        { type: 'OnIdle' },
+        { requestedMessage: 'MeterValues' },
+        limit(3),
+        limit(2),
+      ]);
+    });
+
     it('Q2: never replaces a keyed CALL already sent; the newer one queues behind it', async () => {
       correlator = new MessageCorrelator(logger);
       const ws = mockWs();

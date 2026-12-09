@@ -362,6 +362,26 @@ function reservationSiteSql(r: SQL): SQL {
   )`;
 }
 
+/**
+ * A station or local auth list row follows the site stamped when it was written
+ * (`audit_site_id`), never the station's current one: a moved station's earlier
+ * history stays with its old site (security case 707). A row without a stamp
+ * (written before v0.1.53, or while the station had no site) follows the
+ * current site only when no site move of the station came after it.
+ */
+function stationAuditSiteSql(entityType: 'station' | 'local_auth_list', id: SQL): SQL {
+  const table = sql.identifier(`${entityType}_audit_log`);
+  return sql`COALESCE(${table}.audit_site_id, (
+    SELECT cs.site_id FROM charging_stations cs WHERE cs.id = ${id}
+      AND NOT EXISTS (
+        SELECT 1 FROM station_audit_log mv
+        WHERE mv.station_id = cs.id AND mv.created_at > ${table}.created_at
+          AND mv.before ? 'siteId' AND mv.after ? 'siteId'
+          AND (mv.before->>'siteId') IS DISTINCT FROM (mv.after->>'siteId')
+      )
+  ))`;
+}
+
 function entitySiteSql(entityType: AuditEntityType, idCol: string): SQL | null {
   const id = auditIdSql(entityType, idCol);
   switch (entityType) {
@@ -369,7 +389,7 @@ function entitySiteSql(entityType: AuditEntityType, idCol: string): SQL | null {
       return sql`${id}`;
     case 'station':
     case 'local_auth_list':
-      return sql`(SELECT cs.site_id FROM charging_stations cs WHERE cs.id = ${id})`;
+      return stationAuditSiteSql(entityType, id);
     case 'station_image':
       return sql`(SELECT cs.site_id FROM station_images si JOIN charging_stations cs ON cs.id = si.station_id WHERE si.id::text = ${id})`;
     // Sessions, reservations and payments follow the session's own site

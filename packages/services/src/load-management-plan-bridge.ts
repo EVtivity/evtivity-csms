@@ -41,6 +41,11 @@ export async function departureAwareOrEqualShare(
     nowMs?: number;
     sessionPlanKw?: Map<string, number>;
     sessionPreconditioning?: Map<string, PreconditioningWindow>;
+    /** D10a: the capacity view's fixed loads; its allocation is pushed into `capacityOut`. */
+    capacityReservedKw?: Map<string, number>;
+    capacityOut?: AllocationResult[];
+    /** LM-L2: the reservations without live draws, for the plan's capacity return check. */
+    reservationBoundsKw?: ReadonlyMap<string, number>;
   },
 ): Promise<AllocationResult[]> {
   try {
@@ -59,10 +64,22 @@ export async function departureAwareOrEqualShare(
       ...(options.sessionPreconditioning != null
         ? { sessionPreconditioning: options.sessionPreconditioning }
         : {}),
+      ...(options.capacityReservedKw != null && options.capacityOut != null
+        ? { capacityReservedKw: options.capacityReservedKw, capacityOut: options.capacityOut }
+        : {}),
+      ...(options.reservationBoundsKw != null
+        ? { reservationBoundsKw: options.reservationBoundsKw }
+        : {}),
     });
     if (planned != null) return planned;
   } catch (err: unknown) {
     options.log.error({ err, siteId }, 'Depot charging plan failed, sharing power equally');
+  }
+  if (options.capacityReservedKw != null && options.capacityOut != null) {
+    options.capacityOut.length = 0;
+    options.capacityOut.push(
+      ...computeHierarchicalAllocation(hierarchy, 'equal_share', options.capacityReservedKw),
+    );
   }
   return computeHierarchicalAllocation(hierarchy, 'equal_share', reservedKw);
 }

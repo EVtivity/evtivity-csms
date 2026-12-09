@@ -41,8 +41,16 @@ export const PLAN_READINESS_AHEAD_MS = 7 * 86_400_000;
 /** Planner runs above this log a warning. */
 export const PLAN_RUNTIME_BUDGET_MS = 250;
 
-/** Slots that hold the current allocation of the unplanned sessions as fixed load. */
+/** Slots that hold the equal share of the unplanned sessions as fixed load (D13a). */
 export const UNPLANNED_HOLD_SLOTS = 2;
+
+/**
+ * D13b, review LM-L2 and LM-L3: the room a node on a planned car's path must
+ * gain over the stored plan before it is planned again. The room counts no live
+ * draw, so it moves only when a reservation or a node changes: this only absorbs
+ * the rounding of the stored values.
+ */
+export const PLAN_CAPACITY_RETURN_KW = 0.01;
 
 export const SLOT_MS = PLAN_SLOT_MINUTES * 60_000;
 
@@ -229,4 +237,17 @@ export function buildPlanNodes(
   liveHeadroomKw.set(PLAN_SITE_NODE, liveSiteKw);
   for (const list of paths.values()) list.push({ nodeId: PLAN_SITE_NODE, weight: 1 });
   return { headroomKw, liveHeadroomKw, paths, circuitOf, acMinKw };
+}
+
+/**
+ * Review LM-L3: the grid headroom of every node on a station's path (the room
+ * the planner uses after the hold slots), rounded like the stored plan.
+ */
+export function pathRoomKw(nodes: PlanNodes, stationDbId: string): Record<string, number> {
+  const room: Record<string, number> = {};
+  for (const use of nodes.paths.get(stationDbId) ?? []) {
+    const kw = nodes.headroomKw.get(use.nodeId);
+    if (kw != null) room[use.nodeId] = Math.round(kw * 1000) / 1000;
+  }
+  return room;
 }

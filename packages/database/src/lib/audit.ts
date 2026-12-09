@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import type { AiAuditVia } from '@evtivity/lib/ai-proposals';
 import { maskUrlPassword } from '@evtivity/lib/secret-config';
 import { db as defaultDb } from '../config.js';
+import { localAuthListAuditLog, stationAuditLog } from '../schema/audit.js';
 
 export type AuditActor = 'operator' | 'driver' | 'api_key' | 'system' | 'ocpp';
 
@@ -161,6 +163,14 @@ export async function writeAudit(
       notes: args.notes ?? null,
       viaAi: args.viaAi ?? viaAiStorage.getStore() ?? null,
     };
+    // A station row keeps the site the station stands at now, so a later move
+    // leaves this history with the old site.
+    if (STATION_SITE_TABLES.has(config.table)) {
+      values['auditSiteId'] =
+        args.entityId == null
+          ? null
+          : sql`(SELECT site_id FROM charging_stations WHERE id = ${args.entityId})`;
+    }
     // Drizzle insert accepts a values object keyed by camelCase JS field names.
     // We type the helper input loosely so callers don't have to import the
     // narrow per-table type; the runtime shape matches every audit table.
@@ -174,6 +184,9 @@ export async function writeAudit(
     }
   }
 }
+
+// The audit tables whose rows are stamped with the station's site at write time.
+const STATION_SITE_TABLES = new Set<PgTable>([stationAuditLog, localAuthListAuditLog]);
 
 function toCamel(snake: string): string {
   return snake.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());

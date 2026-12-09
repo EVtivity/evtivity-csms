@@ -94,6 +94,12 @@ export interface AppliedPause {
    * stored before this field) reads as held.
    */
   held?: boolean;
+  /**
+   * Review LM-L1: the depot plan holds the session at 0 kW (D12b), not a
+   * shortage. No R3 hold; only the R4 follow check, which ends a car that
+   * ignores its 0.
+   */
+  plan?: true;
 }
 
 /** One RequestStopTransaction load management sent, with its reply. */
@@ -159,6 +165,7 @@ export function parseAppliedPauses(value: unknown): AppliedPause[] {
       rootSessionIds: roots,
       ...(verdict != null ? { verdict } : {}),
       ...(typeof r['held'] === 'boolean' ? { held: r['held'] } : {}),
+      ...(r['plan'] === true ? { plan: true as const } : {}),
     });
   }
   return out;

@@ -58,6 +58,8 @@ const BY_ID_ONLY = new Set([
   'api/src/lib/support-case-scope.ts',
   'api/src/routes/ai-insights.ts',
   'api/src/routes/audit.ts',
+  // A station audit row stamps its station's site, by the row's station id.
+  'database/src/lib/audit.ts',
   'api/src/routes/display-messages.ts',
   'api/src/routes/fleet-reservations.ts',
   // A fleet card's charge scope and usage at one station, by the station id.

@@ -80,10 +80,6 @@ const ALLOWED_READS: Record<string, { fields: string[]; reason: string }> = {
     reason:
       'caps the ISO 15118 profile at the EVSE limit or connector default sent (its current at the car phases); a cap only lowers it',
   },
-  'packages/services/src/charging-plan-input.ts#unplannedHoldKw': {
-    fields: ['reserved'],
-    reason: 'picks the mightEnforceKw value unless the station was a reservation',
-  },
   'packages/services/src/load-management-credit-refresh.ts#refreshCreditProfiles': {
     fields: ['allocatedBaseKw', 'reserved', 'credit', 'until'],
     reason: 'when to resend a credit profile; a missed resend lets it end, the safe side',

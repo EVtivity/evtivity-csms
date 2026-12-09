@@ -113,6 +113,8 @@ export const stationAuditLog = pgTable(
     notes: text('notes'),
     /** Set when the change came from an AI assistant tool call: { conversationId, toolCallId }. */
     viaAi: jsonb('via_ai'),
+    /** The station's site when the row was written; null for a station without one or rows written before v0.1.53. */
+    auditSiteId: text('audit_site_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -697,6 +699,8 @@ export const localAuthListAuditLog = pgTable(
     notes: text('notes'),
     /** Set when the change came from an AI assistant tool call: { conversationId, toolCallId }. */
     viaAi: jsonb('via_ai'),
+    /** The station's site when the row was written; null for a station without one or rows written before v0.1.53. */
+    auditSiteId: text('audit_site_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

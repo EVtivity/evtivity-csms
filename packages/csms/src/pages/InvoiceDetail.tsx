@@ -140,7 +140,8 @@ async function fetchInvoicePdf(invoice: { id: string }): Promise<Blob> {
     credentials: 'include',
   });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
-  return res.blob();
+  // Typed by us, not by the response, so the file never opens as another type.
+  return new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
 }
 
 async function downloadInvoicePdf(invoice: { id: string; invoiceNumber: string }): Promise<void> {

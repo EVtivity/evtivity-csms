@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Mock } from 'vitest';
 import type { PubSubClient } from '../pubsub.js';
-import { awaitPubSubReply } from '../pubsub-reply.js';
+import { awaitPubSubReply, isSentMarker } from '../pubsub-reply.js';
 
 type SubscribeFn = (
   channel: string,
@@ -264,5 +264,37 @@ describe('awaitPubSubReply measured from the sent marker (issue 76)', () => {
     h.deliver(marker('cmd-9'));
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(promise).resolves.toBeNull();
+  });
+});
+
+describe('isSentMarker (security review OE-I2)', () => {
+  it('accepts only the exact marker shape', () => {
+    expect(isSentMarker({ commandId: 'c', sent: true })).toBe(true);
+    expect(isSentMarker({ commandId: 'c', sent: true, response: { status: 'Accepted' } })).toBe(
+      false,
+    );
+    expect(isSentMarker({ commandId: 'c', sent: true, error: 'x' })).toBe(false);
+    expect(isSentMarker({ commandId: 'c', sent: 'true' })).toBe(false);
+    expect(isSentMarker({ commandId: 1, sent: true })).toBe(false);
+    expect(isSentMarker({ sent: true, other: 'c' })).toBe(false);
+    expect(isSentMarker({ sent: true })).toBe(false);
+    expect(isSentMarker(null)).toBe(false);
+    expect(isSentMarker([true, 'c'])).toBe(false);
+  });
+
+  it('a reply with extra fields and sent true is still a reply', async () => {
+    const h = makeHarness();
+    const reply = await awaitPubSubReply<{ commandId: string; sent: boolean; queued: boolean }>(
+      h.pubsub,
+      {
+        replyChannel: 'replies',
+        commandId: 'cmd-x',
+        timeoutMs: 1000,
+        send: async () => {
+          h.deliver(JSON.stringify({ commandId: 'cmd-x', sent: true, queued: true }));
+        },
+      },
+    );
+    expect(reply).toEqual({ commandId: 'cmd-x', sent: true, queued: true });
   });
 });

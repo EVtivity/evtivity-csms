@@ -64,8 +64,9 @@ export interface SendCallOptions {
   onSend?: () => void;
   /**
    * Marks the CALL as replaceable while it waits (load management limits only):
-   * a newer CALL with the same key takes its payload and queue place and this
-   * one is rejected with CommandReplacedError. A keyed CALL has no queue age
+   * a newer CALL with the same key takes its place (or queues at the end when
+   * another sender's charging profile message waits behind it) and this one is
+   * rejected with CommandReplacedError. A keyed CALL has no queue age
    * limit, waits behind every queued unkeyed CALL, and is rejected with
    * CommandQueueTimeoutError when a sent CALL of the lane times out.
    */
@@ -146,22 +147,31 @@ export class MessageCorrelator {
 
     const key = options?.replaceKey ?? null;
     if (key != null) {
-      const queued = lane.queue.find((q) => q.key === key);
+      const index = lane.queue.findIndex((q) => q.key === key);
+      const queued = lane.queue[index];
       if (queued != null) {
-        // Replace in place: the newer value keeps the queue place, the older
-        // caller learns it was never sent.
+        // The older caller learns it was never sent. The newer value keeps the
+        // queue place unless another sender's charging profile message waits
+        // behind it: profile messages reach the station in the order made, so
+        // a clear made after the older value never lands after the newer one.
+        queued.reject(new CommandReplacedError(queued.action, key));
+        const profileBehind = lane.queue
+          .slice(index + 1)
+          .some((q) => q.key == null && PROFILE_ACTIONS.has(q.action));
         this.logger.debug(
-          { stationId: session.stationId, action, replaceKey: key },
+          { stationId: session.stationId, action, replaceKey: key, movedToEnd: profileBehind },
           'Replaced a queued CALL with a newer one for the same target',
         );
-        queued.reject(new CommandReplacedError(queued.action, key));
-        return new Promise<Record<string, unknown>>((resolve, reject) => {
-          queued.action = action;
-          queued.payload = payload;
-          queued.options = options;
-          queued.resolve = resolve;
-          queued.reject = reject;
-        });
+        if (!profileBehind) {
+          return new Promise<Record<string, unknown>>((resolve, reject) => {
+            queued.action = action;
+            queued.payload = payload;
+            queued.options = options;
+            queued.resolve = resolve;
+            queued.reject = reject;
+          });
+        }
+        lane.queue.splice(index, 1);
       }
     }
     this.logger.debug(

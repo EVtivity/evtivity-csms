@@ -721,6 +721,8 @@ export interface StoredSitePlan {
   trigger: string | null;
   slotStarts: unknown;
   plan: unknown;
+  /** The site capacity per slot the plan was made with (absent on an older row). */
+  capacityKw?: unknown;
 }
 
 export async function getSitePlan(
@@ -734,6 +736,7 @@ export async function getSitePlan(
       trigger: siteChargingPlans.trigger,
       slotStarts: siteChargingPlans.slotStarts,
       plan: siteChargingPlans.plan,
+      capacityKw: siteChargingPlans.capacityKw,
     })
     .from(siteChargingPlans)
     .where(eq(siteChargingPlans.siteId, siteId));

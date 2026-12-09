@@ -12,6 +12,25 @@ import { type ChargingRateUnit, type AllocationResult } from './load-management-
 import { parseMeasureState, type PlanMeasureState } from './charging-plan-measurement.js';
 import { SLOT_MS, CUT_TOLERANCE_KW } from './charging-plan-nodes.js';
 
+/**
+ * D13b, review LM-L2 and LM-L3: true when a node on the path of a planned car
+ * has more room now (`roomNowKw`, the grid headroom from the reservations
+ * without live draws) than the plan was made with (`roomKw` of its entry) by
+ * more than `thresholdKw`. An entry without a stored room is not checked.
+ */
+export function capacityReturned(
+  entries: readonly StoredPlanEntry[],
+  roomNowKw: ReadonlyMap<string, number>,
+  thresholdKw: number,
+): boolean {
+  return plannedEntries(entries).some((entry) =>
+    Object.entries(entry.roomKw ?? {}).some(([nodeId, kw]) => {
+      const now = roomNowKw.get(nodeId);
+      return now != null && now > kw + thresholdKw;
+    }),
+  );
+}
+
 /** The start of the slot `nowMs` falls in. */
 export function currentSlotStartMs(nowMs: number): number {
   return Math.floor(nowMs / SLOT_MS) * SLOT_MS;
@@ -49,6 +68,11 @@ export interface StoredPlanEntry {
   profile?: PlanProfileState;
   /** Measured draw against the plan: taper cap, charger not following, slot energy. */
   measure?: PlanMeasureState;
+  /**
+   * The room of each node on the station's path the plan was made with, from
+   * the reservations without live draws (capacity return, review LM-L3).
+   */
+  roomKw?: Record<string, number>;
   /**
    * The session left the plan while the station may still hold its TxProfile:
    * kept only until the dispatcher has cleared that profile, never planned.
@@ -160,8 +184,19 @@ export function parseStoredEntries(value: unknown): StoredPlanEntry[] {
     if (profile != null && last != null) last.profile = profile;
     if (measure != null && last != null) last.measure = measure;
     if (e['left'] === true && last != null) last.left = true;
+    const room = parseRoomKw(e['roomKw']);
+    if (room != null && last != null) last.roomKw = room;
   }
   return entries;
+}
+
+function parseRoomKw(value: unknown): Record<string, number> | null {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const room: Record<string, number> = {};
+  for (const [nodeId, kw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof kw === 'number' && Number.isFinite(kw)) room[nodeId] = kw;
+  }
+  return room;
 }
 
 /** Index of the stored slot `nowMs` falls in, or -1 when the plan does not cover it. */

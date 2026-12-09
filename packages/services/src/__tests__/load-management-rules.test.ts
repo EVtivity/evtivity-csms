@@ -25,6 +25,10 @@ import {
   PAUSE_HOLD_MS,
   pauseMayLift,
   pauseRecords,
+  pausesForDecision,
+  reservationBoundsKw,
+  withPauseVerdicts,
+  withPlanZeroRecords,
   pauseVerdict,
   raisesHeldBesideUnfollowed,
   reservedStationLimitsKw,
@@ -129,7 +133,7 @@ describe('R2 sharing: a paused session takes no share', () => {
 
 /** A circuit shortfall at each station (R3). */
 const at = (...ids: string[]): Shortfall[] =>
-  ids.map((stationDbId) => ({ stationDbId, unitId: null }));
+  ids.map((stationDbId) => ({ stationDbId, unitId: null, shortKw: 1 }));
 /** The two views of a shortfall: the same short stations in each. */
 const views = (ids: string[]) => ({ capacity: at(...ids), send: at(...ids) });
 
@@ -176,9 +180,16 @@ describe('R3 too many cars', () => {
   });
 
   it('pauses as many sessions as the shortfall needs in one call', async () => {
-    // Short until two sessions are paused.
+    // Short until two sessions are paused, by one floor less with each pause.
     const shortWith = async (paused: ReadonlySet<string>) =>
-      Promise.resolve(views(paused.size >= 2 ? [] : ['low']));
+      Promise.resolve(
+        paused.size >= 2
+          ? views([])
+          : {
+              capacity: [{ stationDbId: 'low', unitId: null, shortKw: 2 - paused.size }],
+              send: [],
+            },
+      );
     const decision = await decidePauses({
       strategy: 'equal_share',
       stations: [low, high],
@@ -787,7 +798,7 @@ describe('R3 a reserved Whole-Station Limit station whose floors pass its retry 
       strategy: 'equal_share' as const,
       boxedKw: (a: { allocatedKw: number }) => a.allocatedKw,
       floorsFitBoxes: () => true,
-      shortBoxes: () => [],
+      shortBoxes: () => new Map<string, number>(),
     };
     return {
       tree,
@@ -867,7 +878,7 @@ describe('R3 the two pause views and the in-force rule live in the rules (review
       floorsFitBoxes: () => true,
       boxesShort: (_s, countUnbound) => {
         calls.push(countUnbound);
-        return countUnbound ? ['u1'] : [];
+        return new Map(countUnbound ? [['u1', 6]] : []);
       },
       committedKw: new Map(),
       retryBoundKw: new Map(),
@@ -885,17 +896,161 @@ describe('R3 the two pause views and the in-force rule live in the rules (review
       strategy: 'equal_share',
       boxedKw: (a) => a.allocatedKw,
       floorsFitBoxes: () => true,
-      boxesShort: (_s, countUnbound) => (countUnbound ? ['u1'] : []),
+      boxesShort: (_s, countUnbound) => new Map(countUnbound ? [['u1', 6]] : []),
       committedKw: new Map(),
       retryBoundKw: new Map(),
     });
     expect(views.capacity).toEqual([]);
-    expect(views.send).toEqual([{ stationDbId: 's1', unitId: 'u1' }]);
+    // A unit box binds its own station alone (review M1).
+    expect(views.send).toEqual([
+      { stationDbId: 's1', unitId: 'u1', shortKw: 6, node: { id: 's1', stationIds: ['s1'] } },
+    ]);
   });
 
   it('holds a new pause only when the station is not reserved and every limit is in force', () => {
     expect(pauseHeldInForce(false, true)).toBe(true);
     expect(pauseHeldInForce(true, true)).toBe(false);
     expect(pauseHeldInForce(false, false)).toBe(false);
+  });
+});
+
+describe('LM-L1 a session the depot plan holds at 0 kW gets the R4 follow check', () => {
+  const zeroAt = NOW - 60_000;
+  const a = (extra: Partial<EvseSessionInfo> = {}) =>
+    station('a', {
+      sessions: [
+        session('a-1', '2026-11-27T08:00:00Z', extra),
+        session('a-2', '2026-11-27T08:10:00Z', { evseNumber: 2 }),
+      ],
+    });
+  // The station limit carries a-2 only (its share 1.38 kW), accepted after the plan zero.
+  const entry: AppliedAllocation = {
+    stationId: 'A',
+    stationDbId: 'a',
+    allocatedKw: 1.38,
+    limit: {
+      state: 'accepted',
+      commandId: 'c',
+      mightKw: null,
+      sentKw: 1.38,
+      acceptedAtMs: zeroAt + 1_000,
+    },
+  };
+  const judged = (st: StationPowerInfo, previous: AppliedPause[], nowMs = NOW) => {
+    const records = withPlanZeroRecords(new Map(), [st], new Set(['a-1']), previous, nowMs);
+    const pauses = withPauseVerdicts(
+      records,
+      new Map([['a', entry]]),
+      new Map([['a', st]]),
+      new Map([['a', 1.38]]),
+    );
+    return {
+      pauses,
+      ends: chooseSessionEnds(pauses, new Map([['a', entry]]), new Map([['a', st]]), nowMs),
+    };
+  };
+
+  it('LM-L1 ignored: ends a plan-zero car that still draws after its 0 is in force', () => {
+    const { pauses, ends } = judged(a({ drawA: 6, drawAAtMs: zeroAt + 2_000 }), [
+      pause('a-1', zeroAt, { held: false, plan: true }),
+    ]);
+    expect(pauses.get('a')).toEqual([
+      {
+        sessionId: 'a-1',
+        pausedAtMs: zeroAt,
+        rootSessionIds: [],
+        held: false,
+        plan: true,
+        verdict: 'ignored',
+      },
+    ]);
+    expect(ends.map((e) => e.sessionId)).toEqual(['a-1']);
+  });
+
+  it('LM-L1 follows: records a new plan zero, keeps a follower, and judges no reading before the 0', () => {
+    const fresh = judged(a(), []);
+    expect(fresh.pauses.get('a')).toEqual([
+      { sessionId: 'a-1', pausedAtMs: NOW, rootSessionIds: [], held: false, plan: true },
+    ]);
+    expect(fresh.ends).toEqual([]);
+    const early = judged(a({ drawA: 6, drawAAtMs: zeroAt + 500 }), [
+      pause('a-1', zeroAt, { held: false, plan: true }),
+    ]);
+    expect(early.pauses.get('a')?.[0]?.verdict).toBeUndefined();
+    expect(early.ends).toEqual([]);
+    const follows = judged(a({ drawA: 0.5, drawAAtMs: zeroAt + 2_000 }), [
+      pause('a-1', zeroAt, { held: false, plan: true }),
+    ]);
+    expect(follows.pauses.get('a')?.[0]?.verdict).toBe('followed');
+    expect(follows.ends).toEqual([]);
+  });
+
+  it('LM-L1 a plan record is no R3 pause, an R3 pause of the same session wins', () => {
+    const plan = pause('a-1', zeroAt, { held: false, plan: true });
+    const r3 = pause('a-2', zeroAt);
+    expect(pausesForDecision([plan, r3])).toEqual([r3]);
+    const records = withPlanZeroRecords(
+      new Map([['a', [pause('a-1', zeroAt - 5_000)]]]),
+      [a()],
+      new Set(['a-1']),
+      [plan],
+      NOW,
+    );
+    expect(records.get('a')).toEqual([pause('a-1', zeroAt - 5_000)]);
+    // The plan gives the car power again: its record goes.
+    expect(withPlanZeroRecords(new Map(), [a()], new Set(), [plan], NOW).size).toBe(0);
+  });
+
+  it('LM-L1 ignored stays: the car stays at 0 A while it is ended, whatever the plan gives', async () => {
+    const ignored = pause('a-1', zeroAt, { held: false, plan: true, verdict: 'ignored' });
+    expect(pausesForDecision([ignored])).toEqual([ignored]);
+    const decision = await decidePauses({
+      stations: [a()],
+      limitCheckHeld: new Set(),
+      pauses: pausesForDecision([ignored]),
+      nowMs: NOW + 60 * 60_000,
+      shortWith: () => Promise.resolve({ capacity: [], send: [] }),
+      strategy: 'equal_share',
+      inForce: () => true,
+      rootOf: () => 'root',
+    });
+    expect([...decision.paused]).toEqual(['a-1']);
+    expect(decision.records.get('a')).toEqual([ignored]);
+  });
+});
+
+describe('LM-L2 the reservations the depot plan compares capacity on count no live draw', () => {
+  it('keeps each reserved station at its bound, never at a higher draw', () => {
+    const lost = (id: string, sentKw: number): AppliedAllocation => ({
+      stationId: id.toUpperCase(),
+      stationDbId: id,
+      allocatedKw: sentKw,
+      limit: { state: 'lost', commandId: `c-${id}`, sentKw, mightKw: sentKw },
+    });
+    // a draws 9 kW above its lost 5 kW limit; b's stop was refused and it draws 30 kW.
+    const a = station('a', { currentDrawKw: 9 });
+    const b = station('b', { currentDrawKw: 30 });
+    const previous = [
+      lost('a', 5),
+      {
+        ...lost('b', 4),
+        sessionStops: [
+          {
+            sessionId: 'b-1',
+            transactionId: 'tx-b-1',
+            commandId: 's1',
+            sentAtMs: NOW - 5_000,
+            reply: 'rejected' as const,
+          },
+        ],
+      },
+    ];
+    const entries = new Map(previous.map((e) => [e.stationDbId, e]));
+    const bounds = reservationBoundsKw([a, b], previous, entries, {
+      nowMs: NOW,
+      storedLimits: new Map(),
+    });
+    expect(bounds.get('a')).toBeCloseTo(5, 6);
+    expect(bounds.get('b')).toBeCloseTo(22, 6);
   });
 });

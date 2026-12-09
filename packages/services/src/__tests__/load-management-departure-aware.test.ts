@@ -95,7 +95,7 @@ vi.mock('../charging-plan-dispatch.js', () => ({
 }));
 
 import { computeHierarchicalAllocation } from '../load-management-rules.js';
-import { computeSiteAllocation } from '../load-management-site-allocation.js';
+import { allocateSite, computeSiteAllocation } from '../load-management-site-allocation.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import { type HierarchyNode, type StationPowerInfo } from '../load-management-model.js';
 
@@ -160,6 +160,17 @@ function tree(
 
 function byId(allocations: Array<{ stationDbId: string; allocatedKw: number }>) {
   return new Map(allocations.map((a) => [a.stationDbId, a.allocatedKw]));
+}
+
+/** LM-L1: the R4 follow record of a session the plan holds at 0 kW. */
+function planRecord(sessionId: string) {
+  return {
+    sessionId,
+    pausedAtMs: expect.any(Number) as number,
+    rootSessionIds: [],
+    held: false,
+    plan: true,
+  };
 }
 
 function makeLogger(): ServiceLogger {
@@ -418,10 +429,157 @@ describe('computeSiteAllocation for a departure-aware site', () => {
       replan: true,
     });
     const defaults = new Map((result.evseDefaults.get('a') ?? []).map((d) => [d.evseNumber, d]));
-    // The plan pauses ses_1, held at its 6 A floor (D6); ses_2 gets 15 A at 240 V, in no TxProfile.
-    expect(defaults.get(1)?.limitA).toBe(6);
+    // The plan holds ses_1 at 0 kW this slot: it waits at 0 A with no R3 pause (D12b,
+    // 2026-12-09; the 6 A floor of the 2026-11-27 rule went out beside a 0 kW allocation and
+    // passed the circuit), only the R4 follow record (LM-L1); ses_2 gets 15 A at 240 V.
+    expect(defaults.get(1)?.limitA).toBe(0);
+    expect(result.pauses?.get('a')).toEqual([planRecord('ses_1')]);
     expect(defaults.get(2)?.limitA).toBe(15);
     expect(defaults.get(2)?.reason).toBe('depot_plan');
+  });
+
+  it('sends a session the plan holds at 0 kW a TxProfile at 0 on a station limited per EVSE (D12b)', async () => {
+    dbState.results.set('chargingStations', [
+      {
+        id: 'a',
+        stationId: 'A',
+        isOnline: true,
+        loadPriority: 5,
+        loadMinPowerKw: null,
+        circuitId: 'cir_a',
+        loadBalancingMode: 'evse',
+      },
+    ]);
+    dbState.results.set('connectors', [
+      {
+        stationId: 'a',
+        evseDbId: 'ea1',
+        evseNumber: 1,
+        connectorType: 'Type2',
+        maxPowerKw: '7.68',
+        maxCurrentAmps: 32,
+      },
+    ]);
+    dbState.results.set('chargingSessions', [
+      {
+        stationId: 'a',
+        sessionId: 'ses_1',
+        transactionId: 'tx-1',
+        evseDbId: 'ea1',
+        chargingKind: 'ac',
+      },
+    ]);
+    // As the planner allocates: a station with no session left on the tree gets none.
+    const charging = (nodes: HierarchyNode[]): boolean =>
+      nodes.some(
+        (n) => n.stations.some((st) => (st.sessions ?? []).length > 0) || charging(n.children),
+      );
+    planMock.departureAwareAllocation.mockImplementation(
+      async (ctx: { sessionPlanKw?: Map<string, number>; hierarchy: HierarchyNode[] }) => {
+        ctx.sessionPlanKw?.set('ses_1', 0);
+        return charging(ctx.hierarchy)
+          ? [{ stationId: 'A', stationDbId: 'a', allocatedKw: 0, currentDrawKw: 0 }]
+          : [];
+      },
+    );
+    // Its station limit in force: the station is not reserved, so no retry carries it.
+    const previous = [
+      {
+        stationId: 'A',
+        stationDbId: 'a',
+        allocatedKw: 7.68,
+        limit: { state: 'accepted' as const, commandId: 'c1', sentKw: 7.68, mightKw: 7.68 },
+      },
+    ];
+    const result = await computeSiteAllocation('sit_1', 'departure_aware', previous, {
+      replan: true,
+    });
+    // Its only session waits at 0 A: one TxProfile at 0, the session's own limit.
+    const limits = result.evseLimits.get('a') ?? [];
+    expect(limits.map((l) => [l.sessionId, l.limitKw])).toEqual([['ses_1', 0]]);
+    expect(result.pauses?.get('a')).toEqual([planRecord('ses_1')]);
+  });
+
+  it('LM-L1: ends a session the plan holds at 0 kW whose car ignores its 0', async () => {
+    const nowMs = Date.parse('2026-12-09T12:00:00Z');
+    const zeroAt = nowMs - 60_000;
+    const acSession = (id: string, evseNumber: number, extra: object = {}) =>
+      ({
+        sessionId: id,
+        transactionId: `tx-${id}`,
+        evseNumber,
+        evseDbId: `evs-${id}`,
+        kind: 'ac',
+        ratingKw: 7.68,
+        ratingA: 32,
+        tariffId: null,
+        tariffMaxCurrentA: null,
+        tariffLoadPriority: 5,
+        phases: null,
+        startedAt: new Date('2026-12-09T08:00:00Z'),
+        ...extra,
+      }) as never;
+    const a = station({
+      id: 'a',
+      rateUnit: 'A',
+      circuitVoltageV: 240,
+      circuitPhases: 1,
+      sessions: [
+        acSession('ses_1', 1, { drawA: 6, drawAAtMs: zeroAt + 2_000 }),
+        acSession('ses_2', 2),
+      ],
+    });
+    planMock.departureAwareAllocation.mockImplementation(
+      async (ctx: { sessionPlanKw?: Map<string, number> }) => {
+        ctx.sessionPlanKw?.set('ses_1', 0);
+        ctx.sessionPlanKw?.set('ses_2', 3.6);
+        return [{ stationId: 'A', stationDbId: 'a', allocatedKw: 3.6, currentDrawKw: 0 }];
+      },
+    );
+    const run = (pauses: object[]) =>
+      allocateSite({
+        siteId: 'sit_1',
+        strategy: 'departure_aware',
+        hierarchy: tree([a], 60, 200),
+        stations: [a],
+        previous: [
+          {
+            stationId: 'A',
+            stationDbId: 'a',
+            allocatedKw: 3.6,
+            limit: {
+              state: 'accepted',
+              commandId: 'c1',
+              sentKw: 3.6,
+              mightKw: 3.6,
+              acceptedAtMs: zeroAt + 1_000,
+            },
+            pauses,
+          },
+        ] as never,
+        storedLimits: new Map(),
+        energyAssets: 'read',
+        nowMs,
+        replan: true,
+      });
+    // The station limit accepted after the plan zero carries it; the first reading draws 6 A.
+    const ended = await run([
+      { sessionId: 'ses_1', pausedAtMs: zeroAt, rootSessionIds: [], held: false, plan: true },
+    ]);
+    expect(ended.sessionEnds?.map((e) => e.sessionId)).toEqual(['ses_1']);
+    expect(ended.pauses?.get('a')?.[0]?.verdict).toBe('ignored');
+    // A car that follows its 0 is not ended.
+    const followed = await run([
+      {
+        sessionId: 'ses_1',
+        pausedAtMs: zeroAt,
+        rootSessionIds: [],
+        held: false,
+        plan: true,
+        verdict: 'followed',
+      },
+    ]);
+    expect(followed.sessionEnds).toEqual([]);
   });
 
   it('holds a unit box station balanced per EVSE by its EVSE defaults only (unit box merge)', async () => {

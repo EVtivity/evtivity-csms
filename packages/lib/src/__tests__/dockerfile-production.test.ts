@@ -94,4 +94,11 @@ describe('production Dockerfiles', () => {
       expect(ignored).toContain(pattern);
     }
   });
+
+  it('dockerignore excludes Playwright storage state and reports', () => {
+    const ignored = readFileSync(join(ROOT, '.dockerignore'), 'utf8').split('\n');
+    for (const pattern of ['**/e2e/.auth', '**/test-results', '**/playwright-report']) {
+      expect(ignored).toContain(pattern);
+    }
+  });
 });

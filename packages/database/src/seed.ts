@@ -3242,6 +3242,7 @@ async function seed(): Promise<void> {
           actorUserId: auditActorId,
           before: null,
           after: { stationId: input.stationId, model: input.model, siteId: input.siteId },
+          auditSiteId: input.siteId,
           createdAt: new Date(seedNow.getTime() - (10 - i) * 86400000),
         },
         {
@@ -3253,6 +3254,7 @@ async function seed(): Promise<void> {
           before: { loadPriority: 5 },
           after: { loadPriority: input.loadPriority },
           notes: 'Adjusted load priority',
+          auditSiteId: input.siteId,
           createdAt: new Date(seedNow.getTime() - (4 - i) * 86400000),
         },
       ];

@@ -50,6 +50,7 @@ import {
   plannedStations,
   parseStoredEntries,
   storedSlotIndex,
+  capacityReturned,
   slotStartsMs,
   type PreconditioningWindow,
   planNeedsRun,
@@ -63,6 +64,9 @@ import {
   readinessWrites,
 } from './charging-plan-input.js';
 import {
+  buildPlanNodes,
+  PLAN_CAPACITY_RETURN_KW,
+  pathRoomKw,
   PLAN_READINESS_AHEAD_MS,
   PLAN_RUNTIME_BUDGET_MS,
   PLAN_SITE_NODE,
@@ -187,12 +191,23 @@ export interface DepartureAwareContext {
   sessionPlanKw?: Map<string, number>;
   /** Filled with the next preconditioning window of each planned session. */
   sessionPreconditioning?: Map<string, PreconditioningWindow>;
+  /**
+   * D10a: the fixed loads of the capacity view of a pause decision. When set,
+   * `capacityOut` is filled with the allocation of the same plan with them.
+   */
+  capacityReservedKw?: Map<string, number>;
+  capacityOut?: AllocationResult[];
+  /**
+   * LM-L2: the reservations without live draws, for the capacity return check
+   * (`reservedKw` when absent).
+   */
+  reservationBoundsKw?: ReadonlyMap<string, number>;
 }
 
 function planTrigger(
   stored: StoredSitePlan | null,
   bound: boolean,
-  measured: PlanMeasureEvent | undefined,
+  measured: PlanMeasureEvent | 'capacity_returned' | undefined,
 ): string {
   if (stored?.staleAt != null && stored.trigger != null) return stored.trigger;
   if (stored == null || stored.plan == null) return 'initial';
@@ -236,7 +251,12 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
     nowMs,
   });
   logMeasureEvents(ctx, measured);
-  const measuredTrigger = measured.events[0]?.event;
+  const planReservedKw = withNotFollowingDraws(ctx.reservedKw, storedEntries, measured.measures);
+  // D13b, LM-L2, LM-L3: a plan made around a reservation is planned again once a
+  // node on a planned car's path has more room, counted without live draws.
+  const roomNodes = buildPlanNodes(ctx.hierarchy, ctx.reservationBoundsKw ?? ctx.reservedKw);
+  const returned = capacityReturned(storedEntries, roomNodes.headroomKw, PLAN_CAPACITY_RETURN_KW);
+  const measuredTrigger = measured.events[0]?.event ?? (returned ? 'capacity_returned' : undefined);
   if (binding.writes.length === 0 && measuredTrigger == null && !planNeedsRun(stored, nowMs)) {
     if (measured.changed.length > 0) {
       await patchSitePlanEntries(
@@ -255,8 +275,7 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
     ratePeriods,
     hierarchy: ctx.hierarchy,
     stations: ctx.stations,
-    reservedKw: withNotFollowingDraws(ctx.reservedKw, storedEntries, measured.measures),
-    previous: ctx.previous,
+    reservedKw: planReservedKw,
     departures,
     sessions,
     binding,
@@ -282,6 +301,7 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
       ...entry,
       ...(profile != null ? { profile } : {}),
       ...(measure != null ? { measure } : {}),
+      roomKw: pathRoomKw(roomNodes, entry.stationDbId),
     };
   });
   const written = await writeSitePlan(
@@ -401,6 +421,17 @@ export async function departureAwareAllocation(
   );
   if (ctx.replan && plannedStationCut(allocations, kw)) {
     await markSitePlanStale(ctx.siteId, 'capacity_reduced', ctx.log);
+  }
+  if (ctx.capacityReservedKw != null && ctx.capacityOut != null) {
+    ctx.capacityOut.length = 0;
+    ctx.capacityOut.push(
+      ...computeHierarchicalAllocation(
+        ctx.hierarchy,
+        'departure_aware',
+        ctx.capacityReservedKw,
+        input,
+      ),
+    );
   }
   return allocations;
 }

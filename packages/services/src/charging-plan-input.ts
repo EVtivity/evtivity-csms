@@ -14,7 +14,6 @@ import {
 } from '@evtivity/database';
 import { resolveElectricityRate } from '@evtivity/lib';
 import type { ElectricityRatePeriod } from '@evtivity/lib';
-import { mightEnforceKw } from './load-limit-might.js';
 import {
   buildPlanSlots,
   neededEnergyKwh,
@@ -29,7 +28,6 @@ import {
 } from '@evtivity/lib/charging-plan';
 import { acSessionKwAt, stationDemandLimitKw } from './load-management-rules.js';
 import { type HierarchyNode, type StationPowerInfo } from './load-management-model.js';
-import { type AppliedAllocation } from './load-limit-records.js';
 import { type PlanMeasureState } from './charging-plan-measurement.js';
 import type { DepartureBinding } from './charging-plan-binding.js';
 import {
@@ -155,8 +153,6 @@ export interface PlanBuildInput {
   /** Every station of the site (managed or not). */
   stations: readonly StationPowerInfo[];
   reservedKw: ReadonlyMap<string, number>;
-  /** The allocations last sent, for the power of the unplanned sessions. */
-  previous: readonly AppliedAllocation[] | null;
   departures: readonly PlanDepartureRow[];
   sessions: readonly PlanSessionRow[];
   binding: DepartureBinding;
@@ -340,48 +336,44 @@ export function buildPlanInput(build: PlanBuildInput): PlanBuild {
 }
 
 /**
- * Load the unplanned sessions hold on each node for the first slots: per
- * station the highest of its last sent allocation, its measured draw, its
- * minimum, and the equal share of its circuit's headroom its unplanned sessions
- * would get (so a session that just started is never planned at 0), capped at
- * the station maximum. A station that also holds planned sessions counts only
- * the share and minimum of its unplanned ones.
+ * Load the unplanned sessions hold on each node for the first slots (D13a):
+ * each unplanned station its equal share like any car, counting every session
+ * (planned or not) on its path: per node the node's headroom over the summed
+ * path weight of the sessions under it, the lowest over its path, times its
+ * unplanned sessions; at least its own minimum, at most its demand limit. Its
+ * load of now (last limit, draw) does not raise it: the cycle gives a planned
+ * station its plan power first and cuts the others, so a planned car is never
+ * starved in the hold slots. Reserved stations stay fixed load (`buildPlanNodes`).
  */
 export function unplannedHoldKw(
-  build: Pick<PlanBuildInput, 'stations' | 'sessions' | 'previous' | 'reservedKw'>,
+  build: Pick<PlanBuildInput, 'stations' | 'sessions' | 'reservedKw'>,
   nodes: PlanNodes,
   pluggedSessions: ReadonlySet<string>,
 ): Map<string, number> {
   const stationById = new Map(build.stations.map((s) => [s.id, s]));
-  const previousById = new Map((build.previous ?? []).map((a) => [a.stationDbId, a]));
   const unplanned = new Map<string, number>();
-  const planned = new Set<string>();
-  const sessionsPerCircuit = new Map<string, number>();
+  const weightOnNode = new Map<string, number>();
   for (const session of build.sessions) {
     if (build.reservedKw.has(session.stationDbId)) continue;
-    const circuit = nodes.circuitOf.get(session.stationDbId);
-    if (circuit != null)
-      sessionsPerCircuit.set(circuit, (sessionsPerCircuit.get(circuit) ?? 0) + 1);
-    if (pluggedSessions.has(session.id)) planned.add(session.stationDbId);
-    else unplanned.set(session.stationDbId, (unplanned.get(session.stationDbId) ?? 0) + 1);
+    for (const use of nodes.paths.get(session.stationDbId) ?? []) {
+      weightOnNode.set(use.nodeId, (weightOnNode.get(use.nodeId) ?? 0) + use.weight);
+    }
+    if (!pluggedSessions.has(session.id)) {
+      unplanned.set(session.stationDbId, (unplanned.get(session.stationDbId) ?? 0) + 1);
+    }
   }
   const holdKw = new Map<string, number>();
   for (const [stationDbId, count] of unplanned) {
     const station = stationById.get(stationDbId);
     const path = nodes.paths.get(stationDbId);
-    const circuit = nodes.circuitOf.get(stationDbId);
-    if (station == null || path == null || circuit == null) continue;
-    const perSession =
-      (nodes.headroomKw.get(circuit) ?? 0) / Math.max(1, sessionsPerCircuit.get(circuit) ?? 1);
-    const candidates = [perSession * count, Math.max(0, station.minPowerKw)];
-    if (!planned.has(stationDbId)) {
-      // What the station might enforce now (its limit record), not the allocation wanted.
-      const last = previousById.get(stationDbId);
-      const might = last != null ? mightEnforceKw(last, { nowMs: Date.now() }) : null;
-      if (last != null && last.reserved !== true) candidates.push(might ?? station.maxPowerKw);
-      candidates.push(station.currentDrawKw);
-    }
-    let kw = Math.max(0, ...candidates);
+    if (station == null || path == null) continue;
+    const perSession = Math.min(
+      ...path.map((use) => {
+        const weight = weightOnNode.get(use.nodeId) ?? 0;
+        return weight > 0 ? (nodes.headroomKw.get(use.nodeId) ?? 0) / weight : Infinity;
+      }),
+    );
+    let kw = Math.max(0, Number.isFinite(perSession) ? perSession * count : 0, station.minPowerKw);
     const limitKw = stationDemandLimitKw(station);
     if (limitKw > 0) kw = Math.min(kw, limitKw);
     for (const use of path) {

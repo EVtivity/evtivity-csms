@@ -391,7 +391,7 @@ describe('decidePauses resume order by rank (review M2)', () => {
   // Room for one of the two paused cars only.
   const shortWith = async (paused: ReadonlySet<string>) =>
     Promise.resolve({
-      capacity: paused.size >= 1 ? [] : [{ stationDbId: 'a', unitId: null }],
+      capacity: paused.size >= 1 ? [] : [{ stationDbId: 'a', unitId: null, shortKw: 1 }],
       send: [],
     });
   const decide = (strategy: 'priority_based' | 'equal_share') =>
@@ -421,7 +421,7 @@ describe('nextPause by rank (I4)', () => {
     session(1, EMPLOYEE, { startedAt: new Date('2026-12-02T09:00:00Z') }),
     session(2, PREMIUM, { startedAt: new Date('2026-12-02T09:30:00Z') }),
   ]);
-  const short = [{ stationDbId: 'a', unitId: null }];
+  const short = [{ stationDbId: 'a', unitId: null, shortKw: 1 }];
 
   it('pauses the lowest tariff priority first under the Priority strategy', () => {
     expect(nextPause([s], short, new Set(), new Set(), 'priority_based')?.session.sessionId).toBe(
@@ -440,7 +440,7 @@ describe('nextPause by rank (I4)', () => {
     const low = station('l', 3, [session(4, PREMIUM)]);
     const pick = nextPause(
       [high, low],
-      [{ stationDbId: 'h', unitId: null }],
+      [{ stationDbId: 'h', unitId: null, shortKw: 1 }],
       new Set(),
       new Set(),
       'priority_based',

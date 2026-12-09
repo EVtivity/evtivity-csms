@@ -31,13 +31,15 @@ export interface SentMarker {
   sent: true;
 }
 
-/** True for a sent marker (`{ commandId, sent: true }`), which no waiter takes as its reply. */
+/**
+ * True for a sent marker: exactly `{ commandId, sent: true }`, which no waiter
+ * takes as its reply. A reply with other fields beside `sent: true` is a reply.
+ */
 export function isSentMarker(value: unknown): value is SentMarker {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    (value as Record<string, unknown>)['sent'] === true
-  );
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  return keys.length === 2 && record['sent'] === true && typeof record['commandId'] === 'string';
 }
 
 /**

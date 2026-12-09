@@ -381,7 +381,12 @@ export function loadManagementRoutes(app: FastifyInstance): void {
               ? {
                   sessions: liveSessions(
                     s.sessions ?? [],
-                    new Set((appliedEntries.get(s.id)?.pauses ?? []).map((pz) => pz.sessionId)),
+                    // A car the depot plan holds at 0 A waits for its slot; it is not paused.
+                    new Set(
+                      (appliedEntries.get(s.id)?.pauses ?? [])
+                        .filter((pz) => pz.plan !== true)
+                        .map((pz) => pz.sessionId),
+                    ),
                     liveNames,
                     liveShow,
                   ),

@@ -24,8 +24,10 @@ vi.mock('@evtivity/database', () => ({
 }));
 
 import {
+  PLAN_CAPACITY_RETURN_KW,
   PLAN_SITE_NODE,
   buildPlanNodes,
+  pathRoomKw,
   circuitNodeId,
   panelNodeId,
   phaseNodeId,
@@ -35,6 +37,7 @@ import {
 } from '../charging-plan-nodes.js';
 import { bindDepartures } from '../charging-plan-binding.js';
 import { buildPlanInput, readinessWrites } from '../charging-plan-input.js';
+import { planDepotCharging } from '@evtivity/lib/charging-plan';
 import { departureAwareAllocation, departureAwarePlan } from '../charging-plan.service.js';
 import {
   planNeedsRun,
@@ -42,6 +45,7 @@ import {
   plannedStations,
   snapToMinimum,
   storedSlotIndex,
+  capacityReturned,
   type StoredPlanEntry,
 } from '../charging-plan-stored.js';
 import { circuitPhaseShare, legWeight, subPanelPhaseShare } from '../load-management-rules.js';
@@ -492,14 +496,6 @@ describe('buildPlanInput', () => {
       hierarchy,
       stations: [s, idle],
       reservedKw: new Map(),
-      previous: [
-        {
-          stationId: 'STA_B',
-          stationDbId: 'sta_b',
-          allocatedKw: 10,
-          limit: { state: 'accepted', commandId: 'c10', sentKw: 10, mightKw: null },
-        },
-      ],
       departures,
       sessions,
       binding: bindDepartures(departures, sessions, NOW),
@@ -546,7 +542,6 @@ describe('buildPlanInput', () => {
       hierarchy: [tx],
       stations: [s],
       reservedKw: new Map(),
-      previous: null,
       departures,
       sessions,
       binding: bindDepartures(departures, sessions, NOW),
@@ -572,7 +567,6 @@ describe('buildPlanInput', () => {
       hierarchy: [panel('pnl_root', [circuit('cir_a', [s, fresh], { maxContinuousKw: 40 })])],
       stations: [s, fresh],
       reservedKw: new Map(),
-      previous: null,
       departures,
       sessions,
       binding: bindDepartures(departures, sessions, NOW),
@@ -613,7 +607,6 @@ describe('buildPlanInput', () => {
       ],
       stations: [threePhase],
       reservedKw: new Map(),
-      previous: null,
       departures,
       sessions: ac,
       binding: bindDepartures(departures, ac, NOW),
@@ -634,7 +627,6 @@ describe('buildPlanInput', () => {
       ],
       stations: [threePhase],
       reservedKw: new Map(),
-      previous: null,
       departures: [departure({ id: 'vdp_plugged', maxChargePowerKw: 3 })],
       sessions: ac,
       binding: bindDepartures([departure({ id: 'vdp_plugged' })], ac, NOW),
@@ -917,7 +909,6 @@ describe('readinessWrites', () => {
       hierarchy: [panel('pnl_root', [circuit('cir_a', [offline])])],
       stations: [offline],
       reservedKw: new Map([['sta_a', 22]]),
-      previous: null,
       departures,
       sessions,
       binding: bindDepartures(departures, sessions, NOW),
@@ -969,14 +960,6 @@ describe('readinessWrites', () => {
       hierarchy: [panel('pnl_root', [circuit('cir_a', [pending])])],
       stations: [pending],
       reservedKw: new Map([['sta_a', 22]]),
-      previous: [
-        {
-          stationId: 'STA_A',
-          stationDbId: 'sta_a',
-          allocatedKw: 22,
-          limit: { state: 'refused', commandId: 'c22', sentKw: 22, mightKw: null },
-        },
-      ],
       departures,
       sessions,
       binding: bindDepartures(departures, sessions, NOW),
@@ -1205,5 +1188,208 @@ describe('departureAwareAllocation', () => {
       'capacity_reduced',
       expect.anything(),
     );
+  });
+});
+
+// D13 (owner decision 2026-12-09): a planned car is never starved by the load of
+// now of the unplanned cars, and a plan made around a reservation is planned again
+// once the capacity returns.
+describe('D13a: the unplanned sessions hold their equal share in the hold slots', () => {
+  // Two circuits of 40 kW under a 50 kW panel: the panel binds. sta_p charges the
+  // planned car; sta_u1 and sta_u2 charge unplanned cars that draw their whole limits.
+  const planned = station({ id: 'sta_p', circuitId: 'cir_a', maxPowerKw: 22 });
+  const u1 = station({ id: 'sta_u1', circuitId: 'cir_a', maxPowerKw: 50, currentDrawKw: 25 });
+  const u2 = station({ id: 'sta_u2', circuitId: 'cir_b', maxPowerKw: 50, currentDrawKw: 25 });
+  const tree = [
+    panel(
+      'pnl_root',
+      [
+        circuit('cir_a', [planned, u1], { maxContinuousKw: 40 }),
+        circuit('cir_b', [u2], { maxContinuousKw: 40 }),
+      ],
+      { maxContinuousKw: 50 },
+    ),
+  ];
+  const sessions = [
+    session({ id: 'ses_p', stationDbId: 'sta_p', evseDbId: 'evs_p1' }),
+    session({ id: 'ses_u1', stationDbId: 'sta_u1', evseDbId: 'evs_u1', vehicleId: null }),
+    session({ id: 'ses_u2', stationDbId: 'sta_u2', evseDbId: 'evs_u2', vehicleId: null }),
+  ];
+  // Needs 60 kWh in 6 hours at most 11 kW: every slot from now counts.
+  const departures = [
+    departure({ id: 'vdp_p', sessionId: 'ses_p', targetEnergyKwh: 60, maxChargePowerKw: 11 }),
+  ];
+  const built = () =>
+    buildPlanInput({
+      nowMs: NOW,
+      bufferMinutes: 30,
+      timezone: 'UTC',
+      ratePeriods: [],
+      hierarchy: tree,
+      stations: [planned, u1, u2],
+      reservedKw: new Map(),
+      departures,
+      sessions,
+      binding: bindDepartures(departures, sessions, NOW),
+    });
+
+  it('leaves a planned car its equal share of every node, whatever the others draw now', () => {
+    const { input } = built();
+    // Three sessions under the 50 kW panel: each unplanned one holds 50 / 3.
+    const panelNode = panelNodeId('pnl_root');
+    expect(input.nodeCapacityKw[panelNode]?.[0]).toBeCloseTo(50 - (2 * 50) / 3, 6);
+    expect(input.nodeCapacityKw[circuitNodeId('cir_a')]?.[0]).toBeCloseTo(40 - 50 / 3, 6);
+    // After the hold slots the whole headroom is the plan's.
+    expect(input.nodeCapacityKw[panelNode]?.[2]).toBe(50);
+  });
+
+  it('plans a car that needs every hour at its maximum from the first slot', () => {
+    const { input } = built();
+    const result = planDepotCharging(input);
+    const powers = result.entries.find((e) => e.departureId === 'vdp_p')?.powerKw ?? [];
+    // 60 kWh in the 5.5 hours before the 30 minute buffer: 10.9 kW in every slot,
+    // the hold slots too (before D13a the unplanned draws left it 0 kW there).
+    expect(powers[0]).toBeCloseTo(60 / 5.5, 6);
+    expect(powers[1]).toBeCloseTo(60 / 5.5, 6);
+  });
+
+  it('keeps an unplanned station at its own minimum and never above its demand limit', () => {
+    const dc = station({ id: 'sta_u1', circuitId: 'cir_a', maxPowerKw: 10, minPowerKw: 8 });
+    const { input } = buildPlanInput({
+      nowMs: NOW,
+      bufferMinutes: 30,
+      timezone: 'UTC',
+      ratePeriods: [],
+      hierarchy: [
+        panel('pnl_root', [circuit('cir_a', [planned, dc], { maxContinuousKw: 12 })], {
+          maxContinuousKw: 200,
+        }),
+      ],
+      stations: [planned, dc],
+      reservedKw: new Map(),
+      departures,
+      sessions: sessions.slice(0, 2),
+      binding: bindDepartures(departures, sessions.slice(0, 2), NOW),
+    });
+    // Its share is 6 kW, its minimum 8 kW: it holds 8.
+    expect(input.nodeCapacityKw[circuitNodeId('cir_a')]?.[0]).toBeCloseTo(4, 6);
+  });
+});
+
+describe('D13b, LM-L2, LM-L3: a plan is planned again when room returns on a planned path', () => {
+  const s = station({ id: 'sta_a', circuitId: 'cir_a' });
+  const back = station({ id: 'sta_b', circuitId: 'cir_a', maxPowerKw: 50 });
+  const other = station({ id: 'sta_c', circuitId: 'cir_b', maxPowerKw: 50 });
+  const hierarchy = [
+    panel(
+      'pnl_root',
+      [
+        circuit('cir_a', [s, back], { maxContinuousKw: 30 }),
+        circuit('cir_b', [other], { maxContinuousKw: 100 }),
+      ],
+      { maxContinuousKw: 120 },
+    ),
+  ];
+  const ctx = (reservedKw: Map<string, number>, reservationBoundsKw = reservedKw) => ({
+    siteId: 'sit_1',
+    hierarchy,
+    stations: [s, back, other],
+    reservedKw,
+    reservationBoundsKw,
+    previous: null,
+    replan: true,
+    log: makeLogger(),
+    nowMs: NOW,
+  });
+  // The room of sta_a's path the plan was made with, for these reservations.
+  const roomWith = (reservations: Map<string, number>) =>
+    pathRoomKw(buildPlanNodes(hierarchy, reservations), 'sta_a');
+  const stored = (roomKw?: Record<string, number>): StoredSitePlan => ({
+    computedAt: new Date(NOW),
+    staleAt: null,
+    trigger: 'capacity_reduced',
+    slotStarts: [0, 1, 2, 3].map((i) => new Date(NOW + i * 15 * 60_000).toISOString()),
+    plan: [
+      {
+        departureId: 'vdp_plugged',
+        vehicleId: 'veh_1',
+        sessionId: 'ses_1',
+        stationDbId: 'sta_a',
+        evseDbId: 'evs_a1',
+        minKw: 0,
+        powerKw: [0, 0, 10, 10],
+        ...(roomKw != null ? { roomKw } : {}),
+      },
+    ],
+    capacityKw: [10, 10, 10, 10],
+  });
+  const trigger = (): string | undefined =>
+    (dbMock.writeSitePlan.mock.calls[0] as [string, { trigger: string }] | undefined)?.[1].trigger;
+  beforeEach(() => {
+    dbMock.listPlanDepartures.mockResolvedValue([
+      departure({ id: 'vdp_plugged', sessionId: 'ses_1', targetEnergyKwh: 20 }),
+    ]);
+    dbMock.listPlanSessions.mockResolvedValue([session({ id: 'ses_1' })]);
+  });
+
+  it('plans again once the reservation the plan was made around is gone', async () => {
+    dbMock.getSitePlan.mockResolvedValue(stored(roomWith(new Map([['sta_b', 20]]))));
+    await departureAwarePlan(ctx(new Map()));
+    expect(trigger()).toBe('capacity_returned');
+  });
+
+  it('keeps the plan while the reservation lasts, and an entry without a stored room', async () => {
+    const reserved = new Map([['sta_b', 20]]);
+    dbMock.getSitePlan.mockResolvedValue(stored(roomWith(reserved)));
+    await departureAwarePlan(ctx(reserved));
+    dbMock.getSitePlan.mockResolvedValue(stored());
+    await departureAwarePlan(ctx(new Map()));
+    expect(dbMock.writeSitePlan).not.toHaveBeenCalled();
+  });
+
+  it('LM-L2: stores the room without live draws and never replans on a draw swing', async () => {
+    // sta_b is reserved at its bound of 20 kW and draws 24 kW, then 21 kW.
+    const bounds = new Map([['sta_b', 20]]);
+    await departureAwarePlan(ctx(new Map([['sta_b', 24]]), bounds));
+    expect(dbMock.writeSitePlan).toHaveBeenCalledTimes(1);
+    const [, written] = dbMock.writeSitePlan.mock.calls[0] as [
+      string,
+      { plan: Array<{ roomKw?: Record<string, number> }>; slotStarts: string[] },
+    ];
+    expect(written.plan[0]?.roomKw?.[circuitNodeId('cir_a')]).toBeCloseTo(10, 6);
+    dbMock.writeSitePlan.mockClear();
+    dbMock.getSitePlan.mockResolvedValue({
+      ...stored(),
+      slotStarts: written.slotStarts,
+      plan: written.plan,
+    });
+    await departureAwarePlan(ctx(new Map([['sta_b', 21]]), bounds));
+    expect(dbMock.writeSitePlan).not.toHaveBeenCalled();
+  });
+
+  it('LM-L3: replans when the circuit of a planned car gains room the site total does not show', async () => {
+    // sta_b's reservation ends as sta_c on the other circuit becomes reserved at the same power.
+    dbMock.getSitePlan.mockResolvedValue(stored(roomWith(new Map([['sta_b', 20]]))));
+    await departureAwarePlan(ctx(new Map([['sta_c', 20]])));
+    expect(trigger()).toBe('capacity_returned');
+  });
+
+  it('LM-L3: replans when a reservation smaller than one 6 A floor ends', async () => {
+    dbMock.getSitePlan.mockResolvedValue(stored(roomWith(new Map([['sta_b', 1]]))));
+    await departureAwarePlan(ctx(new Map()));
+    expect(trigger()).toBe('capacity_returned');
+  });
+
+  it('LM-L3: keeps the plan when a node off every planned path gains room', () => {
+    const entry = (stored(roomWith(new Map())).plan as StoredPlanEntry[])[0]!;
+    const now = buildPlanNodes(hierarchy, new Map()).headroomKw;
+    // cir_b is not on sta_a's path: more room there alone changes nothing.
+    const more = new Map(now);
+    more.set(circuitNodeId('cir_b'), (now.get(circuitNodeId('cir_b')) ?? 0) + 50);
+    expect(capacityReturned([entry], more, PLAN_CAPACITY_RETURN_KW)).toBe(false);
+    more.set(circuitNodeId('cir_a'), (now.get(circuitNodeId('cir_a')) ?? 0) + 0.5);
+    expect(capacityReturned([entry], more, PLAN_CAPACITY_RETURN_KW)).toBe(true);
+    // A left entry is not planned: its room is not checked.
+    expect(capacityReturned([{ ...entry, left: true }], more, PLAN_CAPACITY_RETURN_KW)).toBe(false);
   });
 });

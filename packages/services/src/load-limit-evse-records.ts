@@ -306,23 +306,36 @@ export function evseDefaultsWithinAllocation(entry: AppliedAllocation): boolean 
 
 /**
  * What a station on EVSE defaults counts once `values` went out, while a car
- * may not follow one of its defaults (a default counting above what it sent,
- * R6): each EVSE at the higher of its new value and its part now, since a send
- * keeps the part as the EVSE's earlier bound (`kw`, null when one has no
- * bound), and whether this send raises one of its defaults (`raises`).
- * Undefined while every default counts at what it sent.
+ * may not follow one of its defaults: each EVSE at the higher of its new value
+ * and its part now, since a send keeps the part as the EVSE's earlier bound
+ * (`kw`, null when one has no bound), and whether this send raises one of its
+ * defaults (`raises`). A car may not follow when a default counts above what
+ * it sent (R6), or when this send cuts a default below its part (D11): an
+ * accepted cut counts at the part before it until a reading shows the car
+ * follows, so it is counted so before the raises beside it go out
+ * (`pending`: only this send's cuts count above). Undefined while every
+ * default counts, after the send, at what it sent.
  */
 export function evseDefaultsCountAfterSendKw(
   entry: AppliedAllocation | undefined,
   values: readonly EvseDefaultValue[],
-): { kw: number | null; raises: boolean } | undefined {
+): { kw: number | null; raises: boolean; pending?: true } | undefined {
   if (entry == null || !onEvseDefaults(entry)) return undefined;
   const held = new Map((entry.evseDefaults ?? []).map((d) => [d.evseNumber, d.limit]));
   const above = [...held.values()].some((limit) => {
     const part = limit == null ? null : limitPartKw(limit);
     return part != null && limit?.sentKw != null && part > limit.sentKw + EPSILON_KW;
   });
-  if (!above) return undefined;
+  const cuts = values.some((value) => {
+    const limit = held.get(value.evseNumber);
+    const part = limit == null ? null : limitPartKw(limit);
+    return part != null && value.limitKw < part - EPSILON_KW;
+  });
+  const bounded = values.every((value) => {
+    const limit = held.get(value.evseNumber);
+    return limit != null && limitPartKw(limit) != null;
+  });
+  if (!above && !(cuts && bounded)) return undefined;
   const raises = values.some((value) => {
     const sent = held.get(value.evseNumber)?.sentKw;
     return sent == null || value.limitKw > sent + EPSILON_KW;
@@ -334,7 +347,7 @@ export function evseDefaultsCountAfterSendKw(
     if (part == null) return { kw: null, raises };
     sumKw += Math.max(value.limitKw, part);
   }
-  return { kw: sumKw, raises };
+  return above ? { kw: sumKw, raises } : { kw: sumKw, raises, pending: true };
 }
 
 /** An EVSE default value with the record its EVSE holds (a skipped, unchanged default). */

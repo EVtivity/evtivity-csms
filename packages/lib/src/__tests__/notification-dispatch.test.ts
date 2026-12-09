@@ -546,6 +546,27 @@ describe('notification-dispatch', () => {
       expect(result).toBe(false);
     });
 
+    // Security review OE-I3: an error body is read only up to a small prefix.
+    it('reads a bounded prefix of an endless Twilio error body', async () => {
+      let pulled = 0;
+      const chunk = new Uint8Array(64 * 1024).fill(120);
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += chunk.byteLength;
+          controller.enqueue(chunk);
+        },
+      });
+      mockFetch.mockResolvedValueOnce(new Response(body, { status: 500 }));
+      const { sendSms } = notificationDispatchModule;
+      const result = await sendSms(
+        { accountSid: 'AC123', authToken: 'token', fromNumber: '+1234567890' },
+        '+0987654321',
+        'SMS body',
+      );
+      expect(result).toBe(false);
+      expect(pulled).toBeLessThan(1024 * 1024);
+    });
+
     it('returns false on fetch exception', async () => {
       mockFetch.mockRejectedValueOnce(new Error('Network error'));
       const { sendSms } = notificationDispatchModule;

@@ -11,3 +11,7 @@ coverage
 .DS_Store
 # The e-invoice validator fetch is for the test suite only, never in an image.
 scripts/einvoice-validators.*
+# Playwright session state and reports of local test runs.
+**/e2e/.auth
+**/test-results
+**/playwright-report

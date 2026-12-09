@@ -2281,3 +2281,11 @@ ALTER TABLE "drivers" DROP COLUMN IF EXISTS "einvoice_opt_in";
 INSERT INTO "settings" ("key", "value") VALUES ('invoice.einvoiceDefaultFormat', '""'::jsonb)
 ON CONFLICT ("key") DO NOTHING;
 -- end of e-invoicing block Q
+--> statement-breakpoint
+-- Security review AZ-L1: a station and local auth list audit row keeps the site
+-- the station stood at when the row was written, so a moved station's earlier
+-- history stays with its old site. Null on every row written before.
+ALTER TABLE "station_audit_log" ADD COLUMN IF NOT EXISTS "audit_site_id" text;
+--> statement-breakpoint
+ALTER TABLE "local_auth_list_audit_log" ADD COLUMN IF NOT EXISTS "audit_site_id" text;
+-- end of station audit site block

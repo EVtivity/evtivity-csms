@@ -82,6 +82,12 @@ describe('pause records (issue 76 guard)', () => {
       'utf8',
     );
     expect(rules.match(/\bheld: inForce\(/g)?.length).toBe(1);
+    // A plan record (LM-L1) is stamped only where the plan zeros are recorded.
+    expect(rules.match(/\bplan: true,/g)?.length).toBe(1);
+    const plan = rules.indexOf('plan: true,');
+    expect(rules.lastIndexOf('export function withPlanZeroRecords(', plan)).toBeGreaterThan(
+      rules.lastIndexOf('export ', plan - 1) - 1,
+    );
     const stamp = rules.indexOf('held: inForce(');
     expect(rules.lastIndexOf('export function pauseRecords(', stamp)).toBeGreaterThan(
       rules.lastIndexOf('export ', stamp - 1) - 1,

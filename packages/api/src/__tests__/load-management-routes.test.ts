@@ -692,6 +692,31 @@ describe('Load management routes', () => {
       ];
     }
 
+    it('GET marks a paused session paused, but not one the depot plan holds at 0 A', async () => {
+      const entry = (plan: boolean) => [
+        {
+          stationId: 'CS-1',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 0,
+          pauses: [
+            {
+              sessionId: 'ses_1',
+              pausedAtMs: Date.now() - 60_000,
+              rootSessionIds: [],
+              held: false,
+              ...(plan ? { plan: true } : {}),
+            },
+          ],
+        },
+      ];
+      const pausedOf = async (plan: boolean) =>
+        ((await getStationWithApplied(entry(plan)))['sessions'] as Array<Record<string, unknown>>)
+          .filter((s) => s['sessionId'] === 'ses_1')
+          .map((s) => s['paused']);
+      expect(await pausedOf(false)).toEqual([true]);
+      expect(await pausedOf(true)).toEqual([false]);
+    });
+
     it('GET adds the idle EVSEs of a station on EVSE Default Limits with their default', async () => {
       const limits = await getWithApplied(evseDefaultsEntry('evse_defaults'));
       expect(limits.map((l) => [l['evseNumber'], l['idle']])).toEqual([

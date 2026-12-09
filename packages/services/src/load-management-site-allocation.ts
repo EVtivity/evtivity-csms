@@ -26,6 +26,7 @@ import { createLogger, isOcpp21 } from '@evtivity/lib';
 import { acceptedLimit, UNKNOWN_LIMIT, type LimitRecord } from '@evtivity/lib/load-limit-state';
 import {
   breachInputs,
+  capacityReservationsKw,
   chooseSessionEnds,
   computeHierarchicalAllocation,
   decidePauses,
@@ -35,11 +36,15 @@ import {
   idleLimits,
   onEvseDefaultsMethod,
   type PauseShortfalls,
+  reservationBoundsKw,
   reservedStationLimitsKw,
   selectSessionPhases,
-  shortConnectorBoxes,
+  shortConnectorBoxesA,
   pauseHeldInForce,
   pauseShortfalls,
+  pausesForDecision,
+  planZeroSessionIds,
+  withPlanZeroRecords,
   stopReservationsKw,
   type SessionEndChoice,
   sessionFloorsKw,
@@ -53,6 +58,7 @@ import {
   withBreachReasons,
   withinFloor,
   withoutPausedSessions,
+  withoutPlanZeroSessions,
   withPauseVerdicts,
   withPhaseWeights,
   withSendRateUnits,
@@ -61,6 +67,7 @@ import {
 import { evseDefaultsCountAfterSendKw } from './load-limit-evse-records.js';
 import type { AppliedEvseLimit, EvseDefaultValue } from './evse-limit-profiles.js';
 import {
+  EPSILON_KW,
   type HierarchyNode,
   type StationPowerInfo,
   type AllocationResult,
@@ -239,6 +246,11 @@ export async function allocateSite(input: {
     stopsUnanswered.add(id);
     reservedKw.set(id, Math.max(reservedKw.get(id) ?? 0, kw));
   }
+  // LM-L2: the same reservations without live draws, for the depot plan's capacity return.
+  const reservationBounds = reservationBoundsKw(managed, previous, previousEntries, {
+    nowMs,
+    storedLimits,
+  });
   withHeldEvseLimits(managed, previous);
   selectSessionPhases(hierarchy, nowMs);
   const rates = stationRates(hierarchy);
@@ -253,8 +265,8 @@ export async function allocateSite(input: {
   // node (I3), else the box hold limits the whole station.
   const floorsFitBoxes = (station: StationPowerInfo): boolean =>
     onEvseDefaultsMethod(station) || boxPlanOf(station).carriesMinimum;
-  const boxesShort = (station: StationPowerInfo, countUnbound: boolean): readonly string[] =>
-    shortConnectorBoxes(station, rates.get(station.id), { countUnbound });
+  const boxesShort = (station: StationPowerInfo, countUnbound: boolean): Map<string, number> =>
+    shortConnectorBoxesA(station, rates.get(station.id), { countUnbound });
   const boxedKw = (a: AllocationResult, station: StationPowerInfo): number => {
     if (onEvseDefaultsMethod(station)) return a.allocatedKw;
     const plan = boxPlanOf(station);
@@ -296,8 +308,17 @@ export async function allocateSite(input: {
     const allowances = idleLimits(managed, reservedKw, atZero);
     const fixedKw = new Map(reservedKw);
     for (const a of allowances) fixedKw.set(a.stationDbId, a.allocatedKw);
+    // D10a: the capacity view counts a station reserved only for send state at what it carries.
+    const capacityReservedKw = capacityReservationsKw(stations, reservedKw, stopsUnanswered);
+    const capacityFixedKw = new Map(capacityReservedKw);
+    for (const a of allowances) capacityFixedKw.set(a.stationDbId, a.allocatedKw);
+    const sameFixed = [...capacityReservedKw].every(
+      ([id, kw]) => Math.abs(kw - (reservedKw.get(id) ?? 0)) <= EPSILON_KW,
+    );
     const replan = input.replan === true && firstPass;
     firstPass = false;
+    const planKw = new Map<string, number>();
+    const capacityOut: AllocationResult[] = [];
     const allocations =
       tree.length === 0
         ? []
@@ -306,14 +327,28 @@ export async function allocateSite(input: {
               replan,
               log: input.log ?? logger,
               nowMs,
-              sessionPlanKw,
+              sessionPlanKw: planKw,
               sessionPreconditioning,
+              reservationBoundsKw: reservationBounds,
+              ...(sameFixed ? {} : { capacityReservedKw: capacityFixedKw, capacityOut }),
             })
           : computeHierarchicalAllocation(tree, strategy, fixedKw);
+    for (const [id, kw] of planKw) sessionPlanKw.set(id, kw);
+    const capacityAllocations =
+      sameFixed || tree.length === 0
+        ? allocations
+        : strategy === 'departure_aware'
+          ? capacityOut
+          : computeHierarchicalAllocation(tree, strategy, capacityFixedKw);
+    // D12b: a session the plan holds at 0 kW is waiting, not short.
+    const viewTree = withoutPlanZeroSessions(tree, planKw);
+    const viewStations: StationPowerInfo[] = [];
+    managedStations(viewTree, viewStations);
     const short: PauseShortfalls = pauseShortfalls({
-      tree,
-      stations,
+      tree: viewTree,
+      stations: viewStations,
       allocations,
+      capacity: { allocations: capacityAllocations, reservedKw: capacityReservedKw },
       allowances,
       reservedKw,
       strategy: fitStrategy,
@@ -337,7 +372,7 @@ export async function allocateSite(input: {
   const decision = await decidePauses({
     stations: managed,
     limitCheckHeld: heldStations,
-    pauses: heldPauses,
+    pauses: pausesForDecision(heldPauses),
     nowMs,
     shortWith: async (set) => (await allocateWith(set)).short,
     strategy: fitStrategy,
@@ -359,14 +394,17 @@ export async function allocateSite(input: {
     },
     rootOf: (id) => rootOf.get(id) ?? id,
   });
-  // Every session sent 0 A this cycle: the paused ones and those waiting for a reply (I5).
-  const paused = new Set([...decision.paused, ...decision.waiting]);
+  // Every session sent 0 A this cycle: the paused ones, those waiting for a reply (I5) and
+  // those the depot plan holds at 0 kW this slot (D12b).
+  const planZero = planZeroSessionIds(sessionPlanKw);
+  const paused = new Set([...decision.paused, ...decision.waiting, ...planZero]);
   const fitted = await allocateWith(paused);
   const { tree, allowances, fixedKw } = fitted;
   const treeManaged = fitted.stations;
   const treeById = new Map(treeManaged.map((s) => [s.id, s]));
+  // LM-L1: a plan-zero session is judged by R4 like a pause.
   const pauses = withPauseVerdicts(
-    decision.records,
+    withPlanZeroRecords(decision.records, managed, planZero, heldPauses, nowMs),
     previousEntries,
     byStation,
     // The share each station's limit carries this cycle, its paused sessions left out.
@@ -434,10 +472,12 @@ export async function allocateSite(input: {
             };
           }),
         };
-  // A retried station limited per EVSE gets its TxProfiles with the retry.
+  // A retried station limited per EVSE gets its TxProfiles with the retry; a station
+  // whose every session is at 0 A (paused, waiting, held at 0 kW by its plan) gets
+  // a TxProfile at 0 for each, its sessions' own limit (one TxProfile per session).
   const evseLimits = siteEvseLimits(
     managed.map(withPlan),
-    [...weighted, ...retries],
+    [...weighted, ...allowances, ...retries],
     rates,
     strategy,
     nowMs,
@@ -479,7 +519,7 @@ export async function allocateSite(input: {
     if (!plan.carriesMinimum) boxShort.add(station.id);
   }
   // A car that may not follow its cut default holds only the raises it shares a node with (M2).
-  const countAfterKw = new Map<string, { kw: number | null; raises: boolean }>();
+  const countAfterKw = new Map<string, { kw: number | null; raises: boolean; pending?: true }>();
   for (const [id, values] of evseDefaults) {
     if (reservedKw.has(id)) continue;
     const kw = evseDefaultsCountAfterSendKw(previousEntries.get(id), values);

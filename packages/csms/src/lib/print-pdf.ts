@@ -7,7 +7,9 @@ const FRAME_TEST_ID = 'pdf-print-frame';
  * Opens the print dialog for a PDF: the file loads into a hidden frame and the
  * frame prints itself, so the paper copy is the PDF and not the page. The frame
  * of an earlier print stays until the next one, since removing it while the
- * dialog is open cancels the print in some browsers.
+ * dialog is open cancels the print in some browsers. The file always loads as
+ * application/pdf, whatever type the response claimed, so the frame can never
+ * run a same-origin HTML document. The CSP frame-src allows blob: for it.
  */
 export function printPdf(pdf: Blob): void {
   const previous = document.querySelector<HTMLIFrameElement>(
@@ -31,6 +33,6 @@ export function printPdf(pdf: Blob): void {
     frame.contentWindow?.focus();
     frame.contentWindow?.print();
   });
-  frame.src = URL.createObjectURL(pdf);
+  frame.src = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
   document.body.appendChild(frame);
 }

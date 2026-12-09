@@ -2,7 +2,22 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { writeAudit, redactAuditPayload } from '../lib/audit.js';
+import { localAuthListAuditLog, siteAuditLog, stationAuditLog } from '../schema/audit.js';
+
+function captureDb(): { db: never; rows: Record<string, unknown>[] } {
+  const rows: Record<string, unknown>[] = [];
+  const db = {
+    insert: vi.fn(() => ({
+      values: vi.fn(async (v: Record<string, unknown>) => {
+        rows.push(v);
+      }),
+    })),
+  };
+  return { db: db as never, rows };
+}
 
 describe('writeAudit', () => {
   it('inserts a row with the expected camelCase column shape for site_id', async () => {
@@ -269,5 +284,51 @@ describe('writeAudit', () => {
     expect(v['before']).toBeNull();
     expect(v['after']).toBeNull();
     expect(v['notes']).toBeNull();
+  });
+
+  describe('station site stamp (security case 707)', () => {
+    const dialect = new PgDialect();
+
+    it.each([
+      ['station', stationAuditLog],
+      ['local auth list', localAuthListAuditLog],
+    ])('stamps a %s row with the station site read at write time', async (_name, table) => {
+      const { db, rows } = captureDb();
+      await writeAudit(
+        { table, idColumn: 'station_id' },
+        {
+          entityId: 'sta_1',
+          entityIdSnapshot: 'sta_1',
+          action: 'command_dispatched',
+          actor: 'operator',
+          after: { action: 'RequestStartTransaction' },
+        },
+        db,
+      );
+      const stamp = rows[0]?.['auditSiteId'] as SQL;
+      const query = dialect.sqlToQuery(stamp);
+      expect(query.sql).toBe('(SELECT site_id FROM charging_stations WHERE id = $1)');
+      expect(query.params).toEqual(['sta_1']);
+    });
+
+    it('stamps no site on a row of a deleted station', async () => {
+      const { db, rows } = captureDb();
+      await writeAudit(
+        { table: stationAuditLog, idColumn: 'station_id' },
+        { entityId: null, entityIdSnapshot: 'sta_1', action: 'deleted', actor: 'operator' },
+        db,
+      );
+      expect(rows[0]).toHaveProperty('auditSiteId', null);
+    });
+
+    it('adds no site column to other audit tables', async () => {
+      const { db, rows } = captureDb();
+      await writeAudit(
+        { table: siteAuditLog, idColumn: 'site_id' },
+        { entityId: 'sit_1', entityIdSnapshot: 'sit_1', action: 'updated', actor: 'operator' },
+        db,
+      );
+      expect(rows[0]).not.toHaveProperty('auditSiteId');
+    });
   });
 });

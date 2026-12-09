@@ -119,7 +119,7 @@ function outputs(
   availableKw: number,
   strategy: 'priority_based' | 'equal_share',
 ) {
-  const short = stations.map((s) => ({ stationDbId: s.id, unitId: null }));
+  const short = stations.map((s) => ({ stationDbId: s.id, unitId: null, shortKw: 1 }));
   return {
     allocation:
       strategy === 'priority_based' ? computePriorityAllocation(stations, availableKw) : [],
