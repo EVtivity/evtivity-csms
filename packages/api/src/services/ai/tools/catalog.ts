@@ -12241,6 +12241,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     },
     responseFields: [
       'chargeScope',
+      'companySessionsAtOnce',
       'concurrentSessionLimit',
       'createdAt',
       'dailySessionLimit',
@@ -20779,6 +20780,7 @@ export const AI_TOOL_CATALOG: readonly AiCatalogTool[] = [
     },
     responseFields: [
       'chargeScope',
+      'companySessionsAtOnce',
       'concurrentSessionLimit',
       'createdAt',
       'dailySessionLimit',

@@ -289,7 +289,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   createDriverAvatarUploadUrl: N,
   removeDriverAvatar: N,
   setDriverAvatar: N,
-  createDriverToken: W,
+  // A card's sessions-at-once value decides how many sessions it may run: operators set it, never the assistant.
+  createDriverToken: write({ omit: ['concurrentSessionLimit'] }),
   createDriverVehicle: write({ omit: ['vin', 'evccid', 'autochargeEnabled'] }),
   deleteDriver: W,
   deleteDriverVehicle: W,
