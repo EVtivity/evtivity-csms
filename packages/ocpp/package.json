@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/ocpp",
-  "version": "0.1.53-beta.22",
+  "version": "0.1.53-beta.23",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
