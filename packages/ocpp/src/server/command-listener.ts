@@ -18,6 +18,7 @@ import {
 import type { CommandDispatcher } from './command-dispatcher.js';
 import {
   CommandQueueTimeoutError,
+  CommandReplyLostError,
   CommandReplacedError,
   CommandTimeoutError,
 } from './message-correlator.js';
@@ -537,12 +538,16 @@ export class CommandListener {
       // station may hold it) or marked error, so it never stays pending.
       this.publishMonitorFailure(stationId, action, payload, errorMessage, timedOut);
       if (action === 'UpdateFirmware' || action === 'SignedUpdateFirmware') {
+        // A CALL the station received whose reply was lost (closed session,
+        // schema-invalid reply) may still run on the station: it stays open
+        // like a timeout, so the station's later reports still count.
+        const unanswered = timedOut || err instanceof CommandReplyLostError;
         void this.eventBus.publish({
           eventType: 'command.UpdateFirmware',
           aggregateType: 'ChargingStation',
           aggregateId: stationId,
           payload: maskStationCredentials(
-            timedOut
+            unanswered
               ? { request: payload, timedOut: true }
               : { request: payload, error: errorMessage },
           ),

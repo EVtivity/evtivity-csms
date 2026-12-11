@@ -949,9 +949,11 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
         listDriverLegalAcceptances(id),
         isAllSiteUser(userId),
       ]);
+      // Answers of an earlier round (before a reclaimed address) stay in the history only.
+      const counting = history.filter((h) => h.counts);
       const owed = owedLegalDocuments(
         [...current.values()],
-        history.map((h) => ({
+        counting.map((h) => ({
           documentKey: h.documentKey,
           versionNumber: h.versionNumber,
           kind: h.kind,
@@ -959,7 +961,7 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
       );
       return {
         documents: [...current.values()].map((doc) => {
-          const newest = history.find((h) => h.documentKey === doc.key);
+          const newest = counting.find((h) => h.documentKey === doc.key);
           return {
             key: doc.key,
             names: doc.names,

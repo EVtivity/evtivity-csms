@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { verifyRecaptcha } from '../recaptcha.js';
+import { RECAPTCHA_MAX_REPLY_BYTES, verifyRecaptcha } from '../recaptcha.js';
 
 const VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify';
 
@@ -19,11 +19,7 @@ afterEach(() => {
 });
 
 function okResponse(json: Record<string, unknown>): Response {
-  return {
-    ok: true,
-    status: 200,
-    json: () => Promise.resolve(json),
-  } as unknown as Response;
+  return new Response(JSON.stringify(json), { status: 200 });
 }
 
 describe('verifyRecaptcha', () => {
@@ -132,5 +128,25 @@ describe('verifyRecaptcha', () => {
   it('propagates a network error when fetch rejects', async () => {
     mockFetch.mockRejectedValue(new Error('network down'));
     await expect(verifyRecaptcha('tok', 'secret-key', 0.5)).rejects.toThrow('network down');
+  });
+  it('refuses a verify reply larger than the cap without reading it whole', async () => {
+    const padding = 'x'.repeat(RECAPTCHA_MAX_REPLY_BYTES);
+    mockFetch.mockResolvedValue(
+      new Response(JSON.stringify({ success: true, score: 0.9, padding }), { status: 200 }),
+    );
+    const result = await verifyRecaptcha('tok', 'secret-key', 0.5);
+    expect(result).toEqual({ success: false, score: 0, errorCodes: ['response-too-large'] });
+  });
+
+  it('refuses a declared Content-Length above the cap before any read', async () => {
+    mockFetch.mockResolvedValue(
+      new Response('{"success":true,"score":0.9}', {
+        status: 200,
+        headers: { 'content-length': String(RECAPTCHA_MAX_REPLY_BYTES + 1) },
+      }),
+    );
+    const result = await verifyRecaptcha('tok', 'secret-key', 0.5);
+    expect(result.success).toBe(false);
+    expect(result.errorCodes).toEqual(['response-too-large']);
   });
 });

@@ -203,6 +203,9 @@ export async function rememberSignInDevice(
  * of every session, a deactivation, an MFA reset or an erasure. The lockout-exempt
  * credential never outlives them.
  */
-export async function revokeSignInDevices(account: MfaAccount): Promise<void> {
-  await db.delete(signInDevices).where(ownerOf(account));
+export async function revokeSignInDevices(
+  account: MfaAccount,
+  executor: Pick<typeof db, 'delete'> = db,
+): Promise<void> {
+  await executor.delete(signInDevices).where(ownerOf(account));
 }

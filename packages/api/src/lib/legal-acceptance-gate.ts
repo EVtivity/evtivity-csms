@@ -13,7 +13,8 @@ import { routePath } from '../plugins/encoded-path-guard.js';
  * driver signed out of gets no more of their notices), read and answer the
  * documents, the access log the portal posts with every action, and leave: delete the account (with the
  * proof it takes, whose email or SMS code or passkey challenge the factor
- * proof route prepares) and download the own data. Everything else answers 403
+ * proof route prepares) and download the own data, and stop a running session
+ * or cancel a reservation. Everything else answers 403
  * LEGAL_ACCEPTANCE_REQUIRED until the driver has answered. The refresh route
  * takes no access token, so it never reaches this check.
  */
@@ -27,7 +28,12 @@ export const LEGAL_GATE_ALLOWED_ROUTES: ReadonlySet<string> = new Set([
   'GET /v1/portal/driver/account/deletion',
   'POST /v1/portal/driver/account/delete',
   'GET /v1/portal/driver/account/export',
+  'POST /v1/portal/driver/account/export',
   'POST /v1/portal/driver/mfa/factor-proof',
+  // Ending what the driver already started (security review PP23-L1).
+  'GET /v1/portal/chargers/sessions/active',
+  'POST /v1/portal/chargers/sessions/:sessionId/stop',
+  'DELETE /v1/portal/reservations/:id',
 ]);
 
 /** Why a driver request is refused until the legal documents are answered, or null when it may run. */

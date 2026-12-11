@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createLogger } from './logger.js';
-import { readBodyPrefix } from './read-capped-body.js';
+import { readBodyPrefix, readCappedBody } from './read-capped-body.js';
 import {
   getNotificationTestSinkUrl,
   postToNotificationTestSink,
@@ -15,6 +15,8 @@ const EXPO_BATCH_SIZE = 100;
 const SEND_TIMEOUT_MS = 10_000;
 /** Bytes of an Expo error reply kept for the log. */
 const PUSH_ERROR_BODY_LOG_BYTES = 2048;
+/** Largest Expo ticket reply read: 100 tickets of a few hundred bytes each fit well within it. */
+export const PUSH_MAX_REPLY_BYTES = 256 * 1024;
 
 export interface ExpoPushMessage {
   to: string;
@@ -60,7 +62,10 @@ async function sendBatch(messages: ExpoPushMessage[]): Promise<ExpoPushResult[]>
       logger.error({ status: response.status, body: text }, 'Expo push delivery failed');
       return messages.map((m) => ({ token: m.to, ok: false, unregistered: false }));
     }
-    const json = (await response.json()) as { data?: ExpoTicket[] };
+    // Capped: an oversized reply throws and the batch counts as not delivered.
+    const json = JSON.parse(
+      (await readCappedBody(response, PUSH_MAX_REPLY_BYTES)).toString('utf8'),
+    ) as { data?: ExpoTicket[] };
     const tickets = json.data ?? [];
     return messages.map((m, i) => {
       const ticket = tickets[i];

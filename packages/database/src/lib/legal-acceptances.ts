@@ -67,6 +67,14 @@ export class LegalDocumentVersionStaleError extends Error {
   }
 }
 
+/** The answer came with a session that a reset or sign-out everywhere has ended since. */
+export class LegalAcceptanceSessionEndedError extends Error {
+  constructor() {
+    super('The session ended before the answer was recorded');
+    this.name = 'LegalAcceptanceSessionEndedError';
+  }
+}
+
 /** Registration or a guest checkout without an answer for every owed document. */
 export class LegalAcceptanceRequiredError extends Error {
   constructor(readonly owed: OwedLegalDocument[]) {
@@ -107,7 +115,14 @@ export async function driverLegalAcceptanceFacts(driverId: string): Promise<Lega
       eq(legalDocumentVersions.id, driverLegalAcceptances.versionId),
     )
     .innerJoin(legalDocuments, eq(legalDocuments.id, driverLegalAcceptances.documentId))
-    .where(eq(driverLegalAcceptances.driverId, driverId));
+    .innerJoin(drivers, eq(drivers.id, driverLegalAcceptances.driverId))
+    // Only the driver's current round of answers counts (a reclaimed address starts a new one).
+    .where(
+      and(
+        eq(driverLegalAcceptances.driverId, driverId),
+        eq(driverLegalAcceptances.answersRound, drivers.legalAnswersRound),
+      ),
+    );
   return rows.map((r) => ({
     documentKey: r.documentKey,
     versionNumber: r.versionNumber,
@@ -240,8 +255,22 @@ async function insertAnswers(
   driverId: string,
   answers: readonly AnswerToWrite[],
   evidence: LegalAcceptanceEvidence,
+  sessionVersion?: number,
 ): Promise<AnswerToWrite[]> {
   if (answers.length === 0) return [];
+  // An answer belongs to the round it was given in. The driver row is held
+  // FOR SHARE, so a password reset (which ends the sessions and starts a new
+  // round under FOR UPDATE) runs wholly before or after this write; a session
+  // that reset ended is refused, whatever the timing of its request.
+  const [driver] = await tx
+    .select({ round: drivers.legalAnswersRound, sessionVersion: drivers.sessionVersion })
+    .from(drivers)
+    .where(eq(drivers.id, driverId))
+    .for('share');
+  if (sessionVersion != null && driver?.sessionVersion !== sessionVersion) {
+    throw new LegalAcceptanceSessionEndedError();
+  }
+  const answersRound = driver?.round ?? 0;
   const rows = await tx
     .insert(driverLegalAcceptances)
     .values(
@@ -250,6 +279,7 @@ async function insertAnswers(
         documentId: a.documentId,
         versionId: a.versionId,
         kind: a.kind,
+        answersRound,
         ...evidenceColumns(evidence),
       })),
     )
@@ -258,6 +288,7 @@ async function insertAnswers(
         driverLegalAcceptances.driverId,
         driverLegalAcceptances.versionId,
         driverLegalAcceptances.kind,
+        driverLegalAcceptances.answersRound,
       ],
     })
     .returning({ versionId: driverLegalAcceptances.versionId });
@@ -310,6 +341,8 @@ export async function acceptLegalDocumentVersion(input: {
   versionId: string;
   evidence: LegalAcceptanceEvidence;
   actor: LegalDocumentActor;
+  /** The `sv` claim of the driver's access token: refused when the session has ended since. */
+  sessionVersion?: number;
 }): Promise<{ recorded: boolean; versionNumber: number; kind: LegalAcceptanceKind }> {
   return db.transaction(async (tx) => {
     const [state] = await lockedDocumentStates(tx, input.documentKey);
@@ -327,6 +360,7 @@ export async function acceptLegalDocumentVersion(input: {
       input.driverId,
       [{ key: state.key, documentId: state.documentId, versionId: current.id, kind }],
       input.evidence,
+      input.sessionVersion,
     );
     await auditAnswers(
       tx,
@@ -419,6 +453,8 @@ export interface DriverLegalAcceptanceRow {
   ipAddress: string | null;
   userAgent: string | null;
   acceptedAt: Date;
+  /** Given in the driver's current round of answers, so it counts toward what the driver owes. */
+  counts: boolean;
 }
 
 /** Every answer of a driver, newest first. */
@@ -438,6 +474,7 @@ export async function listDriverLegalAcceptances(
       ipAddress: driverLegalAcceptances.ipAddress,
       userAgent: driverLegalAcceptances.userAgent,
       acceptedAt: driverLegalAcceptances.acceptedAt,
+      counts: sql<boolean>`${driverLegalAcceptances.answersRound} = ${drivers.legalAnswersRound}`,
     })
     .from(driverLegalAcceptances)
     .innerJoin(
@@ -445,6 +482,7 @@ export async function listDriverLegalAcceptances(
       eq(legalDocumentVersions.id, driverLegalAcceptances.versionId),
     )
     .innerJoin(legalDocuments, eq(legalDocuments.id, driverLegalAcceptances.documentId))
+    .innerJoin(drivers, eq(drivers.id, driverLegalAcceptances.driverId))
     .where(eq(driverLegalAcceptances.driverId, driverId))
     .orderBy(desc(driverLegalAcceptances.acceptedAt), desc(driverLegalAcceptances.id));
   return rows.map(({ documentArchivedAt, ...r }) => ({
@@ -466,7 +504,13 @@ export async function legalVersionAcceptanceCounts(
       drivers: countDistinct(driverLegalAcceptances.driverId),
     })
     .from(driverLegalAcceptances)
-    .where(eq(driverLegalAcceptances.documentId, documentId))
+    .innerJoin(drivers, eq(drivers.id, driverLegalAcceptances.driverId))
+    .where(
+      and(
+        eq(driverLegalAcceptances.documentId, documentId),
+        eq(driverLegalAcceptances.answersRound, drivers.legalAnswersRound),
+      ),
+    )
     .groupBy(driverLegalAcceptances.versionId);
   return new Map(rows.map((r) => [r.versionId, r.drivers]));
 }
@@ -493,16 +537,18 @@ export async function seedDemoDriverLegalAcceptances(): Promise<number> {
     // An earlier answer counts unless it is an acknowledgment of a document drivers must accept.
     const result = await db.execute(sql`
       INSERT INTO ${driverLegalAcceptances}
-        ("driver_id", "document_id", "version_id", "kind", "channel", "user_agent")
-      SELECT d."id", ${first.documentId}, ${first.id}, ${kind}, 'registration', 'demo-seed'
+        ("driver_id", "document_id", "version_id", "kind", "channel", "user_agent", "answers_round")
+      SELECT d."id", ${first.documentId}, ${first.id}, ${kind}, 'registration', 'demo-seed',
+        d."legal_answers_round"
       FROM ${drivers} d
       WHERE d."erased_at" IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM ${driverLegalAcceptances} a
           WHERE a."driver_id" = d."id" AND a."document_id" = ${first.documentId}
+            AND a."answers_round" = d."legal_answers_round"
             AND (${kind} = 'acknowledged' OR a."kind" = 'accepted')
         )
-      ON CONFLICT ("driver_id", "version_id", "kind") DO NOTHING
+      ON CONFLICT ("driver_id", "version_id", "kind", "answers_round") DO NOTHING
       RETURNING 1
     `);
     written += result.length;

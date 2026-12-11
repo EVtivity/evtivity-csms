@@ -202,6 +202,27 @@ describe('portal legal routes', () => {
   });
 
   describe('GET /portal/legal', () => {
+    // AUTH-L1, case 713: answers given before the address was taken back by a reset.
+    it('shows no answer from an earlier round of answers', async () => {
+      mocks.history.mockResolvedValue([
+        {
+          id: 1,
+          documentKey: 'terms_of_service',
+          versionId: 'ldv_t1',
+          versionNumber: 1,
+          kind: 'accepted',
+          channel: 'portal',
+          ipAddress: null,
+          userAgent: null,
+          acceptedAt: PUBLISHED,
+          counts: false,
+        },
+      ]);
+      const res = await app.inject({ method: 'GET', url: '/portal/legal', headers: auth() });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().documents[0]).toMatchObject({ key: 'terms_of_service', acceptance: null });
+    });
+
     it("returns each document's text in the language, else English, with the driver's answer", async () => {
       mocks.history.mockResolvedValue([
         {
@@ -214,6 +235,7 @@ describe('portal legal routes', () => {
           ipAddress: null,
           userAgent: null,
           acceptedAt: PUBLISHED,
+          counts: true,
         },
       ]);
       const de = await app.inject({ method: 'GET', url: '/portal/legal?lang=de', headers: auth() });
@@ -281,6 +303,8 @@ describe('portal legal routes', () => {
         versionId: 'ldv_t2',
         evidence: { channel: 'portal', ipAddress: '127.0.0.1', userAgent: 'UA/1' },
         actor: { actor: 'driver', actorDriverId: DRIVER_ID },
+        // The token's session version: an answer from an ended session is refused (case 713).
+        sessionVersion: 0,
       });
     });
 

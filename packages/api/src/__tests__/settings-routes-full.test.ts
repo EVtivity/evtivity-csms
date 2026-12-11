@@ -639,20 +639,20 @@ describe('Settings routes - full coverage', () => {
   // ----------------------------------------------------------------
   describe('GET /v1/settings/:key', () => {
     it('returns 401 without token', async () => {
-      const res = await app.inject({ method: 'GET', url: '/settings/smtp.host' });
+      const res = await app.inject({ method: 'GET', url: '/settings/twilio.fromNumber' });
       expect(res.statusCode).toBe(401);
     });
 
     it('returns a setting by key', async () => {
-      setupDbResults([{ key: 'smtp.host', value: 'mail.example.com' }]);
+      setupDbResults([{ key: 'twilio.fromNumber', value: 'mail.example.com' }]);
       const res = await app.inject({
         method: 'GET',
-        url: '/settings/smtp.host',
+        url: '/settings/twilio.fromNumber',
         headers: { authorization: `Bearer ${operatorToken}` },
       });
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(body.key).toBe('smtp.host');
+      expect(body.key).toBe('twilio.fromNumber');
       expect(body.value).toBe('mail.example.com');
     });
 
@@ -677,7 +677,7 @@ describe('Settings routes - full coverage', () => {
     it('returns 401 without token', async () => {
       const res = await app.inject({
         method: 'PATCH',
-        url: '/settings/smtp.host',
+        url: '/settings/twilio.fromNumber',
         payload: { value: 'new-host' },
       });
       expect(res.statusCode).toBe(401);
@@ -686,18 +686,18 @@ describe('Settings routes - full coverage', () => {
     it('updates a setting and returns the updated row', async () => {
       // 1: before SELECT, 2: UPDATE returning
       setupDbResults(
-        [{ key: 'smtp.host', value: 'old-host' }],
-        [{ key: 'smtp.host', value: '"new-host"' }],
+        [{ key: 'twilio.fromNumber', value: 'old-host' }],
+        [{ key: 'twilio.fromNumber', value: '"new-host"' }],
       );
       const res = await app.inject({
         method: 'PATCH',
-        url: '/settings/smtp.host',
+        url: '/settings/twilio.fromNumber',
         headers: { authorization: `Bearer ${operatorToken}` },
         payload: { value: 'new-host' },
       });
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(body.key).toBe('smtp.host');
+      expect(body.key).toBe('twilio.fromNumber');
     });
 
     it('returns 404 when updating a nonexistent setting', async () => {
@@ -1562,6 +1562,178 @@ describe('Settings routes - full coverage', () => {
         expect(proofState.calls).toBe(1);
         expect(db.insert).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('PUT /v1/settings/smtp (security review OO-1, case 709)', () => {
+    const smtpBody = {
+      host: 'smtp.example.com',
+      port: 587,
+      username: 'mailer',
+      from: 'noreply@example.com',
+    };
+    const STORED = [
+      { key: 'smtp.host', value: 'smtp.example.com' },
+      { key: 'smtp.port', value: 587 },
+      { key: 'smtp.username', value: 'mailer' },
+      { key: 'smtp.passwordEnc', value: 'stored-cipher' },
+      { key: 'smtp.from', value: 'noreply@example.com' },
+    ];
+    const PROOF = { kind: 'password', password: 'current-password' };
+
+    beforeEach(() => {
+      proofState.calls = 0;
+      proofState.apiKey = false;
+    });
+
+    afterAll(() => {
+      proofState.apiKey = false;
+    });
+
+    /** The settings the route wrote in its transaction, by key. */
+    function smtpWritten(): Record<string, unknown> {
+      const written: Record<string, unknown> = {};
+      for (const result of vi.mocked(db.insert).mock.results) {
+        const chain = result.value as { values: ReturnType<typeof vi.fn> };
+        for (const [row] of chain.values.mock.calls as Array<[Record<string, unknown>]>) {
+          if (typeof row['key'] === 'string' && 'value' in row) written[row['key']] = row['value'];
+        }
+      }
+      return written;
+    }
+
+    function putSmtp(payload: Record<string, unknown>) {
+      // The transaction writes through db itself, so the inserts are visible.
+      vi.mocked(db.transaction).mockImplementationOnce(
+        async (fn: (tx: never) => Promise<unknown>) => fn(db as never),
+      );
+      return app.inject({
+        method: 'PUT',
+        url: '/settings/smtp',
+        headers: { authorization: `Bearer ${operatorToken}` },
+        payload: { ...smtpBody, ...payload },
+      });
+    }
+
+    it('saves the user name and sender without a proof while the host and port stay', async () => {
+      setupDbResults(STORED);
+      const res = await putSmtp({ username: 'other', from: 'mail@example.com' });
+      expect(res.statusCode).toBe(200);
+      expect(proofState.calls).toBe(0);
+      const written = smtpWritten();
+      expect(written['smtp.username']).toBe('other');
+      expect(written['smtp.from']).toBe('mail@example.com');
+      // A password left out keeps the stored one.
+      expect('smtp.passwordEnc' in written).toBe(false);
+    });
+
+    it('asks a session for the proof when the host changes, and writes nothing', async () => {
+      setupDbResults(STORED);
+      const res = await putSmtp({ host: 'smtp.attacker.example' });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR', proofKinds: ['password'] });
+      expect(proofState.calls).toBe(1);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('asks for the proof when only the port changes', async () => {
+      setupDbResults(STORED);
+      const res = await putSmtp({ port: 25 });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().proofKinds).toEqual(['password']);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('reads a missing port row as 587', async () => {
+      setupDbResults(STORED.filter((r) => r.key !== 'smtp.port'));
+      const res = await putSmtp({});
+      expect(res.statusCode).toBe(200);
+      expect(proofState.calls).toBe(0);
+    });
+
+    it('refuses an API key that changes the host, with no proof asked', async () => {
+      proofState.apiKey = true;
+      setupDbResults(STORED);
+      const res = await putSmtp({ proof: PROOF, host: 'smtp.attacker.example' });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('SESSION_REQUIRED');
+      expect(proofState.calls).toBe(0);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('lets an API key save the sender while the host and port stay', async () => {
+      proofState.apiKey = true;
+      setupDbResults(STORED);
+      const res = await putSmtp({ from: 'billing@example.com' });
+      expect(res.statusCode).toBe(200);
+      expect(smtpWritten()['smtp.from']).toBe('billing@example.com');
+    });
+
+    it('clears the stored password when the host changes with a proof and no password', async () => {
+      setupDbResults(STORED);
+      const res = await putSmtp({ proof: PROOF, host: 'smtp.new.example' });
+      expect(res.statusCode).toBe(200);
+      expect(smtpWritten()).toMatchObject({
+        'smtp.host': 'smtp.new.example',
+        'smtp.passwordEnc': '',
+      });
+    });
+
+    it('stores the new password sent with a host change', async () => {
+      setupDbResults(STORED);
+      const res = await putSmtp({ proof: PROOF, host: 'smtp.new.example', password: 'pw2' });
+      expect(res.statusCode).toBe(200);
+      expect(smtpWritten()['smtp.passwordEnc']).toBe('encrypted-value');
+    });
+
+    it('refuses a host with a scheme', async () => {
+      setupDbResults(STORED);
+      const res = await putSmtp({ host: 'smtp://smtp.example.com' });
+      expect(res.statusCode).toBe(400);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('mail server settings through the generic routes', () => {
+    it.each([
+      ['PUT', 'smtp.host', 'smtp.attacker.example'],
+      ['PUT', 'smtp.port', 25],
+      ['PATCH', 'smtp.host', 'smtp.attacker.example'],
+      ['PUT', 'smtp.passwordEnc', 'pw'],
+      ['PUT', 'smtp.username', 'u'],
+      ['PUT', 'smtp.from', 'a@example.com'],
+    ] as const)('%s %s is refused', async (method, key, value) => {
+      setupDbResults([{ key, value: '' }], [{ key, value }]);
+      const res = await app.inject({
+        method,
+        url: `/settings/${key}`,
+        headers: { authorization: `Bearer ${operatorToken}` },
+        payload: { value },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({
+        error: 'Mail server settings are written through /v1/settings/smtp',
+        code: 'VALIDATION_ERROR',
+      });
+      expect(db.insert).not.toHaveBeenCalled();
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a generic DELETE and GET of smtp.host', async () => {
+      setupDbResults([{ key: 'smtp.host', value: 'smtp.example.com' }]);
+      const del = await app.inject({
+        method: 'DELETE',
+        url: '/settings/smtp.host',
+        headers: { authorization: `Bearer ${operatorToken}` },
+      });
+      expect(del.statusCode).toBe(400);
+      expect(db.delete).not.toHaveBeenCalled();
+      const get = await app.inject({
+        method: 'GET',
+        url: '/settings/smtp.host',
+        headers: { authorization: `Bearer ${operatorToken}` },
+      });
+      expect(get.statusCode).toBe(404);
     });
   });
 

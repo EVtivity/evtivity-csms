@@ -1172,15 +1172,15 @@ describe('settings routes (cov2)', () => {
 
     it('still saves when the broadcast fails', async () => {
       mocks.publish.mockRejectedValue(new Error('redis down'));
-      setupDbResults([], [{ key: 'smtp.host', value: 'mail.example.com' }]);
+      setupDbResults([], [{ key: 'twilio.fromNumber', value: 'mail.example.com' }]);
       const res = await app.inject({
         method: 'PUT',
-        url: '/settings/smtp.host',
+        url: '/settings/twilio.fromNumber',
         headers: auth,
         payload: { value: 'mail.example.com' },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ key: 'smtp.host', value: 'mail.example.com' });
+      expect(res.json()).toEqual({ key: 'twilio.fromNumber', value: 'mail.example.com' });
     });
 
     it('does not broadcast for unrelated keys', async () => {

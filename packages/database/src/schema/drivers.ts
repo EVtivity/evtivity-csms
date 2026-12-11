@@ -84,6 +84,10 @@ export const drivers = pgTable(
     // An operator (or an API key) set the email: an unverified address the
     // driver did not type never receives a password reset link.
     emailSetByOperator: boolean('email_set_by_operator').notNull().default(false),
+    // Which round of legal answers counts: a password reset that takes back an
+    // unverified address starts a new round, so the answers of whoever
+    // registered with it no longer count and the owner answers again.
+    legalAnswersRound: integer('legal_answers_round').notNull().default(0),
     lastNotificationReadAt: timestamp('last_notification_read_at', { withTimezone: true }),
     // The driver's billing address, the bill-to block of a member invoice (a
     // fleet that invoices each member, features/fleet-billing.md). Null name:

@@ -42,6 +42,23 @@ export class CommandQueueTimeoutError extends Error {
 }
 
 /**
+ * A CALL went out to the station and its reply was lost: the session closed
+ * before the reply came, or the reply failed the response schema. Unlike a
+ * queued CALL that never left (plain "Connection closed"), the station may
+ * have received and acted on it, so callers treat it like a timeout where the
+ * outcome matters (firmware updates).
+ */
+export class CommandReplyLostError extends Error {
+  readonly reason: 'connection_closed' | 'invalid_reply';
+
+  constructor(message: string, reason: 'connection_closed' | 'invalid_reply') {
+    super(message);
+    this.name = 'CommandReplyLostError';
+    this.reason = reason;
+  }
+}
+
+/**
  * A queued CALL was replaced, before it was sent, by a newer CALL with the same
  * replace key (`SendCallOptions.replaceKey`). The station never saw it; the
  * newer CALL goes out in its place.
@@ -366,8 +383,9 @@ export class MessageCorrelator {
           'Station sent a CALLRESULT that does not match the response schema',
         );
         pending.reject(
-          new Error(
+          new CommandReplyLostError(
             `Invalid CALLRESULT for ${pending.action}: response payload failed schema validation`,
+            'invalid_reply',
           ),
         );
         return true;
@@ -412,7 +430,7 @@ export class MessageCorrelator {
     }
     for (const pending of session.pendingMessages.values()) {
       clearTimeout(pending.timeout);
-      pending.reject(new Error('Connection closed'));
+      pending.reject(new CommandReplyLostError('Connection closed', 'connection_closed'));
     }
     session.pendingMessages.clear();
   }

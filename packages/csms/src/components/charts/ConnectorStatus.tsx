@@ -47,7 +47,7 @@ import { StopIconButton } from '@/components/stop-icon-button';
 import { UnplugIconButton } from '@/components/unplug-icon-button';
 import { useToast } from '@/components/ui/toast';
 import { getErrorMessage } from '@/lib/error-message';
-import { PORTAL_BASE_URL } from '@/lib/config';
+import { guestChargeUrl } from '@/lib/guest-charge-url';
 import { api } from '@/lib/api';
 import { Select } from '@/components/ui/select';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
@@ -588,7 +588,7 @@ export function ConnectorStatus({
             />
           )}
           <LinkIconButton
-            href={`${PORTAL_BASE_URL}/charge/${stationOcppId}/${String(evse.evseId)}`}
+            href={guestChargeUrl(stationOcppId, evse.evseId)}
             title={t('stations.openGuestCharger')}
           />
           {ocppProtocol !== 'ocpp1.6' && (

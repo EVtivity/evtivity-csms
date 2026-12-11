@@ -28,6 +28,7 @@ import {
   assertTemplateAllowed,
   compileAllowedTemplate,
   decryptString,
+  smtpTransportOptions,
   EMAIL_BODY_TEMPLATE,
   EMAIL_LAYOUT_TEMPLATE,
   formatLocalizedVariables,
@@ -1631,17 +1632,14 @@ export function notificationRoutes(app: FastifyInstance): void {
           }
         }
 
-        const transport = nodemailer.createTransport({
-          host,
-          port: Number(settingsMap.get('smtp.port') ?? 587),
-          secure: Number(settingsMap.get('smtp.port') ?? 587) === 465,
-          auth: (settingsMap.get('smtp.username') as string | undefined)
-            ? {
-                user: settingsMap.get('smtp.username') as string,
-                pass: password,
-              }
-            : undefined,
-        });
+        const transport = nodemailer.createTransport(
+          smtpTransportOptions({
+            host,
+            port: Number(settingsMap.get('smtp.port') ?? 587),
+            username: (settingsMap.get('smtp.username') as string | undefined) ?? '',
+            password,
+          }),
+        );
 
         try {
           await transport.sendMail({
@@ -1652,8 +1650,10 @@ export function notificationRoutes(app: FastifyInstance): void {
           });
           return { success: true };
         } catch (err) {
-          const message = err instanceof Error ? err.message : 'Unknown error';
-          await reply.status(500).send({ error: message, code: 'EMAIL_SEND_FAILED' });
+          // The transport error can name internal hosts or echo a foreign
+          // greeting, so it stays in the server log (security review OO-2).
+          request.log.warn({ err }, 'Test email failed');
+          await reply.status(500).send({ error: 'Email test failed', code: 'EMAIL_SEND_FAILED' });
           return;
         }
       }

@@ -2,20 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { sendExpoPush, isExpoPushToken } from '../push-send.js';
+import { PUSH_MAX_REPLY_BYTES, sendExpoPush, isExpoPushToken } from '../push-send.js';
 
 const VALID = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]';
 const VALID2 = 'ExpoPushToken[bbbbbbbbbbbbbbbbbbbbbb]';
 
-function mockFetchOnce(tickets: unknown[], ok = true, status = 200): void {
+function mockFetchOnce(tickets: unknown[], status = 200): void {
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValue({
-      ok,
-      status,
-      json: async () => ({ data: tickets }),
-      text: async () => JSON.stringify({ data: tickets }),
-    }),
+    vi
+      .fn()
+      .mockImplementation(async () => new Response(JSON.stringify({ data: tickets }), { status })),
   );
 }
 
@@ -55,12 +52,11 @@ describe('sendExpoPush', () => {
   });
 
   it('drops invalid-format tokens before the request without rejecting the batch', async () => {
-    const fetchSpy = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: [{ status: 'ok' }] }),
-      text: async () => '',
-    });
+    const fetchSpy = vi
+      .fn()
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ data: [{ status: 'ok' }] }), { status: 200 }),
+      );
     vi.stubGlobal('fetch', fetchSpy);
 
     const results = await sendExpoPush([
@@ -77,7 +73,7 @@ describe('sendExpoPush', () => {
   });
 
   it('fails soft (not unregistered) on a non-2xx Expo response', async () => {
-    mockFetchOnce([], false, 503);
+    mockFetchOnce([], 503);
     const [res] = await sendExpoPush([{ to: VALID, title: 'T', body: 'B' }]);
     expect(res?.ok).toBe(false);
     expect(res?.unregistered).toBe(false);
@@ -103,5 +99,19 @@ describe('sendExpoPush', () => {
     expect(results[0]?.ok).toBe(true);
     expect(results[1]?.ok).toBe(false);
     expect(results[1]?.unregistered).toBe(false);
+  });
+  it('counts a ticket reply larger than the cap as not delivered', async () => {
+    const padding = 'x'.repeat(PUSH_MAX_REPLY_BYTES);
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockImplementation(
+          async () =>
+            new Response(JSON.stringify({ data: [{ status: 'ok' }], padding }), { status: 200 }),
+        ),
+    );
+    const [res] = await sendExpoPush([{ to: VALID, title: 'T', body: 'B' }]);
+    expect(res).toEqual({ token: VALID, ok: false, unregistered: false });
   });
 });

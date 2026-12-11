@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, gt, isNull, isNotNull, or } from 'drizzle-orm';
+import { eq, and, gt, isNull, isNotNull, or, sql } from 'drizzle-orm';
 import argon2 from 'argon2';
 import { afterReply } from '../../lib/after-reply.js';
 import {
@@ -54,6 +54,7 @@ import { driverAvatarColumns, setGeneratedAvatar } from '../../services/driver-a
 import { withAvatars } from '../../services/account-avatar.js';
 import { emailEquals } from '../../lib/email-match.js';
 import { resetLinkAllowed } from '../../lib/driver-email-reclaim.js';
+import { announceDriverSessionChange } from '../../lib/driver-active.js';
 import { generateUserToken, hashUserToken } from '../../lib/user-token.js';
 import {
   newPasswordSchema,
@@ -1866,6 +1867,17 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           .returning({ driverId: userTokens.driverId });
         if (consumed?.driverId == null) return null;
 
+        // A reset of an unverified address takes the account back from whoever
+        // registered with it (resetLinkAllowed): their legal answers stop
+        // counting (a new answers round), so the owner answers again. The row
+        // lock keeps the flag read and the round change together.
+        const [before] = await tx
+          .select({ emailVerified: drivers.emailVerified, round: drivers.legalAnswersRound })
+          .from(drivers)
+          .where(eq(drivers.id, consumed.driverId))
+          .for('update');
+        const reclaimed = before != null && !before.emailVerified;
+
         // A driver deactivated after the link went out gets the same answer
         // as a bad link. The link proves the mailbox, so the email counts as
         // verified.
@@ -1877,10 +1889,33 @@ export function portalAuthRoutes(app: FastifyInstance): void {
             emailSetByOperator: false,
             failedLoginCount: 0,
             loginLockedUntil: null,
+            ...(reclaimed ? { legalAnswersRound: sql`${drivers.legalAnswersRound} + 1` } : {}),
             updatedAt: now,
           })
           .where(and(eq(drivers.id, consumed.driverId), eq(drivers.isActive, true)))
-          .returning({ id: drivers.id });
+          .returning({ id: drivers.id, round: drivers.legalAnswersRound });
+        if (updated != null && reclaimed) {
+          await writeAudit(
+            { table: driverAuditLog, idColumn: 'driver_id' },
+            {
+              entityId: updated.id,
+              entityIdSnapshot: updated.id,
+              action: 'updated',
+              actor: 'driver',
+              actorDriverId: updated.id,
+              before: { emailVerified: false, legalAnswersRound: before.round },
+              after: { emailVerified: true, legalAnswersRound: updated.round },
+              notes:
+                'Address taken back by a password reset: earlier legal answers no longer count',
+            },
+            tx,
+            request.log,
+          );
+        }
+        // Forgot-password is the recovery path after credential compromise:
+        // every session ends in this transaction, so no session from before
+        // the reset (a squatter's) can act once the new answers round counts.
+        if (updated != null) await endDriverSessions(updated.id, tx);
         // The link stays used: it was valid, the account is not.
         return updated?.id ?? null;
       });
@@ -1892,11 +1927,8 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // Forgot-password is the recovery path after credential compromise.
-      // End every session so an attacker holding a stolen access token or
-      // portal_refresh cookie cannot keep using the account after the
-      // legitimate driver completes the reset.
-      await endDriverSessions(driverId);
+      // The open portal streams of the ended sessions close on every pod.
+      announceDriverSessionChange(driverId);
 
       await recordAuthAudit(request, {
         kind: 'driver',

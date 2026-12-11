@@ -6,6 +6,7 @@ import pino from 'pino';
 import {
   CommandQueueTimeoutError,
   CommandReplacedError,
+  CommandReplyLostError,
   CommandTimeoutError,
   MessageCorrelator,
 } from '../server/message-correlator.js';
@@ -170,6 +171,7 @@ describe('MessageCorrelator', () => {
       await expect(promise).rejects.toThrow(
         'Invalid CALLRESULT for Reset: response payload failed schema validation',
       );
+      await expect(promise).rejects.toBeInstanceOf(CommandReplyLostError);
       expect(session.pendingMessages.size).toBe(0);
     });
 
@@ -245,6 +247,9 @@ describe('MessageCorrelator', () => {
 
       await expect(promise1).rejects.toThrow('Connection closed');
       await expect(promise2).rejects.toThrow('Connection closed');
+      // The sent CALL lost its reply; the queued one never left.
+      await expect(promise1).rejects.toBeInstanceOf(CommandReplyLostError);
+      await expect(promise2).rejects.not.toBeInstanceOf(CommandReplyLostError);
       expect(session.pendingMessages.size).toBe(0);
       expect(ws.send).toHaveBeenCalledTimes(1);
     });

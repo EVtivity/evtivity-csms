@@ -66,7 +66,7 @@ const { mockAuditStationChange } = vi.hoisted(() => ({
 vi.mock('../lib/station-audit.js', () => ({ auditStationChange: mockAuditStationChange }));
 
 const { mockTokenHasActiveSession } = vi.hoisted(() => ({
-  mockTokenHasActiveSession: vi.fn((_value: string, _type: string | null) =>
+  mockTokenHasActiveSession: vi.fn((_value: string, _type: string | null, _sites: unknown) =>
     Promise.resolve(false),
   ),
 }));
@@ -782,7 +782,7 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
           error: 'This RFID card already has an active charging session',
           code: 'TOKEN_ALREADY_CHARGING',
         });
-        expect(mockTokenHasActiveSession).toHaveBeenCalledWith('TAG', 'ISO14443');
+        expect(mockTokenHasActiveSession).toHaveBeenCalledWith('TAG', 'ISO14443', null);
         expect(pubsubState.publishCalls).toEqual([]);
       },
     );
@@ -795,7 +795,7 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
         headers: headers(),
         payload: { stationId: 'SIM-1', evseId: 1, idToken: 'TAG' },
       });
-      expect(mockTokenHasActiveSession).toHaveBeenLastCalledWith('TAG', null);
+      expect(mockTokenHasActiveSession).toHaveBeenLastCalledWith('TAG', null, null);
       setupDbResults([SIM]);
       await app.inject({
         method: 'POST',
@@ -803,7 +803,7 @@ describe('CSS routes (site scope, lifecycle and simulator replies)', () => {
         headers: headers(),
         payload: { stationId: 'SIM-1', evseId: 1, idToken: 'TAG', tokenType: 'ISO15693' },
       });
-      expect(mockTokenHasActiveSession).toHaveBeenLastCalledWith('TAG', 'ISO15693');
+      expect(mockTokenHasActiveSession).toHaveBeenLastCalledWith('TAG', 'ISO15693', null);
     });
 
     it('authorize dispatches a card without an active session', async () => {

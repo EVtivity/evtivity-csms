@@ -114,10 +114,18 @@ export const driverLegalAcceptances = pgTable(
     ipAddress: varchar('ip_address', { length: 64 }),
     userAgent: varchar('user_agent', { length: 255 }),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull().defaultNow(),
+    // The driver's legal answers round when the answer was given; only the current round counts.
+    answersRound: integer('answers_round').notNull().default(0),
   },
   (t) => [
-    // One answer per driver, version and kind: an acknowledged version is agreed to with a second row (OD-10).
-    unique('uq_driver_legal_acceptances_driver_version_kind').on(t.driverId, t.versionId, t.kind),
+    // One answer per driver, version, kind and round: an acknowledged version is agreed to
+    // with a second row (OD-10), and a new round answers a version again.
+    unique('uq_driver_legal_acceptances_driver_version_kind_round').on(
+      t.driverId,
+      t.versionId,
+      t.kind,
+      t.answersRound,
+    ),
     foreignKey({
       name: 'driver_legal_acceptances_version_fk',
       columns: [t.versionId, t.documentId],

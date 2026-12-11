@@ -175,6 +175,9 @@
     "./einvoice-store": {
       "import": "./src/einvoice-store.ts"
     },
+    "./einvoice-model-problems": {
+      "import": "./src/einvoice/model-problems.ts"
+    },
     "./invoice-pdf-store": {
       "import": "./src/invoice-pdf-store.ts"
     },

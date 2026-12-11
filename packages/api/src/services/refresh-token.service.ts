@@ -251,9 +251,15 @@ export async function revokeAllUserRefreshTokens(userId: string): Promise<void> 
     .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
 }
 
-async function revokeAllDriverRefreshTokens(driverId: string): Promise<void> {
-  await revokeSignInDevices({ driverId });
-  await db
+/** The database or the caller's transaction, for the driver session writes. */
+type DriverSessionExecutor = Pick<typeof db, 'update' | 'delete'>;
+
+async function revokeAllDriverRefreshTokens(
+  driverId: string,
+  executor: DriverSessionExecutor,
+): Promise<void> {
+  await revokeSignInDevices({ driverId }, executor);
+  await executor
     .update(refreshTokens)
     .set({ revokedAt: new Date() })
     .where(and(eq(refreshTokens.driverId, driverId), isNull(refreshTokens.revokedAt)));
@@ -264,17 +270,23 @@ async function revokeAllDriverRefreshTokens(driverId: string): Promise<void> {
  * driver access token issued before is refused at its next request, and ends
  * the driver's open portal streams on every pod. Refresh tokens stay, so
  * another device renews with its own (portal sign-out, like the operator one).
+ * With `tx` the change joins the caller's transaction, and the caller calls
+ * `announceDriverSessionChange` after the commit (an announcement before it
+ * would let a stream reconnect under the old version).
  */
-export async function bumpDriverSessionVersion(driverId: string): Promise<number | null> {
+export async function bumpDriverSessionVersion(
+  driverId: string,
+  tx?: DriverSessionExecutor,
+): Promise<number | null> {
   try {
-    const [row] = await db
+    const [row] = await (tx ?? db)
       .update(drivers)
       .set({ sessionVersion: sql`${drivers.sessionVersion} + 1` })
       .where(eq(drivers.id, driverId))
       .returning({ sessionVersion: drivers.sessionVersion });
     return row?.sessionVersion ?? null;
   } finally {
-    announceDriverSessionChange(driverId);
+    if (tx == null) announceDriverSessionChange(driverId);
   }
 }
 
@@ -283,16 +295,23 @@ export async function bumpDriverSessionVersion(driverId: string): Promise<number
  * (`bumpDriverSessionVersion`), every refresh token and every push token.
  * Password reset and change, MFA on or off, a passkey added or removed, portal
  * activation, deactivation, erasure and a replayed refresh token call it;
- * never revoke driver refresh tokens without it.
+ * never revoke driver refresh tokens without it. With `tx` every write joins
+ * the caller's transaction (a password reset ends the sessions in the
+ * transaction that changes what they may do) and the caller calls
+ * `announceDriverSessionChange` after the commit.
  */
-export async function endDriverSessions(driverId: string): Promise<void> {
-  await bumpDriverSessionVersion(driverId);
-  await revokeAllDriverRefreshTokens(driverId);
+export async function endDriverSessions(
+  driverId: string,
+  tx?: DriverSessionExecutor,
+): Promise<void> {
+  const executor = tx ?? db;
+  await bumpDriverSessionVersion(driverId, tx);
+  await revokeAllDriverRefreshTokens(driverId, executor);
   // The devices of the ended sessions stop getting the driver's pushes: a
   // lost or sold phone kept receiving them after a reset, a sign-out
   // everywhere or a deactivation. The calling device's token goes too: a
   // client header cannot prove which device registered a token, so a stolen
   // session could otherwise keep its own token past the owner's recovery. The
   // app registers its token again after the change.
-  await db.delete(driverPushTokens).where(eq(driverPushTokens.driverId, driverId));
+  await executor.delete(driverPushTokens).where(eq(driverPushTokens.driverId, driverId));
 }

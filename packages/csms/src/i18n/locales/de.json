@@ -3704,6 +3704,7 @@
     "webhookSigningSecretShownOnce": "Kopieren Sie dieses Geheimnis jetzt. Es wird nur einmal angezeigt.",
     "webhookSigningSecretFailed": "Das Signaturgeheimnis wurde nicht geändert.",
     "smtpSaveFailed": "SMTP-Einstellungen konnten nicht gespeichert werden.",
+    "smtpProofHint": "Host und Port bestimmen, wohin das SMTP-Passwort und jede E-Mail gesendet werden. Eine Änderung erfordert daher eine erneute Bestätigung.",
     "twilio": "Twilio SMS",
     "twilioDescription": "Konfigurieren Sie Twilio für den Versand von SMS-Benachrichtigungen.",
     "twilioAccountSid": "Account SID",

@@ -640,6 +640,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'driver',
     service: 'api/src/services/driver-erasure.service.ts',
   },
+  'POST /portal/driver/account/export': {
+    audited: 'driver',
+    service: 'api/src/services/driver-data-export.service.ts',
+  },
   'POST /portal/legal/accept': {
     audited: 'driver',
     service: 'database/src/lib/legal-acceptances.ts',
@@ -988,6 +992,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/lib/payment-settings-writes.ts',
   },
   'PUT /settings/s3': { audited: 'setting' },
+  'PUT /settings/smtp': { audited: 'setting' },
   // writeWebhookSigningSecret in the same file writes the audit row.
   'POST /settings/notifications/webhook-signing-secret': {
     audited: 'setting',

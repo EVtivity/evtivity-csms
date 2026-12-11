@@ -38,7 +38,52 @@ export const AUDIT_READ_PERMISSION: Readonly<Partial<Record<AuditEntityType, Per
   invoice_template: 'settings.invoiceTemplates:read',
   // Legal document rows name the published versions and the requirement changes.
   legal_document: 'legalDocuments:read',
+  // Each type below holds what its resource's routes show only with their read
+  // permission (security review Z-L1 of beta.23): session rows the final cost
+  // and the stop reason, pricing rows the prices, support case rows the case
+  // text, partner rows the roaming credentials' changes.
+  session: 'sessions:read',
+  reservation: 'reservations:read',
+  tariff: 'pricing:read',
+  pricing_group: 'pricing:read',
+  pricing_assignment: 'pricing:read',
+  holiday: 'pricing:read',
+  support_case: 'support:read',
+  ocpi_partner: 'roaming:read',
+  certificate: 'certificates:read',
+  smart_charging_template: 'smartCharging:read',
+  config_template: 'settings.stationConfig:read',
+  firmware_campaign: 'settings.firmware:read',
+  maintenance_event: 'maintenance:read',
+  ai_insight: 'aiInsights:read',
+  ai_proposal: 'aiInsights:read',
+  notification_template: 'notifications:read',
+  station_message_template: 'settings.integrations:read',
+  sim: 'sims:read',
 };
+
+/**
+ * Site rows of the automatic site simulation name the driver whose cards the
+ * run charges with (`driverId`), which the simulation route shows only with
+ * `drivers:read` (security review Z-I2 of beta.23). Without it the id is left
+ * out of the row's before and after; the rest of the row stays.
+ */
+export async function hideSiteRowDrivers<
+  T extends { entityType: string; before: unknown; after: unknown },
+>(request: FastifyRequest, rows: T[]): Promise<T[]> {
+  if (!rows.some((r) => r.entityType === 'site')) return rows;
+  if (await requestHasPermission(request, 'drivers:read')) return rows;
+  const strip = (value: unknown): unknown => {
+    if (value == null || typeof value !== 'object' || Array.isArray(value)) return value;
+    if (!('driverId' in value)) return value;
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).filter(([key]) => key !== 'driverId'),
+    );
+  };
+  return rows.map((r) =>
+    r.entityType === 'site' ? { ...r, before: strip(r.before), after: strip(r.after) } : r,
+  );
+}
 
 /**
  * The audit entity types of `types` the request may read: each needs its

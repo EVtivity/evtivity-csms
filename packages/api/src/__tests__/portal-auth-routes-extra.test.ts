@@ -30,6 +30,7 @@ function makeChain() {
     'groupBy',
     'returning',
     'onConflictDoUpdate',
+    'for',
   ];
   for (const m of methods) {
     chain[m] = vi.fn(() => chain);
@@ -1639,7 +1640,7 @@ describe('Portal auth routes - extra coverage', () => {
     });
 
     it('returns 400 INVALID_TOKEN when the driver was deactivated after the link went out', async () => {
-      setupDbResults([{ driverId: DRIVER_ID }], []);
+      setupDbResults([{ driverId: DRIVER_ID }], [{ emailVerified: true, round: 0 }], []);
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/reset-password',
@@ -1652,7 +1653,11 @@ describe('Portal auth routes - extra coverage', () => {
     });
 
     it('consumes the token, sets the new hash, verifies the email and revokes every refresh token', async () => {
-      setupDbResults([{ driverId: DRIVER_ID }], [{ id: DRIVER_ID }]);
+      setupDbResults(
+        [{ driverId: DRIVER_ID }],
+        [{ emailVerified: true, round: 0 }],
+        [{ id: DRIVER_ID, round: 0 }],
+      );
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/reset-password',
@@ -1665,7 +1670,10 @@ describe('Portal auth routes - extra coverage', () => {
       expect(tokenSet?.['revokedAt']).toBeInstanceOf(Date);
       expect(driverSet?.['passwordHash']).toBe('$argon2id$hashed_password');
       expect(driverSet?.['emailVerified']).toBe(true);
-      expect(endDriverSessions).toHaveBeenCalledWith(DRIVER_ID);
+      // A verified address keeps its legal answers.
+      expect(driverSet).not.toHaveProperty('legalAnswersRound');
+      // The sessions end in the reset transaction, not after the commit (case 713).
+      expect(endDriverSessions).toHaveBeenCalledWith(DRIVER_ID, expect.anything());
       expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
         expect.objectContaining({ idColumn: 'driver_id' }),
         expect.objectContaining({
@@ -1673,6 +1681,35 @@ describe('Portal auth routes - extra coverage', () => {
           action: 'password_reset',
           actor: 'driver',
           actorDriverId: DRIVER_ID,
+        }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+  });
+
+  describe('POST /portal/auth/reset-password: reclaimed address (AUTH-L1, case 713)', () => {
+    it('starts a new legal answers round and audits it when the reset verifies the address', async () => {
+      setupDbResults(
+        [{ driverId: DRIVER_ID }],
+        [{ emailVerified: false, round: 0 }],
+        [{ id: DRIVER_ID, round: 1 }],
+      );
+      const res = await app.inject({
+        method: 'POST',
+        url: '/portal/auth/reset-password',
+        payload: { token: 'abc', password: STRONG },
+      });
+      expect(res.statusCode).toBe(200);
+      const [, driverSet] = setWrites();
+      expect(driverSet).toHaveProperty('legalAnswersRound');
+      expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
+        expect.objectContaining({ idColumn: 'driver_id' }),
+        expect.objectContaining({
+          entityId: DRIVER_ID,
+          action: 'updated',
+          before: { emailVerified: false, legalAnswersRound: 0 },
+          after: { emailVerified: true, legalAnswersRound: 1 },
         }),
         expect.anything(),
         expect.anything(),

@@ -131,6 +131,7 @@ vi.mock('@evtivity/lib', async () => {
   return {
     assertTemplateAllowed: actual.assertTemplateAllowed,
     readBodyPrefix: actual.readBodyPrefix,
+    smtpTransportOptions: actual.smtpTransportOptions,
     EMAIL_BODY_TEMPLATE: actual.EMAIL_BODY_TEMPLATE,
     EMAIL_LAYOUT_TEMPLATE: actual.EMAIL_LAYOUT_TEMPLATE,
     compileAllowedTemplate: actual.compileAllowedTemplate,
@@ -415,6 +416,9 @@ describe('Notification routes: validation, test sends, templates', () => {
         port: 465,
         secure: true,
         auth: { user: 'mailer', pass: 'plain-secret' },
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 10_000,
       });
       expect(mockSendMail).toHaveBeenCalledWith(
         expect.objectContaining({ from: 'noreply@example.com', to: 'ops@example.com' }),
@@ -439,29 +443,35 @@ describe('Notification routes: validation, test sends, templates', () => {
         port: 587,
         secure: false,
         auth: undefined,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 10_000,
       });
       expect(mockSendMail).toHaveBeenCalledWith(expect.objectContaining({ from: '' }));
     });
 
-    it('returns 500 EMAIL_SEND_FAILED with the SMTP error message', async () => {
-      mockSendMail.mockRejectedValue(new Error('535 auth failed'));
+    // The transport error can name internal hosts or echo a foreign greeting
+    // (security review OO-2, case 710), so the reply is constant.
+    it('email test failure answers a constant error', async () => {
+      mockSendMail.mockRejectedValue(new Error('Invalid greeting. response=SSH-2.0-x'));
       setupDbResults([{ key: 'smtp.host', value: 'smtp.example.com' }]);
       const res = await req('POST', '/notifications/test', {
         channel: 'email',
         recipient: 'ops@example.com',
       });
       expect(res.statusCode).toBe(500);
-      expect(res.json()).toEqual({ error: '535 auth failed', code: 'EMAIL_SEND_FAILED' });
+      expect(res.json()).toEqual({ error: 'Email test failed', code: 'EMAIL_SEND_FAILED' });
+      expect(res.body).not.toContain('SSH-2.0');
     });
 
-    it('returns Unknown error when the SMTP failure is not an Error', async () => {
+    it('answers the same constant error when the SMTP failure is not an Error', async () => {
       mockSendMail.mockRejectedValue('boom');
       setupDbResults([{ key: 'smtp.host', value: 'smtp.example.com' }]);
       const res = await req('POST', '/notifications/test', {
         channel: 'email',
         recipient: 'ops@example.com',
       });
-      expect(res.json()).toEqual({ error: 'Unknown error', code: 'EMAIL_SEND_FAILED' });
+      expect(res.json()).toEqual({ error: 'Email test failed', code: 'EMAIL_SEND_FAILED' });
     });
 
     it('skips decryption when no encryption key is configured', async () => {

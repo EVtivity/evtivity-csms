@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { API_BASE_URL } from './config';
-import { ApiError } from './api';
+import { ApiError, getCsrfToken } from './api';
 
 export const ACCOUNT_DELETION_KEY = ['portal-account-deletion'] as const;
 
@@ -23,13 +23,16 @@ export interface AccountDeletionStatus {
 }
 
 /**
- * Downloads GET /v1/portal/driver/account/export as a JSON file, the bytes
- * as the API sent them (`fetch` with the session cookie: the JSON client
- * parses the body).
+ * Downloads POST /v1/portal/driver/account/export as a JSON file, the bytes
+ * as the API sent them (`fetch` with the session cookie and the CSRF token:
+ * the JSON client parses the body). The API refuses a cookie GET of the export.
  */
 export async function downloadAccountData(): Promise<void> {
+  const csrf = getCsrfToken();
   const res = await fetch(`${API_BASE_URL}/v1/portal/driver/account/export`, {
+    method: 'POST',
     credentials: 'include',
+    headers: csrf != null ? { 'X-CSRF-Token': csrf } : {},
   });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
   const blob = await res.blob();

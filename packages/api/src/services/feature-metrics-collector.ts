@@ -10,6 +10,7 @@ import {
 } from '@evtivity/database';
 import { STATION_LIMIT_STATES, parseSiteLimitHealth } from '@evtivity/lib/station-limit-status';
 import { createLogger } from '@evtivity/lib';
+import { EINVOICE_MODEL_PROBLEMS } from '@evtivity/services/einvoice-model-problems';
 import {
   workerJobsLastHour,
   workerJobDurationAvgMs,
@@ -340,14 +341,32 @@ async function runFeatureCollection(): Promise<void> {
       invoiceIssueProblemsLastHour.set({ kind: String(row['kind']) }, num(row, 'count'));
     }
     einvoicesFailing.reset();
+    const failing = new Map<string, number>();
     for (const row of rows(einvoiceFailureRows)) {
-      einvoicesFailing.set({ reason: String(row['reason']) }, num(row, 'count'));
+      const reason = einvoiceFailureReason(row['reason']);
+      failing.set(reason, (failing.get(reason) ?? 0) + num(row, 'count'));
     }
+    for (const [reason, count] of failing) einvoicesFailing.set({ reason }, count);
     setStationLimitStatuses(limitSiteRows);
   } catch (err) {
     // fail-open: the gauges keep their previous values until the next tick.
     logger.error(err, 'Failed to collect feature metrics');
   }
+}
+
+const EINVOICE_FAILURE_REASONS: ReadonlySet<string> = new Set<string>([
+  ...EINVOICE_MODEL_PROBLEMS,
+  'error',
+]);
+
+/**
+ * The `reason` label of a failing e-invoice: a known model problem, `error`
+ * for a failure without one, anything else `other`. The label comes from
+ * stored text, so an unknown value never becomes its own series (and never
+ * carries an invoice number or other data into Prometheus).
+ */
+export function einvoiceFailureReason(value: unknown): string {
+  return typeof value === 'string' && EINVOICE_FAILURE_REASONS.has(value) ? value : 'other';
 }
 
 /** A lowered limit no reading proves for this long raises the warning. */

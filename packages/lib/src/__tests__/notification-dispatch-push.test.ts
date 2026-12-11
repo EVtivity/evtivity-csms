@@ -81,12 +81,10 @@ describe('dispatchDriverNotification native push', () => {
 
   it('sends an Expo push to each registered token and stamps last_used_at', async () => {
     pushTokens = [TOKEN_A];
-    mockFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: [{ status: 'ok', id: 'r1' }] }),
-      text: async () => '',
-    });
+    mockFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ data: [{ status: 'ok', id: 'r1' }] }), { status: 200 }),
+    );
     const { dispatchDriverNotification } = notificationDispatchModule;
 
     await dispatchDriverNotification(sql as never, 'session.Started', 'driver-1', {}, []);
@@ -101,14 +99,15 @@ describe('dispatchDriverNotification native push', () => {
 
   it('prunes a token Expo reports as DeviceNotRegistered', async () => {
     pushTokens = [TOKEN_DEAD];
-    mockFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        data: [{ status: 'error', message: 'gone', details: { error: 'DeviceNotRegistered' } }],
-      }),
-      text: async () => '',
-    });
+    mockFetch.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ status: 'error', message: 'gone', details: { error: 'DeviceNotRegistered' } }],
+          }),
+          { status: 200 },
+        ),
+    );
     const { dispatchDriverNotification } = notificationDispatchModule;
 
     await dispatchDriverNotification(sql as never, 'session.Started', 'driver-2', {}, []);

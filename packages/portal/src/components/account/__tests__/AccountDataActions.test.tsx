@@ -75,7 +75,9 @@ describe('AccountDataActions', () => {
     expect(row?.textContent).toBe('accountData.download');
   });
 
-  it('downloads the export with the session cookie as a JSON file', async () => {
+  // A cookie GET of the export is refused: the portal posts it with its CSRF token (case 712).
+  it('posts the export with the session cookie and the CSRF token, saved as a JSON file', async () => {
+    document.cookie = 'portal_csrf=csrf-test-token';
     const fetchMock = vi.fn(() =>
       Promise.resolve(new Response('{"format":"evtivity-driver-data"}', { status: 200 })),
     );
@@ -89,8 +91,13 @@ describe('AccountDataActions', () => {
     });
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/v1\/portal\/driver\/account\/export$/),
-      { credentials: 'include' },
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-CSRF-Token': 'csrf-test-token' },
+      },
     );
+    document.cookie = 'portal_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
   });
 
   it.each([

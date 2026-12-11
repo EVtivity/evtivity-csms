@@ -505,6 +505,7 @@ export {
   redactSensitiveNotificationContent,
   webhookSignature,
   WEBHOOK_SIGNING_SECRET_KEY,
+  smtpTransportOptions,
 } from './notification-dispatch.js';
 export type {
   SmtpConfig,

@@ -1,9 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { db, driverAuditLog, writeAudit } from '@evtivity/database';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { badRequestWith, errorWith, itemResponse } from '../../lib/response-schemas.js';
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
@@ -12,7 +11,6 @@ import { getAuditActor } from '../../lib/audit-actor.js';
 import { clearAuthCookies, isSecureRequest } from '../../lib/auth-cookies.js';
 import { isMobileSession } from '../../lib/driver-session.js';
 import { perUserRateLimit } from '../../lib/per-user-rate-limit.js';
-import { sendSecurityNotice } from '../../lib/security-notice.js';
 import {
   FACTOR_PROOF_KINDS,
   checkFactorProof,
@@ -21,7 +19,8 @@ import {
   proofAccountOf,
   sendFactorProofRefusal,
 } from '../../lib/mfa-factor-proof.js';
-import { buildDriverDataExport, driverDataExportItem } from '../../lib/driver-data-export.js';
+import { driverDataExportItem, type DriverDataExport } from '../../lib/driver-data-export.js';
+import { exportDriverData } from '../../services/driver-data-export.service.js';
 import { eraseDriver } from '../../services/driver-erasure.service.js';
 import {
   SELF_ERASURE_BLOCKERS,
@@ -190,67 +189,95 @@ export function portalAccountDataRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.get(
+  // One handler for both routes: the export, its audit row and its notice.
+  const exportAccountData = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<DriverDataExport | undefined> => {
+    const { driverId } = request.user as DriverJwtPayload;
+    const data = await exportDriverData(driverId, getAuditActor(request), request.log);
+    if (data == null) {
+      await reply.status(404).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
+      return;
+    }
+    void reply.header(
+      'content-disposition',
+      `attachment; filename="driver-data-${new Date().toISOString().slice(0, 10)}.json"`,
+    );
+    return data;
+  };
+
+  const exportResponse = {
+    200: itemResponse(driverDataExportItem),
+    404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
+  };
+  const exportRateLimit = perUserRateLimit(
+    'portal-account-export',
+    DATA_EXPORT_PER_WINDOW,
+    DATA_EXPORT_WINDOW,
+  );
+
+  // The portal posts the export under the CSRF check: a link or form on
+  // another site cannot start it with the portal cookie.
+  app.post(
     '/portal/driver/account/export',
     {
       onRequest: [app.authenticateDriver],
-      config: {
-        rateLimit: perUserRateLimit(
-          'portal-account-export',
-          DATA_EXPORT_PER_WINDOW,
-          DATA_EXPORT_WINDOW,
-        ),
-      },
+      config: { rateLimit: exportRateLimit },
       schema: {
         tags: ['Portal Driver'],
         summary: 'Download the own data',
         description:
-          "The driver's own records as JSON (GDPR right to data portability): the account, vehicles, RFID cards and tokens, charging sessions, invoices and credit notes, saved payment methods (brand and last four digits, no provider ids), notification preferences, legal document answers and support cases with their messages (internal notes never). No password, secret or other driver's data. Histories hold their newest rows up to limits (10,000 sessions, 10,000 invoices, 1,000 support cases, 20,000 messages), with truncated naming a list that holds more. Works while a legal document is owed. Audited as driver.data_exported, and the driver gets the security notice security.DataExported by email (and by text message while the account signs in with SMS codes) with the time. 3 in 10 minutes.",
+          "The driver's own records as JSON (GDPR right to data portability): the account, vehicles, RFID cards and tokens, charging sessions, invoices and credit notes, saved payment methods (brand and last four digits, no provider ids), notification preferences, legal document answers and support cases with their messages (internal notes never). No password, secret or other driver's data. Histories hold their newest rows up to limits (10,000 sessions, 10,000 invoices, 1,000 support cases, 20,000 messages), with truncated naming a list that holds more. Works while a legal document is owed. Audited as driver.data_exported, and the driver gets the security notice security.DataExported by email (and by text message while the account signs in with SMS codes) with the time. 3 in 10 minutes." +
+          ' A cookie session sends the x-csrf-token header (403 CSRF_INVALID without it).',
         operationId: 'portalExportAccountData',
         security: [{ bearerAuth: [] }],
         response: {
-          200: itemResponse(driverDataExportItem),
-          404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
+          ...exportResponse,
+          403: errorWith('Missing or wrong CSRF token', [ERROR_CODES.CSRF_INVALID]),
         },
       },
     },
-    async (request, reply) => {
-      const { driverId } = request.user as DriverJwtPayload;
-      const data = await buildDriverDataExport(driverId);
-      if (data == null) {
-        await reply.status(404).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
-        return;
-      }
-      await writeAudit(
-        { table: driverAuditLog, idColumn: 'driver_id' },
-        {
-          entityId: driverId,
-          entityIdSnapshot: driverId,
-          action: 'data_exported',
-          ...getAuditActor(request),
-          before: null,
-          after: {
-            sessions: data.sessions.length,
-            invoices: data.invoices.length,
-            supportCases: data.supportCases.length,
-            truncated: data.truncated,
-          },
-        },
-        db,
-        request.log,
-      );
-      // A stolen session gives no warning otherwise; the download still goes out if the email fails.
-      sendSecurityNotice(
-        { driverId },
-        'security.DataExported',
-        { occurredAt: new Date().toISOString() },
-        request.log,
-      );
-      void reply.header(
-        'content-disposition',
-        `attachment; filename="driver-data-${new Date().toISOString().slice(0, 10)}.json"`,
-      );
-      return data;
-    },
+    exportAccountData,
   );
+
+  // Bearer token clients (the mobile app) only: a GET is never under the CSRF
+  // check, so a cookie session is refused before the rate limit.
+  app.get(
+    '/portal/driver/account/export',
+    {
+      onRequest: [app.authenticateDriver, refuseCookieExportGet],
+      config: { rateLimit: exportRateLimit },
+      schema: {
+        tags: ['Portal Driver'],
+        summary: 'Download the own data (bearer token)',
+        description:
+          'The same export as POST /v1/portal/driver/account/export, for clients that send a bearer token. A cookie session answers 403 CSRF_INVALID: the portal posts the export.',
+        operationId: 'portalExportAccountDataBearer',
+        security: [{ bearerAuth: [] }],
+        response: {
+          ...exportResponse,
+          403: errorWith('A cookie session, which must post the export', [
+            ERROR_CODES.CSRF_INVALID,
+          ]),
+        },
+      },
+    },
+    exportAccountData,
+  );
+}
+
+/**
+ * The export has side effects (an audit row, a security notice, the rate
+ * limit), and a GET is never under the CSRF check, while a link on another
+ * site sends the portal cookie with a top-level navigation. So the GET serves
+ * bearer tokens only; the portal posts the export with its CSRF token
+ * (security review AUTH-I1 of beta.23).
+ */
+async function refuseCookieExportGet(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+  if (request.driverAuthSource === 'bearer') return;
+  await reply.status(403).send({
+    error: 'A cookie session posts the data export with its CSRF token',
+    code: 'CSRF_INVALID',
+  });
 }

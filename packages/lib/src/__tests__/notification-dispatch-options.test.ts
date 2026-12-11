@@ -79,12 +79,10 @@ describe('dispatchDriverNotification options', () => {
     calls.length = 0;
     vi.clearAllMocks();
     mockSendMail.mockResolvedValue({});
-    mockFetch.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: [{ status: 'ok', id: 'r1' }] }),
-      text: async () => '',
-    });
+    mockFetch.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ data: [{ status: 'ok', id: 'r1' }] }), { status: 200 }),
+    );
     delete process.env['SETTINGS_ENCRYPTION_KEY'];
   });
 
@@ -124,12 +122,7 @@ describe('dispatchDriverNotification options', () => {
   });
 
   it('sends the email without attachments and the SMS when no options are given', async () => {
-    mockFetch.mockResolvedValue({
-      ok: true,
-      status: 201,
-      json: async () => ({}),
-      text: async () => '',
-    });
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify({}), { status: 201 }));
     await dispatchModule.dispatchDriverNotification(
       createSqlMock() as never,
       'invoice.MemberOverdue',

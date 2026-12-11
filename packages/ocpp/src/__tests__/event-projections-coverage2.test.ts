@@ -2116,9 +2116,24 @@ describe('Event projections - coverage round 2', () => {
       expect(ins?.strings.join(' ')).toMatch(/ON CONFLICT/);
     });
 
+    it('takes over the 1.6 report row of this command instead of a second open row', async () => {
+      await setup();
+      // The adopt UPDATE matched the report row written before the command result.
+      setupSqlResults(STA, [{ id: 'fw-1' }]);
+      await emit('command.UpdateFirmware', 'CS-1', {
+        request: { location: 'ftp://fw', retrieveDate: '2026-02-02T00:00:00Z' },
+        timedOut: true,
+      });
+      const adopt = findSql(/firmware_url = 'unknown'/);
+      expect(adopt?.values).toContain('ftp://fw');
+      expect(findSql(/INSERT INTO firmware_updates/)).toBeUndefined();
+      expect(findSql(/command_timed_out_at/)).toBeUndefined();
+    });
+
     it('uses 1.6 location and inserts without conflict clause when requestId null', async () => {
       await setup();
-      setupSqlResults(STA, []);
+      // No report row of this command to take over.
+      setupSqlResults(STA, EMPTY);
       await emit('command.UpdateFirmware', 'CS-1', {
         request: { location: 'ftp://fw', retrieveDate: '2026-02-02T00:00:00Z' },
       });

@@ -3704,6 +3704,7 @@
     "webhookSigningSecretShownOnce": "Copy this secret now. It is shown only once.",
     "webhookSigningSecretFailed": "The signing secret was not changed.",
     "smtpSaveFailed": "Failed to save SMTP settings.",
+    "smtpProofHint": "The host and port decide where the SMTP password and every email are sent, so changing them needs a fresh confirmation.",
     "twilio": "Twilio SMS",
     "twilioDescription": "Configure Twilio for sending SMS notifications.",
     "twilioAccountSid": "Account SID",

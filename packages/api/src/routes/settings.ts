@@ -398,7 +398,7 @@ export function normalizeSettingForPreview(key: string, value: unknown): { value
 
 function normalizeSettingValue(key: string, value: unknown): { value: unknown } | null {
   if (isServerManagedSetting(key) || isDedicatedRouteSetting(key)) return null;
-  if (isStorageSettingKey(key)) return null;
+  if (isStorageSettingKey(key) || isMailServerSettingKey(key)) return null;
   // Data plan values (Settings > Integrations & Features > OCPP): ranges and
   // known measurands, the checks the Helm chart applies too.
   if (isDataPlanSettingKey(key)) {
@@ -611,6 +611,26 @@ const storageSettingError = {
   code: 'VALIDATION_ERROR',
 };
 
+/**
+ * Every mail server setting (`smtp.*`) is written only through
+ * PUT /v1/settings/smtp (its fresh proof and API key refusal when the host or
+ * port changes, and a stored password that never follows a new host): the
+ * generic `/v1/settings/:key` routes refuse to read, write or delete one
+ * (security review OO-1, case 709). The bulk `GET /v1/settings` still lists
+ * them for the CSMS email card.
+ */
+export function isMailServerSettingKey(key: string): boolean {
+  return key.startsWith('smtp.');
+}
+
+const mailServerSettingError = {
+  error: 'Mail server settings are written through /v1/settings/smtp',
+  code: 'VALIDATION_ERROR',
+};
+
+/** The port the email senders use when no `smtp.port` row is stored. */
+const DEFAULT_SMTP_PORT = 587;
+
 const invalidWebhookAllowedHostsError = {
   error: `${WEBHOOK_ALLOWED_PRIVATE_HOSTS_KEY} must be an array of at most ${String(MAX_ALLOWED_PRIVATE_HOSTS)} hostnames or IP addresses without scheme or port`,
   code: 'VALIDATION_ERROR',
@@ -813,6 +833,7 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   }
   if (HUBJECT_URL_SETTING_KEYS.has(key)) return PRIVATE_HUBJECT_URL_ERROR;
   if (isStorageSettingKey(key)) return storageSettingError;
+  if (isMailServerSettingKey(key)) return mailServerSettingError;
   const aiError = invalidAiSettingError(key);
   if (aiError != null) return aiError;
   if (key === WEBHOOK_ALLOWED_PRIVATE_HOSTS_KEY) return invalidWebhookAllowedHostsError;
@@ -1498,6 +1519,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         isServerManagedSetting(key) ||
         isDedicatedRouteSetting(key) ||
         isStorageSettingKey(key) ||
+        isMailServerSettingKey(key) ||
         !(await mayReadSettingKey(request, key));
       const [row] = hidden ? [] : await db.select().from(settings).where(eq(settings.key, key));
       if (row == null) {
@@ -1746,6 +1768,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         isServerManagedSetting(key) ||
         isDedicatedRouteSetting(key) ||
         isStorageSettingKey(key) ||
+        isMailServerSettingKey(key) ||
         key === RFID_SELF_SERVICE_SETTING_KEY ||
         key === SESSIONS_AT_ONCE_SETTING_KEY ||
         key === STATION_UNITS_SETTING_KEY
@@ -2159,6 +2182,159 @@ export function settingsRoutes(app: FastifyInstance): void {
           .send({ error: 'Storage connection failed', code: 'STORAGE_CONNECTION_FAILED' });
         return;
       }
+    },
+  );
+
+  const smtpSettingsBody = z.object({
+    host: z
+      .string()
+      .trim()
+      .max(253)
+      .regex(
+        /^[A-Za-z0-9.:[\]-]*$/,
+        'host must be a host name or IP address without scheme or port',
+      )
+      .describe(
+        'Mail server host name or IP address, without scheme or port. Empty turns email off. A change of the host or the port needs a fresh proof from a signed-in session and clears the stored password unless a new one is sent',
+      ),
+    port: z
+      .number()
+      .int()
+      .min(1)
+      .max(65535)
+      .describe('Mail server port: 465 connects with TLS, any other port offers STARTTLS'),
+    username: z.string().max(320).describe('User name for SMTP authentication, empty for none'),
+    password: z
+      .string()
+      .max(1024)
+      .optional()
+      .describe(
+        'Password for SMTP authentication, stored encrypted. Left out keeps the stored one while the host and port stay; with a new host or port, a password left out is cleared. Empty clears it',
+      ),
+    from: z.string().trim().max(320).describe('Sender address of every email'),
+    proof: factorProof
+      .optional()
+      .describe(
+        'Fresh proof of the account, required from a signed-in session when the host or the port changes',
+      ),
+  });
+
+  // Save the mail server settings (encrypts the password)
+  app.put(
+    '/settings/smtp',
+    {
+      onRequest: [authorize('settings.system:write')],
+      schema: {
+        tags: ['Settings'],
+        summary: 'Save mail server settings',
+        operationId: 'updateSmtpSettings',
+        description:
+          'Saves the SMTP host, port, user name, password and sender address. The host and port decide where the password and every email (password resets, sign-in codes, verification links) are sent, so changing either needs a fresh proof from a signed-in session (an API key gets 403 SESSION_REQUIRED), and the stored password does not follow a new host or port: it is cleared unless a new one is sent with the change. A password left out otherwise keeps the stored one.',
+        security: [{ bearerAuth: [] }],
+        body: zodSchema(smtpSettingsBody),
+        response: {
+          200: successResponse,
+          400: errorWith(
+            'Invalid mail server settings, or a missing or wrong proof',
+            [...SESSION_PROOF_ERROR_CODES],
+            sessionProofErrorFields,
+          ),
+          403: errorWith('API key changing the host or port', [ERROR_CODES.SESSION_REQUIRED]),
+          404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
+          500: errorWith('Encryption key missing', [ERROR_CODES.ENCRYPTION_KEY_MISSING]),
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
+      const body = request.body as z.infer<typeof smtpSettingsBody>;
+      const encryptionKey = apiConfig.SETTINGS_ENCRYPTION_KEY;
+      if (body.password !== undefined && body.password !== '' && encryptionKey === '') {
+        await reply.status(500).send({
+          error: 'SETTINGS_ENCRYPTION_KEY not configured on server',
+          code: 'ENCRYPTION_KEY_MISSING',
+        });
+        return;
+      }
+
+      const beforeRows = await db.select().from(settings).where(like(settings.key, 'smtp.%'));
+      const beforeMap = new Map<string, unknown>();
+      for (const row of beforeRows) beforeMap.set(row.key, row.value);
+      const storedHost = beforeMap.get('smtp.host');
+      const storedPort = beforeMap.get('smtp.port');
+      const storedPassword = beforeMap.get('smtp.passwordEnc');
+
+      // The host and port decide where the stored password and every email go,
+      // so changing them takes a fresh proof from a session (a stolen session
+      // alone must not point mail at another server), and an API key cannot
+      // change them (security review OO-1, case 709; the case 280 rule).
+      const destinationChanged =
+        (typeof storedHost === 'string' ? storedHost.trim().toLowerCase() : '') !==
+          body.host.toLowerCase() || Number(storedPort ?? DEFAULT_SMTP_PORT) !== body.port;
+      if (destinationChanged && isApiKeyRequest(request)) {
+        await reply.status(403).send({
+          error: 'The mail server host and port change only from a signed-in session',
+          code: 'SESSION_REQUIRED',
+        });
+        return;
+      }
+      if (destinationChanged && !(await requireSessionProof(request, reply, body.proof))) return;
+
+      const written: Array<{ key: string; value: unknown }> = [
+        { key: 'smtp.host', value: body.host },
+        { key: 'smtp.port', value: body.port },
+        { key: 'smtp.username', value: body.username },
+        { key: 'smtp.from', value: body.from },
+      ];
+      // The password is written first, in one transaction with the host, so a
+      // new host never meets the old password.
+      if (body.password !== undefined) {
+        written.unshift({
+          key: 'smtp.passwordEnc',
+          value: body.password === '' ? '' : encryptString(body.password, encryptionKey),
+        });
+      } else if (
+        destinationChanged &&
+        typeof storedPassword === 'string' &&
+        storedPassword !== ''
+      ) {
+        // A stored password never follows a new host or port.
+        written.unshift({ key: 'smtp.passwordEnc', value: '' });
+      }
+
+      await db.transaction(async (tx) => {
+        for (const { key, value } of written) {
+          await tx
+            .insert(settings)
+            .values({ key, value })
+            .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+        }
+      });
+      await invalidateNotificationSettings();
+
+      // The audit redacts the encrypted password (an `*Enc` key).
+      const actor = getAuditActor(request);
+      await Promise.allSettled(
+        written
+          .filter(({ key, value }) => JSON.stringify(beforeMap.get(key)) !== JSON.stringify(value))
+          .map(({ key, value }) =>
+            writeAudit(
+              { table: settingAuditLog, idColumn: 'setting_key' },
+              {
+                entityId: key,
+                entityIdSnapshot: key,
+                action: 'updated',
+                ...actor,
+                before: { key, value: beforeMap.get(key) },
+                after: { key, value },
+              },
+              db,
+              request.log,
+            ),
+          ),
+      );
+
+      return { success: true };
     },
   );
 }

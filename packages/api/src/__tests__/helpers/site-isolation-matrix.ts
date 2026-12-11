@@ -5474,7 +5474,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'GET',
     '/settings/:key',
     'settings.system:read',
-    () => '/settings/smtp.passwordEnc',
+    () => '/settings/twilio.authTokenEnc',
     'SETTING_NOT_FOUND',
   ),
   c(
@@ -5549,6 +5549,10 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     }),
     // Last of all: S3 stays unconfigured for the storage controls before it.
     control: { order: 2000 },
+  }),
+  // The host and port stay empty and 587, so the save needs no fresh proof.
+  c('PUT', '/settings/smtp', 'settings.system:write', () => '/settings/smtp', 'SETTING_NOT_FOUND', {
+    body: () => ({ host: '', port: 587, username: 'matrix', from: 'matrix@example.com' }),
   }),
   c(
     'POST',

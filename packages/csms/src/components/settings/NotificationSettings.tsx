@@ -21,7 +21,14 @@ import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { emailPreviewDocument } from '@/lib/email-preview';
 import { SavedMessage } from '@/components/saved-message';
-import { useLoadedValues, withoutUntouchedSecrets } from '@/hooks/use-loaded-values';
+import { isEditedField, useLoadedValues, withoutUntouchedSecrets } from '@/hooks/use-loaded-values';
+import { useMfaStatus } from '@/components/profile/mfa-status';
+import {
+  FactorProofField,
+  proofRejection,
+  type FactorProof,
+  type ProofRejection,
+} from '@/components/FactorProofField';
 
 const DEFAULT_EMAIL_WRAPPER = `<!DOCTYPE html>
 <html>
@@ -102,6 +109,51 @@ function notificationValuesFrom(settings: Record<string, unknown> | undefined): 
   };
 }
 
+/** The body of `PUT /v1/settings/smtp`. */
+export interface SmtpSaveBody {
+  host: string;
+  port: number;
+  username: string;
+  password?: string;
+  from: string;
+  proof?: FactorProof;
+}
+
+type SmtpValues = NotificationValues['smtp'];
+
+/** Saving these values points the mail server at another host or port. */
+export function smtpDestinationChanged(values: SmtpValues, stored: SmtpValues): boolean {
+  return (
+    values.host.trim().toLowerCase() !== stored.host.trim().toLowerCase() ||
+    Number(values.port) !== Number(stored.port)
+  );
+}
+
+/**
+ * The save body of the SMTP card. The password goes when edited, or with a
+ * new host or port (the server clears a stored password that is not sent with
+ * a destination change, security case 709); otherwise the server keeps the
+ * stored one, so a password another admin rotated since stays (case 281).
+ */
+export function smtpSaveBody(
+  values: SmtpValues,
+  base: SmtpValues,
+  stored: SmtpValues,
+  proof: FactorProof | null,
+): SmtpSaveBody {
+  const body: SmtpSaveBody = {
+    ...(proof != null ? { proof } : {}),
+    host: values.host.trim(),
+    port: Number(values.port),
+    username: values.username,
+    from: values.from.trim(),
+  };
+  if (smtpDestinationChanged(values, stored) || isEditedField(values, base, 'password')) {
+    body.password = values.password;
+  }
+  return body;
+}
+
 interface NotificationSettingsProps {
   settings: Record<string, unknown> | undefined;
 }
@@ -167,24 +219,24 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
 
   const [notificationSubTab, setNotificationSubTab] = useTab('smtp', 'sub');
 
+  const { data: mfaStatus } = useMfaStatus();
+  const proofKinds = mfaStatus?.factorProofKinds ?? [];
+  const [smtpProof, setSmtpProof] = useState<FactorProof | null>(null);
+  const [smtpProofFailure, setSmtpProofFailure] = useState<ProofRejection | null>(null);
+  const [smtpProofAsked, setSmtpProofAsked] = useState(false);
+  const [smtpProofRound, setSmtpProofRound] = useState(0);
+  const smtpNeedsProof = proofKinds.length > 0 && smtpDestinationChanged(smtp, loaded.smtp);
+
   const smtpMutation = useMutation({
-    mutationFn: (vals: {
-      host: string;
-      port: string;
-      username: string;
-      password?: string;
-      from: string;
-    }) =>
-      Promise.all([
-        api.put('/v1/settings/smtp.host', { value: vals.host }),
-        api.put('/v1/settings/smtp.port', { value: Number(vals.port) }),
-        api.put('/v1/settings/smtp.username', { value: vals.username }),
-        ...(vals.password !== undefined
-          ? [api.put('/v1/settings/smtp.passwordEnc', { value: vals.password })]
-          : []),
-        api.put('/v1/settings/smtp.from', { value: vals.from }),
-      ]),
+    mutationFn: (body: SmtpSaveBody) => api.put('/v1/settings/smtp', body),
+    onError: (err: unknown) => {
+      setSmtpProofFailure(proofRejection(err));
+    },
     onSuccess: () => {
+      setSmtpProof(null);
+      setSmtpProofAsked(false);
+      setSmtpProofFailure(null);
+      setSmtpProofRound((n) => n + 1);
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
@@ -335,14 +387,38 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               </div>
             </div>
 
+            {smtpNeedsProof && (
+              <FactorProofField
+                key={`smtp-${String(smtpProofRound)}`}
+                idPrefix="smtp-proof"
+                kinds={proofKinds}
+                codeMethod={mfaStatus?.mfaMethod ?? null}
+                description={t('settings.smtpProofHint')}
+                onChange={setSmtpProof}
+                rejection={smtpProofFailure}
+                showMissing={smtpProofAsked}
+              />
+            )}
+
             <div className="flex justify-end gap-2">
               <SaveButton
                 isPending={smtpMutation.isPending}
                 type="button"
                 onClick={() => {
+                  if (smtpNeedsProof && smtpProof == null) {
+                    setSmtpProofAsked(true);
+                    return;
+                  }
                   const sent = smtp;
-                  // An untouched password is left out (the stored one stays).
-                  smtpMutation.mutate(withoutUntouchedSecrets(sent, smtpTaken, ['password']), {
+                  // An untouched password is left out (the stored one stays)
+                  // unless the host or port changes.
+                  const body = smtpSaveBody(
+                    sent,
+                    smtpTaken,
+                    loaded.smtp,
+                    smtpNeedsProof ? smtpProof : null,
+                  );
+                  smtpMutation.mutate(body, {
                     onSuccess: () => {
                       takeNextSmtpLoad(sent);
                     },

@@ -17,7 +17,7 @@ import {
 import type { AuditEntityType } from '@evtivity/database';
 import { AI_VIA_CHANNELS, readAiAuditVia } from '@evtivity/lib/ai-proposals';
 import { authorize } from '../middleware/rbac.js';
-import { readableAuditTypes } from '../lib/audit-read-permissions.js';
+import { hideSiteRowDrivers, readableAuditTypes } from '../lib/audit-read-permissions.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
@@ -718,7 +718,10 @@ export function auditRoutes(app: FastifyInstance): void {
         // pages.
         .sort((a, b) => compareEntityAuditRows(a, b, query))
         .slice(offset, offset + limit);
-      const rows = await redactSupportCaseAuditRows(merged, entitySiteIds);
+      const rows = await hideSiteRowDrivers(
+        request,
+        await redactSupportCaseAuditRows(merged, entitySiteIds),
+      );
       await hideInvisibleActors(rows, userId, entitySiteIds);
       const total = parts.reduce((sum, p) => sum + p.total, 0);
 
@@ -854,7 +857,10 @@ export function auditRoutes(app: FastifyInstance): void {
         viaAi: readAiAuditVia(r['via_ai']),
         createdAt: toIsoOrNull(r['created_at'] as Date | string | null) ?? '',
       }));
-      const out = await redactSupportCaseAuditRows(mapped, siteIds);
+      const out = await hideSiteRowDrivers(
+        request,
+        await redactSupportCaseAuditRows(mapped, siteIds),
+      );
       await hideInvisibleActors(out, userId, siteIds);
       const resolver = await resolveActorNames(out);
       for (const row of out) row.actorName = actorNameFor(row, resolver);

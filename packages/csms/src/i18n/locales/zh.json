@@ -3703,6 +3703,7 @@
     "webhookSigningSecretShownOnce": "请立即复制此密钥。它只显示一次。",
     "webhookSigningSecretFailed": "签名密钥未更改。",
     "smtpSaveFailed": "SMTP 设置保存失败。",
+    "smtpProofHint": "主机和端口决定 SMTP 密码和每封邮件发送到哪里，因此更改它们需要重新确认。",
     "twilio": "Twilio 短信",
     "twilioDescription": "配置 Twilio 以发送短信通知。",
     "twilioAccountSid": "Account SID",

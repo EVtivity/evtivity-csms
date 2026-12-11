@@ -55,7 +55,14 @@ vi.mock('@evtivity/database', () => ({
 
 // The real guard (middleware/rbac.ts) authenticates with the database; this
 // stand-in keeps its decision: a signed-in session, never an API key.
+// Users without loadManagement:read (everyone else holds it).
+const noLoadManagementRead = vi.hoisted(() => new Set<string>());
 vi.mock('../middleware/rbac.js', () => ({
+  requestHasPermission: vi.fn((request: { user: { userId: string } }, permission: string) =>
+    Promise.resolve(
+      !(permission === 'loadManagement:read' && noLoadManagementRead.has(request.user.userId)),
+    ),
+  ),
   selfService:
     (opts?: { allowApiKey?: boolean }) =>
     async (
@@ -345,6 +352,32 @@ describe('dashboard layout routes', () => {
       expect((await chartOf(siteToken))?.hidden).toBe(true);
     } finally {
       lmState.anySite = false;
+      lmState.sites.clear();
+    }
+  });
+
+  it('keeps the load management chart hidden by default from a user without loadManagement:read', async () => {
+    const hiddenFor = async () => {
+      const res = await send('GET', otherToken);
+      expect(res.statusCode).toBe(200);
+      return (res.json().layout.charts as Array<{ id: string; hidden: boolean }>).find(
+        (c) => c.id === 'chart.loadManagement',
+      )?.hidden;
+    };
+    lmState.sites.add('sit_a');
+    try {
+      expect(await hiddenFor()).toBe(false);
+      noLoadManagementRead.add('usr_000000000002');
+      expect(await hiddenFor()).toBe(true);
+      // The reset answers the same default.
+      const reset = await send('DELETE', otherToken);
+      expect(
+        (reset.json().layout.charts as Array<{ id: string; hidden: boolean }>).find(
+          (c) => c.id === 'chart.loadManagement',
+        )?.hidden,
+      ).toBe(true);
+    } finally {
+      noLoadManagementRead.clear();
       lmState.sites.clear();
     }
   });

@@ -246,6 +246,21 @@ describe('collectFeatureMetrics', () => {
     expect((await series(m.invoiceIssueProblemsLastHour, 'kind'))['rules_missing']).toBe(0);
   });
 
+  it('exports an unknown e-invoice failure reason as other, never its stored text', async () => {
+    answer([
+      [
+        'FROM invoice_einvoice_failures',
+        [
+          { reason: 'INV-2026-0001 failed', count: 2 },
+          { reason: 'seller_email', count: 1 },
+          { reason: 'buyer@example.com', count: 4 },
+        ],
+      ],
+    ]);
+    await collectFeatureMetrics();
+    expect(await series(m.einvoicesFailing, 'reason')).toEqual({ other: 6, seller_email: 1 });
+  });
+
   it('counts load managed stations by limit status and those waiting long for a reading', async () => {
     const now = Date.now();
     const issue = (state: string, severity: string) => ({ state, severity });

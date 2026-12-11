@@ -2036,16 +2036,28 @@ CREATE TABLE IF NOT EXISTS "driver_legal_acceptances" (
   "ip_address" varchar(64),
   "user_agent" varchar(255),
   "accepted_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "uq_driver_legal_acceptances_driver_version_kind" UNIQUE ("driver_id", "version_id", "kind")
+  "answers_round" integer DEFAULT 0 NOT NULL,
+  CONSTRAINT "uq_driver_legal_acceptances_driver_version_kind_round" UNIQUE ("driver_id", "version_id", "kind", "answers_round")
 );
 --> statement-breakpoint
--- One answer per driver, version and kind: a driver who acknowledged a version
--- agrees to it again with a second row once its requirement becomes Accept (OD-10).
+-- Which round of a driver's legal answers counts. A password reset that takes
+-- back an unverified address starts a new round: the answers given before it
+-- (by whoever registered with the address) stay as evidence but no longer
+-- count, and the owner answers again.
+ALTER TABLE "drivers" ADD COLUMN IF NOT EXISTS "legal_answers_round" integer DEFAULT 0 NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "driver_legal_acceptances" ADD COLUMN IF NOT EXISTS "answers_round" integer DEFAULT 0 NOT NULL;
+--> statement-breakpoint
+-- One answer per driver, version, kind and round: a driver who acknowledged a
+-- version agrees to it again with a second row once its requirement becomes
+-- Accept (OD-10), and a new round answers a version again.
 ALTER TABLE "driver_legal_acceptances" DROP CONSTRAINT IF EXISTS "uq_driver_legal_acceptances_driver_version";
 --> statement-breakpoint
+ALTER TABLE "driver_legal_acceptances" DROP CONSTRAINT IF EXISTS "uq_driver_legal_acceptances_driver_version_kind";
+--> statement-breakpoint
 DO $$ BEGIN
-  ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "uq_driver_legal_acceptances_driver_version_kind"
-    UNIQUE ("driver_id", "version_id", "kind");
+  ALTER TABLE "driver_legal_acceptances" ADD CONSTRAINT "uq_driver_legal_acceptances_driver_version_kind_round"
+    UNIQUE ("driver_id", "version_id", "kind", "answers_round");
 EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL;
 END $$;
 --> statement-breakpoint
@@ -2335,4 +2347,9 @@ ON CONFLICT DO NOTHING;
 -- cleanup ends such an update as Rejected (CommandTimeout) once no status
 -- report arrived within the grace, so its firmware campaign can complete.
 ALTER TABLE "firmware_updates" ADD COLUMN IF NOT EXISTS "command_timed_out_at" timestamp with time zone;
+--> statement-breakpoint
+-- The worker's sweep of those updates (every 5 minutes) reads only the open
+-- unanswered ones, so a partial index keeps it off the full table.
+CREATE INDEX IF NOT EXISTS "idx_firmware_updates_command_timed_out_open" ON "firmware_updates" ("command_timed_out_at")
+  WHERE "command_timed_out_at" IS NOT NULL AND "status" IS NULL;
 -- end of firmware command timeout block

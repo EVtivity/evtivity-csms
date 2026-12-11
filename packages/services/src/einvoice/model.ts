@@ -9,6 +9,7 @@ import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-doc
 import { INVOICE_LABELS, describeLineItem } from '../invoice-labels.js';
 import type { InvoiceRenderDetail } from '../invoice-layout-renderer.js';
 import type { InvoiceSnapshotData } from '../invoice-snapshot.js';
+import type { EInvoiceModelProblem } from './model-problems.js';
 
 /**
  * The EN 16931 business terms (BT) of an issued invoice, built only from its
@@ -382,23 +383,7 @@ export function buildEInvoiceModel(input: EInvoiceModelInput): EInvoiceModel {
   };
 }
 
-export type EInvoiceModelProblem =
-  | 'seller_country_code'
-  | 'seller_address'
-  | 'seller_tax_id'
-  | 'seller_email'
-  | 'seller_phone'
-  | 'buyer_country_code'
-  | 'buyer_address'
-  | 'buyer_email'
-  | 'buyer_vat_id'
-  | 'seller_endpoint'
-  | 'buyer_endpoint'
-  | 'buyer_legal_id'
-  | 'tax_category'
-  | 'exemption_reason'
-  | 'no_lines'
-  | 'totals_mismatch';
+export type { EInvoiceModelProblem } from './model-problems.js';
 
 const XRECHNUNG: ReadonlySet<EInvoiceFormat> = new Set(['xrechnung_cii', 'xrechnung_ubl']);
 

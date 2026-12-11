@@ -756,6 +756,33 @@ export function emailTextFromHtml(html: string): string {
 }
 
 /**
+ * The nodemailer transport options of every SMTP send, the test route's
+ * included. Connect, greeting and send are capped at 10 s each, so a
+ * black-holed or foreign server cannot stall a send.
+ */
+export function smtpTransportOptions(
+  config: Pick<SmtpConfig, 'host' | 'port' | 'username' | 'password'>,
+): {
+  host: string;
+  port: number;
+  secure: boolean;
+  auth: { user: string; pass: string } | undefined;
+  connectionTimeout: number;
+  greetingTimeout: number;
+  socketTimeout: number;
+} {
+  return {
+    host: config.host,
+    port: config.port,
+    secure: config.port === 465,
+    auth: config.username !== '' ? { user: config.username, pass: config.password } : undefined,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 10_000,
+  };
+}
+
+/**
  * Sends one email. With `html`, the text/plain part is derived from it
  * (`emailTextFromHtml`), because the rendered email `body` is the HTML
  * template; without `html`, `body` is the plain text.
@@ -769,19 +796,7 @@ export async function sendEmail(
   attachments?: EmailAttachment[],
 ): Promise<boolean> {
   try {
-    // Cap connect/greeting/send to 10s each so a black-holed SMTP server
-    // can't stall the dispatcher chain. Matches the 10s timeout in
-    // sendSms (Twilio) and sendWebhook so all three channels degrade
-    // uniformly under upstream latency.
-    const transport = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.port === 465,
-      auth: config.username !== '' ? { user: config.username, pass: config.password } : undefined,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 10_000,
-    });
+    const transport = nodemailer.createTransport(smtpTransportOptions(config));
     await transport.sendMail({
       from: config.from,
       to,

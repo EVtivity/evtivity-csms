@@ -265,21 +265,21 @@ describe('Settings routes', () => {
   });
 
   it('GET /v1/settings/:key returns 401 without auth', async () => {
-    const response = await app.inject({ method: 'GET', url: '/settings/smtp.host' });
+    const response = await app.inject({ method: 'GET', url: '/settings/twilio.fromNumber' });
     expect(response.statusCode).toBe(401);
   });
 
   it('PATCH /v1/settings/:key returns 401 without auth', async () => {
     const response = await app.inject({
       method: 'PATCH',
-      url: '/settings/smtp.host',
+      url: '/settings/twilio.fromNumber',
       payload: { value: 'localhost' },
     });
     expect(response.statusCode).toBe(401);
   });
 
   it('DELETE /v1/settings/:key returns 401 without auth', async () => {
-    const response = await app.inject({ method: 'DELETE', url: '/settings/smtp.host' });
+    const response = await app.inject({ method: 'DELETE', url: '/settings/twilio.fromNumber' });
     expect(response.statusCode).toBe(401);
   });
 
@@ -380,15 +380,15 @@ describe('Settings routes', () => {
   });
 
   it('GET /v1/settings/:key returns a single setting', async () => {
-    setupDbResults([{ key: 'smtp.host', value: 'mail.example.com' }]);
+    setupDbResults([{ key: 'twilio.fromNumber', value: 'mail.example.com' }]);
     const response = await app.inject({
       method: 'GET',
-      url: '/settings/smtp.host',
+      url: '/settings/twilio.fromNumber',
       headers: { authorization: `Bearer ${token}` },
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(body.key).toBe('smtp.host');
+    expect(body.key).toBe('twilio.fromNumber');
     expect(body.value).toBe('mail.example.com');
   });
 
@@ -407,18 +407,18 @@ describe('Settings routes', () => {
   it('PATCH /v1/settings/:key updates a setting', async () => {
     // 1: before SELECT, 2: UPDATE returning
     setupDbResults(
-      [{ key: 'smtp.host', value: 'oldhost' }],
-      [{ key: 'smtp.host', value: '"newhost"' }],
+      [{ key: 'twilio.fromNumber', value: 'oldhost' }],
+      [{ key: 'twilio.fromNumber', value: '"newhost"' }],
     );
     const response = await app.inject({
       method: 'PATCH',
-      url: '/settings/smtp.host',
+      url: '/settings/twilio.fromNumber',
       headers: { authorization: `Bearer ${token}` },
       payload: { value: 'newhost' },
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(body.key).toBe('smtp.host');
+    expect(body.key).toBe('twilio.fromNumber');
   });
 
   it('PATCH /v1/settings/:key returns 404 when setting does not exist', async () => {
@@ -1077,12 +1077,12 @@ describe('Settings routes', () => {
     expect(requestStationMessageRepush).not.toHaveBeenCalled();
   });
 
-  it('PUT /v1/settings/smtp.host does not re-render station screens', async () => {
+  it('PUT /v1/settings/twilio.fromNumber does not re-render station screens', async () => {
     vi.mocked(requestStationMessageRepush).mockClear();
-    setupDbResults([], [{ key: 'smtp.host', value: 'mail.example.com' }]);
+    setupDbResults([], [{ key: 'twilio.fromNumber', value: 'mail.example.com' }]);
     const response = await app.inject({
       method: 'PUT',
-      url: '/settings/smtp.host',
+      url: '/settings/twilio.fromNumber',
       headers: { authorization: `Bearer ${token}` },
       payload: { value: 'mail.example.com' },
     });
@@ -1165,11 +1165,11 @@ describe('Settings routes', () => {
     expect(clearPaymentCaches).toHaveBeenCalledTimes(1);
   });
 
-  it('PUT /v1/settings/smtp.host does not clear the payment caches', async () => {
-    setupDbResults([], [{ key: 'smtp.host', value: 'mail.example.com' }]);
+  it('PUT /v1/settings/twilio.fromNumber does not clear the payment caches', async () => {
+    setupDbResults([], [{ key: 'twilio.fromNumber', value: 'mail.example.com' }]);
     const response = await app.inject({
       method: 'PUT',
-      url: '/settings/smtp.host',
+      url: '/settings/twilio.fromNumber',
       headers: { authorization: `Bearer ${token}` },
       payload: { value: 'mail.example.com' },
     });
@@ -1440,15 +1440,15 @@ describe('Settings routes', () => {
   });
 
   it('DELETE /v1/settings/:key deletes a setting', async () => {
-    setupDbResults([{ key: 'smtp.host', value: 'mail.example.com' }]);
+    setupDbResults([{ key: 'twilio.fromNumber', value: 'mail.example.com' }]);
     const response = await app.inject({
       method: 'DELETE',
-      url: '/settings/smtp.host',
+      url: '/settings/twilio.fromNumber',
       headers: { authorization: `Bearer ${token}` },
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(body.key).toBe('smtp.host');
+    expect(body.key).toBe('twilio.fromNumber');
   });
 
   it('DELETE /v1/settings/:key returns 404 when not found', async () => {

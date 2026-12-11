@@ -7,7 +7,7 @@
 // sessions only (no API keys) and no audit row. Every write goes through the
 // one writer in `@evtivity/database` (`lib/dashboard-layout.ts`).
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   anyLoadManagementSite,
@@ -28,7 +28,7 @@ import {
   type DashboardLayoutAudience,
 } from '@evtivity/lib/dashboard-layout';
 import type { JwtPayload } from '../plugins/auth.js';
-import { selfService } from '../middleware/rbac.js';
+import { requestHasPermission, selfService } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { isFleetUser } from '../lib/fleet-scope.js';
 import { siteInScope } from '../lib/site-scope.js';
@@ -107,17 +107,23 @@ type LayoutReplyItem = DashboardLayout['charts'][number] & { siteUnavailable?: t
  * the Fleets feature is off no fleet item is in any layout. A user with a site
  * that has load management on sees the load management chart by default.
  */
-async function layoutAudience(userId: string): Promise<DashboardLayoutAudience> {
+async function layoutAudience(request: FastifyRequest): Promise<DashboardLayoutAudience> {
+  const { userId } = request.user as JwtPayload;
   const [fleetUser, fleetsEnabled, loadManagementSites] = await Promise.all([
     isFleetUser(userId),
     isFleetEnabled(),
-    hasLoadManagementSite(userId),
+    hasLoadManagementSite(request, userId),
   ]);
   return { fleetUser, fleetsEnabled, loadManagementSites };
 }
 
-/** A site of the user has load management on. */
-async function hasLoadManagementSite(userId: string): Promise<boolean> {
+/**
+ * The user may read load management (the chart's data route needs it) and a
+ * site of the user has it on. Without the permission nothing about the sites
+ * is read, so the flag tells nothing.
+ */
+async function hasLoadManagementSite(request: FastifyRequest, userId: string): Promise<boolean> {
+  if (!(await requestHasPermission(request, 'loadManagement:read'))) return false;
   return anyLoadManagementSite(await getUserSiteIds(userId));
 }
 
@@ -169,7 +175,7 @@ export function userDashboardLayoutRoutes(app: FastifyInstance): void {
     async (request) => {
       const { userId } = request.user as JwtPayload;
       const stored = await getUserDashboardLayout(userId);
-      const audience = await layoutAudience(userId);
+      const audience = await layoutAudience(request);
       return {
         layout: await scopedLayout(userId, resolveDashboardLayout(stored, audience)),
         customized: stored != null,
@@ -202,7 +208,7 @@ export function userDashboardLayoutRoutes(app: FastifyInstance): void {
         return res.status(400).send({ error: problem, code: ERROR_CODES.VALIDATION_ERROR });
       }
       // Stored with the fleet items while Fleets is off, so they keep their place.
-      const audience = await layoutAudience(userId);
+      const audience = await layoutAudience(request);
       const layout = resolveDashboardLayout(request.body, { ...audience, fleetsEnabled: true });
       const allowed = await accessibleSites(userId, layout);
       // A site outside the user's scope answers like a missing one.
@@ -232,7 +238,7 @@ export function userDashboardLayoutRoutes(app: FastifyInstance): void {
     async (request) => {
       const { userId } = request.user as JwtPayload;
       await deleteUserDashboardLayout(userId);
-      return { layout: defaultDashboardLayout(await layoutAudience(userId)), customized: false };
+      return { layout: defaultDashboardLayout(await layoutAudience(request)), customized: false };
     },
   );
 }

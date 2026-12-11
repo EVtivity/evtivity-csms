@@ -1,7 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { readCappedBody, ResponseTooLargeError } from './read-capped-body.js';
+
 const VERIFY_URL = 'https://www.google.com/recaptcha/api/siteverify';
+
+/** Largest verify reply read; a real one is a few hundred bytes. */
+export const RECAPTCHA_MAX_REPLY_BYTES = 16 * 1024;
 
 export interface RecaptchaResult {
   success: boolean;
@@ -46,7 +51,17 @@ export async function verifyRecaptcha(
     return { success: false, score: 0, errorCodes: [`HTTP ${String(res.status)}`] };
   }
 
-  const data = (await res.json()) as {
+  let body: Buffer;
+  try {
+    body = await readCappedBody(res, RECAPTCHA_MAX_REPLY_BYTES);
+  } catch (err) {
+    // An oversized reply is refused like a failed check, never read whole.
+    if (err instanceof ResponseTooLargeError) {
+      return { success: false, score: 0, errorCodes: ['response-too-large'] };
+    }
+    throw err;
+  }
+  const data = JSON.parse(body.toString('utf8')) as {
     success: boolean;
     score?: number;
     action?: string;

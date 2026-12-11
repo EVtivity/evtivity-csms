@@ -12,6 +12,7 @@ import {
 import {
   CommandQueueTimeoutError,
   CommandReplacedError,
+  CommandReplyLostError,
   CommandTimeoutError,
 } from '../server/message-correlator.js';
 import { Ocpp201CommandError } from '../server/ocpp201/to-ocpp201.js';
@@ -1553,6 +1554,59 @@ describe('CommandListener', () => {
           request: { requestId: 10, firmware: { location: 'https://fw' } },
           timedOut: true,
         },
+      }),
+    );
+  });
+
+  it.each([
+    ['UpdateFirmware', new CommandReplyLostError('Connection closed', 'connection_closed')],
+    ['SignedUpdateFirmware', new CommandReplyLostError('Connection closed', 'connection_closed')],
+    [
+      'UpdateFirmware',
+      new CommandReplyLostError(
+        'Invalid CALLRESULT for UpdateFirmware: response payload failed schema validation',
+        'invalid_reply',
+      ),
+    ],
+  ])(
+    'reports a sent %s whose reply was lost (%s) as timed out, not as failed',
+    async (action, err) => {
+      dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(err);
+      await createAndStart();
+      const payload = { requestId: 11, firmware: { location: 'https://fw' } };
+      subscribeHandler!(
+        JSON.stringify({ commandId: 'cmd-fw-lost', stationId: 'CS-001', action, payload }),
+      );
+      await new Promise((r) => setTimeout(r, 10));
+
+      // The station may have received it: the update stays open for its reports.
+      expect(eventBus.publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'command.UpdateFirmware',
+          payload: { request: payload, timedOut: true },
+        }),
+      );
+    },
+  );
+
+  it('ends an UpdateFirmware dropped from the queue on close (never sent) as failed', async () => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(new Error('Connection closed'));
+    await createAndStart();
+    const payload = { requestId: 12, firmware: { location: 'https://fw' } };
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-fw-q',
+        stationId: 'CS-001',
+        action: 'UpdateFirmware',
+        payload,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'command.UpdateFirmware',
+        payload: { request: payload, error: 'Connection closed' },
       }),
     );
   });

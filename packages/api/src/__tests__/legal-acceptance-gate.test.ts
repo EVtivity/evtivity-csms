@@ -39,9 +39,14 @@ describe('legal acceptance gate', () => {
       ['GET', '/v1/portal/driver/account/deletion'],
       ['POST', '/v1/portal/driver/account/delete'],
       ['GET', '/v1/portal/driver/account/export'],
+      ['POST', '/v1/portal/driver/account/export'],
       ['POST', '/v1/portal/driver/mfa/factor-proof'],
       ['POST', '/v1/portal/legal'],
       ['GET', '/v1/portal/driver/account/delete'],
+      ['GET', '/v1/portal/chargers/sessions/active'],
+      ['POST', '/v1/portal/chargers/sessions/:sessionId/stop'],
+      ['DELETE', '/v1/portal/reservations/:id'],
+      ['POST', '/v1/portal/reservations/:id'],
     ] as const) {
       app.route({
         method,
@@ -101,7 +106,12 @@ describe('legal acceptance gate', () => {
       ['GET', '/v1/portal/driver/account/deletion'],
       ['POST', '/v1/portal/driver/account/delete'],
       ['GET', '/v1/portal/driver/account/export'],
+      ['POST', '/v1/portal/driver/account/export'],
       ['POST', '/v1/portal/driver/mfa/factor-proof'],
+      // PP23-L1: a driver who owes can still end what they started.
+      ['GET', '/v1/portal/chargers/sessions/active'],
+      ['POST', '/v1/portal/chargers/sessions/ses_1/stop'],
+      ['DELETE', '/v1/portal/reservations/rsv_1'],
     ] as const) {
       expect(await rejection(method, url)).toBeNull();
     }
@@ -129,6 +139,9 @@ describe('legal acceptance gate', () => {
     expect(await rejection('GET', '/v1/portal/driver/account/delete')).toMatchObject({
       status: 403,
     });
-    expect(gate.LEGAL_GATE_ALLOWED_ROUTES.size).toBe(10);
+    expect(await rejection('POST', '/v1/portal/reservations/rsv_1')).toMatchObject({
+      status: 403,
+    });
+    expect(gate.LEGAL_GATE_ALLOWED_ROUTES.size).toBe(14);
   });
 });

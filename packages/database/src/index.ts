@@ -105,6 +105,7 @@ export {
   legalVersionAcceptanceCounts,
   seedDemoDriverLegalAcceptances,
   LegalDocumentVersionStaleError,
+  LegalAcceptanceSessionEndedError,
   LegalAcceptanceRequiredError,
 } from './lib/legal-acceptances.js';
 export type {

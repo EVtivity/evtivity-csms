@@ -116,6 +116,7 @@ import {
   isOcpp21,
   isOcpp2x,
   LIVENESS_WRITE_INTERVAL_SECONDS,
+  OCPP_COMMAND_TIMEOUT_MS,
 } from '@evtivity/lib';
 import {
   OCPP_NOTIFICATION_EVENT_TYPES,
@@ -3810,6 +3811,28 @@ export function registerProjections(
           updated_at = now()
       `;
     } else {
+      // A version-native 1.6 report carries no requestId: one that arrived
+      // before this command's result found no open row and recorded the
+      // update on its own row. That row is this command's update: it takes the
+      // command's URL instead of a second open row beside it (which a timeout
+      // would mark and the sweep would end while the station runs it). Only a
+      // report since the command could have been sent counts (the send wait
+      // behind an outstanding CALL plus the reply wait).
+      const adopted = await sql`
+        UPDATE firmware_updates
+        SET firmware_url = ${firmwareUrl}, retrieve_date_time = ${retrieveDateTime}, updated_at = now()
+        WHERE id = (
+          SELECT id FROM firmware_updates
+          WHERE station_id = ${stationUuid}
+            AND request_id IS NULL
+            AND firmware_url = 'unknown'
+            AND status IS NOT NULL
+            AND initiated_at >= now() - make_interval(secs => ${(2 * OCPP_COMMAND_TIMEOUT_MS) / 1000})
+          ORDER BY initiated_at DESC, id DESC
+          LIMIT 1
+        )
+      `;
+      if (adopted.count > 0) return;
       await sql`
         INSERT INTO firmware_updates (station_id, request_id, firmware_url, retrieve_date_time, initiated_at)
         VALUES (${stationUuid}, ${requestId}, ${firmwareUrl}, ${retrieveDateTime}, now())

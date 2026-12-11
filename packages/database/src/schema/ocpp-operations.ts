@@ -226,6 +226,10 @@ export const firmwareUpdates = pgTable(
       .on(table.stationId, table.requestId)
       .where(sql`request_id IS NOT NULL`),
     index('idx_firmware_updates_status').on(table.status),
+    // The worker's firmware timeout sweep reads only the open unanswered updates.
+    index('idx_firmware_updates_command_timed_out_open')
+      .on(table.commandTimedOutAt)
+      .where(sql`command_timed_out_at IS NOT NULL AND status IS NULL`),
   ],
 );
 

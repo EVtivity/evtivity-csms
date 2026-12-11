@@ -1265,7 +1265,8 @@ function actionRoute(
         const { idToken, tokenType } = params as { idToken?: string; tokenType?: string };
         if (typeof idToken === 'string' && idToken !== '') {
           const type = isOcpp2x(station.ocppProtocol) ? (tokenType ?? 'ISO14443') : null;
-          if (await tokenHasActiveSession(idToken, type)) {
+          const { userId: callerId } = request.user as JwtPayload;
+          if (await tokenHasActiveSession(idToken, type, await getUserSiteIds(callerId))) {
             return reply.status(409).send({
               error: 'This RFID card already has an active charging session',
               code: 'TOKEN_ALREADY_CHARGING',

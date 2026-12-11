@@ -7,6 +7,7 @@ import {
   acceptLegalDocumentVersion,
   getCurrentLegalVersions,
   LegalDocumentNotFoundError,
+  LegalAcceptanceSessionEndedError,
   LegalDocumentVersionStaleError,
   listDriverLegalAcceptances,
   owedLegalDocumentsForDriver,
@@ -231,7 +232,8 @@ export function portalLegalRoutes(app: FastifyInstance): void {
         ]);
         return {
           documents: [...map.values()].map((doc) => {
-            const newest = answers.find((a) => a.documentKey === doc.key);
+            // Answers of an earlier round (before a reclaimed address) no longer count.
+            const newest = answers.find((a) => a.counts && a.documentKey === doc.key);
             return {
               key: doc.key,
               type: doc.key,
@@ -284,6 +286,9 @@ export function portalLegalRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(acceptResponse),
           400: errorWith('Invalid body', [ERROR_CODES.VALIDATION_ERROR]),
+          401: errorWith('The session ended before the answer was recorded', [
+            ERROR_CODES.UNAUTHORIZED,
+          ]),
           404: errorWith('No active document has the key', [ERROR_CODES.LEGAL_DOCUMENT_NOT_FOUND]),
           409: {
             ...errorResponse,
@@ -314,6 +319,7 @@ export function portalLegalRoutes(app: FastifyInstance): void {
             userAgent: request.headers['user-agent'] ?? null,
           },
           actor: { actor: 'driver', actorDriverId: driverId },
+          sessionVersion: (request.user as DriverJwtPayload).sv ?? 0,
         });
         return {
           documentKey,
@@ -329,6 +335,10 @@ export function portalLegalRoutes(app: FastifyInstance): void {
           await reply
             .status(404)
             .send({ error: 'Legal document not found', code: 'LEGAL_DOCUMENT_NOT_FOUND' });
+          return;
+        }
+        if (err instanceof LegalAcceptanceSessionEndedError) {
+          await reply.status(401).send({ error: 'Session ended', code: 'UNAUTHORIZED' });
           return;
         }
         if (!(err instanceof LegalDocumentVersionStaleError)) throw err;

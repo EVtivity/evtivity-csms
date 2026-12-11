@@ -615,6 +615,7 @@ describe('legal document routes', () => {
           ipAddress: '203.0.113.7',
           userAgent: 'Mozilla/5.0',
           acceptedAt: PUBLISHED,
+          counts: true,
         },
       ]);
     });
