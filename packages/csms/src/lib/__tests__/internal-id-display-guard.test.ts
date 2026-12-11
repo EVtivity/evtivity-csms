@@ -26,6 +26,7 @@ const ALLOWED = new Set([
   // OCPP station ids (the id the station connects with), the name operators use.
   'components/MatchingStationsCard.tsx:station.stationId',
   'components/load-management/CircuitStationTable.tsx:station.stationId',
+  'components/dashboard/LoadManagementWidget.tsx:station.stationId',
   'components/reports/NeviComplianceTab.tsx:station.stationId',
   'pages/MaintenanceEventStations.tsx:r.stationOcppId',
   'components/charts/SecurityEventsCard.tsx:row.stationId',
