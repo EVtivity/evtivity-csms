@@ -26,6 +26,7 @@ import {
   FIRMWARE_STATUS_TO_CAMPAIGN_STATION,
   applyFirmwareCampaignStationStatus,
   rejectFirmwareUpdate,
+  markFirmwareUpdateTimedOut,
   failCanceledFirmwareCampaignUpdates,
   dispatchPendingFirmwareCampaigns,
   stationAuditLog,
@@ -3819,8 +3820,16 @@ export function registerProjections(
     // RevokedCertificate) or a command error never starts, so no status
     // notification follows: the update ends as Rejected and its campaign
     // station fails, so the campaign can complete. A timeout is left open,
-    // since the station may have accepted and will report with this requestId.
+    // since the station may have accepted and will report with this requestId:
+    // its time is recorded and the worker ends the update when no report came
+    // within the grace (failTimedOutFirmwareUpdates).
+    // A version-native 1.6 UpdateFirmware has no requestId: its timeout marks the station's
+    // newest open update without one, which the insert above wrote.
     // AcceptedCanceled cancels the update the station was running (L01.FR.24).
+    if (event.payload.timedOut === true) {
+      await markFirmwareUpdateTimedOut(sql, { stationUuid, requestId });
+      return;
+    }
     if (requestId == null) return;
     const response = event.payload.response as Record<string, unknown> | undefined;
     const commandError = event.payload.error as string | undefined;

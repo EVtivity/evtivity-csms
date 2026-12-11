@@ -465,6 +465,65 @@
     "last60d": "60天",
     "custom": "自訂",
     "siteMap": "充電站地圖",
+    "loadManagement": {
+      "title": "負載管理",
+      "info": "每個啟用負載管理的充電站，取自其負載管理週期在每次傳送後儲存的狀態：充電樁限值是否生效、負載管理在等待什麼以及哪些需要處理。",
+      "drawOfCapacity": "用電 {{draw}} kW / {{capacity}} kW",
+      "overCapacity": "超出容量",
+      "noSites": "沒有充電站啟用負載管理。請在充電站的負載管理分頁中啟用。",
+      "openSites": "開啟充電站",
+      "verdictRed_one": "{{count}} 個充電站需要關注",
+      "verdictRed_other": "{{count}} 個充電站需要關注",
+      "verdictRedStations_one": "{{count}} 個充電樁需要處理。",
+      "verdictRedStations_other": "{{count}} 個充電樁需要處理。",
+      "verdictWaitingStations_one": "{{count}} 個充電樁正在等待。",
+      "verdictWaitingStations_other": "{{count}} 個充電樁正在等待。",
+      "verdictYellow_one": "{{count}} 個充電樁正在等待",
+      "verdictYellow_other": "{{count}} 個充電樁正在等待",
+      "verdictYellowBody": "負載管理正在等待回覆或讀數。目前沒有問題。",
+      "verdictGreen": "所有充電站均在限值內運作",
+      "verdictGreenBody": "所有充電樁限值均已生效。",
+      "legend": {
+        "in_force": "綠色：限值已生效",
+        "waiting": "黃色：等待中，目前沒有問題",
+        "wrong": "紅色：需要處理"
+      },
+      "filterGroup": "依顏色劃分的充電樁。選擇一種顏色，僅顯示有該顏色充電樁的充電站。",
+      "count": {
+        "in_force": "綠色",
+        "waiting": "黃色",
+        "wrong": "紅色"
+      },
+      "stackLabel": "{{total}} 個充電樁中 {{green}} 個綠色、{{yellow}} 個黃色、{{red}} 個紅色",
+      "totalsStations_one": "{{sites}} 個充電站上的 {{stations}} 個負載管理充電樁",
+      "totalsStations_other": "{{sites}} 個充電站上的 {{stations}} 個負載管理充電樁",
+      "totalDraw": "總用電 {{draw}} kW / {{capacity}} kW",
+      "percentFree": "{{percent}}% 空閒",
+      "pillRed_one": "{{count}} 個紅色",
+      "pillRed_other": "{{count}} 個紅色",
+      "pillWaiting_one": "{{count}} 個等待",
+      "pillWaiting_other": "{{count}} 個等待",
+      "pillInForce": "全部生效",
+      "noHealthYet": "負載管理尚未檢查此充電站。",
+      "allHold_one": "{{stations}} 個充電樁保持其限值。",
+      "allHold_other": "全部 {{stations}} 個充電樁保持其限值。",
+      "moreIssues_one": "負載管理中還有 {{more}} 個",
+      "moreIssues_other": "負載管理中還有 {{more}} 個",
+      "sitesWorstFirst": "充電站，最差優先",
+      "previousSites": "上一組充電站",
+      "nextSites": "下一組充電站",
+      "sitesLabel": "啟用負載管理的充電站",
+      "needsAction": "需要處理",
+      "needsActionNone": "沒有充電樁需要處理。",
+      "columns": {
+        "station": "充電樁",
+        "site": "充電站",
+        "problem": "問題"
+      },
+      "openStation": "開啟充電樁",
+      "needsActionCapped": "顯示需要處理的 {{total}} 個充電樁中的前 {{shown}} 個。",
+      "filterEmpty": "沒有充電站有此顏色的充電樁。"
+    },
     "siteLayout": {
       "title": "充電站佈局",
       "info": "一個充電站停車場和充電樁的唯讀 3D 檢視。點選充電樁查看詳細資料。請在充電站的佈局分頁中變更佈局。",
@@ -6259,6 +6318,67 @@
     "noDriverCards": "該駕駛員沒有 RFID 卡。"
   },
   "loadManagement": {
+    "limitStatus": {
+      "inForce": "限值已生效",
+      "resetCause": "充電樁已重新啟動、其限值已被清除或設定已變更。",
+      "resetMeanwhile": "在此期間，負載管理按額定功率計算該充電樁，並重新傳送其限值。當充電樁接受其限值時結束。",
+      "over_limit": {
+        "label": "超出限值",
+        "summary": "此充電樁所在的電路、配電盤或變壓器目前用電超過其限值，且此充電樁的某個限值未生效。",
+        "meanwhile": "負載管理會記錄超限，並在此期間繼續傳送缺少的限值。當用電回到限值內且該部分下的所有限值重新生效時結束。"
+      },
+      "refused_retrying": {
+        "label": "限值被拒絕，正在重試",
+        "summary": "充電樁拒絕了其限值。",
+        "meanwhile": "負載管理為其預留功率，並在等待後重新傳送限值，等待時間加倍直至 5 分鐘。當充電樁接受限值時結束。"
+      },
+      "no_reply_retrying": {
+        "label": "無回應，正在重試",
+        "summary": "充電樁未及時回應其限值。",
+        "meanwhile": "在此期間，負載管理按新舊限值中較高者計算該站，並重新傳送限值。當充電樁接受限值時結束。"
+      },
+      "session_stop_refused": {
+        "label": "工作階段停止被拒絕",
+        "summary": "充電樁未停止一個在暫停時仍繼續充電的工作階段。",
+        "meanwhile": "在此期間，負載管理按額定功率計算該站，並重新傳送停止命令。當充電樁停止該工作階段時結束。"
+      },
+      "other_limit_found": {
+        "label": "發現其他限值",
+        "summary": "充電樁持有一個在負載管理之外設定的充電設定檔。",
+        "meanwhile": "在此期間，負載管理按額定功率計算該站。當該設定檔被移除時結束。"
+      },
+      "offline_power_kept": {
+        "label": "離線，功率已預留",
+        "summary": "充電樁處於離線狀態。",
+        "meanwhile": "在此期間，負載管理為其可能仍會使用的功率進行預留。當充電樁重新連線並接受其限值時結束。"
+      },
+      "may_exceed_limit": {
+        "label": "可能超出限值",
+        "summary": "由於此充電樁的某個限值未生效，如果充電樁按額定功率用電，其所在的電路、配電盤或變壓器可能超出其限值。",
+        "meanwhile": "在此期間，負載管理按額定功率計算該充電樁，並繼續傳送其限值。當該部分下的所有限值重新生效時結束。"
+      },
+      "waiting_for_reply": {
+        "label": "等待回應",
+        "summary": "充電樁尚未回應其最新限值。",
+        "meanwhile": "在此期間，負載管理按新舊限值中較高者計算該站。當充電樁回應時結束。"
+      },
+      "waiting_for_reading": {
+        "label": "等待讀數",
+        "summary": "充電樁已接受較低的限值。",
+        "meanwhile": "在此期間，負載管理按之前的限值計算該車輛。當電表讀數顯示車輛遵循該限值時結束。"
+      },
+      "raise_waiting": {
+        "countLabel": "等待其他充電樁",
+        "label": "等待 {{stations}}",
+        "summary": "此充電樁的更高限值正在等待 {{stations}} 的電表讀數。",
+        "meanwhile": "在此期間，負載管理保持其目前限值。當該讀數到達、那裡的工作階段結束或容量足以同時滿足兩者時結束。"
+      },
+      "held_for_limit_check": {
+        "label": "因限值檢查暫停",
+        "summary": "充電樁正在執行充電限值檢查。",
+        "meanwhile": "在此期間，負載管理不向其傳送限值，並為其預留功率。當檢查完成時結束。"
+      }
+    },
     "allocationStrategy": "分配策略",
     "equalShare": "均等分配",
     "priorityBased": "基於優先順序",
@@ -6319,8 +6439,6 @@
     "minPower": "最小功率 (kW)",
     "minPowerFor": "{{stationId}} 的最小功率",
     "limitUnit": "限值單位",
-    "limitReserved": "預留",
-    "limitReservedNote": "為此充電樁預留的功率，因為其限值尚未確認（離線、被拒絕或尚無回覆）。這不是傳送給充電樁的限值。",
     "balancingMode": "分配方式",
     "balancingModeFor": "{{stationId}} 的分配方式",
     "balancingModeStation": "充電樁分配一個限值",
@@ -6499,6 +6617,8 @@
       "measured_draw": "維持在其測得的功率"
     },
     "replyStates": {
+      "accepted_awaiting_reading": "已接受，正在等待讀數",
+      "not_sent_awaiting_reading": "未傳送：正在等待 {{stations}}",
       "accepted": "已接受",
       "rejected": "已拒絕",
       "not_sent": "未傳送",
@@ -6512,15 +6632,6 @@
     "unboundBreachStationLimit": "充電樁限值",
     "unboundBreachEvse": "EVSE {{evse}}",
     "unboundBreachLimit": "{{limit}}：{{reason}}",
-    "unboundBreachReason_late_answer": "未及時回應",
-    "unboundBreachReason_refused": "被充電樁拒絕",
-    "unboundBreachReason_limit_reset": "充電樁已重新啟動、設定檔已清除或設定已變更",
-    "unboundBreachReason_clear_not_answered": "清除先前限制的要求未獲回應",
-    "unboundBreachReason_stop_not_answered": "工作階段停止遭拒或未獲回應",
-    "unboundBreachReason_above_accepted_limit": "車輛充電高於已接受的限值",
-    "unboundBreachReason_never_sent": "尚未傳送",
-    "unboundBreachReason_foreign_profile": "在負載管理之外設定的充電設定檔",
-    "unboundBreachReason_unknown": "限值未確認",
     "runLimitCheck": "執行充電限制檢查",
     "limitCheckFor": "{{stationId}} 的充電限制檢查",
     "addStationLimitCheckNote": "在負載管理依賴充電樁之前，請先對其執行充電限制檢查，以便按充電樁遵循的形式傳送限制。",
@@ -6582,8 +6693,6 @@
     "evsesWithoutUnit": "未分配單元的 EVSE",
     "activeSession": "工作階段進行中",
     "activeSessionHint": "此充電樁正在進行充電工作階段。",
-    "refusalBackoff": "限值被拒絕，稍後重試",
-    "refusalBackoffHint": "此充電樁拒絕了最近的充電樁限值。負載管理會等待後再傳送（30 秒，每次加倍，最長 5 分鐘），在此期間為此充電樁預留功率。",
     "formula": {
       "capacityPanel": "可用持續功率 = 斷路器 x 電壓 x 相位係數 x 持續負載 (%)",
       "capacityCircuit": "可用持續功率 = 斷路器 x 迴路電壓 x 相位係數 x 持續負載 (%)",
@@ -6686,6 +6795,10 @@
       "carsHintDriver": "同時充電的模擬車輛數量：最多為模擬充電樁的 {{evses}} 個 EVSE 和該駕駛員的 {{cards}} 張有效 RFID 卡，因為每張 RFID 卡同一時間只為一輛車充電。",
       "reasonRealStations": "該充電站有非模擬充電樁。模擬只能在只有模擬充電樁的充電站執行。",
       "reasonRoamingPublished": "該充電站已發布給漫遊合作夥伴。請在漫遊位置頁面取消發布後再執行模擬。"
+    },
+    "breachReasons": {
+      "aboveAcceptedLimit": "車輛超出其限值",
+      "notSentYet": "限值尚未傳送"
     }
   },
   "ai": {

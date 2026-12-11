@@ -461,10 +461,14 @@ export {
   rejectFirmwareUpdate,
   failCanceledFirmwareCampaignUpdates,
   dropQueuedCampaignFirmwareUpdates,
+  markFirmwareUpdateTimedOut,
+  failTimedOutFirmwareUpdates,
 } from './lib/firmware-updates.js';
 export type {
   FirmwareCampaignStationStatus,
   CampaignStationUpdate,
+  FirmwareSql,
+  TimedOutFirmwareUpdate,
 } from './lib/firmware-updates.js';
 export {
   dispatchPendingFirmwareCampaigns,
@@ -510,6 +514,7 @@ export type { LoadManagementFence } from './lib/load-management-fence.js';
 export type {
   LoadAllocationEntryInput,
   LoadAllocationHeader,
+  LoadAllocationNotSent,
   LoadAllocationReply,
 } from './lib/load-allocation-log.js';
 export {
@@ -556,7 +561,11 @@ export type {
   UnitLoadBudgetView,
   UnitLoadBudgetReading,
 } from './lib/load-management-unit-budgets.js';
-export { parseUnboundBreach, recordUnboundBreach } from './lib/load-management-held-stations.js';
+export {
+  parseUnboundBreach,
+  recordSiteLimitHealth,
+  recordUnboundBreach,
+} from './lib/load-management-held-stations.js';
 export {
   currentSiteSimulationRun,
   finishExpiredSiteSimulationRuns,
@@ -1120,6 +1129,7 @@ export type {
 } from './lib/station-units.js';
 export {
   deleteUserDashboardLayout,
+  anyLoadManagementSite,
   existingDashboardSiteIds,
   getUserDashboardLayout,
   saveUserDashboardLayout,

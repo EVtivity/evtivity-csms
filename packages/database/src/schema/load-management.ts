@@ -22,7 +22,10 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { TRANSFORMER_KINDS } from '@evtivity/lib/load-allocation';
-import { LOAD_ALLOCATION_REASONS } from '@evtivity/lib/load-allocation-reasons';
+import {
+  LOAD_ALLOCATION_NOT_SENT_CAUSES,
+  LOAD_ALLOCATION_REASONS,
+} from '@evtivity/lib/load-allocation-reasons';
 import {
   ENERGY_ASSET_GRID_CHARGING,
   ENERGY_ASSET_TELEMETRY,
@@ -216,6 +219,7 @@ export const siteLoadManagement = pgTable(
     appliedAt: timestamp('applied_at', { withTimezone: true }),
     // The nodes charging stations no limit bounds put over their limit, and since when (I1).
     unboundBreach: jsonb('unbound_breach'),
+    limitHealth: jsonb('limit_health'),
     recomputeRequestedAt: timestamp('recompute_requested_at', { withTimezone: true }),
     // Raised by each holder of the site lock; a claim of an older holder writes and sends nothing.
     cycleFence: bigint('cycle_fence', { mode: 'number' }).notNull().default(0),
@@ -297,6 +301,8 @@ export const loadAllocationEntries = pgTable(
     reply: varchar('reply', { length: 10 }),
     repliedAt: timestamp('replied_at', { withTimezone: true }),
     refresh: boolean('refresh').notNull().default(false),
+    notSentCause: varchar('not_sent_cause', { length: 20 }),
+    awaitingReadingFrom: text('awaiting_reading_from').array(),
   },
   (table) => [
     index('idx_load_alloc_entries_site_created').on(table.siteId, table.createdAt),
@@ -316,6 +322,10 @@ export const loadAllocationEntries = pgTable(
     check(
       'load_allocation_entries_reply_check',
       sql`${table.reply} IS NULL OR ${table.reply} IN ('accepted', 'rejected', 'not_sent')`,
+    ),
+    check(
+      'load_allocation_entries_not_sent_cause_check',
+      sql`${table.notSentCause} IS NULL OR (${table.notSentCause} IN (${sql.raw(LOAD_ALLOCATION_NOT_SENT_CAUSES.map((c) => `'${c}'`).join(', '))}) AND ${table.reply} = 'not_sent')`,
     ),
   ],
 );

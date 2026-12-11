@@ -47,6 +47,7 @@ const MODULES: Record<string, string> = {
   'load-management-foreign-profiles.ts': 'reads profiles of other senders',
   'load-management-plan-bridge.ts': 'reads and clears depot plan profiles',
   'load-management-held-alert.ts': 'stores and alerts the recorded breach',
+  'load-management-health.ts': 'stores the site health snapshot after the send, decides nothing',
   'evse-limit-profiles.ts': 'builds EVSE profiles and parses their records',
   // The state model: one transition function and one counting rule over the
   // stored records (the rule file's "State reads"), guarded by load-limit-guard.

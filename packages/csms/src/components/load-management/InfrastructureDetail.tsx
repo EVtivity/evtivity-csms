@@ -41,6 +41,7 @@ import {
   findUnmanaged,
 } from './infrastructure-detail-tree';
 import { type PaneBadge, stationBadges } from './station-badges';
+import { StationLimitStatusBadge, StationLimitStatusMessage } from './StationLimitStatusBadge';
 
 export type { InfrastructureSelection } from './load-management-types';
 
@@ -390,10 +391,18 @@ export function InfrastructureDetail({
               {b.label}
             </Badge>
           ))}
+          {selectedStation != null && (
+            <StationLimitStatusBadge issues={selectedStation.limitStatus} />
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 empty:hidden">{actions}</div>
       </CardHeader>
-      <CardContent className="space-y-3">{body}</CardContent>
+      <CardContent className="space-y-3">
+        {selectedStation != null && (
+          <StationLimitStatusMessage issues={selectedStation.limitStatus} />
+        )}
+        {body}
+      </CardContent>
 
       <TransformerForm
         siteId={siteId}

@@ -8,6 +8,7 @@ import {
   isVdv463Enabled,
   operatorStationSql,
 } from '@evtivity/database';
+import { STATION_LIMIT_STATES, parseSiteLimitHealth } from '@evtivity/lib/station-limit-status';
 import { createLogger } from '@evtivity/lib';
 import {
   workerJobsLastHour,
@@ -20,6 +21,8 @@ import {
   loadManagementSitesSendFailed,
   loadManagementSupplyCreditKw,
   loadManagementEvseSessionsPaused,
+  loadManagementStationsByLimitStatus,
+  loadManagementStationsWaitingForReadingLong,
   loadAllocationEntriesLastHour,
   departuresScheduled,
   departureNoticesLastHour,
@@ -97,6 +100,7 @@ async function runFeatureCollection(): Promise<void> {
       replyRows,
       invoiceAlertRows,
       einvoiceFailureRows,
+      limitSiteRows,
     ] = await Promise.all([
       // idx_worker_job_logs_started_at serves the window.
       db.execute(sql`
@@ -246,6 +250,10 @@ async function runFeatureCollection(): Promise<void> {
         LEFT JOIN LATERAL unnest(f.problems) AS p(problem) ON true
         GROUP BY 1
       `),
+      // The station limit statuses: the health each cycle stored for its site.
+      db.execute(sql`
+        SELECT limit_health FROM site_load_management WHERE is_enabled = true
+      `),
     ]);
 
     // Reset first, so a label that no longer has rows drops out.
@@ -335,8 +343,39 @@ async function runFeatureCollection(): Promise<void> {
     for (const row of rows(einvoiceFailureRows)) {
       einvoicesFailing.set({ reason: String(row['reason']) }, num(row, 'count'));
     }
+    setStationLimitStatuses(limitSiteRows);
   } catch (err) {
     // fail-open: the gauges keep their previous values until the next tick.
     logger.error(err, 'Failed to collect feature metrics');
   }
+}
+
+/** A lowered limit no reading proves for this long raises the warning. */
+export const WAITING_FOR_READING_ALERT_MS = 15 * 60_000;
+
+/**
+ * The stations by limit status of every site with load management on, from
+ * the health snapshot its cycle stored after the send (`siteLimitHealth`, the
+ * derivation of the Load Management tab). A site without one counts nothing.
+ */
+function setStationLimitStatuses(siteRows: unknown): void {
+  const nowMs = Date.now();
+  const counts = new Map<string, number>([['in_force', 0]]);
+  for (const state of STATION_LIMIT_STATES) counts.set(state, 0);
+  let waitingLong = 0;
+  for (const site of rows(siteRows)) {
+    for (const station of parseSiteLimitHealth(site['limit_health'])?.stations ?? []) {
+      if (station.limitStatus.length === 0) {
+        counts.set('in_force', (counts.get('in_force') ?? 0) + 1);
+      }
+      for (const issue of station.limitStatus) {
+        counts.set(issue.state, (counts.get(issue.state) ?? 0) + 1);
+      }
+      const since = station.awaitingReadingSinceMs;
+      if (since != null && nowMs - since > WAITING_FOR_READING_ALERT_MS) waitingLong += 1;
+    }
+  }
+  loadManagementStationsByLimitStatus.reset();
+  for (const [status, count] of counts) loadManagementStationsByLimitStatus.set({ status }, count);
+  loadManagementStationsWaitingForReadingLong.set(waitingLong);
 }

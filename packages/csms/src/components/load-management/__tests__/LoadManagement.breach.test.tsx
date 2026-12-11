@@ -143,26 +143,29 @@ describe('LoadManagement unavoidable breach (I1)', () => {
       [...(lists[i]?.querySelectorAll('li') ?? [])].map((li) => li.textContent);
     // CS-9 first (natural order), its station limit and reason.
     expect(lines(0)).toEqual([
-      'loadManagement.unboundBreachLimit {"limit":"loadManagement.unboundBreachStationLimit","reason":"loadManagement.unboundBreachReason_foreign_profile"}',
+      'loadManagement.unboundBreachLimit {"limit":"loadManagement.unboundBreachStationLimit","reason":"loadManagement.limitStatus.other_limit_found.label"}',
     ]);
     // EM4-1: one line per EVSE in EVSE order, each with its own reason.
     expect(lines(1)).toEqual(
       [
-        [3, 'above_accepted_limit'],
-        [5, 'limit_reset'],
-        [6, 'refused'],
-        [7, 'never_sent'],
-        [8, 'clear_not_answered'],
-        [14, 'late_answer'],
+        // A car above its accepted limit and a limit never sent have their own labels.
+        [3, 'breachReasons.aboveAcceptedLimit'],
+        // A reset limit names the reboot, clear or settings change.
+        [5, 'limitStatus.resetCause'],
+        // The others are named by the shared station limit state.
+        [6, 'limitStatus.refused_retrying.label'],
+        [7, 'breachReasons.notSentYet'],
+        [8, 'limitStatus.no_reply_retrying.label'],
+        [14, 'limitStatus.no_reply_retrying.label'],
       ].map(
-        ([evse, reason]) =>
-          `loadManagement.unboundBreachLimit {"limit":"loadManagement.unboundBreachEvse {\\"evse\\":${String(evse)}}","reason":"loadManagement.unboundBreachReason_${String(reason)}"}`,
+        ([evse, key]) =>
+          `loadManagement.unboundBreachLimit {"limit":"loadManagement.unboundBreachEvse {\\"evse\\":${String(evse)}}","reason":"loadManagement.${String(key)}"}`,
       ),
     );
     expect(notice.textContent).not.toContain('cannot constrain');
   });
 
-  it('says the limit is not confirmed for a station without detail (an earlier API)', async () => {
+  it('says the limit is not sent yet for a station without detail (an earlier API)', async () => {
     apiMock.get.mockResolvedValue({
       config: { strategy: 'equal_share', isEnabled: true },
       hierarchy: [],
@@ -175,7 +178,7 @@ describe('LoadManagement unavoidable breach (I1)', () => {
     renderTab();
     const notice = await screen.findByTestId('unbound-breach');
     expect(within(notice).getByTestId('unbound-breach-limits').textContent).toBe(
-      'loadManagement.unboundBreachReason_unknown',
+      'loadManagement.breachReasons.notSentYet',
     );
   });
 

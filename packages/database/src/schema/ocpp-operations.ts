@@ -214,6 +214,8 @@ export const firmwareUpdates = pgTable(
     campaignId: text('campaign_id'),
     initiatedAt: timestamp('initiated_at', { withTimezone: true }).notNull(),
     lastStatusAt: timestamp('last_status_at', { withTimezone: true }),
+    // When the UpdateFirmware command went unanswered; the worker ends the update after a grace.
+    commandTimedOutAt: timestamp('command_timed_out_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

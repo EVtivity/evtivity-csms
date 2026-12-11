@@ -106,15 +106,23 @@ describe('PanelTree stations on a circuit', () => {
       },
     ] as Parameters<typeof PanelTree>[0]['hierarchy'];
     renderTree({ hierarchy });
-    const iconBefore = (label: string, kind: string): void => {
+    const iconBefore = (label: string, kind: string, named = false): void => {
       const name = screen.getByText(label);
       const icon = name.previousElementSibling;
-      expect(icon?.getAttribute('data-testid')).toBe(`tree-node-icon-${kind}`);
-      expect(icon?.getAttribute('aria-hidden')).toBe('true');
+      // A managed station icon carries its limit status in its color and shape, so it is named; the others are decoration.
+      expect(icon?.getAttribute('data-testid')).toBe(
+        named ? `tree-node-status-${kind}` : `tree-node-icon-${kind}`,
+      );
+      if (named) {
+        expect(icon?.getAttribute('role')).toBe('img');
+        expect(icon?.getAttribute('aria-label')).toBeTruthy();
+      } else {
+        expect(icon?.getAttribute('aria-hidden')).toBe('true');
+      }
     };
     iconBefore('Main Panel', 'panel');
     iconBefore('Circuit 1', 'circuit');
-    iconBefore('CS-ON', 'station');
+    iconBefore('CS-ON', 'station', true);
     iconBefore('HVAC', 'unmanaged');
     fireEvent.click(screen.getByRole('button', { name: 'loadManagement.unmanagedStations' }));
     iconBefore('CS-OFF', 'station');

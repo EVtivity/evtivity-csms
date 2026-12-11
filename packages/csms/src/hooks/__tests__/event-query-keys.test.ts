@@ -182,6 +182,7 @@ describe('getQueryKeysForEvent', () => {
     expect(hasKey(keys, ['sites', 'S-1', 'energy-history'])).toBe(true);
     expect(getQueryKeysForEvent(makeEvent('meter.values'))).toEqual([
       ['dashboard', 'financial-stats'],
+      ['dashboard', 'load-management'],
       ['dashboard', 'revenue-history'],
     ]);
   });
@@ -193,11 +194,20 @@ describe('getQueryKeysForEvent', () => {
     expect(hasKey(keys, ['reservation-fee-payments'])).toBe(true);
   });
 
-  it('load.updated needs a site', () => {
+  it('load.updated refreshes the dashboard chart and, with a site, its tab', () => {
     expect(getQueryKeysForEvent(makeEvent('load.updated', { siteId: 'S-1' }))).toEqual([
+      ['dashboard', 'load-management'],
       ['sites', 'S-1', 'load-management'],
     ]);
-    expect(getQueryKeysForEvent(makeEvent('load.updated'))).toEqual([]);
+    expect(getQueryKeysForEvent(makeEvent('load.updated'))).toEqual([
+      ['dashboard', 'load-management'],
+    ]);
+  });
+
+  it('station.status refreshes the dashboard load management chart', () => {
+    expect(
+      hasKey(getQueryKeysForEvent(makeEvent('station.status')), ['dashboard', 'load-management']),
+    ).toBe(true);
   });
 
   it('fleetCharging.updated refreshes the depot plan, its layout and the departure lists', () => {

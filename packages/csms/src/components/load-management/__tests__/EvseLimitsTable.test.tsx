@@ -352,3 +352,24 @@ describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
     expect(screen.queryByText('61.4 kW')).toBeNull();
   });
 });
+
+describe('the reasons while a lowered limit waits for a reading', () => {
+  it('names each EVSE whose lowered limit waits for a reading, and no other', () => {
+    renderTable({
+      ...STATION,
+      evseLimits: (STATION.evseLimits ?? []).map((l) =>
+        l.evseNumber === 2 ? { ...l, awaitingReading: true } : { ...l, awaitingReading: false },
+      ),
+    });
+    expect(screen.getByTestId('evse-limit-awaiting-reading-2').textContent).toBe(
+      'loadManagement.limitStatus.waiting_for_reading.label',
+    );
+    expect(screen.queryByTestId('evse-limit-awaiting-reading-1')).toBeNull();
+    expect(screen.queryByTestId('evse-limit-awaiting-reading-3')).toBeNull();
+  });
+
+  it('names no EVSE while no lowered limit waits for a reading', () => {
+    renderTable(STATION);
+    expect(screen.queryByText('loadManagement.limitStatus.waiting_for_reading.label')).toBeNull();
+  });
+});

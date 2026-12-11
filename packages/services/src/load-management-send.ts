@@ -14,7 +14,11 @@ import {
   recordAllocationEntryReply,
   writeLoadManagementRecords,
 } from '@evtivity/database';
-import type { LoadAllocationEntryInput, LoadAllocationHeader } from '@evtivity/database';
+import type {
+  LoadAllocationEntryInput,
+  LoadAllocationHeader,
+  LoadAllocationNotSent,
+} from '@evtivity/database';
 import { entriesAfterFailures } from './load-limit-failures.js';
 import {
   entriesForCuts,
@@ -1014,6 +1018,25 @@ export function stationRates(
 }
 
 /**
+ * Why each raise `runLimitSend` holds beside a lowered limit no reading proves
+ * yet was not sent, by command id: it waits for a reading from the stations
+ * `raiseWaitsFor` names for its station. Other held commands get no cause.
+ */
+export function heldRaiseNotSentCauses(
+  heldRaises: ReadonlyArray<{ stationDbId: string; commandId: string }>,
+  raiseWaitsFor: ReadonlyMap<string, readonly string[]> | undefined,
+): Map<string, LoadAllocationNotSent> {
+  const causes = new Map<string, LoadAllocationNotSent>();
+  for (const raise of heldRaises) {
+    const from = raiseWaitsFor?.get(raise.stationDbId) ?? [];
+    if (from.length > 0) {
+      causes.set(raise.commandId, { cause: 'awaiting_reading', awaitingReadingFrom: from });
+    }
+  }
+  return causes;
+}
+
+/**
  * The send pipeline of the safety spec: the first claim (fenced, row lock)
  * records the cuts as sends and logs every limit, after checking each cut
  * against the locked state; the cuts go out and the ones that lower a limit
@@ -1032,6 +1055,11 @@ export async function runLimitSend(input: {
   holdRaises: boolean;
   /** Stations whose raises wait this cycle (`raisesHeldBesideUnfollowed`): held, sent again next cycle. */
   raiseHeld?: ReadonlySet<string>;
+  /**
+   * For each station of `raiseHeld`, the OCPP ids of the stations whose
+   * reading its raises wait for: stored with each held raise's `not_sent`.
+   */
+  raiseWaitsFor?: ReadonlyMap<string, readonly string[]>;
   /** What the allocation counted each station at; the raise claim checks it again. */
   counted: ReadonlyMap<string, CountedLimit>;
   log: ServiceLogger;
@@ -1222,9 +1250,16 @@ export async function runLimitSend(input: {
         'Load management send failures not stored, the next cycle sends again',
       );
     }
+    const causes = heldRaiseNotSentCauses(heldRaises, input.raiseWaitsFor);
     for (const held of outcome.heldCommandIds) {
       try {
-        await recordAllocationEntryReply(client, held.stationDbId, held.commandId, 'not_sent');
+        await recordAllocationEntryReply(
+          client,
+          held.stationDbId,
+          held.commandId,
+          'not_sent',
+          causes.get(held.commandId),
+        );
       } catch (err: unknown) {
         log.warn(
           { err, siteId, stationDbId: held.stationDbId },

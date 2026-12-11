@@ -1933,6 +1933,36 @@
       "description": "Limits the cycle sent without an allocation log row: the log write failed and the limits still went out (worker log: Load allocation log write failed)."
     },
     {
+      "type": "bargauge",
+      "title": "Stations by Limit Status",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 81 },
+      "id": 82,
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "max by (status) (load_management_stations_by_limit_status)",
+          "legendFormat": "{{status}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "color": { "mode": "fixed", "fixedColor": "blue" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "description": "Load managed stations by the status of their limit, as the station badge on the Load Management tab shows it: in_force, then each issue a station has (a station counts once in each). over_limit is a node measured above its capacity with an unbound station below it; may_exceed_limit an unbound station that could put it over; refused_retrying, no_reply_retrying, session_stop_refused, other_limit_found and offline_power_kept are warnings; waiting_for_reply, waiting_for_reading, raise_waiting and held_for_limit_check are waits. Read every 60 s from the health each site's load management cycle stores after its send."
+    },
+    {
       "type": "row",
       "title": "Invoices",
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 111 },

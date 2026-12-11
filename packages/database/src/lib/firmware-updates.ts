@@ -24,6 +24,9 @@ export const FIRMWARE_UPDATE_TERMINAL_STATUSES = [
 
 const TERMINAL: string[] = [...FIRMWARE_UPDATE_TERMINAL_STATUSES];
 
+/** The shared client or a transaction of it: the campaign station change runs in the caller's. */
+export type FirmwareSql = postgres.Sql | postgres.TransactionSql;
+
 /** UpdateFirmware response statuses that mean the station did not start the update. */
 export const FIRMWARE_UPDATE_REFUSED_RESPONSES = [
   'Rejected',
@@ -80,7 +83,7 @@ export interface CampaignStationUpdate {
  * campaign completes: a cancelled one keeps its status.
  */
 export async function applyFirmwareCampaignStationStatus(
-  sql: postgres.Sql,
+  sql: FirmwareSql,
   args: {
     campaignId: string;
     stationUuid: string;
@@ -112,7 +115,7 @@ export async function applyFirmwareCampaignStationStatus(
  * audit entry. Returns whether this call completed it.
  */
 export async function completeFirmwareCampaignIfDone(
-  sql: postgres.Sql,
+  sql: FirmwareSql,
   campaignId: string,
   audit: { actor: AuditActor; actorLabel: string },
 ): Promise<boolean> {
@@ -165,28 +168,32 @@ export async function rejectFirmwareUpdate(
   if (args.additionalInfo != null && args.additionalInfo !== '') {
     statusInfo.additionalInfo = args.additionalInfo.slice(0, 1024);
   }
-  const rows = await sql<Array<{ campaign_id: string | null }>>`
-    UPDATE firmware_updates
-    SET status = 'Rejected',
-        status_info = ${sql.json(statusInfo)},
-        last_status_at = now(),
-        updated_at = now()
-    WHERE station_id = ${args.stationUuid}
-      AND request_id = ${args.requestId}
-      AND (status IS NULL OR status::text <> ALL(${TERMINAL}::text[]))
-    RETURNING campaign_id
-  `;
-  const campaignId = rows[0]?.campaign_id ?? null;
-  if (campaignId == null) return null;
-  const { campaignCompleted } = await applyFirmwareCampaignStationStatus(sql, {
-    campaignId,
-    stationUuid: args.stationUuid,
-    status: 'failed',
-    errorInfo: args.reasonCode,
-    actor: args.actor,
-    actorLabel: args.actorLabel,
+  // The update and its campaign station change commit together: a crash between them would
+  // leave the campaign station pending for an update that already ended.
+  return sql.begin(async (tx) => {
+    const rows = await tx<Array<{ campaign_id: string | null }>>`
+      UPDATE firmware_updates
+      SET status = 'Rejected',
+          status_info = ${tx.json(statusInfo)},
+          last_status_at = now(),
+          updated_at = now()
+      WHERE station_id = ${args.stationUuid}
+        AND request_id = ${args.requestId}
+        AND (status IS NULL OR status::text <> ALL(${TERMINAL}::text[]))
+      RETURNING campaign_id
+    `;
+    const campaignId = rows[0]?.campaign_id ?? null;
+    if (campaignId == null) return null;
+    const { campaignCompleted } = await applyFirmwareCampaignStationStatus(tx, {
+      campaignId,
+      stationUuid: args.stationUuid,
+      status: 'failed',
+      errorInfo: args.reasonCode,
+      actor: args.actor,
+      actorLabel: args.actorLabel,
+    });
+    return { campaignId, campaignCompleted };
   });
-  return { campaignId, campaignCompleted };
 }
 
 /**
@@ -259,6 +266,130 @@ export async function failCanceledFirmwareCampaignUpdates(
       actorLabel: args.actorLabel,
     });
     if (changed) touched.push({ campaignId: row.campaign_id, campaignCompleted });
+  }
+  return touched;
+}
+
+/**
+ * The station did not answer an UpdateFirmware within the command timeout. It may still have
+ * accepted, so the update stays open; the time is recorded for `failTimedOutFirmwareUpdates`.
+ * The update is the row of `requestId` (every campaign update and every 2.x update has one), or
+ * for a version-native OCPP 1.6 UpdateFirmware, which has no requestId, the station's newest open
+ * update without one (the projection wrote it for this command). A row the station already
+ * reported on is left alone.
+ */
+export async function markFirmwareUpdateTimedOut(
+  sql: postgres.Sql,
+  args: { stationUuid: string; requestId: number | null },
+): Promise<boolean> {
+  const rows =
+    args.requestId != null
+      ? await sql`
+          UPDATE firmware_updates
+          SET command_timed_out_at = now(), updated_at = now()
+          WHERE station_id = ${args.stationUuid}
+            AND request_id = ${args.requestId}
+            AND status IS NULL
+        `
+      : await sql`
+          UPDATE firmware_updates
+          SET command_timed_out_at = now(), updated_at = now()
+          WHERE id = (
+            SELECT id FROM firmware_updates
+            WHERE station_id = ${args.stationUuid}
+              AND request_id IS NULL
+              AND status IS NULL
+            ORDER BY initiated_at DESC, id DESC
+            LIMIT 1
+          )
+        `;
+  return rows.count > 0;
+}
+
+export interface TimedOutFirmwareUpdate {
+  stationUuid: string;
+  siteId: string | null;
+  campaignId: string;
+  campaignCompleted: boolean;
+}
+
+const TIMEOUT_STATUS_INFO = {
+  reasonCode: 'CommandTimeout',
+  additionalInfo: 'The station did not answer UpdateFirmware and reported no firmware status',
+};
+
+/**
+ * Ends every firmware update whose UpdateFirmware went unanswered, once its station is online and
+ * no status report came within `graceMs` after the latest of the timeout, the retrieve time and
+ * the station's last connect: status `Rejected` with reasonCode `CommandTimeout`, and its
+ * campaign station fails, so the campaign can complete. An offline station is never ended: the
+ * grace only runs while the station is connected and could report. Each update and its campaign
+ * station change commit in one transaction, which checks the conditions again, so a report that
+ * lands first keeps the update open. A later report never reopens it (terminal statuses are
+ * sticky). Returns the campaign stations touched.
+ */
+export async function failTimedOutFirmwareUpdates(
+  sql: postgres.Sql,
+  args: { graceMs: number; actor: AuditActor; actorLabel: string },
+): Promise<TimedOutFirmwareUpdate[]> {
+  const graceSeconds = args.graceMs / 1000;
+  const due = await sql<Array<{ id: number }>>`
+    SELECT fu.id FROM firmware_updates fu
+    JOIN charging_stations cs ON cs.id = fu.station_id
+    WHERE fu.command_timed_out_at IS NOT NULL
+      AND fu.status IS NULL
+      AND cs.is_online
+      AND GREATEST(
+            fu.command_timed_out_at,
+            fu.retrieve_date_time,
+            (SELECT max(cl.created_at) FROM connection_logs cl
+             WHERE cl.station_id = fu.station_id AND cl.event = 'connected')
+          ) + make_interval(secs => ${graceSeconds}) <= now()
+    ORDER BY fu.id
+  `;
+  const touched: TimedOutFirmwareUpdate[] = [];
+  for (const { id } of due) {
+    const ended = await sql.begin(async (tx) => {
+      const rows = await tx<
+        Array<{ station_id: string; campaign_id: string | null; site_id: string | null }>
+      >`
+        UPDATE firmware_updates fu
+        SET status = 'Rejected',
+            status_info = ${tx.json(TIMEOUT_STATUS_INFO)},
+            last_status_at = now(),
+            updated_at = now()
+        FROM charging_stations cs
+        WHERE fu.id = ${id}
+          AND cs.id = fu.station_id
+          AND fu.command_timed_out_at IS NOT NULL
+          AND fu.status IS NULL
+          AND cs.is_online
+          AND GREATEST(
+                fu.command_timed_out_at,
+                fu.retrieve_date_time,
+                (SELECT max(cl.created_at) FROM connection_logs cl
+                 WHERE cl.station_id = fu.station_id AND cl.event = 'connected')
+              ) + make_interval(secs => ${graceSeconds}) <= now()
+        RETURNING fu.station_id, fu.campaign_id, cs.site_id
+      `;
+      const row = rows[0];
+      if (row?.campaign_id == null) return null;
+      const { campaignCompleted } = await applyFirmwareCampaignStationStatus(tx, {
+        campaignId: row.campaign_id,
+        stationUuid: row.station_id,
+        status: 'failed',
+        errorInfo: TIMEOUT_STATUS_INFO.reasonCode,
+        actor: args.actor,
+        actorLabel: args.actorLabel,
+      });
+      return {
+        stationUuid: row.station_id,
+        siteId: row.site_id,
+        campaignId: row.campaign_id,
+        campaignCompleted,
+      };
+    });
+    if (ended != null) touched.push(ended);
   }
   return touched;
 }

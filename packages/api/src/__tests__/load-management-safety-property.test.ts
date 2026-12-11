@@ -950,6 +950,8 @@ describe('load management safety property (R1 to R11)', () => {
     const solar = { creditKw: 0, readings: Array.from({ length: 12 }, () => 1), ttlMs: 15_000 };
     const result = await runCase(site, [spec], events, solar, null, 12);
     expect(result.h.violations).toEqual([]);
+    // Every cycle built its Dashboard health and its store failed: nothing changed.
+    expect(result.h.healthStores ?? 0).toBeGreaterThan(0);
     // Replies came later than 5 s after their publish: the case exercises the send clock.
     expect(result.h.lateReplies).toBeGreaterThan(0);
     // The cars that charged under a higher default were cut while they keep it.

@@ -381,6 +381,19 @@ export const loadManagementEvseSessionsPaused = new Gauge({
   registers: [register],
 });
 
+export const loadManagementStationsByLimitStatus = new Gauge({
+  name: 'load_management_stations_by_limit_status',
+  help: 'Load managed stations by station limit status (a station counts once in each status it has; in_force: none). raise_waiting is not collected here',
+  labelNames: ['status'],
+  registers: [register],
+});
+
+export const loadManagementStationsWaitingForReadingLong = new Gauge({
+  name: 'load_management_stations_waiting_for_reading_over_15m',
+  help: 'Load managed stations with a lowered EVSE limit that no meter reading has proven for more than 15 minutes since the station accepted it',
+  registers: [register],
+});
+
 export const loadAllocationEntriesLastHour = new Gauge({
   name: 'load_allocation_entries_last_hour',
   help: 'Limits load management sent in the last hour by station reply (no_reply: none 2 minutes after the send)',

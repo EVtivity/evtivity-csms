@@ -6,6 +6,11 @@ import { z } from 'zod';
 import { eq, and, desc, inArray, count } from 'drizzle-orm';
 import { db, loadAllocationLog, loadAllocationEntries } from '@evtivity/database';
 import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib';
+import {
+  LOAD_ALLOCATION_NOT_SENT_CAUSES,
+  notSentCauseOf,
+  type LoadAllocationNotSentCause,
+} from '@evtivity/lib/load-allocation-reasons';
 import { zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { paginatedResponse, errorWith } from '../lib/response-schemas.js';
@@ -65,6 +70,22 @@ const historyItem = z
             stackLevel: z.number().int().nullable().describe('Charging profile stack level'),
             purpose: z.string().nullable().describe('Charging profile purpose'),
             reason: z.string().nullable().describe('What set the limit'),
+            reply: z
+              .enum(['accepted', 'rejected', 'not_sent'])
+              .nullable()
+              .describe('The station reply, or not_sent; null while none is stored'),
+            notSentCause: z
+              .enum(LOAD_ALLOCATION_NOT_SENT_CAUSES)
+              .nullable()
+              .describe(
+                'Why the limit was not sent: awaiting_reading, a raise held until a meter reading shows the car of another station follows its lowered limit; null otherwise',
+              ),
+            awaitingReadingFrom: z
+              .array(z.string())
+              .nullable()
+              .describe(
+                'With awaiting_reading: the OCPP ids of the stations whose reading it waits for',
+              ),
           })
           .loose(),
       )
@@ -140,6 +161,9 @@ export function loadManagementHistoryRoutes(app: FastifyInstance): void {
                 stackLevel: loadAllocationEntries.stackLevel,
                 purpose: loadAllocationEntries.purpose,
                 reason: loadAllocationEntries.reason,
+                reply: loadAllocationEntries.reply,
+                notSentCause: loadAllocationEntries.notSentCause,
+                awaitingReadingFrom: loadAllocationEntries.awaitingReadingFrom,
               })
               .from(loadAllocationEntries)
               .where(
@@ -164,6 +188,9 @@ export function loadManagementHistoryRoutes(app: FastifyInstance): void {
           stackLevel: number | null;
           purpose: string | null;
           reason: string | null;
+          reply: 'accepted' | 'rejected' | 'not_sent' | null;
+          notSentCause: LoadAllocationNotSentCause | null;
+          awaitingReadingFrom: string[] | null;
         }>
       >();
       for (const entry of entryRows) {
@@ -183,6 +210,13 @@ export function loadManagementHistoryRoutes(app: FastifyInstance): void {
             stackLevel: typeof raw['stackLevel'] === 'number' ? raw['stackLevel'] : null,
             purpose: typeof raw['purpose'] === 'string' ? raw['purpose'] : null,
             reason: typeof raw['reason'] === 'string' ? raw['reason'] : null,
+            reply:
+              entry.reply === 'accepted' || entry.reply === 'rejected' || entry.reply === 'not_sent'
+                ? entry.reply
+                : null,
+            notSentCause: notSentCauseOf(entry.notSentCause),
+            awaitingReadingFrom:
+              entry.notSentCause == null ? null : (entry.awaitingReadingFrom ?? []),
           },
         ]);
       }
@@ -225,6 +259,9 @@ export function loadManagementHistoryRoutes(app: FastifyInstance): void {
               stackLevel: r.stackLevel,
               purpose: r.purpose,
               reason: r.reason,
+              reply: r.reply,
+              notSentCause: r.notSentCause,
+              awaitingReadingFrom: r.awaitingReadingFrom,
             })),
             createdAt: row.createdAt.toISOString(),
           };

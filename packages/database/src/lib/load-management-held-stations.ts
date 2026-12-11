@@ -65,3 +65,26 @@ export async function recordUnboundBreach(
     return [...new Set(sorted.flatMap((n) => n.stationDbIds))].filter((id) => !before.has(id));
   });
 }
+
+/**
+ * Stores the site's limit health snapshot (`SiteLimitHealth`) the cycle
+ * derives after its send, for the Dashboard and the metrics: `derive` reads
+ * the records the send left. One write, only while load management is on;
+ * the caller logs a failure and goes on.
+ */
+export async function recordSiteLimitHealth(
+  sql: postgres.Sql,
+  siteId: string,
+  derive: (appliedAllocations: unknown) => unknown,
+): Promise<void> {
+  const [row] = await sql<{ applied_allocations: unknown }[]>`
+    SELECT applied_allocations FROM site_load_management
+    WHERE site_id = ${siteId} AND is_enabled = true
+  `;
+  if (row == null) return;
+  const health = derive(row.applied_allocations) as postgres.JSONValue;
+  await sql`
+    UPDATE site_load_management SET limit_health = ${sql.json(health)}
+    WHERE site_id = ${siteId} AND is_enabled = true
+  `;
+}

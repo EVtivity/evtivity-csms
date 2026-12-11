@@ -52,7 +52,34 @@ const PATHS: Record<TreeNodeKind, React.JSX.Element> = {
 };
 
 /** The icon left of a component name in the electrical infrastructure tree. */
-export function TreeNodeIcon({ kind }: { kind: TreeNodeKind }): React.JSX.Element {
+export function TreeNodeIcon({
+  kind,
+  colorClass = 'text-muted-foreground',
+  label,
+  Shape,
+}: {
+  kind: TreeNodeKind;
+  /** The icon color (a station's limit status); muted by default. */
+  colorClass?: string;
+  /** The accessible name when the color carries meaning; without it the icon is hidden. */
+  label?: string;
+  /** A status shape drawn over the lower right corner in the same color. */
+  Shape?: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> | undefined;
+}): React.JSX.Element {
+  if (Shape != null) {
+    return (
+      <span
+        className={`relative inline-flex h-4 w-4 shrink-0 ${colorClass}`}
+        {...(label != null ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+        data-testid={`tree-node-status-${kind}`}
+      >
+        <TreeNodeIcon kind={kind} colorClass={colorClass} />
+        <span className="absolute -right-1 -bottom-1 rounded-full bg-card">
+          <Shape className="h-2.5 w-2.5" aria-hidden={true} />
+        </span>
+      </span>
+    );
+  }
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -62,8 +89,8 @@ export function TreeNodeIcon({ kind }: { kind: TreeNodeKind }): React.JSX.Elemen
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="h-4 w-4 shrink-0 text-muted-foreground"
-      aria-hidden="true"
+      className={`h-4 w-4 shrink-0 ${colorClass}`}
+      {...(label != null ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
       data-testid={`tree-node-icon-${kind}`}
     >
       {PATHS[kind]}

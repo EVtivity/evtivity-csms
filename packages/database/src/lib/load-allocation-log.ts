@@ -4,7 +4,10 @@
 import { and, eq, gte, inArray } from 'drizzle-orm';
 import type postgres from 'postgres';
 import { isLoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
-import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
+import type {
+  LoadAllocationNotSentCause,
+  LoadAllocationReason,
+} from '@evtivity/lib/load-allocation-reasons';
 import { db } from '../config.js';
 import { loadAllocationEntries, loadAllocationLog } from '../schema/load-management.js';
 import { siteLoadManagement } from '../schema/load-management.js';
@@ -215,21 +218,34 @@ export async function recentCreditProfileIds(
   return result;
 }
 
+/** Why a limit was not sent, stored with its `not_sent` reply. */
+export interface LoadAllocationNotSent {
+  /** A raise held beside a lowered limit no meter reading proves yet. */
+  cause: LoadAllocationNotSentCause;
+  /** The OCPP ids of the stations whose reading it waits for. */
+  awaitingReadingFrom: readonly string[];
+}
+
 /**
  * Stores a station's reply on the entry of the command it answers. Only an
  * entry of that station without a reply changes, so a reply never moves an
- * entry back and another station's event cannot touch it. Returns the rows
- * changed.
+ * entry back and another station's event cannot touch it. A `not_sent` reply
+ * may carry its cause. Returns the rows changed.
  */
 export async function recordAllocationEntryReply(
   sql: postgres.Sql,
   stationUuid: string,
   commandId: string,
   reply: LoadAllocationReply,
+  notSent?: LoadAllocationNotSent,
 ): Promise<number> {
+  const cause = reply === 'not_sent' ? (notSent ?? null) : null;
   const result = await sql`
     UPDATE load_allocation_entries
-    SET reply = ${reply}, replied_at = now()
+    SET reply = ${reply},
+      replied_at = now(),
+      not_sent_cause = ${cause?.cause ?? null},
+      awaiting_reading_from = ${cause == null ? null : [...cause.awaitingReadingFrom]}::text[]
     WHERE command_id = ${commandId}
       AND station_id = ${stationUuid}
       AND reply IS NULL

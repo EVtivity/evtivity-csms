@@ -120,6 +120,8 @@ export interface Harness extends FloorWindowState {
   breachesAtRead: Set<string> | null;
   /** The nodes the running cycle recorded as an unavoidable breach (`recordBreach`). */
   recordedBreaches: Set<string>;
+  /** Health snapshots the cycles built and tried to store (the store always fails). */
+  healthStores?: number;
   /** Every cycle that recorded a breach, with its nodes (fixed cases read it). */
   breachCycles?: Array<{ cycle: number; nodes: string[] }>;
   /** Unavoidable breaches at a cycle's read checked against what the cycle recorded. */

@@ -3,13 +3,13 @@
 
 import { randomUUID } from 'node:crypto';
 import type WebSocket from 'ws';
-import type { Logger } from '@evtivity/lib';
+import { OCPP_COMMAND_TIMEOUT_MS, type Logger } from '@evtivity/lib';
 import { createCall, isCallResult, isCallError } from '../protocol/message-types.js';
 import type { CallResult, CallError } from '../protocol/message-types.js';
 import type { SessionState } from './session-state.js';
 import { actionSchemaEntry } from './ocpp-registry.js';
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = OCPP_COMMAND_TIMEOUT_MS;
 
 /** Charging profile messages: never queued ahead of a queued keyed limit (D7). */
 const PROFILE_ACTIONS: ReadonlySet<string> = new Set([

@@ -246,6 +246,78 @@ describe('collectFeatureMetrics', () => {
     expect((await series(m.invoiceIssueProblemsLastHour, 'kind'))['rules_missing']).toBe(0);
   });
 
+  it('counts load managed stations by limit status and those waiting long for a reading', async () => {
+    const now = Date.now();
+    const issue = (state: string, severity: string) => ({ state, severity });
+    // What the cycle stored: A refused and possibly over, B offline, C waiting
+    // for a reading since `since`, D in force; a second site holds E over its limit.
+    const health = (since: number) => [
+      {
+        limit_health: {
+          version: 1,
+          at: new Date(now).toISOString(),
+          drawKw: 20,
+          capacityKw: 40,
+          overCapacity: false,
+          stations: [
+            {
+              id: 'sta_a',
+              stationId: 'A',
+              limitStatus: [
+                issue('refused_retrying', 'warning'),
+                issue('may_exceed_limit', 'warning'),
+              ],
+            },
+            { id: 'sta_b', stationId: 'B', limitStatus: [issue('offline_power_kept', 'warning')] },
+            {
+              id: 'sta_c',
+              stationId: 'C',
+              limitStatus: [issue('waiting_for_reading', 'neutral')],
+              awaitingReadingSinceMs: since,
+            },
+            { id: 'sta_d', stationId: 'D', limitStatus: [] },
+          ],
+        },
+      },
+      {
+        limit_health: {
+          version: 1,
+          at: new Date(now).toISOString(),
+          drawKw: 50,
+          capacityKw: 40,
+          overCapacity: true,
+          stations: [{ id: 'sta_e', stationId: 'E', limitStatus: [issue('over_limit', 'error')] }],
+        },
+      },
+      // A site whose cycle has not stored one yet counts nothing.
+      { limit_health: null },
+    ];
+    answer([['SELECT limit_health FROM site_load_management', health(now - 20 * 60_000)]]);
+    await collectFeatureMetrics();
+    expect(await series(m.loadManagementStationsByLimitStatus, 'status')).toEqual({
+      in_force: 1,
+      over_limit: 1,
+      refused_retrying: 1,
+      no_reply_retrying: 0,
+      session_stop_refused: 0,
+      other_limit_found: 0,
+      offline_power_kept: 1,
+      may_exceed_limit: 1,
+      waiting_for_reply: 0,
+      waiting_for_reading: 1,
+      raise_waiting: 0,
+      held_for_limit_check: 0,
+    });
+    expect(await single(m.loadManagementStationsWaitingForReadingLong)).toBe(1);
+    // Accepted 5 minutes ago: waiting, not yet long.
+    answer([['SELECT limit_health FROM site_load_management', health(now - 5 * 60_000)]]);
+    await collectFeatureMetrics();
+    expect(
+      (await series(m.loadManagementStationsByLimitStatus, 'status'))['waiting_for_reading'],
+    ).toBe(1);
+    expect(await single(m.loadManagementStationsWaitingForReadingLong)).toBe(0);
+  });
+
   it('keeps the previous values and logs when a query fails', async () => {
     answer([['FROM depot_systems\n', [{ enabled: 4, locked: 0 }]]]);
     await collectFeatureMetrics();

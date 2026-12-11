@@ -14,12 +14,18 @@ import {
   loadAllocationLog,
   panels,
   sessionTariffSegments,
+  siteLoadManagement,
   stationUnits,
   tariffs,
   transformers,
 } from '@evtivity/database';
-import { LOAD_ALLOCATION_REASONS } from '@evtivity/lib/load-allocation-reasons';
+import {
+  LOAD_ALLOCATION_NOT_SENT_CAUSES,
+  LOAD_ALLOCATION_REASONS,
+  notSentCauseOf,
+} from '@evtivity/lib/load-allocation-reasons';
 import { buildCsv } from '@evtivity/lib';
+import { siteEvsesAwaitingReading } from '@evtivity/services/load-limit-views';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -135,6 +141,16 @@ const entryItem = z
       .describe('The reply, or no_reply when none came within 2 minutes, pending before that'),
     repliedAt: z.string().nullable().describe('When the reply was stored'),
     refresh: z.boolean().describe('True for the periodic resend of an unchanged limit'),
+    notSentCause: z
+      .enum(LOAD_ALLOCATION_NOT_SENT_CAUSES)
+      .nullable()
+      .describe(
+        'Why a limit with reply not_sent was not sent: awaiting_reading, a raise held until a meter reading shows the car of another station follows its lowered limit; null otherwise',
+      ),
+    awaitingReadingFrom: z
+      .array(z.string())
+      .nullable()
+      .describe('With awaiting_reading: the OCPP ids of the stations whose reading it waits for'),
   })
   .loose();
 
@@ -151,6 +167,18 @@ const seriesPoint = z
     limitKw: z.number().describe('Limit sent, in kW'),
     reason: z.enum(LOAD_ALLOCATION_REASONS).describe('What set this limit'),
     reply: z.enum(REPLY_STATES).describe('Reply state of the send'),
+    awaitingReadingFrom: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'On a raise not sent while it waits for a meter reading: the OCPP ids of the stations whose reading it waits for',
+      ),
+    awaitingReading: z
+      .literal(true)
+      .optional()
+      .describe(
+        'On the newest accepted point of an EVSE limit that lowered it: no meter reading since shows the car follows it yet',
+      ),
   })
   .loose();
 
@@ -324,6 +352,8 @@ const entryColumns = {
   reply: loadAllocationEntries.reply,
   repliedAt: loadAllocationEntries.repliedAt,
   refresh: loadAllocationEntries.refresh,
+  notSentCause: loadAllocationEntries.notSentCause,
+  awaitingReadingFrom: loadAllocationEntries.awaitingReadingFrom,
 };
 
 type EntryRow = Awaited<ReturnType<typeof selectEntries>>[number];
@@ -368,7 +398,18 @@ function entryView(row: EntryRow, masks: Masks, now: number): Record<string, unk
     replyState: replyStateOf(row.reply, row.createdAt, now),
     repliedAt: row.repliedAt?.toISOString() ?? null,
     refresh: row.refresh,
+    notSentCause: notSentCauseOf(row.notSentCause),
+    awaitingReadingFrom: row.notSentCause == null ? null : (row.awaitingReadingFrom ?? []),
   };
+}
+
+/** The series keys of the EVSEs whose lowered limit waits for a reading now. */
+export function awaitingReadingKeys(appliedAllocations: unknown): Set<string> {
+  return new Set(
+    siteEvsesAwaitingReading(appliedAllocations).map(
+      (e) => `evse:${e.stationDbId}:${String(e.evseNumber)}`,
+    ),
+  );
 }
 
 function rangeWhere(siteId: string, range: Range): SQL {
@@ -436,6 +477,8 @@ interface SeriesPointView {
   limitKw: number;
   reason: string;
   reply: ReplyState;
+  awaitingReadingFrom?: string[];
+  awaitingReading?: true;
 }
 
 interface SeriesView {
@@ -448,7 +491,12 @@ interface SeriesView {
   points: SeriesPointView[];
 }
 
-/** Groups entry rows (oldest first) into one step series per station and per EVSE. */
+/**
+ * Groups entry rows (oldest first) into one step series per station and per
+ * EVSE. A raise held while it waits for a reading names the stations it waits
+ * for; the newest accepted point of an EVSE in `awaitingReading`
+ * (`evse:<station id>:<number>`) is marked as not yet proven by a reading.
+ */
 export function buildAllocationSeries(
   rows: readonly {
     createdAt: Date;
@@ -460,8 +508,11 @@ export function buildAllocationSeries(
     limitKw: string;
     reason: string;
     reply: string | null;
+    notSentCause?: string | null;
+    awaitingReadingFrom?: string[] | null;
   }[],
   now: number = Date.now(),
+  awaitingReading: ReadonlySet<string> = new Set(),
 ): SeriesView[] {
   const byKey = new Map<string, SeriesView>();
   for (const row of rows) {
@@ -482,12 +533,23 @@ export function buildAllocationSeries(
       byKey.set(key, series);
     }
     series.unitName = evse ? row.unitName : null;
+    const replyState = replyStateOf(row.reply, row.createdAt, now);
+    const from =
+      replyState === 'not_sent' && notSentCauseOf(row.notSentCause ?? null) === 'awaiting_reading'
+        ? (row.awaitingReadingFrom ?? [])
+        : [];
     series.points.push({
       t: row.createdAt.toISOString(),
       limitKw: Number(row.limitKw),
       reason: row.reason,
-      reply: replyStateOf(row.reply, row.createdAt, now),
+      reply: replyState,
+      ...(from.length > 0 ? { awaitingReadingFrom: from } : {}),
     });
+  }
+  for (const series of byKey.values()) {
+    if (series.scope !== 'evse' || !awaitingReading.has(series.key)) continue;
+    const last = series.points[series.points.length - 1];
+    if (last?.reply === 'accepted') last.awaitingReading = true;
   }
   return [...byKey.values()];
 }
@@ -714,7 +776,7 @@ export function loadAllocationLogRoutes(app: FastifyInstance): void {
       if (siteId == null) return;
       const range = await readRange(request.query as z.infer<typeof rangeQuery>, reply);
       if (range == null) return;
-      const [rows, header, panelRows, transformerRows] = await Promise.all([
+      const [rows, header, panelRows, transformerRows, state] = await Promise.all([
         selectEntries(rangeWhere(siteId, range), 'asc', ALLOCATION_SERIES_MAX_POINTS + 1),
         db
           .select({ siteLimitKw: loadAllocationLog.siteLimitKw })
@@ -742,9 +804,17 @@ export function loadAllocationLogRoutes(app: FastifyInstance): void {
           .from(transformers)
           .where(eq(transformers.siteId, siteId))
           .orderBy(asc(transformers.name)),
+        db
+          .select({ appliedAllocations: siteLoadManagement.appliedAllocations })
+          .from(siteLoadManagement)
+          .where(eq(siteLoadManagement.siteId, siteId)),
       ]);
       return {
-        series: buildAllocationSeries(rows.slice(0, ALLOCATION_SERIES_MAX_POINTS)),
+        series: buildAllocationSeries(
+          rows.slice(0, ALLOCATION_SERIES_MAX_POINTS),
+          Date.now(),
+          awaitingReadingKeys(state[0]?.appliedAllocations ?? null),
+        ),
         references: {
           siteLimitKw: header[0] != null ? Number(header[0].siteLimitKw) : null,
           panels: panelRows.map((p) => ({ id: p.id, name: p.name, kw: numberOrZero(p.kw) })),

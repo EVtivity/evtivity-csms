@@ -175,6 +175,11 @@
     "description": "Distribute available power across charging stations within the limits of the site's transformers, panels and circuits, with battery and solar supply and an automatic 10-second control loop."
   },
   {
+    "path": "/docs/csms/load-management-how-it-works",
+    "title": "How Load Management Works",
+    "description": "A plain overview of load management, the tree of limits it protects, the 10-second loop it runs and the rules it follows."
+  },
+  {
     "path": "/docs/csms/load-management-limit-methods",
     "title": "Limit Methods",
     "description": "Choose which OCPP charging profile carries a station's load management limit, and run the Charging Limit Check to see which methods the station follows."

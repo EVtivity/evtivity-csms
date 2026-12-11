@@ -3689,7 +3689,7 @@ export function raisesHeldBesideUnfollowed(
   const allocatedOf = new Map(allocations.map((a) => [a.stationDbId, a.allocatedKw]));
   const above = new Map<string, number>();
   for (const [id, { kw, raises, pending }] of countAfter) {
-    if (kw != null && kw <= (allocatedOf.get(id) ?? 0) + EPSILON_KW) continue;
+    if (!countsAboveAllocation(kw, allocatedOf.get(id))) continue;
     if (raises && pending !== true) held.add(id);
     const bound = kw ?? stationMaximumOnTree(roots, id);
     if (bound == null || !Number.isFinite(bound) || bound <= 0) {
@@ -3717,6 +3717,50 @@ export function raisesHeldBesideUnfollowed(
     if ((after.get(a.stationDbId) ?? 0) < a.allocatedKw - EPSILON_KW) held.add(a.stationDbId);
   }
   return held;
+}
+
+/** A count after the send (null: no bound) above the station's allocation. */
+function countsAboveAllocation(kw: number | null, allocatedKw: number | undefined): boolean {
+  // Written as the negation of "within": a count that compares as nothing (NaN) is above.
+  return !(kw != null && kw <= (allocatedKw ?? 0) + EPSILON_KW);
+}
+
+/**
+ * For each station `raisesHeldBesideUnfollowed` held (`held`), the stations
+ * whose cars its raises wait for a reading from: each whose count after the
+ * send is above its allocation (null count: no bound), under the same root of
+ * the tree; the held station itself only when no other is. For the views and
+ * the allocation log; it decides nothing.
+ */
+export function raiseHoldSources(
+  roots: readonly HierarchyNode[],
+  allocations: readonly AllocationResult[],
+  countAfter: ReadonlyMap<string, { kw: number | null }>,
+  held: ReadonlySet<string>,
+): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  if (held.size === 0) return result;
+  const allocatedOf = new Map(allocations.map((a) => [a.stationDbId, a.allocatedKw]));
+  const above = [...countAfter]
+    .filter(([id, { kw }]) => countsAboveAllocation(kw, allocatedOf.get(id)))
+    .map(([id]) => id);
+  const rootOf = new Map<string, number>();
+  const walk = (nodes: readonly HierarchyNode[], root: number): void => {
+    for (const node of nodes) {
+      for (const station of node.stations) rootOf.set(station.id, root);
+      walk(node.children, root);
+    }
+  };
+  roots.forEach((root, i) => {
+    walk([root], i);
+  });
+  for (const id of held) {
+    const sameRoot = above.filter((b) => rootOf.get(b) === rootOf.get(id));
+    const others = sameRoot.filter((b) => b !== id);
+    const sources = others.length > 0 ? others : sameRoot;
+    if (sources.length > 0) result.set(id, sources);
+  }
+  return result;
 }
 
 /** The most a station on the tree may draw (`stationMaximumKw`), null when it is not on the tree. */

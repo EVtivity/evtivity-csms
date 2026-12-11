@@ -34,7 +34,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
-import { LoadManagement, historyProfileLabel } from '../LoadManagement';
+import { LoadManagement, awaitingReadingStations, historyProfileLabel } from '../LoadManagement';
 
 interface AllocationLogRow {
   stationId: string;
@@ -49,6 +49,9 @@ interface AllocationLogRow {
   stackLevel: number | null;
   purpose: string | null;
   reason: string | null;
+  reply?: 'accepted' | 'rejected' | 'not_sent' | null;
+  notSentCause?: 'awaiting_reading' | null;
+  awaitingReadingFrom?: string[] | null;
 }
 
 const STATION_ROW = (stationId: string, allocatedKw: number): AllocationLogRow => ({
@@ -178,6 +181,54 @@ describe('LoadManagement allocations history', () => {
       '6.0 A',
     );
     expect(screen.getByText('CS-3002').closest('div')?.textContent).toContain('3.3 kW');
+  });
+
+  it('says a held raise was not sent while it waits for a reading from another station', async () => {
+    mockHistory({
+      data: [
+        {
+          id: 1,
+          createdAt: '2026-11-28T10:00:00.000Z',
+          strategy: 'equal_share',
+          totalDrawKw: 0,
+          availableKw: 10,
+          siteLimitKw: 20,
+          rows: [
+            {
+              ...EVSE_ROW('CS-HELD', 'Box 1', 1, 4.1, 6),
+              reply: 'not_sent',
+              notSentCause: 'awaiting_reading',
+              awaitingReadingFrom: ['CS-LOWERED'],
+            },
+            { ...STATION_ROW('CS-OTHER', 3.3), reply: 'not_sent', notSentCause: null },
+          ],
+        },
+      ],
+      total: 1,
+    });
+    await openHistory();
+    const line = await screen.findByTestId('allocation-not-sent-CS-HELD');
+    expect(line.textContent).toContain('loadManagement.replyStates.not_sent_awaiting_reading');
+    expect(line.textContent).toContain('CS-LOWERED');
+    // A limit not sent for another cause names no reading.
+    expect(screen.queryByTestId('allocation-not-sent-CS-OTHER')).toBeNull();
+  });
+
+  it('lists each station a group waits for once, only from held raises', () => {
+    const held = (from: string[]): AllocationLogRow => ({
+      ...EVSE_ROW('CS-HELD', null, 1, 4.1, 6),
+      reply: 'not_sent',
+      notSentCause: 'awaiting_reading',
+      awaitingReadingFrom: from,
+    });
+    expect(
+      awaitingReadingStations([
+        held(['CS-A']),
+        held(['CS-A', 'CS-B']),
+        { ...held(['CS-C']), reply: 'accepted' },
+        { ...held(['CS-D']), notSentCause: null },
+      ]),
+    ).toEqual(['CS-A', 'CS-B']);
   });
 
   it('opens the charging profile dialog from a row eye button', async () => {

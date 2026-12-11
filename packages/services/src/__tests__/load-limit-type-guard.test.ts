@@ -88,7 +88,7 @@ const ALLOWED_READS: Record<string, { fields: string[]; reason: string }> = {
     fields: ['reserved'],
     reason: 'copies the reservation flag into the counted limit',
   },
-  'packages/services/src/load-management.service.ts#runSiteLoadManagement': {
+  'packages/services/src/load-management.service.ts#runSiteSend': {
     fields: ['until'],
     reason: 'the credit end passed to creditMayHold and the replacement end',
   },

@@ -80,6 +80,9 @@
     "./load-allocation-reasons": {
       "import": "./src/load-allocation-reasons.ts"
     },
+    "./station-limit-status": {
+      "import": "./src/station-limit-status.ts"
+    },
     "./load-limit-state": {
       "import": "./src/load-limit-state.ts"
     },

@@ -453,6 +453,7 @@ describe('noteDashboardEvent', () => {
 
   it('covers every event type the CSMS refetches the dashboard on', () => {
     expect([...DASHBOARD_EVENT_TYPES].sort()).toEqual([
+      'load.updated',
       'meter.values',
       'ocpp.health',
       'payment.settled',

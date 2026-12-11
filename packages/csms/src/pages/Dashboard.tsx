@@ -37,6 +37,7 @@ import { useDashboardLayout } from '@/hooks/use-dashboard-layout';
 import { SortableZone } from '@/components/dashboard/SortableZone';
 import { SortableWidget } from '@/components/dashboard/SortableWidget';
 import { SiteLayoutWidget } from '@/components/dashboard/SiteLayoutWidget';
+import { LoadManagementWidget } from '@/components/dashboard/LoadManagementWidget';
 import { FleetInvoicesWidget } from '@/components/dashboard/FleetInvoicesWidget';
 import { FleetChargingSessionsWidget } from '@/components/dashboard/FleetChargingSessionsWidget';
 import { FleetCombobox, type FleetSelection } from '@/components/fleet-combobox';
@@ -666,6 +667,7 @@ function DashboardBody({
   const canReadInsights = useHasPermission('aiInsights:read');
   // The site Layout tab reads with sites:read.
   const canReadSites = useHasPermission('sites:read');
+  const canReadLoadManagement = useHasPermission('loadManagement:read');
   const canReadSecurityEvents = useHasPermission('securityEvents:read');
   const featureFlags = useFeatureFlags();
   // The site and company cards need dashboard:read: a fleet user (who never
@@ -1846,6 +1848,11 @@ function DashboardBody({
           </CardContent>
         </Card>
       ),
+    },
+    'chart.loadManagement': {
+      name: t('dashboard.loadManagement.title'),
+      visible: operatorView && canReadLoadManagement,
+      render: () => <LoadManagementWidget />,
     },
     'chart.siteLayout3d': {
       name: t('dashboard.siteLayout.title'),

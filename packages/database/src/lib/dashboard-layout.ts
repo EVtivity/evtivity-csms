@@ -6,11 +6,12 @@
 // `@evtivity/lib/dashboard-layout` and store it here; a stored layout is a
 // full replace, and a delete returns the user to the default layout.
 
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { DashboardLayout } from '@evtivity/lib/dashboard-layout';
 import { db } from '../config.js';
 import { userDashboardLayouts } from '../schema/identity.js';
 import { sites } from '../schema/assets.js';
+import { siteLoadManagement } from '../schema/load-management.js';
 
 /** The stored layout of the user (unresolved), or null when the user has none. */
 export async function getUserDashboardLayout(userId: string): Promise<unknown> {
@@ -51,4 +52,23 @@ export async function existingDashboardSiteIds(siteIds: readonly string[]): Prom
     .from(sites)
     .where(inArray(sites.id, [...siteIds]));
   return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Whether one of the sites has load management on (`siteIds` null: any site),
+ * for the default visibility of the Load Management chart.
+ */
+export async function anyLoadManagementSite(siteIds: readonly string[] | null): Promise<boolean> {
+  if (siteIds != null && siteIds.length === 0) return false;
+  const [row] = await db
+    .select({ siteId: siteLoadManagement.siteId })
+    .from(siteLoadManagement)
+    .where(
+      and(
+        eq(siteLoadManagement.isEnabled, true),
+        siteIds != null ? inArray(siteLoadManagement.siteId, [...siteIds]) : undefined,
+      ),
+    )
+    .limit(1);
+  return row != null;
 }

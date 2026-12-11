@@ -12,7 +12,8 @@ import type { LimitRecord } from '@evtivity/lib/load-limit-state';
 import type { AppliedAllocation } from '../load-limit-records.js';
 import type { HierarchyNode, StationPowerInfo } from '../load-management-model.js';
 import { evseDefaultsCountAfterSendKw } from '../load-limit-evse-records.js';
-import { raisesHeldBesideUnfollowed } from '../load-management-rules.js';
+import { heldRaiseNotSentCauses } from '../load-management-send.js';
+import { raisesHeldBesideUnfollowed, raiseHoldSources } from '../load-management-rules.js';
 
 const NOW = 1_000_000;
 
@@ -165,5 +166,78 @@ describe('D11: a raise beside a cut of the same cycle (I12)', () => {
     expect([
       ...raisesHeldBesideUnfollowed(roots(40), 'equal_share', new Map(), allocations, fromRecords),
     ]).toEqual(['a']);
+  });
+
+  describe('the stations a held raise waits for a reading from (views and log)', () => {
+    it('names the station above its allocation that shares a root with the held one', () => {
+      expect(raiseHoldSources(roots(24), allocations, pending, new Set(['b']))).toEqual(
+        new Map([['b', ['a']]]),
+      );
+    });
+
+    it('names no station under another root', () => {
+      expect(raiseHoldSources(roots(24), allocations, pending, new Set(['c']))).toEqual(new Map());
+    });
+
+    it('names the held station itself only when no other is above its allocation', () => {
+      expect(raiseHoldSources(roots(24), allocations, pending, new Set(['a']))).toEqual(
+        new Map([['a', ['a']]]),
+      );
+    });
+
+    it('counts a count that is not a number as above its allocation (fail closed)', () => {
+      expect(
+        raiseHoldSources(
+          roots(24),
+          allocations,
+          new Map([['a', { kw: Number.NaN }]]),
+          new Set(['b']),
+        ),
+      ).toEqual(new Map([['b', ['a']]]));
+      expect([
+        ...raisesHeldBesideUnfollowed(
+          roots(24),
+          'equal_share',
+          new Map(),
+          allocations,
+          new Map([['a', { kw: Number.NaN, raises: true }]]),
+        ),
+      ]).toContain('a');
+    });
+
+    it('names a count with no bound, and none at or below its allocation', () => {
+      const held = new Set(['b']);
+      expect(
+        raiseHoldSources(roots(24), allocations, new Map([['a', { kw: null }]]), held),
+      ).toEqual(new Map([['b', ['a']]]));
+      expect(raiseHoldSources(roots(24), allocations, new Map([['a', { kw: 10 }]]), held)).toEqual(
+        new Map(),
+      );
+    });
+  });
+});
+
+describe('the allocation log cause of a raise held beside a lowered limit', () => {
+  it('names the stations each held raise waits for, by command', () => {
+    const causes = heldRaiseNotSentCauses(
+      [
+        { stationDbId: 'b', commandId: 'cmd-b1' },
+        { stationDbId: 'b', commandId: 'cmd-b2' },
+        { stationDbId: 'c', commandId: 'cmd-c' },
+      ],
+      new Map([['b', ['CS-A']]]),
+    );
+    expect(causes).toEqual(
+      new Map([
+        ['cmd-b1', { cause: 'awaiting_reading', awaitingReadingFrom: ['CS-A'] }],
+        ['cmd-b2', { cause: 'awaiting_reading', awaitingReadingFrom: ['CS-A'] }],
+      ]),
+    );
+  });
+
+  it('gives no cause without the stations it waits for', () => {
+    const held = [{ stationDbId: 'b', commandId: 'cmd-b' }];
+    expect(heldRaiseNotSentCauses(held, undefined).size).toBe(0);
+    expect(heldRaiseNotSentCauses(held, new Map([['b', []]])).size).toBe(0);
   });
 });

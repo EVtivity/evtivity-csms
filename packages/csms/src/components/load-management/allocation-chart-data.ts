@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { TFunction } from 'i18next';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
 
 type AllocationReplyState = 'accepted' | 'rejected' | 'not_sent' | 'no_reply' | 'pending';
@@ -11,6 +12,26 @@ export interface AllocationPoint {
   limitKw: number;
   reason: LoadAllocationReason;
   reply: AllocationReplyState;
+  /** A raise not sent while it waits for a meter reading from these stations. */
+  awaitingReadingFrom?: string[];
+  /** An accepted lowered EVSE limit no meter reading proves yet. */
+  awaitingReading?: true;
+}
+
+/** The reply of a point: "Accepted", "Not sent: waiting for a reading from CS-1", ... */
+export function allocationReplyText(
+  t: TFunction,
+  point: Pick<AllocationPoint, 'reply' | 'awaitingReadingFrom' | 'awaitingReading'>,
+): string {
+  if (point.reply === 'not_sent' && (point.awaitingReadingFrom ?? []).length > 0) {
+    return t('loadManagement.replyStates.not_sent_awaiting_reading', {
+      stations: (point.awaitingReadingFrom ?? []).join(', '),
+    });
+  }
+  if (point.reply === 'accepted' && point.awaitingReading === true) {
+    return t('loadManagement.replyStates.accepted_awaiting_reading');
+  }
+  return t(`loadManagement.replyStates.${point.reply}`);
 }
 
 export interface AllocationSeriesItem {

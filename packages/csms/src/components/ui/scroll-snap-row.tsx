@@ -1,13 +1,25 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 export interface ScrollSnapItem {
   id: string;
   content: React.ReactNode;
+}
+
+/** Moves a row from outside it, such as arrow buttons in a card header. */
+export interface ScrollSnapControl {
+  previous: () => void;
+  next: () => void;
+}
+
+/** The scroll position of a row: the current one and how many there are. */
+export interface ScrollSnapState {
+  current: number;
+  positions: number;
 }
 
 interface Layout {
@@ -44,6 +56,9 @@ export function ScrollSnapRow({
   gap,
   className,
   testId,
+  controlRef,
+  onStateChange,
+  keyboardLabel,
 }: {
   items: ScrollSnapItem[];
   itemClassName?: string;
@@ -51,6 +66,12 @@ export function ScrollSnapRow({
   gap?: string;
   className?: string;
   testId?: string;
+  /** Receives `previous` and `next`, for arrow buttons outside the row. */
+  controlRef?: React.Ref<ScrollSnapControl>;
+  /** Called with the current position and the number of positions when either changes. */
+  onStateChange?: (state: ScrollSnapState) => void;
+  /** Makes the row a focusable region named by this text, moved by the left and right arrow keys. */
+  keyboardLabel?: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -85,11 +106,47 @@ export function ScrollSnapRow({
   const positions = Math.max(1, items.length - layout.visible + 1);
   const current = Math.min(active, positions - 1);
 
+  useImperativeHandle(
+    controlRef,
+    () => ({
+      previous: () => {
+        goTo(Math.max(0, current - 1));
+      },
+      next: () => {
+        goTo(Math.min(positions - 1, current + 1));
+      },
+    }),
+    [current, positions, layout.step],
+  );
+
+  useEffect(() => {
+    onStateChange?.({ current, positions });
+  }, [current, positions, onStateChange]);
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      goTo(Math.min(positions - 1, current + 1));
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      goTo(Math.max(0, current - 1));
+    }
+  }
+
   return (
     <div className={cn('space-y-2', className)} data-testid={testId}>
       <div
         ref={scrollRef}
         onScroll={update}
+        {...(keyboardLabel != null
+          ? {
+              tabIndex: 0,
+              role: 'region',
+              'aria-label': keyboardLabel,
+              'aria-roledescription': 'carousel',
+              onKeyDown,
+            }
+          : {})}
         className={cn(
           'flex snap-x snap-mandatory overflow-x-auto scroll-smooth [-ms-overflow-style:none] scrollbar-none [&::-webkit-scrollbar]:hidden',
           gap,

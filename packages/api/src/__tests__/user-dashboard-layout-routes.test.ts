@@ -23,6 +23,9 @@ vi.mock('../lib/site-access.js', () => ({
   ),
 }));
 
+// The sites with load management on (its chart shows by default for a user with one).
+const lmState = vi.hoisted(() => ({ anySite: false, sites: new Set<string>() }));
+
 // The Fleets switch and the fleet users (a fleet user sees its fleet items by default).
 const fleetState = vi.hoisted(() => ({ enabled: true, fleetUsers: new Set<string>() }));
 vi.mock('../lib/fleet-scope.js', () => ({
@@ -31,6 +34,11 @@ vi.mock('../lib/fleet-scope.js', () => ({
 
 vi.mock('@evtivity/database', () => ({
   isFleetEnabled: vi.fn(() => Promise.resolve(fleetState.enabled)),
+  anyLoadManagementSite: vi.fn((siteIds: readonly string[] | null) =>
+    Promise.resolve(
+      siteIds == null ? lmState.anySite : siteIds.some((id) => lmState.sites.has(id)),
+    ),
+  ),
   getUserDashboardLayout: vi.fn((userId: string) => Promise.resolve(store.get(userId) ?? null)),
   saveUserDashboardLayout: vi.fn((userId: string, layout: unknown) => {
     store.set(userId, layout);
@@ -100,6 +108,9 @@ describe('dashboard layout routes', () => {
   beforeEach(() => {
     store.clear();
   });
+
+  // The load management chart enters right before the 3D site layout.
+  const siteLayoutItem = (c: { id: string }): boolean => c.id === 'chart.siteLayout3d';
 
   const send = (method: 'GET' | 'PUT' | 'DELETE', bearer = token, payload?: unknown) =>
     app.inject({
@@ -188,12 +199,14 @@ describe('dashboard layout routes', () => {
 
     const put = await choose(otherToken, 'sit_a');
     expect(put.statusCode).toBe(200);
-    expect(put.json().layout.charts[0]).toEqual({
+    expect(put.json().layout.charts.find(siteLayoutItem)).toEqual({
       id: 'chart.siteLayout3d',
       hidden: false,
       siteId: 'sit_a',
     });
-    expect((await send('GET', otherToken)).json().layout.charts[0].siteId).toBe('sit_a');
+    expect((await send('GET', otherToken)).json().layout.charts.find(siteLayoutItem).siteId).toBe(
+      'sit_a',
+    );
 
     // Another site, a deleted one, and a site on a chart that takes none are refused.
     vi.mocked(saveUserDashboardLayout).mockClear();
@@ -214,7 +227,10 @@ describe('dashboard layout routes', () => {
     expect((await choose(token, 'sit_b')).statusCode).toBe(200);
     const reset = await choose(token, null);
     expect(reset.statusCode).toBe(200);
-    expect(reset.json().layout.charts[0]).toEqual({ id: 'chart.siteLayout3d', hidden: false });
+    expect(reset.json().layout.charts.find(siteLayoutItem)).toEqual({
+      id: 'chart.siteLayout3d',
+      hidden: false,
+    });
   });
 
   it('drops a chosen site the user lost access to or that was deleted, and says so', async () => {
@@ -229,7 +245,7 @@ describe('dashboard layout routes', () => {
     for (const bearer of [otherToken, token]) {
       const res = await send('GET', bearer);
       expect(res.statusCode).toBe(200);
-      expect(res.json().layout.charts[0]).toEqual({
+      expect(res.json().layout.charts.find(siteLayoutItem)).toEqual({
         id: 'chart.siteLayout3d',
         hidden: false,
         siteId: null,
@@ -300,6 +316,36 @@ describe('dashboard layout routes', () => {
     } finally {
       fleetState.enabled = true;
       fleetState.fleetUsers.delete('usr_000000000003');
+    }
+  });
+
+  it('shows the load management chart by default only to a user with a site that has it on', async () => {
+    const chartOf = async (bearer: string) => {
+      const res = await send('GET', bearer);
+      expect(res.statusCode).toBe(200);
+      return (res.json().layout.charts as Array<{ id: string; hidden: boolean }>).find(
+        (c) => c.id === 'chart.loadManagement',
+      );
+    };
+    const siteToken = app.jwt.sign({ userId: 'usr_000000000002', roleId: 'rol_000000000004' });
+    try {
+      expect((await chartOf(token))?.hidden).toBe(true);
+      lmState.anySite = true;
+      expect((await chartOf(token))?.hidden).toBe(false);
+      // Only the user's own sites count: sit_b is not one of usr_000000000002's.
+      lmState.sites.add('sit_b');
+      expect((await chartOf(siteToken))?.hidden).toBe(true);
+      lmState.sites.add('sit_a');
+      expect((await chartOf(siteToken))?.hidden).toBe(false);
+      // A saved layout keeps the user's own choice.
+      const charts = defaultDashboardLayout({ loadManagementSites: true }).charts.map((c) =>
+        c.id === 'chart.loadManagement' ? { ...c, hidden: true } : c,
+      );
+      expect((await send('PUT', siteToken, { version: 1, charts })).statusCode).toBe(200);
+      expect((await chartOf(siteToken))?.hidden).toBe(true);
+    } finally {
+      lmState.anySite = false;
+      lmState.sites.clear();
     }
   });
 });

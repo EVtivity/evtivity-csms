@@ -1097,3 +1097,7 @@ export { SESSIONS_AT_ONCE_MAX, isSessionsAtOnceValue, sessionsAtOnce } from './s
 export type { SessionsAtOnceCard } from './sessions-at-once.js';
 export { SETTING_KEY_PATTERN, isWellFormedSettingKey } from './setting-key.js';
 export { isValidAbn, normalizeVatId, vatIdFormatProblem } from './vat-id-format.js';
+export {
+  FIRMWARE_UPDATE_TIMEOUT_GRACE_MS,
+  OCPP_COMMAND_TIMEOUT_MS,
+} from './ocpp-command-timeout.js';

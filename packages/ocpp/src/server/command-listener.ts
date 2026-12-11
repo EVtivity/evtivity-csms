@@ -520,7 +520,8 @@ export class CommandListener {
       const timedOut = err instanceof CommandTimeoutError;
       // A firmware update the station answered with an error, or that could not
       // be sent, never starts: the projection ends it so its campaign can
-      // complete. A timeout stays open, the station may still report it.
+      // complete. A timeout stays open, the station may still report it: the
+      // projection records the timeout and the worker ends the update after a grace.
       // A reservation the 2.0.1 check refused never reached the station: the
       // projection cancels the hold, as for a station rejection, so a
       // fire-and-forget activation does not leave it active.
@@ -535,12 +536,16 @@ export class CommandListener {
       // A low signal monitor without an answer is read back (a timeout: the
       // station may hold it) or marked error, so it never stays pending.
       this.publishMonitorFailure(stationId, action, payload, errorMessage, timedOut);
-      if ((action === 'UpdateFirmware' || action === 'SignedUpdateFirmware') && !timedOut) {
+      if (action === 'UpdateFirmware' || action === 'SignedUpdateFirmware') {
         void this.eventBus.publish({
           eventType: 'command.UpdateFirmware',
           aggregateType: 'ChargingStation',
           aggregateId: stationId,
-          payload: maskStationCredentials({ request: payload, error: errorMessage }),
+          payload: maskStationCredentials(
+            timedOut
+              ? { request: payload, timedOut: true }
+              : { request: payload, error: errorMessage },
+          ),
         });
       }
       // A charging profile the station answered with a CALLERROR is refused like

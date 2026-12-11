@@ -287,6 +287,17 @@ ALTER TABLE "load_allocation_entries" DROP CONSTRAINT IF EXISTS "load_allocation
 ALTER TABLE "load_allocation_entries" ADD CONSTRAINT "load_allocation_entries_reply_check"
   CHECK ("reply" IS NULL OR "reply" IN ('accepted', 'rejected', 'not_sent'));
 --> statement-breakpoint
+-- Why a limit was not sent: a raise held beside a lowered limit no reading proves yet,
+-- with the OCPP ids of the stations it waits for a reading from.
+ALTER TABLE "load_allocation_entries" ADD COLUMN IF NOT EXISTS "not_sent_cause" varchar(20);
+--> statement-breakpoint
+ALTER TABLE "load_allocation_entries" ADD COLUMN IF NOT EXISTS "awaiting_reading_from" text[];
+--> statement-breakpoint
+ALTER TABLE "load_allocation_entries" DROP CONSTRAINT IF EXISTS "load_allocation_entries_not_sent_cause_check";
+--> statement-breakpoint
+ALTER TABLE "load_allocation_entries" ADD CONSTRAINT "load_allocation_entries_not_sent_cause_check"
+  CHECK ("not_sent_cause" IS NULL OR ("not_sent_cause" IN ('awaiting_reading') AND "reply" = 'not_sent'));
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_load_alloc_entries_site_created" ON "load_allocation_entries" ("site_id", "created_at");
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_load_alloc_entries_station_created" ON "load_allocation_entries" ("station_id", "created_at");
@@ -447,6 +458,9 @@ ALTER TABLE "charging_stations" DROP COLUMN IF EXISTS "evse_limit_refusal_at";
 -- v0.1.53 unavoidable breach: the nodes charging stations load management cannot bound
 -- put over their limit, the stations, and since when. Null on every existing row.
 ALTER TABLE "site_load_management" ADD COLUMN IF NOT EXISTS "unbound_breach" jsonb;
+--> statement-breakpoint
+-- The health of the site the cycle stores after each send, for the Dashboard and the metrics.
+ALTER TABLE "site_load_management" ADD COLUMN IF NOT EXISTS "limit_health" jsonb;
 -- end of unavoidable breach block
 --> statement-breakpoint
 -- v0.1.53 load management, block E: the Charging Limit Check runs of a station
@@ -2296,3 +2310,29 @@ ALTER TABLE "local_auth_list_audit_log" ADD COLUMN IF NOT EXISTS "audit_site_id"
 INSERT INTO settings ("key", "value") VALUES ('rfid.sessionsAtOncePerCard', '1'::jsonb)
 ON CONFLICT ("key") DO NOTHING;
 -- end of sessions at once block
+
+--> statement-breakpoint
+-- The station screens of a fleet RFID card refused at a station outside its
+-- chosen sites (card_charge_scope) and of a session a usage limit stopped
+-- (usage_limit), in the five display languages. Only seed.ts wrote them before,
+-- so installs that run only the migrations had no row. ON CONFLICT DO NOTHING
+-- keeps operator edits.
+INSERT INTO "station_message_templates" ("state", "language", "body") VALUES
+  ('card_charge_scope', 'en', E'Card not allowed\nat this station.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}'),
+  ('card_charge_scope', 'de', E'Karte an dieser Station\nnicht zugelassen.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}'),
+  ('card_charge_scope', 'es', E'Tarjeta no permitida\nen esta estación.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}'),
+  ('card_charge_scope', 'zh', E'此卡不能在此充电站使用。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}'),
+  ('card_charge_scope', 'zh-TW', E'此卡不能在此充電站使用。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}'),
+  ('usage_limit', 'en', E'Charging limit reached.\nCharging stopped.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}'),
+  ('usage_limit', 'de', E'Ladelimit erreicht.\nLaden beendet.\n{{#if supportPhone}}Support: {{supportPhone}}{{/if}}'),
+  ('usage_limit', 'es', E'Límite de carga alcanzado.\nCarga detenida.\n{{#if supportPhone}}Soporte: {{supportPhone}}{{/if}}'),
+  ('usage_limit', 'zh', E'已达到充电限额。\n充电已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}'),
+  ('usage_limit', 'zh-TW', E'已達充電限額。\n充電已停止。\n{{#if supportPhone}}客服：{{supportPhone}}{{/if}}')
+ON CONFLICT DO NOTHING;
+-- end of fleet card station messages block
+--> statement-breakpoint
+-- When an UpdateFirmware command went unanswered. The worker's offline command
+-- cleanup ends such an update as Rejected (CommandTimeout) once no status
+-- report arrived within the grace, so its firmware campaign can complete.
+ALTER TABLE "firmware_updates" ADD COLUMN IF NOT EXISTS "command_timed_out_at" timestamp with time zone;
+-- end of firmware command timeout block

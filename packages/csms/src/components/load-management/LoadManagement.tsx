@@ -60,6 +60,7 @@ import { stationMaxProfileName } from './limit-method-label';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
+import { allocationReplyText } from './allocation-chart-data';
 import { FormulaFigure, FormulaHint, FormulaLabel } from './FormulaLabel';
 import {
   historyAvailableFormula,
@@ -211,6 +212,21 @@ interface AllocationLogRow {
   stackLevel: number | null;
   purpose: string | null;
   reason: string | null;
+  reply?: 'accepted' | 'rejected' | 'not_sent' | null;
+  /** Why the limit was not sent: awaiting_reading, a raise held until another car follows its lowered limit. */
+  notSentCause?: 'awaiting_reading' | null;
+  /** With awaiting_reading: the OCPP ids of the stations whose reading it waits for. */
+  awaitingReadingFrom?: string[] | null;
+}
+
+/** The stations a group's held raises wait for a reading from, in order, each once. */
+export function awaitingReadingStations(rows: readonly AllocationLogRow[]): string[] {
+  const out: string[] = [];
+  for (const row of rows) {
+    if (row.reply !== 'not_sent' || row.notSentCause !== 'awaiting_reading') continue;
+    for (const id of row.awaitingReadingFrom ?? []) if (!out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 interface AllocationLogEntry {
@@ -779,6 +795,10 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                           const name = (
                             <span className="min-w-0 truncate font-medium">{group.stationId}</span>
                           );
+                          const waitingFor = awaitingReadingStations([
+                            ...(group.station != null ? [group.station] : []),
+                            ...group.evses,
+                          ]);
                           const groupTip =
                             group.station != null
                               ? historyLimitFormula(t, group.station)
@@ -823,6 +843,17 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                                     : null}
                                 </span>
                               </div>
+                              {waitingFor.length > 0 && (
+                                <p
+                                  className="px-3 pb-1 text-xs text-muted-foreground"
+                                  data-testid={`allocation-not-sent-${group.stationId}`}
+                                >
+                                  {allocationReplyText(t, {
+                                    reply: 'not_sent',
+                                    awaitingReadingFrom: waitingFor,
+                                  })}
+                                </p>
+                              )}
                               {!collapsed && (
                                 <div className="space-y-1 border-t px-2 py-1.5">
                                   {group.station != null && (

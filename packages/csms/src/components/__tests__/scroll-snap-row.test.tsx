@@ -11,7 +11,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-import { ScrollSnapRow } from '../ui/scroll-snap-row';
+import { createRef } from 'react';
+import { ScrollSnapRow, type ScrollSnapControl } from '../ui/scroll-snap-row';
 
 afterEach(() => {
   cleanup();
@@ -62,5 +63,48 @@ describe('ScrollSnapRow', () => {
     layout(track, 316, 950);
     fireEvent.scroll(track);
     expect(screen.queryByTestId('scroll-snap-dots')).toBeNull();
+  });
+
+  it('moves by arrow buttons outside the row and by the arrow keys, and reports its position', () => {
+    const control = createRef<ScrollSnapControl>();
+    const onState = vi.fn();
+    render(
+      <ScrollSnapRow
+        items={items(5)}
+        itemClassName="w-1/3"
+        testId="row"
+        controlRef={control}
+        onStateChange={onState}
+        keyboardLabel="Sites"
+      />,
+    );
+    const track = screen.getByTestId('row').firstElementChild as HTMLElement;
+    expect(track.getAttribute('role')).toBe('region');
+    expect(track.getAttribute('aria-label')).toBe('Sites');
+    expect(track.tabIndex).toBe(0);
+    layout(track, 316, 932);
+    const scrollTo = vi.fn();
+    track.scrollTo = scrollTo;
+    fireEvent.scroll(track);
+    expect(onState).toHaveBeenLastCalledWith({ current: 0, positions: 3 });
+    control.current?.next();
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 316, behavior: 'smooth' });
+    fireEvent.keyDown(track, { key: 'ArrowRight' });
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 316, behavior: 'smooth' });
+    Object.defineProperty(track, 'scrollLeft', { configurable: true, value: 632 });
+    fireEvent.scroll(track);
+    expect(onState).toHaveBeenLastCalledWith({ current: 2, positions: 3 });
+    // The last position: next stays, previous and the left key go back one.
+    control.current?.next();
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 632, behavior: 'smooth' });
+    fireEvent.keyDown(track, { key: 'ArrowLeft' });
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 316, behavior: 'smooth' });
+  });
+
+  it('is no focusable region without a keyboard label', () => {
+    render(<ScrollSnapRow items={items(2)} testId="row" />);
+    const track = screen.getByTestId('row').firstElementChild as HTMLElement;
+    expect(track.getAttribute('role')).toBeNull();
+    expect(track.hasAttribute('tabindex')).toBe(false);
   });
 });

@@ -944,6 +944,52 @@ groups:
         noDataState: OK
         execErrState: Error
 
+      - uid: feat-load-management-waiting-for-reading
+        title: Station Waiting for a Reading
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'max(load_management_stations_waiting_for_reading_over_15m)'
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+                  operator:
+                    type: and
+              refId: C
+        for: 5m
+        annotations:
+          summary: 'A station accepted a lowered EVSE limit more than 15 minutes ago and no meter reading shows its car follows it, so raises beside it wait (worker log: Load management raises held; the station badge on the Load Management tab reads Waiting for Reading)'
+        labels:
+          severity: warning
+        noDataState: OK
+        execErrState: Error
+
       - uid: feat-site-over-capacity
         title: Site Over Capacity
         condition: C

@@ -967,6 +967,8 @@ class SiteRun {
     const reserved = out.reservedKw.get('sta');
     const breach = (out.unboundBreaches ?? []).map((b) => `${b.nodeType} ${b.nodeId}`);
     const held = out.raiseHeld?.has('sta') === true;
+    // The only station is the one whose car the held raises wait for (the views name it).
+    if (out.raiseHeld != null) expect(out.raiseHeldBeside).toEqual(new Map([['sta', ['sta']]]));
     const changed = this.send(values, held);
     const paused = this.pauses
       .map((p) => Number(p.sessionId.replace('ses_', '')))

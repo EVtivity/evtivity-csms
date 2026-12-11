@@ -108,6 +108,14 @@ export function EvseLimitsTable({
           : l.reason != null
             ? t(`loadManagement.reasons.${l.reason}`, { defaultValue: l.reason })
             : t('common.na')}
+        {l.awaitingReading === true && (
+          <span
+            className="block"
+            data-testid={`evse-limit-awaiting-reading-${String(l.evseNumber)}`}
+          >
+            {t('loadManagement.limitStatus.waiting_for_reading.label')}
+          </span>
+        )}
       </TableCell>
       <TableCell className="text-muted-foreground">
         {l.limitAt != null ? formatDateTime(l.limitAt, timezone) : t('common.na')}

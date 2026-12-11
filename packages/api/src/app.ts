@@ -29,6 +29,7 @@ import {
   registerPortalCsrf,
 } from './plugins/csrf.js';
 import { registerEncodedPathGuard, routePath } from './plugins/encoded-path-guard.js';
+import { emailVerificationExempt } from './lib/email-verification-gate.js';
 import { registerHelmet } from './plugins/helmet.js';
 import { registerAccountNoStore } from './plugins/account-no-store.js';
 import { registerRateLimit } from './plugins/rate-limit.js';
@@ -70,6 +71,7 @@ import { tokenRoutes } from './routes/tokens.js';
 import { authorizeAttemptRoutes } from './routes/authorize-attempts.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { dashboardSecurityEventsRoutes } from './routes/dashboard-security-events.js';
+import { dashboardLoadManagementRoutes } from './routes/dashboard-load-management.js';
 import { settingsRoutes } from './routes/settings.js';
 import { aiDefaultsRoutes } from './routes/ai-defaults.js';
 import { docsSearchRoutes } from './routes/docs-search.js';
@@ -305,6 +307,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(authorizeAttemptRoutes);
       await v1.register(dashboardRoutes);
       await v1.register(dashboardSecurityEventsRoutes);
+      await v1.register(dashboardLoadManagementRoutes);
       await v1.register(settingsRoutes);
       await v1.register(aiDefaultsRoutes);
       await v1.register(docsSearchRoutes);
@@ -542,14 +545,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   });
 
   // Block unverified portal drivers from accessing protected routes
-  const VERIFY_EXEMPT_PREFIXES = ['/v1/portal/auth/', '/v1/portal/guest/'];
-  const VERIFY_EXEMPT_PATHS = new Set(['/v1/portal/driver/notification-preferences']);
-
   app.addHook('preHandler', async (request, reply) => {
-    const url = routePath(request);
-    if (!url.startsWith('/v1/portal/')) return;
-    if (VERIFY_EXEMPT_PREFIXES.some((p) => url.startsWith(p))) return;
-    if (VERIFY_EXEMPT_PATHS.has(url)) return;
+    if (emailVerificationExempt(request.method, routePath(request))) return;
 
     const user = request.user as { type?: string; driverId?: string } | undefined;
     if (user?.type !== 'driver' || user.driverId == null) return;

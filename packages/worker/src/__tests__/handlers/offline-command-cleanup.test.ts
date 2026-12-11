@@ -8,7 +8,7 @@ import * as offlineCommandCleanupModule from '../../handlers/offline-command-cle
 // The handler runs a single tagged-template UPDATE ... RETURNING id and reads
 // the returned array length. The mock captures the rendered SQL and returns a
 // configurable array of expired rows.
-const { mockClient, lastQuery, mockReject } = vi.hoisted(() => {
+const { mockClient, lastQuery, mockReject, mockFailTimedOut, mockPublish } = vi.hoisted(() => {
   const lastQuery: { sql: string | null } = { sql: null };
   const mockClient = vi.fn((strings: TemplateStringsArray, ..._values: unknown[]) => {
     lastQuery.sql = strings.join('?');
@@ -16,12 +16,19 @@ const { mockClient, lastQuery, mockReject } = vi.hoisted(() => {
   }) as ReturnType<typeof vi.fn> & { rows: unknown[] };
   mockClient.rows = [];
   const mockReject = vi.fn().mockResolvedValue(null);
-  return { mockClient, lastQuery, mockReject };
+  const mockFailTimedOut = vi.fn().mockResolvedValue([]);
+  const mockPublish = vi.fn().mockResolvedValue(undefined);
+  return { mockClient, lastQuery, mockReject, mockFailTimedOut, mockPublish };
 });
+
+vi.mock('@evtivity/lib/pubsub-instance', () => ({
+  getPubSub: () => ({ publish: mockPublish }),
+}));
 
 vi.mock('@evtivity/database', () => ({
   client: mockClient,
   rejectFirmwareUpdate: mockReject,
+  failTimedOutFirmwareUpdates: mockFailTimedOut,
 }));
 
 function makeLog(): Logger {
@@ -32,11 +39,83 @@ beforeEach(() => {
   mockClient.mockClear();
   mockReject.mockClear();
   mockReject.mockResolvedValue(null);
+  mockFailTimedOut.mockReset();
+  mockFailTimedOut.mockResolvedValue([]);
+  mockPublish.mockReset();
+  mockPublish.mockResolvedValue(undefined);
   mockClient.rows = [];
   lastQuery.sql = null;
 });
 
 describe('offlineCommandCleanupHandler', () => {
+  it('ends the unanswered firmware updates after twenty command timeouts (10 minutes)', async () => {
+    mockFailTimedOut.mockResolvedValue([
+      { stationUuid: 'sta_1', siteId: 'sit_1', campaignId: 'fwc_1', campaignCompleted: true },
+      { stationUuid: 'sta_2', siteId: null, campaignId: 'fwc_2', campaignCompleted: false },
+    ]);
+    const log = makeLog();
+    await offlineCommandCleanupModule.offlineCommandCleanupHandler(log);
+    expect(mockFailTimedOut).toHaveBeenCalledWith(mockClient, {
+      graceMs: 600_000,
+      actor: 'system',
+      actorLabel: 'Firmware update timeout',
+    });
+    expect(log.info).toHaveBeenCalledWith(
+      { count: 2 },
+      'Ended firmware updates the station never answered',
+    );
+    // The same campaign notices as the OCPP projection: completed only for a completed campaign.
+    const notices = mockPublish.mock.calls.map((call) => [
+      call[0] as string,
+      JSON.parse(call[1] as string) as unknown,
+    ]);
+    expect(notices).toEqual([
+      [
+        'csms_events',
+        {
+          eventType: 'firmwareCampaign.stationUpdated',
+          stationId: 'sta_1',
+          siteId: 'sit_1',
+          sessionId: null,
+          campaignId: 'fwc_1',
+        },
+      ],
+      [
+        'csms_events',
+        {
+          eventType: 'firmwareCampaign.completed',
+          stationId: 'sta_1',
+          siteId: 'sit_1',
+          sessionId: null,
+          campaignId: 'fwc_1',
+        },
+      ],
+      [
+        'csms_events',
+        {
+          eventType: 'firmwareCampaign.stationUpdated',
+          stationId: 'sta_2',
+          siteId: null,
+          sessionId: null,
+          campaignId: 'fwc_2',
+        },
+      ],
+    ]);
+  });
+
+  it('logs a failed timeout sweep and goes on', async () => {
+    const err = new Error('db down');
+    mockFailTimedOut.mockRejectedValue(err);
+    const log = makeLog();
+    await expect(offlineCommandCleanupModule.offlineCommandCleanupHandler(log)).resolves.toBe(
+      undefined,
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      { err },
+      'Failed to end the unanswered firmware updates; the next run retries',
+    );
+  });
+
   it('expires pending commands past expires_at and logs the count', async () => {
     mockClient.rows = [{ id: 'cmd_1' }, { id: 'cmd_2' }, { id: 'cmd_3' }];
     const { offlineCommandCleanupHandler } = offlineCommandCleanupModule;

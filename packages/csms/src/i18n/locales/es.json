@@ -465,6 +465,65 @@
     "last60d": "60d",
     "custom": "Personalizado",
     "siteMap": "Mapa de Sitios",
+    "loadManagement": {
+      "title": "Gestión de carga",
+      "info": "Cada sitio con gestión de carga, según el estado que su ciclo de gestión de carga guarda tras cada envío: si los límites de sus estaciones están en vigor, qué espera la gestión de carga y qué requiere acción.",
+      "drawOfCapacity": "Consumo {{draw}} kW de {{capacity}} kW",
+      "overCapacity": "Sobre la capacidad",
+      "noSites": "Ningún sitio tiene la gestión de carga activa. Actívela en la pestaña Gestión de carga de un sitio.",
+      "openSites": "Abrir sitios",
+      "verdictRed_one": "{{count}} sitio requiere atención",
+      "verdictRed_other": "{{count}} sitios requieren atención",
+      "verdictRedStations_one": "{{count}} estación requiere acción.",
+      "verdictRedStations_other": "{{count}} estaciones requieren acción.",
+      "verdictWaitingStations_one": "{{count}} estación está esperando.",
+      "verdictWaitingStations_other": "{{count}} estaciones están esperando.",
+      "verdictYellow_one": "{{count}} estación está esperando",
+      "verdictYellow_other": "{{count}} estaciones están esperando",
+      "verdictYellowBody": "La gestión de carga espera una respuesta o una lectura. Todavía no hay nada mal.",
+      "verdictGreen": "Todos los sitios funcionan dentro de sus límites",
+      "verdictGreenBody": "Todos los límites de las estaciones están en vigor.",
+      "legend": {
+        "in_force": "Verde: límite en vigor",
+        "waiting": "Amarillo: esperando, nada mal todavía",
+        "wrong": "Rojo: requiere acción"
+      },
+      "filterGroup": "Estaciones por color. Seleccione un color para ver solo los sitios con estaciones de ese color.",
+      "count": {
+        "in_force": "Verdes",
+        "waiting": "Amarillas",
+        "wrong": "Rojas"
+      },
+      "stackLabel": "{{green}} verdes, {{yellow}} amarillas y {{red}} rojas de {{total}} estaciones",
+      "totalsStations_one": "{{stations}} estación con gestión de carga en {{sites}} sitios",
+      "totalsStations_other": "{{stations}} estaciones con gestión de carga en {{sites}} sitios",
+      "totalDraw": "Consumo total {{draw}} kW de {{capacity}} kW",
+      "percentFree": "{{percent}} % libre",
+      "pillRed_one": "{{count}} roja",
+      "pillRed_other": "{{count}} rojas",
+      "pillWaiting_one": "{{count}} esperando",
+      "pillWaiting_other": "{{count}} esperando",
+      "pillInForce": "Todo en vigor",
+      "noHealthYet": "La gestión de carga aún no ha revisado este sitio.",
+      "allHold_one": "La {{stations}} estación mantiene su límite.",
+      "allHold_other": "Las {{stations}} estaciones mantienen sus límites.",
+      "moreIssues_one": "+{{more}} más en Gestión de carga",
+      "moreIssues_other": "+{{more}} más en Gestión de carga",
+      "sitesWorstFirst": "Sitios, peores primero",
+      "previousSites": "Sitios anteriores",
+      "nextSites": "Sitios siguientes",
+      "sitesLabel": "Sitios con gestión de carga",
+      "needsAction": "Requiere acción",
+      "needsActionNone": "Ninguna estación requiere acción.",
+      "columns": {
+        "station": "Estación",
+        "site": "Sitio",
+        "problem": "Problema"
+      },
+      "openStation": "Abrir estación",
+      "needsActionCapped": "Se muestran las primeras {{shown}} de {{total}} estaciones que requieren acción.",
+      "filterEmpty": "Ningún sitio tiene estaciones de este color."
+    },
     "siteLayout": {
       "title": "Disposición del Sitio",
       "info": "Una vista 3D del estacionamiento y las estaciones de un sitio, solo de lectura. Haga clic en una estación para ver los detalles. Cambie la disposición en la pestaña Disposición del sitio.",
@@ -6260,6 +6319,67 @@
     "noDriverCards": "Este conductor no tiene ninguna tarjeta RFID."
   },
   "loadManagement": {
+    "limitStatus": {
+      "inForce": "Límite en vigor",
+      "resetCause": "La estación se reinició, su límite se borró o cambió la configuración.",
+      "resetMeanwhile": "La gestión de carga la cuenta con su potencia nominal y envía su límite de nuevo mientras tanto. Esto termina cuando la estación acepta su límite.",
+      "over_limit": {
+        "label": "Sobre el límite",
+        "summary": "Un circuito, panel o transformador de esta estación consume ahora más que su límite, y un límite de esta estación no está en vigor.",
+        "meanwhile": "La gestión de carga registra el exceso y sigue enviando los límites que faltan mientras tanto. Esto termina cuando el consumo está dentro del límite y todos los límites bajo esa parte vuelven a estar en vigor."
+      },
+      "refused_retrying": {
+        "label": "Límite rechazado, reintentando",
+        "summary": "La estación rechazó su límite.",
+        "meanwhile": "La gestión de carga le reserva potencia y envía el límite de nuevo tras una espera que se duplica hasta 5 minutos. Esto termina cuando la estación acepta un límite."
+      },
+      "no_reply_retrying": {
+        "label": "Sin respuesta, reintentando",
+        "summary": "La estación no respondió a su límite a tiempo.",
+        "meanwhile": "La gestión de carga la cuenta con el mayor de su límite anterior y el nuevo y envía el límite de nuevo mientras tanto. Esto termina cuando la estación acepta un límite."
+      },
+      "session_stop_refused": {
+        "label": "Parada de sesión rechazada",
+        "summary": "La estación no detuvo una sesión que siguió cargando en pausa.",
+        "meanwhile": "La gestión de carga cuenta la estación con su potencia nominal y envía la parada de nuevo mientras tanto. Esto termina cuando la estación detiene la sesión."
+      },
+      "other_limit_found": {
+        "label": "Otro límite encontrado",
+        "summary": "La estación tiene un perfil de carga definido fuera de la gestión de carga.",
+        "meanwhile": "La gestión de carga la cuenta con su potencia nominal mientras tanto. Esto termina cuando se elimina ese perfil."
+      },
+      "offline_power_kept": {
+        "label": "Sin conexión, potencia reservada",
+        "summary": "La estación está sin conexión.",
+        "meanwhile": "La gestión de carga reserva potencia para lo que aún pueda consumir mientras tanto. Esto termina cuando la estación se reconecta y acepta su límite."
+      },
+      "may_exceed_limit": {
+        "label": "Puede superar el límite",
+        "summary": "Un circuito, panel o transformador de esta estación podría superar su límite si la estación consumiera toda su potencia nominal, porque un límite de esta estación no está en vigor.",
+        "meanwhile": "La gestión de carga cuenta la estación con su potencia nominal y sigue enviando su límite mientras tanto. Esto termina cuando todos los límites bajo esa parte vuelven a estar en vigor."
+      },
+      "waiting_for_reply": {
+        "label": "Esperando respuesta",
+        "summary": "La estación aún no ha respondido a su límite más reciente.",
+        "meanwhile": "La gestión de carga la cuenta con el mayor de su límite anterior y el nuevo mientras tanto. Esto termina cuando la estación responde."
+      },
+      "waiting_for_reading": {
+        "label": "Esperando lectura",
+        "summary": "La estación aceptó un límite más bajo.",
+        "meanwhile": "La gestión de carga cuenta el vehículo con su límite anterior mientras tanto. Esto termina cuando una lectura del medidor muestra que el vehículo lo sigue."
+      },
+      "raise_waiting": {
+        "countLabel": "Esperando a otra estación",
+        "label": "Esperando a {{stations}}",
+        "summary": "Un límite más alto para esta estación espera una lectura del medidor de {{stations}}.",
+        "meanwhile": "La gestión de carga mantiene su límite actual mientras tanto. Esto termina cuando llega esa lectura, termina la sesión allí o hay espacio para ambos."
+      },
+      "held_for_limit_check": {
+        "label": "Retenida por la comprobación de límite",
+        "summary": "Una comprobación de límite de carga se ejecuta en la estación.",
+        "meanwhile": "La gestión de carga no le envía ningún límite y le reserva potencia mientras tanto. Esto termina cuando la comprobación finaliza."
+      }
+    },
     "allocationStrategy": "Estrategia de asignación",
     "equalShare": "Reparto equitativo",
     "priorityBased": "Basado en prioridad",
@@ -6320,8 +6440,6 @@
     "minPower": "Potencia Mínima (kW)",
     "minPowerFor": "Potencia mínima para {{stationId}}",
     "limitUnit": "Unidad del Límite",
-    "limitReserved": "Reservado",
-    "limitReservedNote": "Potencia reservada para esta estación porque su límite no está confirmado (sin conexión, rechazado o sin respuesta aún). No es un límite enviado a la estación.",
     "balancingMode": "Reparto",
     "balancingModeFor": "Reparto de {{stationId}}",
     "balancingModeStation": "La estación reparte un límite",
@@ -6500,6 +6618,8 @@
       "measured_draw": "Mantenido en su consumo medido"
     },
     "replyStates": {
+      "accepted_awaiting_reading": "Aceptado, esperando lectura",
+      "not_sent_awaiting_reading": "No enviado: esperando a {{stations}}",
       "accepted": "Aceptado",
       "rejected": "Rechazado",
       "not_sent": "No enviado",
@@ -6513,15 +6633,6 @@
     "unboundBreachStationLimit": "Límite del cargador",
     "unboundBreachEvse": "EVSE {{evse}}",
     "unboundBreachLimit": "{{limit}}: {{reason}}",
-    "unboundBreachReason_late_answer": "Sin respuesta a tiempo",
-    "unboundBreachReason_refused": "Rechazado por el cargador",
-    "unboundBreachReason_limit_reset": "El cargador se reinició, se borró el perfil o cambió la configuración",
-    "unboundBreachReason_clear_not_answered": "Sin respuesta al borrado de un límite anterior",
-    "unboundBreachReason_stop_not_answered": "Parada de la sesión rechazada o sin respuesta",
-    "unboundBreachReason_above_accepted_limit": "El vehículo carga por encima del límite aceptado",
-    "unboundBreachReason_never_sent": "Aún no enviado",
-    "unboundBreachReason_foreign_profile": "Perfil de carga definido fuera de la gestión de carga",
-    "unboundBreachReason_unknown": "Límite no confirmado",
     "runLimitCheck": "Ejecutar la prueba de límites de carga",
     "limitCheckFor": "Prueba de límites de carga de {{stationId}}",
     "addStationLimitCheckNote": "Ejecute la prueba de límites de carga en una estación antes de que la gestión de carga dependa de ella, para que sus límites se envíen en la forma que la estación sigue.",
@@ -6583,8 +6694,6 @@
     "evsesWithoutUnit": "EVSE sin unidad",
     "activeSession": "Sesión activa",
     "activeSessionHint": "Hay una sesión de carga en curso en esta estación.",
-    "refusalBackoff": "Límite rechazado, se reintentará",
-    "refusalBackoffHint": "La estación rechazó su último límite de estación. La gestión de carga espera antes de enviarlo de nuevo (30 segundos, el doble cada vez hasta 5 minutos) y mientras tanto reserva potencia para la estación.",
     "formula": {
       "capacityPanel": "Potencia continua utilizable = interruptor x tensión x factor de fase x Carga Continua (%)",
       "capacityCircuit": "Potencia continua utilizable = interruptor x tensión del circuito x factor de fase x Carga Continua (%)",
@@ -6687,6 +6796,10 @@
       "carsHintDriver": "Cuántos coches simulados cargan a la vez: como máximo {{evses}} EVSE de las estaciones simuladas y {{cards}} tarjetas RFID activas del conductor, ya que cada tarjeta RFID carga un coche a la vez.",
       "reasonRealStations": "Este sitio tiene estaciones que no son estaciones simuladas. Una simulación solo se ejecuta en un sitio con solo estaciones simuladas.",
       "reasonRoamingPublished": "Este sitio está publicado para socios de roaming. Retire la publicación en la página Ubicaciones de roaming para ejecutar una simulación."
+    },
+    "breachReasons": {
+      "aboveAcceptedLimit": "Vehículo por encima de su límite",
+      "notSentYet": "Límite aún no enviado"
     }
   },
   "ai": {

@@ -17,7 +17,10 @@ describe('dashboard layout', () => {
     const ids = DASHBOARD_WIDGETS.map((w) => w.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(
-      DASHBOARD_WIDGETS.filter((w) => w.defaultHidden && w.fleet !== true)
+      // Fleet and load management items depend on the audience (their own tests).
+      DASHBOARD_WIDGETS.filter(
+        (w) => w.defaultHidden && w.fleet !== true && w.loadManagement !== true,
+      )
         .map((w) => w.id)
         .sort(),
     ).toEqual([
@@ -168,7 +171,10 @@ describe('dashboard layout', () => {
       ],
     };
     expect(dashboardLayoutProblem(withSite)).toBeNull();
-    const resolved = resolveDashboardLayout(withSite).charts;
+    // The load management chart enters right before the 3D site layout.
+    const resolved = resolveDashboardLayout(withSite).charts.filter(
+      (c) => c.id !== 'chart.loadManagement',
+    );
     expect(resolved[0]).toEqual({ id: 'chart.siteLayout3d', hidden: false, siteId: 'sit_1' });
     expect(resolved[1]).toEqual({ id: 'chart.energy', hidden: false });
 
@@ -191,7 +197,7 @@ describe('dashboard layout', () => {
       resolveDashboardLayout({
         version: 1,
         charts: [{ id: 'chart.siteLayout3d', hidden: true, siteId: 42 }],
-      }).charts[0],
+      }).charts.find((c) => c.id === 'chart.siteLayout3d'),
     ).toEqual({ id: 'chart.siteLayout3d', hidden: true });
   });
 
@@ -254,5 +260,43 @@ describe('dashboard fleet items', () => {
       id: 'chart.fleetEnergy',
       hidden: false,
     });
+  });
+});
+
+describe('dashboard load management chart', () => {
+  const lm = (layout: { charts: Array<{ id: string; hidden: boolean }> }) =>
+    layout.charts.find((c) => c.id === 'chart.loadManagement');
+
+  it('is full width and shown by default only to a user with a site that has load management on', () => {
+    expect(DASHBOARD_WIDGETS.find((w) => w.id === 'chart.loadManagement')?.span).toBe('full');
+    expect(lm(defaultDashboardLayout())?.hidden).toBe(true);
+    expect(lm(defaultDashboardLayout({ loadManagementSites: false }))?.hidden).toBe(true);
+    expect(lm(defaultDashboardLayout({ loadManagementSites: true }))?.hidden).toBe(false);
+  });
+
+  it('stands right before the 3D site layout, also in a layout saved before it', () => {
+    const ids = defaultDashboardLayout().charts.map((c) => c.id);
+    expect(ids.indexOf('chart.loadManagement')).toBe(ids.indexOf('chart.siteLayout3d') - 1);
+    const saved = resolveDashboardLayout(
+      {
+        version: 1,
+        charts: [
+          { id: 'chart.siteLayout3d', hidden: false },
+          { id: 'chart.energy', hidden: false },
+        ],
+      },
+      { loadManagementSites: true },
+    );
+    expect(saved.charts.slice(0, 2)).toEqual([
+      { id: 'chart.loadManagement', hidden: false },
+      { id: 'chart.siteLayout3d', hidden: false },
+    ]);
+  });
+
+  it('keeps the choice a saved layout holds, whatever the audience', () => {
+    const saved = { version: 1, charts: [{ id: 'chart.loadManagement', hidden: true }] };
+    expect(lm(resolveDashboardLayout(saved, { loadManagementSites: true }))?.hidden).toBe(true);
+    const shown = { version: 1, charts: [{ id: 'chart.loadManagement', hidden: false }] };
+    expect(lm(resolveDashboardLayout(shown, {}))?.hidden).toBe(false);
   });
 });

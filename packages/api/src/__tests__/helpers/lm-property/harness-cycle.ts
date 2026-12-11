@@ -109,6 +109,13 @@ export async function runCycle(
         return { status: { totalDrawKw: 0, stations: view.stations }, ...allocation };
       },
       planOwnedSessions: () => Promise.resolve(new Set()),
+      // The Dashboard health store always fails here: the cycles and every
+      // invariant must hold the same, and the derivation runs on each one.
+      storeHealth: (derive) => {
+        derive(h.row.appliedAllocations);
+        h.healthStores = (h.healthStores ?? 0) + 1;
+        return Promise.reject(new Error('health store down'));
+      },
       // The recorded breach of R7: checked against the harness at the read.
       recordBreach: (nodes) => {
         for (const node of nodes) h.recordedBreaches.add(node.nodeId);

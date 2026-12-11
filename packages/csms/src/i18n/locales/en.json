@@ -465,6 +465,65 @@
     "last60d": "60d",
     "custom": "Custom",
     "siteMap": "Site Map",
+    "loadManagement": {
+      "title": "Load Management",
+      "info": "Each site with load management on, from the health its load management cycle stores after each send: whether its station limits are in force, what load management waits on and what needs action.",
+      "drawOfCapacity": "Draw {{draw}} kW of {{capacity}} kW",
+      "overCapacity": "Over Capacity",
+      "noSites": "No site has load management on. Turn it on in the Load Management tab of a site.",
+      "openSites": "Open Sites",
+      "verdictRed_one": "{{count}} site needs attention",
+      "verdictRed_other": "{{count}} sites need attention",
+      "verdictRedStations_one": "{{count}} station needs action.",
+      "verdictRedStations_other": "{{count}} stations need action.",
+      "verdictWaitingStations_one": "{{count}} station is waiting.",
+      "verdictWaitingStations_other": "{{count}} stations are waiting.",
+      "verdictYellow_one": "{{count}} station is waiting",
+      "verdictYellow_other": "{{count}} stations are waiting",
+      "verdictYellowBody": "Load management waits for a reply or a reading. Nothing is wrong yet.",
+      "verdictGreen": "All sites run within their limits",
+      "verdictGreenBody": "Every station limit is in force.",
+      "legend": {
+        "in_force": "Green: limit in force",
+        "waiting": "Yellow: waiting, nothing wrong yet",
+        "wrong": "Red: needs action"
+      },
+      "filterGroup": "Stations by color. Select a color to show only the sites with stations in it.",
+      "count": {
+        "in_force": "Green",
+        "waiting": "Yellow",
+        "wrong": "Red"
+      },
+      "stackLabel": "{{green}} green, {{yellow}} yellow and {{red}} red of {{total}} stations",
+      "totalsStations_one": "{{stations}} load-managed station on {{sites}} sites",
+      "totalsStations_other": "{{stations}} load-managed stations on {{sites}} sites",
+      "totalDraw": "Total draw {{draw}} kW of {{capacity}} kW",
+      "percentFree": "{{percent}}% free",
+      "pillRed_one": "{{count}} Red",
+      "pillRed_other": "{{count}} Red",
+      "pillWaiting_one": "{{count}} Waiting",
+      "pillWaiting_other": "{{count}} Waiting",
+      "pillInForce": "All in Force",
+      "noHealthYet": "Load management has not checked this site yet.",
+      "allHold_one": "The {{stations}} station holds its limit.",
+      "allHold_other": "All {{stations}} stations hold their limits.",
+      "moreIssues_one": "+{{more}} more on Load Management",
+      "moreIssues_other": "+{{more}} more on Load Management",
+      "sitesWorstFirst": "Sites, Worst First",
+      "previousSites": "Previous Sites",
+      "nextSites": "Next Sites",
+      "sitesLabel": "Sites with load management",
+      "needsAction": "Needs Action",
+      "needsActionNone": "No station needs action.",
+      "columns": {
+        "station": "Station",
+        "site": "Site",
+        "problem": "Problem"
+      },
+      "openStation": "Open Station",
+      "needsActionCapped": "Showing the first {{shown}} of {{total}} stations that need action.",
+      "filterEmpty": "No site has stations of this color."
+    },
     "siteLayout": {
       "title": "Site Layout",
       "info": "A 3D view of one site's parking lot and stations, read only. Click a station for details. Change the layout on the site's Layout tab.",
@@ -6260,6 +6319,67 @@
     "noDriverCards": "This driver has no RFID card."
   },
   "loadManagement": {
+    "limitStatus": {
+      "inForce": "Limit in Force",
+      "resetCause": "The station rebooted, its limit was cleared, or settings changed.",
+      "resetMeanwhile": "Load management counts it at its rating and sends its limit again meanwhile. This ends when the station accepts its limit.",
+      "over_limit": {
+        "label": "Over Limit",
+        "summary": "A circuit, panel or transformer this station is on draws more than its limit now, and a limit of this station is not in force.",
+        "meanwhile": "Load management records the breach and keeps sending the missing limits meanwhile. This ends when the draw is within the limit and every limit under that part is in force again."
+      },
+      "refused_retrying": {
+        "label": "Limit Refused, Retrying",
+        "summary": "The station refused its limit.",
+        "meanwhile": "Load management keeps power reserved for it and sends the limit again after a wait that doubles up to 5 minutes. This ends when the station accepts a limit."
+      },
+      "no_reply_retrying": {
+        "label": "No Reply, Retrying",
+        "summary": "The station did not answer its limit in time.",
+        "meanwhile": "Load management counts it at the higher of its old and new limit and sends the limit again meanwhile. This ends when the station accepts a limit."
+      },
+      "session_stop_refused": {
+        "label": "Session Stop Refused",
+        "summary": "The station did not stop a session that kept charging while paused.",
+        "meanwhile": "Load management counts the station at its rating and sends the stop again meanwhile. This ends when the station stops the session."
+      },
+      "other_limit_found": {
+        "label": "Other Limit Found",
+        "summary": "The station holds a charging profile set outside load management.",
+        "meanwhile": "Load management counts it at its rating meanwhile. This ends when that profile is removed."
+      },
+      "offline_power_kept": {
+        "label": "Offline, Power Kept",
+        "summary": "The station is offline.",
+        "meanwhile": "Load management keeps power reserved for what it may still draw meanwhile. This ends when the station reconnects and accepts its limit."
+      },
+      "may_exceed_limit": {
+        "label": "May Exceed Limit",
+        "summary": "A circuit, panel or transformer this station is on could go over its limit if the station drew its full rating, because a limit of this station is not in force.",
+        "meanwhile": "Load management counts the station at its rating and keeps sending its limit meanwhile. This ends when every limit under that part is in force again."
+      },
+      "waiting_for_reply": {
+        "label": "Waiting for Reply",
+        "summary": "The station has not answered its newest limit yet.",
+        "meanwhile": "Load management counts it at the higher of its old and new limit meanwhile. This ends when the station answers."
+      },
+      "waiting_for_reading": {
+        "label": "Waiting for Reading",
+        "summary": "The station accepted a lower limit.",
+        "meanwhile": "Load management counts the car at its earlier limit meanwhile. This ends when a meter reading shows the car follows."
+      },
+      "raise_waiting": {
+        "countLabel": "Waiting for Another Station",
+        "label": "Waiting for {{stations}}",
+        "summary": "A higher limit for this station waits for a meter reading from {{stations}}.",
+        "meanwhile": "Load management keeps its current limit meanwhile. This ends when that reading arrives, the session there ends or there is room for both."
+      },
+      "held_for_limit_check": {
+        "label": "Held for Limit Check",
+        "summary": "A Charging Limit Check runs on the station.",
+        "meanwhile": "Load management sends it no limit and keeps power reserved for it meanwhile. This ends when the check finishes."
+      }
+    },
     "allocationStrategy": "Allocation Strategy",
     "equalShare": "Equal Share",
     "priorityBased": "Priority Based",
@@ -6320,8 +6440,6 @@
     "minPower": "Min Power (kW)",
     "minPowerFor": "Minimum power for {{stationId}}",
     "limitUnit": "Limit Unit",
-    "limitReserved": "Reserved",
-    "limitReservedNote": "Power kept for this station because its limit is not confirmed (offline, refused or no reply yet). It is not a limit sent to the station.",
     "balancingMode": "Balancing",
     "balancingModeFor": "Balancing for {{stationId}}",
     "balancingModeStation": "Station Shares One Limit",
@@ -6500,6 +6618,8 @@
       "measured_draw": "Held at its measured draw"
     },
     "replyStates": {
+      "accepted_awaiting_reading": "Accepted, waiting for reading",
+      "not_sent_awaiting_reading": "Not sent: waiting for {{stations}}",
       "accepted": "Accepted",
       "rejected": "Rejected",
       "not_sent": "Not sent",
@@ -6513,15 +6633,6 @@
     "unboundBreachStationLimit": "Station limit",
     "unboundBreachEvse": "EVSE {{evse}}",
     "unboundBreachLimit": "{{limit}}: {{reason}}",
-    "unboundBreachReason_late_answer": "No answer in time",
-    "unboundBreachReason_refused": "Refused by the station",
-    "unboundBreachReason_limit_reset": "Station rebooted, profile cleared or settings changed",
-    "unboundBreachReason_clear_not_answered": "Clear of an earlier limit not answered",
-    "unboundBreachReason_stop_not_answered": "Session stop refused or not answered",
-    "unboundBreachReason_above_accepted_limit": "Car charging above the accepted limit",
-    "unboundBreachReason_never_sent": "Not sent yet",
-    "unboundBreachReason_foreign_profile": "Charging profile set outside load management",
-    "unboundBreachReason_unknown": "Limit not confirmed",
     "runLimitCheck": "Run the Charging Limit Check",
     "limitCheckFor": "Charging Limit Check of {{stationId}}",
     "addStationLimitCheckNote": "Run the Charging Limit Check on a station before load management relies on it, so its limits go out in the shape the station follows.",
@@ -6583,8 +6694,6 @@
     "evsesWithoutUnit": "EVSEs Without a Unit",
     "activeSession": "Active Session",
     "activeSessionHint": "A charging session is running on this station.",
-    "refusalBackoff": "Limit Refused, Retrying",
-    "refusalBackoffHint": "The station refused its last station limit. Load management waits before it sends the limit again (30 seconds, doubling up to 5 minutes) and keeps power reserved for the station meanwhile.",
     "formula": {
       "capacityPanel": "Usable continuous power = breaker x voltage x phase factor x Continuous Load (%)",
       "capacityCircuit": "Usable continuous power = breaker x circuit voltage x phase factor x Continuous Load (%)",
@@ -6687,6 +6796,10 @@
       "carsHintDriver": "How many simulated cars charge at the same time: at most {{evses}} EVSEs of the simulator stations and {{cards}} active RFID cards of the driver, since each RFID card charges one car at a time.",
       "reasonRealStations": "This site has stations that are not simulator stations. A simulation runs only on a site with simulator stations only.",
       "reasonRoamingPublished": "This site is published to roaming partners. Unpublish it on the Roaming Locations page to run a simulation."
+    },
+    "breachReasons": {
+      "aboveAcceptedLimit": "Car Above Its Limit",
+      "notSentYet": "Limit Not Sent Yet"
     }
   },
   "ai": {

@@ -63,6 +63,7 @@ import {
   withPhaseWeights,
   withSendRateUnits,
   raisesHeldBesideUnfollowed,
+  raiseHoldSources,
 } from './load-management-rules.js';
 import { evseDefaultsCountAfterSendKw } from './load-limit-evse-records.js';
 import type { AppliedEvseLimit, EvseDefaultValue } from './evse-limit-profiles.js';
@@ -204,6 +205,8 @@ export interface SiteAllocation {
   readingsChanged?: true;
   /** Stations whose raises wait beside a car that may not follow its cut default (R6, R8). */
   raiseHeld?: Set<string>;
+  /** With `raiseHeld`: for each held station, the stations whose cars its raises wait for a reading from. */
+  raiseHeldBeside?: Map<string, string[]>;
 }
 
 export async function allocateSite(input: {
@@ -575,7 +578,9 @@ export async function allocateSite(input: {
     heldStations,
     storedLimits,
     holdRaises: input.energyAssets === 'unknown',
-    ...(raiseHeld.size > 0 ? { raiseHeld } : {}),
+    ...(raiseHeld.size > 0
+      ? { raiseHeld, raiseHeldBeside: raiseHoldSources(tree, allocated, countAfterKw, raiseHeld) }
+      : {}),
     pauses,
     sessionEnds,
     ...(input.previous != null && previous != null && evseReadingsChanged(input.previous, previous)

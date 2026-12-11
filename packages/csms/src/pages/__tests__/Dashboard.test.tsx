@@ -123,6 +123,10 @@ vi.mock('@/components/dashboard/SiteLayoutWidget', () => ({
   ),
 }));
 vi.mock('@/components/charts/RevenueChart', () => ({ RevenueChart: () => null }));
+// The load management chart has its own tests (LoadManagementWidget.test.tsx).
+vi.mock('@/components/dashboard/LoadManagementWidget', () => ({
+  LoadManagementWidget: () => <div data-testid="load-management-widget" />,
+}));
 vi.mock('@/components/charts/PaymentBreakdownChart', () => ({
   PaymentBreakdownChart: () => null,
 }));
@@ -620,6 +624,26 @@ describe('Dashboard layout customizing', () => {
       expect(writes.some((w) => w.method === 'DELETE' && w.path === LAYOUT_PATH)).toBe(true);
     });
     expect(defaultDashboardLayout().charts[0]?.id).toBe('chart.aiInsights');
+  });
+
+  it('shows the load management chart where the layout shows it, only with loadManagement:read', async () => {
+    const lmLayout = (audience: { loadManagementSites?: boolean }): Record<string, unknown> =>
+      resolveDashboardLayout(null, audience) as unknown as Record<string, unknown>;
+    savedLayout(lmLayout({ loadManagementSites: true }));
+    await renderDashboard('admin', ['dashboard:read', 'sites:read', 'loadManagement:read']);
+    const chart = screen.getByTestId('load-management-widget');
+    expect(before(chart, screen.getByTestId('site-layout-widget'))).toBe(true);
+    cleanup();
+
+    savedLayout(lmLayout({ loadManagementSites: true }));
+    await renderDashboard('viewer', ['dashboard:read', 'sites:read']);
+    expect(screen.queryByTestId('load-management-widget')).toBeNull();
+    cleanup();
+
+    // Hidden by default without a site that has load management on.
+    savedLayout(lmLayout({}));
+    await renderDashboard('admin', ['dashboard:read', 'loadManagement:read']);
+    expect(screen.queryByTestId('load-management-widget')).toBeNull();
   });
 
   it('shows the 3D site layout above the map with sites:read, and never without it', async () => {

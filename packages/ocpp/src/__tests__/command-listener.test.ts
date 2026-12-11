@@ -1530,7 +1530,7 @@ describe('CommandListener', () => {
     expect(event?.payload).not.toHaveProperty('commandId');
   });
 
-  it('does not end a firmware update whose command timed out', async () => {
+  it('reports a firmware update whose command timed out as timed out, not as failed', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
       new CommandTimeoutError('UpdateFirmware', 'm2'),
     );
@@ -1545,8 +1545,15 @@ describe('CommandListener', () => {
     );
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(eventBus.publish).not.toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: 'command.UpdateFirmware' }),
+    // The station may still have accepted: no error, so the projection only records the time.
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'command.UpdateFirmware',
+        payload: {
+          request: { requestId: 10, firmware: { location: 'https://fw' } },
+          timedOut: true,
+        },
+      }),
     );
   });
 

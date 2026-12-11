@@ -23,11 +23,11 @@ import { stationRetryInBackoff } from '@evtivity/services/load-limit-backoff';
 import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
 import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
+import type { StationLimitIssue } from '@evtivity/lib/station-limit-status';
 import { zodSchema } from '../lib/zod-schema.js';
 import { config as apiConfig } from '../lib/config.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
 import {
   buildLoadManagementProfile,
   limitInUnit,
@@ -35,7 +35,12 @@ import {
 import { clearLoadManagementProfiles } from '@evtivity/services/load-management-send';
 import { clearPlanProfilesOnDisable } from '@evtivity/services/load-management-plan-bridge';
 import { entriesAfterConfigSave } from '@evtivity/services/load-limit-failures';
-import { stationLimitRecordView, unboundLimitReasons } from '@evtivity/services/load-limit-views';
+import {
+  siteStationLimitStatuses,
+  evsesAwaitingReading,
+  stationLimitRecordView,
+  unboundLimitReasons,
+} from '@evtivity/services/load-limit-views';
 import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { buildEvseLimitProfile } from '@evtivity/services/evse-limit-profiles';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
@@ -53,6 +58,7 @@ import {
   evseLimitTimes,
   idleEvseDefaults,
   loadManagementItem,
+  siteAllocationView,
   siteUnmanagedLoads,
   unboundBreachView,
 } from '../lib/load-management-site-view.js';
@@ -146,13 +152,18 @@ export function loadManagementRoutes(app: FastifyInstance): void {
       const strategy = config?.strategy ?? 'equal_share';
       // The same computation as the control loop, with the power it keeps
       // for offline stations, so the UI shows the limits the stations get.
-      const { status, hierarchy, managed, reservedKw, allocations, evseLimits, evseDefaults } =
-        await computeSiteAllocation(
-          id,
-          strategy,
-          parseAppliedAllocations(config?.appliedAllocations),
-          { allowSimulatedEnergyAssets: apiConfig.ENERGY_ASSETS_ALLOW_SIMULATED },
-        );
+      const {
+        status,
+        hierarchy,
+        managed,
+        reservedKw,
+        allocations,
+        evseLimits,
+        evseDefaults,
+        raiseHeldBeside,
+        heldStations,
+        unboundBreaches,
+      } = await siteAllocationView(id, strategy, config?.appliedAllocations);
 
       // Compute current allocations for the UI
       let allocationMap = new Map<string, number>();
@@ -224,6 +235,22 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         }
       };
       walkCircuits(hierarchy);
+      // The live allocation decides Over Limit and May Exceed Limit (`unboundBreaches`).
+      const limitStatuses = enabled
+        ? siteStationLimitStatuses({
+            allocation: {
+              status,
+              hierarchy,
+              reservedKw,
+              allocations,
+              heldStations,
+              raiseHeldBeside,
+              unboundBreaches,
+            },
+            appliedAllocations: config.appliedAllocations,
+            nowMs,
+          })
+        : new Map<string, StationLimitIssue[]>();
       const evseTimes = await evseLimitTimes(
         id,
         status.stations.map((s) => s.stationId),
@@ -283,6 +310,9 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                 }
               : null;
           const parts = connectedParts.get(s.id);
+          const awaitingReading = new Set(
+            enabled ? evsesAwaitingReading(appliedEntries.get(s.id)) : [],
+          );
           return {
             id: s.id,
             stationId: s.stationId,
@@ -329,6 +359,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             ocppProtocol: s.ocppProtocol ?? null,
             unitBoxBudgets: (s.unitBudgets ?? []).length > 0,
             usesUnits: s.usesUnits === true,
+            limitStatus: limitStatuses.get(s.id) ?? [],
             evseLimits: [
               ...(enabled ? (evseLimits.get(s.id) ?? []) : []).map((l) => {
                 const record = appliedEntries
@@ -349,6 +380,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                   phaseToUse: l.phaseToUse ?? null,
                   ...(showSessions ? { sessionId: l.sessionId } : {}),
                   idle: false,
+                  awaitingReading: awaitingReading.has(l.evseNumber),
                   limitAt: evseTimes.get(s.stationId)?.get(l.evseNumber) ?? null,
                   // The TxProfile id hashes the transaction id, so it stays behind
                   // the session gate like sessionId: inverting the hash would leak it.
@@ -375,6 +407,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                   ),
                 ),
                 showSessions,
+                awaitingReading,
               ),
             ],
             ...(liveNames != null

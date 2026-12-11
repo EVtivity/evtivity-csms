@@ -8,6 +8,7 @@ import {
   client,
   recentCreditProfileIds,
   writeLoadManagementRecords,
+  recordSiteLimitHealth,
 } from '@evtivity/database';
 import type { LoadAllocationHeader } from '@evtivity/database';
 import {
@@ -67,6 +68,11 @@ import type {
 import { allocationSendEntries } from './load-allocation-entries.js';
 import { swappableRejectedUnits } from './load-management-rate-units.js';
 import { recordAndAlertUnboundBreach } from './load-management-held-alert.js';
+import {
+  storeHealthAfterSend,
+  type CycleSeen,
+  type StoreSiteHealth,
+} from './load-management-health.js';
 import {
   retryCreditCapKw,
   type SessionEndChoice,
@@ -129,6 +135,11 @@ export interface SiteCycleSources {
   recordBreach?: (nodes: UnboundBreachNode[], now: Date) => Promise<void>;
   /** Ends the sessions R4 chose (`SiteAllocation.sessionEnds`). */
   stopSessions?: (choices: SessionEndChoice[]) => Promise<void>;
+  /**
+   * Stores the site's limit health for the Dashboard and the metrics, after the
+   * send: `derive` builds it from the records the send left.
+   */
+  storeHealth?: StoreSiteHealth;
 }
 
 export function siteCycleSources(
@@ -167,6 +178,7 @@ export function siteCycleSources(
     stopSessions: async (choices) => {
       await endPausedSessions(choices, log);
     },
+    storeHealth: (derive) => recordSiteLimitHealth(client, site.siteId, derive),
   };
 }
 
@@ -196,6 +208,18 @@ export async function runSiteLoadManagement(
   log: ServiceLogger,
   sources: SiteCycleSources,
 ): Promise<{ logFailures: number }> {
+  const seen: CycleSeen = {};
+  const result = await runSiteSend(site, log, sources, seen);
+  storeHealthAfterSend(site.siteId, log, sources.storeHealth, seen);
+  return result;
+}
+
+async function runSiteSend(
+  site: LoadManagementSiteRow,
+  log: ServiceLogger,
+  sources: SiteCycleSources,
+  seen: CycleSeen,
+): Promise<{ logFailures: number }> {
   let logFailures = 0;
   const now = sources.now();
   const nowMs = now.getTime();
@@ -210,6 +234,8 @@ export async function runSiteLoadManagement(
         ? expireWaits(stored, nowMs)
         : stored;
   const allocation = await sources.allocate(read);
+  seen.allocation = allocation;
+  seen.nowMs = nowMs;
   const {
     status,
     hierarchy,
@@ -688,6 +714,16 @@ export async function runSiteLoadManagement(
     }),
     holdRaises,
     ...(allocation.raiseHeld != null ? { raiseHeld: allocation.raiseHeld } : {}),
+    ...(allocation.raiseHeldBeside != null
+      ? {
+          raiseWaitsFor: new Map(
+            [...allocation.raiseHeldBeside].map(([id, sources]) => [
+              id,
+              sources.map((source) => stationById.get(source)?.stationId ?? source),
+            ]),
+          ),
+        }
+      : {}),
     counted: countedLimits(applied, previousById, storedLimits, nowMs),
     log,
     onLogFailure: (err) => {

@@ -2,18 +2,39 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
+  cutAwaitsFollowReading,
   followReadingDue,
   followReadingDueAfter,
   limitCleared,
   limitMightKw,
+  limitPartKw,
   type LimitRecord,
 } from '@evtivity/lib/load-limit-state';
-import { evseReadingKw } from './load-limit-might.js';
-import type { ChargingRateUnit } from './load-management-model.js';
+import { evseReadingKw, mightEnforceKw } from './load-limit-might.js';
+import {
+  EPSILON_KW,
+  type AllocationResult,
+  type ChargingRateUnit,
+  type HierarchyNode,
+  type StationPowerInfo,
+} from './load-management-model.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
 import { onEvseDefaults } from './load-limit-evse-records.js';
-import { stationStopsNotInForce } from './load-management-rules.js';
+import {
+  nodeCapacityKw,
+  stationStopsNotInForce,
+  summarizeSiteCapacity,
+  type UnboundBreachNode,
+} from './load-management-rules.js';
 import { parseAppliedAllocations, type AppliedAllocation } from './load-limit-records.js';
+import { stationRetryInBackoff } from './load-limit-backoff.js';
+import {
+  orderStationLimitIssues,
+  STATION_LIMIT_SEVERITY,
+  type SiteLimitHealth,
+  type StationLimitIssue,
+  type StationLimitState,
+} from '@evtivity/lib/station-limit-status';
 
 // The views of a station's limit records for the API replies.
 
@@ -63,6 +84,257 @@ export function stationLimitRecordView(entry: AppliedAllocation): StationLimitRe
     records: [{ evseNumber: 0, status: limitRecordStatus(entry.limit) }],
     retired: (entry.retiredDefaults ?? []).map((d) => ({ evseNumber: d.evseNumber })),
   };
+}
+
+/**
+ * True while an EVSE limit was lowered and no reading taken after the station
+ * accepted it shows the car follows it (R6): it counts at what the EVSE held
+ * before, above what was sent (`limitPartKw`), or with no bound.
+ */
+function awaitsReadingAfterLowered(record: LimitRecord): boolean {
+  if (cutAwaitsFollowReading(record)) return true;
+  if (record.state !== 'accepted') return false;
+  const part = limitPartKw(record);
+  return part != null && record.sentKw != null && part > record.sentKw + EPSILON_KW;
+}
+
+/**
+ * The EVSE numbers of a station whose lowered limit waits for a meter reading
+ * that shows the car follows it, in EVSE order: its EVSE defaults on EVSE
+ * defaults, else its TxProfiles.
+ */
+export function evsesAwaitingReading(entry: AppliedAllocation | undefined): number[] {
+  if (entry == null) return [];
+  const records: Array<{ evseNumber: number; limit?: LimitRecord }> = onEvseDefaults(entry)
+    ? (entry.evseDefaults ?? [])
+    : (entry.evses ?? []).filter((e) => e.cleared !== true);
+  const numbers = records
+    .filter((r) => r.limit != null && awaitsReadingAfterLowered(r.limit))
+    .map((r) => r.evseNumber);
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+/** Every EVSE of a site whose lowered limit waits for a reading, from the stored `applied_allocations`. */
+export function siteEvsesAwaitingReading(
+  applied: unknown,
+): Array<{ stationDbId: string; evseNumber: number }> {
+  return (parseAppliedAllocations(applied) ?? []).flatMap((entry) =>
+    evsesAwaitingReading(entry).map((evseNumber) => ({
+      stationDbId: entry.stationDbId,
+      evseNumber,
+    })),
+  );
+}
+
+/**
+ * When the oldest lowered EVSE limit of the station that still waits for a
+ * reading was accepted (epoch ms); null when none waits.
+ */
+export function awaitingReadingSinceMs(entry: AppliedAllocation | undefined): number | null {
+  if (entry == null) return null;
+  const records: Array<{ limit?: LimitRecord }> = onEvseDefaults(entry)
+    ? (entry.evseDefaults ?? [])
+    : (entry.evses ?? []).filter((e) => e.cleared !== true);
+  let since: number | null = null;
+  for (const { limit } of records) {
+    if (limit == null || !awaitsReadingAfterLowered(limit) || limit.acceptedAtMs == null) continue;
+    since = since == null ? limit.acceptedAtMs : Math.min(since, limit.acceptedAtMs);
+  }
+  return since;
+}
+
+/** What the site health derivation reads of a site allocation (the cycle's or the GET's). */
+export interface SiteLimitHealthAllocation {
+  status: { totalDrawKw: number; stations: readonly StationPowerInfo[] };
+  hierarchy: readonly HierarchyNode[];
+  reservedKw: ReadonlyMap<string, number>;
+  allocations: readonly AllocationResult[];
+  heldStations: ReadonlySet<string>;
+  raiseHeldBeside?: ReadonlyMap<string, string[]> | undefined;
+  unboundBreaches?: readonly UnboundBreachNode[] | undefined;
+}
+
+/**
+ * The limit status of every station of a site from its live allocation and
+ * its records: the Load Management tab, the Dashboard snapshot the cycle
+ * stores and the metrics read it alike. A station unbound below a node the
+ * live breach names is Over Limit while that node measures a draw above its
+ * capacity, else May Exceed Limit.
+ */
+export function siteStationLimitStatuses(input: {
+  allocation: SiteLimitHealthAllocation;
+  appliedAllocations: unknown;
+  nowMs: number;
+}): Map<string, StationLimitIssue[]> {
+  const { allocation, nowMs } = input;
+  const entries = new Map(
+    (parseAppliedAllocations(input.appliedAllocations) ?? []).map((e) => [e.stationDbId, e]),
+  );
+  const allocated = new Map<string, number>([
+    ...allocation.reservedKw,
+    ...allocation.allocations.map((a): [string, number] => [a.stationDbId, a.allocatedKw]),
+  ]);
+  const ocppIdOf = new Map(allocation.status.stations.map((st) => [st.id, st.stationId]));
+  // A held station shows the wait only while its allocation is a raise.
+  const raiseWaits = new Map(
+    [...(allocation.raiseHeldBeside ?? new Map<string, string[]>())].filter(([id]) => {
+      const kw = allocated.get(id);
+      return kw != null && stationRaisePending(entries.get(id), kw, nowMs);
+    }),
+  );
+  const nodes = new Map<string, HierarchyNode>();
+  const walk = (list: readonly HierarchyNode[]): void => {
+    for (const node of list) {
+      nodes.set(node.id, node);
+      walk(node.children);
+    }
+  };
+  walk(allocation.hierarchy);
+  const over = new Set<string>();
+  const mayExceed = new Set<string>();
+  for (const breach of allocation.unboundBreaches ?? []) {
+    const node = nodes.get(breach.nodeId);
+    const measuredOver = node != null && node.currentDrawKw > nodeCapacityKw(node) + EPSILON_KW;
+    for (const id of breach.stationDbIds) (measuredOver ? over : mayExceed).add(id);
+  }
+  return new Map(
+    allocation.status.stations.map((s) => [
+      s.id,
+      stationLimitStatus({
+        entry: entries.get(s.id),
+        nowMs,
+        isOnline: s.isOnline,
+        reserved: allocation.reservedKw.has(s.id),
+        heldForLimitCheck: allocation.heldStations.has(s.id),
+        foreignProfile: s.foreignProfile === true,
+        overLimit: over.has(s.id),
+        mayExceedLimit: mayExceed.has(s.id),
+        raiseWaitsFor: (raiseWaits.get(s.id) ?? []).map((id) => ocppIdOf.get(id) ?? id),
+      }),
+    ]),
+  );
+}
+
+/**
+ * The health snapshot of a site for the Dashboard and the metrics: its draw
+ * against its capacity and the limit status of every station on a circuit,
+ * from the same derivation as the Load Management tab.
+ */
+export function siteLimitHealth(input: {
+  allocation: SiteLimitHealthAllocation;
+  appliedAllocations: unknown;
+  nowMs: number;
+}): SiteLimitHealth {
+  const { allocation, nowMs } = input;
+  const statuses = siteStationLimitStatuses(input);
+  const entries = new Map(
+    (parseAppliedAllocations(input.appliedAllocations) ?? []).map((e) => [e.stationDbId, e]),
+  );
+  const { siteLimitKw } = summarizeSiteCapacity([...allocation.hierarchy], allocation.reservedKw);
+  const drawKw = allocation.status.totalDrawKw;
+  return {
+    version: 1,
+    at: new Date(nowMs).toISOString(),
+    drawKw,
+    capacityKw: siteLimitKw,
+    overCapacity: allocation.hierarchy.length > 0 && drawKw > siteLimitKw + EPSILON_KW,
+    stations: allocation.status.stations
+      .filter((s) => s.circuitId != null)
+      .map((s) => {
+        const since = awaitingReadingSinceMs(entries.get(s.id));
+        return {
+          id: s.id,
+          stationId: s.stationId,
+          limitStatus: statuses.get(s.id) ?? [],
+          ...(since != null ? { awaitingReadingSinceMs: since } : {}),
+        };
+      }),
+  };
+}
+
+/**
+ * True when the allocation of a station goes above the highest limit it might
+ * enforce now (`mightEnforceKw`), so sending it is a raise. A station with no
+ * known bound has none.
+ */
+export function stationRaisePending(
+  entry: AppliedAllocation | undefined,
+  allocatedKw: number,
+  nowMs: number,
+): boolean {
+  const might = mightEnforceKw(entry, { nowMs });
+  return might != null && allocatedKw > might + EPSILON_KW;
+}
+
+/** What the station limit status reads beside the station's records. */
+export interface StationLimitStatusInput {
+  /** The station's load management entry; undefined: none yet. */
+  entry: AppliedAllocation | undefined;
+  nowMs: number;
+  isOnline: boolean;
+  /** Load management keeps power for the station as a fixed load (`limitReservations`). */
+  reserved: boolean;
+  /** A Charging Limit Check holds the station (`heldForLimitCheck`). */
+  heldForLimitCheck: boolean;
+  /** The station holds a charging profile load management does not bound. */
+  foreignProfile: boolean;
+  /** A node over the station measures a draw above its capacity now, with this station unbound below it. */
+  overLimit: boolean;
+  /** Counted at its rating, the unbound station could put a node over its capacity (the live breach). */
+  mayExceedLimit: boolean;
+  /** OCPP ids of the stations whose reading a held raise of this station waits for. */
+  raiseWaitsFor: readonly string[];
+}
+
+/**
+ * The one status of a station's load management limit, from its records
+ * through the state model: every issue it has, most severe first (error,
+ * warning, then neutral while load management waits). Empty: every limit is
+ * in force. Display only.
+ */
+export function stationLimitStatus(input: StationLimitStatusInput): StationLimitIssue[] {
+  const { entry } = input;
+  const issue = (state: StationLimitState, extra: Partial<StationLimitIssue> = {}) => ({
+    state,
+    severity: STATION_LIMIT_SEVERITY[state],
+    ...extra,
+  });
+  const statuses = recordStatuses(entry);
+  const issues: StationLimitIssue[] = [];
+  if (statuses.includes('refused') || stationRetryInBackoff(entry, input.nowMs)) {
+    issues.push(issue('refused_retrying'));
+  }
+  if (statuses.includes('lost')) issues.push(issue('no_reply_retrying'));
+  if (entry != null && stationStopsNotInForce(entry)) issues.push(issue('session_stop_refused'));
+  if (input.foreignProfile) issues.push(issue('other_limit_found'));
+  if (!input.isOnline && input.reserved) issues.push(issue('offline_power_kept'));
+  if (input.heldForLimitCheck) issues.push(issue('held_for_limit_check'));
+  // Reserved online with no other cause: its limit goes out every cycle until it answers.
+  const otherReserveCause = issues.length > 0;
+  if (statuses.includes('awaiting') || (input.isOnline && input.reserved && !otherReserveCause)) {
+    const reset =
+      entry != null && unboundLimitReasons(entry).some((r) => r.reason === 'limit_reset');
+    issues.push(issue('waiting_for_reply', reset ? { cause: 'limit_reset' } : {}));
+  }
+  const evseNumbers = evsesAwaitingReading(entry);
+  if (evseNumbers.length > 0) issues.push(issue('waiting_for_reading', { evseNumbers }));
+  if (input.raiseWaitsFor.length > 0) {
+    issues.push(issue('raise_waiting', { stations: [...input.raiseWaitsFor] }));
+  }
+  if (input.overLimit) issues.push(issue('over_limit'));
+  else if (input.mayExceedLimit) issues.push(issue('may_exceed_limit'));
+  return orderStationLimitIssues(issues);
+}
+
+/** The reply states of a station's limit records: its method's records and its TxProfiles. */
+function recordStatuses(entry: AppliedAllocation | undefined): LimitRecordStatus[] {
+  if (entry == null) return [];
+  return [
+    ...stationLimitRecordView(entry).records.map((r) => r.status),
+    ...(entry.evses ?? [])
+      .filter((e) => e.cleared !== true && e.limit != null)
+      .map((e) => limitRecordStatus(e.limit)),
+  ];
 }
 
 /** The value of one EVSE default of a station on EVSE defaults, for the views. */

@@ -34,6 +34,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
   switch (eventType) {
     case 'station.status':
       keys.push(['dashboard', 'stats']);
+      keys.push(['dashboard', 'load-management']);
       keys.push(['dashboard', 'station-status']);
       keys.push(['dashboard', 'uptime']);
       keys.push(['dashboard', 'ocpp-health']);
@@ -103,6 +104,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
 
     case 'meter.values':
       keys.push(['dashboard', 'financial-stats']);
+      keys.push(['dashboard', 'load-management']);
       keys.push(['dashboard', 'revenue-history']);
       if (stationId != null) {
         keys.push(['stations', stationId, 'meter-values']);
@@ -130,6 +132,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       break;
 
     case 'load.updated':
+      keys.push(['dashboard', 'load-management']);
       if (siteId != null) {
         keys.push(['sites', siteId, 'load-management']);
       }

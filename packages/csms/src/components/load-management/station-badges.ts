@@ -12,7 +12,7 @@ export type PaneBadge = {
   testId: string;
 };
 
-/** The badges beside a station's name: online state, then what only this pane shows. */
+/** The badges beside a station's name: online state and an active session; the limit status follows them. */
 export function stationBadges(t: TFunction, station: CircuitStationStatus): PaneBadge[] {
   const out: PaneBadge[] = [
     {
@@ -27,22 +27,6 @@ export function stationBadges(t: TFunction, station: CircuitStationStatus): Pane
       variant: 'info',
       title: t('loadManagement.activeSessionHint'),
       testId: 'station-badge-session',
-    });
-  }
-  if (station.limitReserved === true) {
-    out.push({
-      label: t('loadManagement.limitReserved'),
-      variant: 'warning',
-      title: t('loadManagement.limitReservedNote'),
-      testId: 'station-badge-reserved',
-    });
-  }
-  if (station.limitRefusalBackoff === true) {
-    out.push({
-      label: t('loadManagement.refusalBackoff'),
-      variant: 'warning',
-      title: t('loadManagement.refusalBackoffHint'),
-      testId: 'station-badge-backoff',
     });
   }
   return out;

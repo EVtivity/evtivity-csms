@@ -1224,6 +1224,49 @@
         "tooltip": { "mode": "multi", "sort": "desc" }
       },
       "description": "feat-load-allocation-log-failed: failed writes in the last hour"
+    },
+    {
+      "type": "timeseries",
+      "title": "Stations Waiting for a Reading Over 15 Minutes (alert > 0, warning)",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 93 },
+      "id": 418,
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(load_management_stations_waiting_for_reading_over_15m)",
+          "legendFormat": "stations"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "showPoints": "never",
+            "spanNulls": true,
+            "thresholdsStyle": { "mode": "line+area" }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.5 }
+            ]
+          },
+          "color": { "mode": "thresholds" },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "description": "feat-load-management-waiting-for-reading: for 5m"
     }
   ]
 }

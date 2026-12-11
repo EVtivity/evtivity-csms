@@ -225,6 +225,8 @@ export const DASHBOARD_EVENT_TYPES: ReadonlySet<string> = new Set([
   'meter.values',
   'payment.settled',
   'ocpp.health',
+  // The Load Management chart: a new allocation and its replies.
+  'load.updated',
 ]);
 
 /**

@@ -558,11 +558,13 @@ describe('Load management routes', () => {
           phaseToUse: null,
           sessionId: 'ses_1',
           idle: false,
+          awaitingReading: false,
           limitAt: null,
           profileId: null,
           profile: null,
         },
       ]);
+      expect(station.limitStatus).toEqual([]);
     });
 
     it('GET names what held the allocation and the inputs of the limit in A', async () => {
@@ -715,6 +717,191 @@ describe('Load management routes', () => {
           .map((s) => s['paused']);
       expect(await pausedOf(false)).toEqual([true]);
       expect(await pausedOf(true)).toEqual([false]);
+    });
+
+    it('GET gives the station limit status from the stored records', async () => {
+      const refused = await getStationWithApplied([
+        {
+          stationId: 'CS-1',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 5,
+          limit: {
+            state: 'refused',
+            commandId: 'cmd-1',
+            sentKw: 5,
+            mightKw: null,
+            refusals: 1,
+            retryAfterMs: Date.now() + 30_000,
+          },
+        },
+      ]);
+      expect(refused['limitStatus']).toEqual([{ state: 'refused_retrying', severity: 'warning' }]);
+      const awaiting = await getStationWithApplied([
+        {
+          stationId: 'CS-1',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 5,
+          limit: { state: 'awaiting', commandId: 'cmd-2', sentKw: 5, mightKw: 8 },
+        },
+      ]);
+      expect(awaiting['limitStatus']).toEqual([
+        { state: 'waiting_for_reply', severity: 'neutral' },
+      ]);
+      const inForce = await getStationWithApplied([
+        {
+          stationId: 'CS-1',
+          stationDbId: VALID_STATION_ID,
+          allocatedKw: 5,
+          limit: { state: 'accepted', commandId: 'cmd-3', sentKw: 5, mightKw: 5 },
+        },
+      ]);
+      expect(inForce['limitStatus']).toEqual([]);
+    });
+
+    it('GET marks an EVSE default lowered and not yet proven by a reading', async () => {
+      const nowMs = Date.now();
+      const record = (sentKw: number, extra: Record<string, unknown> = {}) => ({
+        state: 'accepted',
+        commandId: `cmd-${String(sentKw)}`,
+        sentKw,
+        mightKw: sentKw,
+        sentAtMs: nowMs - 6_000,
+        acceptedAtMs: nowMs - 5_000,
+        ...extra,
+      });
+      const [entry] = evseDefaultsEntry('evse_defaults');
+      const withRecords = {
+        ...entry,
+        evseDefaults: entry?.evseDefaults.map((d) =>
+          d.evseNumber === 3
+            ? // Lowered from 11 kW for a running session, no reading since the acceptance.
+              { ...d, limit: record(d.limitKw, { priorLimitKw: 11, sessionStartKw: 11 }) }
+            : d.evseNumber === 4
+              ? // Lowered too, but a reading after the acceptance shows the car follows.
+                {
+                  ...d,
+                  limit: record(d.limitKw, {
+                    priorLimitKw: 11,
+                    sessionStartKw: 11,
+                    reading: { kw: 0, atMs: nowMs - 1_000 },
+                  }),
+                }
+              : { ...d, limit: record(d.limitKw) },
+        ),
+      };
+      const limits = await getWithApplied([withRecords]);
+      expect(limits.map((l) => [l['evseNumber'], l['awaitingReading']])).toEqual([
+        [1, false],
+        [3, true],
+        [4, false],
+      ]);
+    });
+
+    it('GET names the stations a held raise waits for in the limit status', async () => {
+      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
+        '@evtivity/services/load-limit-records',
+      );
+      vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
+      const stationOf = (id: string, stationId: string) => ({
+        ...cappedStation,
+        id,
+        stationId,
+        sessions: [],
+      });
+      const a = stationOf('sta_a', 'STATION-A');
+      const b = stationOf('sta_b', 'STATION-B');
+      const c = stationOf('sta_c', 'STATION-C');
+      const d = stationOf('sta_d', 'STATION-D');
+      const circuit = (id: string, stations: unknown[]) => ({
+        type: 'circuit',
+        id,
+        name: id,
+        maxContinuousKw: 22,
+        safetyMarginKw: 0,
+        unmanagedLoadKw: 0,
+        currentDrawKw: 0,
+        stations,
+        children: [],
+        phases: 3,
+        breakerRatingAmps: 32,
+        voltageV: 230,
+        oversubscriptionRatio: 1,
+        phaseConnections: null,
+        phaseLoad: null,
+        perPhaseCapacityKw: null,
+      });
+      const accepted = (stationDbId: string, stationId: string, kw: number) => ({
+        stationId,
+        stationDbId,
+        allocatedKw: kw,
+        limit: { state: 'accepted', commandId: `cmd-${stationDbId}`, sentKw: kw, mightKw: kw },
+      });
+      try {
+        setupDbResults([
+          {
+            siteId: VALID_SITE_ID,
+            strategy: 'equal_share',
+            isEnabled: true,
+            departureBufferMinutes: 30,
+            appliedAllocations: [
+              accepted('sta_a', 'STATION-A', 11),
+              accepted('sta_b', 'STATION-B', 5),
+              accepted('sta_c', 'STATION-C', 5),
+              accepted('sta_d', 'STATION-D', 5),
+            ],
+          },
+        ]);
+        vi.mocked(computeSiteAllocation).mockResolvedValueOnce({
+          status: { totalDrawKw: 0, stations: [a, b, c, d] },
+          hierarchy: [circuit('cir_1', [a, b, d]), circuit('cir_2', [c])],
+          managed: [a, b, c, d],
+          reservedKw: new Map(),
+          allocations: [
+            { stationId: 'STATION-A', stationDbId: 'sta_a', allocatedKw: 4, currentDrawKw: 0 },
+            // b and c are raised from 5 kW, d keeps its 5 kW; c is not held.
+            { stationId: 'STATION-B', stationDbId: 'sta_b', allocatedKw: 9, currentDrawKw: 0 },
+            { stationId: 'STATION-C', stationDbId: 'sta_c', allocatedKw: 9, currentDrawKw: 0 },
+            { stationId: 'STATION-D', stationDbId: 'sta_d', allocatedKw: 5, currentDrawKw: 0 },
+          ],
+          baseKw: new Map(),
+          creditValidToMs: null,
+          evseLimits: new Map(),
+          evseDefaults: new Map(),
+          connectorStations: new Set<string>(),
+          retries: [],
+          heldStations: new Set<string>(),
+          storedLimits: new Map(),
+          holdRaises: false,
+          raiseHeld: new Set(['sta_b', 'sta_d']),
+          raiseHeldBeside: new Map([
+            ['sta_b', ['sta_a']],
+            ['sta_d', ['sta_a']],
+          ]),
+        } as never);
+        const res = await app.inject({
+          method: 'GET',
+          url: `/sites/${VALID_SITE_ID}/load-management`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(res.statusCode).toBe(200);
+        const waits = new Map(
+          (JSON.parse(res.body).stations as Array<Record<string, unknown>>).map((st) => [
+            st['stationId'],
+            (st['limitStatus'] as Array<{ state: string; stations?: string[] }>)
+              .filter((issue) => issue.state === 'raise_waiting')
+              .flatMap((issue) => issue.stations ?? []),
+          ]),
+        );
+        expect(Object.fromEntries(waits)).toEqual({
+          'STATION-A': [],
+          'STATION-B': ['STATION-A'],
+          // Raised but not held, and held but not raised: nothing waits.
+          'STATION-C': [],
+          'STATION-D': [],
+        });
+      } finally {
+        vi.mocked(parseAppliedAllocations).mockImplementation(() => null);
+      }
     });
 
     it('GET adds the idle EVSEs of a station on EVSE Default Limits with their default', async () => {
@@ -1872,6 +2059,9 @@ describe('Load management routes', () => {
           stackLevel: 1,
           purpose: 'TxDefaultProfile',
           reason: 'evse_default',
+          reply: 'not_sent',
+          notSentCause: 'awaiting_reading',
+          awaitingReadingFrom: ['STATION-002'],
         },
       ],
     );
@@ -1904,6 +2094,9 @@ describe('Load management routes', () => {
         stackLevel: null,
         purpose: null,
         reason: null,
+        reply: null,
+        notSentCause: null,
+        awaitingReadingFrom: null,
       },
       {
         stationId: 'STATION-001',
@@ -1918,6 +2111,9 @@ describe('Load management routes', () => {
         stackLevel: 1,
         purpose: 'TxDefaultProfile',
         reason: 'evse_default',
+        reply: 'not_sent',
+        notSentCause: 'awaiting_reading',
+        awaitingReadingFrom: ['STATION-002'],
       },
     ]);
     expect(body.data[0]).toHaveProperty('createdAt');

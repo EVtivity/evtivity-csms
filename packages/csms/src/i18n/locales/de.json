@@ -465,6 +465,65 @@
     "last60d": "60 T",
     "custom": "Benutzerdefiniert",
     "siteMap": "Standortkarte",
+    "loadManagement": {
+      "title": "Lastmanagement",
+      "info": "Jeder Standort mit Lastmanagement, aus dem Zustand, den sein Lastmanagement-Zyklus nach jedem Senden speichert: ob die Stationslimits wirksam sind, worauf das Lastmanagement wartet und was zu tun ist.",
+      "drawOfCapacity": "Verbrauch {{draw}} kW von {{capacity}} kW",
+      "overCapacity": "Über Kapazität",
+      "noSites": "Kein Standort hat Lastmanagement aktiviert. Aktivieren Sie es auf dem Tab Lastmanagement eines Standorts.",
+      "openSites": "Standorte öffnen",
+      "verdictRed_one": "{{count}} Standort braucht Aufmerksamkeit",
+      "verdictRed_other": "{{count}} Standorte brauchen Aufmerksamkeit",
+      "verdictRedStations_one": "{{count}} Station braucht eine Aktion.",
+      "verdictRedStations_other": "{{count}} Stationen brauchen eine Aktion.",
+      "verdictWaitingStations_one": "{{count}} Station wartet.",
+      "verdictWaitingStations_other": "{{count}} Stationen warten.",
+      "verdictYellow_one": "{{count}} Station wartet",
+      "verdictYellow_other": "{{count}} Stationen warten",
+      "verdictYellowBody": "Das Lastmanagement wartet auf eine Antwort oder einen Messwert. Noch ist nichts falsch.",
+      "verdictGreen": "Alle Standorte laufen innerhalb ihrer Limits",
+      "verdictGreenBody": "Jedes Stationslimit ist wirksam.",
+      "legend": {
+        "in_force": "Grün: Limit wirksam",
+        "waiting": "Gelb: wartet, noch nichts falsch",
+        "wrong": "Rot: Aktion nötig"
+      },
+      "filterGroup": "Stationen nach Farbe. Wählen Sie eine Farbe, um nur die Standorte mit Stationen dieser Farbe zu zeigen.",
+      "count": {
+        "in_force": "Grün",
+        "waiting": "Gelb",
+        "wrong": "Rot"
+      },
+      "stackLabel": "{{green}} grün, {{yellow}} gelb und {{red}} rot von {{total}} Stationen",
+      "totalsStations_one": "{{stations}} Station mit Lastmanagement an {{sites}} Standorten",
+      "totalsStations_other": "{{stations}} Stationen mit Lastmanagement an {{sites}} Standorten",
+      "totalDraw": "Gesamtverbrauch {{draw}} kW von {{capacity}} kW",
+      "percentFree": "{{percent}} % frei",
+      "pillRed_one": "{{count}} rot",
+      "pillRed_other": "{{count}} rot",
+      "pillWaiting_one": "{{count}} wartet",
+      "pillWaiting_other": "{{count}} warten",
+      "pillInForce": "Alle wirksam",
+      "noHealthYet": "Das Lastmanagement hat diesen Standort noch nicht geprüft.",
+      "allHold_one": "Die {{stations}} Station hält ihr Limit.",
+      "allHold_other": "Alle {{stations}} Stationen halten ihre Limits.",
+      "moreIssues_one": "+{{more}} weitere im Lastmanagement",
+      "moreIssues_other": "+{{more}} weitere im Lastmanagement",
+      "sitesWorstFirst": "Standorte, schlechteste zuerst",
+      "previousSites": "Vorherige Standorte",
+      "nextSites": "Nächste Standorte",
+      "sitesLabel": "Standorte mit Lastmanagement",
+      "needsAction": "Aktion nötig",
+      "needsActionNone": "Keine Station braucht eine Aktion.",
+      "columns": {
+        "station": "Station",
+        "site": "Standort",
+        "problem": "Problem"
+      },
+      "openStation": "Station öffnen",
+      "needsActionCapped": "Die ersten {{shown}} von {{total}} Stationen, die eine Aktion brauchen.",
+      "filterEmpty": "Kein Standort hat Stationen dieser Farbe."
+    },
     "siteLayout": {
       "title": "Standort-Layout",
       "info": "Eine 3D-Ansicht des Parkplatzes und der Ladestationen eines Standorts, nur zum Ansehen. Klicken Sie auf eine Ladestation für Details. Das Layout ändern Sie im Tab Layout des Standorts.",
@@ -6260,6 +6319,67 @@
     "noDriverCards": "Dieser Fahrer hat keine RFID-Karte."
   },
   "loadManagement": {
+    "limitStatus": {
+      "inForce": "Limit wirksam",
+      "resetCause": "Die Station wurde neu gestartet, ihr Limit wurde gelöscht oder Einstellungen wurden geändert.",
+      "resetMeanwhile": "Das Lastmanagement zählt sie währenddessen mit ihrer Nennleistung und sendet ihr Limit erneut. Dies endet, wenn die Station ihr Limit annimmt.",
+      "over_limit": {
+        "label": "Über dem Limit",
+        "summary": "Ein Stromkreis, eine Verteilung oder ein Transformator dieser Station zieht gerade mehr als sein Limit, und ein Limit dieser Station ist nicht wirksam.",
+        "meanwhile": "Das Lastmanagement erfasst die Überschreitung und sendet die fehlenden Limits währenddessen weiter. Dies endet, wenn der Verbrauch im Limit liegt und jedes Limit darunter wieder wirksam ist."
+      },
+      "refused_retrying": {
+        "label": "Limit abgelehnt, neuer Versuch",
+        "summary": "Die Station hat ihr Limit abgelehnt.",
+        "meanwhile": "Das Lastmanagement hält Leistung für sie frei und sendet das Limit nach einer Wartezeit erneut, die sich bis auf 5 Minuten verdoppelt. Dies endet, wenn die Station ein Limit annimmt."
+      },
+      "no_reply_retrying": {
+        "label": "Keine Antwort, neuer Versuch",
+        "summary": "Die Station hat ihr Limit nicht rechtzeitig beantwortet.",
+        "meanwhile": "Das Lastmanagement zählt sie währenddessen mit dem höheren aus altem und neuem Limit und sendet das Limit erneut. Dies endet, wenn die Station ein Limit annimmt."
+      },
+      "session_stop_refused": {
+        "label": "Sitzungsstopp abgelehnt",
+        "summary": "Die Station hat eine Ladesitzung nicht beendet, die trotz Pause weiter geladen hat.",
+        "meanwhile": "Das Lastmanagement zählt die Station währenddessen mit ihrer Nennleistung und sendet den Stopp erneut. Dies endet, wenn die Station die Sitzung beendet."
+      },
+      "other_limit_found": {
+        "label": "Anderes Limit gefunden",
+        "summary": "Die Station hat ein Ladeprofil, das außerhalb des Lastmanagements gesetzt wurde.",
+        "meanwhile": "Das Lastmanagement zählt sie währenddessen mit ihrer Nennleistung. Dies endet, wenn dieses Profil entfernt ist."
+      },
+      "offline_power_kept": {
+        "label": "Offline, Leistung reserviert",
+        "summary": "Die Station ist offline.",
+        "meanwhile": "Das Lastmanagement hält währenddessen Leistung für das frei, was sie noch ziehen kann. Dies endet, wenn die Station sich wieder verbindet und ihr Limit annimmt."
+      },
+      "may_exceed_limit": {
+        "label": "Kann Limit überschreiten",
+        "summary": "Ein Stromkreis, eine Verteilung oder ein Transformator dieser Station könnte über sein Limit kommen, wenn die Station ihre volle Nennleistung zieht, weil ein Limit dieser Station nicht wirksam ist.",
+        "meanwhile": "Das Lastmanagement zählt die Station währenddessen mit ihrer Nennleistung und sendet ihr Limit weiter. Dies endet, wenn jedes Limit darunter wieder wirksam ist."
+      },
+      "waiting_for_reply": {
+        "label": "Wartet auf Antwort",
+        "summary": "Die Station hat ihr neuestes Limit noch nicht beantwortet.",
+        "meanwhile": "Das Lastmanagement zählt sie währenddessen mit dem höheren aus altem und neuem Limit. Dies endet, wenn die Station antwortet."
+      },
+      "waiting_for_reading": {
+        "label": "Wartet auf Messwert",
+        "summary": "Die Station hat ein niedrigeres Limit angenommen.",
+        "meanwhile": "Das Lastmanagement zählt das Fahrzeug währenddessen mit seinem früheren Limit. Dies endet, wenn ein Messwert zeigt, dass das Fahrzeug folgt."
+      },
+      "raise_waiting": {
+        "countLabel": "Wartet auf andere Station",
+        "label": "Wartet auf {{stations}}",
+        "summary": "Ein höheres Limit für diese Station wartet auf einen Messwert von {{stations}}.",
+        "meanwhile": "Das Lastmanagement behält währenddessen ihr aktuelles Limit. Dies endet, wenn dieser Messwert eintrifft, die Sitzung dort endet oder Platz für beide ist."
+      },
+      "held_for_limit_check": {
+        "label": "Für Limitprüfung gehalten",
+        "summary": "Auf der Station läuft eine Ladelimitprüfung.",
+        "meanwhile": "Das Lastmanagement sendet ihr währenddessen kein Limit und hält Leistung für sie frei. Dies endet, wenn die Prüfung abgeschlossen ist."
+      }
+    },
     "allocationStrategy": "Zuteilungsstrategie",
     "equalShare": "Gleicher Anteil",
     "priorityBased": "Prioritätsbasiert",
@@ -6320,8 +6440,6 @@
     "minPower": "Mindestleistung (kW)",
     "minPowerFor": "Mindestleistung für {{stationId}}",
     "limitUnit": "Limiteinheit",
-    "limitReserved": "Reserviert",
-    "limitReservedNote": "Für diese Station vorgehaltene Leistung, weil ihr Limit nicht bestätigt ist (offline, abgelehnt oder noch keine Antwort). Es ist kein an die Station gesendetes Limit.",
     "balancingMode": "Lastverteilung",
     "balancingModeFor": "Lastverteilung für {{stationId}}",
     "balancingModeStation": "Station teilt ein Limit",
@@ -6500,6 +6618,8 @@
       "measured_draw": "Auf seiner gemessenen Last gehalten"
     },
     "replyStates": {
+      "accepted_awaiting_reading": "Angenommen, wartet auf Messwert",
+      "not_sent_awaiting_reading": "Nicht gesendet: wartet auf {{stations}}",
       "accepted": "Angenommen",
       "rejected": "Abgelehnt",
       "not_sent": "Nicht gesendet",
@@ -6513,15 +6633,6 @@
     "unboundBreachStationLimit": "Stationslimit",
     "unboundBreachEvse": "EVSE {{evse}}",
     "unboundBreachLimit": "{{limit}}: {{reason}}",
-    "unboundBreachReason_late_answer": "Keine Antwort in der Wartezeit",
-    "unboundBreachReason_refused": "Von der Station abgelehnt",
-    "unboundBreachReason_limit_reset": "Station neu gestartet, Profil gelöscht oder Einstellungen geändert",
-    "unboundBreachReason_clear_not_answered": "Löschen eines früheren Limits nicht beantwortet",
-    "unboundBreachReason_stop_not_answered": "Sitzungsstopp abgelehnt oder nicht beantwortet",
-    "unboundBreachReason_above_accepted_limit": "Fahrzeug lädt über dem angenommenen Limit",
-    "unboundBreachReason_never_sent": "Noch nicht gesendet",
-    "unboundBreachReason_foreign_profile": "Ladeprofil außerhalb des Lastmanagements gesetzt",
-    "unboundBreachReason_unknown": "Limit nicht bestätigt",
     "runLimitCheck": "Ladegrenzen-Test ausführen",
     "limitCheckFor": "Ladegrenzen-Test von {{stationId}}",
     "addStationLimitCheckNote": "Führen Sie den Ladegrenzen-Test für eine Station aus, bevor sich das Lastmanagement auf sie verlässt, damit ihre Grenzen in der Form gesendet werden, der die Station folgt.",
@@ -6583,8 +6694,6 @@
     "evsesWithoutUnit": "EVSEs ohne Einheit",
     "activeSession": "Aktiver Ladevorgang",
     "activeSessionHint": "An dieser Station läuft ein Ladevorgang.",
-    "refusalBackoff": "Limit abgelehnt, neuer Versuch folgt",
-    "refusalBackoffHint": "Die Station hat ihr letztes Stationslimit abgelehnt. Das Lastmanagement wartet, bevor es das Limit erneut sendet (30 Sekunden, verdoppelt bis 5 Minuten), und hält solange Leistung für die Station vor.",
     "formula": {
       "capacityPanel": "Nutzbare Dauerleistung = Schutzschalter x Spannung x Phasenfaktor x Dauerlast (%)",
       "capacityCircuit": "Nutzbare Dauerleistung = Schutzschalter x Stromkreisspannung x Phasenfaktor x Dauerlast (%)",
@@ -6687,6 +6796,10 @@
       "carsHintDriver": "Wie viele simulierte Fahrzeuge gleichzeitig laden: höchstens {{evses}} EVSEs der Simulator-Ladestationen und {{cards}} aktive RFID-Karten des Fahrers, da jede RFID-Karte jeweils ein Fahrzeug lädt.",
       "reasonRealStations": "Dieser Standort hat Ladestationen, die keine Simulator-Ladestationen sind. Eine Simulation läuft nur an einem Standort nur mit Simulator-Ladestationen.",
       "reasonRoamingPublished": "Dieser Standort ist für Roaming-Partner veröffentlicht. Heben Sie die Veröffentlichung auf der Seite Roaming-Standorte auf, um eine Simulation zu starten."
+    },
+    "breachReasons": {
+      "aboveAcceptedLimit": "Fahrzeug über seinem Limit",
+      "notSentYet": "Limit noch nicht gesendet"
     }
   },
   "ai": {

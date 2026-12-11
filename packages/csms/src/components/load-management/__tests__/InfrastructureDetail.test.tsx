@@ -216,33 +216,99 @@ describe('InfrastructureDetail station', () => {
     expect(screen.getByText(/chargingProfilePurpose/)).toBeTruthy();
   });
 
-  it('shows the session, reserved and refusal backoff badges only when they apply', () => {
+  it('shows the session badge only while a session is active', () => {
     renderDetail({ kind: 'station', id: 'sta_on' });
     expect(screen.getByTestId('station-badge-online').textContent).toBe('status.online');
     expect(screen.queryByTestId('station-badge-session')).toBeNull();
+    cleanup();
+    renderDetail(
+      { kind: 'station', id: 'sta_on' },
+      { station: { ...STATION, hasActiveSession: true, limitReserved: true } },
+    );
+    const session = screen.getByTestId('station-badge-session');
+    expect(session.textContent).toBe('loadManagement.activeSession');
+    expect(session.getAttribute('title')).toBe('loadManagement.activeSessionHint');
+    // Reserved power shows through the limit status, never a badge of its own.
     expect(screen.queryByTestId('station-badge-reserved')).toBeNull();
     expect(screen.queryByTestId('station-badge-backoff')).toBeNull();
-    cleanup();
+  });
+
+  it('shows no limit status badge or message while every limit is in force', () => {
+    renderDetail({ kind: 'station', id: 'sta_on' }, { station: { ...STATION, limitStatus: [] } });
+    expect(screen.queryByTestId('station-limit-status')).toBeNull();
+    expect(screen.queryByTestId('station-limit-status-message')).toBeNull();
+  });
+
+  it.each([
+    ['over_limit', 'error', 'destructive'],
+    ['refused_retrying', 'warning', 'destructive'],
+    ['no_reply_retrying', 'warning', 'destructive'],
+    ['session_stop_refused', 'warning', 'destructive'],
+    ['other_limit_found', 'warning', 'destructive'],
+    ['offline_power_kept', 'warning', 'destructive'],
+    ['waiting_for_reply', 'neutral', 'warning'],
+    ['waiting_for_reading', 'neutral', 'warning'],
+    ['held_for_limit_check', 'neutral', 'warning'],
+  ] as const)(
+    'shows %s as a badge and an inline message, no hover text',
+    (state, severity, variant) => {
+      renderDetail(
+        { kind: 'station', id: 'sta_on' },
+        { station: { ...STATION, limitStatus: [{ state, severity }] } },
+      );
+      const badge = screen.getByTestId('station-limit-status');
+      expect(badge.getAttribute('data-state')).toBe(state);
+      expect(badge.textContent).toBe(`loadManagement.limitStatus.${state}.label:{"stations":""}`);
+      expect(badge.getAttribute('title')).toBeNull();
+      expect(badge.className).toContain(`bg-${variant}`);
+      const message = screen.getByTestId('station-limit-status-message');
+      expect(message.getAttribute('role')).toBe('status');
+      expect(message.className).toContain(`bg-${variant}/10`);
+      expect(message.textContent).toBe(
+        `loadManagement.limitStatus.${state}.summary:{"stations":""} ` +
+          `loadManagement.limitStatus.${state}.meanwhile:{"stations":""}`,
+      );
+    },
+  );
+
+  it('names a reset limit as the cause in the message', () => {
     renderDetail(
       { kind: 'station', id: 'sta_on' },
       {
         station: {
           ...STATION,
-          hasActiveSession: true,
-          limitReserved: true,
-          limitRefusalBackoff: true,
+          limitStatus: [{ state: 'waiting_for_reply', severity: 'neutral', cause: 'limit_reset' }],
         },
       },
     );
-    const session = screen.getByTestId('station-badge-session');
-    expect(session.textContent).toBe('loadManagement.activeSession');
-    expect(session.getAttribute('title')).toBe('loadManagement.activeSessionHint');
-    expect(screen.getByTestId('station-badge-reserved').getAttribute('title')).toBe(
-      'loadManagement.limitReservedNote',
+    expect(screen.getByTestId('station-limit-status-message').textContent).toBe(
+      'loadManagement.limitStatus.resetCause loadManagement.limitStatus.resetMeanwhile',
     );
-    expect(screen.getByTestId('station-badge-backoff').getAttribute('title')).toBe(
-      'loadManagement.refusalBackoffHint',
+  });
+
+  it('shows the most severe issue in full and each other issue in one sentence', () => {
+    renderDetail(
+      { kind: 'station', id: 'sta_on' },
+      {
+        station: {
+          ...STATION,
+          limitStatus: [
+            { state: 'refused_retrying', severity: 'warning' },
+            { state: 'raise_waiting', severity: 'neutral', stations: ['CS-A', 'CS-B'] },
+          ],
+        },
+      },
     );
+    const badge = screen.getByTestId('station-limit-status');
+    expect(badge.textContent).toBe(
+      'loadManagement.limitStatus.refused_retrying.label:{"stations":""}',
+    );
+    const others = screen.getByTestId('station-limit-status-others');
+    expect(
+      within(others)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['loadManagement.limitStatus.raise_waiting.summary:{"stations":"CS-A, CS-B"}']);
   });
 
   it('shows n/a for an unknown kind and limit unit, and max power unknown without a rating', () => {

@@ -1080,6 +1080,10 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       { path: 'stationTotal', all: 3, a: 1 },
     ],
   }),
+  // Sites with load management on only; the fixture sites have none, so the list stays empty.
+  l('/dashboard/load-management', 'loadManagement:read', undefined, {
+    provenBy: 'lists only the user sites with load management on',
+  }),
   l('/dashboard/utilization', 'dashboard:read'),
   l('/dashboard/peak-usage', 'dashboard:read', undefined, {
     counts: [{ path: '@sum:count', all: 5, a: 2 }],

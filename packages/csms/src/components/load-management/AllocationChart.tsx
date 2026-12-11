@@ -35,6 +35,7 @@ import {
   getGridColor,
 } from '@/lib/chart-theme';
 import {
+  allocationReplyText,
   buildAllocationChartData,
   chartStartMs,
   seriesLabel,
@@ -135,10 +136,7 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
     const pointText = (point: AllocationPoint | null | undefined): string =>
       point == null
         ? ''
-        : [
-            t(`loadManagement.reasons.${point.reason}`),
-            t(`loadManagement.replyStates.${point.reply}`),
-          ].join(' · ');
+        : [t(`loadManagement.reasons.${point.reason}`), allocationReplyText(t, point)].join(' · ');
     return {
       chart: {
         type: 'line',

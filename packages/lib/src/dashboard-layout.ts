@@ -34,6 +34,11 @@ export interface DashboardWidget {
    * everyone else, and left out of every layout while the Fleets feature is off.
    */
   fleet?: boolean;
+  /**
+   * A load management item: shown by default while the user has a site with
+   * load management on, else hidden by default (offered under Customize).
+   */
+  loadManagement?: boolean;
 }
 
 /** Who the layout is resolved for. */
@@ -42,6 +47,8 @@ export interface DashboardLayoutAudience {
   fleetUser?: boolean;
   /** The Fleets feature is on (default true); off, the fleet items are left out. */
   fleetsEnabled?: boolean;
+  /** A site of the user has load management on: its load management items are shown by default. */
+  loadManagementSites?: boolean;
 }
 
 export interface DashboardLayoutItem {
@@ -85,6 +92,14 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.paymentBreakdown', defaultHidden: false, span: 'half' },
   { id: 'chart.peakUsage', defaultHidden: false, span: 'full' },
   { id: 'chart.activeSessions', defaultHidden: false, span: 'full' },
+  // Load management of the user's sites (loadManagement:read): enters before the 3D layout.
+  {
+    id: 'chart.loadManagement',
+    defaultHidden: true,
+    span: 'full',
+    loadManagement: true,
+    enterBefore: 'chart.siteLayout3d',
+  },
   {
     id: 'chart.siteLayout3d',
     defaultHidden: false,
@@ -122,6 +137,7 @@ export function dashboardWidget(id: string): DashboardWidget | undefined {
 /** Whether the widget starts hidden for the audience. */
 function hiddenByDefault(widget: DashboardWidget, audience: DashboardLayoutAudience): boolean {
   if (widget.fleet === true) return audience.fleetUser !== true;
+  if (widget.loadManagement === true) return audience.loadManagementSites !== true;
   return widget.defaultHidden;
 }
 

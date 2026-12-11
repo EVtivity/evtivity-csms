@@ -26,15 +26,16 @@ export interface UnboundBreachStation {
   limits: { evseNumber: number | null; reason: UnboundLimitReason }[];
 }
 
+/** Each reason a limit has no bound, named by the shared station limit state. */
 const REASON_KEYS = {
-  late_answer: 'loadManagement.unboundBreachReason_late_answer',
-  refused: 'loadManagement.unboundBreachReason_refused',
-  limit_reset: 'loadManagement.unboundBreachReason_limit_reset',
-  above_accepted_limit: 'loadManagement.unboundBreachReason_above_accepted_limit',
-  never_sent: 'loadManagement.unboundBreachReason_never_sent',
-  clear_not_answered: 'loadManagement.unboundBreachReason_clear_not_answered',
-  stop_not_answered: 'loadManagement.unboundBreachReason_stop_not_answered',
-  foreign_profile: 'loadManagement.unboundBreachReason_foreign_profile',
+  late_answer: 'loadManagement.limitStatus.no_reply_retrying.label',
+  refused: 'loadManagement.limitStatus.refused_retrying.label',
+  limit_reset: 'loadManagement.limitStatus.resetCause',
+  above_accepted_limit: 'loadManagement.breachReasons.aboveAcceptedLimit',
+  never_sent: 'loadManagement.breachReasons.notSentYet',
+  clear_not_answered: 'loadManagement.limitStatus.no_reply_retrying.label',
+  stop_not_answered: 'loadManagement.limitStatus.session_stop_refused.label',
+  foreign_profile: 'loadManagement.limitStatus.other_limit_found.label',
 } as const satisfies Record<UnboundLimitReason, string>;
 
 /** Every station of the breach once, in natural order (CS-2 before CS-10). */
@@ -76,7 +77,7 @@ export function UnboundBreachAlert({
                 <span data-testid="unbound-breach-station">{id}</span>
                 <ul className="list-[circle] pl-5" data-testid="unbound-breach-limits">
                   {limits.length === 0 ? (
-                    <li>{t('loadManagement.unboundBreachReason_unknown')}</li>
+                    <li>{t('loadManagement.breachReasons.notSentYet')}</li>
                   ) : (
                     limits.map((l) => (
                       <li key={`${String(l.evseNumber)}-${l.reason}`}>

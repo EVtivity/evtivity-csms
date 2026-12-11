@@ -23,6 +23,13 @@ import {
   type UnitBudgetUnit,
 } from './StationUnitBudgetRows';
 import type { MaxPowerParts } from './station-formulas';
+import type { StationLimitIssue } from '@evtivity/lib/station-limit-status';
+import { stationLimitStatusLabel } from './StationLimitStatusBadge';
+import {
+  STATION_LIMIT_TONE_ICON_CLASS,
+  STATION_LIMIT_TONE_SHAPE,
+  stationLimitTone,
+} from './station-limit-colors';
 
 /** A station of the load management reply, as the circuit station rows show it. */
 export interface CircuitStationStatus {
@@ -68,6 +75,8 @@ export interface CircuitStationStatus {
   /** The station limit, when load management holds the station by one station limit. */
   stationLimit?: StationLimitView | null;
   evseLimits?: EvseLimitView[];
+  /** The status of the station limit, most severe first; empty while every limit is in force. */
+  limitStatus?: StationLimitIssue[];
   /** The limit records load management holds for the station and their reply states. */
   limitRecords?: LimitRecordsView | null;
 }
@@ -170,7 +179,16 @@ function CircuitStationRow({
           className="min-w-0 flex-1 text-left"
         >
           <span className="flex min-w-0 items-center gap-2">
-            <TreeNodeIcon kind="station" />
+            <TreeNodeIcon
+              kind="station"
+              colorClass={STATION_LIMIT_TONE_ICON_CLASS[stationLimitTone(station.limitStatus)]}
+              Shape={STATION_LIMIT_TONE_SHAPE[stationLimitTone(station.limitStatus)]}
+              label={
+                station.limitStatus?.[0] != null
+                  ? stationLimitStatusLabel(t, station.limitStatus[0])
+                  : t('loadManagement.limitStatus.inForce')
+              }
+            />
             <span className="min-w-0 truncate font-medium">{station.stationId}</span>
             <Badge variant={station.isOnline ? 'success' : 'outline'} className="shrink-0 text-xs">
               {station.isOnline ? t('status.online') : t('status.offline')}

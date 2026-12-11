@@ -28,6 +28,8 @@ export interface EvseLimitView {
   profileId?: number | null;
   /** The SetChargingProfile load management sends for this limit; null: none stored. */
   profile?: Record<string, unknown> | null;
+  /** The limit was lowered and waits for a reading that shows the car follows it. */
+  awaitingReading?: boolean;
 }
 
 /** What the station limit record holds. */

@@ -10,6 +10,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  anyLoadManagementSite,
   deleteUserDashboardLayout,
   existingDashboardSiteIds,
   getUserDashboardLayout,
@@ -103,11 +104,21 @@ type LayoutReplyItem = DashboardLayout['charts'][number] & { siteUnavailable?: t
 
 /**
  * Whose layout it is: a fleet user sees its fleet items by default, and while
- * the Fleets feature is off no fleet item is in any layout.
+ * the Fleets feature is off no fleet item is in any layout. A user with a site
+ * that has load management on sees the load management chart by default.
  */
 async function layoutAudience(userId: string): Promise<DashboardLayoutAudience> {
-  const [fleetUser, fleetsEnabled] = await Promise.all([isFleetUser(userId), isFleetEnabled()]);
-  return { fleetUser, fleetsEnabled };
+  const [fleetUser, fleetsEnabled, loadManagementSites] = await Promise.all([
+    isFleetUser(userId),
+    isFleetEnabled(),
+    hasLoadManagementSite(userId),
+  ]);
+  return { fleetUser, fleetsEnabled, loadManagementSites };
+}
+
+/** A site of the user has load management on. */
+async function hasLoadManagementSite(userId: string): Promise<boolean> {
+  return anyLoadManagementSite(await getUserSiteIds(userId));
 }
 
 /** The sites of the layout that exist and the user may access. */

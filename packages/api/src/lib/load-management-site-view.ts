@@ -16,9 +16,11 @@ import {
 } from '@evtivity/database';
 import { LOAD_ALLOCATION_STRATEGIES, LOAD_LIMIT_METHODS } from '@evtivity/lib';
 import { LOAD_ALLOCATION_REASONS } from '@evtivity/lib/load-allocation-reasons';
+import { STATION_LIMIT_SEVERITIES, STATION_LIMIT_STATES } from '@evtivity/lib/station-limit-status';
 import { loadManagementDefaultProfileId } from '@evtivity/lib/charging-profile-ids';
 import { nodeCapacityKw, ownFixedKw } from '@evtivity/services/load-management-rules';
 import { evseDefaultViews, type UnboundLimitReason } from '@evtivity/services/load-limit-views';
+import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
 import { type AppliedAllocation } from '@evtivity/services/load-limit-records';
 import { buildEvseDefaultProfile } from '@evtivity/services/evse-limit-profiles';
 import { stationChargingKind } from '@evtivity/lib/connector-power';
@@ -28,6 +30,9 @@ import {
 } from '@evtivity/services/load-management-site-status';
 import { type HierarchyNode } from '@evtivity/services/load-management-model';
 import { continuousLoadItem } from './continuous-load-schema.js';
+import { config as apiConfig } from './config.js';
+import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
+import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
 
 // The site load management view of GET /v1/sites/:id/load-management: the reply
 // schemas, the hierarchy annotations and the station items.
@@ -181,6 +186,37 @@ const evseLimitItem = z
       .enum(['A', 'W'])
       .optional()
       .describe('Rate unit the EVSE default is sent in; only on an idle EVSE'),
+    awaitingReading: z
+      .boolean()
+      .describe(
+        'True when load management lowered this EVSE limit and waits for a meter reading taken after the station accepted it that shows the car follows it; until then the EVSE counts at its earlier limit',
+      ),
+  })
+  .loose();
+
+/** One issue of a station limit (`stationLimitStatus`). */
+const stationLimitIssueItem = z
+  .object({
+    state: z
+      .enum(STATION_LIMIT_STATES)
+      .describe(
+        'over_limit (the station is in the recorded breach), refused_retrying, no_reply_retrying, session_stop_refused, other_limit_found (a charging profile set outside load management), offline_power_kept, waiting_for_reply, waiting_for_reading (a lowered EVSE limit no meter reading proves yet), raise_waiting (a higher limit waits for a reading from other stations) or held_for_limit_check',
+      ),
+    severity: z.enum(STATION_LIMIT_SEVERITIES).describe('error, warning or neutral'),
+    stations: z
+      .array(z.string())
+      .optional()
+      .describe('raise_waiting: the OCPP ids of the stations whose reading it waits for'),
+    evseNumbers: z
+      .array(z.number().int())
+      .optional()
+      .describe('waiting_for_reading: the EVSEs whose lowered limit no reading proves yet'),
+    cause: z
+      .enum(['limit_reset'])
+      .optional()
+      .describe(
+        'waiting_for_reply: limit_reset when the limit was reset (the station rebooted, its limit was cleared, or settings changed)',
+      ),
   })
   .loose();
 
@@ -431,6 +467,11 @@ const loadStationItem = z
       .describe(
         'The OCPP protocol the station speaks (ocpp1.6, ocpp2.0.1, ocpp2.1); null while not known. A 1.6 station limit purpose is ChargePointMaxProfile',
       ),
+    limitStatus: z
+      .array(stationLimitIssueItem)
+      .describe(
+        'The status of the station limit: every issue, most severe first (error, warning, then neutral while load management waits); empty while load management is off or every limit is in force. The CSMS shows the first as the badge and lists the rest',
+      ),
     evseLimits: z
       .array(evseLimitItem)
       .describe(
@@ -475,6 +516,7 @@ export function idleEvseDefaults(
   sessions: ReadonlyArray<{ evseNumber: number; sessionId: string }> = [],
   cycleReasons: ReadonlyMap<number, string> = new Map(),
   showSessions = false,
+  awaitingReading: ReadonlySet<number> = new Set(),
 ): Array<Record<string, unknown>> {
   const busy = new Set(charging.map((l) => l.evseNumber));
   const sessionByEvse = new Map(sessions.map((s) => [s.evseNumber, s.sessionId]));
@@ -501,6 +543,7 @@ export function idleEvseDefaults(
         phaseToUse: null,
         ...(showSessions && sessionId != null ? { sessionId } : {}),
         idle,
+        awaitingReading: awaitingReading.has(d.evseNumber),
         rateUnit: d.rateUnit,
         limitAt: times.get(d.evseNumber) ?? null,
         profileId,
@@ -522,6 +565,20 @@ export function idleEvseDefaults(
               ),
       };
     });
+}
+
+/**
+ * The site allocation of a site from its stored records, as the GET of the
+ * Load Management tab computes it (with the power kept for offline stations).
+ */
+export function siteAllocationView(
+  siteId: string,
+  strategy: LoadAllocationStrategy,
+  appliedAllocations: unknown,
+): ReturnType<typeof computeSiteAllocation> {
+  return computeSiteAllocation(siteId, strategy, parseAppliedAllocations(appliedAllocations), {
+    allowSimulatedEnergyAssets: apiConfig.ENERGY_ASSETS_ALLOW_SIMULATED,
+  });
 }
 
 /** The last time each EVSE of the site's stations received its limit, from the allocation log. */

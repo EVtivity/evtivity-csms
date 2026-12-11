@@ -465,6 +465,65 @@
     "last60d": "60天",
     "custom": "自定义",
     "siteMap": "充电站地图",
+    "loadManagement": {
+      "title": "负载管理",
+      "info": "每个启用负载管理的充电站，取自其负载管理周期在每次发送后保存的状态：充电桩限值是否生效、负载管理在等待什么以及哪些需要处理。",
+      "drawOfCapacity": "用电 {{draw}} kW / {{capacity}} kW",
+      "overCapacity": "超出容量",
+      "noSites": "没有充电站启用负载管理。请在充电站的负载管理选项卡中启用。",
+      "openSites": "打开充电站",
+      "verdictRed_one": "{{count}} 个充电站需要关注",
+      "verdictRed_other": "{{count}} 个充电站需要关注",
+      "verdictRedStations_one": "{{count}} 个充电桩需要处理。",
+      "verdictRedStations_other": "{{count}} 个充电桩需要处理。",
+      "verdictWaitingStations_one": "{{count}} 个充电桩正在等待。",
+      "verdictWaitingStations_other": "{{count}} 个充电桩正在等待。",
+      "verdictYellow_one": "{{count}} 个充电桩正在等待",
+      "verdictYellow_other": "{{count}} 个充电桩正在等待",
+      "verdictYellowBody": "负载管理正在等待回复或读数。目前没有问题。",
+      "verdictGreen": "所有充电站均在限值内运行",
+      "verdictGreenBody": "所有充电桩限值均已生效。",
+      "legend": {
+        "in_force": "绿色：限值已生效",
+        "waiting": "黄色：等待中，目前没有问题",
+        "wrong": "红色：需要处理"
+      },
+      "filterGroup": "按颜色划分的充电桩。选择一种颜色，仅显示有该颜色充电桩的充电站。",
+      "count": {
+        "in_force": "绿色",
+        "waiting": "黄色",
+        "wrong": "红色"
+      },
+      "stackLabel": "{{total}} 个充电桩中 {{green}} 个绿色、{{yellow}} 个黄色、{{red}} 个红色",
+      "totalsStations_one": "{{sites}} 个充电站上的 {{stations}} 个负载管理充电桩",
+      "totalsStations_other": "{{sites}} 个充电站上的 {{stations}} 个负载管理充电桩",
+      "totalDraw": "总用电 {{draw}} kW / {{capacity}} kW",
+      "percentFree": "{{percent}}% 空闲",
+      "pillRed_one": "{{count}} 个红色",
+      "pillRed_other": "{{count}} 个红色",
+      "pillWaiting_one": "{{count}} 个等待",
+      "pillWaiting_other": "{{count}} 个等待",
+      "pillInForce": "全部生效",
+      "noHealthYet": "负载管理尚未检查此充电站。",
+      "allHold_one": "{{stations}} 个充电桩保持其限值。",
+      "allHold_other": "全部 {{stations}} 个充电桩保持其限值。",
+      "moreIssues_one": "负载管理中还有 {{more}} 个",
+      "moreIssues_other": "负载管理中还有 {{more}} 个",
+      "sitesWorstFirst": "充电站，最差优先",
+      "previousSites": "上一组充电站",
+      "nextSites": "下一组充电站",
+      "sitesLabel": "启用负载管理的充电站",
+      "needsAction": "需要处理",
+      "needsActionNone": "没有充电桩需要处理。",
+      "columns": {
+        "station": "充电桩",
+        "site": "充电站",
+        "problem": "问题"
+      },
+      "openStation": "打开充电桩",
+      "needsActionCapped": "显示需要处理的 {{total}} 个充电桩中的前 {{shown}} 个。",
+      "filterEmpty": "没有充电站有此颜色的充电桩。"
+    },
     "siteLayout": {
       "title": "充电站布局",
       "info": "一个充电站停车场和充电桩的只读 3D 视图。点击充电桩查看详情。请在充电站的布局选项卡中更改布局。",
@@ -6259,6 +6318,67 @@
     "noDriverCards": "该驾驶员没有 RFID 卡。"
   },
   "loadManagement": {
+    "limitStatus": {
+      "inForce": "限值已生效",
+      "resetCause": "充电桩已重启、其限值已被清除或设置已更改。",
+      "resetMeanwhile": "在此期间，负载管理按额定功率计算该充电桩，并重新发送其限值。当充电桩接受其限值时结束。",
+      "over_limit": {
+        "label": "超出限值",
+        "summary": "此充电桩所在的电路、配电盘或变压器当前用电超过其限值，且此充电桩的某个限值未生效。",
+        "meanwhile": "负载管理会记录超限，并在此期间继续发送缺失的限值。当用电回到限值内且该部分下的所有限值重新生效时结束。"
+      },
+      "refused_retrying": {
+        "label": "限值被拒绝，正在重试",
+        "summary": "充电桩拒绝了其限值。",
+        "meanwhile": "负载管理为其预留功率，并在等待后重新发送限值，等待时间加倍直至 5 分钟。当充电桩接受限值时结束。"
+      },
+      "no_reply_retrying": {
+        "label": "无应答，正在重试",
+        "summary": "充电桩未及时应答其限值。",
+        "meanwhile": "在此期间，负载管理按新旧限值中较高者计算该站，并重新发送限值。当充电桩接受限值时结束。"
+      },
+      "session_stop_refused": {
+        "label": "会话停止被拒绝",
+        "summary": "充电桩未停止一个在暂停时仍继续充电的会话。",
+        "meanwhile": "在此期间，负载管理按额定功率计算该站，并重新发送停止命令。当充电桩停止该会话时结束。"
+      },
+      "other_limit_found": {
+        "label": "发现其他限值",
+        "summary": "充电桩持有一个在负载管理之外设置的充电配置文件。",
+        "meanwhile": "在此期间，负载管理按额定功率计算该站。当该配置文件被移除时结束。"
+      },
+      "offline_power_kept": {
+        "label": "离线，功率已预留",
+        "summary": "充电桩处于离线状态。",
+        "meanwhile": "在此期间，负载管理为其可能仍会使用的功率进行预留。当充电桩重新连接并接受其限值时结束。"
+      },
+      "may_exceed_limit": {
+        "label": "可能超出限值",
+        "summary": "由于此充电桩的某个限值未生效，如果充电桩按额定功率用电，其所在的电路、配电盘或变压器可能超出其限值。",
+        "meanwhile": "在此期间，负载管理按额定功率计算该充电桩，并继续发送其限值。当该部分下的所有限值重新生效时结束。"
+      },
+      "waiting_for_reply": {
+        "label": "等待应答",
+        "summary": "充电桩尚未应答其最新限值。",
+        "meanwhile": "在此期间，负载管理按新旧限值中较高者计算该站。当充电桩应答时结束。"
+      },
+      "waiting_for_reading": {
+        "label": "等待读数",
+        "summary": "充电桩已接受较低的限值。",
+        "meanwhile": "在此期间，负载管理按之前的限值计算该车辆。当电表读数显示车辆遵循该限值时结束。"
+      },
+      "raise_waiting": {
+        "countLabel": "等待其他充电桩",
+        "label": "等待 {{stations}}",
+        "summary": "此充电桩的更高限值正在等待 {{stations}} 的电表读数。",
+        "meanwhile": "在此期间，负载管理保持其当前限值。当该读数到达、那里的会话结束或容量足以同时满足两者时结束。"
+      },
+      "held_for_limit_check": {
+        "label": "因限值检查暂停",
+        "summary": "充电桩正在运行充电限值检查。",
+        "meanwhile": "在此期间，负载管理不向其发送限值，并为其预留功率。当检查完成时结束。"
+      }
+    },
     "allocationStrategy": "分配策略",
     "equalShare": "均等分配",
     "priorityBased": "基于优先级",
@@ -6319,8 +6439,6 @@
     "minPower": "最小功率 (kW)",
     "minPowerFor": "{{stationId}} 的最小功率",
     "limitUnit": "限值单位",
-    "limitReserved": "预留",
-    "limitReservedNote": "为该充电桩预留的功率，因为其限值尚未确认（离线、被拒绝或尚无回复）。这不是发送给充电桩的限值。",
     "balancingMode": "分配方式",
     "balancingModeFor": "{{stationId}} 的分配方式",
     "balancingModeStation": "充电桩分配一个限值",
@@ -6499,6 +6617,8 @@
       "measured_draw": "保持在其测得的功率"
     },
     "replyStates": {
+      "accepted_awaiting_reading": "已接受，正在等待读数",
+      "not_sent_awaiting_reading": "未发送：正在等待 {{stations}}",
       "accepted": "已接受",
       "rejected": "已拒绝",
       "not_sent": "未发送",
@@ -6512,15 +6632,6 @@
     "unboundBreachStationLimit": "充电桩限值",
     "unboundBreachEvse": "EVSE {{evse}}",
     "unboundBreachLimit": "{{limit}}：{{reason}}",
-    "unboundBreachReason_late_answer": "未及时响应",
-    "unboundBreachReason_refused": "被充电桩拒绝",
-    "unboundBreachReason_limit_reset": "充电桩已重启、配置文件已清除或设置已更改",
-    "unboundBreachReason_clear_not_answered": "清除之前限制的请求未获应答",
-    "unboundBreachReason_stop_not_answered": "会话停止被拒绝或未获应答",
-    "unboundBreachReason_above_accepted_limit": "车辆充电高于已接受的限值",
-    "unboundBreachReason_never_sent": "尚未发送",
-    "unboundBreachReason_foreign_profile": "在负载管理之外设置的充电配置文件",
-    "unboundBreachReason_unknown": "限值未确认",
     "runLimitCheck": "运行充电限制检查",
     "limitCheckFor": "{{stationId}} 的充电限制检查",
     "addStationLimitCheckNote": "在负载管理依赖充电桩之前，请先对其运行充电限制检查，以便按充电桩遵循的形式发送限制。",
@@ -6582,8 +6693,6 @@
     "evsesWithoutUnit": "未分配单元的 EVSE",
     "activeSession": "会话进行中",
     "activeSessionHint": "该充电桩正在进行充电会话。",
-    "refusalBackoff": "限值被拒绝，稍后重试",
-    "refusalBackoffHint": "该充电桩拒绝了最近的充电桩限值。负载管理会等待后再发送（30 秒，每次加倍，最长 5 分钟），在此期间为该充电桩预留功率。",
     "formula": {
       "capacityPanel": "可用持续功率 = 断路器 x 电压 x 相位系数 x 持续负载 (%)",
       "capacityCircuit": "可用持续功率 = 断路器 x 回路电压 x 相位系数 x 持续负载 (%)",
@@ -6686,6 +6795,10 @@
       "carsHintDriver": "同时充电的模拟车辆数量：最多为模拟充电桩的 {{evses}} 个 EVSE 和该驾驶员的 {{cards}} 张有效 RFID 卡，因为每张 RFID 卡同一时间只给一辆车充电。",
       "reasonRealStations": "该充电站有非模拟充电桩。模拟只能在只有模拟充电桩的充电站运行。",
       "reasonRoamingPublished": "该充电站已发布给漫游合作伙伴。请在漫游位置页面取消发布后再运行模拟。"
+    },
+    "breachReasons": {
+      "aboveAcceptedLimit": "车辆超出其限值",
+      "notSentYet": "限值尚未发送"
     }
   },
   "ai": {
