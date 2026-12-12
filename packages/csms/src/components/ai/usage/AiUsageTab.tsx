@@ -10,7 +10,6 @@ import type { AiUsageBudget, AiUsageDto, AiUsageTotals } from '@evtivity/lib/ai-
 import { LoadingLogo } from '@/components/loading-logo';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { MonthPicker, monthOf } from '@/components/ui/month-picker';
 import { Pagination } from '@/components/ui/pagination';
 import {
@@ -27,6 +26,9 @@ import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { UsageBar } from './UsageBar';
 import { useAiCostFormatter, useCompanyAiUsage } from './usage-api';
+import { ErrorState, EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { Progress } from '@/components/ui/progress';
+import { FormField } from '@/components/ui/form-field';
 
 /** Sites per page of the Sites card (the unattributed row sits on the last page). */
 const SITES_PAGE_SIZE = 10;
@@ -136,7 +138,7 @@ function SurfaceBars({
   const { t } = useTranslation();
   const max = Math.max(1, ...rows.map((r) => r.totals.totalTokens));
   if (rows.length === 0) {
-    return <p className="text-center text-sm text-muted-foreground">{t('common.noResults')}</p>;
+    return <EmptyState>{t('common.noResults')}</EmptyState>;
   }
   return (
     <ul className="space-y-3" data-testid="ai-usage-surfaces">
@@ -149,12 +151,7 @@ function SurfaceBars({
               {formatCost != null && ` · ${formatCost(r.totals.costMicros)}`}
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            <div
-              className="h-full rounded-full bg-primary"
-              style={{ width: `${String((r.totals.totalTokens / max) * 100)}%` }}
-            />
-          </div>
+          <Progress value={(r.totals.totalTokens / max) * 100} aria-hidden="true" />
         </li>
       ))}
     </ul>
@@ -207,10 +204,7 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
   return (
     <div className="space-y-6" data-testid="ai-usage-tab">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-2">
-          <Label htmlFor="ai-usage-month" className="leading-6">
-            {t('aiUsage.month')}
-          </Label>
+        <FormField id="ai-usage-month" label={t('aiUsage.month')}>
           <MonthPicker
             id="ai-usage-month"
             value={month !== '' ? month : (data?.month ?? monthOf(new Date()))}
@@ -219,7 +213,7 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
               setSitePage(1);
             }}
           />
-        </div>
+        </FormField>
         {data != null && (
           <p className="text-xs text-muted-foreground">
             {t('aiUsage.period')}: {formatDateTime(data.period.start, timezone)} -{' '}
@@ -231,7 +225,7 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
       {isLoading ? (
         <LoadingLogo size="inline" />
       ) : isError || data == null ? (
-        <p className="text-sm text-destructive">{t('common.loadError')}</p>
+        <ErrorState />
       ) : (
         <>
           <UsageWarnings usage={data} warnPercent={warnPercent} />
@@ -314,14 +308,9 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
                       </TableRow>
                     )}
                     {data.sites.length === 0 && data.unattributed == null && (
-                      <TableRow>
-                        <TableCell
-                          colSpan={formatCost != null ? 4 : 3}
-                          className="text-center text-sm text-muted-foreground"
-                        >
-                          {t('common.noResults')}
-                        </TableCell>
-                      </TableRow>
+                      <TableStateRow colSpan={formatCost != null ? 4 : 3}>
+                        <EmptyState>{t('common.noResults')}</EmptyState>
+                      </TableStateRow>
                     )}
                   </TableBody>
                 </Table>
@@ -373,14 +362,9 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
                           </TableRow>
                         ))}
                         {data.topUsers.length === 0 && (
-                          <TableRow>
-                            <TableCell
-                              colSpan={formatCost != null ? 3 : 2}
-                              className="text-center text-sm text-muted-foreground"
-                            >
-                              {t('common.noResults')}
-                            </TableCell>
-                          </TableRow>
+                          <TableStateRow colSpan={formatCost != null ? 3 : 2}>
+                            <EmptyState>{t('common.noResults')}</EmptyState>
+                          </TableStateRow>
                         )}
                       </TableBody>
                     </Table>

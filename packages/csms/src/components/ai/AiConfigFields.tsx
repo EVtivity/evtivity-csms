@@ -20,7 +20,6 @@ import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
@@ -30,6 +29,8 @@ import { AiModelField } from './AiModelField';
 import { AiSystemPromptField } from './AiSystemPromptField';
 import { SavedMessage } from '@/components/saved-message';
 import { isCustomModel, isDefaultPrompt, useAiDefaults } from './use-ai-defaults';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** Product names, the same in every language. */
 export const PROVIDER_LABELS: Readonly<Record<AiProviderId, string>> = AI_PROVIDER_LABELS;
@@ -39,6 +40,9 @@ interface SelectFieldProps {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
 }
 
 export function AiProviderSelect({
@@ -46,12 +50,16 @@ export function AiProviderSelect({
   value,
   onChange,
   disabled,
+  invalid,
+  'aria-describedby': describedBy,
   allowNone = false,
 }: SelectFieldProps & { allowNone?: boolean }): React.JSX.Element {
   const { t } = useTranslation();
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       value={value}
       disabled={disabled}
       onChange={(e) => {
@@ -73,11 +81,15 @@ export function AiEffortSelect({
   value,
   onChange,
   disabled,
+  invalid,
+  'aria-describedby': describedBy,
 }: SelectFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       value={value}
       disabled={disabled}
       onChange={(e) => {
@@ -98,11 +110,15 @@ export function AiToneSelect({
   value,
   onChange,
   disabled,
+  invalid,
+  'aria-describedby': describedBy,
 }: SelectFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       value={value}
       disabled={disabled}
       onChange={(e) => {
@@ -214,10 +230,7 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor={`${idPrefix}-provider`} className="leading-6">
-              {t('settings.aiProvider')}
-            </Label>
+          <FormField id={`${idPrefix}-provider`} label={t('settings.aiProvider')}>
             <AiProviderSelect
               id={`${idPrefix}-provider`}
               value={provider}
@@ -228,11 +241,8 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
                 setProvider(v);
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${idPrefix}-api-key`} className="leading-6">
-              {t('settings.aiApiKey')}
-            </Label>
+          </FormField>
+          <FormField id={`${idPrefix}-api-key`} label={t('settings.aiApiKey')}>
             <PasswordInput
               id={`${idPrefix}-api-key`}
               autoComplete="off"
@@ -241,11 +251,8 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
                 setApiKey(e.target.value);
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${idPrefix}-model`} className="leading-6">
-              {t('settings.aiModel')}
-            </Label>
+          </FormField>
+          <FormField id={`${idPrefix}-model`} label={t('settings.aiModel')}>
             <AiModelField
               key={provider}
               id={`${idPrefix}-model`}
@@ -254,11 +261,8 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
               value={model}
               onChange={setModel}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${idPrefix}-effort`} className="leading-6">
-              {t('settings.aiEffort')}
-            </Label>
+          </FormField>
+          <FormField id={`${idPrefix}-effort`} label={t('settings.aiEffort')}>
             <AiEffortSelect
               id={`${idPrefix}-effort`}
               value={effort}
@@ -266,12 +270,9 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
                 if (isAiEffort(v)) setEffort(v);
               }}
             />
-          </div>
+          </FormField>
           {surface === 'support' && (
-            <div className="space-y-2">
-              <Label htmlFor={`${idPrefix}-tone`} className="leading-6">
-                {t('settings.aiTone')}
-              </Label>
+            <FormField id={`${idPrefix}-tone`} label={t('settings.aiTone')}>
               <AiToneSelect
                 id={`${idPrefix}-tone`}
                 value={tone}
@@ -279,7 +280,7 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
                   if (isAiSupportTone(v)) setTone(v);
                 }}
               />
-            </div>
+            </FormField>
           )}
         </div>
         <AiSystemPromptField
@@ -294,9 +295,7 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
           }}
         />
         {save.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(save.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(save.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         {save.isSuccess && <SavedMessage>{t('settings.aiSaved')}</SavedMessage>}
         <div className="flex justify-end gap-2">

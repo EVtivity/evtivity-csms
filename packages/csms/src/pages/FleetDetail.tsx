@@ -5,7 +5,7 @@ import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -30,6 +30,7 @@ import { FleetManagersTab } from '@/components/fleet/FleetManagersTab';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
 
 interface Fleet extends Partial<FleetBillingProfile> {
   id: string;
@@ -74,7 +75,7 @@ export function FleetDetail(): React.JSX.Element {
   }
 
   if (fleet == null) {
-    return <p className="text-destructive">{t('fleets.fleetNotFound')}</p>;
+    return <FieldError>{t('fleets.fleetNotFound')}</FieldError>;
   }
 
   const fleetId = id ?? '';
@@ -91,16 +92,12 @@ export function FleetDetail(): React.JSX.Element {
   const showManagers = !isFleetUser && hasAllSiteAccess && canReadUsers && fleetsOn;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/fleets" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{fleet.name}</h1>
-          <CopyableId id={fleet.id} />
-        </div>
-        <EntityNavButtons resource="fleets" basePath="/fleets" currentId={id} />
-      </div>
-
+    <DetailPage
+      backTo="/fleets"
+      title={fleet.name}
+      subtitle={<CopyableId id={fleet.id} />}
+      nav={<EntityNavButtons resource="fleets" basePath="/fleets" currentId={id} />}
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -199,6 +196,6 @@ export function FleetDetail(): React.JSX.Element {
           </TabsContent>
         )}
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

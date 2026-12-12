@@ -60,7 +60,7 @@ export function SessionGuestTab({
         </a>
       </Row>
       <Row label={t('sessions.guestSessionToken')}>
-        <CopyableId id={guest.sessionToken} variant="detail" />
+        <CopyableId id={guest.sessionToken} />
       </Row>
       <Row label={t('sessions.guestEmail')}>{guest.guestEmail !== '' ? guest.guestEmail : '-'}</Row>
       <Row label={t('common.status')}>
@@ -78,7 +78,7 @@ export function SessionGuestTab({
       </Row>
       <Row label={t('sessions.guestProviderPayment')}>
         {guest.providerPaymentId != null && guest.providerPaymentId !== '' ? (
-          <CopyableId id={guest.providerPaymentId} variant="detail" />
+          <CopyableId id={guest.providerPaymentId} />
         ) : (
           '-'
         )}

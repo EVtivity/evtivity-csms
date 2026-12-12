@@ -20,6 +20,9 @@ import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { Spinner } from '@/components/ui/spinner';
 import { getErrorMessage } from '@/lib/error-message';
 import { actionResultCode, adyenLocale, cardFieldStyles, type AdyenCheckoutConfig } from './config';
+import { ErrorState } from '@/components/ui/content-state';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
 
 /** The answer of the host for one card step. */
 export type AdyenStep =
@@ -190,31 +193,21 @@ export function AdyenCardForm({
 
   if (phase === 'failed') {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-destructive">{t('paymentProviders.loadFailed')}</p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            // Render the card node again before the effect mounts into it.
-            setPhase('loading');
-            setMountKey((n) => n + 1);
-          }}
-        >
-          {t('common.retry')}
-        </Button>
-      </div>
+      <ErrorState
+        message={t('paymentProviders.loadFailed')}
+        onRetry={() => {
+          // Render the card node again before the effect mounts into it.
+          setPhase('loading');
+          setMountKey((n) => n + 1);
+        }}
+      />
     );
   }
 
   const busy = phase === 'busy' || phase === 'loading';
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-      {error !== '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      {error !== '' && <SaveError>{error}</SaveError>}
       {phase === 'action' && (
         <p className="text-sm text-muted-foreground">{t('paymentProviders.adyen.authenticate')}</p>
       )}
@@ -232,15 +225,11 @@ export function AdyenCardForm({
           </Button>
         )}
         {onCancel != null && (
-          <Button
-            type="button"
-            variant="outline"
-            className={phase === 'action' ? 'flex-1' : undefined}
+          <CancelButton
             onClick={onCancel}
             disabled={phase === 'busy'}
-          >
-            {t('common.cancel')}
-          </Button>
+            className={phase === 'action' ? 'flex-1' : undefined}
+          />
         )}
       </div>
     </form>

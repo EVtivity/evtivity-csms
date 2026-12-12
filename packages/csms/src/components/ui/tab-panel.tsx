@@ -7,9 +7,7 @@ import { cn } from '@/lib/utils';
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
-  CardTitle,
   type CardAccent,
   type CardTone,
 } from '@/components/ui/card';
@@ -110,28 +108,12 @@ const TabPanel = React.forwardRef<HTMLDivElement, TabPanelProps>(
       >
         {hasHeader && (
           <CardHeader
-            className={
-              actionsPosition === 'inline'
-                ? 'flex flex-row items-center justify-between gap-3'
-                : 'flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'
-            }
-          >
-            <div className={cn('min-w-0 space-y-1.5', actionsPosition === 'fill' && 'sm:shrink-0')}>
-              {title != null && <CardTitle>{title}</CardTitle>}
-              {description != null && <CardDescription>{description}</CardDescription>}
-            </div>
-            {actions != null && (
-              <div
-                className={cn(
-                  'flex flex-wrap items-center gap-2',
-                  actionsPosition === 'inline' && 'shrink-0',
-                  actionsPosition === 'fill' && 'sm:min-w-0 sm:flex-1 sm:justify-end',
-                )}
-              >
-                {actions}
-              </div>
-            )}
-          </CardHeader>
+            variant="actions"
+            title={title}
+            description={description}
+            actions={actions}
+            actionsPosition={actionsPosition}
+          />
         )}
         <CardContent
           variant="default"

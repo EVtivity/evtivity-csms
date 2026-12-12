@@ -176,8 +176,10 @@ describe('StationLimitCheckSection', () => {
     });
     const line = await screen.findByTestId('limit-check-starting');
     expect(line.textContent).toBe('limitCheck.starting');
-    const spinner = line.querySelector('svg');
-    expect(spinner?.getAttribute('class')).toContain('animate-spin');
+    // The shared ProgressLine: the brand spinner first, announced as a status.
+    const spinner = line.querySelector('img');
+    expect(spinner).not.toBeNull();
+    expect(line.getAttribute('role')).toBe('status');
     expect(line.firstElementChild).toBe(spinner);
   });
 

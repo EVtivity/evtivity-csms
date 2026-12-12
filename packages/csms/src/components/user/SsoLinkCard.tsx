@@ -13,7 +13,8 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
+import { CancelButton } from '@/components/cancel-button';
 
 export interface SsoLinkCardProps {
   /** The account is bound to its identity provider user. */
@@ -106,15 +107,11 @@ export function SsoLinkCard({
             />
           )}
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 setAsking(null);
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <Button type="button" disabled={allowMutation.isPending} onClick={confirm}>
               {t(asking === 'unlink' ? 'users.ssoUnlink' : 'users.ssoLinkAllow')}
             </Button>
@@ -163,9 +160,7 @@ export function SsoLinkCard({
         </Button>
       )}
       {(allowMutation.isError || withdrawMutation.isError) && (
-        <p className="text-sm text-destructive" role="alert">
-          {getErrorMessage(allowMutation.error ?? withdrawMutation.error, t)}
-        </p>
+        <SaveError error={allowMutation.error ?? withdrawMutation.error} />
       )}
     </TabPanel>
   );

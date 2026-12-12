@@ -19,6 +19,8 @@ export interface SearchComboboxProps<T> {
   onSelect: (item: T) => void;
   placeholder?: string | undefined;
   'aria-label'?: string | undefined;
+  /** Ids of the help and error lines that describe the field (`FormField` passes them). */
+  'aria-describedby'?: string | undefined;
   /** Draws the border in the error color (a form error after a submit). */
   invalid?: boolean | undefined;
   autoFocus?: boolean | undefined;
@@ -49,6 +51,7 @@ export function SearchCombobox<T>({
   onSelect,
   placeholder,
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
   invalid,
   autoFocus,
   disabled,
@@ -120,6 +123,7 @@ export function SearchCombobox<T>({
         value={query}
         placeholder={placeholder}
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         aria-invalid={invalid === true ? true : undefined}
         autoFocus={autoFocus}
         disabled={disabled}
@@ -196,6 +200,8 @@ export interface SearchComboboxSelectionProps {
   /** Accessible name of the X button. */
   clearLabel: string;
   'aria-label'?: string | undefined;
+  /** Ids of the help and error lines that describe the field (`FormField` passes them). */
+  'aria-describedby'?: string | undefined;
   /** Draws the border in the error color (a form error after a submit). */
   invalid?: boolean | undefined;
   /** Turns the field and its X off. */
@@ -214,6 +220,7 @@ export function SearchComboboxSelection({
   onClear,
   clearLabel,
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
   invalid,
   disabled,
   className,
@@ -226,6 +233,7 @@ export function SearchComboboxSelection({
         readOnly
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         aria-invalid={invalid === true ? true : undefined}
         className={cn('pr-9 cursor-default', invalid === true && 'border-destructive')}
       />

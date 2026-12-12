@@ -5,8 +5,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Nfc, Pencil } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Nfc } from 'lucide-react';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -19,6 +18,8 @@ import { usePortalFeatures, PORTAL_FEATURES_QUERY_KEY } from '@/hooks/use-portal
 import { getErrorMessage } from '@/lib/error-message';
 import { PORTAL_ID_TOKEN_TYPES, type PortalIdTokenType } from '@evtivity/lib/id-token-types';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { EditIconButton } from '@/components/edit-icon-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 interface DriverToken {
   id: string;
@@ -217,9 +218,9 @@ export function AccountRfidCards(): React.JSX.Element {
                 )}
                 {token.managedByFleet === true &&
                   (token.refusedAtStations === true || features?.fleetEnabled === false ? (
-                    <p className="text-xs text-destructive" data-testid="rfid-fleet-card-refused">
+                    <FieldError data-testid="rfid-fleet-card-refused">
                       {t('rfid.fleetCardRefused')}
-                    </p>
+                    </FieldError>
                   ) : (
                     <p
                       className="text-xs text-muted-foreground"
@@ -229,24 +230,20 @@ export function AccountRfidCards(): React.JSX.Element {
                     </p>
                   ))}
                 {token.blockedByOperator === true ? (
-                  <p className="text-xs text-destructive">{t('rfid.blockedByOperator')}</p>
+                  <FieldError>{t('rfid.blockedByOperator')}</FieldError>
                 ) : token.isActive && isExpired(token) ? (
-                  <p className="text-xs text-destructive">{t('rfid.expired')}</p>
+                  <FieldError>{t('rfid.expired')}</FieldError>
                 ) : null}
               </div>
               {selfService && token.managedByFleet !== true && (
                 <div className="flex shrink-0 items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="icon"
+                  <EditIconButton
+                    title={t('rfid.renameCard')}
                     onClick={() => {
                       setRenameValue(token.label ?? '');
                       setRenameToken(token);
                     }}
-                    aria-label={t('rfid.renameCard')}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
+                  />
                   <Toggle
                     checked={token.isActive}
                     onCheckedChange={(next) => {
@@ -315,7 +312,7 @@ export function AccountRfidCards(): React.JSX.Element {
             aria-label={t('rfid.label')}
             maxLength={100}
           />
-          {addError !== '' && <p className="text-sm text-destructive">{addError}</p>}
+          {addError !== '' && <SaveError>{addError}</SaveError>}
         </div>
       </ConfirmDialog>
 

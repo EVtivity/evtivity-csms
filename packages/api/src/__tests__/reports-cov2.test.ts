@@ -74,6 +74,9 @@ vi.mock('@evtivity/services/report.service', () => ({
   computeNextRunAtInTz,
   reportFiltersError: () => null,
   reportRequiredPermissions: () => [],
+  reportCoversAllSites: () => false,
+  reportSchedulable: () => true,
+  reportVolumeError: () => Promise.resolve(null),
   listReportTypes: () => [{ type: 'revenue' }, { type: 'energy' }, { type: 'sessions' }],
   REPORT_TYPES: ['revenue', 'energy', 'sessions'],
 }));
@@ -105,6 +108,8 @@ vi.mock('../middleware/rbac.js', () => ({
       }
     },
   requestHasPermission: () => Promise.resolve(true),
+  requestMayUseReportType: () => Promise.resolve(true),
+  requestReachesStationData: () => Promise.resolve(true),
 }));
 
 vi.mock('../lib/site-access.js', () => ({ getUserSiteIds }));
@@ -292,6 +297,8 @@ describe('report routes - filters, site guards, schedule updates', () => {
       const set = ops.find((o) => o.op === 'update.set');
       expect(set?.args[0]).toEqual({
         updatedAt: 'now()',
+        // The editor becomes the owner (review EX-L1).
+        createdById: 'usr_1',
         name: 'Monthly',
         reportType: 'energy',
         format: 'pdf',
@@ -317,6 +324,8 @@ describe('report routes - filters, site guards, schedule updates', () => {
       expect(computeNextRunAtInTz).not.toHaveBeenCalled();
       expect(ops.find((o) => o.op === 'update.set')?.args[0]).toEqual({
         updatedAt: 'now()',
+        // The editor becomes the owner (review EX-L1).
+        createdById: 'usr_1',
         isEnabled: false,
       });
     });
@@ -580,7 +589,10 @@ describe('report routes - filters, site guards, schedule updates', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json().data[0].siteScope).toEqual(['sit_a']);
       const where = ops.find((o) => o.op === 'select.where');
-      expect(where?.args[0]).toEqual({ visibleTo: ['rs.siteScope', ['sit_a']] });
+      // The role ceiling adds no condition for a role that reaches station data.
+      expect(where?.args[0]).toEqual({
+        and: [{ visibleTo: ['rs.siteScope', ['sit_a']] }, undefined],
+      });
     });
 
     it('stores the creator sites as the schedule scope', async () => {

@@ -1,16 +1,16 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Fragment, useEffect, useId, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CreditNoteButton } from '@/components/credit-note-button';
 import { DownloadButton } from '@/components/download-button';
 import { EmailButton } from '@/components/email-button';
 import { MarkPaidButton } from '@/components/mark-paid-button';
+import { RecordPaymentButton } from '@/components/record-payment-button';
 import { PrintButton } from '@/components/print-button';
 import { VoidButton } from '@/components/void-button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
@@ -21,7 +21,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
+import { CollapsibleCard } from '@/components/ui/collapsible-card';
+import { ErrorState } from '@/components/ui/content-state';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Table,
@@ -48,6 +51,11 @@ import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
 import { EInvoiceCard } from '@/components/invoices/EInvoiceCard';
 import type { InvoiceEInvoice } from '@/components/invoices/EInvoiceCard';
+import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
+import { RecordPaymentDialog } from '@/components/invoices/RecordPaymentDialog';
+import { InvoicePaymentsCard } from '@/components/invoices/InvoicePaymentsCard';
+import { BilledSessionsCard } from '@/components/invoices/BilledSessionsCard';
+import { invoicePaymentState } from '@evtivity/lib/invoice-payment-state';
 
 interface InvoiceRecord extends DriverInvoice {
   /** Fleet invoice (and its credit note): the billed fleet, period and bill-to snapshot. */
@@ -61,6 +69,8 @@ interface InvoiceRecord extends DriverInvoice {
   overdueNoticeSentAt?: string | null;
   paidAt: string | null;
   paymentReference: string | null;
+  /** Sum of the payments allocated to the invoice. */
+  amountPaidCents?: number;
   creditReason: string | null;
   metadata: Record<string, unknown> | null;
   updatedAt: string;
@@ -72,6 +82,7 @@ interface InvoiceLineItem {
   sessionId: string | null;
   sessionStationOcppId?: string | null;
   sessionStartedAt?: string | null;
+  sessionEnergyWh?: number | null;
   description: string;
   quantity: string;
   unitPriceCents: number;
@@ -161,12 +172,17 @@ export function InvoiceDetail(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const canWrite = useHasPermission('payments:write');
+  // Generate, void and resend need invoices:write, Mark Paid payments:write and a
+  // credit note creditNotes:write, as their routes (the page itself needs invoices:read).
+  const canWrite = useHasPermission('invoices:write');
+  const canRecordPayment = useHasPermission('payments:write');
+  const canWriteCreditNotes = useHasPermission('creditNotes:write');
   const canReadAudit = useHasPermission('audit:read');
+  const canReadPayments = useHasPermission('payments:read');
+  const canReadSessions = useHasPermission('sessions:read');
   // A fleet user reads its fleet invoices only: no session, driver or invoice list pages.
   const isFleetUser = useIsFleetUser();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const historyPanelId = useId();
   const [voidOpen, setVoidOpen] = useState(false);
   const [resendOpen, setResendOpen] = useState(false);
   const [paidOpen, setPaidOpen] = useState(false);
@@ -176,6 +192,7 @@ export function InvoiceDetail(): React.JSX.Element {
   const [creditOpen, setCreditOpen] = useState(false);
   const [creditReason, setCreditReason] = useState('');
   const [creditSubmitted, setCreditSubmitted] = useState(false);
+  const [recordOpen, setRecordOpen] = useState(false);
 
   const { data, isLoading, isError, error } = useQuery<InvoiceDetailData>({
     queryKey: ['invoices', id],
@@ -188,17 +205,20 @@ export function InvoiceDetail(): React.JSX.Element {
     onSuccess: () => {
       toast({ variant: 'success', title: t('invoices.voidSuccess') });
       setVoidOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ['invoices', id] });
-      if (data?.invoice.driverId != null) {
-        void queryClient.invalidateQueries({
-          queryKey: ['drivers', data.invoice.driverId, 'invoices'],
-        });
-      }
+      invalidateInvoice();
+      invalidateMoney();
     },
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
+
+  /** After a money change: the invoice, the invoice lists, the ledger and the finance figures. */
+  function invalidateMoney(): void {
+    void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    void queryClient.invalidateQueries({ queryKey: ['received-payments'] });
+    void queryClient.invalidateQueries({ queryKey: ['finance'] });
+  }
 
   function invalidateInvoice(): void {
     void queryClient.invalidateQueries({ queryKey: ['invoices', id] });
@@ -216,6 +236,7 @@ export function InvoiceDetail(): React.JSX.Element {
       toast({ variant: 'success', title: t('invoices.markPaidSuccess') });
       setPaidOpen(false);
       invalidateInvoice();
+      invalidateMoney();
     },
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
@@ -229,7 +250,7 @@ export function InvoiceDetail(): React.JSX.Element {
       toast({ variant: 'success', title: t('invoices.creditNoteSuccess') });
       setCreditOpen(false);
       // Every invoice query: the credited invoice, the new credit note, and the lists.
-      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      invalidateMoney();
       invalidateInvoice();
       void navigate(`/invoices/${result.invoice.id}`);
     },
@@ -254,14 +275,19 @@ export function InvoiceDetail(): React.JSX.Element {
     if (data == null || requestedAction == null) return;
     const inv = data.invoice;
     const creditNoteKind = inv.kind === 'credit_note';
-    if (requestedAction === 'markPaid' && canWrite && !creditNoteKind && inv.status === 'issued') {
+    if (
+      requestedAction === 'markPaid' &&
+      canRecordPayment &&
+      !creditNoteKind &&
+      inv.status === 'issued'
+    ) {
       setPaidAt(toDatetimeLocal(new Date()));
       setPaymentReference('');
       setPaidSubmitted(false);
       setPaidOpen(true);
     } else if (
       requestedAction === 'creditNote' &&
-      canWrite &&
+      canWriteCreditNotes &&
       !creditNoteKind &&
       (inv.status === 'issued' || inv.status === 'paid')
     ) {
@@ -272,7 +298,7 @@ export function InvoiceDetail(): React.JSX.Element {
     const next = new URLSearchParams(searchParams);
     next.delete('action');
     setSearchParams(next, { replace: true });
-  }, [data, requestedAction, canWrite, searchParams, setSearchParams]);
+  }, [data, requestedAction, canRecordPayment, canWriteCreditNotes, searchParams, setSearchParams]);
 
   if (isLoading) {
     return (
@@ -285,14 +311,13 @@ export function InvoiceDetail(): React.JSX.Element {
   if (isError || data == null) {
     const notFound = error instanceof ApiError && error.status === 404;
     return (
-      <div className="space-y-6">
-        <BackButton to="/drivers" />
+      <DetailPage backTo="/drivers" title={t('invoices.title')}>
         {notFound ? (
           <p className="text-muted-foreground">{t('invoices.notFound')}</p>
         ) : (
-          <p className="text-destructive">{t('common.loadError')}</p>
+          <ErrorState />
         )}
-      </div>
+      </DetailPage>
     );
   }
 
@@ -305,10 +330,24 @@ export function InvoiceDetail(): React.JSX.Element {
   const isMemberInvoice = isFleetInvoice && invoice.memberBilled === true;
   const billTo = readBillTo(invoice.billTo);
   const driverGroups = isFleetInvoice && !isMemberInvoice ? groupLinesByDriver(lineItems) : null;
-  const canMarkPaid = canWrite && !isCreditNote && invoice.status === 'issued';
+  const canMarkPaid = canRecordPayment && !isCreditNote && invoice.status === 'issued';
   const canCredit =
-    canWrite && !isCreditNote && (invoice.status === 'issued' || invoice.status === 'paid');
+    canWriteCreditNotes &&
+    !isCreditNote &&
+    (invoice.status === 'issued' || invoice.status === 'paid');
   const canVoid = canWrite && invoice.status === 'draft';
+  const payment = invoicePaymentState({
+    status: invoice.status,
+    kind: invoice.kind,
+    totalCents: invoice.totalCents,
+    amountPaidCents: invoice.amountPaidCents ?? 0,
+    dueAt: invoice.dueAt,
+  });
+  // Record Payment assigns money here: it needs money still owed (POST needs payments:write).
+  const canRecord = canMarkPaid && payment.outstandingCents > 0;
+  // The ledger rows of an invoice span sites: a fleet user (scoped to its fleets) never reads them.
+  const showPayments = canReadPayments && !isFleetUser && !isCreditNote;
+  const showSessions = canReadSessions && !isFleetUser;
   const paidAtInvalid = paidAt === '' || Number.isNaN(new Date(paidAt).getTime());
   const creditReasonInvalid = creditReason.trim() === '';
 
@@ -401,70 +440,80 @@ export function InvoiceDetail(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <BackButton
-            to={
-              fleetId != null
-                ? `/fleets/${fleetId}?tab=billing`
-                : invoice.driverId != null
-                  ? `/drivers/${invoice.driverId}?tab=invoices`
-                  : '/drivers'
-            }
-          />
-          <div className="min-w-0">
-            <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">
-              {invoice.invoiceNumber}
-            </h1>
-            {isCreditNote && (
-              <p className="text-sm text-muted-foreground">{t('invoices.kinds.credit_note')}</p>
+      <DetailPage
+        backTo={
+          fleetId != null
+            ? `/fleets/${fleetId}?tab=billing`
+            : invoice.driverId != null
+              ? `/drivers/${invoice.driverId}?tab=invoices`
+              : '/drivers'
+        }
+        title={invoice.invoiceNumber}
+        subtitle={
+          isCreditNote && (
+            <p className="text-sm text-muted-foreground">{t('invoices.kinds.credit_note')}</p>
+          )
+        }
+        badges={
+          <>
+            <Badge variant={INVOICE_STATUS_VARIANT[invoice.status]}>
+              {t(
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+                `invoices.status.${invoice.status}` as never,
+              )}
+            </Badge>
+            {payment.state != null && <PaymentStateBadge state={payment.state} />}
+          </>
+        }
+        nav={
+          !isFleetUser && (
+            <EntityNavButtons resource="invoices" basePath="/invoices" currentId={id} />
+          )
+        }
+        actions={
+          <div className="contents" data-testid="invoice-actions">
+            <PrintButton size="header" label={t('invoices.print')} onClick={handlePrint} />
+            <DownloadButton size="header" label={t('invoices.download')} onClick={handleDownload} />
+            {canWrite && (invoice.driverId != null || isFleetInvoice) && (
+              <EmailButton
+                size="header"
+                label={t('invoices.resend')}
+                onClick={() => {
+                  setResendOpen(true);
+                }}
+              />
+            )}
+            {canRecord && (
+              <RecordPaymentButton
+                size="header"
+                label={t('invoices.recordPayment')}
+                onClick={() => {
+                  setRecordOpen(true);
+                }}
+              />
+            )}
+            {canMarkPaid && (
+              <MarkPaidButton size="header" label={t('invoices.markPaid')} onClick={openMarkPaid} />
+            )}
+            {canCredit && (
+              <CreditNoteButton
+                size="header"
+                label={t('invoices.issueCreditNote')}
+                onClick={openCredit}
+              />
+            )}
+            {canVoid && (
+              <VoidButton
+                size="header"
+                label={t('invoices.voidInvoice')}
+                onClick={() => {
+                  setVoidOpen(true);
+                }}
+              />
             )}
           </div>
-          <Badge variant={INVOICE_STATUS_VARIANT[invoice.status]}>
-            {t(
-              // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-              `invoices.status.${invoice.status}` as never,
-            )}
-          </Badge>
-          <div className="ml-auto">
-            {!isFleetUser && (
-              <EntityNavButtons resource="invoices" basePath="/invoices" currentId={id} />
-            )}
-          </div>
-        </div>
-        <div className="flex flex-wrap items-start gap-2" data-testid="invoice-actions">
-          <PrintButton size="header" label={t('invoices.print')} onClick={handlePrint} />
-          <DownloadButton size="header" label={t('invoices.download')} onClick={handleDownload} />
-          {canWrite && (invoice.driverId != null || isFleetInvoice) && (
-            <EmailButton
-              size="header"
-              label={t('invoices.resend')}
-              onClick={() => {
-                setResendOpen(true);
-              }}
-            />
-          )}
-          {canMarkPaid && (
-            <MarkPaidButton size="header" label={t('invoices.markPaid')} onClick={openMarkPaid} />
-          )}
-          {canCredit && (
-            <CreditNoteButton
-              size="header"
-              label={t('invoices.issueCreditNote')}
-              onClick={openCredit}
-            />
-          )}
-          {canVoid && (
-            <VoidButton
-              size="header"
-              label={t('invoices.voidInvoice')}
-              onClick={() => {
-                setVoidOpen(true);
-              }}
-            />
-          )}
-        </div>
-      </div>
+        }
+      />
 
       <ConfirmDialog
         open={voidOpen}
@@ -505,8 +554,11 @@ export function InvoiceDetail(): React.JSX.Element {
             e.preventDefault();
           }}
         >
-          <div className="space-y-2">
-            <Label htmlFor="invoice-paid-at">{t('invoices.paymentDate')}</Label>
+          <FormField
+            id="invoice-paid-at"
+            label={t('invoices.paymentDate')}
+            error={paidSubmitted && paidAtInvalid && t('invoices.paymentDateRequired')}
+          >
             <DateTimeInput
               id="invoice-paid-at"
               value={paidAt}
@@ -514,12 +566,8 @@ export function InvoiceDetail(): React.JSX.Element {
                 setPaidAt(value);
               }}
             />
-            {paidSubmitted && paidAtInvalid && (
-              <p className="text-sm text-destructive">{t('invoices.paymentDateRequired')}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="invoice-payment-reference">{t('invoices.paymentReference')}</Label>
+          </FormField>
+          <FormField id="invoice-payment-reference" label={t('invoices.paymentReference')}>
             <Input
               id="invoice-payment-reference"
               value={paymentReference}
@@ -528,7 +576,7 @@ export function InvoiceDetail(): React.JSX.Element {
                 setPaymentReference(e.target.value);
               }}
             />
-          </div>
+          </FormField>
         </form>
       </ConfirmDialog>
 
@@ -548,23 +596,24 @@ export function InvoiceDetail(): React.JSX.Element {
       >
         <form
           noValidate
-          className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
           }}
         >
-          <Label htmlFor="invoice-credit-reason">{t('invoices.creditReason')}</Label>
-          <Textarea
+          <FormField
             id="invoice-credit-reason"
-            value={creditReason}
-            maxLength={CREDIT_REASON_MAX}
-            onChange={(e) => {
-              setCreditReason(e.target.value);
-            }}
-          />
-          {creditSubmitted && creditReasonInvalid && (
-            <p className="text-sm text-destructive">{t('invoices.creditReasonRequired')}</p>
-          )}
+            label={t('invoices.creditReason')}
+            error={creditSubmitted && creditReasonInvalid && t('invoices.creditReasonRequired')}
+          >
+            <Textarea
+              id="invoice-credit-reason"
+              value={creditReason}
+              maxLength={CREDIT_REASON_MAX}
+              onChange={(e) => {
+                setCreditReason(e.target.value);
+              }}
+            />
+          </FormField>
         </form>
       </ConfirmDialog>
 
@@ -588,6 +637,20 @@ export function InvoiceDetail(): React.JSX.Element {
         }}
       />
 
+      {recordOpen && (
+        <RecordPaymentDialog
+          invoice={{
+            id: invoice.id,
+            currency: invoice.currency,
+            outstandingCents: payment.outstandingCents,
+            driverId: invoice.driverId,
+            fleetId,
+            ...(invoice.memberBilled != null ? { memberBilled: invoice.memberBilled } : {}),
+          }}
+          onOpenChange={setRecordOpen}
+        />
+      )}
+
       <InvoiceComplianceNotice problems={data.complianceProblems ?? []} scope="invoice" />
 
       <EInvoiceCard invoice={invoice} einvoice={data.einvoice} />
@@ -601,156 +664,125 @@ export function InvoiceDetail(): React.JSX.Element {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <dt className="text-sm text-muted-foreground">{t('invoices.billedTo')}</dt>
-                <dd className="text-sm font-medium">
-                  {billTo != null ? (
-                    <div data-testid="invoice-bill-to">
-                      <div>{billTo.name}</div>
-                      {billTo.lines.map((line) => (
-                        <div key={line} className="font-normal text-muted-foreground">
-                          {line}
-                        </div>
-                      ))}
-                      {billTo.taxId != null && (
-                        <div className="font-normal text-muted-foreground">
-                          {t('invoices.taxId', { id: billTo.taxId })}
-                        </div>
-                      )}
-                    </div>
-                  ) : invoice.driverId != null ? (
-                    <Link to={`/drivers/${invoice.driverId}`} className="text-link hover:underline">
-                      {data.driver != null
-                        ? `${data.driver.firstName} ${data.driver.lastName}`.trim()
-                        : invoice.driverId}
-                    </Link>
-                  ) : (
-                    '--'
-                  )}
-                </dd>
-              </div>
+            <DescriptionList layout="grid">
+              <DescriptionItem label={t('invoices.billedTo')}>
+                {billTo != null ? (
+                  <div data-testid="invoice-bill-to">
+                    <div>{billTo.name}</div>
+                    {billTo.lines.map((line) => (
+                      <div key={line} className="font-normal text-muted-foreground">
+                        {line}
+                      </div>
+                    ))}
+                    {billTo.taxId != null && (
+                      <div className="font-normal text-muted-foreground">
+                        {t('invoices.taxId', { id: billTo.taxId })}
+                      </div>
+                    )}
+                  </div>
+                ) : invoice.driverId != null ? (
+                  <Link to={`/drivers/${invoice.driverId}`} className="text-link hover:underline">
+                    {data.driver != null
+                      ? `${data.driver.firstName} ${data.driver.lastName}`.trim()
+                      : invoice.driverId}
+                  </Link>
+                ) : (
+                  '--'
+                )}
+              </DescriptionItem>
               {isMemberInvoice && invoice.driverId != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.driver')}</dt>
-                  <dd className="text-sm font-medium">
-                    <Link to={`/drivers/${invoice.driverId}`} className="text-link hover:underline">
-                      {data.driver != null
-                        ? `${data.driver.firstName} ${data.driver.lastName}`.trim()
-                        : invoice.driverId}
-                    </Link>
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.driver')}>
+                  <Link to={`/drivers/${invoice.driverId}`} className="text-link hover:underline">
+                    {data.driver != null
+                      ? `${data.driver.firstName} ${data.driver.lastName}`.trim()
+                      : invoice.driverId}
+                  </Link>
+                </DescriptionItem>
               )}
               {isFleetInvoice && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">
-                    {isMemberInvoice ? t('invoices.viaFleet') : t('invoices.fleet')}
-                  </dt>
-                  <dd className="text-sm font-medium" data-testid="invoice-fleet">
-                    <Link
-                      to={`/fleets/${fleetId}?tab=billing`}
-                      className="text-link hover:underline"
-                    >
-                      {data.fleet?.name ?? fleetId}
-                    </Link>
-                  </dd>
-                </div>
+                <DescriptionItem
+                  label={isMemberInvoice ? t('invoices.viaFleet') : t('invoices.fleet')}
+                  valueTestId="invoice-fleet"
+                >
+                  <Link to={`/fleets/${fleetId}?tab=billing`} className="text-link hover:underline">
+                    {data.fleet?.name ?? fleetId}
+                  </Link>
+                </DescriptionItem>
               )}
               {invoice.periodStart != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.period')}</dt>
-                  <dd className="text-sm font-medium">
-                    {formatPeriodMonth(invoice.periodStart, i18n.language)}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.period')}>
+                  {formatPeriodMonth(invoice.periodStart, i18n.language)}
+                </DescriptionItem>
               )}
               {isFleetInvoice && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.sentAt')}</dt>
-                  <dd className="text-sm font-medium">
-                    {invoice.sentAt != null
-                      ? formatDateTime(invoice.sentAt, timezone)
-                      : t('invoices.notSent')}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.sentAt')}>
+                  {invoice.sentAt != null
+                    ? formatDateTime(invoice.sentAt, timezone)
+                    : t('invoices.notSent')}
+                </DescriptionItem>
               )}
               {isFleetInvoice && invoice.overdueNoticeSentAt != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">
-                    {t('invoices.overdueNoticeSentAt')}
-                  </dt>
-                  <dd className="text-sm font-medium">
-                    {formatDateTime(invoice.overdueNoticeSentAt, timezone)}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.overdueNoticeSentAt')}>
+                  {formatDateTime(invoice.overdueNoticeSentAt, timezone)}
+                </DescriptionItem>
               )}
-              <div>
-                <dt className="text-sm text-muted-foreground">{t('invoices.issuedAt')}</dt>
-                <dd className="text-sm font-medium">
-                  {invoice.issuedAt != null ? formatDateTime(invoice.issuedAt, timezone) : '--'}
-                </dd>
-              </div>
+              <DescriptionItem label={t('invoices.issuedAt')}>
+                {invoice.issuedAt != null ? formatDateTime(invoice.issuedAt, timezone) : '--'}
+              </DescriptionItem>
               {!isCreditNote && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.dueAt')}</dt>
-                  <dd className="text-sm font-medium">
-                    {invoice.dueAt != null ? formatDateTime(invoice.dueAt, timezone) : '--'}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.dueAt')}>
+                  {invoice.dueAt != null ? formatDateTime(invoice.dueAt, timezone) : '--'}
+                </DescriptionItem>
               )}
               {creditedInvoice != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.creditsInvoice')}</dt>
-                  <dd className="text-sm font-medium">
-                    <Link
-                      to={`/invoices/${creditedInvoice.id}`}
-                      className="text-link hover:underline"
-                    >
-                      {creditedInvoice.invoiceNumber}
-                    </Link>
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.creditsInvoice')}>
+                  <Link
+                    to={`/invoices/${creditedInvoice.id}`}
+                    className="text-link hover:underline"
+                  >
+                    {creditedInvoice.invoiceNumber}
+                  </Link>
+                </DescriptionItem>
               )}
               {creditNote != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.creditedBy')}</dt>
-                  <dd className="text-sm font-medium">
-                    <Link to={`/invoices/${creditNote.id}`} className="text-link hover:underline">
-                      {creditNote.invoiceNumber}
-                    </Link>
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.creditedBy')}>
+                  <Link to={`/invoices/${creditNote.id}`} className="text-link hover:underline">
+                    {creditNote.invoiceNumber}
+                  </Link>
+                </DescriptionItem>
               )}
               {invoice.creditReason != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.creditReason')}</dt>
-                  <dd className="text-sm font-medium break-words">{invoice.creditReason}</dd>
-                </div>
+                <DescriptionItem label={t('invoices.creditReason')} valueClassName="break-words">
+                  {invoice.creditReason}
+                </DescriptionItem>
               )}
-              <div>
-                <dt className="text-sm text-muted-foreground">{t('payments.currency')}</dt>
-                <dd className="text-sm font-medium">{invoice.currency}</dd>
-              </div>
+              <DescriptionItem label={t('payments.currency')}>{invoice.currency}</DescriptionItem>
+              {payment.state != null && (
+                <DescriptionItem
+                  label={t('invoices.columns.outstanding')}
+                  valueTestId="invoice-outstanding"
+                >
+                  {formatCents(payment.outstandingCents, invoice.currency)}
+                </DescriptionItem>
+              )}
               {invoice.paidAt != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">{t('invoices.paidAt')}</dt>
-                  <dd className="text-sm font-medium">
-                    {formatDateTime(invoice.paidAt, timezone)}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoices.paidAt')}>
+                  {formatDateTime(invoice.paidAt, timezone)}
+                </DescriptionItem>
               )}
               {invoice.paymentReference != null && (
-                <div>
-                  <dt className="text-sm text-muted-foreground">
-                    {t('invoices.paymentReference')}
-                  </dt>
-                  <dd className="text-sm font-medium break-words">{invoice.paymentReference}</dd>
-                </div>
+                <DescriptionItem
+                  label={t('invoices.paymentReference')}
+                  valueClassName="break-words"
+                >
+                  {invoice.paymentReference}
+                </DescriptionItem>
               )}
-            </dl>
+            </DescriptionList>
           </CardContent>
         </Card>
+
+        {showPayments && <InvoicePaymentsCard invoiceId={invoice.id} timezone={timezone} />}
 
         <Card>
           <CardHeader>
@@ -856,32 +888,36 @@ export function InvoiceDetail(): React.JSX.Element {
               </Table>
             </div>
             {/* Below sm the table scrolls sideways, so the totals sit under it in full view. */}
-            <dl className="mt-4 space-y-1 text-sm sm:hidden" data-testid="invoice-totals-mobile">
+            <DescriptionList
+              layout="rows"
+              className="mt-4 gap-x-4 gap-y-1 sm:hidden"
+              data-testid="invoice-totals-mobile"
+            >
               {discountTotals != null && (
                 <>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">{t('invoices.listSubtotal')}</dt>
-                    <dd>{formatCents(discountTotals.listSubtotalCents, invoice.currency)}</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">{t('invoices.discountsTotal')}</dt>
-                    <dd>{formatCents(-discountTotals.discountsTotalCents, invoice.currency)}</dd>
-                  </div>
+                  <DescriptionItem label={t('invoices.listSubtotal')} align="end">
+                    {formatCents(discountTotals.listSubtotalCents, invoice.currency)}
+                  </DescriptionItem>
+                  <DescriptionItem label={t('invoices.discountsTotal')} align="end">
+                    {formatCents(-discountTotals.discountsTotalCents, invoice.currency)}
+                  </DescriptionItem>
                 </>
               )}
-              <div className="flex justify-between gap-4">
-                <dt className="text-muted-foreground">{t('invoices.subtotalNet')}</dt>
-                <dd>{formatCents(invoice.subtotalCents, invoice.currency)}</dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-muted-foreground">{t('invoices.totalTax')}</dt>
-                <dd>{formatCents(invoice.taxCents, invoice.currency)}</dd>
-              </div>
-              <div className="flex justify-between gap-4 font-bold">
-                <dt>{t('invoices.total')}</dt>
-                <dd>{formatCents(invoice.totalCents, invoice.currency)}</dd>
-              </div>
-            </dl>
+              <DescriptionItem label={t('invoices.subtotalNet')} align="end">
+                {formatCents(invoice.subtotalCents, invoice.currency)}
+              </DescriptionItem>
+              <DescriptionItem label={t('invoices.totalTax')} align="end">
+                {formatCents(invoice.taxCents, invoice.currency)}
+              </DescriptionItem>
+              <DescriptionItem
+                label={t('invoices.total')}
+                align="end"
+                labelClassName="font-bold text-foreground"
+                valueClassName="font-bold"
+              >
+                {formatCents(invoice.totalCents, invoice.currency)}
+              </DescriptionItem>
+            </DescriptionList>
             <p className="mt-2 text-xs text-muted-foreground">{t('invoices.amountsExcludeTax')}</p>
             {isCreditNote && creditedInvoice?.paidAt != null && (
               <p className="mt-1 text-xs text-muted-foreground">
@@ -890,6 +926,15 @@ export function InvoiceDetail(): React.JSX.Element {
             )}
           </CardContent>
         </Card>
+
+        {showSessions && (
+          <BilledSessionsCard
+            invoiceId={invoice.id}
+            lines={lineItems}
+            currency={invoice.currency}
+            timezone={timezone}
+          />
+        )}
 
         <Card>
           <CardHeader>
@@ -931,42 +976,20 @@ export function InvoiceDetail(): React.JSX.Element {
       </div>
 
       {canReadAudit && (
-        <section className="rounded-lg border bg-card text-card-foreground shadow-xs">
-          <h2>
-            <button
-              type="button"
-              className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg p-6 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-expanded={historyOpen}
-              aria-controls={historyPanelId}
-              onClick={() => {
-                setHistoryOpen((open) => !open);
-              }}
-            >
-              <span className="flex min-w-0 flex-col gap-1.5">
-                <span className="text-2xl font-semibold leading-none tracking-tight">
-                  {t('audit.history')}
-                </span>
-                <span className="text-sm font-normal text-muted-foreground">
-                  {t('invoices.historyDescription')}
-                </span>
-              </span>
-              <ChevronDown
-                aria-hidden="true"
-                className={`h-5 w-5 shrink-0 transition-transform ${historyOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-          </h2>
-          <div id={historyPanelId} hidden={!historyOpen} className="border-t">
-            {historyOpen && (
-              <EntityHistoryTab
-                entityType="invoice"
-                entityId={id ?? ''}
-                title=""
-                className="rounded-none border-0 shadow-none"
-              />
-            )}
-          </div>
-        </section>
+        <CollapsibleCard
+          title={t('audit.history')}
+          description={t('invoices.historyDescription')}
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          contentClassName="border-t p-0"
+        >
+          <EntityHistoryTab
+            entityType="invoice"
+            entityId={id ?? ''}
+            title=""
+            className="rounded-none border-0 shadow-none"
+          />
+        </CollapsibleCard>
       )}
     </div>
   );

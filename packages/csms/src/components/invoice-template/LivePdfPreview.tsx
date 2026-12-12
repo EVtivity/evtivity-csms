@@ -11,6 +11,7 @@ import { describeTemplateCode, templateProblems } from '@/lib/invoice-templates'
 import { PreviewError, useLivePdf } from './use-live-pdf';
 import type { LivePdfRequest } from './use-live-pdf';
 import { MAX_PREVIEW_PAGES, loadPdfjs, previewDocumentParams } from './pdfjs-loader';
+import { FieldError } from '@/components/ui/field-error';
 
 interface Props {
   /** What to render; null renders nothing. */
@@ -69,9 +70,7 @@ function PdfPages({ pdf }: { pdf: Uint8Array }): React.JSX.Element {
   return (
     <div className="space-y-3">
       <div ref={container} className="space-y-3" data-testid="live-pdf-pages" />
-      {failed && (
-        <p className="text-sm text-destructive">{t('invoiceTemplates.preview.drawFailed')}</p>
-      )}
+      {failed && <FieldError>{t('invoiceTemplates.preview.drawFailed')}</FieldError>}
       {pageCount > MAX_PREVIEW_PAGES && (
         <p className="text-sm text-muted-foreground">
           {t('invoiceTemplates.preview.morePages', { count: pageCount - MAX_PREVIEW_PAGES })}

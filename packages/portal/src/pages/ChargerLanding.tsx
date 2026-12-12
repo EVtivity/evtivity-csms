@@ -36,6 +36,8 @@ import {
   useGuestLegalState,
 } from '@/components/legal/GuestLegalConsent';
 import { legalAcceptancesFor } from '@/lib/legal';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ChargerInfo {
   stationId: string;
@@ -199,7 +201,7 @@ export function ChargerLanding(): React.JSX.Element {
         <AuthBranding companyName={companyName} companyLogo={companyLogo} />
         <Card className="w-full max-w-sm text-center">
           <CardContent className="p-6">
-            <p className="text-destructive">{t('charger.notFound')}</p>
+            <FieldError>{t('charger.notFound')}</FieldError>
           </CardContent>
         </Card>
         <AuthFooter companyName={companyName} branding={branding} />
@@ -345,9 +347,7 @@ export function ChargerLanding(): React.JSX.Element {
             </p>
           ) : isAvailable && charger.isOnline ? (
             <div className="space-y-2 pt-2">
-              {freeStartError !== '' && (
-                <p className="text-sm text-destructive">{freeStartError}</p>
-              )}
+              {freeStartError !== '' && <FieldError>{freeStartError}</FieldError>}
               {isFreeForGuest && legalVersions.isError ? (
                 // What a guest owes cannot be read: the free start waits, as the API does.
                 <ErrorState
@@ -365,16 +365,14 @@ export function ChargerLanding(): React.JSX.Element {
                 <>
                   <GuestLegalConsent legal={legal} />
                   <Button
-                    className="w-full"
+                    className="relative w-full"
                     size="lg"
                     disabled={freeStartLoading || isCheckingStatus || legalVersions.isLoading}
                     onClick={() => void handleFreeStartCheck()}
                   >
-                    {isCheckingStatus
-                      ? t('charger.checkingStatus')
-                      : freeStartLoading
-                        ? t('guest.processing')
-                        : t('charger.startCharging')}
+                    <ButtonPendingLabel pending={isCheckingStatus || freeStartLoading}>
+                      {t('charger.startCharging')}
+                    </ButtonPendingLabel>
                   </Button>
                 </>
               ) : paymentNotConfigured ? (

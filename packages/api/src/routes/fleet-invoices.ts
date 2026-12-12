@@ -349,7 +349,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
   app.get(
     '/fleets/:id/billing/unbilled',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       config: { fleetScope: true },
       schema: {
         tags: ['Fleets'],
@@ -385,7 +385,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/fleets/:id/invoices',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Fleets'],
         summary: 'Generate the fleet invoice of a period',
@@ -455,7 +455,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/fleets/:id/member-invoices',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Fleets'],
         summary: "Generate one driver's member invoice of a period",
@@ -592,7 +592,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/fleets/:id/member-invoices/batch',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Fleets'],
         summary: 'Generate the member invoices of a period for every driver',
@@ -646,7 +646,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
   app.get(
     '/fleets/:id/invoices',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       config: { fleetScope: true },
       schema: {
         tags: ['Fleets'],

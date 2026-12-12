@@ -3,6 +3,7 @@
 
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 
 interface Props {
   children: ReactNode;
@@ -36,15 +37,15 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-sm text-muted-foreground">
               {this.state.error?.message ?? 'An unexpected error occurred.'}
             </p>
-            <button
-              className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground"
+            <Button
+              type="button"
               onClick={() => {
                 this.setState({ hasError: false, error: null });
                 window.location.href = '/';
               }}
             >
               Return home
-            </button>
+            </Button>
           </div>
         </div>
       );

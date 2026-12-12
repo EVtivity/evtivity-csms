@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/button';
 import { isVisitStart } from '@/hooks/use-back-to-parent';
 
 interface PageHeaderProps {
-  title: string;
+  title: React.ReactNode;
+  /** Under the title: the copyable id, a case number or a short line of text. */
+  subtitle?: React.ReactNode;
   backTo?: string | number;
   // Where a history back goes when the page is the first one of the visit
   // (opened from a link or a page load), which has nothing to go back to.
@@ -20,6 +22,7 @@ interface PageHeaderProps {
 
 export function PageHeader({
   title,
+  subtitle,
   backTo = -1,
   fallbackTo,
   onBack,
@@ -30,11 +33,12 @@ export function PageHeader({
   const { t } = useTranslation();
 
   return (
-    <div className="flex items-center justify-between">
-      <div className="flex items-center gap-2">
+    <div className="flex items-center justify-between gap-2" data-testid="page-header">
+      <div className="flex min-w-0 items-center gap-2">
         <Button
           variant="ghost"
           size="icon"
+          className="shrink-0"
           onClick={() => {
             if (onBack != null) {
               onBack();
@@ -50,9 +54,12 @@ export function PageHeader({
         >
           <ChevronLeft className="h-5 w-5" />
         </Button>
-        <h1 className="text-xl font-bold">{title}</h1>
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold wrap-anywhere">{title}</h1>
+          {subtitle}
+        </div>
       </div>
-      {children != null && <div className="flex items-center gap-2">{children}</div>}
+      {children != null && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>
   );
 }

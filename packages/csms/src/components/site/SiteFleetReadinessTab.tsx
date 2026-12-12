@@ -46,6 +46,7 @@ import {
   type Departure,
   type FleetVehicleOption,
 } from '../fleet/departure-types';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 
 export interface SiteChargingPlan {
   planning: boolean;
@@ -195,25 +196,15 @@ export function SiteFleetReadinessTab({
           </div>
         )}
 
-        <div
-          className="flex flex-wrap gap-2"
-          role="group"
+        <SegmentedControl
           aria-label={t('fleets.departures.statusFilter')}
-        >
-          {READINESS_DEPARTURE_STATUSES.map((status) => (
-            <Button
-              key={status}
-              type="button"
-              variant={departureStatus === status ? 'default' : 'outline'}
-              aria-pressed={departureStatus === status}
-              onClick={() => {
-                setDepartureStatus(status);
-              }}
-            >
-              {t(`fleets.departures.statuses.${status}`)}
-            </Button>
-          ))}
-        </div>
+          value={departureStatus}
+          onValueChange={setDepartureStatus}
+          options={READINESS_DEPARTURE_STATUSES.map((status) => ({
+            value: status,
+            label: t(`fleets.departures.statuses.${status}`),
+          }))}
+        />
 
         {departures == null ? (
           <EmptyState>{t('sites.fleetReadiness.noFleetAccess')}</EmptyState>

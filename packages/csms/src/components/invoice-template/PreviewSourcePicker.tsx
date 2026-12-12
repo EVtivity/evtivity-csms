@@ -5,13 +5,13 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { PREVIEW_SAMPLES } from '@/lib/invoice-templates';
 import type { PreviewSample } from '@/lib/invoice-templates';
+import { FormField } from '@/components/ui/form-field';
 
 /** What the preview renders: a sample kind, or a real invoice by its id. */
 export type PreviewSource = { sample: PreviewSample } | { invoiceId: string } | null;
@@ -60,7 +60,7 @@ export function usePreviewSource(): PreviewSourceState {
 }
 
 /**
- * Picks the data the preview renders; a real invoice only with `payments:read`.
+ * Picks the data the preview renders; a real invoice only with `invoices:read`.
  * `languagePicker` sits first in the row (the editor's invoice language).
  */
 export function PreviewSourcePicker({
@@ -71,14 +71,13 @@ export function PreviewSourcePicker({
   languagePicker?: React.ReactNode;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const canReadInvoices = useHasPermission('payments:read');
+  const canReadInvoices = useHasPermission('invoices:read');
   const { kind, setKind, number, setNumber, notFound } = state;
 
   return (
     <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
       {languagePicker}
-      <div className="space-y-2">
-        <Label htmlFor="invoice-preview-source">{t('invoiceTemplates.preview.source')}</Label>
+      <FormField id="invoice-preview-source" label={t('invoiceTemplates.preview.source')}>
         <Select
           id="invoice-preview-source"
           value={kind}
@@ -95,12 +94,13 @@ export function PreviewSourcePicker({
             <option value="invoice">{t('invoiceTemplates.preview.samples.invoice')}</option>
           )}
         </Select>
-      </div>
+      </FormField>
       {kind === 'invoice' && (
-        <div className="space-y-2">
-          <Label htmlFor="invoice-preview-number">
-            {t('invoiceTemplates.preview.invoiceNumber')}
-          </Label>
+        <FormField
+          id="invoice-preview-number"
+          label={t('invoiceTemplates.preview.invoiceNumber')}
+          error={notFound ? t('invoiceTemplates.preview.invoiceNotFound') : undefined}
+        >
           <Input
             id="invoice-preview-number"
             value={number}
@@ -109,12 +109,7 @@ export function PreviewSourcePicker({
               setNumber(e.target.value);
             }}
           />
-          {notFound && (
-            <p className="text-sm text-destructive">
-              {t('invoiceTemplates.preview.invoiceNotFound')}
-            </p>
-          )}
-        </div>
+        </FormField>
       )}
     </div>
   );

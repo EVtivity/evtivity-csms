@@ -4,15 +4,15 @@
 import { useEffect, useId, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { api } from '@/lib/api';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { ErrorState } from '@/components/ui/content-state';
+import { FormField } from '@/components/ui/form-field';
 
 interface Connector {
   id: string;
@@ -101,10 +101,12 @@ export function BulkReservationSlotRow({
     <div className="rounded-md border p-3 space-y-3">
       <div className="flex items-start gap-2">
         <div className="grid gap-3 flex-1 md:grid-cols-3 items-start">
-          <div className="space-y-1">
-            <Label htmlFor={stationFieldId} className="text-xs text-muted-foreground leading-6">
-              {t('reservations.stationId')}
-            </Label>
+          <FormField
+            id={stationFieldId}
+            label={t('reservations.stationId')}
+            labelClassName="text-xs text-muted-foreground"
+            compact
+          >
             <StationCombobox
               id={stationFieldId}
               value={slot.station}
@@ -112,29 +114,24 @@ export function BulkReservationSlotRow({
                 onChange({ ...slot, station, connectorKey: '' });
               }}
             />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground leading-6">
-              {t('reservations.connector')}
-            </Label>
+          </FormField>
+          <FormField
+            id={`${fieldId}-connector`}
+            label={t('reservations.connector')}
+            as="custom"
+            labelClassName="text-xs text-muted-foreground"
+            compact
+          >
             {slot.station == null ? (
               <Select disabled aria-label={t('reservations.connector')}>
                 <option value="">{t('reservations.selectStationFirst')}</option>
               </Select>
             ) : connectorsQuery.isError ? (
-              <div className="flex items-center gap-2" role="alert">
-                <p className="text-sm text-destructive">{t('common.loadError')}</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    void connectorsQuery.refetch();
-                  }}
-                >
-                  {t('common.retry')}
-                </Button>
-              </div>
+              <ErrorState
+                onRetry={() => {
+                  void connectorsQuery.refetch();
+                }}
+              />
             ) : !connectorsQuery.isSuccess ? (
               <Select disabled aria-label={t('reservations.connector')}>
                 <option value="">{t('common.loading')}</option>
@@ -159,11 +156,13 @@ export function BulkReservationSlotRow({
                 ))}
               </Select>
             )}
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor={driverFieldId} className="text-xs text-muted-foreground leading-6">
-              {t('reservations.driverName')}
-            </Label>
+          </FormField>
+          <FormField
+            id={driverFieldId}
+            label={t('reservations.driverName')}
+            labelClassName="text-xs text-muted-foreground"
+            compact
+          >
             <DriverCombobox
               id={driverFieldId}
               value={slot.driver}
@@ -171,19 +170,14 @@ export function BulkReservationSlotRow({
                 onChange({ ...slot, driver });
               }}
             />
-          </div>
+          </FormField>
         </div>
         {onRemove != null && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t('reservations.removeSlotStation')}
+          <CloseIconButton
+            title={t('reservations.removeSlotStation')}
             onClick={onRemove}
             className="mt-5"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          />
         )}
       </div>
     </div>

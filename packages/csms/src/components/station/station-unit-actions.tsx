@@ -15,7 +15,6 @@ import {
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
@@ -26,6 +25,7 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
 import type { StationUnit } from '@/lib/station-units';
+import { FormField } from '@/components/ui/form-field';
 
 /** The longest unit name the API stores (after trimming). */
 const UNIT_NAME_MAX = 50;
@@ -183,8 +183,7 @@ export function StationUnitNameDialog({
             if (draft != null) save.mutate(draft);
           }}
         >
-          <div className="space-y-2">
-            <Label htmlFor="station-unit-name">{t('stationUnits.unitName')}</Label>
+          <FormField id="station-unit-name" label={t('stationUnits.unitName')}>
             <Input
               id="station-unit-name"
               required
@@ -194,9 +193,8 @@ export function StationUnitNameDialog({
                 if (draft != null) onDraftChange({ ...draft, name: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="station-unit-model">{t('stations.model')}</Label>
+          </FormField>
+          <FormField id="station-unit-model" label={t('stations.model')}>
             <Input
               id="station-unit-model"
               maxLength={UNIT_MODEL_MAX}
@@ -206,9 +204,8 @@ export function StationUnitNameDialog({
                 if (draft != null) onDraftChange({ ...draft, model: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="station-unit-serial">{t('stationUnits.serialNumber')}</Label>
+          </FormField>
+          <FormField id="station-unit-serial" label={t('stationUnits.serialNumber')}>
             <Input
               id="station-unit-serial"
               maxLength={UNIT_SERIAL_MAX}
@@ -218,9 +215,12 @@ export function StationUnitNameDialog({
                 if (draft != null) onDraftChange({ ...draft, serialNumber: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="station-unit-ip">{t('stationUnits.ipAddress')}</Label>
+          </FormField>
+          <FormField
+            id="station-unit-ip"
+            label={t('stationUnits.ipAddress')}
+            help={t('stationUnits.ipAddressHint')}
+          >
             <Input
               id="station-unit-ip"
               maxLength={UNIT_IP_MAX}
@@ -232,11 +232,9 @@ export function StationUnitNameDialog({
                 if (draft != null) onDraftChange({ ...draft, ipAddress: e.target.value });
               }}
             />
-            <p className="text-xs text-muted-foreground">{t('stationUnits.ipAddressHint')}</p>
-          </div>
+          </FormField>
           <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-            <div className="grid gap-2">
-              <Label htmlFor="station-unit-latitude">{t('stations.latitude')}</Label>
+            <FormField id="station-unit-latitude" label={t('stations.latitude')}>
               <DecimalInput
                 id="station-unit-latitude"
                 value={draft?.latitude ?? ''}
@@ -246,9 +244,8 @@ export function StationUnitNameDialog({
                 placeholder="47.995910"
                 allowNegative
               />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="station-unit-longitude">{t('stations.longitude')}</Label>
+            </FormField>
+            <FormField id="station-unit-longitude" label={t('stations.longitude')}>
               <DecimalInput
                 id="station-unit-longitude"
                 value={draft?.longitude ?? ''}
@@ -258,7 +255,7 @@ export function StationUnitNameDialog({
                 placeholder="7.852220"
                 allowNegative
               />
-            </div>
+            </FormField>
           </div>
           <p className="text-xs text-muted-foreground">{t('stationUnits.positionHint')}</p>
           <DialogFooter>
@@ -387,8 +384,7 @@ export function StationUnitAssignDialog({
             }
           }}
         >
-          <div className="space-y-2">
-            <Label htmlFor="station-unit-assign-evse">{t('stationUnits.evse')}</Label>
+          <FormField id="station-unit-assign-evse" label={t('stationUnits.evse')}>
             <Select
               id="station-unit-assign-evse"
               required
@@ -409,7 +405,7 @@ export function StationUnitAssignDialog({
                 </option>
               ))}
             </Select>
-          </div>
+          </FormField>
           <DialogFooter>
             <CancelButton onClick={close} />
             <SaveButton isPending={assign.isPending} disabled={evseId === ''} />
@@ -470,8 +466,7 @@ export function StationUnitRemoveEvseDialog({
             }
           }}
         >
-          <div className="space-y-2">
-            <Label htmlFor="station-unit-remove-evse">{t('stationUnits.evse')}</Label>
+          <FormField id="station-unit-remove-evse" label={t('stationUnits.evse')}>
             <Select
               id="station-unit-remove-evse"
               required
@@ -489,7 +484,7 @@ export function StationUnitRemoveEvseDialog({
                 </option>
               ))}
             </Select>
-          </div>
+          </FormField>
           <DialogFooter>
             <CancelButton onClick={close} />
             <SaveButton isPending={assign.isPending} disabled={evseId === ''} />

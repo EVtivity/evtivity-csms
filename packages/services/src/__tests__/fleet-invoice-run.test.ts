@@ -115,7 +115,12 @@ vi.mock('../invoice-pdf.service.js', async (importOriginal) => ({
 }));
 
 import { isFleetEnabled, writeAudit } from '@evtivity/database';
-import { AppError, dispatchDriverNotification, dispatchSystemNotification } from '@evtivity/lib';
+import {
+  AppError,
+  dispatchDriverNotification,
+  dispatchSystemNotification,
+  notificationMoney,
+} from '@evtivity/lib';
 import {
   createFleetInvoice,
   createMemberInvoice,
@@ -169,6 +174,7 @@ function invoiceDetail(id: string, overrides: Record<string, unknown> = {}): unk
       issuedAt: new Date('2026-10-01T09:00:00Z'),
       dueAt: new Date('2026-10-15T09:00:00Z'),
       totalCents: 4165,
+      amountPaidCents: 0,
       currency: 'EUR',
       creditReason: null,
       ...overrides,
@@ -556,7 +562,7 @@ describe('sendFleetInvoiceRunFailureDigests', () => {
     });
 
     const operatorQuery = h.statements.find((s) => s.text.includes('FROM users u'));
-    expect(operatorQuery?.values).toEqual(['payments:write']);
+    expect(operatorQuery?.values).toEqual(['invoices:write']);
     // The claim takes only unreported rows, so replicas never send a fleet twice.
     const claim = h.statements.find((s) => s.text.includes('UPDATE fleet_invoice_run_failures'));
     expect(claim?.text).toContain('WHERE reported_at IS NULL');
@@ -692,6 +698,29 @@ describe('sendFleetInvoiceOverdueNotice', () => {
     );
   });
 
+  it('names the outstanding amount of a partially paid invoice, beside its total and the paid part', async () => {
+    h.details.set('inv_1', invoiceDetail('inv_1', { amountPaidCents: 2500 }));
+    await expect(sendFleetInvoiceOverdueNotice('inv_1', deps, now)).resolves.toBe('sent');
+    expect(vi.mocked(dispatchSystemNotification).mock.calls[0]?.[3]).toMatchObject({
+      totalCents: 4165,
+      outstanding: notificationMoney(1665, 'EUR'),
+      outstandingCents: 1665,
+      amountPaid: notificationMoney(2500, 'EUR'),
+      amountPaidCents: 2500,
+      partiallyPaid: true,
+    });
+  });
+
+  it('asks for the full total when nothing is paid yet', async () => {
+    h.details.set('inv_1', invoiceDetail('inv_1', { amountPaidCents: 0 }));
+    await sendFleetInvoiceOverdueNotice('inv_1', deps, now);
+    expect(vi.mocked(dispatchSystemNotification).mock.calls[0]?.[3]).toMatchObject({
+      outstandingCents: 4165,
+      amountPaidCents: 0,
+      partiallyPaid: false,
+    });
+  });
+
   it('sends once: a claim taken before sends nothing', async () => {
     h.details.set('inv_1', invoiceDetail('inv_1'));
     h.claimRows = [];
@@ -763,6 +792,16 @@ describe('sendMemberInvoiceOverdueNotice', () => {
     expect(vi.mocked(writeInvoiceSentAudit).mock.calls[0]?.[0]).toMatchObject({
       eventType: 'invoice.MemberOverdue',
       actor: { actor: 'system', actorLabel: 'fleet-invoice-run' },
+    });
+  });
+
+  it('names the outstanding amount of a partially paid member invoice', async () => {
+    h.details.set('inv_1', memberDetail({ amountPaidCents: 4000 }));
+    await sendMemberInvoiceOverdueNotice('inv_1', deps, now);
+    expect(vi.mocked(dispatchDriverNotification).mock.calls[0]?.[3]).toMatchObject({
+      outstanding: notificationMoney(165, 'EUR'),
+      outstandingCents: 165,
+      partiallyPaid: true,
     });
   });
 

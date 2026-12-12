@@ -10,7 +10,8 @@ import type { PasswordRule } from '@evtivity/lib/password-policy';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { CreateButton } from '@/components/create-button';
 import { AuthLayout } from '@/components/AuthLayout';
 import { PasswordRequirements } from '@/components/PasswordRequirements';
@@ -21,6 +22,9 @@ import { getErrorMessage } from '@/lib/error-message';
 import { passwordRulesMessage } from '@/lib/password-rules';
 import { usePasswordPolicy, useWeakPasswordReply } from '@/hooks/use-password-policy';
 import type { FleetInvitationView } from '@/lib/fleet-invitations';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface TokenInvitation extends FleetInvitationView {
   email: string;
@@ -116,7 +120,7 @@ export function JoinFleet(): React.JSX.Element {
     if (invalid) {
       return (
         <div className="space-y-4">
-          <p className="text-sm text-destructive">{t('fleetInvitations.invalidLink')}</p>
+          <FieldError>{t('fleetInvitations.invalidLink')}</FieldError>
           <p className="text-sm text-muted-foreground">{t('fleetInvitations.askAgain')}</p>
           {backToLogin}
         </div>
@@ -126,9 +130,9 @@ export function JoinFleet(): React.JSX.Element {
     if (invitation.isError || view == null) {
       return (
         <div className="space-y-4">
-          <p className="text-sm text-destructive">
+          <SaveError>
             {getErrorMessage(invitation.error, t, 'fleetInvitations.loadFailed')}
-          </p>
+          </SaveError>
           {backToLogin}
         </div>
       );
@@ -136,9 +140,9 @@ export function JoinFleet(): React.JSX.Element {
     if (success) {
       return (
         <div className="space-y-4">
-          <p className="text-sm text-success">
+          <StatusMessage tone="success">
             {t('fleetInvitations.registered', { fleet: view.fleetName })}
-          </p>
+          </StatusMessage>
           {backToLogin}
         </div>
       );
@@ -168,17 +172,15 @@ export function JoinFleet(): React.JSX.Element {
         className="space-y-4"
       >
         <FleetInvitationSummary invitation={view} />
-        <div className="space-y-2">
-          <label htmlFor="join-email" className="block text-sm font-medium leading-6">
-            {t('auth.email')}
-          </label>
+        <FormField id="join-email" label={t('auth.email')}>
           <Input id="join-email" value={view.email} readOnly disabled />
-        </div>
+        </FormField>
         <div className="grid grid-cols-2 items-start gap-3">
-          <div className="space-y-2">
-            <label htmlFor="join-first-name" className="block text-sm font-medium leading-6">
-              {t('auth.firstName')}
-            </label>
+          <FormField
+            id="join-first-name"
+            label={t('auth.firstName')}
+            error={hasSubmitted && errors.firstName}
+          >
             <Input
               id="join-first-name"
               value={firstName}
@@ -187,16 +189,13 @@ export function JoinFleet(): React.JSX.Element {
               onChange={(e) => {
                 setFirstName(e.target.value);
               }}
-              className={hasSubmitted && errors.firstName ? 'border-destructive' : ''}
             />
-            {hasSubmitted && errors.firstName && (
-              <p className="text-sm text-destructive">{errors.firstName}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="join-last-name" className="block text-sm font-medium leading-6">
-              {t('auth.lastName')}
-            </label>
+          </FormField>
+          <FormField
+            id="join-last-name"
+            label={t('auth.lastName')}
+            error={hasSubmitted && errors.lastName}
+          >
             <Input
               id="join-last-name"
               value={lastName}
@@ -205,17 +204,10 @@ export function JoinFleet(): React.JSX.Element {
               onChange={(e) => {
                 setLastName(e.target.value);
               }}
-              className={hasSubmitted && errors.lastName ? 'border-destructive' : ''}
             />
-            {hasSubmitted && errors.lastName && (
-              <p className="text-sm text-destructive">{errors.lastName}</p>
-            )}
-          </div>
+          </FormField>
         </div>
-        <div className="space-y-2">
-          <label htmlFor="join-password" className="block text-sm font-medium leading-6">
-            {t('auth.password')}
-          </label>
+        <FormField id="join-password" label={t('auth.password')} as="custom">
           <PasswordInput
             id="join-password"
             value={password}
@@ -225,11 +217,9 @@ export function JoinFleet(): React.JSX.Element {
               setPassword(e.target.value);
               setServerMissing(null);
             }}
-            className={hasSubmitted && errors.password ? 'border-destructive' : ''}
+            invalid={hasSubmitted && errors.password != null}
           />
-          {hasSubmitted && errors.password && (
-            <p className="text-sm text-destructive">{errors.password}</p>
-          )}
+          {hasSubmitted && errors.password && <FieldError>{errors.password}</FieldError>}
           <PasswordRequirements
             policy={passwordPolicy}
             serverMissing={serverMissing}
@@ -237,11 +227,12 @@ export function JoinFleet(): React.JSX.Element {
             password={password}
             showUnmet={hasSubmitted}
           />
-        </div>
-        <div className="space-y-2">
-          <label htmlFor="join-confirm-password" className="block text-sm font-medium leading-6">
-            {t('auth.confirmPassword')}
-          </label>
+        </FormField>
+        <FormField
+          id="join-confirm-password"
+          label={t('auth.confirmPassword')}
+          error={hasSubmitted && errors.confirmPassword}
+        >
           <PasswordInput
             id="join-confirm-password"
             value={confirmPassword}
@@ -249,13 +240,9 @@ export function JoinFleet(): React.JSX.Element {
             onChange={(e) => {
               setConfirmPassword(e.target.value);
             }}
-            className={hasSubmitted && errors.confirmPassword ? 'border-destructive' : ''}
           />
-          {hasSubmitted && errors.confirmPassword && (
-            <p className="text-sm text-destructive">{errors.confirmPassword}</p>
-          )}
-        </div>
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
+        </FormField>
+        {error != null && <FieldError>{error}</FieldError>}
         <CreateButton
           type="submit"
           label={t('fleetInvitations.createAndJoin')}
@@ -269,9 +256,7 @@ export function JoinFleet(): React.JSX.Element {
 
   return (
     <AuthLayout>
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('fleetInvitations.joinTitle')}</h2>
-      </CardHeader>
+      <AuthCardHeader title={t('fleetInvitations.joinTitle')} />
       <CardContent>{body()}</CardContent>
     </AuthLayout>
   );

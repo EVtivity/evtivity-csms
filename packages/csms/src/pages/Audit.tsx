@@ -5,12 +5,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { api } from '@/lib/api';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { Pagination } from '@/components/ui/pagination';
 import {
   Table,
@@ -29,7 +31,7 @@ import {
   auditActorLabel,
   auditEntityLabel,
 } from '@/lib/audit-labels';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
@@ -37,6 +39,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
 
 interface AuditPage {
   data: AuditEntry[];
@@ -116,7 +119,7 @@ export function Audit(): React.JSX.Element {
     return p.toString();
   }, [page, entityType, actor, action, urlEntityId, range.apiParams, listSort.params]);
 
-  const { data, isLoading, error } = useQuery<AuditPage>({
+  const { data, isLoading, error, refetch } = useQuery<AuditPage>({
     queryKey: ['audit-global', queryString],
     queryFn: () => api.get<AuditPage>(`/v1/audit?${queryString}`),
   });
@@ -135,8 +138,11 @@ export function Audit(): React.JSX.Element {
 
   const filters = (
     <>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('audit.entityType', 'Entity type')}</Label>
+      <FormField
+        id="field-audit-entity-type"
+        label={t('audit.entityType', 'Entity type')}
+        as="custom"
+      >
         <Select
           aria-label={t('audit.entityType', 'Entity type')}
           value={entityType}
@@ -152,9 +158,8 @@ export function Audit(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('audit.actor', 'Actor')}</Label>
+      </FormField>
+      <FormField id="field-audit-actor" label={t('audit.actor', 'Actor')} as="custom">
         <Select
           aria-label={t('audit.actor', 'Actor')}
           value={actor}
@@ -170,9 +175,8 @@ export function Audit(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('audit.action', 'Action')}</Label>
+      </FormField>
+      <FormField id="field-audit-action" label={t('audit.action', 'Action')} as="custom">
         <Select
           aria-label={t('audit.action', 'Action')}
           value={action}
@@ -188,10 +192,10 @@ export function Audit(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('audit.entityId', 'Entity id')}</Label>
+      </FormField>
+      <FormField id="audit-entity-id" label={t('audit.entityId', 'Entity id')}>
         <Input
+          id="audit-entity-id"
           value={entityId}
           placeholder={t('audit.entityIdPlaceholder', 'sta_... / sit_... / etc')}
           onChange={(e) => {
@@ -199,7 +203,7 @@ export function Audit(): React.JSX.Element {
             setPage(1);
           }}
         />
-      </div>
+      </FormField>
       <DateRangeControl
         layout="fields"
         from={range.from}
@@ -237,26 +241,22 @@ export function Audit(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('audit.title', 'Audit Log')}</h1>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              'audit.subtitle',
-              'Every operator-initiated mutation across the system. Filter by entity, actor, action, or time range.',
-            )}
-          </p>
-        </div>
-        <div className="flex justify-end lg:hidden">
-          <FilterPopover activeCount={activeFilterCount} onClearAll={clearAllFilters}>
-            {filters}
-          </FilterPopover>
-        </div>
-      </div>
+      <ListPageHeader
+        title={t('audit.title', 'Audit Log')}
+        subtitle={t(
+          'audit.subtitle',
+          'Every operator-initiated mutation across the system. Filter by entity, actor, action, or time range.',
+        )}
+      />
 
-      <Card className="hidden lg:block">
-        <CardContent className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3 lg:grid-cols-6">
-          {filters}
+      <Card>
+        <CardContent className="p-4">
+          <ListFilterBar
+            filters={filters}
+            activeCount={activeFilterCount}
+            onClearAll={clearAllFilters}
+            gridClassName="md:grid-cols-3 lg:grid-cols-6"
+          />
         </CardContent>
       </Card>
 
@@ -265,13 +265,14 @@ export function Audit(): React.JSX.Element {
           {isLoading ? (
             <LoadingLogo size="inline" />
           ) : error != null ? (
-            <p className="p-6 text-center text-sm text-destructive">
-              {t('audit.loadFailed', 'Failed to load audit log')}
-            </p>
+            <ErrorState
+              message={t('audit.loadFailed')}
+              onRetry={() => {
+                void refetch();
+              }}
+            />
           ) : rows.length === 0 ? (
-            <p className="p-6 text-center text-sm text-muted-foreground">
-              {t('audit.noEntries', 'No audit entries match these filters')}
-            </p>
+            <EmptyState>{t('audit.noEntries')}</EmptyState>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -311,17 +312,17 @@ export function Audit(): React.JSX.Element {
                         {formatTimestamp(row.createdAt, timezone)}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="secondary" title={row.entityType}>
-                          {auditEntityLabel(t, row.entityType)}
-                        </Badge>
+                        <Tooltip content={row.entityType}>
+                          <Badge variant="secondary">{auditEntityLabel(t, row.entityType)}</Badge>
+                        </Tooltip>
                       </TableCell>
                       <TableCell data-testid="audit-entity-name">
                         {row.entityName ?? '--'}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" title={row.action}>
-                          {auditActionLabel(t, row.action)}
-                        </Badge>
+                        <Tooltip content={row.action}>
+                          <Badge variant="outline">{auditActionLabel(t, row.action)}</Badge>
+                        </Tooltip>
                       </TableCell>
                       <TableCell>
                         <AuditActorBadge actor={row.actor} />

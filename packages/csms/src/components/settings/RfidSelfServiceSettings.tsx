@@ -5,11 +5,10 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 const KEY = 'portal.rfidSelfServiceEnabled';
 
@@ -50,26 +49,17 @@ export function RfidSelfServiceSettings({ settings }: Props): React.JSX.Element 
         <CardDescription>{t('settings.rfidCardsDescription')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('settings.rfidSelfServiceEnabled')}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('settings.rfidSelfServiceEnabledDesc')}
-            </p>
-          </div>
-          <ConfirmToggle
-            aria-label={t('settings.rfidSelfServiceEnabled')}
-            label={t('settings.rfidSelfServiceEnabled')}
-            offDescription={t('settings.rfidSelfServiceOffEffect')}
-            size="lg"
-            checked={enabled}
-            disabled={mutation.isPending}
-            onCheckedChange={(checked) => {
-              setEnabled(checked);
-              mutation.mutate(checked);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          label={t('settings.rfidSelfServiceEnabled')}
+          description={t('settings.rfidSelfServiceEnabledDesc')}
+          offDescription={t('settings.rfidSelfServiceOffEffect')}
+          checked={enabled}
+          disabled={mutation.isPending}
+          onCheckedChange={(checked) => {
+            setEnabled(checked);
+            mutation.mutate(checked);
+          }}
+        />
       </CardContent>
     </Card>
   );

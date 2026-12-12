@@ -11,6 +11,8 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { Tooltip } from '@/components/ui/tooltip';
 import { usePendingActionCount } from '@/components/ai/insights/insight-api';
+import { CountBadge } from '@/components/ui/count-badge';
+import { StatusDot } from '@/components/ui/status-dot';
 
 /**
  * A nav item's count (AI insight actions waiting for a decision, unassigned support cases), as a
@@ -30,22 +32,17 @@ function NavCountBadge({
   if (collapsed) {
     return (
       <span
-        className="absolute -right-1 -top-1 flex h-2 w-2 rounded-full bg-warning"
+        className="absolute -right-1 -top-1 flex"
         role="status"
         aria-label={label}
         data-testid={testId}
-      />
+      >
+        <StatusDot tone="warning" />
+      </span>
     );
   }
   return (
-    <span
-      className="ml-auto rounded-full bg-warning px-1.5 text-xs font-semibold leading-5 text-warning-foreground"
-      role="status"
-      aria-label={label}
-      data-testid={testId}
-    >
-      {count > 99 ? '99+' : count}
-    </span>
+    <CountBadge count={count} tone="attention" label={label} testId={testId} className="ml-auto" />
   );
 }
 

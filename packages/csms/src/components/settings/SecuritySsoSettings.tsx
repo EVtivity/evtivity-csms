@@ -9,8 +9,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { tryParseJson } from '@evtivity/lib/safe-json';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
-import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -25,7 +23,11 @@ import {
 } from '@/components/FactorProofField';
 import { SavedMessage } from '@/components/saved-message';
 import { useMfaStatus } from '@/components/profile/mfa-status';
-import { FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
+import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
+import { SectionHeading } from '@/components/ui/section-heading';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -48,21 +50,14 @@ function ToggleRow({
   onChange: (v: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between rounded-lg border p-4">
-      <div className="space-y-0.5">
-        <Label className="leading-6">{label}</Label>
-        {description != null && <p className="text-xs text-muted-foreground">{description}</p>}
-      </div>
-      <ConfirmToggle
-        aria-label={label}
-        label={label}
-        size="lg"
-        checked={checked}
-        onCheckedChange={() => {
-          onChange(!checked);
-        }}
-      />
-    </div>
+    <SettingToggleRow
+      label={label}
+      description={description}
+      checked={checked}
+      onCheckedChange={() => {
+        onChange(!checked);
+      }}
+    />
   );
 }
 
@@ -299,8 +294,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
           {enabled && (
             <div className="grid gap-4">
               {/* Provider */}
-              <div className="grid gap-2">
-                <Label htmlFor="sso-provider-select">{t('settings.ssoProvider')}</Label>
+              <FormField id="sso-provider-select" label={t('settings.ssoProvider')}>
                 <Select
                   id="sso-provider-select"
                   value={provider}
@@ -314,11 +308,10 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                   <option value="google-workspace">Google Workspace</option>
                   <option value="custom">Custom</option>
                 </Select>
-              </div>
+              </FormField>
 
               {/* Entry Point URL */}
-              <div className="grid gap-2">
-                <Label htmlFor="sso-entry-point">{t('settings.ssoEntryPoint')}</Label>
+              <FormField id="sso-entry-point" label={t('settings.ssoEntryPoint')}>
                 <Input
                   id="sso-entry-point"
                   value={entryPoint}
@@ -327,11 +320,10 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                   }}
                   placeholder="https://your-idp.example.com/sso/saml"
                 />
-              </div>
+              </FormField>
 
               {/* SP Entity ID */}
-              <div className="grid gap-2">
-                <Label htmlFor="sso-issuer">{t('settings.ssoIssuer')}</Label>
+              <FormField id="sso-issuer" label={t('settings.ssoIssuer')}>
                 <Input
                   id="sso-issuer"
                   value={issuer}
@@ -339,11 +331,14 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                     setIssuer(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
               {/* IdP Certificate */}
-              <div className="grid gap-2">
-                <Label htmlFor="sso-cert">{t('settings.ssoCert')}</Label>
+              <FormField
+                id="sso-cert"
+                label={t('settings.ssoCert')}
+                help={certSet && cert === '' ? t('settings.ssoCertSet') : undefined}
+              >
                 <Textarea
                   id="sso-cert"
                   value={cert}
@@ -353,19 +348,15 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                   placeholder={certSet ? '********' : '-----BEGIN CERTIFICATE-----'}
                   rows={4}
                 />
-                {certSet && cert === '' && (
-                  <p className="text-xs text-muted-foreground">{t('settings.ssoCertSet')}</p>
-                )}
-              </div>
+              </FormField>
 
               {/* ACS Callback URL (read-only) */}
-              <div className="grid gap-2">
-                <Label htmlFor="sso-callback-url">{t('settings.ssoCallbackUrl')}</Label>
+              <FormField id="sso-callback-url" label={t('settings.ssoCallbackUrl')} as="custom">
                 <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex">
                   <Input id="sso-callback-url" value={callbackUrl} readOnly className="bg-muted" />
                   <CopyButton value={callbackUrl} size="icon" />
                 </div>
-              </div>
+              </FormField>
 
               {/* Auto-Provision */}
               <ToggleRow
@@ -376,8 +367,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
 
               {/* Default Role */}
               {autoProvision && (
-                <div className="grid gap-2">
-                  <Label htmlFor="sso-default-role-select">{t('settings.ssoDefaultRole')}</Label>
+                <FormField id="sso-default-role-select" label={t('settings.ssoDefaultRole')}>
                   <Select
                     id="sso-default-role-select"
                     value={defaultRoleId}
@@ -387,19 +377,25 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                   >
                     <option value="">n/a</option>
                     {(rolesData ?? [])
-                      .filter((role) => role.name !== FLEET_MANAGER_ROLE_NAME)
+                      .filter(
+                        (role) =>
+                          role.name !== FLEET_MANAGER_ROLE_NAME && role.name !== FINANCE_ROLE_NAME,
+                      )
                       .map((role) => (
                         <option key={role.id} value={role.id}>
                           {roleLabel(role.name, t)}
                         </option>
                       ))}
                   </Select>
-                </div>
+                </FormField>
               )}
 
               {/* Allowed Domains */}
-              <div className="grid gap-2">
-                <Label htmlFor="sso-allowed-domains">{t('settings.ssoAllowedDomains')}</Label>
+              <FormField
+                id="sso-allowed-domains"
+                label={t('settings.ssoAllowedDomains')}
+                help={t('settings.ssoAllowedDomainsHint')}
+              >
                 <Input
                   id="sso-allowed-domains"
                   value={allowedDomains}
@@ -408,16 +404,12 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                   }}
                   placeholder="example.com"
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.ssoAllowedDomainsHint')}
-                </p>
-              </div>
+              </FormField>
 
               {/* Attribute Mapping */}
               <div className="grid gap-4">
-                <Label className="text-base">{t('settings.ssoAttributeMapping')}</Label>
-                <div className="grid gap-2">
-                  <Label htmlFor="sso-attr-email">{t('settings.ssoAttrEmail')}</Label>
+                <SectionHeading title={t('settings.ssoAttributeMapping')} />
+                <FormField id="sso-attr-email" label={t('settings.ssoAttrEmail')}>
                   <Input
                     id="sso-attr-email"
                     value={attrEmail}
@@ -425,9 +417,8 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                       setAttrEmail(e.target.value);
                     }}
                   />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="sso-attr-first-name">{t('settings.ssoAttrFirstName')}</Label>
+                </FormField>
+                <FormField id="sso-attr-first-name" label={t('settings.ssoAttrFirstName')}>
                   <Input
                     id="sso-attr-first-name"
                     value={attrFirstName}
@@ -435,9 +426,12 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                       setAttrFirstName(e.target.value);
                     }}
                   />
-                </div>
-                <div className="grid justify-end gap-2">
-                  <Label htmlFor="sso-attr-last-name">{t('settings.ssoAttrLastName')}</Label>
+                </FormField>
+                <FormField
+                  id="sso-attr-last-name"
+                  label={t('settings.ssoAttrLastName')}
+                  className="grid justify-end"
+                >
                   <Input
                     id="sso-attr-last-name"
                     value={attrLastName}
@@ -445,7 +439,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
                       setAttrLastName(e.target.value);
                     }}
                   />
-                </div>
+                </FormField>
               </div>
             </div>
           )}
@@ -467,9 +461,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
 
           {mutation.isSuccess && <SavedMessage>{t('settings.ssoSaved')}</SavedMessage>}
           {mutation.isError && (
-            <p className="text-sm text-destructive" role="alert">
-              {saveError !== '' ? saveError : t('settings.ssoSaveFailed')}
-            </p>
+            <SaveError>{saveError !== '' ? saveError : t('settings.ssoSaveFailed')}</SaveError>
           )}
         </form>
       </CardContent>

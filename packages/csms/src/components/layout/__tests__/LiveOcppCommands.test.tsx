@@ -22,6 +22,14 @@ vi.mock('@/lib/timezone', () => ({
   formatDateTime: (at: string) => new Date(at).toISOString().slice(11, 19),
 }));
 
+// The station filter picker has its own tests (station-combobox, picker-late-reply)
+// and reads through TanStack Query; this file counts the log window's own requests.
+vi.mock('@/components/station-combobox', () => ({
+  StationCombobox: ({ id }: { id?: string }) => (
+    <input id={id} data-testid="station-filter" readOnly />
+  ),
+}));
+
 import { LiveOcppButton, LiveOcppWindow, useCanViewLiveOcpp } from '../LiveOcppCommands';
 import { LIVE_OCPP_HISTORY, LIVE_OCPP_POLL_MS } from '../live-ocpp-buffer';
 
@@ -212,7 +220,8 @@ describe('LiveOcppButton and its permission', () => {
   it('shows the icon only on phones and keeps the label as its name and tooltip', () => {
     render(<LiveOcppButton open={false} onToggle={vi.fn()} />);
     const button = screen.getByRole('button', { name: 'sites.layoutView.liveOcpp.button' });
-    expect(button.getAttribute('title')).toBe('sites.layoutView.liveOcpp.button');
+    fireEvent.mouseEnter(button);
+    expect(screen.getByRole('tooltip').textContent).toBe('sites.layoutView.liveOcpp.button');
     const label = screen.getByTestId('live-ocpp-toggle-label');
     // Visually hidden below sm (640 px), shown from sm.
     expect(label.className.split(' ')).toContain('max-sm:sr-only');

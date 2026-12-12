@@ -13,8 +13,8 @@ import en from '../../i18n/locales/en.json';
  * Page headings (h1) are not cards and are not checked.
  *
  * Scope: every file a `pages/*Detail.tsx` page imports, up to three levels
- * deep. Checked titles: the `title` of a `TabPanel` and the text of a
- * `CardTitle`, when they come from `t('<key>')`.
+ * deep. Checked titles: the `title` of a `TabPanel` or a `CardHeader variant="actions"`
+ * and the text of a `CardTitle`, when they come from `t('<key>')`.
  */
 
 const SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'], {
@@ -155,7 +155,8 @@ function cardTitles(): { where: string; key: string; text: string }[] {
     const walk = (node: ts.Node): void => {
       if (
         (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-        node.tagName.getText(source) === 'TabPanel'
+        (node.tagName.getText(source) === 'TabPanel' ||
+          node.tagName.getText(source) === 'CardHeader')
       ) {
         for (const attr of node.attributes.properties) {
           if (

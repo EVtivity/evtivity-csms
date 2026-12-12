@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -26,6 +25,8 @@ import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { SavedMessage } from '@/components/saved-message';
 import { percentError, preAuthAmountError, rangeError } from './payment-amount-validation';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** Why the provider-switch guard refuses a provider (catalog entry and 409 `details`). */
 export interface ProviderUpgradePending {
@@ -296,14 +297,8 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
     (p) => p.upgradePending != null && !(upgradeError != null && p.id === attemptedProvider),
   );
 
-  function fieldClass(field: keyof FormState): string {
-    return hasSubmitted && errors[field] != null ? 'border-destructive' : '';
-  }
-
-  function fieldError(field: keyof FormState): React.JSX.Element | null {
-    const message = errors[field];
-    if (!hasSubmitted || message == null) return null;
-    return <p className="text-sm text-destructive">{message}</p>;
+  function fieldMessage(field: keyof FormState): string | undefined {
+    return hasSubmitted ? errors[field] : undefined;
   }
 
   return (
@@ -325,15 +320,16 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
           )}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="payment-provider" className="leading-6">
-                {t('paymentProviders.select.label')}
-              </Label>
+            <FormField
+              id="payment-provider"
+              label={t('paymentProviders.select.label')}
+              help={t('paymentProviders.select.hint')}
+              error={providerFieldError != null ? providerFieldError : undefined}
+            >
               <Select
                 id="payment-provider"
                 value={form.provider}
                 disabled={!canWrite}
-                className={providerFieldError != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ provider: e.target.value });
                 }}
@@ -358,11 +354,7 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
                   </option>
                 )}
               </Select>
-              {providerFieldError != null && (
-                <p className="text-sm text-destructive">{providerFieldError}</p>
-              )}
-              <p className="text-xs text-muted-foreground">{t('paymentProviders.select.hint')}</p>
-            </div>
+            </FormField>
 
             <div className="space-y-2">
               <p className="text-sm font-medium leading-6">{t('paymentProviders.status.title')}</p>
@@ -393,10 +385,12 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
           )}
 
           <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="payments-pre-auth" className="leading-6">
-                {t('paymentProviders.general.preAuthAmount', { currency: currency ?? '...' })}
-              </Label>
+            <FormField
+              id="payments-pre-auth"
+              label={t('paymentProviders.general.preAuthAmount', { currency: currency ?? '...' })}
+              help={t('paymentProviders.general.preAuthHint')}
+              error={fieldMessage('preAuthAmount')}
+            >
               <Input
                 id="payments-pre-auth"
                 disabled={!canWrite}
@@ -407,18 +401,15 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
                 onChange={(e) => {
                   update({ preAuthAmount: e.target.value });
                 }}
-                className={fieldClass('preAuthAmount')}
               />
-              {fieldError('preAuthAmount')}
-              <p className="text-xs text-muted-foreground">
-                {t('paymentProviders.general.preAuthHint')}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="payments-platform-fee" className="leading-6">
-                {t('paymentProviders.general.platformFee')}
-              </Label>
+            <FormField
+              id="payments-platform-fee"
+              label={t('paymentProviders.general.platformFee')}
+              help={t('paymentProviders.general.platformFeeHint')}
+              error={fieldMessage('platformFee')}
+            >
               <DecimalInput
                 id="payments-platform-fee"
                 disabled={!canWrite}
@@ -426,13 +417,8 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
                 onChange={(value) => {
                   update({ platformFee: value });
                 }}
-                className={fieldClass('platformFee')}
               />
-              {fieldError('platformFee')}
-              <p className="text-xs text-muted-foreground">
-                {t('paymentProviders.general.platformFeeHint')}
-              </p>
-            </div>
+            </FormField>
           </div>
         </CardContent>
       </Card>
@@ -451,10 +437,15 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
               {t('paymentProviders.simulated.description')}
             </p>
             <div className="grid gap-4 sm:grid-cols-3 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="simulated-result-mode" className="leading-6">
-                  {t('paymentProviders.simulated.resultMode')}
-                </Label>
+              <FormField
+                id="simulated-result-mode"
+                label={t('paymentProviders.simulated.resultMode')}
+                help={
+                  form.resultMode === 'async'
+                    ? t('paymentProviders.simulated.resultModeAsyncHint')
+                    : t('paymentProviders.simulated.resultModeHint')
+                }
+              >
                 <Select
                   id="simulated-result-mode"
                   value={form.resultMode}
@@ -466,17 +457,14 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
                   <option value="sync">{t('paymentProviders.simulated.resultModeSync')}</option>
                   <option value="async">{t('paymentProviders.simulated.resultModeAsync')}</option>
                 </Select>
-                <p className="text-xs text-muted-foreground">
-                  {form.resultMode === 'async'
-                    ? t('paymentProviders.simulated.resultModeAsyncHint')
-                    : t('paymentProviders.simulated.resultModeHint')}
-                </p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="simulated-async-delay" className="leading-6">
-                  {t('paymentProviders.simulated.asyncDelay')}
-                </Label>
+              <FormField
+                id="simulated-async-delay"
+                label={t('paymentProviders.simulated.asyncDelay')}
+                help={t('paymentProviders.simulated.asyncDelayHint')}
+                error={fieldMessage('asyncDelaySeconds')}
+              >
                 <Input
                   id="simulated-async-delay"
                   type="number"
@@ -488,18 +476,15 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
                   onChange={(e) => {
                     update({ asyncDelaySeconds: e.target.value });
                   }}
-                  className={fieldClass('asyncDelaySeconds')}
                 />
-                {fieldError('asyncDelaySeconds')}
-                <p className="text-xs text-muted-foreground">
-                  {t('paymentProviders.simulated.asyncDelayHint')}
-                </p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="simulated-failure-rate" className="leading-6">
-                  {t('paymentProviders.simulated.failureRate')}
-                </Label>
+              <FormField
+                id="simulated-failure-rate"
+                label={t('paymentProviders.simulated.failureRate')}
+                help={t('paymentProviders.simulated.failureRateHint')}
+                error={fieldMessage('randomFailureRate')}
+              >
                 <DecimalInput
                   id="simulated-failure-rate"
                   disabled={!canWrite}
@@ -507,13 +492,8 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
                   onChange={(value) => {
                     update({ randomFailureRate: value });
                   }}
-                  className={fieldClass('randomFailureRate')}
                 />
-                {fieldError('randomFailureRate')}
-                <p className="text-xs text-muted-foreground">
-                  {t('paymentProviders.simulated.failureRateHint')}
-                </p>
-              </div>
+              </FormField>
             </div>
           </CardContent>
         </Card>
@@ -543,9 +523,7 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
       {saveMutation.isSuccess && !hasUnsavedChanges && (
         <SavedMessage>{t('paymentProviders.general.saved')}</SavedMessage>
       )}
-      {saveMutation.isError && upgradeError == null && (
-        <p className="text-sm text-destructive">{getErrorMessage(saveMutation.error, t)}</p>
-      )}
+      {saveMutation.isError && upgradeError == null && <SaveError error={saveMutation.error} />}
     </form>
   );
 }

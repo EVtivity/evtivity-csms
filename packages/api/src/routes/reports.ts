@@ -35,6 +35,32 @@ function assertReportFilters(reportType: string, filters: Record<string, unknown
   if (error != null) throw new ValidationError(error);
 }
 
+// A report too large for one file (the invoice PDF ZIP over 2000 invoices) is refused now.
+async function assertReportVolume(
+  reportType: string,
+  filters: Record<string, unknown>,
+): Promise<void> {
+  const error = await reportVolumeError(reportType, filters);
+  if (error != null) throw new ValidationError(error);
+}
+
+// The invoice PDF ZIP runs on demand only: a schedule would email up to 2000 PDFs.
+function assertSchedulable(reportType: string): void {
+  if (!reportSchedulable(reportType)) {
+    throw new ValidationError('This report type runs on demand only, not on a schedule');
+  }
+}
+
+/**
+ * Whether the caller may run a report of company-wide money (the finance reports): only
+ * with access to every site, as the invoice and ledger routes.
+ */
+async function hasAllSitesFor(request: FastifyRequest, reportType: string): Promise<boolean> {
+  if (!reportCoversAllSites(reportType)) return true;
+  const { userId } = request.user as { userId: string };
+  return (await getUserSiteIds(userId)) == null;
+}
+
 // A relative period sets the dates itself, so it refuses fixed dates and NEVI.
 function assertReportPeriod(
   reportType: string,
@@ -97,12 +123,19 @@ import {
   queueReport,
   computeNextRunAtInTz,
   listReportTypes,
+  reportCoversAllSites,
   reportRequiredPermissions,
   reportFiltersError,
+  reportSchedulable,
+  reportVolumeError,
   REPORT_GENERATE_CHANNEL,
   REPORT_TYPES,
 } from '@evtivity/services/report.service';
-import { REPORT_FORMATS, type ReportColumnAccess } from '@evtivity/services/report-registry';
+import {
+  REPORT_FORMATS,
+  REPORT_UI_FILTERS,
+  type ReportColumnAccess,
+} from '@evtivity/services/report-registry';
 import {
   writeReportDownloadedAudit,
   writeReportGeneratedAudit,
@@ -115,9 +148,14 @@ import {
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { REPORT_PERIODS, type ReportPeriod } from '@evtivity/lib/report-period';
 import { reportFiltersForPeriod, reportPeriodError } from '@evtivity/services/report-period';
-import { ValidationError } from '@evtivity/lib';
+import { STATION_DATA_REPORT_TYPES, ValidationError } from '@evtivity/lib';
 import { getUserSiteIds } from '../lib/site-access.js';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import {
+  authorize,
+  requestHasPermission,
+  requestMayUseReportType,
+  requestReachesStationData,
+} from '../middleware/rbac.js';
 import { siteInScope } from '../lib/site-scope.js';
 
 const reportTypeItem = z
@@ -129,6 +167,14 @@ const reportTypeItem = z
     generateFromUi: z
       .boolean()
       .describe('Whether the dashboard Generate and Schedules tabs offer this type'),
+    schedulable: z
+      .boolean()
+      .describe('Whether a schedule may run this type (the invoice PDF ZIP runs on demand only)'),
+    filters: z
+      .array(z.enum(REPORT_UI_FILTERS))
+      .describe(
+        'Filters the type takes on top of the report period: siteId and stationId for station reports; periodBasis (issued or billing), status, recipientType, paymentMethod, groupBy (month or period) and refundSource for the finance reports',
+      ),
   })
   .loose();
 
@@ -261,9 +307,44 @@ const updateScheduleBody = createScheduleBody.partial().extend({
 });
 
 /**
+ * Schedules the caller may not see, list, delete or run: a station data type under a role
+ * without station data, and a finance type (one that covers every site) the caller may not
+ * produce. Other types keep their earlier visibility.
+ */
+async function scheduleTypeVisibleTo(request: FastifyRequest): Promise<SQL | undefined> {
+  const stationData = await requestReachesStationData(request);
+  const permitted = await permittedReportTypes(request);
+  const hidden = listReportTypes()
+    .map((t) => t.type)
+    .filter(
+      (type) =>
+        (!stationData && STATION_DATA_REPORT_TYPES.includes(type)) ||
+        (reportCoversAllSites(type) && !permitted.has(type)),
+    );
+  return hidden.length > 0 ? notInArray(reportSchedules.reportType, hidden) : undefined;
+}
+
+/**
+ * Whether the caller may produce, and so read, reports of the type: the type's own
+ * permissions, a role ceiling that reaches the type's data (a Finance Manager gets no
+ * station data report) and, for a finance report, access to every site.
+ */
+async function requestMayProduceReport(
+  request: FastifyRequest,
+  reportType: string,
+): Promise<boolean> {
+  for (const permission of reportRequiredPermissions(reportType)) {
+    if (!(await requestHasPermission(request, permission))) return false;
+  }
+  if (!(await requestMayUseReportType(request, reportType))) return false;
+  return hasAllSitesFor(request, reportType);
+}
+
+/**
  * Refuses a report the caller may not produce: 403 INSUFFICIENT_PERMISSIONS
  * without the report type's own permissions (revenue: payments:read, driver
- * activity: drivers:read), 404
+ * activity: drivers:read), under a role ceiling without the type's data (the Finance
+ * Manager and a station data report) or, for a finance report, without access to every site, 404
  * SITE_NOT_FOUND for a user with no site (its report would have an empty
  * scope, which would show to nobody but all-site users). Returns true
  * when it answered.
@@ -274,13 +355,11 @@ async function refuseReport(
   reportType: string,
   siteIds: readonly string[] | null,
 ): Promise<boolean> {
-  for (const permission of reportRequiredPermissions(reportType)) {
-    if (!(await requestHasPermission(request, permission))) {
-      await reply
-        .status(403)
-        .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
-      return true;
-    }
+  if (!(await requestMayProduceReport(request, reportType))) {
+    await reply
+      .status(403)
+      .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
+    return true;
   }
   if (siteIds != null && siteIds.length === 0) {
     await reply.status(404).send({ error: 'Site not found', code: 'SITE_NOT_FOUND' });
@@ -290,18 +369,13 @@ async function refuseReport(
 }
 
 /**
- * The report types whose required permissions the caller holds
- * (`reportRequiredPermissions`), the same check as generating one.
+ * The report types the caller may produce (`requestMayProduceReport`), the same
+ * check as generating one.
  */
 async function permittedReportTypes(request: FastifyRequest): Promise<Set<string>> {
   const types = listReportTypes();
   const allowed = await Promise.all(
-    types.map(async ({ type }) => {
-      for (const permission of reportRequiredPermissions(type)) {
-        if (!(await requestHasPermission(request, permission))) return false;
-      }
-      return true;
-    }),
+    types.map(async ({ type }) => requestMayProduceReport(request, type)),
   );
   return new Set(types.filter((_type, index) => allowed[index] === true).map((t) => t.type));
 }
@@ -525,6 +599,7 @@ export function reportRoutes(app: FastifyInstance): void {
         csv: 'text/csv',
         pdf: 'application/pdf',
         xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        zip: 'application/zip',
       };
 
       const contentType = contentTypes[report.format] ?? 'application/octet-stream';
@@ -558,7 +633,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Queue a new report for generation',
         description:
-          "The report covers the requesting user's sites (all sites for an all-site user). A site or station filter outside them returns 404.",
+          "The report covers the requesting user's sites (all sites for an all-site user). A site or station filter outside them returns 404. Finance reports (invoices, outstandingInvoices, invoiceRevenue, invoiceTax, invoicePdfs, receivedPayments, refunds) cover company-wide money: they need access to every site (else 403) and refuse site and station filters. invoicePdfs answers 400 VALIDATION_ERROR when the filters select more than 2000 invoices.",
         operationId: 'generateReport',
         security: [{ bearerAuth: [] }],
         body: zodSchema(generateBody),
@@ -598,6 +673,7 @@ export function reportRoutes(app: FastifyInstance): void {
       assertReportPeriod(body.reportType, period, body.filters ?? {});
       const filters = await reportFiltersForPeriod(period, body.filters ?? {}, new Date());
       assertReportFilters(body.reportType, filters);
+      await assertReportVolume(body.reportType, filters);
       const scopeError = await filterScopeError(filters, siteIds);
       if (scopeError != null) {
         await reply.status(404).send(scopeError);
@@ -725,7 +801,12 @@ export function reportRoutes(app: FastifyInstance): void {
       const rows = await db
         .select()
         .from(reportSchedules)
-        .where(siteScopeVisibleTo(reportSchedules.siteScope, userScope))
+        .where(
+          and(
+            siteScopeVisibleTo(reportSchedules.siteScope, userScope),
+            await scheduleTypeVisibleTo(request),
+          ),
+        )
         .orderBy(desc(reportSchedules.createdAt), desc(reportSchedules.id));
       return { data: rows };
     },
@@ -767,6 +848,7 @@ export function reportRoutes(app: FastifyInstance): void {
       // creator's sites as its scope.
       const siteIds = await getUserSiteIds(user.userId);
       if (await refuseReport(request, reply, body.reportType, siteIds)) return;
+      assertSchedulable(body.reportType);
       const filters = body.filters ?? {};
       const reportPeriod = body.reportPeriod ?? 'custom';
       assertReportPeriod(body.reportType, reportPeriod, filters);
@@ -871,6 +953,7 @@ export function reportRoutes(app: FastifyInstance): void {
 
       const storedFilters = (existing.filters as Record<string, unknown> | null) ?? {};
       const mergedType = body.reportType ?? existing.reportType;
+      assertSchedulable(mergedType);
       const mergedPeriod = body.reportPeriod ?? existing.reportPeriod;
       // A move to a relative period drops the fixed dates the schedule kept.
       const switchedToRelative =
@@ -908,6 +991,9 @@ export function reportRoutes(app: FastifyInstance): void {
       if (body.reportPeriod != null) updates['reportPeriod'] = body.reportPeriod;
       if (body.recipientEmails != null) updates['recipientEmails'] = body.recipientEmails;
       if (body.isEnabled != null) updates['isEnabled'] = body.isEnabled;
+      // The editor becomes the owner: runs use the editor's access and sites, never the
+      // earlier creator's wider access through a recipient or type the editor changed.
+      updates['createdById'] = user.userId;
 
       // A changed occurrence, or a schedule enabled again, runs next on its
       // own next occurrence instead of the one it kept.
@@ -982,7 +1068,11 @@ export function reportRoutes(app: FastifyInstance): void {
       const removed = await db
         .delete(reportSchedules)
         .where(
-          and(eq(reportSchedules.id, id), siteScopeVisibleTo(reportSchedules.siteScope, userScope)),
+          and(
+            eq(reportSchedules.id, id),
+            siteScopeVisibleTo(reportSchedules.siteScope, userScope),
+            await scheduleTypeVisibleTo(request),
+          ),
         )
         .returning();
 
@@ -1044,7 +1134,11 @@ export function reportRoutes(app: FastifyInstance): void {
         .select()
         .from(reportSchedules)
         .where(
-          and(eq(reportSchedules.id, id), siteScopeVisibleTo(reportSchedules.siteScope, userScope)),
+          and(
+            eq(reportSchedules.id, id),
+            siteScopeVisibleTo(reportSchedules.siteScope, userScope),
+            await scheduleTypeVisibleTo(request),
+          ),
         );
 
       if (schedule == null) {

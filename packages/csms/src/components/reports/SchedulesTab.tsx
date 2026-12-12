@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next';
 import { Pagination } from '@/components/ui/pagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CancelButton } from '@/components/cancel-button';
@@ -16,7 +15,6 @@ import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { DateRangeControl } from '@/components/DateRangeControl';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
@@ -29,11 +27,20 @@ import {
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { LoadingLogo } from '@/components/loading-logo';
-import { reportTypeFormats, useReportTypes } from '@/hooks/use-report-types';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
-import { ReportTypesLoadError } from '@/components/reports/ReportTypesLoadError';
+import { reportTypeFilters, reportTypeFormats, useReportTypes } from '@/hooks/use-report-types';
+import {
+  DASHBOARD_REPORT_FILTERS,
+  FinanceReportFilters,
+  readFinanceFilterValues,
+  reportFiltersFor,
+  type FinanceFilterValues,
+} from '@/components/reports/FinanceReportFilters';
 import { ReportPeriodField } from '@/components/reports/ReportPeriodField';
 import type { ReportPeriod } from '@evtivity/lib/report-period';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Schedule {
   id: number;
@@ -83,20 +90,22 @@ export function SchedulesTab(): React.JSX.Element {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('custom');
+  const [financeFilters, setFinanceFilters] = useState<FinanceFilterValues>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const {
     all: reportTypes,
-    offered,
+    schedulable: offered,
     isError: reportTypesError,
     refetch: refetchReportTypes,
   } = useReportTypes();
-  // A new schedule starts on the first offered type and its first format.
+  // A new schedule starts on the first schedulable type and its first format.
   const selectedType = reportType !== '' ? reportType : (offered[0]?.type ?? '');
   const formats = reportTypeFormats(reportTypes, selectedType);
   // Unlike GenerateTab, fall back to the stored format, so saving an edited schedule
   // keeps its format while the types are not loaded.
   const selectedFormat = formats.includes(format) ? format : (formats[0] ?? format);
+  const typeFilters = reportTypeFilters(reportTypes, selectedType);
 
   const { data: schedulesResponse, isLoading } = useQuery({
     queryKey: ['report-schedules'],
@@ -181,6 +190,7 @@ export function SchedulesTab(): React.JSX.Element {
     setDateFrom('');
     setDateTo('');
     setReportPeriod('custom');
+    setFinanceFilters({});
     setHasSubmitted(false);
     createMutation.reset();
     updateMutation.reset();
@@ -210,6 +220,7 @@ export function SchedulesTab(): React.JSX.Element {
     setDateFrom(schedule.filters?.['dateFrom'] ?? '');
     setDateTo(schedule.filters?.['dateTo'] ?? '');
     setReportPeriod(schedule.reportPeriod);
+    setFinanceFilters(readFinanceFilterValues(schedule.filters));
     setDialogOpen(true);
   }
 
@@ -231,15 +242,21 @@ export function SchedulesTab(): React.JSX.Element {
     setHasSubmitted(true);
     if (Object.keys(scheduleErrors).length > 0 || selectedType === '') return;
     // An edit keeps the schedule's other filters; only Custom sends dates.
-    const filters: Record<string, string> = Object.fromEntries(
+    const base: Record<string, string> = Object.fromEntries(
       Object.entries(editingSchedule?.filters ?? {}).filter(
         ([key]) => key !== 'dateFrom' && key !== 'dateTo',
       ),
     );
     if (reportPeriod === 'custom') {
-      if (dateFrom) filters['dateFrom'] = dateFrom;
-      if (dateTo) filters['dateTo'] = dateTo;
+      if (dateFrom) base['dateFrom'] = dateFrom;
+      if (dateTo) base['dateTo'] = dateTo;
     }
+    // Only the filters the selected type takes are sent; while the types are not loaded
+    // the stored filters stay as they are.
+    const filters =
+      reportTypes.length === 0
+        ? base
+        : reportFiltersFor(base, typeFilters, financeFilters, DASHBOARD_REPORT_FILTERS);
 
     const emails = recipientEmails
       .split(',')
@@ -283,9 +300,7 @@ export function SchedulesTab(): React.JSX.Element {
         {isLoading && <LoadingLogo size="inline" />}
 
         {schedules != null && schedules.length === 0 && (
-          <p className="text-sm text-muted-foreground text-center py-8">
-            {t('reports.noSchedules')}
-          </p>
+          <EmptyState>{t('reports.noSchedules')}</EmptyState>
         )}
 
         <div className="space-y-4">
@@ -323,14 +338,9 @@ export function SchedulesTab(): React.JSX.Element {
                         disabled={runningId === schedule.id}
                         className="relative min-w-24"
                       >
-                        {runningId === schedule.id && (
-                          <span className="absolute inset-0 flex items-center justify-center">
-                            <ButtonSpinner />
-                          </span>
-                        )}
-                        <span className={runningId === schedule.id ? 'invisible' : ''}>
+                        <ButtonPendingLabel pending={runningId === schedule.id}>
                           {t('reports.runNow')}
-                        </span>
+                        </ButtonPendingLabel>
                       </Button>
                       <Button
                         variant="outline"
@@ -401,31 +411,25 @@ export function SchedulesTab(): React.JSX.Element {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="schedule-name" className="leading-6">
-                  {t('reports.name')}
-                </Label>
+              <FormField
+                id="schedule-name"
+                label={t('reports.name')}
+                error={hasSubmitted && scheduleErrors.name}
+              >
                 <Input
                   id="schedule-name"
                   value={name}
                   onChange={(e) => {
                     setName(e.target.value);
                   }}
-                  className={hasSubmitted && scheduleErrors.name ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && scheduleErrors.name && (
-                  <p className="text-sm text-destructive">{scheduleErrors.name}</p>
-                )}
-              </div>
+              </FormField>
 
               {reportTypesError ? (
-                <ReportTypesLoadError onRetry={refetchReportTypes} />
+                <ErrorState onRetry={refetchReportTypes} />
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="schedule-type" className="leading-6">
-                      {t('reports.reportType')}
-                    </Label>
+                  <FormField id="schedule-type" label={t('reports.reportType')}>
                     <Select
                       id="schedule-type"
                       value={selectedType}
@@ -439,12 +443,9 @@ export function SchedulesTab(): React.JSX.Element {
                         </option>
                       ))}
                     </Select>
-                  </div>
+                  </FormField>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="schedule-format" className="leading-6">
-                      {t('reports.format')}
-                    </Label>
+                  <FormField id="schedule-format" label={t('reports.format')}>
                     <Select
                       id="schedule-format"
                       value={selectedFormat}
@@ -458,15 +459,12 @@ export function SchedulesTab(): React.JSX.Element {
                         </option>
                       ))}
                     </Select>
-                  </div>
+                  </FormField>
                 </div>
               )}
 
               <div className="grid gap-4 sm:grid-cols-2 items-start">
-                <div className="space-y-2">
-                  <Label htmlFor="schedule-frequency" className="leading-6">
-                    {t('reports.frequency')}
-                  </Label>
+                <FormField id="schedule-frequency" label={t('reports.frequency')}>
                   <Select
                     id="schedule-frequency"
                     value={frequency}
@@ -480,13 +478,10 @@ export function SchedulesTab(): React.JSX.Element {
                       </option>
                     ))}
                   </Select>
-                </div>
+                </FormField>
 
                 {frequency === 'weekly' && (
-                  <div className="space-y-2">
-                    <Label htmlFor="schedule-dow" className="leading-6">
-                      {t('reports.dayOfWeek')}
-                    </Label>
+                  <FormField id="schedule-dow" label={t('reports.dayOfWeek')}>
                     <Select
                       id="schedule-dow"
                       value={dayOfWeek}
@@ -500,14 +495,11 @@ export function SchedulesTab(): React.JSX.Element {
                         </option>
                       ))}
                     </Select>
-                  </div>
+                  </FormField>
                 )}
 
                 {frequency === 'monthly' && (
-                  <div className="space-y-2">
-                    <Label htmlFor="schedule-dom" className="leading-6">
-                      {t('reports.dayOfMonth')}
-                    </Label>
+                  <FormField id="schedule-dom" label={t('reports.dayOfMonth')}>
                     <Input
                       id="schedule-dom"
                       type="number"
@@ -518,9 +510,16 @@ export function SchedulesTab(): React.JSX.Element {
                         setDayOfMonth(Number(e.target.value));
                       }}
                     />
-                  </div>
+                  </FormField>
                 )}
               </div>
+
+              <FinanceReportFilters
+                idPrefix="schedule"
+                typeFilters={typeFilters}
+                values={financeFilters}
+                onChange={setFinanceFilters}
+              />
 
               <ReportPeriodField
                 id="schedule-period"
@@ -529,8 +528,7 @@ export function SchedulesTab(): React.JSX.Element {
               />
 
               {reportPeriod === 'custom' && (
-                <div className="space-y-2">
-                  <Label className="leading-6">{t('reports.dateRange')}</Label>
+                <FormField id="field-reports-date-range" label={t('reports.dateRange')} as="group">
                   <DateRangeControl
                     fullWidth
                     linked={false}
@@ -539,13 +537,14 @@ export function SchedulesTab(): React.JSX.Element {
                     onFromChange={setDateFrom}
                     onToChange={setDateTo}
                   />
-                </div>
+                </FormField>
               )}
 
-              <div className="space-y-2">
-                <Label htmlFor="schedule-emails" className="leading-6">
-                  {t('reports.recipientEmails')}
-                </Label>
+              <FormField
+                id="schedule-emails"
+                label={t('reports.recipientEmails')}
+                error={hasSubmitted && scheduleErrors.recipientEmails}
+              >
                 <Input
                   id="schedule-emails"
                   value={recipientEmails}
@@ -553,18 +552,10 @@ export function SchedulesTab(): React.JSX.Element {
                     setRecipientEmails(e.target.value);
                   }}
                   placeholder="user@example.com, admin@example.com"
-                  className={
-                    hasSubmitted && scheduleErrors.recipientEmails ? 'border-destructive' : ''
-                  }
                 />
-                {hasSubmitted && scheduleErrors.recipientEmails && (
-                  <p className="text-sm text-destructive">{scheduleErrors.recipientEmails}</p>
-                )}
-              </div>
+              </FormField>
 
-              {saveError != null && (
-                <p className="text-sm text-destructive">{getErrorMessage(saveError, t)}</p>
-              )}
+              {saveError != null && <SaveError error={saveError} />}
 
               <DialogFooter>
                 <CancelButton onClick={closeDialog} />

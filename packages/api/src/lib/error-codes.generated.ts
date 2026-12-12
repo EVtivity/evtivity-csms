@@ -123,6 +123,8 @@ export const ERROR_CODES = {
   EVSE_NOT_FOUND: 'EVSE_NOT_FOUND',
   EVSE_RESERVED: 'EVSE_RESERVED',
   FAVORITE_NOT_FOUND: 'FAVORITE_NOT_FOUND',
+  FINANCE_ROLE_ALL_SITES_REQUIRED: 'FINANCE_ROLE_ALL_SITES_REQUIRED',
+  FINANCE_ROLE_PERMISSION_NOT_ALLOWED: 'FINANCE_ROLE_PERMISSION_NOT_ALLOWED',
   FLEET_ACCOUNT_BILLING_OFF: 'FLEET_ACCOUNT_BILLING_OFF',
   FLEET_BILLING_CONTACT_REQUIRED: 'FLEET_BILLING_CONTACT_REQUIRED',
   FLEET_BILLING_OLD_PODS_CONNECTED: 'FLEET_BILLING_OLD_PODS_CONNECTED',
@@ -180,6 +182,7 @@ export const ERROR_CODES = {
   INVOICE_IS_CREDIT_NOTE: 'INVOICE_IS_CREDIT_NOTE',
   INVOICE_LETTERHEAD_REJECTED: 'INVOICE_LETTERHEAD_REJECTED',
   INVOICE_LETTERHEAD_TOO_LARGE: 'INVOICE_LETTERHEAD_TOO_LARGE',
+  INVOICE_NOT_PAYABLE: 'INVOICE_NOT_PAYABLE',
   INVOICE_NO_DRIVER: 'INVOICE_NO_DRIVER',
   INVOICE_NO_DRIVER_EMAIL: 'INVOICE_NO_DRIVER_EMAIL',
   INVOICE_NO_SESSIONS: 'INVOICE_NO_SESSIONS',
@@ -189,6 +192,7 @@ export const ERROR_CODES = {
   INVOICE_NUMBER_PATTERN_OVERLAP: 'INVOICE_NUMBER_PATTERN_OVERLAP',
   INVOICE_NUMBER_TAKEN: 'INVOICE_NUMBER_TAKEN',
   INVOICE_NUMBERING_INVALID: 'INVOICE_NUMBERING_INVALID',
+  INVOICE_PAYMENT_EXCEEDS_OUTSTANDING: 'INVOICE_PAYMENT_EXCEEDS_OUTSTANDING',
   INVOICE_RULES_MISSING: 'INVOICE_RULES_MISSING',
   INVOICE_TEMPLATE_ARCHIVED: 'INVOICE_TEMPLATE_ARCHIVED',
   INVOICE_TEMPLATE_IN_USE: 'INVOICE_TEMPLATE_IN_USE',
@@ -282,7 +286,12 @@ export const ERROR_CODES = {
   PASSKEY_NOT_FOUND: 'PASSKEY_NOT_FOUND',
   PASSWORD_REQUIRED: 'PASSWORD_REQUIRED',
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  PAYMENT_ALLOCATION_ALREADY_RELEASED: 'PAYMENT_ALLOCATION_ALREADY_RELEASED',
+  PAYMENT_ALLOCATION_EXCEEDS_REMAINDER: 'PAYMENT_ALLOCATION_EXCEEDS_REMAINDER',
+  PAYMENT_ALLOCATION_EXISTS: 'PAYMENT_ALLOCATION_EXISTS',
+  PAYMENT_ALREADY_REVERSED: 'PAYMENT_ALREADY_REVERSED',
   PAYMENT_CONFIG_NOT_FOUND: 'PAYMENT_CONFIG_NOT_FOUND',
+  PAYMENT_CURRENCY_MISMATCH: 'PAYMENT_CURRENCY_MISMATCH',
   PAYMENT_FAILED: 'PAYMENT_FAILED',
   PAYMENT_METHOD_IN_USE: 'PAYMENT_METHOD_IN_USE',
   PAYMENT_METHOD_NOT_FOUND: 'PAYMENT_METHOD_NOT_FOUND',
@@ -296,6 +305,7 @@ export const ERROR_CODES = {
   PAYMENT_PROVIDER_PERMISSION_MISSING: 'PAYMENT_PROVIDER_PERMISSION_MISSING',
   PAYMENT_PROVIDER_UPGRADE_PENDING: 'PAYMENT_PROVIDER_UPGRADE_PENDING',
   PAYMENT_RECORD_NOT_RECOVERABLE: 'PAYMENT_RECORD_NOT_RECOVERABLE',
+  PAYMENT_REFUND_EXCEEDS_REMAINDER: 'PAYMENT_REFUND_EXCEEDS_REMAINDER',
   PAYMENT_SETUP_CHANGED: 'PAYMENT_SETUP_CHANGED',
   PAYMENT_TERMINAL_BUSY: 'PAYMENT_TERMINAL_BUSY',
   PAYMENT_TERMINAL_DEVICE_TAKEN: 'PAYMENT_TERMINAL_DEVICE_TAKEN',
@@ -333,6 +343,7 @@ export const ERROR_CODES = {
   PRIVATE_URL: 'PRIVATE_URL',
   PROFILE_ID_ALLOC_FAILED: 'PROFILE_ID_ALLOC_FAILED',
   PROFILE_ID_IN_USE: 'PROFILE_ID_IN_USE',
+  PROVIDER_PAYMENT_LOCKED: 'PROVIDER_PAYMENT_LOCKED',
   PROVIDER_TEST_FAILED: 'PROVIDER_TEST_FAILED',
   PUSH_NOT_FOUND: 'PUSH_NOT_FOUND',
   PUSH_REJECTED: 'PUSH_REJECTED',
@@ -341,6 +352,7 @@ export const ERROR_CODES = {
   RECAPTCHA_FAILED: 'RECAPTCHA_FAILED',
   RECAPTCHA_REQUIRED: 'RECAPTCHA_REQUIRED',
   RECAPTCHA_SECRET_REQUIRED: 'RECAPTCHA_SECRET_REQUIRED',
+  RECEIVED_PAYMENT_NOT_FOUND: 'RECEIVED_PAYMENT_NOT_FOUND',
   REFUND_EXCEEDS_REMAINING: 'REFUND_EXCEEDS_REMAINING',
   REFUND_TOP_UP_UNKNOWN: 'REFUND_TOP_UP_UNKNOWN',
   REGION_NOT_FOUND: 'REGION_NOT_FOUND',
@@ -601,6 +613,8 @@ export type ErrorCode =
   | 'EVSE_NOT_FOUND'
   | 'EVSE_RESERVED'
   | 'FAVORITE_NOT_FOUND'
+  | 'FINANCE_ROLE_ALL_SITES_REQUIRED'
+  | 'FINANCE_ROLE_PERMISSION_NOT_ALLOWED'
   | 'FLEET_ACCOUNT_BILLING_OFF'
   | 'FLEET_BILLING_CONTACT_REQUIRED'
   | 'FLEET_BILLING_OLD_PODS_CONNECTED'
@@ -658,6 +672,7 @@ export type ErrorCode =
   | 'INVOICE_IS_CREDIT_NOTE'
   | 'INVOICE_LETTERHEAD_REJECTED'
   | 'INVOICE_LETTERHEAD_TOO_LARGE'
+  | 'INVOICE_NOT_PAYABLE'
   | 'INVOICE_NO_DRIVER'
   | 'INVOICE_NO_DRIVER_EMAIL'
   | 'INVOICE_NO_SESSIONS'
@@ -667,6 +682,7 @@ export type ErrorCode =
   | 'INVOICE_NUMBER_PATTERN_OVERLAP'
   | 'INVOICE_NUMBER_TAKEN'
   | 'INVOICE_NUMBERING_INVALID'
+  | 'INVOICE_PAYMENT_EXCEEDS_OUTSTANDING'
   | 'INVOICE_RULES_MISSING'
   | 'INVOICE_TEMPLATE_ARCHIVED'
   | 'INVOICE_TEMPLATE_IN_USE'
@@ -760,7 +776,12 @@ export type ErrorCode =
   | 'PASSKEY_NOT_FOUND'
   | 'PASSWORD_REQUIRED'
   | 'PAYLOAD_TOO_LARGE'
+  | 'PAYMENT_ALLOCATION_ALREADY_RELEASED'
+  | 'PAYMENT_ALLOCATION_EXCEEDS_REMAINDER'
+  | 'PAYMENT_ALLOCATION_EXISTS'
+  | 'PAYMENT_ALREADY_REVERSED'
   | 'PAYMENT_CONFIG_NOT_FOUND'
+  | 'PAYMENT_CURRENCY_MISMATCH'
   | 'PAYMENT_FAILED'
   | 'PAYMENT_METHOD_IN_USE'
   | 'PAYMENT_METHOD_NOT_FOUND'
@@ -774,6 +795,7 @@ export type ErrorCode =
   | 'PAYMENT_PROVIDER_PERMISSION_MISSING'
   | 'PAYMENT_PROVIDER_UPGRADE_PENDING'
   | 'PAYMENT_RECORD_NOT_RECOVERABLE'
+  | 'PAYMENT_REFUND_EXCEEDS_REMAINDER'
   | 'PAYMENT_SETUP_CHANGED'
   | 'PAYMENT_TERMINAL_BUSY'
   | 'PAYMENT_TERMINAL_DEVICE_TAKEN'
@@ -811,6 +833,7 @@ export type ErrorCode =
   | 'PRIVATE_URL'
   | 'PROFILE_ID_ALLOC_FAILED'
   | 'PROFILE_ID_IN_USE'
+  | 'PROVIDER_PAYMENT_LOCKED'
   | 'PROVIDER_TEST_FAILED'
   | 'PUSH_NOT_FOUND'
   | 'PUSH_REJECTED'
@@ -819,6 +842,7 @@ export type ErrorCode =
   | 'RECAPTCHA_FAILED'
   | 'RECAPTCHA_REQUIRED'
   | 'RECAPTCHA_SECRET_REQUIRED'
+  | 'RECEIVED_PAYMENT_NOT_FOUND'
   | 'REFUND_EXCEEDS_REMAINING'
   | 'REFUND_TOP_UP_UNKNOWN'
   | 'REGION_NOT_FOUND'
@@ -1102,6 +1126,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   EVSE_RESERVED:
     'The EVSE has an active or upcoming reservation. Cancel it before retiring the EVSE.',
   FAVORITE_NOT_FOUND: 'Favorite not found',
+  FINANCE_ROLE_ALL_SITES_REQUIRED: 'A Finance Manager has access to every site',
+  FINANCE_ROLE_PERMISSION_NOT_ALLOWED: 'A Finance Manager cannot hold this permission',
   FLEET_ACCOUNT_BILLING_OFF: 'The fleet does not bill on account',
   FLEET_BILLING_CONTACT_REQUIRED:
     'The fleet needs at least one billing contact for automatic invoicing and invoice emails.',
@@ -1176,6 +1202,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_LETTERHEAD_REJECTED:
     'The letterhead was refused. Upload a PDF of one or two A4 pages without forms, links, scripts, attachments or encryption.',
   INVOICE_LETTERHEAD_TOO_LARGE: 'The letterhead PDF is larger than 2 MB.',
+  INVOICE_NOT_PAYABLE: 'This invoice cannot take a payment',
   INVOICE_NO_DRIVER: 'This invoice has no driver to send to',
   INVOICE_NO_DRIVER_EMAIL: 'The driver of this invoice has no email address',
   INVOICE_NO_SESSIONS: 'No uninvoiced sessions found for this driver in the selected date range',
@@ -1189,6 +1216,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'The invoice number is already issued, so no invoice was created. Check the number patterns of your invoice templates.',
   INVOICE_NUMBERING_INVALID:
     'The number pattern of the invoice template is no longer valid, so no invoice was issued. Open the template and save it with a valid number pattern.',
+  INVOICE_PAYMENT_EXCEEDS_OUTSTANDING: 'The payment is more than the invoice still owes',
   INVOICE_RULES_MISSING:
     'The invoice template misses what the invoice rules of its country require, so no invoice was issued. Open the template and check its rules list.',
   INVOICE_TEMPLATE_ARCHIVED: 'The invoice template is archived. Restore it before you change it.',
@@ -1297,7 +1325,12 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PASSKEY_NOT_FOUND: 'Passkey or security key not found',
   PASSWORD_REQUIRED: 'Password required when upgrading to SP1 or SP2',
   PAYLOAD_TOO_LARGE: 'The request is too large',
+  PAYMENT_ALLOCATION_ALREADY_RELEASED: 'The allocation was already released',
+  PAYMENT_ALLOCATION_EXCEEDS_REMAINDER: 'The allocations are more than the payment has left',
+  PAYMENT_ALLOCATION_EXISTS: 'The payment is already allocated to this invoice',
+  PAYMENT_ALREADY_REVERSED: 'The payment was already reversed',
   PAYMENT_CONFIG_NOT_FOUND: 'No payment config for this site',
+  PAYMENT_CURRENCY_MISMATCH: 'The payment and the invoice are in different currencies',
   PAYMENT_FAILED: 'Payment failed',
   PAYMENT_METHOD_IN_USE: 'Payment method is in use by an active charging session',
   PAYMENT_METHOD_NOT_FOUND: 'Payment method not found',
@@ -1314,6 +1347,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PAYMENT_PROVIDER_UPGRADE_PENDING:
     'A process older than v0.1.38 is still connected. Finish the upgrade, then select Adyen.',
   PAYMENT_RECORD_NOT_RECOVERABLE: 'Payment record is not in a recoverable state',
+  PAYMENT_REFUND_EXCEEDS_REMAINDER: 'The refund is more than the payment has left',
   PAYMENT_SETUP_CHANGED:
     'The payment setup of this charger changed. The payment form was reloaded. Please pay again.',
   PAYMENT_TERMINAL_BUSY: 'The payment terminal already has a payment in progress',
@@ -1362,6 +1396,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PRIVATE_URL: 'Version URL must not point to a private or internal address',
   PROFILE_ID_ALLOC_FAILED: 'Could not allocate a free profileId',
   PROFILE_ID_IN_USE: 'profileId ... is already used by another template',
+  PROVIDER_PAYMENT_LOCKED:
+    'A payment captured by a payment provider cannot be allocated, released, reversed or refunded by hand',
   PROVIDER_TEST_FAILED: 'Provider returned ...',
   PUSH_NOT_FOUND: 'Push not found',
   PUSH_REJECTED: 'Station rejected push: ...',
@@ -1370,6 +1406,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   RECAPTCHA_FAILED: 'reCAPTCHA verification failed',
   RECAPTCHA_REQUIRED: 'reCAPTCHA token is required',
   RECAPTCHA_SECRET_REQUIRED: 'A reCAPTCHA secret key is required to enable reCAPTCHA',
+  RECEIVED_PAYMENT_NOT_FOUND: 'Received payment not found',
   REFUND_EXCEEDS_REMAINING: 'Refund amount exceeds remaining ...',
   REFUND_TOP_UP_UNKNOWN:
     "This payment includes a top-up charge with no recorded payment id. Refund the top-up in the payment provider's dashboard.",

@@ -4,6 +4,8 @@
 import { useTranslation } from 'react-i18next';
 import { Checkbox } from '@/components/ui/checkbox';
 import { legalDocumentHref, type NamedOwedLegalDocument } from '@/lib/legal';
+import { Label } from '@/components/ui/label';
+import { FieldError } from '@/components/ui/field-error';
 
 /**
  * One unchecked checkbox per owed document, in the API order, with a link that opens the
@@ -54,19 +56,19 @@ export function LegalConsentCheckboxes({
                   }}
                 />
               </span>
-              <label htmlFor={id} className="text-sm leading-5">
+              <Label htmlFor={id} className="font-normal leading-5">
                 {doc.requirement === 'accept'
                   ? t('legal.acceptPrefix')
                   : t('legal.acknowledgePrefix')}{' '}
                 {link}
-              </label>
+              </Label>
             </div>
             {missing && (
-              <p className="text-xs text-destructive">
+              <FieldError>
                 {doc.requirement === 'accept'
                   ? t('legal.acceptRequired')
                   : t('legal.acknowledgeRequired')}
-              </p>
+              </FieldError>
             )}
           </div>
         );

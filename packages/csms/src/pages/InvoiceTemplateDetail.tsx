@@ -20,9 +20,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { INVOICE_TEMPLATES_KEY } from '@/lib/invoice-templates';
 import type { InvoiceTemplateDetail as Detail } from '@/lib/invoice-templates';
+import { SaveError } from '@/components/ui/field-error';
 
 /** One invoice template: the editor with its live preview, and its history. */
 export function InvoiceTemplateDetail(): React.JSX.Element {
@@ -121,9 +121,7 @@ export function InvoiceTemplateDetail(): React.JSX.Element {
           drivers: data.assignedDrivers,
         })}
       </p>
-      {action.isError && !confirmArchive && (
-        <p className="text-sm text-destructive">{getErrorMessage(action.error, t)}</p>
-      )}
+      {action.isError && !confirmArchive && <SaveError error={action.error} />}
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

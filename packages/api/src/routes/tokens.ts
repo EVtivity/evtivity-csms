@@ -37,6 +37,7 @@ import type { PaginatedResponse } from '../lib/pagination.js';
 import { paginatedResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { DRIVER_BINDING_REFUSAL, refuseDriverBinding } from '../lib/token-driver-binding.js';
 import { getUserSiteIds, isAllSiteUser } from '../lib/site-access.js';
 import { sessionsAtSites } from '../lib/session-site-scope.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -112,9 +113,15 @@ const tokenItem = z
     driverFirstName: z
       .string()
       .nullable()
-      .describe('Assigned driver first name, null if unassigned'),
-    driverLastName: z.string().nullable().describe('Assigned driver last name, null if unassigned'),
-    driverEmail: z.string().nullable().describe('Assigned driver email, null if unassigned'),
+      .describe('Assigned driver first name, null if unassigned or without drivers:read'),
+    driverLastName: z
+      .string()
+      .nullable()
+      .describe('Assigned driver last name, null if unassigned or without drivers:read'),
+    driverEmail: z
+      .string()
+      .nullable()
+      .describe('Assigned driver email, null if unassigned or without drivers:read'),
     hasActiveSession: z
       .boolean()
       .optional()
@@ -184,7 +191,7 @@ const tokenSessionItem = z
     driverName: z
       .string()
       .nullable()
-      .describe('Driver full name, null for guest or unassigned sessions'),
+      .describe('Driver full name, null for guest or unassigned sessions or without drivers:read'),
     transactionId: z.string().nullable().describe('OCPP transaction ID, null if not yet assigned'),
     status: z.string().describe('Session status'),
     startedAt: z.coerce.date().describe('Timestamp when the session started'),
@@ -318,6 +325,10 @@ const tokenFilterQuery = {
 };
 
 const tokenListQuery = paginationQuery.extend({
+  search: z
+    .string()
+    .optional()
+    .describe('Search token value or label, and driver name or email with drivers:read'),
   ...tokenFilterQuery,
   ...tokenListSort.query,
 });
@@ -327,7 +338,11 @@ const tokenSessionsQuery = paginationQuery.extend({
 });
 
 const tokenExportQuery = z.object({
-  search: z.string().max(255).optional().describe('Search token value or driver name or email'),
+  search: z
+    .string()
+    .max(255)
+    .optional()
+    .describe('Search token value or label, and driver name or email with drivers:read'),
   ...tokenFilterQuery,
 });
 
@@ -345,7 +360,7 @@ const FLEET_CARD_PERMISSION = {
  * Fleet RFID cards are a feature permission on this shared route: a card's
  * fleet, its monthly limit, charge scope, sites and fleet card limits and every
  * write of a card that has a fleet need fleetCards:write on top of
- * drivers:write. Sessions at once of a card without a fleet needs drivers:write
+ * tokens:write. Sessions at once of a card without a fleet needs tokens:write
  * only. True when the reply was sent; the
  * token service checks again on the locked row (fleetCardsWrite).
  */
@@ -394,11 +409,19 @@ async function refuseFleetCardWrite(
   return true;
 }
 
+/**
+ * Driver names and email on the card reads need drivers:read on top of
+ * tokens:read (search and the driver sort too); without it they read as null.
+ */
+async function tokenReadAccess(request: FastifyRequest): Promise<tokenService.TokenReadAccess> {
+  return { canReadDrivers: await requestHasPermission(request, 'drivers:read') };
+}
+
 export function tokenRoutes(app: FastifyInstance): void {
   app.get(
     '/tokens/filter-options',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Tokens'],
         summary: 'Get distinct token types for filtering',
@@ -429,7 +452,7 @@ export function tokenRoutes(app: FastifyInstance): void {
   app.get(
     '/tokens',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Tokens'],
         summary: 'List all tokens with pagination',
@@ -441,14 +464,14 @@ export function tokenRoutes(app: FastifyInstance): void {
     },
     async (request) => {
       const params = request.query as z.infer<typeof tokenListQuery>;
-      return tokenService.listTokens(params);
+      return tokenService.listTokens(params, await tokenReadAccess(request));
     },
   );
 
   app.get(
     '/tokens/export',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Tokens'],
         summary: 'Export tokens as CSV',
@@ -461,7 +484,7 @@ export function tokenRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const params = request.query as z.infer<typeof tokenExportQuery>;
-      const csv = await tokenService.exportTokensCsv(params);
+      const csv = await tokenService.exportTokensCsv(params, await tokenReadAccess(request));
       await reply
         .header('Content-Type', 'text/csv')
         .header('Content-Disposition', 'attachment; filename=tokens.csv')
@@ -472,11 +495,13 @@ export function tokenRoutes(app: FastifyInstance): void {
   app.post(
     '/tokens/import',
     {
-      onRequest: [authorize('drivers:write')],
+      onRequest: [authorize('tokens:write')],
       schema: {
         tags: ['Tokens'],
         summary: 'Import tokens from parsed CSV rows',
         operationId: 'importTokens',
+        description:
+          'Imports the rows; a row that fails is reported in errors and the rest import. driverEmail links the card to the driver with that email (any letter case) and needs drivers:write: without it every row with a driverEmail is refused with the same reason, whether or not the email belongs to a driver.',
         security: [{ bearerAuth: [] }],
         body: zodSchema(importTokenBody),
         response: { 200: itemResponse(tokenImportResult) },
@@ -484,14 +509,16 @@ export function tokenRoutes(app: FastifyInstance): void {
     },
     async (request) => {
       const { rows } = request.body as z.infer<typeof importTokenBody>;
-      return tokenService.importTokensCsv(rows, tokenService.tokenActorOf(getAuditActor(request)));
+      return tokenService.importTokensCsv(rows, tokenService.tokenActorOf(getAuditActor(request)), {
+        canBindDrivers: await requestHasPermission(request, 'drivers:write'),
+      });
     },
   );
 
   app.post(
     '/tokens/bulk-active',
     {
-      onRequest: [authorize('drivers:write')],
+      onRequest: [authorize('tokens:write')],
       schema: {
         tags: ['Tokens'],
         summary: 'Bulk activate or deactivate tokens',
@@ -555,7 +582,7 @@ export function tokenRoutes(app: FastifyInstance): void {
   app.get(
     '/tokens/:id/sessions',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Tokens'],
         summary: 'List charging sessions authorized by this token',
@@ -587,6 +614,7 @@ export function tokenRoutes(app: FastifyInstance): void {
       // by the same driver.
       const { userId } = request.user as { userId: string };
       const siteIds = await getUserSiteIds(userId);
+      const { canReadDrivers } = await tokenReadAccess(request);
       const where = and(
         eq(chargingSessions.tokenId, id),
         siteIds != null ? sessionsAtSites(siteIds) : undefined,
@@ -603,9 +631,12 @@ export function tokenRoutes(app: FastifyInstance): void {
             siteName: sites.name,
             ...sessionChargingPointColumns,
             driverId: chargingSessions.driverId,
-            driverName: sql<
-              string | null
-            >`CASE WHEN ${drivers.firstName} IS NOT NULL THEN ${drivers.firstName} || ' ' || ${drivers.lastName} ELSE NULL END`,
+            // The driver name is personal data of the driver: drivers:read only.
+            driverName: canReadDrivers
+              ? sql<
+                  string | null
+                >`CASE WHEN ${drivers.firstName} IS NOT NULL THEN ${drivers.firstName} || ' ' || ${drivers.lastName} ELSE NULL END`
+              : sql<string | null>`NULL::text`,
             transactionId: chargingSessions.transactionId,
             status: chargingSessions.status,
             startedAt: chargingSessions.startedAt,
@@ -641,7 +672,7 @@ export function tokenRoutes(app: FastifyInstance): void {
   app.get(
     '/tokens/:id',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Tokens'],
         summary: 'Get a token by ID',
@@ -661,14 +692,17 @@ export function tokenRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Token not found', code: 'TOKEN_NOT_FOUND' });
         return;
       }
-      return { ...token, companySessionsAtOnce: await getSessionsAtOncePerCard() };
+      return {
+        ...tokenService.redactTokenDriver(token, await tokenReadAccess(request)),
+        companySessionsAtOnce: await getSessionsAtOncePerCard(),
+      };
     },
   );
 
   app.post(
     '/tokens',
     {
-      onRequest: [authorize('drivers:write')],
+      onRequest: [authorize('tokens:write')],
       schema: {
         tags: ['Tokens'],
         summary: 'Create a new token',
@@ -711,6 +745,7 @@ export function tokenRoutes(app: FastifyInstance): void {
         await reply.status(403).send(FLEET_CARD_SITE_SCOPE);
         return;
       }
+      if (await refuseDriverBinding(request, reply, body.driverId != null)) return;
       if (await refuseFleetCardPermission(request, reply, body)) return;
       try {
         const token = await tokenService.createToken(
@@ -791,7 +826,7 @@ export function tokenRoutes(app: FastifyInstance): void {
   app.patch(
     '/tokens/:id',
     {
-      onRequest: [authorize('drivers:write')],
+      onRequest: [authorize('tokens:write')],
       schema: {
         tags: ['Tokens'],
         summary: 'Update a token by ID',
@@ -831,6 +866,11 @@ export function tokenRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id } = request.params as z.infer<typeof tokenParams>;
       const body = parseZodRequest(updateTokenBody, request.body);
+      // Sending the card's current driver back unchanged (the edit form does) is no binding.
+      if (body.driverId !== undefined && !(await requestHasPermission(request, 'drivers:write'))) {
+        const current = (await tokenService.getToken(id))?.driverId ?? null;
+        if (await refuseDriverBinding(request, reply, body.driverId !== current)) return;
+      }
       if (await refuseFleetCardWrite(request, reply, id, body.fleetId)) return;
       if (
         await refuseFleetCardPermission(request, reply, {
@@ -845,7 +885,10 @@ export function tokenRoutes(app: FastifyInstance): void {
           id,
           body,
           tokenService.tokenActorOf(getAuditActor(request)),
-          { fleetCardsWrite: await requestHasPermission(request, 'fleetCards:write') },
+          {
+            fleetCardsWrite: await requestHasPermission(request, 'fleetCards:write'),
+            driverCardsWrite: await requestHasPermission(request, 'drivers:write'),
+          },
         );
         if (token == null) {
           await reply.status(404).send({ error: 'Token not found', code: 'TOKEN_NOT_FOUND' });
@@ -853,6 +896,10 @@ export function tokenRoutes(app: FastifyInstance): void {
         }
         return token;
       } catch (err) {
+        if (err instanceof tokenService.DriverCardBindingError) {
+          await reply.status(403).send(DRIVER_BINDING_REFUSAL);
+          return;
+        }
         if (err instanceof tokenService.FleetCardSiteScopeError) {
           await reply.status(403).send(FLEET_CARD_SITE_SCOPE);
           return;
@@ -929,7 +976,7 @@ export function tokenRoutes(app: FastifyInstance): void {
   app.delete(
     '/tokens/:id',
     {
-      onRequest: [authorize('drivers:write')],
+      onRequest: [authorize('tokens:write')],
       schema: {
         tags: ['Tokens'],
         summary: 'Delete a token by ID',

@@ -185,8 +185,11 @@ describe('PaymentTerminalNew', () => {
     fireEvent.change(screen.getByLabelText('paymentTerminals.pairing.station'), {
       target: { value: 'CS-25' },
     });
+    // The picker lists the first stations at once; pick from the search reply.
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith(expect.stringContaining('search=CS-25'));
+    });
     fireEvent.click(await screen.findByText('CS-250', {}, { timeout: 2000 }));
-    expect(apiMock.get).toHaveBeenCalledWith(expect.stringContaining('search=CS-25'));
     const connector = await screen.findByLabelText('paymentTerminals.pairing.connector');
     await waitFor(() => {
       expect(within(connector).getAllByRole('option')).toHaveLength(2);

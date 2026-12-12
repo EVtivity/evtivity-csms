@@ -42,6 +42,9 @@ export function monthLabel(month: string, locale: string = uiLocale()): string {
 
 interface MonthPickerProps {
   id?: string;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
   /** The picked month, `YYYY-MM`. */
   value: string;
   onChange: (month: string) => void;
@@ -60,6 +63,8 @@ interface MonthPickerProps {
  */
 export function MonthPicker({
   id,
+  invalid,
+  'aria-describedby': describedBy,
   value,
   onChange,
   latest,
@@ -71,6 +76,8 @@ export function MonthPicker({
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       aria-label={ariaLabel}
       value={value}
       onChange={(e) => {

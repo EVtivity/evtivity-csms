@@ -51,6 +51,14 @@ import type {
   StoredInvoiceSnapshot,
 } from './invoice-snapshot.js';
 import { decidedEInvoiceFormat, generateIssuedEInvoice } from './einvoice-store.js';
+import {
+  SYSTEM_LEDGER_ACTOR,
+  allocateProviderPayment,
+  payInvoiceOutstanding,
+  writeLedgerAudit,
+} from './invoice-payment.service.js';
+import type { LedgerActor, LedgerAuditEntry } from './invoice-payment.service.js';
+import type { ReceivedPaymentMethod } from '@evtivity/lib/invoice-payment-state';
 
 const logger = createLogger('invoice-service');
 
@@ -463,9 +471,10 @@ export interface InsertInvoiceInput {
  */
 export async function insertInvoice(input: InsertInvoiceInput): Promise<InvoiceWithLineItems> {
   assertLinesMatchCharged(input.lines, input.chargedCents);
-  const { snapshot, ...created } = await db.transaction((tx) =>
+  const { snapshot, ledgerAudit, ...created } = await db.transaction((tx) =>
     insertInvoiceWithSnapshot(tx, input),
   );
+  await writeLedgerAudit(ledgerAudit, SYSTEM_LEDGER_ACTOR, logger);
   // After the commit: making the e-invoice never undoes or delays the invoice.
   if (decidedEInvoiceFormat(snapshot) != null) await generateIssuedEInvoice(created.invoice.id);
   return created;
@@ -512,20 +521,24 @@ export async function insertNumbered<T>(
  * insertInvoice inside the caller's transaction, for a caller that locks and
  * reads its sessions in the same transaction first (the fleet invoice): the
  * number is allocated after those reads, so a claim the caller made certain
- * never gives a number back.
+ * never gives a number back. An invoice created paid returns the audit rows of
+ * its provider payment, which the caller writes after its commit
+ * (`writeLedgerAudit`).
  */
 export async function insertInvoiceInTransaction(
   tx: InvoiceTx,
   input: InsertInvoiceInput,
-): Promise<InvoiceWithLineItems & { reverseCharge: boolean }> {
-  const { invoice, lineItems, snapshot } = await insertInvoiceWithSnapshot(tx, input);
-  return { invoice, lineItems, reverseCharge: snapshot.reverseCharge };
+): Promise<InvoiceWithLineItems & { reverseCharge: boolean; ledgerAudit: LedgerAuditEntry[] }> {
+  const { invoice, lineItems, snapshot, ledgerAudit } = await insertInvoiceWithSnapshot(tx, input);
+  return { invoice, lineItems, reverseCharge: snapshot.reverseCharge, ledgerAudit };
 }
 
 async function insertInvoiceWithSnapshot(
   tx: InvoiceTx,
   input: InsertInvoiceInput,
-): Promise<InvoiceWithLineItems & { snapshot: InvoiceSnapshotData }> {
+): Promise<
+  InvoiceWithLineItems & { snapshot: InvoiceSnapshotData; ledgerAudit: LedgerAuditEntry[] }
+> {
   const { driverId, currency, chargedCents, status } = input;
   assertLinesMatchCharged(input.lines, chargedCents);
   const business = input.fleet != null && input.fleet.memberBilled !== true;
@@ -562,16 +575,17 @@ async function insertInvoiceWithSnapshot(
     issuedAt: now,
     templateRevisionId: revision.id,
   });
-  const [invoice] = await insertNumbered(invoiceNumber, () =>
+  // Inserted issued: an invoice created paid moves to paid through the payment ledger
+  // below, with its provider payment, in this transaction.
+  const [inserted] = await insertNumbered(invoiceNumber, () =>
     tx
       .insert(invoices)
       .values({
         invoiceNumber,
         driverId,
-        status,
+        status: 'issued',
         issuedAt: now,
         dueAt,
-        paidAt: status === 'paid' ? now : null,
         currency,
         subtotalCents: totals.netCents,
         taxCents: totals.taxCents,
@@ -589,7 +603,8 @@ async function insertInvoiceWithSnapshot(
       })
       .returning(),
   );
-  if (invoice == null) throw new Error('Failed to create invoice');
+  if (inserted == null) throw new Error('Failed to create invoice');
+  let invoice = inserted;
   if (reverseChargeDecision.refusal != null) {
     logger.warn(
       {
@@ -654,6 +669,11 @@ async function insertInvoiceWithSnapshot(
           .returning()
       : [];
 
+  let ledgerAudit: LedgerAuditEntry[] = [];
+  if (status === 'paid') {
+    ({ invoice, audit: ledgerAudit } = await allocateProviderPayment(tx, invoice, now));
+  }
+
   const snapshot = await writeIssueSnapshot(tx, {
     invoiceId: invoice.id,
     revision,
@@ -685,7 +705,7 @@ async function insertInvoiceWithSnapshot(
     invoice,
     lines: lineItems,
   });
-  return { invoice, lineItems, snapshot };
+  return { invoice, lineItems, snapshot, ledgerAudit };
 }
 
 /** The country of a stored bill-to block, or null. */
@@ -1049,45 +1069,45 @@ export interface MarkInvoicePaidInput {
   paidAt: Date;
   /** The operator's note of the payment, such as a bank transfer reference. */
   reference: string | null;
+  /** How the money arrived; default bank_transfer. */
+  method?: Exclude<ReceivedPaymentMethod, 'provider'>;
 }
 
 /**
- * Records a payment received outside EVtivity: an issued invoice moves to
- * paid with paidAt and the reference. A paidAt before the issue time is a
- * VALIDATION_ERROR (400). Throws INVOICE_ALREADY_PAID (409) for a
- * paid invoice, INVOICE_IS_CREDIT_NOTE (409) for a credit note, and
- * INVOICE_NOT_ISSUED (409) for a draft, void or credited one, also
- * when a concurrent request changed the status first. Null when the invoice
- * does not exist.
+ * Records a payment received outside EVtivity through the payment ledger: one
+ * payment of the outstanding amount (only what a partially paid invoice still
+ * owes), with the reference, allocated to the invoice, which moves to paid. A
+ * paidAt before the issue time is a VALIDATION_ERROR (400). Throws
+ * INVOICE_ALREADY_PAID (409) for a paid invoice, INVOICE_IS_CREDIT_NOTE (409)
+ * for a credit note, and INVOICE_NOT_ISSUED (409) for a draft, void or credited
+ * one, checked under the invoice lock, so a concurrent change is seen. Null
+ * when the invoice does not exist.
  */
 export async function markInvoicePaid(
   invoiceId: string,
   input: MarkInvoicePaidInput,
+  actor: LedgerActor = SYSTEM_LEDGER_ACTOR,
 ): Promise<InvoiceChange | null> {
-  const [before] = await db.select().from(invoices).where(eq(invoices.id, invoiceId));
-  if (before == null) return null;
-  if (before.kind === 'credit_note') throw creditNoteError();
-  if (before.status !== 'issued') throw notPayableError(before.status);
-  if (before.issuedAt != null && input.paidAt.getTime() < before.issuedAt.getTime()) {
-    throw new AppError('paidAt must not be before the invoice was issued', 400, 'VALIDATION_ERROR');
-  }
-
-  const [updated] = await db
-    .update(invoices)
-    .set({
-      status: 'paid',
+  const result = await payInvoiceOutstanding(
+    invoiceId,
+    {
       paidAt: input.paidAt,
-      paymentReference: input.reference,
-      updatedAt: new Date(),
-    })
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.status, 'issued')))
-    .returning();
-  if (updated != null) return { before, invoice: updated };
-
-  const [current] = await db
-    .select({ status: invoices.status })
-    .from(invoices)
-    .where(eq(invoices.id, invoiceId));
-  if (current == null) return null;
-  throw notPayableError(current.status);
+      reference: input.reference,
+      ...(input.method != null ? { method: input.method } : {}),
+    },
+    (before) => {
+      if (before.kind === 'credit_note') throw creditNoteError();
+      if (before.status !== 'issued') throw notPayableError(before.status);
+      if (before.issuedAt != null && input.paidAt.getTime() < before.issuedAt.getTime()) {
+        throw new AppError(
+          'paidAt must not be before the invoice was issued',
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
+    },
+    actor,
+    logger,
+  );
+  return result == null ? null : { before: result.before, invoice: result.invoice };
 }

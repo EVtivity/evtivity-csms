@@ -81,6 +81,11 @@ function refusal(): HTMLElement | undefined {
     .find((el) => el.getAttribute('data-testid') !== 'assign-station-limit-check');
 }
 
+function pickStation(): void {
+  fireEvent.focus(screen.getByLabelText('loadManagement.station'));
+  fireEvent.click(screen.getByRole('option', { name: /EM4-MASTER-01/ }));
+}
+
 describe('AssignStationDialog', () => {
   it('shows the refusal when the panel cannot take the station and stays open', async () => {
     apiMock.patch.mockRejectedValue(
@@ -91,7 +96,7 @@ describe('AssignStationDialog', () => {
       }),
     );
     const { onClose, onAssigned } = renderDialog();
-    fireEvent.click(screen.getByText('EM4-MASTER-01'));
+    pickStation();
     fireEvent.click(screen.getAllByText('loadManagement.addStation').at(-1) as HTMLElement);
     await waitFor(() => {
       expect(refusal()?.textContent).toBe(
@@ -112,7 +117,7 @@ describe('AssignStationDialog', () => {
       circuitId: 'cir_1',
     });
     const { onClose, onAssigned } = renderDialog();
-    fireEvent.click(screen.getByText('EM4-MASTER-01'));
+    pickStation();
     fireEvent.click(screen.getAllByText('loadManagement.addStation').at(-1) as HTMLElement);
     await waitFor(() => {
       expect(onAssigned).toHaveBeenCalled();
@@ -125,18 +130,23 @@ describe('AssignStationDialog', () => {
     renderDialog();
     const note = await screen.findByTestId('assign-station-limit-check');
     expect(note.querySelector('a')).toBeNull();
-    fireEvent.click(screen.getByText('EM4-MASTER-01'));
+    pickStation();
+    expect(screen.getByLabelText('loadManagement.station')).toHaveProperty(
+      'value',
+      'EM4-MASTER-01',
+    );
     expect(note.querySelector('a')?.getAttribute('href')).toBe(
       '/sites/sit_1?tab=load-management&station=sta_1&check=1',
     );
   });
 
-  it('scrolls the station list inside the dialog and keeps the buttons in view', () => {
+  it('scrolls the station pick inside the dialog and keeps the buttons in view', () => {
     renderDialog();
+    fireEvent.focus(screen.getByLabelText('loadManagement.station'));
     const dialog = screen.getByRole('dialog');
     expect(dialog.className).toContain('max-h-[90dvh]');
     const body = dialog.querySelector('[data-dialog-body]');
-    expect(body?.contains(screen.getByText('EM4-MASTER-01'))).toBe(true);
+    expect(body?.contains(screen.getByRole('option', { name: /EM4-MASTER-01/ }))).toBe(true);
     expect(body?.contains(screen.getByRole('button', { name: 'common.cancel' }))).toBe(false);
   });
 });

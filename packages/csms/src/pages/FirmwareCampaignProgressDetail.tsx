@@ -26,6 +26,10 @@ import {
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { EmptyState } from '@/components/ui/content-state';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { Progress } from '@/components/ui/progress';
+import { FieldError } from '@/components/ui/field-error';
 
 /** The sort keys of `GET /v1/firmware-campaigns/:id (stations)` (the API list sort definition in `lib/sorts/`). */
 const CAMPAIGN_STATION_SORT_KEYS = ['station', 'status', 'updatedAt'] as const;
@@ -110,7 +114,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   }
 
   if (campaign == null) {
-    return <p className="text-destructive">{t('firmwareCampaigns.notFound')}</p>;
+    return <FieldError>{t('firmwareCampaigns.notFound')}</FieldError>;
   }
 
   const stations = campaign.stations;
@@ -152,42 +156,27 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
             </Alert>
           )}
 
-          <div className="flex gap-6 mb-4 text-sm">
-            <div>
-              <span className="text-muted-foreground">
-                {t('firmwareCampaigns.totalStations')}:{' '}
-              </span>
-              <span className="font-medium">{totalStations}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">
-                {t('firmwareCampaigns.completedStations')}:{' '}
-              </span>
-              <span className="font-medium">{completedStations}</span>
-            </div>
+          <DescriptionList layout="bar" className="mb-4">
+            <DescriptionItem label={t('firmwareCampaigns.totalStations')}>
+              {totalStations}
+            </DescriptionItem>
+            <DescriptionItem label={t('firmwareCampaigns.completedStations')}>
+              {completedStations}
+            </DescriptionItem>
             {failedCount > 0 && (
-              <div>
-                <span className="text-muted-foreground">
-                  {t('firmwareCampaigns.failedStations')}:{' '}
-                </span>
-                <span className="font-medium text-destructive">{failedCount}</span>
-              </div>
+              <DescriptionItem
+                label={t('firmwareCampaigns.failedStations')}
+                valueClassName="text-destructive"
+              >
+                {failedCount}
+              </DescriptionItem>
             )}
-          </div>
+          </DescriptionList>
 
-          {totalStations > 0 && (
-            <div className="w-full bg-muted rounded-full h-2 mb-4">
-              <div
-                className="bg-primary rounded-full h-2 transition-all"
-                style={{ width: `${String(pct)}%` }}
-              />
-            </div>
-          )}
+          {totalStations > 0 && <Progress value={pct} className="mb-4" />}
 
           {stations.length === 0 ? (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('firmwareCampaigns.noStationsTargeted')}
-            </p>
+            <EmptyState>{t('firmwareCampaigns.noStationsTargeted')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">

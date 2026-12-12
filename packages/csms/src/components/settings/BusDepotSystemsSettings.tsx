@@ -13,10 +13,9 @@ import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { IdText } from '@/components/ui/id-text';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
   Table,
@@ -44,6 +43,7 @@ import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { API_BASE_URL } from '@/lib/config';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 export const DEPOT_SYSTEM_PARAMS = ['depotSystem', 'depotTab'] as const;
 
@@ -131,38 +131,37 @@ function InterfaceCard({
         <CardTitle>{t('depotSystems.interfaceTitle')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('depotSystems.interfaceEnabled')}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('depotSystems.interfaceEnabledHelp')}
-            </p>
-          </div>
-          <ConfirmToggle
-            aria-label={t('depotSystems.interfaceEnabled')}
-            label={t('depotSystems.interfaceEnabled')}
-            offDescription={t('depotSystems.interfaceEnabledOff')}
-            size="lg"
-            checked={state.enabled}
-            disabled={!canWrite || mutation.isPending}
-            onCheckedChange={() => {
-              setState({ enabled: !state.enabled });
-              mutation.mutate(!state.enabled);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          label={t('depotSystems.interfaceEnabled')}
+          description={t('depotSystems.interfaceEnabledHelp')}
+          offDescription={t('depotSystems.interfaceEnabledOff')}
+          checked={state.enabled}
+          disabled={!canWrite || mutation.isPending}
+          onCheckedChange={() => {
+            setState({ enabled: !state.enabled });
+            mutation.mutate(!state.enabled);
+          }}
+        />
         {connection != null && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-            <div className="grid min-w-0 gap-2">
-              <Label className="leading-6">{t('depotSystems.webSocketUrl')}</Label>
+            <FormField
+              id="depot-websocket-url"
+              label={t('depotSystems.webSocketUrl')}
+              help={t('depotSystems.webSocketUrlHelp')}
+              as="group"
+              className="min-w-0"
+            >
               <IdText value={depotWebSocketUrl(API_BASE_URL, connection.path)} />
-              <p className="text-xs text-muted-foreground">{t('depotSystems.webSocketUrlHelp')}</p>
-            </div>
-            <div className="grid min-w-0 gap-2">
-              <Label className="leading-6">{t('depotSystems.subprotocol')}</Label>
+            </FormField>
+            <FormField
+              id="depot-subprotocol"
+              label={t('depotSystems.subprotocol')}
+              help={t('depotSystems.subprotocolHelp')}
+              as="group"
+              className="min-w-0"
+            >
               <IdText value={connection.subprotocol} />
-              <p className="text-xs text-muted-foreground">{t('depotSystems.subprotocolHelp')}</p>
-            </div>
+            </FormField>
           </div>
         )}
       </CardContent>

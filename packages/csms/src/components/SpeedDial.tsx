@@ -1,9 +1,10 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Tooltip } from '@/components/ui/tooltip';
 
 export interface SpeedDialAction {
   key: string;
@@ -59,6 +60,19 @@ export function SpeedDial({
   }, [open, close]);
 
   const subMenu = subMenus.find((menu) => menu.key === activeSubMenu);
+  // Collapsed, the items show their icon only: the label shows in a tooltip.
+  const withCollapsedTooltip = (
+    label: string,
+    item: React.JSX.Element,
+    key?: string,
+  ): React.JSX.Element =>
+    collapsed ? (
+      <Tooltip key={key} content={label} side="right" triggerClassName="flex">
+        {item}
+      </Tooltip>
+    ) : (
+      <Fragment key={key}>{item}</Fragment>
+    );
   const displayItems = subMenu != null ? subMenu.items : actions;
 
   return (
@@ -70,55 +84,58 @@ export function SpeedDial({
             collapsed && 'left-auto right-auto w-10',
           )}
         >
-          {subMenu != null && (
-            <button
-              type="button"
-              aria-label={subMenu.backLabel}
-              onClick={() => {
-                setActiveSubMenu(null);
-              }}
-              title={collapsed ? subMenu.backLabel : undefined}
-              className={cn(
-                'flex w-full items-center rounded-sm text-sm font-medium text-muted-foreground',
-                'transition-colors hover:bg-accent hover:text-accent-foreground',
-                collapsed ? 'justify-center px-2 py-1.5' : 'gap-3 px-2 py-1.5',
-                'animate-speed-dial-in',
-              )}
-            >
-              <ArrowLeft className="h-4 w-4 shrink-0" />
-              {!collapsed && subMenu.backLabel}
-            </button>
-          )}
-          <div className={cn('flex flex-col', subMenu != null && 'max-h-40 overflow-y-auto')}>
-            {displayItems.map((action, index) => (
+          {subMenu != null &&
+            withCollapsedTooltip(
+              subMenu.backLabel,
               <button
                 type="button"
-                key={action.key}
-                aria-label={action.label}
-                aria-pressed={action.selected}
+                aria-label={subMenu.backLabel}
                 onClick={() => {
-                  if (subMenu == null && subMenus.some((menu) => menu.key === action.key)) {
-                    setActiveSubMenu(action.key);
-                  } else {
-                    action.onClick();
-                    close();
-                  }
+                  setActiveSubMenu(null);
                 }}
-                title={collapsed ? action.label : undefined}
                 className={cn(
                   'flex w-full items-center rounded-sm text-sm font-medium text-muted-foreground',
                   'transition-colors hover:bg-accent hover:text-accent-foreground',
-                  collapsed ? 'justify-center px-2 py-2' : 'gap-2 px-2.5 py-2',
+                  collapsed ? 'justify-center px-2 py-1.5' : 'gap-3 px-2 py-1.5',
                   'animate-speed-dial-in',
                 )}
-                style={{ animationDelay: `${String(index * 50)}ms` }}
               >
-                <span className="h-4 w-4 shrink-0 flex items-center justify-center">
-                  {action.icon}
-                </span>
-                {!collapsed && action.label}
-              </button>
-            ))}
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                {!collapsed && subMenu.backLabel}
+              </button>,
+            )}
+          <div className={cn('flex flex-col', subMenu != null && 'max-h-40 overflow-y-auto')}>
+            {displayItems.map((action, index) =>
+              withCollapsedTooltip(
+                action.label,
+                <button
+                  type="button"
+                  aria-label={action.label}
+                  aria-pressed={action.selected}
+                  onClick={() => {
+                    if (subMenu == null && subMenus.some((menu) => menu.key === action.key)) {
+                      setActiveSubMenu(action.key);
+                    } else {
+                      action.onClick();
+                      close();
+                    }
+                  }}
+                  className={cn(
+                    'flex w-full items-center rounded-sm text-sm font-medium text-muted-foreground',
+                    'transition-colors hover:bg-accent hover:text-accent-foreground',
+                    collapsed ? 'justify-center px-2 py-2' : 'gap-2 px-2.5 py-2',
+                    'animate-speed-dial-in',
+                  )}
+                  style={{ animationDelay: `${String(index * 50)}ms` }}
+                >
+                  <span className="h-4 w-4 shrink-0 flex items-center justify-center">
+                    {action.icon}
+                  </span>
+                  {!collapsed && action.label}
+                </button>,
+                action.key,
+              ),
+            )}
           </div>
         </div>
       )}

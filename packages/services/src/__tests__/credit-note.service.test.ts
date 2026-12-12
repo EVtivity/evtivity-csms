@@ -124,6 +124,16 @@ const einvoiceStore = vi.hoisted(() => ({
     s?.einvoice != null && s.einvoice.reason !== 'not_applicable' ? s.einvoice.format : null,
 }));
 vi.mock('../einvoice-store.js', () => einvoiceStore);
+// The payment ledger releases the invoice's allocations in the credit transaction
+// (integration 217 covers the release against the database).
+const ledgerMocks = vi.hoisted(() => ({
+  SYSTEM_LEDGER_ACTOR: { actor: 'system' },
+  releaseInvoiceAllocations: vi.fn((_tx: unknown, invoice: unknown) =>
+    Promise.resolve({ invoice, audit: [{ table: 'payment', entityId: 'rpy_1' }] }),
+  ),
+  writeLedgerAudit: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('../invoice-payment.service.js', () => ledgerMocks);
 
 vi.mock('../invoice-template.service.js', () => ({
   resolveTemplateRevision: vi.fn(() => Promise.resolve(templateMocks.revision)),
@@ -379,6 +389,30 @@ describe('creditInvoice', () => {
     await creditInvoice('inv_1', 'Wrong tariff');
     const [note] = h.state.inserted['invoices'] ?? [];
     expect(note).toMatchObject({ driverId: 'drv_1', fleetId: 'flt_1', memberBilled: true });
+  });
+
+  it('releases the payment allocations in the credit and audits them as the actor', async () => {
+    const actor = { actor: 'operator' as const, actorUserId: 'usr_1' };
+    await creditInvoice('inv_1', 'Wrong tariff', actor);
+
+    expect(ledgerMocks.releaseInvoiceAllocations).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: 'inv_1' }),
+      expect.stringMatching(/^Credited by credit note /),
+    );
+    expect(ledgerMocks.writeLedgerAudit).toHaveBeenCalledWith(
+      [{ table: 'payment', entityId: 'rpy_1' }],
+      actor,
+    );
+  });
+
+  it('writes no ledger audit when the credit fails', async () => {
+    h.state.invoice = invoice({ status: 'credited' });
+    await expect(creditInvoice('inv_1', 'Again')).rejects.toMatchObject({
+      code: 'INVOICE_ALREADY_CREDITED',
+    });
+    expect(ledgerMocks.releaseInvoiceAllocations).not.toHaveBeenCalled();
+    expect(ledgerMocks.writeLedgerAudit).not.toHaveBeenCalled();
   });
 
   it('moves the invoice to credited without changing its content', async () => {

@@ -22,6 +22,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import { limitMethodLabel, limitMethodScheduleHint } from './limit-method-label';
 import { METHOD_STATUS_VARIANT } from '@/components/station/limit-check/limit-check-types';
 import type { BalancingMode, CircuitStationStatus } from './CircuitStationTable';
+import { StatusMessage } from '@/components/saved-message';
+import { SaveError } from '@/components/ui/field-error';
 
 const LimitCheckDialog = lazy(async () => {
   const m = await import('@/components/station/limit-check/LimitCheckDialog');
@@ -190,9 +192,13 @@ export function StationLimitSettingsForm({
                   hint={t('loadManagement.minPowerHint')}
                 />
                 {minPowerAutoSaved && (
-                  <span className="text-xs text-success" data-testid="min-power-auto-saved">
+                  <StatusMessage
+                    tone="success"
+                    className="text-xs"
+                    data-testid="min-power-auto-saved"
+                  >
                     {t('loadManagement.autoSaved')}
-                  </span>
+                  </StatusMessage>
                 )}
               </div>
               {canWrite ? (
@@ -298,14 +304,14 @@ export function StationLimitSettingsForm({
           </div>
         </div>
         {balancingMethodMutation.error != null && (
-          <p className="text-sm text-destructive" data-testid="limit-settings-save-error">
+          <SaveError data-testid="limit-settings-save-error">
             {getErrorMessage(balancingMethodMutation.error, t, 'loadManagement.saveFailed')}
-          </p>
+          </SaveError>
         )}
         {minPowerMutation.error != null && (
-          <p className="text-sm text-destructive">
+          <SaveError>
             {getErrorMessage(minPowerMutation.error, t, 'loadManagement.saveFailed')}
-          </p>
+          </SaveError>
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <StartButton

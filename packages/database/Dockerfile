@@ -2,7 +2,7 @@
 # (scripts/docker-dependency-manifests.mjs). A release changes only the version
 # fields, so the npm ci layers below stay cached; the real manifests are copied
 # back after each install.
-FROM --platform=$BUILDPLATFORM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS manifests
+FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS manifests
 WORKDIR /real
 COPY package.json package-lock.json ./
 COPY packages/lib/package.json packages/lib/
@@ -23,7 +23,7 @@ COPY packages/ocpi-simulator/package.json packages/ocpi-simulator/
 COPY scripts/docker-dependency-manifests.mjs /tmp/docker-dependency-manifests.mjs
 RUN node /tmp/docker-dependency-manifests.mjs /real /app
 
-FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS deps
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS deps
 # A registry connection reset (ECONNRESET) failed whole release builds; retry longer.
 ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \

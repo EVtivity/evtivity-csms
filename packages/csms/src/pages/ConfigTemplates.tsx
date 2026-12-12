@@ -1,13 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useNavigate } from 'react-router';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -24,6 +25,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { EmptyState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/config-templates` (the API list sort definition in `lib/sorts/`). */
 const CONFIG_TEMPLATE_SORT_KEYS = ['name', 'description', 'variableCount', 'createdAt'] as const;
@@ -86,29 +88,25 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
   const content = (
     <>
       {!embedded && (
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-2xl md:text-3xl font-bold">{t('nav.configTemplates')}</h1>
-          {createBtn}
+        <div className="mb-4">
+          <ListPageHeader title={t('nav.configTemplates')} actions={createBtn} />
         </div>
       )}
 
       <Card>
         {embedded && (
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1.5">
-              <CardTitle>{t('nav.configTemplates')}</CardTitle>
-              <CardDescription>{t('configTemplates.subtitle')}</CardDescription>
-            </div>
-            {createBtn}
-          </CardHeader>
+          <CardHeader
+            variant="actions"
+            title={t('nav.configTemplates')}
+            description={t('configTemplates.subtitle')}
+            actions={createBtn}
+          />
         )}
         <CardContent className={embedded ? '' : 'pt-6'}>
           {isLoading ? (
             <LoadingLogo size="inline" />
           ) : data == null || data.data.length === 0 ? (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('configTemplates.noTemplates')}
-            </p>
+            <EmptyState>{t('configTemplates.noTemplates')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">

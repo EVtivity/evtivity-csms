@@ -5,25 +5,25 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
 import { StationUsesUnitsField } from '@/components/station/StationUsesUnitsField';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { stationPasswordRules, validateStationPassword } from '@evtivity/lib/station-password';
 import { useCreatedToast } from '@/components/saved-message';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Station {
   id: string;
@@ -118,42 +118,30 @@ export function StationCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/stations" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('stations.createStation')}</h1>
-      </div>
-
+    <DetailPage backTo="/stations" title={t('stations.createStation')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="stationId" className="leading-6">
-                {t('stations.stationId')}
-              </Label>
+            <FormField
+              id="stationId"
+              label={t('stations.stationId')}
+              error={
+                hasSubmitted && errors.stationId
+                  ? errors.stationId
+                  : stationIdExistsError
+                    ? t('errors.STATION_ID_EXISTS')
+                    : undefined
+              }
+            >
               <Input
                 id="stationId"
                 value={stationId}
                 onChange={(e) => {
                   setStationId(e.target.value);
                 }}
-                className={
-                  (hasSubmitted && errors.stationId) || stationIdExistsError
-                    ? 'border-destructive'
-                    : ''
-                }
               />
-              {hasSubmitted && errors.stationId && (
-                <p className="text-sm text-destructive">{errors.stationId}</p>
-              )}
-              {stationIdExistsError && (
-                <p className="text-sm text-destructive">{t('errors.STATION_ID_EXISTS')}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="model" className="leading-6">
-                {t('stations.model')}
-              </Label>
+            </FormField>
+            <FormField id="model" label={t('stations.model')}>
               <Input
                 id="model"
                 value={model}
@@ -161,11 +149,8 @@ export function StationCreate(): React.JSX.Element {
                   setModel(e.target.value);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="siteId" className="leading-6">
-                {t('stations.site')}
-              </Label>
+            </FormField>
+            <FormField id="siteId" label={t('stations.site')} error={hasSubmitted && errors.siteId}>
               <SiteCombobox
                 id="siteId"
                 value={siteId}
@@ -174,14 +159,8 @@ export function StationCreate(): React.JSX.Element {
                 }}
                 invalid={hasSubmitted && errors.siteId != null}
               />
-              {hasSubmitted && errors.siteId && (
-                <p className="text-sm text-destructive">{errors.siteId}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ocppProtocol" className="leading-6">
-                {t('stations.ocppProtocol')}
-              </Label>
+            </FormField>
+            <FormField id="ocppProtocol" label={t('stations.ocppProtocol')}>
               <Select
                 id="ocppProtocol"
                 value={ocppProtocol}
@@ -193,11 +172,8 @@ export function StationCreate(): React.JSX.Element {
                 <option value="ocpp2.0.1">OCPP 2.0.1</option>
                 <option value="ocpp2.1">OCPP 2.1</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="securityProfile" className="leading-6">
-                {t('stations.securityProfile')}
-              </Label>
+            </FormField>
+            <FormField id="securityProfile" label={t('stations.securityProfile')}>
               <Select
                 id="securityProfile"
                 value={securityProfile}
@@ -209,17 +185,17 @@ export function StationCreate(): React.JSX.Element {
                 <option value="1">{t('stations.sp1')}</option>
                 <option value="2">{t('stations.sp2')}</option>
               </Select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
+            </FormField>
+            <div className="space-y-1">
+              <CheckboxField
                 id="isSimulator"
+                label={t('stations.isSimulator')}
+                help={t('stations.isSimulatorHelp')}
                 checked={isSimulator}
                 onChange={(e) => {
                   setIsSimulator(e.target.checked);
                 }}
               />
-              <Label htmlFor="isSimulator">{t('stations.isSimulator')}</Label>
-              <p className="text-xs text-muted-foreground">{t('stations.isSimulatorHelp')}</p>
             </div>
             {stationUnitsEnabled && (
               <StationUsesUnitsField
@@ -229,10 +205,11 @@ export function StationCreate(): React.JSX.Element {
               />
             )}
             {securityProfile !== '0' && (
-              <div className="space-y-2">
-                <Label htmlFor="password" className="leading-6">
-                  {t('stations.password')}
-                </Label>
+              <FormField
+                id="password"
+                label={t('stations.password')}
+                error={hasSubmitted && errors.password}
+              >
                 <PasswordInput
                   id="password"
                   value={password}
@@ -240,16 +217,11 @@ export function StationCreate(): React.JSX.Element {
                     setPassword(e.target.value);
                   }}
                   placeholder={t('stations.passwordPlaceholder', passwordRules)}
-                  className={hasSubmitted && errors.password ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.password && (
-                  <p className="text-sm text-destructive">{errors.password}</p>
-                )}
-              </div>
+              </FormField>
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="latitude">{t('stations.latitude')}</Label>
+              <FormField id="latitude" label={t('stations.latitude')}>
                 <DecimalInput
                   id="latitude"
                   value={latitude}
@@ -257,9 +229,8 @@ export function StationCreate(): React.JSX.Element {
                   placeholder="43.338131"
                   allowNegative
                 />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="longitude">{t('stations.longitude')}</Label>
+              </FormField>
+              <FormField id="longitude" label={t('stations.longitude')}>
                 <DecimalInput
                   id="longitude"
                   value={longitude}
@@ -267,7 +238,7 @@ export function StationCreate(): React.JSX.Element {
                   placeholder="-73.695849"
                   allowNegative
                 />
-              </div>
+              </FormField>
             </div>
             <GoogleMapPicker
               latitude={latitude}
@@ -278,7 +249,7 @@ export function StationCreate(): React.JSX.Element {
               }}
             />
             {createMutation.isError && !stationIdExistsError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
+              <SaveError error={createMutation.error} />
             )}
             <div className="flex justify-end gap-2">
               <CancelButton
@@ -295,6 +266,6 @@ export function StationCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

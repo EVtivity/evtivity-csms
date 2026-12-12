@@ -18,7 +18,6 @@ import { SavedMessage } from '@/components/saved-message';
 import { Alert } from '@/components/ui/alert';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -52,6 +51,8 @@ import { RulesProfileField } from './RulesProfileField';
 import { SellerFieldsList } from './SellerFieldsList';
 import { StyleFields } from './StyleFields';
 import { TextsFields } from './TextsFields';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   template: InvoiceTemplateDetail;
@@ -298,20 +299,19 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
           })}
         >
           {!template.isSystem && (
-            <div className="space-y-2">
-              <Label htmlFor="invoice-template-name">{t('invoiceTemplates.name')}</Label>
+            <FormField
+              id="invoice-template-name"
+              label={t('invoiceTemplates.name')}
+              error={hasSubmitted && nameError != null ? nameError : undefined}
+            >
               <Input
                 id="invoice-template-name"
                 value={draft.name}
-                className={hasSubmitted && nameError != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ name: e.target.value });
                 }}
               />
-              {hasSubmitted && nameError != null && (
-                <p className="text-sm text-destructive">{nameError}</p>
-              )}
-            </div>
+            </FormField>
           )}
           <StyleFields
             document={draft.document}
@@ -462,9 +462,7 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
         />
       )}
       {save.isError && serverProblems == null && (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(save.error, t, 'invoiceTemplates.saveFailed')}
-        </p>
+        <SaveError>{getErrorMessage(save.error, t, 'invoiceTemplates.saveFailed')}</SaveError>
       )}
       {!disabled && (
         <div className="flex flex-wrap items-center gap-3">

@@ -121,6 +121,7 @@ vi.mock('@evtivity/database', async () => {
     octtRuns: fakeTable('octt_runs'),
     sims: fakeTable('sims'),
     paymentTerminals: { ...fakeTable('payment_terminals'), siteId: { name: 'site_id' } },
+    receivedPayments: fakeTable('received_payments'),
     aiInsights: {
       ...fakeTable('ai_insights'),
       siteId: { name: 'insight_site_id' },

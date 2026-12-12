@@ -46,6 +46,7 @@ export const AUDIT_ENTITY_TYPES = [
   'depot_system',
   'invoice_template',
   'legal_document',
+  'received_payment',
 ] as const;
 
 export const AUDIT_ACTORS = ['operator', 'driver', 'api_key', 'system', 'ocpp'] as const;
@@ -63,6 +64,7 @@ export const AUDIT_ACTIONS = [
   'ai_consent_granted',
   'ai_failed',
   'alert_acknowledged',
+  'allocation_released',
   'archived',
   'assigned',
   'attached',
@@ -168,10 +170,13 @@ export const AUDIT_ACTIONS = [
   'password_reset',
   'password_rotated',
   'paused',
+  'payment_allocated',
   'payment_config_changed',
   'payment_method_added',
   'payment_method_default_changed',
   'payment_method_removed',
+  'payment_recorded',
+  'payment_reversed',
   'payment_started',
   'payment_voided',
   'payout_status_changed',
@@ -192,6 +197,7 @@ export const AUDIT_ACTIONS = [
   'recovery_codes_generated',
   'recovery_codes_regenerated',
   'refund_issued',
+  'refund_recorded',
   'refunded',
   'regenerated',
   'registered',

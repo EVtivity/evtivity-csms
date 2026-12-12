@@ -1,16 +1,17 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { CreateButton } from '@/components/create-button';
 import { ExportButton } from '@/components/export-button';
 import { useToast } from '@/components/ui/toast';
@@ -71,7 +72,7 @@ export function PaymentTerminals(): React.JSX.Element {
   if (!available) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl md:text-3xl font-bold">{t('paymentTerminals.title')}</h1>
+        <ListPageHeader title={t('paymentTerminals.title')} />
         <Card>
           <CardContent className="p-6 text-center text-muted-foreground">
             {t('paymentTerminals.featureOff')}
@@ -176,8 +177,11 @@ function PaymentTerminalsList(): React.JSX.Element {
   );
   const filterControls = (
     <>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('paymentTerminals.filters.status')}</Label>
+      <FormField
+        id="field-payment-terminals-filters-status"
+        label={t('paymentTerminals.filters.status')}
+        as="custom"
+      >
         <Select
           aria-label={t('paymentTerminals.filters.status')}
           value={filters.status ?? ''}
@@ -189,9 +193,12 @@ function PaymentTerminalsList(): React.JSX.Element {
           <option value="active">{t('paymentTerminals.status.active')}</option>
           <option value="inactive">{t('paymentTerminals.status.inactive')}</option>
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('paymentTerminals.filters.online')}</Label>
+      </FormField>
+      <FormField
+        id="field-payment-terminals-filters-online"
+        label={t('paymentTerminals.filters.online')}
+        as="custom"
+      >
         <Select
           aria-label={t('paymentTerminals.filters.online')}
           value={filters.online ?? ''}
@@ -203,9 +210,12 @@ function PaymentTerminalsList(): React.JSX.Element {
           <option value="true">{t('paymentTerminals.online')}</option>
           <option value="false">{t('paymentTerminals.offline')}</option>
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('paymentTerminals.filters.site')}</Label>
+      </FormField>
+      <FormField
+        id="field-payment-terminals-filters-site"
+        label={t('paymentTerminals.filters.site')}
+        as="custom"
+      >
         <SiteCombobox
           aria-label={t('paymentTerminals.filters.site')}
           value={filters.siteId ?? ''}
@@ -214,45 +224,40 @@ function PaymentTerminalsList(): React.JSX.Element {
             setFilters({ siteId: id });
           }}
         />
-      </div>
+      </FormField>
     </>
   );
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold">{t('paymentTerminals.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('paymentTerminals.subtitle')}</p>
-        </div>
-        <div className="flex flex-col gap-2 *:w-full sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 sm:*:w-auto">
-          <ExportButton label={t('paymentTerminals.exportCsv')} onClick={handleExport} />
-          {canWrite && (
-            <CreateButton
-              label={t('paymentTerminals.create')}
-              onClick={() => {
-                void navigate('/payment-terminals/new');
-              }}
-            />
-          )}
-        </div>
-      </div>
+      <ListPageHeader
+        title={t('paymentTerminals.title')}
+        subtitle={t('paymentTerminals.subtitle')}
+        actions={
+          <>
+            <ExportButton label={t('paymentTerminals.exportCsv')} onClick={handleExport} />
+            {canWrite && (
+              <CreateButton
+                label={t('paymentTerminals.create')}
+                onClick={() => {
+                  void navigate('/payment-terminals/new');
+                }}
+              />
+            )}
+          </>
+        }
+      />
 
       <Card>
         <CardContent className="p-4">
-          <div className="flex items-center gap-2 md:hidden">
-            <div className="min-w-0 flex-1">{searchInput}</div>
-            <FilterPopover activeCount={activeFilterCount} onClearAll={clearFilters}>
-              {filterControls}
-            </FilterPopover>
-          </div>
-          <div className="hidden grid-cols-4 gap-4 md:grid">
-            <div className="space-y-2">
-              <Label className="leading-6">{t('paymentTerminals.search')}</Label>
-              {searchInput}
-            </div>
-            {filterControls}
-          </div>
+          <ListFilterBar
+            search={searchInput}
+            searchLabel={t('paymentTerminals.search')}
+            filters={filterControls}
+            activeCount={activeFilterCount}
+            onClearAll={clearFilters}
+            gridClassName="md:grid-cols-4"
+          />
         </CardContent>
       </Card>
 

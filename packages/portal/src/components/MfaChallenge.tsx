@@ -11,7 +11,8 @@ import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { useToast } from '@/components/ui/toast';
 import { AuthLayout } from '@/components/AuthLayout';
 import { LiveStatus } from '@/components/LiveStatus';
@@ -34,8 +35,10 @@ import {
 import { passkeyErrorText, webauthnUnavailableReason } from '@/lib/webauthn';
 import { passkeyUnavailableKey, signInPasskeyContext } from '@/lib/passkey-unavailable';
 import type { Theme } from '@/lib/theme';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import type { PriceDisplay } from '@evtivity/lib/price-display';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FormField } from '@/components/ui/form-field';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 interface PortalMfaVerifyResponse {
   driver: {
@@ -227,29 +230,26 @@ export function MfaChallenge(): React.JSX.Element {
 
   return (
     <AuthLayout>
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.mfaTitle')}</h2>
-        {!noFactorHere && (
-          <p className="text-sm text-muted-foreground">
-            {passkey
+      <AuthCardHeader
+        title={t('auth.mfaTitle')}
+        subtitle={
+          noFactorHere
+            ? null
+            : passkey
               ? t('auth.passkeySubtitle')
               : recovery
                 ? t('auth.recoveryCodeSubtitle')
-                : t('auth.mfaSubtitle', { method: methodLabel })}
-          </p>
-        )}
+                : t('auth.mfaSubtitle', { method: methodLabel })
+        }
+      >
         {recovery && mfaPending?.mfaMethodDisabled === true && (
           <p className="mt-2 text-sm text-muted-foreground">
             {t('auth.mfaMethodSwitchedOff', { method: methodLabel })}
           </p>
         )}
-        {error != null && (
-          <p className="mt-2 text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        {error != null && <SaveError className="mt-2">{error}</SaveError>}
         <LiveStatus message={notice} className="mt-2" />
-      </CardHeader>
+      </AuthCardHeader>
       <CardContent className="space-y-4">
         {unavailableKey != null && (
           <Alert variant="info" data-testid="passkey-unavailable">
@@ -276,10 +276,12 @@ export function MfaChallenge(): React.JSX.Element {
             className="space-y-4"
           >
             {passkey ? null : recovery ? (
-              <div className="space-y-2">
-                <label htmlFor="mfaRecoveryCode" className="sr-only">
-                  {t('auth.recoveryCodeLabel')}
-                </label>
+              <FormField
+                id="mfaRecoveryCode"
+                label={t('auth.recoveryCodeLabel')}
+                as="custom"
+                labelClassName="sr-only"
+              >
                 <Input
                   id="mfaRecoveryCode"
                   value={recoveryCode}
@@ -293,19 +295,18 @@ export function MfaChallenge(): React.JSX.Element {
                   autoFocus
                   aria-invalid={showInputError}
                   aria-describedby={showInputError ? 'mfaInputError' : undefined}
-                  className={`text-center text-lg tracking-widest${showInputError ? ' border-destructive' : ''}`}
+                  className="text-center text-lg tracking-widest"
+                  invalid={showInputError}
                 />
-                {showInputError && (
-                  <p id="mfaInputError" className="text-sm text-destructive">
-                    {inputError}
-                  </p>
-                )}
-              </div>
+                {showInputError && <FieldError id="mfaInputError">{inputError}</FieldError>}
+              </FormField>
             ) : (
-              <div className="space-y-2">
-                <label htmlFor="mfaCode" className="sr-only">
-                  {t('auth.mfaCodeLabel')}
-                </label>
+              <FormField
+                id="mfaCode"
+                label={t('auth.mfaCodeLabel')}
+                as="custom"
+                labelClassName="sr-only"
+              >
                 <Input
                   id="mfaCode"
                   value={code}
@@ -318,24 +319,16 @@ export function MfaChallenge(): React.JSX.Element {
                   autoFocus
                   aria-invalid={showInputError}
                   aria-describedby={showInputError ? 'mfaInputError' : undefined}
-                  className={`text-center text-2xl tracking-widest${showInputError ? ' border-destructive' : ''}`}
+                  className="text-center text-2xl tracking-widest"
+                  invalid={showInputError}
                 />
-                {showInputError && (
-                  <p id="mfaInputError" className="text-sm text-destructive">
-                    {inputError}
-                  </p>
-                )}
-              </div>
+                {showInputError && <FieldError id="mfaInputError">{inputError}</FieldError>}
+              </FormField>
             )}
             <Button type="submit" size="lg" className="relative w-full" disabled={loading}>
-              {loading && (
-                <span className="absolute inset-0 flex items-center justify-center">
-                  <ButtonSpinner />
-                </span>
-              )}
-              <span className={loading ? 'invisible' : ''}>
+              <ButtonPendingLabel pending={loading}>
                 {passkey ? t('auth.usePasskey') : t('auth.mfaVerify')}
-              </span>
+              </ButtonPendingLabel>
             </Button>
             <div className="flex flex-col items-center gap-2">
               {primaryOffered && mode !== 'code' && (
@@ -380,13 +373,14 @@ export function MfaChallenge(): React.JSX.Element {
             {canResend && (
               <div className="flex justify-center">
                 <Button
+                  className="relative"
                   type="button"
                   variant="link"
                   size="sm"
                   onClick={() => void handleResend()}
                   disabled={resending}
                 >
-                  {resending ? t('auth.mfaResending') : t('auth.mfaResend')}
+                  <ButtonPendingLabel pending={resending}>{t('auth.mfaResend')}</ButtonPendingLabel>
                 </Button>
               </div>
             )}

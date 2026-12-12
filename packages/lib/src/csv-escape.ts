@@ -21,6 +21,7 @@ const FORMULA_PREFIXES = new Set(['=', '+', '-', '@', '\t', '\r']);
 const SPLIT_SEPARATORS = new Set([';', '\t']);
 const SPLIT_FORMULA_CHARS = new Set(['=', '+', '-', '@']);
 const WHITESPACE = /\s/;
+const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
 
 function neutraliseSplitFormulas(text: string): string {
   let out = '';
@@ -56,6 +57,10 @@ export function csvEscape(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'boolean') {
     // A number or boolean is never text a person typed: `-5` stays a number.
     str = String(value);
+  } else if (typeof value === 'string' && PLAIN_DECIMAL.test(value)) {
+    // A plain decimal such as a negative amount ("-23.80") can only read as that
+    // number, never as a formula, so it keeps its sign without a quote.
+    str = value;
   } else {
     // Every other value (strings, and objects, arrays or dates serialized as
     // JSON) is neutralized, so text inside a serialized value cannot start a

@@ -1,4 +1,4 @@
-FROM node:24-slim
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 # A registry connection reset (ECONNRESET) failed whole release builds; retry longer.
 ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
@@ -35,7 +35,8 @@ COPY packages/ocpi/ packages/ocpi/
 COPY scripts/lib/ scripts/lib/
 # The lib tests import the dependency manifests helper of the production images.
 COPY scripts/docker-dependency-manifests.mjs scripts/docker-dependency-manifests.d.mts scripts/
-RUN npx tsc -b --force packages/lib packages/database
+COPY scripts/tsc.mjs scripts/tsc.mjs
+RUN node scripts/tsc.mjs -b --force packages/lib packages/database
 
 EXPOSE 7104
 

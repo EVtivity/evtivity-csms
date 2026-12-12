@@ -14,7 +14,6 @@ import {
   type LoadLimitMethod,
 } from '@evtivity/lib/load-allocation';
 import type { StationLimitView } from './evse-limit-text';
-import { Badge } from '@/components/ui/badge';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
 import {
@@ -30,6 +29,7 @@ import {
   STATION_LIMIT_TONE_SHAPE,
   stationLimitTone,
 } from './station-limit-colors';
+import { SaveError } from '@/components/ui/field-error';
 
 /** A station of the load management reply, as the circuit station rows show it. */
 export interface CircuitStationStatus {
@@ -190,19 +190,17 @@ function CircuitStationRow({
               }
             />
             <span className="min-w-0 truncate font-medium">{station.stationId}</span>
-            <Badge variant={station.isOnline ? 'success' : 'outline'} className="shrink-0 text-xs">
-              {station.isOnline ? t('status.online') : t('status.offline')}
-            </Badge>
+            <StationOnlineBadge isOnline={station.isOnline} className="shrink-0" />
           </span>
         </button>
       </div>
       {unitsQuery.isError && (
-        <p
-          className="ml-7 text-xs text-destructive"
+        <SaveError
           data-testid={`circuit-station-units-error-${station.stationId}`}
+          className="ml-7"
         >
           {t('loadManagement.unitsLoadFailed')}
-        </p>
+        </SaveError>
       )}
       {(expanded || filtering) && units.length > 0 && (
         <ul className="ml-4" data-testid={`circuit-station-units-${station.stationId}`}>

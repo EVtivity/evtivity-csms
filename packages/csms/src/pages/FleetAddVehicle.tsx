@@ -3,13 +3,14 @@
 
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
-import { SearchInput } from '@/components/search-input';
+import { CreateButton } from '@/components/create-button';
+import { EntityCombobox } from '@/components/entity-combobox';
+import { EntityPickForm } from '@/components/entity-pick-form';
 import { api } from '@/lib/api';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { getErrorMessage } from '@/lib/error-message';
 
 interface SearchableVehicle {
@@ -22,24 +23,18 @@ interface SearchableVehicle {
   licensePlate: string | null;
 }
 
+function vehicleName(vehicle: SearchableVehicle): string {
+  return [vehicle.make, vehicle.model].filter((part) => part != null && part !== '').join(' ');
+}
+
 export function FleetAddVehicle(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const [vehicle, setVehicle] = useState<SearchableVehicle | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [mutatingId, setMutatingId] = useState<string | null>(null);
-
-  const { data: searchResults } = useQuery({
-    queryKey: ['fleets', id, 'vehicles', 'available', search],
-    queryFn: () =>
-      api.get<SearchableVehicle[]>(
-        `/v1/fleets/${id ?? ''}/vehicles/available?search=${search}&limit=10`,
-      ),
-    enabled: search.length > 0,
-  });
-
+  // Adding a vehicle adds its driver to the fleet, with every vehicle of that driver.
   const addDriverMutation = useMutation({
     mutationFn: (driverId: string) => api.post(`/v1/fleets/${id ?? ''}/drivers`, { driverId }),
     onSuccess: () => {
@@ -47,67 +42,63 @@ export function FleetAddVehicle(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'vehicles'] });
       void navigate(`/fleets/${id ?? ''}?tab=vehicles`);
     },
-    onSettled: () => {
-      setMutatingId(null);
-    },
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/fleets/${id ?? ''}?tab=vehicles`} />
-        <h1 className="text-2xl md:text-3xl font-bold">{t('fleets.addVehicle')}</h1>
-      </div>
-
+    <DetailPage backTo={`/fleets/${id ?? ''}?tab=vehicles`} title={t('fleets.addVehicle')}>
       <Card>
-        <CardContent className="pt-6 space-y-4">
-          <SearchInput
-            value={search}
-            onDebouncedChange={setSearch}
-            placeholder={t('fleets.searchVehiclesPlaceholder')}
-            className="w-full"
-          />
-
-          {addDriverMutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(addDriverMutation.error, t)}
-            </p>
-          )}
-
-          <div className="space-y-1">
-            {search.length > 0 && searchResults != null && searchResults.length > 0
-              ? searchResults.map((vehicle) => (
-                  <button
-                    key={vehicle.id}
-                    type="button"
-                    className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    onClick={() => {
-                      setMutatingId(vehicle.id);
-                      addDriverMutation.mutate(vehicle.driverId);
-                    }}
-                    disabled={addDriverMutation.isPending}
-                  >
-                    {mutatingId === vehicle.id && addDriverMutation.isPending && <ButtonSpinner />}
-                    <span>
-                      {vehicle.make} {vehicle.model}
-                    </span>
-                    {vehicle.year != null && (
-                      <span className="text-muted-foreground">{vehicle.year}</span>
+        <CardContent className="pt-6">
+          <EntityPickForm
+            id="fleet-add-vehicle"
+            label={t('vehicles.vehicle')}
+            picked={vehicle != null}
+            onSubmit={() => {
+              if (vehicle != null) addDriverMutation.mutate(vehicle.driverId);
+            }}
+            action={
+              <CreateButton
+                type="submit"
+                label={t('fleets.addVehicle')}
+                pending={addDriverMutation.isPending}
+              />
+            }
+            error={
+              addDriverMutation.isError ? getErrorMessage(addDriverMutation.error, t) : undefined
+            }
+          >
+            {(field) => (
+              <EntityCombobox<SearchableVehicle>
+                id={field.id}
+                invalid={field.invalid}
+                aria-describedby={field['aria-describedby']}
+                value={vehicle?.id ?? ''}
+                valueLabel={vehicle == null ? null : vehicleName(vehicle)}
+                onChange={(_vehicleId, next) => {
+                  setVehicle(next);
+                  addDriverMutation.reset();
+                }}
+                placeholder={t('fleets.searchVehiclesPlaceholder')}
+                queryKey="fleets"
+                listPath={`/v1/fleets/${id ?? ''}/vehicles/available`}
+                listResponse="array"
+                getLabel={vehicleName}
+                renderItem={(item) => (
+                  <>
+                    <span className="font-medium">{vehicleName(item)}</span>
+                    {item.year != null && (
+                      <span className="ml-2 text-muted-foreground">{item.year}</span>
                     )}
-                    {vehicle.licensePlate != null && (
-                      <span className="text-muted-foreground">{vehicle.licensePlate}</span>
+                    {item.licensePlate != null && (
+                      <span className="ml-2 text-muted-foreground">{item.licensePlate}</span>
                     )}
-                    <span className="text-muted-foreground ml-auto">{vehicle.driverName}</span>
-                  </button>
-                ))
-              : search.length > 0 && (
-                  <p className="px-3 py-2 text-sm text-muted-foreground">
-                    {t('fleets.noVehicleResults')}
-                  </p>
+                    <span className="ml-2 text-muted-foreground">{item.driverName}</span>
+                  </>
                 )}
-          </div>
+              />
+            )}
+          </EntityPickForm>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

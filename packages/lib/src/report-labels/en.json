@@ -242,5 +242,104 @@
     },
     "noPricingGroup": "No Pricing Group",
     "noTariff": "No Tariff"
+  },
+  "finance": {
+    "sheets": {
+      "invoices": "Invoices",
+      "outstandingInvoices": "Outstanding Invoices",
+      "invoiceRevenue": "Invoice Revenue",
+      "invoiceTax": "Invoice Tax",
+      "receivedPayments": "Received Payments",
+      "refunds": "Refunds"
+    },
+    "columns": {
+      "invoiceNumber": "Number",
+      "kind": "Kind",
+      "status": "Status",
+      "paymentState": "Payment State",
+      "issued": "Issued",
+      "due": "Due",
+      "daysPastDue": "Days Past Due",
+      "recipientType": "Recipient Type",
+      "recipient": "Recipient",
+      "driver": "Driver",
+      "fleet": "Fleet",
+      "periodStart": "Billing Period Start",
+      "periodEnd": "Billing Period End",
+      "net": "Net",
+      "tax": "Tax",
+      "gross": "Gross",
+      "paid": "Paid",
+      "outstanding": "Outstanding",
+      "currency": "Currency",
+      "paymentMethod": "Payment Method",
+      "creditsInvoice": "Credits Invoice",
+      "month": "Month",
+      "billingPeriod": "Billing Period",
+      "credited": "Credited",
+      "received": "Received",
+      "taxRate": "Tax Rate (%)",
+      "invoiceCount": "Invoices",
+      "receivedOn": "Received On",
+      "amount": "Amount",
+      "allocated": "Allocated",
+      "unallocated": "Unallocated",
+      "refunded": "Refunded",
+      "method": "Method",
+      "reference": "Reference",
+      "payer": "Payer",
+      "allocatedInvoices": "Allocated Invoices",
+      "reversed": "Reversed On",
+      "reversalReason": "Reversal Reason",
+      "note": "Note",
+      "date": "Date",
+      "source": "Source",
+      "state": "State",
+      "provider": "Provider",
+      "session": "Session",
+      "receivedPayment": "Received Payment",
+      "invoice": "Invoice"
+    },
+    "kinds": {
+      "invoice": "Invoice",
+      "credit_note": "Credit Note"
+    },
+    "statuses": {
+      "draft": "Draft",
+      "issued": "Issued",
+      "paid": "Paid",
+      "void": "Void",
+      "credited": "Credited"
+    },
+    "paymentStates": {
+      "unpaid": "Unpaid",
+      "partially_paid": "Partially Paid",
+      "paid": "Paid",
+      "overdue": "Overdue"
+    },
+    "recipientTypes": {
+      "driver": "Driver",
+      "fleet": "Fleet",
+      "member": "Fleet Member"
+    },
+    "methods": {
+      "bank_transfer": "Bank Transfer",
+      "cash": "Cash",
+      "direct_debit": "Direct Debit",
+      "card_external": "Credit Card (Outside EVtivity)",
+      "provider": "Payment Provider",
+      "other": "Other",
+      "mixed": "Mixed"
+    },
+    "refundSources": {
+      "provider": "Payment Provider",
+      "recorded": "Recorded"
+    },
+    "refundStates": {
+      "pending": "Pending",
+      "succeeded": "Succeeded",
+      "failed": "Failed"
+    },
+    "total": "Total"
   }
 }

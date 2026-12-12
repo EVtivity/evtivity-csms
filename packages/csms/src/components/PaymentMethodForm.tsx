@@ -12,6 +12,7 @@ import { ProviderHost } from '@/payments/ProviderHost';
 import { startSetup } from '@/payments/api';
 import { createCardSetupSteps, type CardSetupSteps } from '@/payments/setup-attempt';
 import type { SetupSession } from '@/payments/types';
+import { SaveError } from '@/components/ui/field-error';
 
 interface PaymentMethodFormProps {
   driverId: string;
@@ -51,11 +52,11 @@ export function PaymentMethodForm({
   if (error != null) {
     return (
       <div className="space-y-4">
-        <p className="text-sm text-destructive">
+        <SaveError>
           {getApiErrorCode(error.cause) === 'PAYMENT_PROVIDER_NOT_CONFIGURED'
             ? t('payments.providerNotConfigured')
             : getErrorMessage(error.cause, t, 'payments.setupFailed')}
-        </p>
+        </SaveError>
         <div className="flex justify-end gap-2">
           <Button
             onClick={() => {

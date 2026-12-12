@@ -29,8 +29,14 @@ import { useDriverTimezone } from '@/lib/timezone';
 import { MFA_STATUS_KEY, PASSKEYS_KEY, type PortalMfaStatus } from '@/lib/mfa-status';
 import { passkeyDefaultNameKey, passkeyErrorText, webauthnUnavailableReason } from '@/lib/webauthn';
 import { RecoveryCodesDisplay } from './RecoveryCodesDisplay';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { CardSection } from '@/components/ui/card-section';
+import { CancelButton } from '@/components/cancel-button';
+import { StatusMessage } from '@/components/saved-message';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** GET /v1/portal/driver/webauthn. */
 export interface PasskeyCredential {
@@ -82,8 +88,6 @@ function nameError(
   if (trimmed === '') return t('validation.required');
   return trimmed.length > NAME_MAX ? t('passkeys.nameTooLong') : null;
 }
-
-const LABEL_CLASS = 'block text-sm font-medium leading-6';
 
 /**
  * Proof, then the browser prompt, then the registration. The credential gets
@@ -144,7 +148,6 @@ function AddPasskeyPanel({
   return (
     <form
       noValidate
-      className="space-y-4 rounded-lg border p-4"
       onSubmit={(e) => {
         e.preventDefault();
         setHasSubmitted(true);
@@ -152,32 +155,28 @@ function AddPasskeyPanel({
         void register();
       }}
     >
-      <p className="text-sm text-muted-foreground">{t('passkeys.addHint')}</p>
-      {needsProof && (
-        <FactorProofField
-          idPrefix="passkey-proof"
-          kinds={proofKinds}
-          codeMethod={codeMethod}
-          description={t('factorProof.addFactorHint')}
-          onChange={setProof}
-          rejection={rejection}
-          showMissing={hasSubmitted}
-        />
-      )}
-      <LiveStatus message={notice} />
-      {error !== '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={pending}>
-          {pending ? t('passkeys.waiting') : t('passkeys.continue')}
-        </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
-          {t('common.cancel')}
-        </Button>
-      </div>
+      <CardSection className="space-y-4">
+        <p className="text-sm text-muted-foreground">{t('passkeys.addHint')}</p>
+        {needsProof && (
+          <FactorProofField
+            idPrefix="passkey-proof"
+            kinds={proofKinds}
+            codeMethod={codeMethod}
+            description={t('factorProof.addFactorHint')}
+            onChange={setProof}
+            rejection={rejection}
+            showMissing={hasSubmitted}
+          />
+        )}
+        <LiveStatus message={notice} />
+        {error !== '' && <SaveError>{error}</SaveError>}
+        <div className="flex flex-wrap gap-2">
+          <Button className="relative" type="submit" disabled={pending}>
+            <ButtonPendingLabel pending={pending}>{t('passkeys.continue')}</ButtonPendingLabel>
+          </Button>
+          <CancelButton onClick={onCancel} />
+        </div>
+      </CardSection>
     </form>
   );
 }
@@ -211,7 +210,6 @@ function NamePasskeyForm({
   return (
     <form
       noValidate
-      className="space-y-4 rounded-lg border p-4"
       onSubmit={(e) => {
         e.preventDefault();
         setHasSubmitted(true);
@@ -224,47 +222,35 @@ function NamePasskeyForm({
         mutation.mutate(name.trim());
       }}
     >
-      <p className="text-sm text-success" role="status">
-        {t('passkeys.added')}
-      </p>
-      <div className="space-y-2">
-        <label htmlFor="passkey-new-name" className={LABEL_CLASS}>
-          {t('passkeys.nameLabel')}
-        </label>
-        <Input
+      <CardSection className="space-y-4">
+        <StatusMessage tone="success">{t('passkeys.added')}</StatusMessage>
+        <FormField
           id="passkey-new-name"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            mutation.reset();
-          }}
-          className={hasSubmitted && invalid != null ? 'border-destructive' : ''}
-        />
-        <p className="text-xs text-muted-foreground">{t('passkeys.nameHint')}</p>
-        {hasSubmitted && invalid != null && (
-          <p className="text-sm text-destructive" role="alert">
-            {invalid}
-          </p>
+          label={t('passkeys.nameLabel')}
+          help={t('passkeys.nameHint')}
+          error={hasSubmitted && invalid != null ? invalid : undefined}
+        >
+          <Input
+            id="passkey-new-name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              mutation.reset();
+            }}
+          />
+        </FormField>
+        {mutation.isError && (
+          <SaveError>{getErrorMessage(mutation.error, t, 'passkeys.renameFailed')}</SaveError>
         )}
-      </div>
-      {mutation.isError && (
-        <p className="text-sm text-destructive" role="alert">
-          {getErrorMessage(mutation.error, t, 'passkeys.renameFailed')}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={mutation.isPending} className="relative">
-          {mutation.isPending && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </span>
-          )}
-          <span className={mutation.isPending ? 'invisible' : ''}>{t('common.save')}</span>
-        </Button>
-        <Button type="button" variant="outline" onClick={onDone}>
-          {t('passkeys.keepName')}
-        </Button>
-      </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={mutation.isPending} className="relative">
+            <ButtonPendingLabel pending={mutation.isPending}>{t('common.save')}</ButtonPendingLabel>
+          </Button>
+          <Button type="button" variant="outline" onClick={onDone}>
+            {t('passkeys.keepName')}
+          </Button>
+        </div>
+      </CardSection>
     </form>
   );
 }
@@ -346,7 +332,7 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
   return (
     <div className="space-y-4 border-t pt-4" data-testid="account-passkeys">
       <div className="space-y-1">
-        <h3 className="text-sm font-semibold">{t('passkeys.title')}</h3>
+        <SectionHeading title={t('passkeys.title')} />
         <p className="text-sm text-muted-foreground">
           {t(
             status.passkeyLoginEnabled === true
@@ -494,10 +480,7 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
           return false;
         }}
       >
-        <div className="space-y-2">
-          <label htmlFor="passkey-rename" className={LABEL_CLASS}>
-            {t('passkeys.nameLabel')}
-          </label>
+        <FormField id="passkey-rename" label={t('passkeys.nameLabel')} as="custom">
           <Input
             id="passkey-rename"
             value={renameValue}
@@ -505,19 +488,15 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
               setRenameValue(e.target.value);
               renameMutation.reset();
             }}
-            className={renameSubmitted && renameInvalid != null ? 'border-destructive' : ''}
+            invalid={renameSubmitted && renameInvalid != null}
           />
-          {renameSubmitted && renameInvalid != null && (
-            <p className="text-sm text-destructive" role="alert">
-              {renameInvalid}
-            </p>
-          )}
+          {renameSubmitted && renameInvalid != null && <SaveError>{renameInvalid}</SaveError>}
           {renameMutation.isError && (
-            <p className="text-sm text-destructive" role="alert">
+            <SaveError>
               {getErrorMessage(renameMutation.error, t, 'passkeys.renameFailed')}
-            </p>
+            </SaveError>
           )}
-        </div>
+        </FormField>
       </ConfirmDialog>
       <ConfirmDialog
         open={removeTarget != null}
@@ -559,9 +538,7 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
           />
         </div>
         {removeMutation.isError && (
-          <p className="text-sm text-destructive" role="alert">
-            {getErrorMessage(removeMutation.error, t, 'passkeys.removeFailed')}
-          </p>
+          <SaveError>{getErrorMessage(removeMutation.error, t, 'passkeys.removeFailed')}</SaveError>
         )}
       </ConfirmDialog>
     </div>

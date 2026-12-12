@@ -37,8 +37,8 @@ const { getUserSiteIds, subscribe, unsubscribe, handlers } = vi.hoisted(() => {
 // holds a read permission and payments:read unless a test says otherwise.
 const { getUserPermissions } = vi.hoisted(() => ({
   getUserPermissions: vi.fn((_userId: string) =>
-    // token.* events need drivers:read.
-    Promise.resolve(['stations:read', 'payments:read', 'drivers:read']),
+    // token.* events need tokens:read.
+    Promise.resolve(['stations:read', 'payments:read', 'drivers:read', 'tokens:read']),
   ),
 }));
 vi.mock('../middleware/rbac.js', async (importOriginal) => ({
@@ -53,7 +53,11 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
 }));
 
 import { registerAuth } from '../plugins/auth.js';
-import { resetFleetScopeMock, setMockUserAccess } from './helpers/fleet-scope-mock.js';
+import {
+  resetFleetScopeMock,
+  setMockFinanceUser,
+  setMockUserAccess,
+} from './helpers/fleet-scope-mock.js';
 import { getUserSessionState } from '../lib/user-active.js';
 import { startCacheInvalidateListener } from '../services/cache-invalidate-listener.js';
 import {
@@ -324,6 +328,30 @@ describe('event stream fan-out', () => {
     );
   });
 
+  it('cuts a Finance Manager stream to the finance allow-list, even with a stale station row', async () => {
+    getUserSiteIds.mockResolvedValue(null);
+    setMockFinanceUser('usr_fin');
+    getUserPermissions.mockImplementation((userId: string) =>
+      Promise.resolve(
+        userId === 'usr_fin' ? ['stations:read', 'invoices:read'] : ['stations:read'],
+      ),
+    );
+    const finance = await openStream(port, app.jwt.sign({ userId: 'usr_fin', roleId: 'rol_5' }));
+    const operator = await openStream(port, app.jwt.sign({ userId: 'usr_op', roleId: 'rol_1' }));
+    const handler = handlers[0]!;
+    handler(JSON.stringify({ type: 'station.status', stationId: 'stn_1', n: 1 }));
+    handler(JSON.stringify({ type: 'ai.x', n: 9 }));
+    await finance.waitFor('"n":9');
+    await operator.waitFor('"n":9');
+    expect(operator.chunks.join('')).toContain('"type":"station.status"');
+    expect(finance.chunks.join('')).not.toContain('"type":"station.status"');
+    finance.req.destroy();
+    operator.req.destroy();
+    getUserPermissions.mockImplementation(() =>
+      Promise.resolve(['stations:read', 'payments:read']),
+    );
+  });
+
   it('refuses a deactivated operator with ACCOUNT_DEACTIVATED', async () => {
     vi.mocked(getUserSessionState).mockResolvedValueOnce({ active: false, sessionVersion: 0 });
     const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
@@ -452,7 +480,9 @@ describe('event types follow the read permission', () => {
     expect(eventReadPermission('supportCase.newMessage')).toBe('support:read');
     expect(eventReadPermission('reservation.changed')).toBe('reservations:read');
     expect(eventReadPermission('driver.updated')).toBe('drivers:read');
-    expect(eventReadPermission('invoice.Sent')).toBe('payments:read');
+    expect(eventReadPermission('invoice.Sent')).toBe('invoices:read');
+    expect(eventReadPermission('token.changed')).toBe('tokens:read');
+    expect(eventReadPermission('authorize.attempt')).toBe('tokens:read');
     expect(eventReadPermission('station.status')).toBe('stations:read');
     expect(eventReadPermission('ocpp.health')).toBe('stations:read');
     // Payment events reach every client, without their reasons (eventForClient).

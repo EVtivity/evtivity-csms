@@ -4,7 +4,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { MessageSquare, RefreshCw, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { MessageSquare, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import {
   INSIGHT_FEEDBACK_REASON_MAX_LENGTH,
   isVisibleInsightStatus,
@@ -14,14 +14,13 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { IconBadge } from '@/components/ui/icon-badge';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useHasPermission } from '@/lib/auth';
 import { insightStatusVariant } from '@/lib/status-variants';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { formatDateTime, formatRelativeTime, useUserTimezone } from '@/lib/timezone';
 import { formatDurationMinutes } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
@@ -37,8 +36,11 @@ import {
   useInsightFeedback,
   useRegenerateInsight,
 } from './insight-api';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { INSIGHT_ICONS, insightHeadline } from './insight-display';
+import { RefreshButton } from '@/components/refresh-button';
+import { HelpTip } from '@/components/ui/help-tip';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { SaveError } from '@/components/ui/field-error';
 
 interface InsightCardProps {
   insight: AiInsightView;
@@ -142,18 +144,15 @@ export function InsightCard({
 
   const regenerateButton =
     canWrite && canRegenerate && (brief || insight.status === 'resolved') ? (
-      <Button
-        type="button"
-        variant="outline"
+      <RefreshButton
+        label={t('aiInsights.regenerate')}
         disabled={busy}
-        data-testid="ai-insight-regenerate"
+        isPending={regenerate.isPending}
+        testId="ai-insight-regenerate"
         onClick={() => {
           regenerate.mutate({ id: insight.id });
         }}
-      >
-        {regenerate.isPending ? <ButtonSpinner /> : <RefreshCw className="h-4 w-4" />}
-        {t('aiInsights.regenerate')}
-      </Button>
+      />
     ) : null;
 
   // One vote per user: pressing the chosen thumb again removes the vote.
@@ -304,7 +303,7 @@ export function InsightCard({
           className="space-y-3 border-t pt-4"
         >
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h3 className="text-sm font-semibold">{t('aiInsights.fixesLabel')}</h3>
+            <SectionHeading title={t('aiInsights.fixesLabel')} />
             {insight.status === 'pending' && insight.action != null && (
               <span
                 className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground"
@@ -313,7 +312,7 @@ export function InsightCard({
                 {t('aiInsights.action.expiresAt', {
                   time: formatDateTime(insight.action.expiresAt, timezone),
                 })}
-                <InfoTooltip
+                <HelpTip
                   content={<div className="max-w-64">{t('aiInsights.action.expiresInfo')}</div>}
                 />
               </span>
@@ -385,8 +384,7 @@ export function InsightCard({
       {showWrongPanel && (
         <div className="space-y-3 border-t pt-4" data-testid="ai-insight-wrong-panel">
           <p className="text-muted-foreground">{t('aiInsights.feedback.wrongPrompt')}</p>
-          <div className="space-y-2">
-            <Label htmlFor={reasonId}>{t('aiInsights.feedback.reasonLabel')}</Label>
+          <FormField id={reasonId} label={t('aiInsights.feedback.reasonLabel')} as="custom">
             <Textarea
               id={reasonId}
               value={reason}
@@ -402,7 +400,7 @@ export function InsightCard({
             <p id={`${reasonId}-hint`} className="text-xs text-muted-foreground">
               {t('aiInsights.feedback.reasonHint')}
             </p>
-          </div>
+          </FormField>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
@@ -414,16 +412,13 @@ export function InsightCard({
               {t('aiInsights.feedback.saveReason')}
             </Button>
             {canRegenerate && (
-              <Button
-                type="button"
-                variant="outline"
+              <RefreshButton
+                label={t('aiInsights.regenerate')}
                 disabled={busy}
-                data-testid="ai-insight-wrong-regenerate"
+                isPending={regenerate.isPending}
+                testId="ai-insight-wrong-regenerate"
                 onClick={regenerateWithNote}
-              >
-                {regenerate.isPending ? <ButtonSpinner /> : <RefreshCw className="h-4 w-4" />}
-                {t('aiInsights.regenerate')}
-              </Button>
+              />
             )}
             {canDismiss && (
               <Button
@@ -448,11 +443,7 @@ export function InsightCard({
         </div>
       )}
 
-      {actionError != null && (
-        <p role="alert" className="text-destructive">
-          {aiRequestErrorText(actionError, t)}
-        </p>
-      )}
+      {actionError != null && <SaveError>{aiRequestErrorText(actionError, t)}</SaveError>}
       {regenerate.isSuccess && (
         <p className="text-muted-foreground">{t('aiInsights.regenerateQueued')}</p>
       )}

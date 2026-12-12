@@ -324,7 +324,7 @@ const insightSchema = z
       .string()
       .nullable()
       .describe(
-        'idToken of that token, for display; null without drivers:read or when the token no longer exists',
+        'idToken of that token, for display; null without tokens:read or when the token no longer exists',
       ),
     feedback: z
       .object({
@@ -487,6 +487,7 @@ interface RecordNames {
   attempts: Map<number, { tokenId: string | null; driverId: string | null }>;
   /** Filled only for callers with `drivers:read`. */
   drivers: Map<string, string>;
+  /** Filled only for callers with `tokens:read`. */
   tokens: Map<string, string>;
 }
 
@@ -498,12 +499,14 @@ function distinct<T>(values: readonly (T | null | undefined)[]): T[] {
  * Display labels of the records the insights name: station (OCPP identity),
  * site, reservation (OCPP reservation id), and the driver and token of a
  * reservation or authorization insight. Driver names and idTokens are
- * personal data, so they are read only for callers with `drivers:read`; a
+ * personal data, so they are read only for callers with `drivers:read` (names)
+ * and `tokens:read` (idTokens); a
  * record that no longer exists has no label and the CSMS shows its plain id.
  */
 async function recordNames(
   rows: readonly AiInsightRow[],
   canReadDrivers: boolean,
+  canReadTokens: boolean,
 ): Promise<RecordNames> {
   const stationIds = distinct(rows.map((r) => r.stationId));
   const siteIds = distinct(rows.map((r) => r.siteId));
@@ -543,7 +546,7 @@ async function recordNames(
   const driverIds = canReadDrivers
     ? distinct([...reservationRows.map((r) => r.driverId), ...attemptRows.map((r) => r.driverId)])
     : [];
-  const tokenIds = canReadDrivers ? distinct(attemptRows.map((r) => r.tokenId)) : [];
+  const tokenIds = canReadTokens ? distinct(attemptRows.map((r) => r.tokenId)) : [];
   const [driverRows, tokenRows] = await Promise.all([
     driverIds.length === 0
       ? []
@@ -636,11 +639,12 @@ async function toView(
   request: FastifyRequest,
 ): Promise<Record<string, unknown>[]> {
   const canReadDrivers = await requestHasPermission(request, 'drivers:read');
+  const canReadTokens = await requestHasPermission(request, 'tokens:read');
   const { userId } = request.user as JwtPayload;
   const [texts, stale, names, actions] = await Promise.all([
     insightTexts(rows, language),
     staleFlags(rows),
-    recordNames(rows, canReadDrivers),
+    recordNames(rows, canReadDrivers, canReadTokens),
     actionViews(rows),
   ]);
   return rows.map((row) => {

@@ -35,6 +35,8 @@ import {
   type TreeNode,
   readingTtlGivesNoCredit,
 } from './load-management-types';
+import { InfoNote } from '@/components/ui/info-note';
+import { SaveError } from '@/components/ui/field-error';
 
 interface EnergyAssetsCardProps {
   siteId: string;
@@ -175,11 +177,11 @@ export function EnergyAssetsCard({
                         )
                       )}
                       {readingTtlGivesNoCredit(asset.telemetry, asset.readingTtlSeconds) && (
-                        <p className="text-xs text-warning-text">
+                        <InfoNote tone="warning">
                           {t('loadManagement.readingTtlNoCredit', {
                             seconds: ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS,
                           })}
-                        </p>
+                        </InfoNote>
                       )}
                     </div>
                   </TableCell>
@@ -277,9 +279,9 @@ export function EnergyAssetsCard({
             isPending={deleteMutation.isPending}
           >
             {deleteMutation.isError && (
-              <p className="text-sm text-destructive">
+              <SaveError>
                 {getErrorMessage(deleteMutation.error, t, 'loadManagement.saveFailed')}
-              </p>
+              </SaveError>
             )}
           </ConfirmDialog>
         </>

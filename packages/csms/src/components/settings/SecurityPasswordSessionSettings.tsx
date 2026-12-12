@@ -17,15 +17,17 @@ import {
   normalizeSessionLifetimes,
 } from '@evtivity/lib/session-lifetimes';
 import { SaveButton } from '@/components/save-button';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
+import { ErrorState } from '@/components/ui/content-state';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface CardProps {
   settings: Record<string, unknown> | undefined;
@@ -139,8 +141,15 @@ function PasswordPolicyCard({ settings, canWrite }: CardProps): React.JSX.Elemen
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="password-min-length">{t('settings.passwordSessions.minLength')}</Label>
+          <FormField
+            id="password-min-length"
+            label={t('settings.passwordSessions.minLength')}
+            help={t('settings.passwordSessions.minLengthHint', {
+              min: PASSWORD_MIN_LENGTH_FLOOR,
+              max: PASSWORD_MIN_LENGTH_CEILING,
+            })}
+            error={minLengthError != null ? minLengthError : undefined}
+          >
             <Input
               id="password-min-length"
               type="number"
@@ -150,53 +159,32 @@ function PasswordPolicyCard({ settings, canWrite }: CardProps): React.JSX.Elemen
               onChange={(e) => {
                 markChanged({ minLength: parseNumber(e.target.value) });
               }}
-              aria-invalid={minLengthError != null}
-              aria-describedby="password-min-length-hint"
-              className={minLengthError != null ? 'border-destructive' : ''}
             />
-            <p id="password-min-length-hint" className="text-xs text-muted-foreground">
-              {t('settings.passwordSessions.minLengthHint', {
-                min: PASSWORD_MIN_LENGTH_FLOOR,
-                max: PASSWORD_MIN_LENGTH_CEILING,
-              })}
-            </p>
-            {minLengthError != null && <p className="text-sm text-destructive">{minLengthError}</p>}
-          </div>
+          </FormField>
 
           {REQUIRE_RULES.map((rule) => (
-            <div
+            <SettingToggleRow
               key={rule}
-              className="flex items-center justify-between gap-4 rounded-lg border p-4"
-            >
-              <div className="space-y-0.5">
-                <Label htmlFor={`password-${rule}`} className="leading-6">
-                  {t(`settings.passwordSessions.${rule}`)}
-                </Label>
-                {rule === 'requireSymbol' && (
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.passwordSessions.requireSymbolHint')}
-                  </p>
-                )}
-              </div>
-              <ConfirmToggle
-                id={`password-${rule}`}
-                aria-label={t(`settings.passwordSessions.${rule}`)}
-                label={t(`settings.passwordSessions.${rule}`)}
-                offDescription={t('settings.passwordSessions.passwordsNote')}
-                size="lg"
-                disabled={!canWrite}
-                checked={values[rule]}
-                onCheckedChange={(checked) => {
-                  markChanged({ [rule]: checked });
-                }}
-              />
-            </div>
+              id={`password-${rule}`}
+              label={t(`settings.passwordSessions.${rule}`)}
+              description={
+                rule === 'requireSymbol'
+                  ? t('settings.passwordSessions.requireSymbolHint')
+                  : undefined
+              }
+              offDescription={t('settings.passwordSessions.passwordsNote')}
+              disabled={!canWrite}
+              checked={values[rule]}
+              onCheckedChange={(checked) => {
+                markChanged({ [rule]: checked });
+              }}
+            />
           ))}
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'settings.passwordSessions.saveFailed')}
-            </p>
+            </SaveError>
           )}
           {canWrite && (
             <div className="flex items-center justify-end gap-4">
@@ -288,23 +276,23 @@ function SessionLifetimesCard({ settings, canWrite }: CardProps): React.JSX.Elem
                     }}
                     aria-invalid={error != null}
                     aria-describedby={`${id}-hint`}
-                    className={error != null ? 'border-destructive' : ''}
+                    invalid={error != null}
                   />
                   <p id={`${id}-hint`} className="text-xs text-muted-foreground">
                     {unit === 'minutes'
                       ? t('settings.passwordSessions.accessHint', { min, max })
                       : t('settings.passwordSessions.refreshHint', { min, max })}
                   </p>
-                  {error != null && <p className="text-sm text-destructive">{error}</p>}
+                  {error != null && <FieldError>{error}</FieldError>}
                 </div>
               );
             })}
           </div>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'settings.passwordSessions.saveFailed')}
-            </p>
+            </SaveError>
           )}
           {canWrite && (
             <div className="flex items-center justify-end gap-4">
@@ -336,13 +324,8 @@ export function SecurityPasswordSessionSettings({
       <p className="text-sm text-muted-foreground">{t('settings.passwordSessions.description')}</p>
       {loadFailed && settings == null ? (
         <Card data-testid="password-session-load-error">
-          <CardContent className="flex flex-col items-center gap-3 pt-6">
-            <p className="text-center text-sm text-destructive">{t('common.loadError')}</p>
-            {onRetry != null && (
-              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-                {t('common.retry')}
-              </Button>
-            )}
+          <CardContent>
+            <ErrorState onRetry={onRetry} />
           </CardContent>
         </Card>
       ) : (

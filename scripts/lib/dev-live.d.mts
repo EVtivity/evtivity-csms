@@ -2,6 +2,7 @@
 
 export function tsxWatchArgs(entry: string, stampPath: string): string[];
 export function tscBuildArgs(packages: string[]): string[];
+export function tscBuildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 export function createBuildScheduler(options: {
   build: () => Promise<boolean>;
   onBuilt: () => void | Promise<void>;

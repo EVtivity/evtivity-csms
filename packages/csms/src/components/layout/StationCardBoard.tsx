@@ -13,7 +13,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Maximize, Minus, Plus } from 'lucide-react';
+import { Maximize } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PlacedStationCard, type LayoutStation } from './StationCard';
 import type { CardLayout } from './site-layout-2d-placement';
@@ -34,6 +34,8 @@ import {
   type WheelSource,
 } from './site-layout-pointer-nav';
 import { navKeyOf } from './site-layout-keyboard-nav';
+import { AddIconButton } from '@/components/add-icon-button';
+import { MinusIconButton } from '@/components/minus-icon-button';
 
 /** The layer transform of a board view. */
 function layerTransform(v: BoardView): string {
@@ -371,32 +373,22 @@ export function StationCardBoard({
         {cardElements}
       </div>
       <div className="absolute right-2 top-2 flex gap-1">
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          aria-label={t('sites.layoutView.board2d.zoomIn')}
+        <AddIconButton
           title={t('sites.layoutView.board2d.zoomIn')}
-          data-testid="site-layout-2d-zoom-in"
+          size="sm"
+          testId="site-layout-2d-zoom-in"
           onClick={() => {
             zoomBy(ZOOM_STEP);
           }}
-        >
-          <Plus aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          aria-label={t('sites.layoutView.board2d.zoomOut')}
+        />
+        <MinusIconButton
           title={t('sites.layoutView.board2d.zoomOut')}
-          data-testid="site-layout-2d-zoom-out"
+          size="sm"
+          testId="site-layout-2d-zoom-out"
           onClick={() => {
             zoomBy(1 / ZOOM_STEP);
           }}
-        >
-          <Minus aria-hidden="true" />
-        </Button>
+        />
         <Button
           type="button"
           variant="outline"

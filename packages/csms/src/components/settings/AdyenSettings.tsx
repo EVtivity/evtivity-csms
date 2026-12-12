@@ -28,9 +28,11 @@ import {
 } from './PaymentWebhookSetup';
 import { providerErrorMessage } from './payment-provider-errors';
 import { StoredSecretInput } from './StoredSecretInput';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
-import { SavedMessage } from '@/components/saved-message';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export const ADYEN_WEBHOOK_PATH = '/v1/webhooks/payments/adyen';
 
@@ -218,13 +220,13 @@ function AdyenWebhookCard({
         />
         {lastTest != null &&
           (lastTest.status === 'success' ? (
-            <p className="text-sm text-success">
+            <StatusMessage tone="success">
               {t('settings.adyenWebhookTestSuccess', { code: lastTest.responseCode ?? '-' })}
-            </p>
+            </StatusMessage>
           ) : (
-            <p className="text-sm text-destructive">
+            <StatusMessage tone="error">
               {t('settings.adyenWebhookTestFailed', { code: lastTest.responseCode ?? '-' })}
-            </p>
+            </StatusMessage>
           ))}
         <div className="space-y-3">
           {webhook.isLoading ? (
@@ -234,9 +236,10 @@ function AdyenWebhookCard({
               {t('settings.adyenWebhookNotConfigured')}
             </p>
           ) : webhook.isError ? (
-            <p className="text-sm text-destructive">
-              {t('settings.adyenWebhookLoadFailed')} {providerErrorMessage(webhook.error, t)}
-            </p>
+            <FieldError>
+              {t('settings.adyenWebhookLoadFailed')}
+              {providerErrorMessage(webhook.error, t)}
+            </FieldError>
           ) : webhook.data != null ? (
             <>
               <WebhookEndpointsTable
@@ -380,10 +383,7 @@ export function AdyenSettings(): React.JSX.Element {
             <AdyenAvailability />
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="adyen-merchant-account" className="leading-6">
-                  {t('settings.adyenMerchantAccount')}
-                </Label>
+              <FormField id="adyen-merchant-account" label={t('settings.adyenMerchantAccount')}>
                 <Input
                   id="adyen-merchant-account"
                   value={current.merchantAccount}
@@ -392,12 +392,9 @@ export function AdyenSettings(): React.JSX.Element {
                     update({ merchantAccount: e.target.value });
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="adyen-environment" className="leading-6">
-                  {t('settings.adyenEnvironment')}
-                </Label>
+              <FormField id="adyen-environment" label={t('settings.adyenEnvironment')}>
                 <Select
                   id="adyen-environment"
                   value={current.environment}
@@ -409,14 +406,20 @@ export function AdyenSettings(): React.JSX.Element {
                   <option value="test">{t('settings.adyenEnvironmentTest')}</option>
                   <option value="live">{t('settings.adyenEnvironmentLive')}</option>
                 </Select>
-              </div>
+              </FormField>
 
               {current.environment === 'live' && (
                 <>
-                  <div className="space-y-2">
-                    <Label htmlFor="adyen-live-url-prefix" className="leading-6">
-                      {t('settings.adyenLiveUrlPrefix')}
-                    </Label>
+                  <FormField
+                    id="adyen-live-url-prefix"
+                    label={t('settings.adyenLiveUrlPrefix')}
+                    help={t('settings.adyenLiveUrlPrefixHint')}
+                    error={
+                      hasSubmitted && errors.liveUrlPrefix != null
+                        ? errors.liveUrlPrefix
+                        : undefined
+                    }
+                  >
                     <Input
                       id="adyen-live-url-prefix"
                       value={current.liveUrlPrefix}
@@ -424,21 +427,9 @@ export function AdyenSettings(): React.JSX.Element {
                       onChange={(e) => {
                         update({ liveUrlPrefix: e.target.value });
                       }}
-                      className={
-                        hasSubmitted && errors.liveUrlPrefix != null ? 'border-destructive' : ''
-                      }
                     />
-                    {hasSubmitted && errors.liveUrlPrefix != null && (
-                      <p className="text-sm text-destructive">{errors.liveUrlPrefix}</p>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {t('settings.adyenLiveUrlPrefixHint')}
-                    </p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="adyen-live-region" className="leading-6">
-                      {t('settings.adyenLiveRegion')}
-                    </Label>
+                  </FormField>
+                  <FormField id="adyen-live-region" label={t('settings.adyenLiveRegion')}>
                     <Select
                       id="adyen-live-region"
                       value={current.liveRegion}
@@ -454,14 +445,15 @@ export function AdyenSettings(): React.JSX.Element {
                         </option>
                       ))}
                     </Select>
-                  </div>
+                  </FormField>
                 </>
               )}
 
-              <div className="space-y-2">
-                <Label htmlFor="adyen-client-key" className="leading-6">
-                  {t('settings.adyenClientKey')}
-                </Label>
+              <FormField
+                id="adyen-client-key"
+                label={t('settings.adyenClientKey')}
+                help={t('settings.adyenClientKeyHint')}
+              >
                 <Input
                   id="adyen-client-key"
                   value={current.clientKey}
@@ -470,13 +462,9 @@ export function AdyenSettings(): React.JSX.Element {
                     update({ clientKey: e.target.value });
                   }}
                 />
-                <p className="text-xs text-muted-foreground">{t('settings.adyenClientKeyHint')}</p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="adyen-api-key" className="leading-6">
-                  {t('settings.adyenApiKey')}
-                </Label>
+              <FormField id="adyen-api-key" label={t('settings.adyenApiKey')}>
                 <StoredSecretInput
                   id="adyen-api-key"
                   value={current.apiKey}
@@ -492,16 +480,17 @@ export function AdyenSettings(): React.JSX.Element {
                   canWrite={canWrite}
                   hint={t('settings.adyenApiKeyHint')}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="adyen-hmac-key" className="leading-6">
-                  {t('settings.adyenHmacKey')}
-                </Label>
+              <FormField
+                id="adyen-hmac-key"
+                label={t('settings.adyenHmacKey')}
+                error={hasSubmitted && errors.hmacKey != null ? errors.hmacKey : undefined}
+              >
                 <StoredSecretInput
                   id="adyen-hmac-key"
                   value={current.hmacKey}
-                  className={hasSubmitted && errors.hmacKey != null ? 'border-destructive' : ''}
+                  invalid={hasSubmitted && errors.hmacKey != null}
                   onChange={(value) => {
                     update({ hmacKey: value });
                   }}
@@ -514,15 +503,13 @@ export function AdyenSettings(): React.JSX.Element {
                   canWrite={canWrite}
                   hint={t('settings.adyenHmacKeyHint')}
                 />
-                {hasSubmitted && errors.hmacKey != null && (
-                  <p className="text-sm text-destructive">{errors.hmacKey}</p>
-                )}
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="adyen-webhook-username" className="leading-6">
-                  {t('settings.adyenWebhookUsername')}
-                </Label>
+              <FormField
+                id="adyen-webhook-username"
+                label={t('settings.adyenWebhookUsername')}
+                help={t('settings.adyenWebhookCredentialHint')}
+              >
                 <Input
                   id="adyen-webhook-username"
                   value={current.webhookUsername}
@@ -532,15 +519,9 @@ export function AdyenSettings(): React.JSX.Element {
                     update({ webhookUsername: e.target.value });
                   }}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.adyenWebhookCredentialHint')}
-                </p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="adyen-webhook-password" className="leading-6">
-                  {t('settings.adyenWebhookPassword')}
-                </Label>
+              <FormField id="adyen-webhook-password" label={t('settings.adyenWebhookPassword')}>
                 <StoredSecretInput
                   id="adyen-webhook-password"
                   value={current.webhookPassword}
@@ -556,7 +537,7 @@ export function AdyenSettings(): React.JSX.Element {
                   canWrite={canWrite}
                   hint={t('settings.adyenWebhookCredentialHint')}
                 />
-              </div>
+              </FormField>
 
               <div className="space-y-2 sm:col-span-2">
                 <div className="flex items-center gap-3">
@@ -598,14 +579,9 @@ export function AdyenSettings(): React.JSX.Element {
                     testMutation.mutate();
                   }}
                 >
-                  {testMutation.isPending && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <ButtonSpinner />
-                    </div>
-                  )}
-                  <span className={testMutation.isPending ? 'invisible' : ''}>
+                  <ButtonPendingLabel pending={testMutation.isPending}>
                     {t('settings.adyenTestConnection')}
-                  </span>
+                  </ButtonPendingLabel>
                 </Button>
               </div>
             )}
@@ -613,18 +589,17 @@ export function AdyenSettings(): React.JSX.Element {
               <SavedMessage>{t('settings.adyenSaved')}</SavedMessage>
             )}
             {saveMutation.isError && (
-              <p className="text-sm text-destructive">
-                {t('settings.adyenSaveFailed')} {providerErrorMessage(saveMutation.error, t)}
-              </p>
+              <SaveError>
+                {t('settings.adyenSaveFailed')}
+                {providerErrorMessage(saveMutation.error, t)}
+              </SaveError>
             )}
             {testMutation.isError && (
-              <p className="text-sm text-destructive">
-                {providerErrorMessage(testMutation.error, t)}
-              </p>
+              <SaveError>{providerErrorMessage(testMutation.error, t)}</SaveError>
             )}
             {testMutation.data != null && (
               <div className="space-y-2">
-                <p className="text-sm text-success">{t('settings.adyenTestSuccess')}</p>
+                <StatusMessage tone="success">{t('settings.adyenTestSuccess')}</StatusMessage>
                 <p className="text-sm text-muted-foreground">
                   {t('settings.adyenRoles', { roles: testMutation.data.roles.join(', ') })}
                 </p>

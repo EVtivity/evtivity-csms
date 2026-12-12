@@ -97,6 +97,8 @@ vi.mock('@evtivity/services/report.service', () => ({
   operatorReportLanguage: (...args: unknown[]) => mockOperatorReportLanguage(...args),
   renderReport: (...args: unknown[]) => mockRenderReport(...args),
   reportRequiredPermissions: (type: string) => (type === 'revenue' ? ['payments:read'] : []),
+  reportCoversAllSites: (type: string) => type === 'invoices',
+  reportSchedulable: (type: string) => type !== 'invoicePdfs',
 }));
 
 const OWNER_ACCESS = vi.hoisted(() => ({ driverData: false, money: true }));
@@ -665,6 +667,13 @@ describe('reportSchedulerHandler', () => {
     expect(mockWriteReportGeneratedAudit).not.toHaveBeenCalled();
   });
 
+  it('never runs an on-demand type from a schedule row (review EX-I3)', async () => {
+    setupDbResults([makeSchedule({ reportType: 'invoicePdfs' })], []);
+    const { reportSchedulerHandler } = reportSchedulerModule;
+    await reportSchedulerHandler(makeLog());
+    expect(mockQueueReport).not.toHaveBeenCalled();
+  });
+
   it('treats null filters as an empty object', async () => {
     setupDbResults([makeSchedule({ filters: null, recipientEmails: [] })]);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP });
@@ -684,6 +693,7 @@ describe('reportSchedulerHandler', () => {
     'creator_inactive',
     'creator_lacks_reports_read',
     'creator_lacks_report_permission',
+    'creator_role_excludes_report',
   ])('skips the run with a warning and moves to the next run (%s)', async (reason) => {
     mockScheduleSkipReason.mockResolvedValue(reason);
     setupDbResults([makeSchedule()], []);
@@ -692,8 +702,8 @@ describe('reportSchedulerHandler', () => {
     const { reportSchedulerHandler } = reportSchedulerModule;
     await reportSchedulerHandler(log);
 
-    // The report type's own permissions go with the check (sessions: none).
-    expect(mockScheduleSkipReason).toHaveBeenCalledWith('usr_1', []);
+    // The report type's own permissions and the type go with the check (sessions: none).
+    expect(mockScheduleSkipReason).toHaveBeenCalledWith('usr_1', [], 'sessions');
     expect(mockQueueReport).not.toHaveBeenCalled();
     expect(mockScheduleRunScope).not.toHaveBeenCalled();
     expect(mockSendEmail).not.toHaveBeenCalled();
@@ -703,6 +713,36 @@ describe('reportSchedulerHandler', () => {
       'Scheduled report skipped, its creator cannot read this report',
     );
     expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('skips a finance report whose creator no longer reaches every site', async () => {
+    mockScheduleRunScope.mockResolvedValueOnce(['site_1']);
+    setupDbResults([makeSchedule({ reportType: 'invoices', siteScope: null })], []);
+    const log = makeLog();
+
+    const { reportSchedulerHandler } = reportSchedulerModule;
+    await reportSchedulerHandler(log);
+
+    expect(mockQueueReport).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null);
+    expect(log.warn).toHaveBeenCalledWith(
+      { scheduleId: 'sch_1', createdById: 'usr_1' },
+      'Scheduled finance report skipped, its creator no longer has access to every site',
+    );
+  });
+
+  it('runs a finance report for a creator with every site', async () => {
+    mockScheduleRunScope.mockResolvedValueOnce(null);
+    setupDbResults([makeSchedule({ reportType: 'invoices', siteScope: null })], []);
+
+    const { reportSchedulerHandler } = reportSchedulerModule;
+    await reportSchedulerHandler(makeLog());
+
+    expect(mockQueueReport).toHaveBeenCalledWith(
+      expect.objectContaining({ reportType: 'invoices', siteScope: null }),
+      expect.any(Function),
+    );
   });
 
   it('returns before emailing when the schedule has no recipients', async () => {

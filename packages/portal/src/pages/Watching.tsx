@@ -3,15 +3,17 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Trash2 } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { chargerUnitQuery } from '@/lib/station-units';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { StatusDot } from '@/components/ui/status-dot';
+import { LinkCard } from '@/components/ui/link-card';
 
 interface WatchStation {
   id: number;
@@ -30,7 +32,6 @@ interface WatchStation {
 
 export function Watching(): React.JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [pendingRemove, setPendingRemove] = useState<number | null>(null);
@@ -74,20 +75,28 @@ export function Watching(): React.JSX.Element {
 
       <div className="space-y-3">
         {watches?.map((w) => (
-          <div
+          <LinkCard
             key={w.id}
-            className="flex items-center justify-between rounded-lg border p-4 cursor-pointer transition-colors hover:bg-accent/50"
-            onClick={() => {
-              void navigate(`/start/${w.stationId}${chargerUnitQuery(w.unitId)}`);
-            }}
+            to={`/start/${w.stationId}${chargerUnitQuery(w.unitId)}`}
+            className="justify-between p-4"
+            action={
+              <RemoveIconButton
+                title={t('common.remove')}
+                disabled={removeMutation.isPending}
+                onClick={() => {
+                  setPendingRemove(w.id);
+                }}
+              />
+            }
           >
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold truncate" data-testid="charger-row-title">
                   {w.unitName ?? w.stationId}
                 </span>
-                <div
-                  className={`h-2 w-2 rounded-full shrink-0 ${w.isOnline ? 'bg-success' : 'bg-destructive'}`}
+                <StatusDot
+                  tone={w.isOnline ? 'success' : 'muted'}
+                  label={w.isOnline ? t('charger.online') : t('charger.offline')}
                 />
               </div>
               {w.unitName != null && (
@@ -118,18 +127,7 @@ export function Watching(): React.JSX.Element {
                 })}
               </p>
             </div>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingRemove(w.id);
-              }}
-              disabled={removeMutation.isPending}
-              className="shrink-0 ml-3 h-12 w-12 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive transition-colors"
-              aria-label={t('common.remove')}
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
+          </LinkCard>
         ))}
       </div>
 

@@ -5,17 +5,15 @@ import { useState } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { TaxPriceHint } from '@/components/pricing/TaxPriceHint';
 import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { Input } from '@/components/ui/input';
 import { TimeInput } from '@/components/ui/time-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, ApiError, getApiErrorFieldDetails } from '@/lib/api';
@@ -39,6 +37,9 @@ import {
   tariffLoadPriorityError,
   tariffLoadPriorityInput,
 } from '@/components/pricing/TariffLoadPriorityField';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 
 interface Tariff {
   id: string;
@@ -214,12 +215,7 @@ export function TariffCreate(): React.JSX.Element {
   if (!canWrite) return <Navigate to={`/pricing/${id ?? ''}?tab=tariffs`} replace />;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/pricing/${id ?? ''}?tab=tariffs`} />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('pricing.createTariff')}</h1>
-      </div>
-
+    <DetailPage backTo={`/pricing/${id ?? ''}?tab=tariffs`} title={t('pricing.createTariff')}>
       <Card>
         <CardContent className="pt-6">
           <form
@@ -227,121 +223,116 @@ export function TariffCreate(): React.JSX.Element {
             noValidate
             className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start"
           >
-            <div className="space-y-2">
-              <Label htmlFor="tariff-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField
+              id="tariff-name"
+              label={t('common.name')}
+              error={hasSubmitted && errors.name}
+            >
               <Input
                 id="tariff-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tariff-kwh" className="leading-6">
-                {t('pricing.pricePerKwh', { context: taxBasis })}
-              </Label>
+            </FormField>
+            <FormField
+              id="tariff-kwh"
+              label={t('pricing.pricePerKwh', { context: taxBasis })}
+              as="custom"
+            >
               <DecimalInput
                 id="tariff-kwh"
                 value={pricePerKwh}
                 onChange={setPricePerKwh}
                 placeholder="0.25"
-                className={hasSubmitted && errors.pricePerKwh ? 'border-destructive' : ''}
+                invalid={hasSubmitted && errors.pricePerKwh != null}
               />
-              {hasSubmitted && errors.pricePerKwh && (
-                <p className="text-sm text-destructive">{errors.pricePerKwh}</p>
-              )}
+              {hasSubmitted && errors.pricePerKwh && <FieldError>{errors.pricePerKwh}</FieldError>}
               <TaxPriceHint price={pricePerKwh} taxRate={taxRate} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tariff-min" className="leading-6">
-                {t('pricing.pricePerMinute', { context: taxBasis })}
-              </Label>
+            </FormField>
+            <FormField
+              id="tariff-min"
+              label={t('pricing.pricePerMinute', { context: taxBasis })}
+              as="custom"
+            >
               <DecimalInput
                 id="tariff-min"
                 value={pricePerMinute}
                 onChange={setPricePerMinute}
                 placeholder="0.05"
-                className={hasSubmitted && errors.pricePerMinute ? 'border-destructive' : ''}
+                invalid={hasSubmitted && errors.pricePerMinute != null}
               />
               {hasSubmitted && errors.pricePerMinute && (
-                <p className="text-sm text-destructive">{errors.pricePerMinute}</p>
+                <FieldError>{errors.pricePerMinute}</FieldError>
               )}
               <TaxPriceHint price={pricePerMinute} taxRate={taxRate} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tariff-session" className="leading-6">
-                {t('pricing.pricePerSession', { context: taxBasis })}
-              </Label>
+            </FormField>
+            <FormField
+              id="tariff-session"
+              label={t('pricing.pricePerSession', { context: taxBasis })}
+              as="custom"
+            >
               <DecimalInput
                 id="tariff-session"
                 value={pricePerSession}
                 onChange={setPricePerSession}
                 placeholder="1.00"
-                className={hasSubmitted && errors.pricePerSession ? 'border-destructive' : ''}
+                invalid={hasSubmitted && errors.pricePerSession != null}
               />
               {hasSubmitted && errors.pricePerSession && (
-                <p className="text-sm text-destructive">{errors.pricePerSession}</p>
+                <FieldError>{errors.pricePerSession}</FieldError>
               )}
               <TaxPriceHint price={pricePerSession} taxRate={taxRate} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tariff-idle-fee" className="leading-6">
-                {t('pricing.idleFeePricePerMinute', { context: taxBasis })}
-              </Label>
+            </FormField>
+            <FormField
+              id="tariff-idle-fee"
+              label={t('pricing.idleFeePricePerMinute', { context: taxBasis })}
+              as="custom"
+            >
               <DecimalInput
                 id="tariff-idle-fee"
                 value={idleFeePricePerMinute}
                 onChange={setIdleFeePricePerMinute}
                 placeholder="0.10"
-                className={hasSubmitted && errors.idleFeePricePerMinute ? 'border-destructive' : ''}
+                invalid={hasSubmitted && errors.idleFeePricePerMinute != null}
               />
               {hasSubmitted && errors.idleFeePricePerMinute && (
-                <p className="text-sm text-destructive">{errors.idleFeePricePerMinute}</p>
+                <FieldError>{errors.idleFeePricePerMinute}</FieldError>
               )}
               <TaxPriceHint price={idleFeePricePerMinute} taxRate={taxRate} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tariff-reservation-fee" className="leading-6">
-                {t('pricing.reservationFeePerMinute', { context: taxBasis })}
-              </Label>
+            </FormField>
+            <FormField
+              id="tariff-reservation-fee"
+              label={t('pricing.reservationFeePerMinute', { context: taxBasis })}
+              as="custom"
+            >
               <DecimalInput
                 id="tariff-reservation-fee"
                 value={reservationFeePerMinute}
                 onChange={setReservationFeePerMinute}
                 placeholder="0.05"
-                className={
-                  hasSubmitted && errors.reservationFeePerMinute ? 'border-destructive' : ''
-                }
+                invalid={hasSubmitted && errors.reservationFeePerMinute != null}
               />
               {hasSubmitted && errors.reservationFeePerMinute && (
-                <p className="text-sm text-destructive">{errors.reservationFeePerMinute}</p>
+                <FieldError>{errors.reservationFeePerMinute}</FieldError>
               )}
               <p className="text-xs text-muted-foreground">{t('pricing.reservationFeeHelper')}</p>
               <TaxPriceHint price={reservationFeePerMinute} taxRate={taxRate} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tariff-tax-rate" className="leading-6">
-                {t('pricing.taxRate')}
-              </Label>
+            </FormField>
+            <FormField
+              id="tariff-tax-rate"
+              label={t('pricing.taxRate')}
+              help={t('pricing.taxRateHelper')}
+              error={hasSubmitted && errors.taxRate}
+            >
               <DecimalInput
                 id="tariff-tax-rate"
                 value={taxRate}
                 onChange={setTaxRate}
                 placeholder="0.08"
-                className={hasSubmitted && errors.taxRate ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.taxRate && (
-                <p className="text-sm text-destructive">{errors.taxRate}</p>
-              )}
-              <p className="text-xs text-muted-foreground">{t('pricing.taxRateHelper')}</p>
-            </div>
+            </FormField>
 
             <TariffScopeFields
               value={scope}
@@ -368,10 +359,11 @@ export function TariffCreate(): React.JSX.Element {
 
             <div className="col-span-full border-t pt-4 space-y-4">
               <p className="text-sm font-medium">{t('pricing.restrictions')}</p>
-              <div className="space-y-2">
-                <Label htmlFor="tariff-restriction-type" className="leading-6">
-                  {t('pricing.tariffType')}
-                </Label>
+              <FormField
+                id="tariff-restriction-type"
+                label={t('pricing.tariffType')}
+                help={t('pricing.defaultTariffHelper')}
+              >
                 <Select
                   id="tariff-restriction-type"
                   value={restrictionType}
@@ -390,27 +382,24 @@ export function TariffCreate(): React.JSX.Element {
                   <option value="holiday">{t('pricing.holiday')}</option>
                   <option value="energy">{t('pricing.energyThreshold')}</option>
                 </Select>
-                <p className="text-xs text-muted-foreground">{t('pricing.defaultTariffHelper')}</p>
-              </div>
+              </FormField>
 
               {restrictionType === 'dayTime' && (
-                <label className="flex items-center gap-1.5 text-sm cursor-pointer">
-                  <Checkbox
-                    checked={allDay}
-                    onChange={() => {
-                      setAllDay((prev) => !prev);
-                    }}
-                  />
-                  {t('pricing.allDay')}
-                </label>
+                <CheckboxField
+                  id="tariff-all-day"
+                  label={t('pricing.allDay')}
+                  labelClassName="font-normal leading-5 cursor-pointer"
+                  rowClassName="gap-1.5"
+                  checked={allDay}
+                  onChange={() => {
+                    setAllDay((prev) => !prev);
+                  }}
+                />
               )}
 
               {(restrictionType === 'time' || (restrictionType === 'dayTime' && !allDay)) && (
                 <div className="grid grid-cols-2 gap-4 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="tariff-start-time" className="leading-6">
-                      {t('pricing.startTime')}
-                    </Label>
+                  <FormField id="tariff-start-time" label={t('pricing.startTime')}>
                     <TimeInput
                       id="tariff-start-time"
                       value={startTime}
@@ -418,11 +407,8 @@ export function TariffCreate(): React.JSX.Element {
                         setStartTime(value);
                       }}
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="tariff-end-time" className="leading-6">
-                      {t('pricing.endTime')}
-                    </Label>
+                  </FormField>
+                  <FormField id="tariff-end-time" label={t('pricing.endTime')}>
                     <TimeInput
                       id="tariff-end-time"
                       value={endTime}
@@ -430,7 +416,7 @@ export function TariffCreate(): React.JSX.Element {
                         setEndTime(value);
                       }}
                     />
-                  </div>
+                  </FormField>
                   <p className="col-span-full text-xs text-muted-foreground">
                     {t('pricing.timeRangeHelper')}
                   </p>
@@ -438,31 +424,33 @@ export function TariffCreate(): React.JSX.Element {
               )}
 
               {restrictionType === 'dayTime' && (
-                <div className="space-y-2">
-                  <Label className="leading-6">{t('pricing.dayOfWeek')}</Label>
+                <FormField
+                  id="field-pricing-day-of-week"
+                  label={t('pricing.dayOfWeek')}
+                  as="group"
+                  help={t('pricing.dayWindowHint')}
+                >
                   <div className="flex flex-wrap items-start gap-3">
                     {dayLabels.map((label, idx) => (
-                      <label key={idx} className="flex items-center gap-1.5 text-sm cursor-pointer">
-                        <Checkbox
-                          checked={selectedDays.includes(idx)}
-                          onChange={() => {
-                            toggleDay(idx);
-                          }}
-                        />
-                        {label}
-                      </label>
+                      <CheckboxField
+                        key={idx}
+                        id={`tariff-day-${String(idx)}`}
+                        label={label}
+                        labelClassName="font-normal leading-5 cursor-pointer"
+                        rowClassName="gap-1.5"
+                        checked={selectedDays.includes(idx)}
+                        onChange={() => {
+                          toggleDay(idx);
+                        }}
+                      />
                     ))}
                   </div>
-                  <p className="text-xs text-muted-foreground">{t('pricing.dayWindowHint')}</p>
-                </div>
+                </FormField>
               )}
 
               {restrictionType === 'seasonal' && (
                 <div className="grid grid-cols-2 gap-4 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="tariff-start-date" className="leading-6">
-                      {t('pricing.startDate')}
-                    </Label>
+                  <FormField id="tariff-start-date" label={t('pricing.startDate')}>
                     <Input
                       id="tariff-start-date"
                       value={startDate}
@@ -471,11 +459,8 @@ export function TariffCreate(): React.JSX.Element {
                       }}
                       placeholder="MM-DD"
                     />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="tariff-end-date" className="leading-6">
-                      {t('pricing.endDate')}
-                    </Label>
+                  </FormField>
+                  <FormField id="tariff-end-date" label={t('pricing.endDate')}>
                     <Input
                       id="tariff-end-date"
                       value={endDate}
@@ -484,7 +469,7 @@ export function TariffCreate(): React.JSX.Element {
                       }}
                       placeholder="MM-DD"
                     />
-                  </div>
+                  </FormField>
                   <p className="col-span-full text-xs text-muted-foreground">
                     {t('pricing.dateRangeHelper')}
                   </p>
@@ -496,23 +481,20 @@ export function TariffCreate(): React.JSX.Element {
               )}
 
               {restrictionType === 'energy' && (
-                <div className="space-y-2">
-                  <Label htmlFor="tariff-threshold" className="leading-6">
-                    {t('pricing.thresholdKwh')}
-                  </Label>
+                <FormField id="tariff-threshold" label={t('pricing.thresholdKwh')}>
                   <DecimalInput
                     id="tariff-threshold"
                     value={thresholdKwh}
                     onChange={setThresholdKwh}
                     placeholder="50"
                   />
-                </div>
+                </FormField>
               )}
             </div>
 
             {conflictMessage != null && (
               <div className="col-span-full">
-                <p className="text-sm text-destructive">{conflictMessage}</p>
+                <FieldError>{conflictMessage}</FieldError>
               </div>
             )}
 
@@ -531,6 +513,6 @@ export function TariffCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

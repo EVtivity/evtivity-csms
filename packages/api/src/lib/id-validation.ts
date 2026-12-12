@@ -33,6 +33,7 @@ export const ID_PARAMS = {
   reservationId: prefixedId('rsv'),
   supportCaseId: prefixedId('cas'),
   invoiceId: prefixedId('inv'),
+  receivedPaymentId: prefixedId('rpy'),
   ocpiPartnerId: prefixedId('opr'),
   reportId: prefixedId('rpt'),
   panelId: prefixedId('pnl'),

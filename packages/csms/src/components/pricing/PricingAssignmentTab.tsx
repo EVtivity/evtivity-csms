@@ -15,6 +15,8 @@ import { PricingScheduleCard } from '@/components/pricing-schedule-card';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import type { PricingGroup } from '@/lib/types';
+import { StatusDot } from '@/components/ui/status-dot';
+import { Tooltip } from '@/components/ui/tooltip';
 
 type ResourceType = 'station' | 'site' | 'driver' | 'fleet';
 
@@ -134,7 +136,9 @@ export function PricingAssignmentTab({
             <p className="flex items-center gap-2 text-lg font-semibold">
               {pricingGroup.name}
               {pricingGroup.isDefault && (
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" title={t('common.default')} />
+                <Tooltip content={t('common.default')}>
+                  <StatusDot tone="primary" size="xs" label={t('common.default')} />
+                </Tooltip>
               )}
             </p>
             {pricingGroup.description && (

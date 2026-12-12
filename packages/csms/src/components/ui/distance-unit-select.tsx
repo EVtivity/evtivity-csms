@@ -18,6 +18,9 @@ export function useDistanceUnitLabel(): (unit: string) => string {
 
 interface DistanceUnitSelectProps {
   id?: string | undefined;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
   value: string;
   onChange: (value: DistanceUnit) => void;
   disabled?: boolean | undefined;
@@ -26,6 +29,8 @@ interface DistanceUnitSelectProps {
 /** Miles or kilometers, the distance unit of a driver. */
 export function DistanceUnitSelect({
   id,
+  invalid,
+  'aria-describedby': describedBy,
   value,
   onChange,
   disabled,
@@ -34,6 +39,8 @@ export function DistanceUnitSelect({
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       value={value}
       disabled={disabled}
       onChange={(e) => {

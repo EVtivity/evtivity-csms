@@ -206,6 +206,21 @@ const einvoiceMocks = vi.hoisted(() => ({
     s?.einvoice != null && s.einvoice.reason !== 'not_applicable' ? s.einvoice.format : null,
 }));
 vi.mock('../einvoice-store.js', () => einvoiceMocks);
+// The payment ledger: a paid invoice is inserted issued and moved to paid with its
+// provider payment by allocateProviderPayment (integration 217 covers the ledger).
+const ledgerMocks = vi.hoisted(() => ({
+  SYSTEM_LEDGER_ACTOR: { actor: 'system' },
+  allocateProviderPayment: vi.fn(
+    (_tx: unknown, invoice: Record<string, unknown>, receivedAt: Date) =>
+      Promise.resolve({
+        invoice: { ...invoice, status: 'paid', paidAt: receivedAt },
+        audit: [],
+      }),
+  ),
+  payInvoiceOutstanding: vi.fn(),
+  writeLedgerAudit: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('../invoice-payment.service.js', () => ledgerMocks);
 // The seller is in Germany, so the French bill-to fleets of these tests are cross-border.
 vi.mock('../invoice-reverse-charge.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../invoice-reverse-charge.js')>();
@@ -626,8 +641,12 @@ describe('createSessionInvoice', () => {
 
     await createSessionInvoice('ses_1');
 
-    expect(insertedInvoice()['status']).toBe('paid');
-    expect(insertedInvoice()['paidAt']).toEqual(insertedInvoice()['issuedAt']);
+    expect(insertedInvoice()['status']).toBe('issued');
+    expect(ledgerMocks.allocateProviderPayment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      insertedInvoice()['issuedAt'],
+    );
   });
 
   it('is issued when the session has no payment record', async () => {
@@ -636,7 +655,7 @@ describe('createSessionInvoice', () => {
     await createSessionInvoice('ses_1');
 
     expect(insertedInvoice()['status']).toBe('issued');
-    expect(insertedInvoice()['paidAt']).toBeNull();
+    expect(ledgerMocks.allocateProviderPayment).not.toHaveBeenCalled();
   });
 
   it('throws when the session is not found', async () => {
@@ -1006,7 +1025,8 @@ describe('createAggregatedInvoice', () => {
 
     await createAggregatedInvoice('drv_1', start, end);
 
-    expect(insertedInvoice()['status']).toBe('paid');
+    expect(insertedInvoice()['status']).toBe('issued');
+    expect(ledgerMocks.allocateProviderPayment).toHaveBeenCalledTimes(1);
   });
 
   it('is issued when one session was not collected', async () => {
@@ -1018,6 +1038,7 @@ describe('createAggregatedInvoice', () => {
     await createAggregatedInvoice('drv_1', start, end);
 
     expect(insertedInvoice()['status']).toBe('issued');
+    expect(ledgerMocks.allocateProviderPayment).not.toHaveBeenCalled();
   });
 
   it('is paid for reservation fees alone', async () => {
@@ -1034,7 +1055,8 @@ describe('createAggregatedInvoice', () => {
 
     await createAggregatedInvoice('drv_1', start, end);
 
-    expect(insertedInvoice()['status']).toBe('paid');
+    expect(insertedInvoice()['status']).toBe('issued');
+    expect(ledgerMocks.allocateProviderPayment).toHaveBeenCalledTimes(1);
   });
 
   it('throws INVOICE_NO_SESSIONS when nothing is left to invoice', async () => {
@@ -1457,86 +1479,94 @@ describe('voidInvoice', () => {
 
 describe('markInvoicePaid', () => {
   const paidAt = new Date('2026-07-10T09:00:00Z');
+  const actor = { actor: 'operator' as const, actorUserId: 'usr_1' };
 
-  it('moves an issued invoice to paid with the payment date and reference', async () => {
-    queue('invoices', [{ id: 'inv_1', status: 'issued' }]);
-    queue('update', [{ id: 'inv_1', status: 'paid', paidAt, paymentReference: 'TX-1' }]);
+  // The ledger locks the invoice and runs the refusal check on the locked row.
+  function ledgerSees(before: Record<string, unknown> | null): void {
+    ledgerMocks.payInvoiceOutstanding.mockImplementation(
+      (_id: string, _input: unknown, assertPayable: (row: unknown) => void) => {
+        if (before == null) return Promise.resolve(null);
+        assertPayable(before);
+        return Promise.resolve({ before, invoice: { ...before, status: 'paid' }, payment: {} });
+      },
+    );
+  }
 
-    const result = await markInvoicePaid('inv_1', { paidAt, reference: 'TX-1' });
+  it('records the outstanding amount through the payment ledger as the actor', async () => {
+    ledgerSees({ id: 'inv_1', kind: 'invoice', status: 'issued', issuedAt: null });
+
+    const result = await markInvoicePaid('inv_1', { paidAt, reference: 'TX-1' }, actor);
 
     expect(result?.before.status).toBe('issued');
     expect(result?.invoice.status).toBe('paid');
-    expect(h.state.updates).toEqual([
-      {
-        table: 'invoices',
-        set: expect.objectContaining({ status: 'paid', paidAt, paymentReference: 'TX-1' }),
-      },
-    ]);
+    expect(ledgerMocks.payInvoiceOutstanding).toHaveBeenCalledWith(
+      'inv_1',
+      { paidAt, reference: 'TX-1' },
+      expect.any(Function),
+      actor,
+      expect.anything(),
+    );
+    expect(h.state.updates).toEqual([]);
+  });
+
+  it('passes the method when one is given', async () => {
+    ledgerSees({ id: 'inv_1', kind: 'invoice', status: 'issued', issuedAt: null });
+    await markInvoicePaid('inv_1', { paidAt, reference: null, method: 'cash' });
+    expect(ledgerMocks.payInvoiceOutstanding).toHaveBeenCalledWith(
+      'inv_1',
+      { paidAt, reference: null, method: 'cash' },
+      expect.any(Function),
+      expect.objectContaining({ actor: 'system' }),
+      expect.anything(),
+    );
   });
 
   it('refuses a payment date before the invoice was issued', async () => {
-    queue('invoices', [
-      { id: 'inv_1', status: 'issued', issuedAt: new Date('2026-07-11T00:00:00Z') },
-    ]);
+    ledgerSees({
+      id: 'inv_1',
+      kind: 'invoice',
+      status: 'issued',
+      issuedAt: new Date('2026-07-11T00:00:00Z'),
+    });
 
     await expect(markInvoicePaid('inv_1', { paidAt, reference: null })).rejects.toMatchObject({
       statusCode: 400,
       code: 'VALIDATION_ERROR',
     });
-    expect(h.state.updates).toEqual([]);
   });
 
   it('refuses a paid invoice with INVOICE_ALREADY_PAID', async () => {
-    queue('invoices', [{ id: 'inv_1', status: 'paid' }]);
+    ledgerSees({ id: 'inv_1', kind: 'invoice', status: 'paid' });
 
     await expect(markInvoicePaid('inv_1', { paidAt, reference: null })).rejects.toMatchObject({
       statusCode: 409,
       code: 'INVOICE_ALREADY_PAID',
     });
-    expect(h.state.updates).toEqual([]);
   });
 
   it('refuses a credit note with INVOICE_IS_CREDIT_NOTE', async () => {
-    queue('invoices', [{ id: 'cn_1', status: 'issued', kind: 'credit_note' }]);
+    ledgerSees({ id: 'cn_1', status: 'issued', kind: 'credit_note' });
 
     await expect(markInvoicePaid('cn_1', { paidAt, reference: null })).rejects.toMatchObject({
       statusCode: 409,
       code: 'INVOICE_IS_CREDIT_NOTE',
     });
-    expect(h.state.updates).toEqual([]);
   });
 
-  it('refuses a credited invoice with INVOICE_NOT_ISSUED', async () => {
-    queue('invoices', [{ id: 'inv_1', status: 'credited', kind: 'invoice' }]);
+  it.each(['credited', 'void', 'draft'])(
+    'refuses a %s invoice with INVOICE_NOT_ISSUED',
+    async (status) => {
+      ledgerSees({ id: 'inv_1', status, kind: 'invoice' });
 
-    await expect(markInvoicePaid('inv_1', { paidAt, reference: null })).rejects.toMatchObject({
-      code: 'INVOICE_NOT_ISSUED',
-    });
-  });
-
-  it('refuses a void or draft invoice with INVOICE_NOT_ISSUED', async () => {
-    queue('invoices', [{ id: 'inv_1', status: 'void' }], [{ id: 'inv_2', status: 'draft' }]);
-
-    await expect(markInvoicePaid('inv_1', { paidAt, reference: null })).rejects.toMatchObject({
-      statusCode: 409,
-      code: 'INVOICE_NOT_ISSUED',
-    });
-    await expect(markInvoicePaid('inv_2', { paidAt, reference: null })).rejects.toMatchObject({
-      code: 'INVOICE_NOT_ISSUED',
-    });
-  });
-
-  it('refuses when a concurrent request paid the invoice first', async () => {
-    queue('invoices', [{ id: 'inv_1', status: 'issued' }], [{ status: 'paid' }]);
-    queue('update', []);
-
-    await expect(markInvoicePaid('inv_1', { paidAt, reference: null })).rejects.toMatchObject({
-      code: 'INVOICE_ALREADY_PAID',
-    });
-  });
+      await expect(markInvoicePaid('inv_1', { paidAt, reference: null })).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'INVOICE_NOT_ISSUED',
+      });
+    },
+  );
 
   it('returns null when the invoice does not exist', async () => {
-    queue('invoices', []);
+    ledgerSees(null);
     expect(await markInvoicePaid('missing', { paidAt, reference: null })).toBeNull();
   });
 });

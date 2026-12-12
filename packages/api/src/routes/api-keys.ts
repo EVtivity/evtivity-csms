@@ -15,8 +15,12 @@ import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
 import type { JwtPayload } from '../plugins/auth.js';
 import { createApiKey, listApiKeys, revokeApiKey } from '../services/api-key.service.js';
-import { fleetUserPermissionsOutside, permissionCatalog } from '@evtivity/lib';
-import { isFleetUser } from '../lib/fleet-scope.js';
+import {
+  financeRolePermissionsOutside,
+  fleetUserPermissionsOutside,
+  permissionCatalog,
+} from '@evtivity/lib';
+import { isFinanceUser, isFleetUser } from '../lib/fleet-scope.js';
 import {
   canAdministerUser,
   canGrantPermissions,
@@ -54,19 +58,21 @@ const proofErrorFields = {
     .describe('A missing or wrong proof: the proof kinds the account accepts'),
 };
 
-/** The 400 body field of a fleet user key scope refusal. */
+/** The 400 body field of a fleet user or Finance Manager key scope refusal. */
 const fleetPermissionErrorFields = {
   details: z
     .object({
       permissions: z
         .array(z.string())
         .describe(
-          'The permissions outside the fleet user list (FLEET_USER_PERMISSION_NOT_ALLOWED)',
+          'The permissions outside the fleet user list (FLEET_USER_PERMISSION_NOT_ALLOWED) or the finance allow-list (FINANCE_ROLE_PERMISSION_NOT_ALLOWED)',
         ),
     })
     .loose()
     .optional()
-    .describe('With FLEET_USER_PERMISSION_NOT_ALLOWED: the refused permissions'),
+    .describe(
+      'With FLEET_USER_PERMISSION_NOT_ALLOWED or FINANCE_ROLE_PERMISSION_NOT_ALLOWED: the refused permissions',
+    ),
 };
 
 /**
@@ -85,6 +91,27 @@ async function refuseFleetUserKeyScope(
   await reply.status(400).send({
     error: `A fleet user's API key cannot hold: ${outside.join(', ')}`,
     code: 'FLEET_USER_PERMISSION_NOT_ALLOWED',
+    details: { permissions: outside },
+  });
+  return true;
+}
+
+/**
+ * True after answering 400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED: a key of a
+ * Finance Manager user holds only the finance allow-list (I8).
+ */
+async function refuseFinanceUserKeyScope(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  permissions: readonly string[],
+): Promise<boolean> {
+  const { userId } = request.user as JwtPayload;
+  if (!(await isFinanceUser(userId))) return false;
+  const outside = financeRolePermissionsOutside(permissions);
+  if (outside.length === 0) return false;
+  await reply.status(400).send({
+    error: `A Finance Manager's API key cannot hold: ${outside.join(', ')}`,
+    code: 'FINANCE_ROLE_PERMISSION_NOT_ALLOWED',
     details: { permissions: outside },
   });
   return true;
@@ -269,10 +296,11 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         response: {
           201: itemResponse(apiKeyCreatedItem),
           400: badRequestWith(
-            'Invalid request, a permission a fleet user cannot hold, or a missing or wrong proof',
+            'Invalid request, a permission a fleet user or Finance Manager cannot hold, or a missing or wrong proof',
             [
               ERROR_CODES.INVALID_PERMISSIONS,
               ERROR_CODES.FLEET_USER_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_PERMISSION_NOT_ALLOWED,
               ERROR_CODES.VALIDATION_ERROR,
               ...PROOF_ERROR_CODES,
             ],
@@ -347,6 +375,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
       }
 
       if (await refuseFleetUserKeyScope(request, reply, body.permissions)) return;
+      if (await refuseFinanceUserKeyScope(request, reply, body.permissions)) return;
 
       // The request's effective permissions, API key scope included: a key
       // never mints a key beyond its own scope.
@@ -476,10 +505,11 @@ export function apiKeyRoutes(app: FastifyInstance): void {
         response: {
           200: successResponse,
           400: badRequestWith(
-            'Invalid permissions, a permission a fleet user cannot hold, or a missing or wrong proof',
+            'Invalid permissions, a permission a fleet user or Finance Manager cannot hold, or a missing or wrong proof',
             [
               ERROR_CODES.INVALID_PERMISSIONS,
               ERROR_CODES.FLEET_USER_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_PERMISSION_NOT_ALLOWED,
               ERROR_CODES.VALIDATION_ERROR,
               ...PROOF_ERROR_CODES,
             ],
@@ -526,6 +556,7 @@ export function apiKeyRoutes(app: FastifyInstance): void {
       }
 
       if (await refuseFleetUserKeyScope(request, reply, body.permissions)) return;
+      if (await refuseFinanceUserKeyScope(request, reply, body.permissions)) return;
 
       // The request's effective permissions, API key scope included: a key
       // never widens a key beyond its own scope.

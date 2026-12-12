@@ -1,4 +1,4 @@
-FROM node:24-slim AS build
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
 # A registry connection reset (ECONNRESET) failed whole release builds; retry longer.
 ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
@@ -23,11 +23,13 @@ COPY packages/codegen/package.json packages/codegen/
 COPY packages/css/package.json packages/css/
 COPY packages/ocpi-simulator/package.json packages/ocpi-simulator/
 
-RUN npm ci --ignore-scripts --workspace=packages/csms
+RUN npm ci --ignore-scripts --workspace=packages/csms --include-workspace-root
 
 COPY packages/csms/ packages/csms/
 COPY packages/lib/ packages/lib/
 COPY tsconfig.base.json ./
+COPY scripts/tsc.mjs scripts/tsc.mjs
+COPY scripts/lib/typescript-native.mjs scripts/lib/typescript-native.mjs
 
 ARG VITE_CSMS_AUTO_LOGIN=""
 RUN VITE_CSMS_AUTO_LOGIN=$VITE_CSMS_AUTO_LOGIN npm run build --workspace=packages/csms

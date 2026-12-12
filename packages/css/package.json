@@ -37,7 +37,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/tsc.mjs -b",
     "start": "node dist/index.js"
   },
   "dependencies": {
@@ -55,12 +55,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.2.3",
+    "@types/node": "^26.6.12",
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

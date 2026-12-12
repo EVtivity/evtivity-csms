@@ -11,7 +11,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
@@ -36,9 +35,13 @@ import { SitePayoutAccountCard } from './SitePayoutAccountCard';
 import { StripePaymentMethodDomainCard } from './StripePaymentMethodDomainCard';
 import { StripeWebhookCard } from './StripeWebhookCard';
 import { StoredSecretInput } from './StoredSecretInput';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
-import { SavedMessage } from '@/components/saved-message';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SideList } from '@/components/ui/side-list';
+import { InfoNote } from '@/components/ui/info-note';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * `GET /v1/settings/stripe`: secrets are returned decrypted only to users who
@@ -458,10 +461,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                 <p className="text-sm text-muted-foreground">{t('settings.stripeDescription')}</p>
 
                 <div className="grid gap-4 sm:grid-cols-2 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="stripe-secret-key" className="leading-6">
-                      {t('settings.stripeSecretKey')}
-                    </Label>
+                  <FormField id="stripe-secret-key" label={t('settings.stripeSecretKey')}>
                     <StoredSecretInput
                       id="stripe-secret-key"
                       value={stripeSecretKey}
@@ -478,12 +478,9 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       canWrite={canWriteProvider}
                       hint={t('settings.stripeSecretKeyHint')}
                     />
-                  </div>
+                  </FormField>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="stripe-publishable-key" className="leading-6">
-                      {t('settings.stripePublishableKey')}
-                    </Label>
+                  <FormField id="stripe-publishable-key" label={t('settings.stripePublishableKey')}>
                     <Input
                       id="stripe-publishable-key"
                       value={stripePublishableKey}
@@ -493,12 +490,9 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                         markStripeChanged();
                       }}
                     />
-                  </div>
+                  </FormField>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="stripe-webhook-secret" className="leading-6">
-                      {t('settings.stripeWebhookSecret')}
-                    </Label>
+                  <FormField id="stripe-webhook-secret" label={t('settings.stripeWebhookSecret')}>
                     <StoredSecretInput
                       id="stripe-webhook-secret"
                       value={stripeWebhookSecret}
@@ -515,12 +509,12 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       canWrite={canWriteProvider}
                       hint={t('settings.stripeWebhookSecretHint')}
                     />
-                  </div>
+                  </FormField>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="stripe-connect-webhook-secret" className="leading-6">
-                      {t('settings.stripeConnectWebhookSecret')}
-                    </Label>
+                  <FormField
+                    id="stripe-connect-webhook-secret"
+                    label={t('settings.stripeConnectWebhookSecret')}
+                  >
                     <StoredSecretInput
                       id="stripe-connect-webhook-secret"
                       value={stripeConnectWebhookSecret}
@@ -540,7 +534,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       canWrite={canWriteProvider}
                       hint={t('settings.stripeConnectWebhookSecretHint')}
                     />
-                  </div>
+                  </FormField>
                 </div>
 
                 {canWriteProvider && (
@@ -563,14 +557,9 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       }}
                       disabled={stripeTestMutation.isPending}
                     >
-                      {stripeTestMutation.isPending && (
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <ButtonSpinner />
-                        </div>
-                      )}
-                      <span className={stripeTestMutation.isPending ? 'invisible' : ''}>
+                      <ButtonPendingLabel pending={stripeTestMutation.isPending}>
                         {t('settings.stripeTestConnection')}
-                      </span>
+                      </ButtonPendingLabel>
                     </Button>
                   </div>
                 )}
@@ -578,13 +567,13 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                   <SavedMessage>{t('settings.stripeSaved')}</SavedMessage>
                 )}
                 {stripeSaveMutation.isError && (
-                  <p className="text-sm text-destructive">{t('settings.stripeSaveFailed')}</p>
+                  <SaveError>{t('settings.stripeSaveFailed')}</SaveError>
                 )}
                 {stripeTestMutation.isSuccess && (
-                  <p className="text-sm text-success">{t('settings.stripeTestSuccess')}</p>
+                  <StatusMessage tone="success">{t('settings.stripeTestSuccess')}</StatusMessage>
                 )}
                 {stripeTestMutation.isError && (
-                  <p className="text-sm text-destructive">{t('settings.stripeTestFailed')}</p>
+                  <SaveError>{t('settings.stripeTestFailed')}</SaveError>
                 )}
               </form>
             </CardContent>
@@ -616,44 +605,31 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
               <CardTitle className="text-base">{t('settings.paymentSubTabSiteConfigs')}</CardTitle>
             </CardHeader>
             <CardContent className="p-0">
-              <div className="max-h-[400px] md:max-h-[600px] space-y-1 overflow-y-auto px-4 pb-4">
+              <div className="max-h-[400px] overflow-y-auto px-4 pb-4 md:max-h-[600px]">
                 {siteList?.data != null && siteList.data.length > 0 ? (
-                  siteList.data.map((site) => {
-                    const config = paymentConfigMap.get(site.id);
-                    const enabled = config?.isEnabled ?? false;
-                    const isSelected = selectedSiteId === site.id;
-                    return (
-                      <div
-                        key={site.id}
-                        className={`flex cursor-pointer items-center justify-between rounded-sm p-2 ${
-                          isSelected ? 'bg-accent' : 'hover:bg-muted'
-                        }`}
-                        onClick={() => {
-                          setSelectedSiteId(site.id);
-                        }}
-                      >
-                        <span className="mr-2 truncate text-sm">{site.name}</span>
-                        <span
-                          onClick={(e) => {
-                            e.stopPropagation();
+                  <SideList
+                    aria-label={t('settings.paymentSubTabSiteConfigs')}
+                    value={selectedSiteId ?? ''}
+                    onChange={setSelectedSiteId}
+                    items={siteList.data.map((site) => ({
+                      value: site.id,
+                      label: site.name,
+                      trailing: (
+                        <ConfirmToggle
+                          checked={paymentConfigMap.get(site.id)?.isEnabled ?? false}
+                          disabled={!canWrite}
+                          aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
+                          label={t('settings.sitePaymentsEnabled', { site: site.name })}
+                          onCheckedChange={(checked) => {
+                            sitePaymentToggleMutation.mutate({
+                              siteId: site.id,
+                              isEnabled: checked,
+                            });
                           }}
-                        >
-                          <ConfirmToggle
-                            checked={enabled}
-                            disabled={!canWrite}
-                            aria-label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                            label={t('settings.sitePaymentsEnabled', { site: site.name })}
-                            onCheckedChange={(checked) => {
-                              sitePaymentToggleMutation.mutate({
-                                siteId: site.id,
-                                isEnabled: checked,
-                              });
-                            }}
-                          />
-                        </span>
-                      </div>
-                    );
-                  })
+                        />
+                      ),
+                    }))}
+                  />
                 ) : (
                   <p className="px-2 py-4 text-center text-sm text-muted-foreground">
                     {t('settings.siteConfigsNoSites')}
@@ -689,10 +665,11 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       </p>
 
                       <div className="grid gap-4 sm:grid-cols-2 items-start">
-                        <div className="space-y-2">
-                          <Label htmlFor="site-connected-account" className="leading-6">
-                            {t('payments.connectedAccountId')}
-                          </Label>
+                        <FormField
+                          id="site-connected-account"
+                          label={t('payments.connectedAccountId')}
+                          help={t('payments.connectedAccountHelpManual')}
+                        >
                           <Input
                             id="site-connected-account"
                             disabled={!canWrite}
@@ -703,15 +680,14 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                             }}
                             placeholder="acct_..."
                           />
-                          <p className="text-xs text-muted-foreground">
-                            {t('payments.connectedAccountHelpManual')}
-                          </p>
-                        </div>
+                        </FormField>
 
-                        <div className="space-y-2">
-                          <Label htmlFor="site-pre-auth" className="leading-6">
-                            {t('settings.stripePreAuthAmount', { currency: currency ?? '...' })}
-                          </Label>
+                        <FormField
+                          id="site-pre-auth"
+                          label={t('settings.stripePreAuthAmount', { currency: currency ?? '...' })}
+                          help={t('settings.stripePreAuthHint')}
+                          error={siteHasSubmitted && siteErrors.preAuthAmountCents}
+                        >
                           <Input
                             id="site-pre-auth"
                             disabled={!canWrite}
@@ -723,26 +699,19 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                               setSitePreAuthAmount(e.target.value);
                               markSiteChanged();
                             }}
-                            className={
-                              siteHasSubmitted && siteErrors.preAuthAmountCents
-                                ? 'border-destructive'
-                                : ''
-                            }
                           />
-                          {siteHasSubmitted && siteErrors.preAuthAmountCents && (
-                            <p className="text-sm text-destructive">
-                              {siteErrors.preAuthAmountCents}
-                            </p>
-                          )}
-                          <p className="text-xs text-muted-foreground">
-                            {t('settings.stripePreAuthHint')}
-                          </p>
-                        </div>
+                        </FormField>
 
-                        <div className="space-y-2">
-                          <Label htmlFor="site-platform-fee" className="leading-6">
-                            {t('settings.sitePlatformFeeOverride')}
-                          </Label>
+                        <FormField
+                          id="site-platform-fee"
+                          label={t('settings.sitePlatformFeeOverride')}
+                          help={t(
+                            hasAllSiteAccess
+                              ? 'settings.sitePlatformFeeHint'
+                              : 'settings.sitePlatformFeeAllSitesOnly',
+                          )}
+                          error={siteHasSubmitted && siteErrors.platformFeePercent}
+                        >
                           <DecimalInput
                             id="site-platform-fee"
                             disabled={!canWrite || !hasAllSiteAccess}
@@ -751,25 +720,8 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                               setSitePlatformFee(value);
                               markSiteChanged();
                             }}
-                            className={
-                              siteHasSubmitted && siteErrors.platformFeePercent
-                                ? 'border-destructive'
-                                : ''
-                            }
                           />
-                          {siteHasSubmitted && siteErrors.platformFeePercent && (
-                            <p className="text-sm text-destructive">
-                              {siteErrors.platformFeePercent}
-                            </p>
-                          )}
-                          <p className="text-xs text-muted-foreground">
-                            {t(
-                              hasAllSiteAccess
-                                ? 'settings.sitePlatformFeeHint'
-                                : 'settings.sitePlatformFeeAllSitesOnly',
-                            )}
-                          </p>
-                        </div>
+                        </FormField>
                       </div>
 
                       {canWrite && (
@@ -791,17 +743,17 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                       {sitePaymentSaveMutation.data?.holdBelowSessionFee === true &&
                         currency != null &&
                         !siteHasUnsavedChanges && (
-                          <p role="alert" className="text-sm text-warning-text">
+                          <InfoNote tone="warning" role="alert">
                             {t('settings.holdBelowSessionFee', {
                               fee: formatCurrencyAmount(
                                 sitePaymentSaveMutation.data.sessionFeeCents ?? 0,
                                 currency,
                               ),
                             })}
-                          </p>
+                          </InfoNote>
                         )}
                       {sitePaymentSaveMutation.isError && (
-                        <p className="text-sm text-destructive">{t('settings.stripeSaveFailed')}</p>
+                        <SaveError>{t('settings.stripeSaveFailed')}</SaveError>
                       )}
                     </form>
                   </CardContent>

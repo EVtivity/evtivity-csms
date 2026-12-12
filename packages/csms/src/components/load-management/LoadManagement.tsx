@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { AlertTriangle, ChevronDown, ChevronRight, Eye } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   Dialog,
@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { LoadAllocationStrategy, LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import { Button } from '@/components/ui/button';
+import { DisclosureButton } from '@/components/ui/disclosure-button';
 import { CreateButton } from '@/components/create-button';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -69,6 +70,9 @@ import {
   historySiteLimitFormula,
   historyStationTotalFormula,
 } from './allocation-history-formulas';
+import { ViewIconButton } from '@/components/view-icon-button';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 // ApexCharts stays out of the site page chunk until the chart shows.
 const AllocationChart = lazy(() =>
@@ -377,17 +381,13 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
   ): React.JSX.Element | null {
     if (row.profileId == null) return null;
     return (
-      <Button
-        variant="ghost"
-        size="icon-sm"
+      <ViewIconButton
+        title={t('loadManagement.viewProfileFor', { target })}
+        size="sm"
         onClick={() => {
           setViewAllocationProfile(row);
         }}
-        aria-label={t('loadManagement.viewProfileFor', { target })}
-        title={t('loadManagement.viewProfileFor', { target })}
-      >
-        <Eye className="h-4 w-4" />
-      </Button>
+      />
     );
   }
   const [addPanelOpen, setAddPanelOpen] = useState(false);
@@ -592,8 +592,18 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             )}
           </div>
           {strategy === 'departure_aware' && (
-            <div className="grid gap-2">
-              <Label htmlFor="lm-finish-buffer">{t('loadManagement.finishBuffer')}</Label>
+            <FormField
+              id="lm-finish-buffer"
+              label={t('loadManagement.finishBuffer')}
+              help={t('loadManagement.finishBufferHelp')}
+              error={
+                hasSubmitted && finishBufferError(bufferMinutes) != null
+                  ? finishBufferError(bufferMinutes) === 'required'
+                    ? t('validation.required')
+                    : t('loadManagement.finishBufferRange')
+                  : undefined
+              }
+            >
               <Input
                 id="lm-finish-buffer"
                 type="number"
@@ -603,23 +613,8 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                   setBufferMinutes(e.target.value);
                   saveMutation.reset();
                 }}
-                className={
-                  hasSubmitted && finishBufferError(bufferMinutes) != null
-                    ? 'border-destructive'
-                    : ''
-                }
               />
-              <p className="text-xs text-muted-foreground">
-                {t('loadManagement.finishBufferHelp')}
-              </p>
-              {hasSubmitted && finishBufferError(bufferMinutes) != null && (
-                <p className="text-sm text-destructive">
-                  {finishBufferError(bufferMinutes) === 'required'
-                    ? t('validation.required')
-                    : t('loadManagement.finishBufferRange')}
-                </p>
-              )}
-            </div>
+            </FormField>
           )}
           <div className="flex justify-end items-center gap-2">
             <Checkbox
@@ -635,9 +630,9 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
           <SaveButton isPending={saveMutation.isPending} />
           {saveMutation.isSuccess && <SavedMessage />}
           {saveMutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(saveMutation.error, t, 'loadManagement.saveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </TabPanel>
@@ -811,24 +806,15 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                               <div className="flex min-w-0 items-center justify-between gap-2 pr-2">
                                 <span className="flex min-w-0 flex-1 items-center gap-1">
                                   {collapsible ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="row-sm"
-                                      className="min-w-0"
-                                      onClick={() => {
+                                    <DisclosureButton
+                                      open={!collapsed}
+                                      onOpenChange={() => {
                                         toggleStation(entry.id, group.stationId);
                                       }}
-                                      aria-expanded={!collapsed}
+                                      className="min-w-0 gap-1"
                                     >
-                                      <span className="flex min-w-0 items-center gap-1">
-                                        {collapsed ? (
-                                          <ChevronRight className="h-4 w-4 shrink-0" />
-                                        ) : (
-                                          <ChevronDown className="h-4 w-4 shrink-0" />
-                                        )}
-                                        {name}
-                                      </span>
-                                    </Button>
+                                      {name}
+                                    </DisclosureButton>
                                   ) : (
                                     <span className="flex min-w-0 items-center px-2 py-1">
                                       {name}

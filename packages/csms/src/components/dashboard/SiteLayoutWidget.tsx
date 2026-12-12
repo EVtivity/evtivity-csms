@@ -12,20 +12,18 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Map as MapIcon } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { ResetButton } from '@/components/reset-button';
 import { buttonVariants } from '@/components/ui/button';
 import { SiteCombobox } from '@/components/site-combobox';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 import { LoadingLogo } from '@/components/loading-logo';
-import { LoadErrorRetry } from '@/components/charts/ChartBody';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { webglAvailable } from '@/lib/webgl';
 import { useLayoutInsights, useSiteLayoutView } from '@/components/layout/site-layout-data';
 import { StationStateLegend } from '@/components/layout/StationStateIcon';
 import { layoutLegend } from '@/components/layout/site-layout-legend';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 // three.js loads only when the widget renders.
 const SiteLayout3D = lazy(() => import('@/components/layout/SiteLayout3D'));
@@ -116,46 +114,38 @@ export function SiteLayoutWidget({
   // Clearing the site opens the search; the shown site stays until another is picked.
   const [picking, setPicking] = useState(false);
 
-  const header = (
-    <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-      <CardTitle className="text-base flex items-center gap-1.5">
-        {t('dashboard.siteLayout.title')}
-        <InfoTooltip content={<div className="max-w-56">{t('dashboard.siteLayout.info')}</div>} />
-      </CardTitle>
-      {siteId !== '' && (
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-          <SiteCombobox
-            aria-label={t('dashboard.siteLayout.siteLabel')}
-            className="col-span-2 sm:w-64"
-            value={picking ? '' : siteId}
-            valueLabel={siteName}
-            onChange={(id) => {
-              if (id === '') {
-                setPicking(true);
-                return;
-              }
-              setPicking(false);
-              onSiteChange(id);
-            }}
-          />
-          {webgl && view.stations.length > 0 && (
-            <ResetButton
-              label={t('dashboard.siteLayout.resetView')}
-              onClick={() => {
-                setFitKey((k) => k + 1);
-              }}
-            />
-          )}
-          <Link
-            to={`/sites/${encodeURIComponent(siteId)}?tab=layout`}
-            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'col-start-2')}
-          >
-            <MapIcon className="h-4 w-4" />
-            {t('dashboard.siteLayout.openLayout')}
-          </Link>
-        </div>
+  const headerActions = siteId !== '' && (
+    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+      <SiteCombobox
+        aria-label={t('dashboard.siteLayout.siteLabel')}
+        className="col-span-2 sm:w-64"
+        value={picking ? '' : siteId}
+        valueLabel={siteName}
+        onChange={(id) => {
+          if (id === '') {
+            setPicking(true);
+            return;
+          }
+          setPicking(false);
+          onSiteChange(id);
+        }}
+      />
+      {webgl && view.stations.length > 0 && (
+        <ResetButton
+          label={t('dashboard.siteLayout.resetView')}
+          onClick={() => {
+            setFitKey((k) => k + 1);
+          }}
+        />
       )}
-    </CardHeader>
+      <Link
+        to={`/sites/${encodeURIComponent(siteId)}?tab=layout`}
+        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'col-start-2')}
+      >
+        <MapIcon className="h-4 w-4" />
+        {t('dashboard.siteLayout.openLayout')}
+      </Link>
+    </div>
   );
 
   function body(): React.ReactNode {
@@ -168,7 +158,7 @@ export function SiteLayoutWidget({
     }
     if (sites.isError || view.isError) {
       return (
-        <LoadErrorRetry
+        <ErrorState
           onRetry={() => {
             void sites.refetch();
             view.refetch();
@@ -237,16 +227,21 @@ export function SiteLayoutWidget({
   }
 
   return (
-    <Card ref={containerRef} data-testid="site-layout-widget">
-      {header}
-      <CardContent className="space-y-3">
-        {siteUnavailable && fallback != null && (
-          <p className="text-xs text-muted-foreground" data-testid="site-layout-widget-fallback">
-            {t('dashboard.siteLayout.siteUnavailable', { name: siteName })}
-          </p>
-        )}
-        {body()}
-      </CardContent>
-    </Card>
+    <ChartCard
+      ref={containerRef}
+      testId="site-layout-widget"
+      title={t('dashboard.siteLayout.title')}
+      info={t('dashboard.siteLayout.info')}
+      actions={headerActions}
+      headerLayout="stack"
+      contentClassName="space-y-3"
+    >
+      {siteUnavailable && fallback != null && (
+        <p className="text-xs text-muted-foreground" data-testid="site-layout-widget-fallback">
+          {t('dashboard.siteLayout.siteUnavailable', { name: siteName })}
+        </p>
+      )}
+      {body()}
+    </ChartCard>
   );
 }

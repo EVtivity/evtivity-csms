@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { CardSetupProps, SetupStepResult } from '../types';
 import { AdyenCardForm, type AdyenStep } from './AdyenCardForm';
 import { adyenRefusedMessage, readAdyenConfig, shopperBrowser } from './config';
+import { FieldError } from '@/components/ui/field-error';
 
 /**
  * Saves a card with Adyen: a zero-value authorization that stores the card. The payload
@@ -23,7 +24,7 @@ export function AdyenCardSetup({
   const currency = typeof session['currency'] === 'string' ? session['currency'] : null;
 
   if (config == null || currency == null) {
-    return <p className="text-sm text-destructive">{t('payments.setupFailed')}</p>;
+    return <FieldError>{t('payments.setupFailed')}</FieldError>;
   }
 
   function toStep(result: SetupStepResult): AdyenStep {

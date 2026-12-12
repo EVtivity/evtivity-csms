@@ -242,5 +242,104 @@
     },
     "noPricingGroup": "無計費群組",
     "noTariff": "無費率"
+  },
+  "finance": {
+    "sheets": {
+      "invoices": "發票",
+      "outstandingInvoices": "未結發票",
+      "invoiceRevenue": "發票收入",
+      "invoiceTax": "發票稅額",
+      "receivedPayments": "已收款項",
+      "refunds": "退款"
+    },
+    "columns": {
+      "invoiceNumber": "編號",
+      "kind": "類型",
+      "status": "狀態",
+      "paymentState": "付款狀態",
+      "issued": "開立日期",
+      "due": "到期日",
+      "daysPastDue": "逾期天數",
+      "recipientType": "收件方類型",
+      "recipient": "收件方",
+      "driver": "駕駛員",
+      "fleet": "車隊",
+      "periodStart": "計費週期開始",
+      "periodEnd": "計費週期結束",
+      "net": "淨額",
+      "tax": "稅額",
+      "gross": "總額",
+      "paid": "已付",
+      "outstanding": "未付",
+      "currency": "貨幣",
+      "paymentMethod": "付款方式",
+      "creditsInvoice": "沖銷發票",
+      "month": "月份",
+      "billingPeriod": "計費週期",
+      "credited": "已沖銷",
+      "received": "已收",
+      "taxRate": "稅率 (%)",
+      "invoiceCount": "發票數",
+      "receivedOn": "收款日期",
+      "amount": "金額",
+      "allocated": "已分配",
+      "unallocated": "未分配",
+      "refunded": "已退款",
+      "method": "方式",
+      "reference": "參考號",
+      "payer": "付款方",
+      "allocatedInvoices": "已分配發票",
+      "reversed": "撤銷日期",
+      "reversalReason": "撤銷原因",
+      "note": "備註",
+      "date": "日期",
+      "source": "來源",
+      "state": "狀態",
+      "provider": "提供商",
+      "session": "充電工作階段",
+      "receivedPayment": "已收款項",
+      "invoice": "發票"
+    },
+    "kinds": {
+      "invoice": "發票",
+      "credit_note": "貸記單"
+    },
+    "statuses": {
+      "draft": "草稿",
+      "issued": "已開立",
+      "paid": "已付款",
+      "void": "已作廢",
+      "credited": "已貸記"
+    },
+    "paymentStates": {
+      "unpaid": "未付款",
+      "partially_paid": "部分付款",
+      "paid": "已付款",
+      "overdue": "已逾期"
+    },
+    "recipientTypes": {
+      "driver": "駕駛員",
+      "fleet": "車隊",
+      "member": "車隊成員"
+    },
+    "methods": {
+      "bank_transfer": "銀行轉帳",
+      "cash": "現金",
+      "direct_debit": "直接扣款",
+      "card_external": "信用卡（EVtivity 外）",
+      "provider": "支付服務商",
+      "other": "其他",
+      "mixed": "混合"
+    },
+    "refundSources": {
+      "provider": "支付提供商",
+      "recorded": "已記錄"
+    },
+    "refundStates": {
+      "pending": "處理中",
+      "succeeded": "成功",
+      "failed": "失敗"
+    },
+    "total": "合計"
   }
 }

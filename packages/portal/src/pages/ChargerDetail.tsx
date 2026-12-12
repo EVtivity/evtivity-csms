@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   Building2,
   CalendarClock,
   Info,
@@ -22,8 +21,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { RadioCard } from '@/components/ui/radio';
 import { Badge } from '@/components/ui/badge';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { InfoNote } from '@/components/ui/info-note';
@@ -35,18 +36,21 @@ import { usePriceDisplay } from '@/hooks/use-price-display';
 import type { PricingInfo } from '@/components/PricingDisplay';
 import { EvPlugAnimation } from '@/components/EvPlugAnimation';
 import { api } from '@/lib/api';
-import { ChargerHeading } from '@/components/ChargerHeading';
+import { ChargerHeadingLines } from '@/components/ChargerHeading';
+import { PageHeader } from '@/components/PageHeader';
 import { PortCard, PortGrid } from '@/components/PortCard';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
 import { useAuth } from '@/lib/auth';
 import { accountBillingAt, useDriverBilling } from '@/lib/fleet-billing';
-import { cn, formatDate } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
 import { isEvseSelectable } from '@/lib/connector-status';
 import { noShowFeeEstimate, noShowFeeNote } from '@/lib/reservation-fee';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { evseDisplayStatus } from '@evtivity/lib/evse-status';
+import { StatusDot } from '@/components/ui/status-dot';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ConnectorItem {
   connectorId: number;
@@ -382,6 +386,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   // user lands on the new entry without an extra step).
   async function handleReserve(): Promise<void> {
     if (stationId == null || reserveStartsAt === '' || reserveExpiresAt === '') return;
+    if (endNotAfterStart(reserveStartsAt, reserveExpiresAt)) return;
     setError('');
     // datetime-local strings without TZ parse as local time. Browsers vary on
     // whether an unparsable value yields NaN or throws on toISOString -- guard
@@ -448,21 +453,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   }
 
   if (loadError != null || station == null) {
-    return (
-      <div className="space-y-4">
-        <Button
-          variant="ghost"
-          className="gap-1 px-0"
-          onClick={() => {
-            void navigate(-1);
-          }}
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {t('common.back')}
-        </Button>
-        <p className="text-destructive">{t('charger.notFound')}</p>
-      </div>
-    );
+    return <PageHeader title={t('charger.notFound')} />;
   }
 
   // Auto-select the connector when exactly one is selectable, so a single-
@@ -522,43 +513,29 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          className="gap-1 px-0"
-          onClick={() => {
-            void navigate(-1);
-          }}
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {t('common.back')}
-        </Button>
-      </div>
-
-      <div className="flex items-start justify-between gap-2">
-        <ChargerHeading
-          title={activeUnit?.name ?? station.stationId}
-          stationId={activeUnit != null ? station.stationId : null}
-          siteName={station.siteName}
-          adornment={
-            favoriteData?.isFavorite === true ? (
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            <span data-testid="charger-title">{activeUnit?.name ?? station.stationId}</span>
+            {favoriteData?.isFavorite === true && (
               <Star className="h-4 w-4 shrink-0 text-warning-text" fill="currentColor" />
-            ) : undefined
-          }
-        />
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span
-            className={cn(
-              'h-2 w-2 rounded-full',
-              station.isOnline ? 'bg-success' : 'bg-destructive',
             )}
+          </span>
+        }
+        subtitle={
+          <ChargerHeadingLines
+            stationId={activeUnit != null ? station.stationId : null}
+            siteName={station.siteName}
           />
+        }
+      >
+        <div className="flex items-center gap-1.5">
+          <StatusDot tone={station.isOnline ? 'success' : 'muted'} />
           <span className="text-xs font-medium">
             {station.isOnline ? t('charger.online') : t('charger.offline')}
           </span>
         </div>
-      </div>
+      </PageHeader>
 
       {/* Location */}
       {station.siteAddress != null && station.siteId != null ? (
@@ -664,10 +641,10 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
 
       {/* Active session overlay */}
       {hasActiveSession && (
-        <div className="rounded-lg border bg-card p-6 flex flex-col items-center gap-3 text-center">
+        <Card className="flex flex-col items-center gap-3 p-6 text-center">
           <AlertCircle className="h-8 w-8 text-warning-text" />
           <p className="text-sm font-medium">{t('stationDetail.activeSessionWarning')}</p>
-        </div>
+        </Card>
       )}
 
       {/* EVSE grid — one tile per EVSE */}
@@ -731,48 +708,21 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
                 </AlertDescription>
               </Alert>
             )}
-            <div>
-              <label className="text-sm font-medium" htmlFor="reserveStartsAt">
-                {t('reservations.startsAt')}
-              </label>
-              <DateTimeInput
-                id="reserveStartsAt"
-                value={reserveStartsAt}
-                onChange={(next) => {
-                  setReserveStartsAt(next);
-                  // Auto-suggest expires = starts + 1h, but ONLY when the
-                  // expires field is still empty. We don't try to detect and
-                  // overwrite a previous auto-suggested value -- if the user
-                  // already has a value there, we leave it alone.
-                  if (next !== '' && reserveExpiresAt === '') {
-                    const start = new Date(next);
-                    if (!Number.isNaN(start.getTime())) {
-                      const oneHourLater = new Date(start.getTime() + 60 * 60 * 1000);
-                      // datetime-local format: YYYY-MM-DDTHH:mm
-                      const pad = (n: number) => String(n).padStart(2, '0');
-                      const formatted = `${String(oneHourLater.getFullYear())}-${pad(oneHourLater.getMonth() + 1)}-${pad(oneHourLater.getDate())}T${pad(oneHourLater.getHours())}:${pad(oneHourLater.getMinutes())}`;
-                      setReserveExpiresAt(formatted);
-                    }
-                  }
-                }}
-              />
-            </div>
-            <div>
-              <label className="text-sm font-medium" htmlFor="reserveExpiresAt">
-                {t('reservations.expiresAt')}
-              </label>
-              <DateTimeInput
-                id="reserveExpiresAt"
-                value={reserveExpiresAt}
-                onChange={setReserveExpiresAt}
-              />
-            </div>
+            <DateTimeRangeControl
+              id="reserve"
+              layout="fields"
+              from={reserveStartsAt}
+              to={reserveExpiresAt}
+              onFromChange={setReserveStartsAt}
+              onToChange={setReserveExpiresAt}
+              labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAt') }}
+            />
             <InfoNote>
               {reservationMaxHours > 0
                 ? `${t('reservations.maxHoursHint', { hours: reservationMaxHours })} ${noShowText}`
                 : noShowText}
             </InfoNote>
-            {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+            {error !== '' && <FieldError>{error}</FieldError>}
             <Button
               className="w-full gap-2"
               size="lg"
@@ -780,6 +730,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
                 isReserving ||
                 reserveStartsAt === '' ||
                 reserveExpiresAt === '' ||
+                endNotAfterStart(reserveStartsAt, reserveExpiresAt) ||
                 !hasDefaultPaymentMethod
               }
               onClick={() => void handleReserve()}
@@ -813,12 +764,12 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
               </div>
             ) : (
               paymentMethods.map((pm) => (
-                <div
+                <RadioCard
                   key={pm.id}
-                  className={`flex items-center gap-3 rounded-md border p-3 cursor-pointer transition-colors ${
-                    selectedPm === pm.id ? 'border-primary bg-primary/5' : 'hover:bg-accent/50'
-                  }`}
-                  onClick={() => {
+                  name="charger-payment-method"
+                  value={pm.id}
+                  checked={selectedPm === pm.id}
+                  onChange={() => {
                     setSelectedPm(pm.id);
                   }}
                 >
@@ -830,7 +781,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
                     })}
                   </span>
                   {pm.isDefault && <Badge variant="secondary">{t('common.default')}</Badge>}
-                </div>
+                </RadioCard>
               ))
             )}
           </CardContent>
@@ -861,7 +812,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
       {/* Start button */}
       {showStartButton && (
         <div className="space-y-2">
-          {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+          {error !== '' && <FieldError>{error}</FieldError>}
           <Button
             className="w-full gap-2"
             size="lg"

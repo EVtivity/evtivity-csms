@@ -1,18 +1,17 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PageHeader } from '@/components/PageHeader';
 import { useState, useEffect } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
-  ArrowLeft,
   Zap,
   Clock,
   DollarSign,
   MapPin,
   Pause,
-  CircleStop,
   AlertCircle,
   Check,
   Leaf,
@@ -22,9 +21,10 @@ import {
 import { CopyableId } from '@/components/copyable-id';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorCard } from '@/components/ui/error-card';
-import { Radio } from '@/components/ui/radio';
+import { RadioCard } from '@/components/ui/radio';
 import { useToast } from '@/components/ui/toast';
 import { SessionCharts } from '@/components/SessionCharts';
 import { SessionVehicleCard, type SessionVehicleCapture } from '@/components/SessionVehicleCard';
@@ -47,6 +47,8 @@ import { LoadingLogo } from '@/components/loading-logo';
 import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import { isUnchargedSession, sessionDisplayCostCents } from '@evtivity/lib/session-cost';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { StopButton } from '@/components/stop-button';
 
 /** Longer than the API's 35 s wait for the station's stop answer plus the session end. */
 const STOP_SAFETY_TIMEOUT_MS = 50_000;
@@ -327,27 +329,17 @@ export function SessionDetail(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t('common.back')}
-          onClick={() => {
-            if (fromCharge) {
-              void navigate('/');
-            } else {
-              void navigate(-1);
-            }
-          }}
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <div className="flex-1">
-          <h1 className="text-xl font-bold">{t('sessionDetail.title')}</h1>
-          <CopyableId id={id ?? ''} />
-        </div>
-      </div>
+      <PageHeader
+        title={t('sessionDetail.title')}
+        subtitle={<CopyableId id={id ?? ''} />}
+        onBack={() => {
+          if (fromCharge) {
+            void navigate('/');
+          } else {
+            void navigate(-1);
+          }
+        }}
+      />
 
       {/* Status and miles estimate */}
       <div className="text-center space-y-2">
@@ -447,18 +439,15 @@ export function SessionDetail(): React.JSX.Element {
 
       {/* Stop session button (active sessions) */}
       {isActive && (
-        <Button
-          variant="destructive"
-          className="w-full"
+        <StopButton
           size="lg"
-          disabled={stopping}
+          fullWidth
+          label={t('sessionDetail.stopCharging')}
+          pending={stopping}
           onClick={() => {
             setShowStopConfirm(true);
           }}
-        >
-          <CircleStop className="mr-2 h-5 w-5" />
-          {stopping ? t('sessionDetail.stopping') : t('sessionDetail.stopCharging')}
-        </Button>
+        />
       )}
 
       {/* The vehicle id the charger sent (Autocharge) */}
@@ -497,12 +486,7 @@ export function SessionDetail(): React.JSX.Element {
 
       {/* Reservation link (hidden when reservations disabled system-wide) */}
       {session.reservationId != null && features?.reservationEnabled !== false && (
-        <Card
-          className="cursor-pointer hover:shadow-md transition-shadow"
-          onClick={() => {
-            void navigate(`/reservations/${session.reservationId ?? ''}`);
-          }}
-        >
+        <LinkCard hover="shadow" to={`/reservations/${session.reservationId}`}>
           <CardContent className="flex items-center justify-between p-4">
             <div className="flex items-center gap-3">
               <CalendarClock className="h-5 w-5 text-muted-foreground shrink-0" />
@@ -515,7 +499,7 @@ export function SessionDetail(): React.JSX.Element {
             </div>
             <ChevronRight className="h-5 w-5 text-muted-foreground" />
           </CardContent>
-        </Card>
+        </LinkCard>
       )}
 
       {/* Session details (completed/all sessions) */}
@@ -523,51 +507,61 @@ export function SessionDetail(): React.JSX.Element {
         <CardHeader>
           <CardTitle className="text-sm">{t('sessionDetail.details')}</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <Row label={t('sessionDetail.started')} value={formatDate(session.startedAt, timezone)} />
-          {session.endedAt != null && (
-            <Row label={t('sessionDetail.ended')} value={formatDate(session.endedAt, timezone)} />
-          )}
-          <Row label={t('sessionDetail.energy')} value={energy} />
-          {session.batteryPercent != null && (
-            <Row
-              label={t('sessionDetail.battery')}
-              value={`${formatNumber(session.batteryPercent, 0)}%`}
-            />
-          )}
-          {hasTaxSplit && priceDisplay === 'net' && (
-            <>
-              <Row
-                label={t('sessionDetail.netCost')}
-                value={formatCents(netCents, session.currency)}
-              />
-              <Row
+        <CardContent>
+          <DescriptionList>
+            <DescriptionItem label={t('sessionDetail.started')}>
+              {formatDate(session.startedAt, timezone)}
+            </DescriptionItem>
+            {session.endedAt != null && (
+              <DescriptionItem label={t('sessionDetail.ended')}>
+                {formatDate(session.endedAt, timezone)}
+              </DescriptionItem>
+            )}
+            <DescriptionItem label={t('sessionDetail.energy')}>{energy}</DescriptionItem>
+            {session.batteryPercent != null && (
+              <DescriptionItem
+                label={t('sessionDetail.battery')}
+              >{`${formatNumber(session.batteryPercent, 0)}%`}</DescriptionItem>
+            )}
+            {hasTaxSplit && priceDisplay === 'net' && (
+              <>
+                <DescriptionItem label={t('sessionDetail.netCost')}>
+                  {formatCents(netCents, session.currency)}
+                </DescriptionItem>
+                <DescriptionItem
+                  label={
+                    taxPercent != null
+                      ? t('sessionDetail.taxAdded', { rate: taxPercent })
+                      : t('sessionDetail.taxAddedNoRate')
+                  }
+                >
+                  {formatCents(taxCents, session.currency)}
+                </DescriptionItem>
+              </>
+            )}
+            <DescriptionItem label={costLabel}>{cost}</DescriptionItem>
+            {hasTaxSplit && priceDisplay === 'gross' && (
+              <DescriptionItem
                 label={
                   taxPercent != null
-                    ? t('sessionDetail.taxAdded', { rate: taxPercent })
-                    : t('sessionDetail.taxAddedNoRate')
+                    ? t('sessionDetail.taxContained', { rate: taxPercent })
+                    : t('sessionDetail.taxContainedNoRate')
                 }
-                value={formatCents(taxCents, session.currency)}
-              />
-            </>
-          )}
-          <Row label={costLabel} value={cost} />
-          {hasTaxSplit && priceDisplay === 'gross' && (
-            <Row
-              label={
-                taxPercent != null
-                  ? t('sessionDetail.taxContained', { rate: taxPercent })
-                  : t('sessionDetail.taxContainedNoRate')
-              }
-              value={formatCents(taxCents, session.currency)}
-            />
-          )}
-          {session.stoppedReason != null && (
-            <Row label={t('sessionDetail.stopReason')} value={session.stoppedReason} />
-          )}
-          {session.token != null && (
-            <Row label={t('sessionDetail.rfid')} value={session.token.idToken} />
-          )}
+              >
+                {formatCents(taxCents, session.currency)}
+              </DescriptionItem>
+            )}
+            {session.stoppedReason != null && (
+              <DescriptionItem label={t('sessionDetail.stopReason')}>
+                {session.stoppedReason}
+              </DescriptionItem>
+            )}
+            {session.token != null && (
+              <DescriptionItem label={t('sessionDetail.rfid')}>
+                {session.token.idToken}
+              </DescriptionItem>
+            )}
+          </DescriptionList>
         </CardContent>
       </Card>
 
@@ -577,21 +571,20 @@ export function SessionDetail(): React.JSX.Element {
           <CardHeader>
             <CardTitle className="text-sm">{t('sessionDetail.payment')}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <Row
-              label={t('sessionDetail.status')}
-              value={t(`paymentStatus.${session.payment.status}`, {
-                defaultValue: session.payment.status,
-              })}
-            />
-            <Row
-              label={t('sessionDetail.preAuthorized')}
-              value={formatCents(session.payment.preAuthAmountCents, session.payment.currency)}
-            />
-            <Row
-              label={t('sessionDetail.captured')}
-              value={formatCents(session.payment.capturedAmountCents, session.payment.currency)}
-            />
+          <CardContent>
+            <DescriptionList>
+              <DescriptionItem label={t('sessionDetail.status')}>
+                {t(`paymentStatus.${session.payment.status}`, {
+                  defaultValue: session.payment.status,
+                })}
+              </DescriptionItem>
+              <DescriptionItem label={t('sessionDetail.preAuthorized')}>
+                {formatCents(session.payment.preAuthAmountCents, session.payment.currency)}
+              </DescriptionItem>
+              <DescriptionItem label={t('sessionDetail.captured')}>
+                {formatCents(session.payment.capturedAmountCents, session.payment.currency)}
+              </DescriptionItem>
+            </DescriptionList>
           </CardContent>
         </Card>
       )}
@@ -608,31 +601,32 @@ export function SessionDetail(): React.JSX.Element {
                 <p className="text-sm font-medium">
                   {t('fleetBilling.billedToYouVia', { fleet: session.accountBilling.fleetName })}
                 </p>
-                <Row
-                  label={t('fleetBilling.status')}
-                  value={t(`fleetBilling.stateMember.${session.accountBilling.state}`)}
-                />
-                {session.accountBilling.invoiceId != null && (
-                  <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">{t('fleetBilling.invoice')}</span>
-                    <Link
-                      to={`/account/invoices/${session.accountBilling.invoiceId}`}
-                      className="font-medium text-link hover:underline"
-                      data-testid="session-invoice-link"
-                    >
-                      {session.accountBilling.invoiceNumber ?? t('fleetBilling.invoice')}
-                    </Link>
-                  </div>
-                )}
+                <DescriptionList>
+                  <DescriptionItem label={t('fleetBilling.status')}>
+                    {t(`fleetBilling.stateMember.${session.accountBilling.state}`)}
+                  </DescriptionItem>
+                  {session.accountBilling.invoiceId != null && (
+                    <DescriptionItem label={t('fleetBilling.invoice')}>
+                      <Link
+                        to={`/account/invoices/${session.accountBilling.invoiceId}`}
+                        className="text-link hover:underline"
+                        data-testid="session-invoice-link"
+                      >
+                        {session.accountBilling.invoiceNumber ?? t('fleetBilling.invoice')}
+                      </Link>
+                    </DescriptionItem>
+                  )}
+                </DescriptionList>
               </>
             ) : (
-              <>
-                <Row label={t('fleetBilling.fleet')} value={session.accountBilling.fleetName} />
-                <Row
-                  label={t('fleetBilling.status')}
-                  value={t(`fleetBilling.state.${session.accountBilling.state}`)}
-                />
-              </>
+              <DescriptionList>
+                <DescriptionItem label={t('fleetBilling.fleet')}>
+                  {session.accountBilling.fleetName}
+                </DescriptionItem>
+                <DescriptionItem label={t('fleetBilling.status')}>
+                  {t(`fleetBilling.state.${session.accountBilling.state}`)}
+                </DescriptionItem>
+              </DescriptionList>
             )}
           </CardContent>
         </Card>
@@ -685,35 +679,31 @@ export function SessionDetail(): React.JSX.Element {
                 (v.year != null && v.year !== '' ? ` (${v.year})` : '');
               const checked = pendingVehicleId === v.id;
               return (
-                <label
+                <RadioCard
                   key={v.id}
-                  className={`flex items-center gap-3 rounded-md border p-3 cursor-pointer transition-colors ${
-                    checked ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'
-                  }`}
+                  name="session-vehicle"
+                  value={v.id}
+                  checked={checked}
+                  onChange={() => {
+                    setPendingVehicleId(v.id);
+                  }}
                 >
-                  <Radio
-                    name="session-vehicle"
-                    value={v.id}
-                    checked={checked}
-                    onChange={() => {
-                      setPendingVehicleId(v.id);
-                    }}
-                  />
                   <span className="text-sm font-medium">{label}</span>
-                </label>
+                </RadioCard>
               );
             })}
             {pendingVehicleId != null && (
               <div className="flex justify-end">
-                <button
+                <Button
                   type="button"
+                  variant="link"
+                  size="inline"
                   onClick={() => {
                     setPendingVehicleId(null);
                   }}
-                  className="text-xs text-muted-foreground hover:text-foreground underline"
                 >
                   {t('sessionDetail.clearVehicle')}
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -740,15 +730,6 @@ export function SessionDetail(): React.JSX.Element {
         variant="destructive"
         isPending={stopping}
       />
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }): React.JSX.Element {
-  return (
-    <div className="flex justify-between text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
     </div>
   );
 }

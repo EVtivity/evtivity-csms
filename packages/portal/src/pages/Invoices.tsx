@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { PageHeader } from '@/components/PageHeader';
 import { api } from '@/lib/api';
 import { formatCents, formatDay } from '@/lib/utils';
@@ -15,13 +14,13 @@ import { useDriverTimezone } from '@/lib/timezone';
 import { invoiceStatusVariant } from '@/lib/invoices';
 import type { PortalInvoice } from '@/lib/invoices';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { Pagination } from '@/components/ui/pagination';
 
 const PAGE_SIZE = 20;
 
 /** The driver's invoices and credit notes (GET /v1/portal/invoices), newest first. */
 export function Invoices(): React.JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const timezone = useDriverTimezone();
   const [page, setPage] = useState(1);
 
@@ -57,13 +56,10 @@ export function Invoices(): React.JSX.Element {
       )}
 
       {invoices.map((invoice) => (
-        <Card
+        <LinkCard
           key={invoice.id}
-          className="cursor-pointer"
+          to={`/account/invoices/${invoice.id}`}
           data-testid={`invoice-row-${invoice.id}`}
-          onClick={() => {
-            void navigate(`/account/invoices/${invoice.id}`);
-          }}
         >
           <CardContent className="space-y-2 p-4">
             <div className="flex items-center justify-between gap-2">
@@ -87,36 +83,10 @@ export function Invoices(): React.JSX.Element {
               </span>
             </div>
           </CardContent>
-        </Card>
+        </LinkCard>
       ))}
 
-      {totalPages > 1 && (
-        <div className="flex justify-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => {
-              setPage((p) => p - 1);
-            }}
-          >
-            {t('common.previous')}
-          </Button>
-          <span className="flex items-center text-sm text-muted-foreground">
-            {t('sessions.pageOf', { page, total: totalPages })}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => {
-              setPage((p) => p + 1);
-            }}
-          >
-            {t('common.next')}
-          </Button>
-        </div>
-      )}
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );
 }

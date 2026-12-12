@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { EditButton } from '@/components/edit-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
@@ -18,6 +18,8 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FieldError } from '@/components/ui/field-error';
 
 /** GET and PATCH /v1/fleets/:id/credit-limit. */
 export interface FleetCreditLimit {
@@ -132,26 +134,34 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
       {data != null && editing && (
         <form onSubmit={save} className="space-y-4" noValidate>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="fleet-credit-limit">
-                {t('fleets.creditLimit.limit')}
-                {currency !== '' ? ` (${currency})` : ''}
-              </Label>
+            <FormField
+              id="fleet-credit-limit"
+              label={
+                <>
+                  {t('fleets.creditLimit.limit')}
+                  {currency !== '' ? ` (${currency})` : ''}
+                </>
+              }
+              as="custom"
+            >
               <DecimalInput
                 id="fleet-credit-limit"
                 value={limit}
                 onChange={setLimit}
                 decimalScale={2}
-                className={errors.limit != null ? 'border-destructive' : ''}
+                invalid={errors.limit != null}
               />
               {errors.limit != null ? (
-                <p className="text-destructive">{errors.limit}</p>
+                <FieldError>{errors.limit}</FieldError>
               ) : (
                 <p className="text-muted-foreground">{t('fleets.creditLimit.limitHelp')}</p>
               )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="fleet-credit-warning">{t('fleets.creditLimit.warningPercent')}</Label>
+            </FormField>
+            <FormField
+              id="fleet-credit-warning"
+              label={t('fleets.creditLimit.warningPercent')}
+              as="custom"
+            >
               <Input
                 id="fleet-credit-warning"
                 type="number"
@@ -162,14 +172,14 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
                 onChange={(e) => {
                   setPercent(e.target.value);
                 }}
-                className={errors.percent != null ? 'border-destructive' : ''}
+                invalid={errors.percent != null}
               />
               {errors.percent != null ? (
-                <p className="text-destructive">{errors.percent}</p>
+                <FieldError>{errors.percent}</FieldError>
               ) : (
                 <p className="text-muted-foreground">{t('fleets.creditLimit.warningHelp')}</p>
               )}
-            </div>
+            </FormField>
           </div>
           <div className="flex justify-end gap-2">
             <CancelButton
@@ -182,26 +192,24 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
         </form>
       )}
       {data != null && !editing && (
-        <dl className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div>
-            <dt className="text-muted-foreground">{t('fleets.creditLimit.limit')}</dt>
-            <dd className="flex items-center gap-2 font-medium">
-              {data.creditLimitCents != null
-                ? formatCents(data.creditLimitCents, currency)
-                : t('fleets.creditLimit.noLimit')}
-              {data.level != null && (
-                <Badge variant={LEVEL_VARIANT[data.level]}>{t(LEVEL_LABEL[data.level])}</Badge>
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('fleets.creditLimit.warningPercent')}</dt>
-            <dd className="font-medium">{data.warningPercent}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('fleets.creditLimit.exposure')}</dt>
-            <dd className="font-medium">{formatCents(data.exposure.totalCents, currency)}</dd>
-          </div>
+        <DescriptionList layout="grid">
+          <DescriptionItem
+            label={t('fleets.creditLimit.limit')}
+            valueClassName="flex items-center gap-2"
+          >
+            {data.creditLimitCents != null
+              ? formatCents(data.creditLimitCents, currency)
+              : t('fleets.creditLimit.noLimit')}
+            {data.level != null && (
+              <Badge variant={LEVEL_VARIANT[data.level]}>{t(LEVEL_LABEL[data.level])}</Badge>
+            )}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.creditLimit.warningPercent')}>
+            {data.warningPercent}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.creditLimit.exposure')}>
+            {formatCents(data.exposure.totalCents, currency)}
+          </DescriptionItem>
           <div className="space-y-1">
             <div className="flex justify-between gap-4">
               <span className="text-muted-foreground">{t('fleets.creditLimit.unbilled')}</span>
@@ -216,7 +224,7 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
               <span>{formatCents(data.exposure.runningCents, currency)}</span>
             </div>
           </div>
-        </dl>
+        </DescriptionList>
       )}
     </TabPanel>
   );

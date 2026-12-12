@@ -14,6 +14,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 /** The driver billing address, from GET /v1/drivers/:id/billing-address. */
 export interface DriverBillingAddress {
@@ -155,9 +156,8 @@ export function DriverBillingAddressCard({
           </div>
         </form>
       ) : (
-        <dl>
-          <dt className="text-muted-foreground">{t('drivers.billingAddress.billTo')}</dt>
-          <dd className="font-medium">
+        <DescriptionList layout="grid">
+          <DescriptionItem label={t('drivers.billingAddress.billTo')}>
             <div>{name}</div>
             {lines.map((line) => (
               <div key={line}>{line}</div>
@@ -167,8 +167,8 @@ export function DriverBillingAddressCard({
                 {t('drivers.billingAddress.empty')}
               </div>
             )}
-          </dd>
-        </dl>
+          </DescriptionItem>
+        </DescriptionList>
       )}
     </TabPanel>
   );

@@ -1,12 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PageHeader } from '@/components/PageHeader';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import QrScanner from 'qr-scanner';
-import { AlertCircle, ArrowLeft, Camera } from 'lucide-react';
+import { AlertCircle, Camera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { FieldError } from '@/components/ui/field-error';
 
 // Station QR codes encode a charge link such as
 // https://host/charge/CS-0439/1 or https://host/charge/CS-0439. Pull the
@@ -108,19 +110,7 @@ export function ScanQr(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t('common.back')}
-          onClick={() => {
-            void navigate(-1);
-          }}
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <h1 className="text-xl font-bold">{t('scanQr.title')}</h1>
-      </div>
+      <PageHeader title={t('scanQr.title')} />
 
       <p className="text-sm text-muted-foreground">{t('scanQr.instruction')}</p>
 
@@ -158,9 +148,7 @@ export function ScanQr(): React.JSX.Element {
         {t('scanQr.scanPhoto')}
       </Button>
 
-      {photoError && (
-        <p className="text-center text-sm text-destructive">{t('scanQr.noQrFound')}</p>
-      )}
+      {photoError && <FieldError align="center">{t('scanQr.noQrFound')}</FieldError>}
 
       <Button
         variant="outline"

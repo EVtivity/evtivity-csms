@@ -467,7 +467,7 @@ services:
   # worker would send to Twilio and Expo (NOTIFICATIONS_ALLOW_TEST_SINK). Read
   # them with GET /messages (docker/notify-sink/server.mjs). Local dev only.
   notify-sink:
-    image: node:24-alpine
+    image: node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
     restart: unless-stopped
     command: ['node', '/app/server.mjs']
     working_dir: /app
@@ -531,7 +531,7 @@ services:
   # docker/file-receiver/server.mjs). Basic auth evtivity/evtivity (dev only):
   # http://evtivity:evtivity@file-receiver:8080/upload/ (HTTPS on 8443, self-signed).
   file-receiver:
-    image: node:24-alpine
+    image: node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
     restart: unless-stopped
     command: ['node', '/app/server.mjs']
     working_dir: /app

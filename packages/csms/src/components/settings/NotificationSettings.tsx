@@ -14,13 +14,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { emailPreviewDocument } from '@/lib/email-preview';
-import { SavedMessage } from '@/components/saved-message';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { isEditedField, useLoadedValues, withoutUntouchedSecrets } from '@/hooks/use-loaded-values';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import {
@@ -29,6 +28,8 @@ import {
   type FactorProof,
   type ProofRejection,
 } from '@/components/FactorProofField';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const DEFAULT_EMAIL_WRAPPER = `<!DOCTYPE html>
 <html>
@@ -318,10 +319,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
             <p className="text-sm text-muted-foreground">{t('settings.smtpDescription')}</p>
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="smtp-host" className="leading-6">
-                  {t('settings.smtpHost')}
-                </Label>
+              <FormField id="smtp-host" label={t('settings.smtpHost')}>
                 <Input
                   id="smtp-host"
                   value={smtpHost}
@@ -330,12 +328,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   }}
                   placeholder="smtp.example.com"
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="smtp-port" className="leading-6">
-                  {t('settings.smtpPort')}
-                </Label>
+              <FormField id="smtp-port" label={t('settings.smtpPort')}>
                 <Input
                   id="smtp-port"
                   type="number"
@@ -344,12 +339,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     setSmtpPort(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="smtp-username" className="leading-6">
-                  {t('settings.smtpUsername')}
-                </Label>
+              <FormField id="smtp-username" label={t('settings.smtpUsername')}>
                 <Input
                   id="smtp-username"
                   value={smtpUsername}
@@ -357,12 +349,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     setSmtpUsername(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="smtp-password" className="leading-6">
-                  {t('settings.smtpPassword')}
-                </Label>
+              <FormField id="smtp-password" label={t('settings.smtpPassword')}>
                 <PasswordInput
                   id="smtp-password"
                   value={smtpPassword}
@@ -370,12 +359,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     setSmtpPassword(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="smtp-from" className="leading-6">
-                  {t('settings.smtpFrom')}
-                </Label>
+              <FormField id="smtp-from" label={t('settings.smtpFrom')} className="sm:col-span-2">
                 <Input
                   id="smtp-from"
                   value={smtpFrom}
@@ -384,7 +370,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   }}
                   placeholder="noreply@example.com"
                 />
-              </div>
+              </FormField>
             </div>
 
             {smtpNeedsProof && (
@@ -451,15 +437,11 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               />
             </div>
             {smtpMutation.isSuccess && <SavedMessage>{t('settings.smtpSaved')}</SavedMessage>}
-            {smtpMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.smtpSaveFailed')}</p>
-            )}
+            {smtpMutation.isError && <SaveError>{t('settings.smtpSaveFailed')}</SaveError>}
             {testNotificationMutation.isSuccess && (
-              <p className="text-sm text-success">{t('settings.testSuccess')}</p>
+              <StatusMessage tone="success">{t('settings.testSuccess')}</StatusMessage>
             )}
-            {testNotificationMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.testFailed')}</p>
-            )}
+            {testNotificationMutation.isError && <SaveError>{t('settings.testFailed')}</SaveError>}
           </CardContent>
         </Card>
       </TabsContent>
@@ -472,10 +454,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
             <p className="text-sm text-muted-foreground">{t('settings.twilioDescription')}</p>
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="twilio-sid" className="leading-6">
-                  {t('settings.twilioAccountSid')}
-                </Label>
+              <FormField id="twilio-sid" label={t('settings.twilioAccountSid')}>
                 <Input
                   id="twilio-sid"
                   value={twilioAccountSid}
@@ -483,12 +462,9 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     setTwilioAccountSid(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="twilio-token" className="leading-6">
-                  {t('settings.twilioAuthToken')}
-                </Label>
+              <FormField id="twilio-token" label={t('settings.twilioAuthToken')}>
                 <PasswordInput
                   id="twilio-token"
                   value={twilioAuthToken}
@@ -496,12 +472,13 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     setTwilioAuthToken(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="twilio-from" className="leading-6">
-                  {t('settings.twilioFromNumber')}
-                </Label>
+              <FormField
+                id="twilio-from"
+                label={t('settings.twilioFromNumber')}
+                className="sm:col-span-2"
+              >
                 <Input
                   id="twilio-from"
                   value={twilioFromNumber}
@@ -510,7 +487,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   }}
                   placeholder="+15551234567"
                 />
-              </div>
+              </FormField>
             </div>
 
             <div className="flex justify-end gap-2">
@@ -552,15 +529,11 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               />
             </div>
             {twilioMutation.isSuccess && <SavedMessage>{t('settings.twilioSaved')}</SavedMessage>}
-            {twilioMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.twilioSaveFailed')}</p>
-            )}
+            {twilioMutation.isError && <SaveError>{t('settings.twilioSaveFailed')}</SaveError>}
             {testNotificationMutation.isSuccess && (
-              <p className="text-sm text-success">{t('settings.testSuccess')}</p>
+              <StatusMessage tone="success">{t('settings.testSuccess')}</StatusMessage>
             )}
-            {testNotificationMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.testFailed')}</p>
-            )}
+            {testNotificationMutation.isError && <SaveError>{t('settings.testFailed')}</SaveError>}
           </CardContent>
         </Card>
       </TabsContent>
@@ -571,10 +544,11 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.webhooksDescription')}</p>
-            <div className="space-y-2">
-              <Label htmlFor="webhook-allowed-hosts" className="leading-6">
-                {t('settings.webhookAllowedPrivateHosts')}
-              </Label>
+            <FormField
+              id="webhook-allowed-hosts"
+              label={t('settings.webhookAllowedPrivateHosts')}
+              help={t('settings.webhookAllowedPrivateHostsHint')}
+            >
               <Textarea
                 id="webhook-allowed-hosts"
                 rows={3}
@@ -584,10 +558,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 }}
                 placeholder="automation.internal.example"
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.webhookAllowedPrivateHostsHint')}
-              </p>
-            </div>
+            </FormField>
             <div className="flex justify-end gap-2">
               <SaveButton
                 isPending={webhookMutation.isPending}
@@ -612,9 +583,10 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               <SavedMessage>{t('settings.webhooksSaved')}</SavedMessage>
             )}
             {webhookMutation.isError && (
-              <p className="text-sm text-destructive">
-                {t('settings.webhooksSaveFailed')} {getErrorMessage(webhookMutation.error, t)}
-              </p>
+              <SaveError>
+                {t('settings.webhooksSaveFailed')}
+                {getErrorMessage(webhookMutation.error, t)}
+              </SaveError>
             )}
             <WebhookSigningSecret />
           </CardContent>
@@ -655,18 +627,17 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
 
             <div className="grid gap-4 lg:grid-cols-2 items-start">
               <div className="space-y-3">
-                <Label htmlFor="email-wrapper-template" className="leading-6">
-                  HTML Template
-                </Label>
-                <Textarea
-                  id="email-wrapper-template"
-                  className="h-[500px] font-mono"
-                  value={emailWrapperTemplate}
-                  onChange={(e) => {
-                    setEmailWrapperTemplate(e.target.value);
-                  }}
-                  spellCheck={false}
-                />
+                <FormField id="email-wrapper-template" label="HTML Template">
+                  <Textarea
+                    id="email-wrapper-template"
+                    className="h-[500px] font-mono"
+                    value={emailWrapperTemplate}
+                    onChange={(e) => {
+                      setEmailWrapperTemplate(e.target.value);
+                    }}
+                    spellCheck={false}
+                  />
+                </FormField>
                 <div className="flex justify-end gap-2">
                   <SaveButton
                     isPending={emailLayoutMutation.isPending}
@@ -694,20 +665,26 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                   <SavedMessage>{t('settings.emailLayoutSaved')}</SavedMessage>
                 )}
                 {emailLayoutMutation.isError && (
-                  <p className="text-sm text-destructive">{t('settings.emailLayoutSaveFailed')}</p>
+                  <SaveError>{t('settings.emailLayoutSaveFailed')}</SaveError>
                 )}
                 {emailLayoutResetMutation.isSuccess && (
-                  <p className="text-sm text-success">{t('settings.emailLayoutReset')}</p>
+                  <StatusMessage tone="success">{t('settings.emailLayoutReset')}</StatusMessage>
                 )}
               </div>
 
-              <div className="space-y-3">
-                <Label className="leading-6">{t('settings.emailLayoutPreview')}</Label>
-                {previewError != null && (
-                  <p className="text-sm text-destructive">
-                    {t('settings.emailLayoutInvalid')} {previewError}
-                  </p>
-                )}
+              <FormField
+                id="email-layout-preview"
+                as="group"
+                label={t('settings.emailLayoutPreview')}
+                error={
+                  previewError != null ? (
+                    <>
+                      {t('settings.emailLayoutInvalid')}
+                      {previewError}
+                    </>
+                  ) : undefined
+                }
+              >
                 <div className="overflow-hidden rounded-md border">
                   <iframe
                     title={t('settings.emailLayoutPreviewFrame')}
@@ -716,7 +693,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                     sandbox=""
                   />
                 </div>
-              </div>
+              </FormField>
             </div>
           </CardContent>
         </Card>

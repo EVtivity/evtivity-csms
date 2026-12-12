@@ -19,12 +19,12 @@ import {
   INVOICE_COLUMN_START_WEIGHT,
 } from '@evtivity/lib/invoice-table-layout';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
-import { Radio } from '@/components/ui/radio';
 import { Select } from '@/components/ui/select';
 import { AddIconButton } from '@/components/add-icon-button';
 import { MinusIconButton } from '@/components/minus-icon-button';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { FormField } from '@/components/ui/form-field';
+import { RadioField } from '@/components/ui/radio-field';
 
 interface Props {
   column: InvoiceTableColumn;
@@ -105,78 +105,64 @@ export function ColumnFormatFields({
         </legend>
         <div className="flex flex-wrap items-center gap-4">
           {INVOICE_COLUMN_ALIGNS.map((align) => (
-            <label key={align} className="flex items-center gap-2 text-sm">
-              <Radio
-                name={`${id}-align`}
-                value={align}
-                checked={column.align === align}
-                disabled={disabled}
-                onChange={() => {
-                  onChange({ ...column, align });
-                }}
-              />
-              {t(`invoiceTemplates.columnFormat.aligns.${align}`)}
-            </label>
+            <RadioField
+              key={align}
+              id={`${id}-align-${align}`}
+              label={t(`invoiceTemplates.columnFormat.aligns.${align}`)}
+              labelClassName="font-normal leading-5"
+              name={`${id}-align`}
+              value={align}
+              checked={column.align === align}
+              disabled={disabled}
+              onChange={() => {
+                onChange({ ...column, align });
+              }}
+            />
           ))}
         </div>
       </fieldset>
 
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={`${id}-bold`}
-              checked={column.format.weight === 'bold'}
-              disabled={disabled}
-              aria-describedby={`${id}-bold-help`}
-              onChange={(e) => {
-                setFormat({ weight: e.target.checked ? 'bold' : 'regular' });
-              }}
-            />
-            <Label htmlFor={`${id}-bold`}>{t('invoiceTemplates.columnFormat.bold')}</Label>
-          </div>
-          <p id={`${id}-bold-help`} className="text-xs text-muted-foreground">
-            {t('invoiceTemplates.columnFormat.boldHelp')}
-          </p>
+          <CheckboxField
+            id={`${id}-bold`}
+            label={t('invoiceTemplates.columnFormat.bold')}
+            help={t('invoiceTemplates.columnFormat.boldHelp')}
+            helpId={`${id}-bold-help`}
+            checked={column.format.weight === 'bold'}
+            disabled={disabled}
+            onChange={(e) => {
+              setFormat({ weight: e.target.checked ? 'bold' : 'regular' });
+            }}
+          />
         </div>
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={`${id}-italic`}
-              checked={column.format.italic}
-              disabled={disabled}
-              aria-describedby={`${id}-italic-help`}
-              onChange={(e) => {
-                setFormat({ italic: e.target.checked });
-              }}
-            />
-            <Label htmlFor={`${id}-italic`}>{t('invoiceTemplates.columnFormat.italic')}</Label>
-          </div>
-          <p id={`${id}-italic-help`} className="text-xs text-muted-foreground">
-            {t('invoiceTemplates.columnFormat.italicHelp')}
-          </p>
+          <CheckboxField
+            id={`${id}-italic`}
+            label={t('invoiceTemplates.columnFormat.italic')}
+            help={t('invoiceTemplates.columnFormat.italicHelp')}
+            helpId={`${id}-italic-help`}
+            checked={column.format.italic}
+            disabled={disabled}
+            onChange={(e) => {
+              setFormat({ italic: e.target.checked });
+            }}
+          />
         </div>
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={`${id}-underline`}
-              checked={column.format.underline}
-              disabled={disabled}
-              aria-describedby={`${id}-underline-help`}
-              onChange={(e) => {
-                setFormat({ underline: e.target.checked });
-              }}
-            />
-            <Label htmlFor={`${id}-underline`}>
-              {t('invoiceTemplates.columnFormat.underline')}
-            </Label>
-          </div>
-          <p id={`${id}-underline-help`} className="text-xs text-muted-foreground">
-            {t('invoiceTemplates.columnFormat.underlineHelp')}
-          </p>
+          <CheckboxField
+            id={`${id}-underline`}
+            label={t('invoiceTemplates.columnFormat.underline')}
+            help={t('invoiceTemplates.columnFormat.underlineHelp')}
+            helpId={`${id}-underline-help`}
+            checked={column.format.underline}
+            disabled={disabled}
+            onChange={(e) => {
+              setFormat({ underline: e.target.checked });
+            }}
+          />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor={`${id}-size`}>{t('invoiceTemplates.columnFormat.size')}</Label>
+        <FormField id={`${id}-size`} label={t('invoiceTemplates.columnFormat.size')}>
           <Select
             id={`${id}-size`}
             value={column.format.size}
@@ -191,10 +177,13 @@ export function ColumnFormatFields({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
         {numeric && (
-          <div className="space-y-2">
-            <Label htmlFor={`${id}-decimals`}>{t('invoiceTemplates.columnFormat.decimals')}</Label>
+          <FormField
+            id={`${id}-decimals`}
+            label={t('invoiceTemplates.columnFormat.decimals')}
+            as="custom"
+          >
             <Select
               id={`${id}-decimals`}
               value={column.format.decimals == null ? '' : String(column.format.decimals)}
@@ -214,25 +203,21 @@ export function ColumnFormatFields({
             <p id={`${id}-decimals-help`} className="text-xs text-muted-foreground">
               {t('invoiceTemplates.columnFormat.decimalsHelp')}
             </p>
-          </div>
+          </FormField>
         )}
         {withUnit && (
           <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id={`${id}-unit`}
-                checked={column.format.showUnit}
-                disabled={disabled}
-                aria-describedby={`${id}-unit-help`}
-                onChange={(e) => {
-                  setFormat({ showUnit: e.target.checked });
-                }}
-              />
-              <Label htmlFor={`${id}-unit`}>{t('invoiceTemplates.columnFormat.showUnit')}</Label>
-            </div>
-            <p id={`${id}-unit-help`} className="text-xs text-muted-foreground">
-              {t('invoiceTemplates.columnFormat.showUnitHelp')}
-            </p>
+            <CheckboxField
+              id={`${id}-unit`}
+              label={t('invoiceTemplates.columnFormat.showUnit')}
+              help={t('invoiceTemplates.columnFormat.showUnitHelp')}
+              helpId={`${id}-unit-help`}
+              checked={column.format.showUnit}
+              disabled={disabled}
+              onChange={(e) => {
+                setFormat({ showUnit: e.target.checked });
+              }}
+            />
           </div>
         )}
       </div>

@@ -7,8 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { FormField } from '@/components/ui/form-field';
 import { Toggle } from '@/components/ui/toggle';
 import { LanguageSelect } from '@/components/ui/language-select';
 import { TemplateEditPanel, type TemplateEditPanelHandle } from '@/components/TemplateEditPanel';
@@ -17,6 +16,10 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 import { isSecurityTemplateEventType } from '@evtivity/lib/notification-events';
 import { getErrorMessage } from '@/lib/error-message';
 import { TEMPLATE_VARIABLES, COMMON_VARIABLES } from '@/lib/template-variables';
+import { StatusDot } from '@/components/ui/status-dot';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SideList } from '@/components/ui/side-list';
+import { StatusMessage } from '@/components/saved-message';
 
 const CHANNEL_LABELS: Record<string, string> = {
   email: 'Email',
@@ -183,52 +186,40 @@ export function EventSettingsLayout({
             <CardTitle className="text-base">{sidebarTitle}</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="overflow-y-auto max-h-[400px] md:max-h-[600px] px-4 pb-4 space-y-1">
-              {sections.map((section) => (
-                <div key={section.title}>
-                  {
-                    <p className="text-xs font-semibold text-link/70 uppercase tracking-wide px-2 py-1.5 mt-2 rounded-sm bg-primary/5 border border-primary/10">
-                      {section.title}
-                    </p>
-                  }
-                  {section.events.map((et) => {
-                    const isSelected = selectedEvent === et;
-                    const anyEnabled = hasToggle
-                      ? (channelsFor?.(et) ?? channels).some((ch) => {
-                          const key = `${et}:${ch}`;
-                          return (
-                            localToggle.get(key) ?? enabledMap.get(key) ?? defaultEnabled ?? false
-                          );
-                        })
-                      : false;
-                    return (
-                      <div
-                        key={et}
-                        className={`flex items-center justify-between p-2 rounded-sm cursor-pointer ${
-                          isSelected ? 'bg-accent' : 'hover:bg-muted'
-                        }`}
-                        onClick={() => {
-                          onSelectEvent(et);
-                        }}
-                      >
-                        <span className="text-sm truncate mr-2">{et}</span>
-                        {hasToggle && (
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${anyEnabled ? 'bg-success' : 'bg-muted-foreground/30'}`}
-                          />
-                        )}
+            <SideList
+              aria-label={sidebarTitle}
+              className="max-h-[400px] overflow-y-auto px-4 pb-4 md:max-h-[600px]"
+              value={selectedEvent}
+              onChange={onSelectEvent}
+              groups={sections.map((section) => ({
+                title: section.title,
+                items: section.events.map((et) => {
+                  const anyEnabled = hasToggle
+                    ? (channelsFor?.(et) ?? channels).some((ch) => {
+                        const key = `${et}:${ch}`;
+                        return (
+                          localToggle.get(key) ?? enabledMap.get(key) ?? defaultEnabled ?? false
+                        );
+                      })
+                    : false;
+                  return {
+                    value: et,
+                    label: et,
+                    trailing: (
+                      <>
+                        {hasToggle && <StatusDot tone={anyEnabled ? 'success' : 'faint'} />}
                         {eventSwitch != null && (
-                          <span
-                            data-testid={`event-switch-dot-${et}`}
-                            className={`h-2 w-2 shrink-0 rounded-full ${isEventOn(et) ? 'bg-success' : 'bg-muted-foreground/30'}`}
+                          <StatusDot
+                            tone={isEventOn(et) ? 'success' : 'faint'}
+                            testId={`event-switch-dot-${et}`}
                           />
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+                      </>
+                    ),
+                  };
+                }),
+              }))}
+            />
           </CardContent>
         </Card>
       </div>
@@ -257,10 +248,10 @@ export function EventSettingsLayout({
                   <h3 className="text-lg font-semibold">{selectedEvent}</h3>
                   <div className="flex items-center gap-2">
                     {statusMessage.success !== '' && (
-                      <p className="text-sm text-success">{statusMessage.success}</p>
+                      <StatusMessage tone="success">{statusMessage.success}</StatusMessage>
                     )}
                     {statusMessage.error !== '' && (
-                      <p className="text-sm text-destructive">{statusMessage.error}</p>
+                      <StatusMessage tone="error">{statusMessage.error}</StatusMessage>
                     )}
                     <Button
                       variant="secondary"
@@ -302,20 +293,14 @@ export function EventSettingsLayout({
                           const required = eventSwitch.isRequired(selectedEvent);
                           const on = isEventOn(selectedEvent);
                           return (
-                            <div className="space-y-2">
-                              <Label
-                                htmlFor="event-switch"
-                                className="inline-flex items-center gap-1 leading-6"
-                              >
-                                {on ? t('common.active') : t('common.inactive')}
-                                <InfoTooltip
-                                  content={
-                                    required
-                                      ? eventSwitch.requiredTooltip
-                                      : eventSwitch.switchTooltip
-                                  }
-                                />
-                              </Label>
+                            <FormField
+                              id="event-switch"
+                              as="custom"
+                              label={on ? t('common.active') : t('common.inactive')}
+                              tip={
+                                required ? eventSwitch.requiredTooltip : eventSwitch.switchTooltip
+                              }
+                            >
                               <div className="flex h-10 items-center">
                                 <Toggle
                                   id="event-switch"
@@ -333,38 +318,32 @@ export function EventSettingsLayout({
                                   }}
                                 />
                               </div>
-                            </div>
+                            </FormField>
                           );
                         })()}
-                      <div className="space-y-2">
-                        <Label className="inline-flex items-center gap-1 leading-6">
-                          {t('notifications.channel')}
-                          {channelTooltip != null && <InfoTooltip content={channelTooltip} />}
-                        </Label>
-                        <div className="flex rounded-md border border-input overflow-hidden">
-                          {eventChannels.map((ch) => (
-                            <button
-                              key={ch}
-                              type="button"
-                              onClick={() => {
-                                setChannel(ch);
-                              }}
-                              className={`flex-1 px-3 py-2 text-sm font-medium transition-colors ${
-                                channel === ch
-                                  ? 'bg-primary text-primary-foreground'
-                                  : 'bg-background text-muted-foreground hover:bg-muted'
-                              }`}
-                            >
-                              {CHANNEL_LABELS[ch] ?? ch}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      <FormField
+                        id="event-channel"
+                        as="group"
+                        label={t('notifications.channel')}
+                        tip={channelTooltip}
+                      >
+                        <SegmentedControl
+                          aria-label={t('notifications.channel')}
+                          className="w-full"
+                          value={channel}
+                          onValueChange={setChannel}
+                          options={eventChannels.map((ch) => ({
+                            value: ch,
+                            label: CHANNEL_LABELS[ch] ?? ch,
+                          }))}
+                        />
+                      </FormField>
                       {hasToggle && (
-                        <div className="space-y-2">
-                          <Label className="leading-6">
-                            {isActive ? t('common.active') : t('common.inactive')}
-                          </Label>
+                        <FormField
+                          id="event-channel-active"
+                          as="group"
+                          label={isActive ? t('common.active') : t('common.inactive')}
+                        >
                           <div className="flex h-10 items-center">
                             <Toggle
                               aria-label={t('notifications.channelToggleLabel', {
@@ -382,12 +361,15 @@ export function EventSettingsLayout({
                               }}
                             />
                           </div>
-                        </div>
+                        </FormField>
                       )}
-                      <div className="space-y-2">
-                        <Label className="leading-6">{t('notifications.language')}</Label>
-                        <LanguageSelect value={language} onChange={setLanguage} />
-                      </div>
+                      <FormField id="event-language" label={t('notifications.language')}>
+                        <LanguageSelect
+                          id="event-language"
+                          value={language}
+                          onChange={setLanguage}
+                        />
+                      </FormField>
                     </div>
 
                     <div className={!isActive ? 'opacity-50 pointer-events-none' : ''}>

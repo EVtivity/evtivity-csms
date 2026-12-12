@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import {
   Dialog,
@@ -32,6 +31,8 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { stationCertificateStatusVariant } from '@/lib/status-variants';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { Textarea } from '@/components/ui/textarea';
+import { StatusMessage } from '@/components/saved-message';
+import { FormField } from '@/components/ui/form-field';
 
 interface StationCertificate {
   id: number;
@@ -126,7 +127,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
         }
       >
         {queryInstalledMutation.isSuccess && (
-          <p className="text-sm text-success">{t('pnc.commandSent')}</p>
+          <StatusMessage tone="success">{t('pnc.commandSent')}</StatusMessage>
         )}
 
         {certificates.length === 0 ? (
@@ -171,10 +172,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
             <DialogTitle>{t('pnc.installCertificate')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="install-cert-type" className="leading-6">
-                {t('pnc.certificateType')}
-              </Label>
+            <FormField id="install-cert-type" label={t('pnc.certificateType')}>
               <Select
                 id="install-cert-type"
                 value={installCertType}
@@ -187,11 +185,8 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
                 <option value="CSMSRootCertificate">CSMS Root Certificate</option>
                 <option value="ManufacturerRootCertificate">Manufacturer Root Certificate</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="install-pem" className="leading-6">
-                PEM
-              </Label>
+            </FormField>
+            <FormField id="install-pem" label="PEM">
               <Textarea
                 id="install-pem"
                 className="h-48 font-mono"
@@ -202,7 +197,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
                 placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
                 spellCheck={false}
               />
-            </div>
+            </FormField>
           </div>
           <DialogFooter>
             <Button

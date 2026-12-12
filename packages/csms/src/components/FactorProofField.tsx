@@ -24,6 +24,10 @@ import { api, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { passkeyErrorText, webauthnSupported, webauthnUnavailableReason } from '@/lib/webauthn';
 import { passkeyUnavailableKey } from '@/lib/passkey-unavailable';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { StatusMessage } from '@/components/saved-message';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** A proof the API takes before it adds a factor, removes the last one or replaces the recovery codes. */
 export type FactorProofKind = 'passkey' | 'totp' | 'code' | 'recovery_code' | 'password' | 'sso';
@@ -286,10 +290,7 @@ export function FactorProofField({
     <div className="space-y-3" data-testid="factor-proof">
       {description != null && <p className="text-sm text-muted-foreground">{description}</p>}
       {usable.length > 1 && (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-kind`} className="leading-6">
-            {t('factorProof.chooseLabel')}
-          </Label>
+        <FormField id={`${idPrefix}-kind`} label={t('factorProof.chooseLabel')}>
           <Select
             id={`${idPrefix}-kind`}
             value={kind}
@@ -303,13 +304,10 @@ export function FactorProofField({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       )}
       {kind === 'password' && (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-password`} className="leading-6">
-            {t('profile.currentPassword')}
-          </Label>
+        <FormField id={`${idPrefix}-password`} label={t('profile.currentPassword')}>
           <PasswordInput
             id={`${idPrefix}-password`}
             value={password}
@@ -318,13 +316,10 @@ export function FactorProofField({
             }}
             autoComplete="current-password"
           />
-        </div>
+        </FormField>
       )}
       {kind === 'recovery_code' && (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-recovery-code`} className="leading-6">
-            {t('factorProof.recoveryCodeLabel')}
-          </Label>
+        <FormField id={`${idPrefix}-recovery-code`} label={t('factorProof.recoveryCodeLabel')}>
           <Input
             id={`${idPrefix}-recovery-code`}
             value={recoveryCode}
@@ -337,7 +332,7 @@ export function FactorProofField({
             spellCheck={false}
             className="max-w-[200px]"
           />
-        </div>
+        </FormField>
       )}
       {(kind === 'totp' || kind === 'code') && (
         <div className="space-y-2">
@@ -370,6 +365,7 @@ export function FactorProofField({
           />
           {kind === 'code' && (
             <Button
+              className="relative"
               type="button"
               variant="outline"
               disabled={sending}
@@ -377,16 +373,14 @@ export function FactorProofField({
                 void requestCode();
               }}
             >
-              {sending ? t('factorProof.sending') : t('factorProof.resend')}
+              <ButtonPendingLabel pending={sending}>{t('factorProof.resend')}</ButtonPendingLabel>
             </Button>
           )}
         </div>
       )}
       {kind === 'sso' &&
         (ssoFresh ? (
-          <p className="text-sm text-success" role="status">
-            {t('factorProof.ssoConfirmed')}
-          </p>
+          <StatusMessage tone="success">{t('factorProof.ssoConfirmed')}</StatusMessage>
         ) : (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">{t('factorProof.ssoHint')}</p>
@@ -405,6 +399,7 @@ export function FactorProofField({
         ))}
       {kind === 'passkey' && credential == null && (
         <Button
+          className="relative"
           type="button"
           variant="outline"
           disabled={verifying}
@@ -412,7 +407,9 @@ export function FactorProofField({
             void verifyPasskey();
           }}
         >
-          {verifying ? t('factorProof.verifying') : t('factorProof.passkeyButton')}
+          <ButtonPendingLabel pending={verifying}>
+            {t('factorProof.passkeyButton')}
+          </ButtonPendingLabel>
         </Button>
       )}
       <LiveStatus
@@ -421,15 +418,9 @@ export function FactorProofField({
         }
         className={kind === 'passkey' && credential != null ? 'text-success' : undefined}
       />
-      {error !== '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      {error !== '' && <SaveError>{error}</SaveError>}
       {showMissing && proof == null && error === '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {t('factorProof.confirmFirst')}
-        </p>
+        <SaveError>{t('factorProof.confirmFirst')}</SaveError>
       )}
     </div>
   );

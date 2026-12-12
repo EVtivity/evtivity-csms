@@ -5,9 +5,23 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { db, isFleetEnabled } from '@evtivity/database';
 import { userPermissions } from '@evtivity/database';
-import { createLogger, fleetUserPermissionsOutside, hasPermission } from '@evtivity/lib';
+import {
+  createLogger,
+  fleetUserPermissionsOutside,
+  hasPermission,
+  roleCeilings,
+  ceilingsReachSiteSettings,
+  ceilingsReachStationData,
+  reportTypeWithinCeilings,
+  withinFinanceRolePermissions,
+} from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { getUserAccessScope, isFleetUser } from '../lib/fleet-scope.js';
+import {
+  clearFinanceRoleCacheLocal,
+  getUserAccessScope,
+  isFinanceUser,
+  isFleetUser,
+} from '../lib/fleet-scope.js';
 
 declare module 'fastify' {
   interface FastifyContextConfig {
@@ -48,6 +62,8 @@ export async function getUserPermissions(userId: string): Promise<string[]> {
  *  broadcast invalidation does not re-publish and storm the channel. */
 export function clearPermissionCacheLocal(userId: string): void {
   permissionCache.delete(userId);
+  // The role decides the Finance Manager ceiling: a role change drops it too.
+  clearFinanceRoleCacheLocal(userId);
 }
 
 /** Clear cached permissions for a user AND broadcast to other API pods so
@@ -74,17 +90,31 @@ export function withinFleetUserCeiling(permissions: readonly string[]): string[]
 }
 
 /**
+ * The user's stored permissions cut to its role ceiling: the fleet user list
+ * for a fleet user, the finance allow-list for a Finance Manager user.
+ */
+export async function withinUserCeiling(
+  userId: string,
+  stored: readonly string[],
+): Promise<string[]> {
+  let perms = [...stored];
+  if (await isFleetUser(userId)) perms = withinFleetUserCeiling(perms);
+  if (await isFinanceUser(userId)) perms = withinFinanceRolePermissions(perms);
+  return perms;
+}
+
+/**
  * The permissions a request acts with: the user's permissions, intersected
  * with the API key's scope when the request uses an API key. A fleet user
- * keeps only the fleet user permissions, even with stale rows. Null for a
- * token without a userId (driver tokens). Call after authentication.
+ * keeps only the fleet user permissions and a Finance Manager user only the
+ * finance allow-list, even with stale rows. Null for a token without a userId
+ * (driver tokens). Call after authentication.
  */
 export async function getEffectivePermissions(request: FastifyRequest): Promise<string[] | null> {
   const user = request.user;
   if (!('userId' in user)) return null;
 
-  const stored = await getUserPermissions(user.userId);
-  const perms = (await isFleetUser(user.userId)) ? withinFleetUserCeiling(stored) : stored;
+  const perms = await withinUserCeiling(user.userId, await getUserPermissions(user.userId));
 
   // If API key has scoped permissions, intersect with user permissions
   const apiKeyPerms =
@@ -108,6 +138,76 @@ export async function requestHasPermission(
 ): Promise<boolean> {
   const effectivePerms = await getEffectivePermissions(request);
   return effectivePerms != null && hasPermission(effectivePerms, permission);
+}
+
+/** The role ceilings on the user's permissions: the fleet user list, the finance allow-list. */
+async function userRoleCeilings(userId: string): Promise<readonly (readonly string[])[]> {
+  return roleCeilings({
+    fleetUser: await isFleetUser(userId),
+    financeRole: await isFinanceUser(userId),
+  });
+}
+
+/**
+ * Whether the request's user may produce or read reports of the type under its role
+ * ceiling (an API key acts under its user's ceiling): a station data report type is
+ * refused to a role that holds no station data, the Finance Manager. False for a token
+ * without a userId.
+ */
+export async function requestMayUseReportType(
+  request: FastifyRequest,
+  reportType: string,
+): Promise<boolean> {
+  const user = request.user as { userId?: unknown };
+  if (typeof user.userId !== 'string') return false;
+  return reportTypeWithinCeilings(reportType, await userRoleCeilings(user.userId));
+}
+
+/**
+ * Whether the request's user, under its role ceiling, may see station data report types
+ * at all (false for the Finance Manager and a token without a userId).
+ */
+export async function requestReachesStationData(request: FastifyRequest): Promise<boolean> {
+  const user = request.user as { userId?: unknown };
+  if (typeof user.userId !== 'string') return false;
+  return ceilingsReachStationData(await userRoleCeilings(user.userId));
+}
+
+/**
+ * `authorize()` plus the role ceiling: it also answers 403 INSUFFICIENT_PERMISSIONS to a
+ * user, or an API key of a user, whose role ceiling does not reach what the route serves.
+ */
+function authorizeWithinCeiling(
+  ceilingReaches: (ceilings: readonly (readonly string[])[]) => boolean,
+  requiredPermissions: string[],
+) {
+  const permissionGuard = authorize(...requiredPermissions);
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    await permissionGuard(request, reply);
+    if (reply.sent) return;
+    const user = request.user as { userId?: unknown };
+    if (typeof user.userId !== 'string' || !ceilingReaches(await userRoleCeilings(user.userId))) {
+      await reply
+        .status(403)
+        .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
+    }
+  };
+}
+
+/**
+ * `authorize()` for a route that serves station data under a report permission (the
+ * NEVI routes): refused to a role whose ceiling holds no station data (the Finance Manager).
+ */
+export function authorizeStationData(...requiredPermissions: string[]) {
+  return authorizeWithinCeiling(ceilingsReachStationData, requiredPermissions);
+}
+
+/**
+ * `authorize()` for a route that changes a site's payment provider or payout settings:
+ * refused to a role whose ceiling holds no site permission (the Finance Manager).
+ */
+export function authorizeSiteSettings(...requiredPermissions: string[]) {
+  return authorizeWithinCeiling(ceilingsReachSiteSettings, requiredPermissions);
 }
 
 /** What a fleet user gets on every route while the Fleets feature is off. */

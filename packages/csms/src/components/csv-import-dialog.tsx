@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -14,8 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
-import { getErrorMessage } from '@/lib/error-message';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { SaveError } from '@/components/ui/field-error';
 
 interface CsvImportDialogProps {
   open: boolean;
@@ -64,18 +64,16 @@ export function CsvImportDialog({
               filename,
             })}
           </p>
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id={updateExistingId}
-              checked={updateExisting}
-              onChange={(e) => {
-                onUpdateExistingChange(e.target.checked);
-              }}
-            />
-            <Label htmlFor={updateExistingId}>{t('sites.updateExisting')}</Label>
-          </div>
+          <CheckboxField
+            id={updateExistingId}
+            label={t('sites.updateExisting')}
+            checked={updateExisting}
+            onChange={(e) => {
+              onUpdateExistingChange(e.target.checked);
+            }}
+          />
           <p className="text-xs text-muted-foreground">{t('sites.updateExistingDescription')}</p>
-          {error != null && <p className="text-sm text-destructive">{getErrorMessage(error, t)}</p>}
+          {error != null && <SaveError error={error} />}
         </div>
         <DialogFooter>
           <CancelButton
@@ -83,8 +81,8 @@ export function CsvImportDialog({
               onOpenChange(false);
             }}
           />
-          <Button onClick={onConfirm} disabled={isPending}>
-            {isPending ? t('sites.importing') : t('sites.importCsv')}
+          <Button className="relative" onClick={onConfirm} disabled={isPending}>
+            <ButtonPendingLabel pending={isPending}>{t('sites.importCsv')}</ButtonPendingLabel>
           </Button>
         </DialogFooter>
       </DialogContent>

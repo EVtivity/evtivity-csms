@@ -3,15 +3,12 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ClearableInput } from '@/components/ui/clearable-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
-import { Tooltip } from '@/components/ui/tooltip';
 import {
   FAULT_CODES,
   getValidActions,
@@ -23,9 +20,13 @@ import {
   CAR_DC_LIMIT_RANGE,
   carLimitsFrom,
 } from '@/lib/simulate-actions';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { SimulateTokenPicker } from '@/components/SimulateTokenPicker';
 import { useSimulateAction } from '@/hooks/use-simulate-action';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface SimEvse {
   evseId: number;
@@ -141,8 +142,7 @@ export function StationSimulate({
   return (
     <TabPanel title={t('simulate.tab')} bodyClassName="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor="sim-evse">{t('simulate.evseId')}</Label>
+        <FormField id="sim-evse" label={t('simulate.evseId')}>
           <Input
             id="sim-evse"
             type="number"
@@ -152,11 +152,13 @@ export function StationSimulate({
               setSelectedEvse(Number(e.target.value));
             }}
           />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="sim-token" className="whitespace-nowrap">
-            {t('simulate.idToken')}
-          </Label>
+        </FormField>
+        <FormField
+          id="sim-token"
+          label={t('simulate.idToken')}
+          as="custom"
+          labelClassName="whitespace-nowrap"
+        >
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
               <ClearableInput
@@ -181,18 +183,12 @@ export function StationSimulate({
               }}
             />
           </div>
-          {tokenError != null && (
-            <p className="flex items-center gap-1 text-xs text-destructive">
-              <AlertCircle className="h-3 w-3" />
-              {tokenError}
-            </p>
-          )}
+          {tokenError != null && <FieldError>{tokenError}</FieldError>}
           <p id="sim-token-help" className="text-xs text-muted-foreground">
             {t('simulate.tokenUsedBy')}
           </p>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="sim-fault-mode">{t('simulate.faultMode')}</Label>
+        </FormField>
+        <FormField id="sim-fault-mode" label={t('simulate.faultMode')}>
           <Select
             id="sim-fault-mode"
             value={faultMode}
@@ -203,9 +199,8 @@ export function StationSimulate({
             <option value="end">{t('simulate.faultModeEnd')}</option>
             <option value="suspend">{t('simulate.faultModeSuspend')}</option>
           </Select>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="sim-fault-code">{t('simulate.faultType')}</Label>
+        </FormField>
+        <FormField id="sim-fault-code" label={t('simulate.faultType')}>
           <Select
             id="sim-fault-code"
             value={faultCode}
@@ -220,12 +215,23 @@ export function StationSimulate({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       </div>
 
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        <div className="grid gap-2">
-          <Label htmlFor="sim-car-ac-limit">{t('simulate.carAcLimit')}</Label>
+        <FormField
+          id="sim-car-ac-limit"
+          label={t('simulate.carAcLimit')}
+          help={t('simulate.carAcLimitHelp')}
+          error={
+            carLimitShown && car.invalid === 'ac'
+              ? t('simulate.carLimitRange', {
+                  min: CAR_AC_LIMIT_RANGE[0],
+                  max: CAR_AC_LIMIT_RANGE[1],
+                })
+              : undefined
+          }
+        >
           <Input
             id="sim-car-ac-limit"
             type="number"
@@ -234,28 +240,25 @@ export function StationSimulate({
             max={CAR_AC_LIMIT_RANGE[1]}
             step="any"
             value={carAcLimit}
-            aria-describedby="sim-car-ac-limit-help"
-            aria-invalid={carLimitShown && car.invalid === 'ac'}
-            className={carLimitShown && car.invalid === 'ac' ? 'border-destructive' : ''}
             onChange={(e) => {
               setCarAcLimit(e.target.value);
               setCarLimitShown(false);
             }}
           />
-          {carLimitShown && car.invalid === 'ac' && (
-            <p className="text-sm text-destructive">
-              {t('simulate.carLimitRange', {
-                min: CAR_AC_LIMIT_RANGE[0],
-                max: CAR_AC_LIMIT_RANGE[1],
-              })}
-            </p>
-          )}
-          <p id="sim-car-ac-limit-help" className="text-xs text-muted-foreground">
-            {t('simulate.carAcLimitHelp')}
-          </p>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="sim-car-dc-limit">{t('simulate.carDcLimit')}</Label>
+        </FormField>
+        <FormField
+          id="sim-car-dc-limit"
+          label={t('simulate.carDcLimit')}
+          help={t('simulate.carDcLimitHelp')}
+          error={
+            carLimitShown && car.invalid === 'dc'
+              ? t('simulate.carLimitRange', {
+                  min: CAR_DC_LIMIT_RANGE[0],
+                  max: CAR_DC_LIMIT_RANGE[1],
+                })
+              : undefined
+          }
+        >
           <Input
             id="sim-car-dc-limit"
             type="number"
@@ -264,26 +267,12 @@ export function StationSimulate({
             max={CAR_DC_LIMIT_RANGE[1]}
             step="any"
             value={carDcLimit}
-            aria-describedby="sim-car-dc-limit-help"
-            aria-invalid={carLimitShown && car.invalid === 'dc'}
-            className={carLimitShown && car.invalid === 'dc' ? 'border-destructive' : ''}
             onChange={(e) => {
               setCarDcLimit(e.target.value);
               setCarLimitShown(false);
             }}
           />
-          {carLimitShown && car.invalid === 'dc' && (
-            <p className="text-sm text-destructive">
-              {t('simulate.carLimitRange', {
-                min: CAR_DC_LIMIT_RANGE[0],
-                max: CAR_DC_LIMIT_RANGE[1],
-              })}
-            </p>
-          )}
-          <p id="sim-car-dc-limit-help" className="text-xs text-muted-foreground">
-            {t('simulate.carDcLimitHelp')}
-          </p>
-        </div>
+        </FormField>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
@@ -303,24 +292,17 @@ export function StationSimulate({
               }}
               className="relative w-full min-w-0"
             >
-              {isLoading && (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <ButtonSpinner />
-                </div>
-              )}
               {/* Two lines inside the 40 px button when a label is wider than a phone column. */}
-              <span
-                className={`whitespace-normal text-center leading-tight ${isLoading ? 'invisible' : ''}`}
-              >
-                {config.label}
-              </span>
+              <ButtonPendingLabel pending={isLoading}>
+                <span className="whitespace-normal text-center leading-tight">{config.label}</span>
+              </ButtonPendingLabel>
             </Button>
           );
           if (isInvalidForState && invalidReason != null) {
             return (
-              <Tooltip key={config.action} content={invalidReason}>
+              <DisabledWithReason key={config.action} reason={invalidReason} className="w-full">
                 {button}
-              </Tooltip>
+              </DisabledWithReason>
             );
           }
           return <div key={config.action}>{button}</div>;
@@ -328,7 +310,7 @@ export function StationSimulate({
       </div>
 
       <div className="space-y-3 border-t pt-4" data-testid="sim-security-event">
-        <h3 className="text-sm font-semibold">{t('simulate.securityEvent')}</h3>
+        <SectionHeading title={t('simulate.securityEvent')} />
         <Button
           type="button"
           variant="outline"
@@ -369,8 +351,11 @@ export function StationSimulate({
           return false;
         }}
       >
-        <div className="grid gap-2">
-          <Label htmlFor="sim-security-event-type">{t('simulate.securityEventType')}</Label>
+        <FormField
+          id="sim-security-event-type"
+          label={t('simulate.securityEventType')}
+          help={t('simulate.securityEventOcppType', { type: eventType })}
+        >
           <Select
             id="sim-security-event-type"
             value={eventType}
@@ -388,14 +373,8 @@ export function StationSimulate({
               </optgroup>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">
-            {t('simulate.securityEventOcppType', { type: eventType })}
-          </p>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="sim-security-event-tech-info">
-            {t('simulate.securityEventTechInfo')}
-          </Label>
+        </FormField>
+        <FormField id="sim-security-event-tech-info" label={t('simulate.securityEventTechInfo')}>
           <Input
             id="sim-security-event-tech-info"
             maxLength={255}
@@ -404,13 +383,8 @@ export function StationSimulate({
               setEventTechInfo(e.target.value);
             }}
           />
-        </div>
-        {eventError != null && (
-          <p role="alert" className="flex items-center gap-1 text-sm text-destructive">
-            <AlertCircle className="h-4 w-4" />
-            {eventError}
-          </p>
-        )}
+        </FormField>
+        {eventError != null && <SaveError>{eventError}</SaveError>}
       </ConfirmDialog>
     </TabPanel>
   );

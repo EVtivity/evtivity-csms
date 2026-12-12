@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PageHeader } from '@/components/PageHeader';
 import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +18,9 @@ import { chargerRowKey } from '@/lib/station-units';
 import { activatableProps, ACTIVATABLE_FOCUS_CLASS } from '@/lib/activatable';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { StatusDot } from '@/components/ui/status-dot';
+import { Button } from '@/components/ui/button';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ConnectorSummary {
   connectorType: string | null;
@@ -197,6 +201,8 @@ interface StationSearchListProps {
   hideRoamingTab?: boolean;
   /** Heading rendered above the search input. Defaults to "Find a charger". */
   title?: string;
+  /** Draws the title in a `PageHeader` with Back to this page. */
+  backTo?: string;
   /** Placeholder for the local-network search input. */
   searchPlaceholder?: string;
 }
@@ -205,6 +211,7 @@ export function StationSearchList({
   onSelect,
   hideRoamingTab,
   title,
+  backTo,
   searchPlaceholder,
 }: StationSearchListProps): React.JSX.Element {
   const { t } = useTranslation();
@@ -317,7 +324,11 @@ export function StationSearchList({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col gap-4">
-      <h1 className="text-xl font-bold">{title ?? t('chargerSearch.title')}</h1>
+      {backTo != null ? (
+        <PageHeader title={title ?? t('chargerSearch.title')} backTo={backTo} />
+      ) : (
+        <h1 className="text-xl font-bold">{title ?? t('chargerSearch.title')}</h1>
+      )}
 
       {roamingEnabled && (
         <SegmentedControl
@@ -354,18 +365,19 @@ export function StationSearchList({
             <MapPin className="h-4 w-4 shrink-0" />
             {t('chargerSearch.enableLocation')}
           </div>
-          <button
+          <Button
+            type="button"
+            variant="link"
+            size="text"
+            className="shrink-0"
             onClick={handleEnableLocation}
-            className="text-sm font-medium text-link hover:underline shrink-0"
           >
             {t('chargerSearch.enableLocationButton')}
-          </button>
+          </Button>
         </div>
       )}
 
-      {nearbyError && (
-        <p className="text-sm text-destructive px-4">{t('chargerSearch.nearbyError')}</p>
-      )}
+      {nearbyError && <FieldError className="px-4">{t('chargerSearch.nearbyError')}</FieldError>}
 
       <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
         {showNearby && (
@@ -401,8 +413,9 @@ export function StationSearchList({
                       <span className="text-xs text-muted-foreground">
                         {String(station.distanceKm)} {t('chargerSearch.km')}
                       </span>
-                      <div
-                        className={`h-2 w-2 rounded-full ${station.isOnline ? 'bg-success' : 'bg-destructive'}`}
+                      <StatusDot
+                        tone={station.isOnline ? 'success' : 'muted'}
+                        label={station.isOnline ? t('charger.online') : t('charger.offline')}
                       />
                     </div>
                   </div>
@@ -467,8 +480,9 @@ export function StationSearchList({
                       <p className="text-xs text-muted-foreground">{station.siteName}</p>
                     )}
                   </div>
-                  <div
-                    className={`h-2 w-2 rounded-full ${station.isOnline ? 'bg-success' : 'bg-destructive'}`}
+                  <StatusDot
+                    tone={station.isOnline ? 'success' : 'muted'}
+                    label={station.isOnline ? t('charger.online') : t('charger.offline')}
                   />
                 </div>
                 {(station.siteAddress != null || station.siteCity != null) && (

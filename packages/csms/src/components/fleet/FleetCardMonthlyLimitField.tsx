@@ -5,8 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { FLEET_CARD_MONTHLY_LIMIT_MAX_CENTS } from '@evtivity/lib/fleet-card';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { formatCents } from '@/lib/formatting';
+import { FieldError } from '@/components/ui/field-error';
 
 /**
  * The monthly limit typed in major units: null for an empty field (no
@@ -82,11 +83,16 @@ export function FleetCardMonthlyLimitField({
 }): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="grid gap-2">
-      <Label htmlFor={id}>
-        {t('fleets.cards.monthlyLimit.label')}
-        {currency !== '' ? ` (${currency})` : ''}
-      </Label>
+    <FormField
+      id={id}
+      label={
+        <>
+          {t('fleets.cards.monthlyLimit.label')}
+          {currency !== '' ? ` (${currency})` : ''}
+        </>
+      }
+      as="custom"
+    >
       <DecimalInput
         id={id}
         value={value}
@@ -94,12 +100,12 @@ export function FleetCardMonthlyLimitField({
         decimalScale={2}
         aria-describedby={`${id}-hint`}
         aria-invalid={error != null ? true : undefined}
-        className={error != null ? 'border-destructive' : ''}
+        invalid={error != null}
       />
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
+      {error != null && <FieldError>{error}</FieldError>}
       <p id={`${id}-hint`} className="text-xs text-muted-foreground">
         {t('fleets.cards.monthlyLimit.hint')}
       </p>
-    </div>
+    </FormField>
   );
 }

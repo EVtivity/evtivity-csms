@@ -18,7 +18,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import {
   AiProviderSelect,
   AiEffortSelect,
@@ -53,6 +52,11 @@ import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { CardSection } from '@/components/ui/card-section';
+import { InfoNote } from '@/components/ui/info-note';
+import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 // The conversation retention is edited in Settings > Data Retention.
 type LimitKey = Exclude<AiLimitSettingKey, 'ai.conversationRetentionDays'>;
@@ -240,11 +244,7 @@ function SaveStatus({
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   if (m.isError) {
-    return (
-      <p className="text-sm text-destructive">
-        {getErrorMessage(m.error, t, 'settings.aiSaveFailed')}
-      </p>
-    );
+    return <SaveError>{getErrorMessage(m.error, t, 'settings.aiSaveFailed')}</SaveError>;
   }
   if (m.isSuccess) return <SavedMessage>{t('settings.aiSaved')}</SavedMessage>;
   return null;
@@ -284,12 +284,9 @@ function AiProvidersCard({ settings, canWrite }: CardProps): React.JSX.Element {
           const urlKey = aiProviderBaseUrlSettingKey(p);
           const baseUrl = values[urlKey] ?? '';
           return (
-            <fieldset key={p} className="space-y-4 rounded-lg border p-4">
+            <CardSection as="fieldset" key={p} className="space-y-4">
               <legend className="px-1 text-sm font-medium">{PROVIDER_LABELS[p]}</legend>
-              <div className="space-y-2">
-                <Label htmlFor={`ai-${p}-key`} className="leading-6">
-                  {t('settings.aiApiKey')}
-                </Label>
+              <FormField id={`ai-${p}-key`} label={t('settings.aiApiKey')}>
                 <PasswordInput
                   id={`ai-${p}-key`}
                   autoComplete="off"
@@ -299,15 +296,16 @@ function AiProvidersCard({ settings, canWrite }: CardProps): React.JSX.Element {
                     set(keyKey)(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
               <AiAdvancedOptions
                 summary={baseUrl !== '' ? baseUrl : t('settings.aiBaseUrlDefaultSummary')}
                 data-testid={`ai-${p}-advanced`}
               >
-                <div className="space-y-2">
-                  <Label htmlFor={`ai-${p}-base-url`} className="leading-6">
-                    {t('settings.aiBaseUrl')}
-                  </Label>
+                <FormField
+                  id={`ai-${p}-base-url`}
+                  label={t('settings.aiBaseUrl')}
+                  help={t('settings.aiBaseUrlHint')}
+                >
                   <Input
                     id={`ai-${p}-base-url`}
                     type="url"
@@ -319,10 +317,9 @@ function AiProvidersCard({ settings, canWrite }: CardProps): React.JSX.Element {
                       set(urlKey)(e.target.value);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">{t('settings.aiBaseUrlHint')}</p>
-                </div>
+                </FormField>
               </AiAdvancedOptions>
-            </fieldset>
+            </CardSection>
           );
         })}
         {canWrite && (
@@ -397,31 +394,21 @@ function AiSurfaceCard({
         </p>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-          <Label htmlFor={`${prefix}-enabled`} className="leading-6">
-            {t(`settings.aiSurface.${surface}.enabled`)}
-          </Label>
-          <ConfirmToggle
-            id={`${prefix}-enabled`}
-            label={t(`settings.aiSurface.${surface}.enabled`)}
-            checked={enabled}
-            disabled={!canWrite || toggle.isPending}
-            onCheckedChange={(checked) => {
-              setEnabled(checked);
-              toggle.mutate(checked);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          id={`${prefix}-enabled`}
+          label={t(`settings.aiSurface.${surface}.enabled`)}
+          checked={enabled}
+          disabled={!canWrite || toggle.isPending}
+          onCheckedChange={(checked) => {
+            setEnabled(checked);
+            toggle.mutate(checked);
+          }}
+        />
         {toggle.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor={`${prefix}-provider`} className="leading-6">
-              {t('settings.aiProvider')}
-            </Label>
+          <FormField id={`${prefix}-provider`} label={t('settings.aiProvider')} as="custom">
             <AiProviderSelect
               id={`${prefix}-provider`}
               allowNone
@@ -436,14 +423,9 @@ function AiSurfaceCard({
                 set(`${prefix}.provider`)(next);
               }}
             />
-            {!providerHasKey && (
-              <p className="text-xs text-warning-text">{t('settings.aiProviderNoKey')}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${prefix}-model`} className="leading-6">
-              {t('settings.aiModel')}
-            </Label>
+            {!providerHasKey && <InfoNote tone="warning">{t('settings.aiProviderNoKey')}</InfoNote>}
+          </FormField>
+          <FormField id={`${prefix}-model`} label={t('settings.aiModel')}>
             <AiModelField
               key={providerValue}
               id={`${prefix}-model`}
@@ -453,31 +435,28 @@ function AiSurfaceCard({
               value={values[`${prefix}.model`] ?? ''}
               onChange={set(`${prefix}.model`)}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${prefix}-effort`} className="leading-6">
-              {t('settings.aiEffort')}
-            </Label>
+          </FormField>
+          <FormField
+            id={`${prefix}-effort`}
+            label={t('settings.aiEffort')}
+            help={t('settings.aiEffortHint')}
+          >
             <AiEffortSelect
               id={`${prefix}-effort`}
               disabled={!canWrite}
               value={values[`${prefix}.effort`] ?? 'medium'}
               onChange={set(`${prefix}.effort`)}
             />
-            <p className="text-xs text-muted-foreground">{t('settings.aiEffortHint')}</p>
-          </div>
+          </FormField>
           {surface === 'support' && (
-            <div className="space-y-2">
-              <Label htmlFor="supportAi-tone" className="leading-6">
-                {t('settings.aiTone')}
-              </Label>
+            <FormField id="supportAi-tone" label={t('settings.aiTone')}>
               <AiToneSelect
                 id="supportAi-tone"
                 disabled={!canWrite}
                 value={values['supportAi.tone'] ?? 'professional'}
                 onChange={set('supportAi.tone')}
               />
-            </div>
+            </FormField>
           )}
         </div>
         <AiAdvancedOptions
@@ -498,9 +477,7 @@ function AiSurfaceCard({
           />
         </AiAdvancedOptions>
         {resetPrompt.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(resetPrompt.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(resetPrompt.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         {canWrite && (
           <div className="flex items-center justify-end gap-4">
@@ -552,22 +529,20 @@ function AiLimitsCard({ settings, canWrite }: CardProps): React.JSX.Element {
                   step={1}
                   disabled={!canWrite}
                   aria-invalid={invalid}
-                  className={invalid ? 'border-destructive' : undefined}
+                  invalid={invalid}
                   value={values[key] ?? ''}
                   onChange={(e) => {
                     set(key)(e.target.value);
                   }}
                 />
-                <p
-                  className={invalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}
-                >
+                <FieldHint invalid={invalid}>
                   {t('settings.aiLimitRange', {
                     min: formatNumber(min, 0),
                     max: formatNumber(max, 0),
                   })}
                   {key === 'ai.budget.userDailyTokens' && ` ${t('settings.aiLimitZeroNoBudget')}`}
                   {ZERO_NO_LIMIT_KEYS.has(key) && ` ${t('settings.aiLimitZeroNoLimit')}`}
-                </p>
+                </FieldHint>
               </div>
             );
           })}

@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { MoveDownIconButton } from '@/components/move-down-icon-button';
 import { moveItem } from './move-item';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   document: InvoiceTemplateDocument;
@@ -86,15 +87,16 @@ export function DescriptionPartsField({
         {parts.map((part, index) => row(part, index))}
         {others.map((part) => row(part, null))}
       </ul>
-      <div className="max-w-xs space-y-2">
-        <Label htmlFor="invoice-description-separator">
-          {t('invoiceTemplates.descriptionSeparator')}
-        </Label>
+      <FormField
+        id="invoice-description-separator"
+        label={t('invoiceTemplates.descriptionSeparator')}
+        help={t('invoiceTemplates.descriptionSeparatorHelp')}
+        className="max-w-xs"
+      >
         <Input
           id="invoice-description-separator"
           value={separator}
           disabled={disabled}
-          aria-describedby="invoice-description-separator-help"
           onChange={(e) => {
             onChange({
               ...document,
@@ -102,10 +104,7 @@ export function DescriptionPartsField({
             });
           }}
         />
-        <p id="invoice-description-separator-help" className="text-xs text-muted-foreground">
-          {t('invoiceTemplates.descriptionSeparatorHelp')}
-        </p>
-      </div>
+      </FormField>
     </div>
   );
 }

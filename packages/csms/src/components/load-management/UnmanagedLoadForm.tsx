@@ -13,14 +13,15 @@ import {
   DialogFooter,
   DialogForm,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { SaveButton } from '@/components/save-button';
 import { useSavedToast } from '@/components/saved-message';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface UnmanagedLoadFormProps {
   siteId: string;
@@ -100,8 +101,7 @@ export function UnmanagedLoadForm({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit}>
           <DialogBody className="grid grid-cols-1 gap-6">
-            <div className="grid gap-2">
-              <Label htmlFor="load-name">{t('loadManagement.loadName')}</Label>
+            <FormField id="load-name" label={t('loadManagement.loadName')}>
               <Input
                 id="load-name"
                 value={name}
@@ -110,29 +110,24 @@ export function UnmanagedLoadForm({
                 }}
                 required
               />
-            </div>
+            </FormField>
 
-            <div className="grid gap-2">
-              <Label htmlFor="estimated-draw">{t('loadManagement.estimatedDraw')}</Label>
+            <FormField id="estimated-draw" label={t('loadManagement.estimatedDraw')}>
               <DecimalInput
                 id="estimated-draw"
                 value={estimatedDrawKw}
                 onChange={setEstimatedDrawKw}
                 required
               />
-            </div>
+            </FormField>
           </DialogBody>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

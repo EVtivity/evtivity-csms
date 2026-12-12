@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import { FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
+import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 
 /** The roles every install ships; a custom role keeps the name an admin gave it. */
 export const BUILT_IN_ROLE_NAMES = [
@@ -10,6 +10,7 @@ export const BUILT_IN_ROLE_NAMES = [
   'operator',
   'viewer',
   FLEET_MANAGER_ROLE_NAME,
+  FINANCE_ROLE_NAME,
 ] as const;
 
 /** The label of a role: the translated built-in name, else the stored name. */

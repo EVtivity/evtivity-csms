@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { EditButton } from '@/components/edit-button';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { type CircuitStationStatus } from './CircuitStationTable';
@@ -62,9 +62,22 @@ export function UnitCard({
   }
   return (
     <Card data-testid="infrastructure-detail">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <CardTitle className="min-w-0 truncate">{unit.name}</CardTitle>
+      <CardHeader
+        variant="actions"
+        actionsPosition="wrap"
+        title={unit.name}
+        actions={
+          canWrite &&
+          unit.chargingKind !== 'mixed' && (
+            <EditButton
+              label={t('common.edit')}
+              onClick={() => {
+                setEditOpen(true);
+              }}
+            />
+          )
+        }
+        titleAside={
           <SiblingNavButtons
             siblings={infrastructureSiblings(
               current,
@@ -76,18 +89,8 @@ export function UnitCard({
             current={current}
             onSelect={onSelect}
           />
-        </div>
-        {canWrite && unit.chargingKind !== 'mixed' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <EditButton
-              label={t('common.edit')}
-              onClick={() => {
-                setEditOpen(true);
-              }}
-            />
-          </div>
-        )}
-      </CardHeader>
+        }
+      />
       <CardContent className="space-y-3">
         <UnitBody unit={unit} />
       </CardContent>

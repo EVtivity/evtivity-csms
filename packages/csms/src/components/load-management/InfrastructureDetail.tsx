@@ -8,7 +8,7 @@ import { Trash2 } from 'lucide-react';
 import { type LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { EditButton } from '@/components/edit-button';
 import { RemoveButton } from '@/components/remove-button';
@@ -42,6 +42,7 @@ import {
 } from './infrastructure-detail-tree';
 import { type PaneBadge, stationBadges } from './station-badges';
 import { StationLimitStatusBadge, StationLimitStatusMessage } from './StationLimitStatusBadge';
+import { SaveError } from '@/components/ui/field-error';
 
 export type { InfrastructureSelection } from './load-management-types';
 
@@ -376,27 +377,32 @@ export function InfrastructureDetail({
 
   return (
     <Card data-testid="infrastructure-detail">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <CardTitle className="min-w-0 truncate">{title}</CardTitle>
-          {siblingNav}
-          {badges.map((b) => (
-            <Badge
-              key={b.testId}
-              variant={b.variant}
-              className="shrink-0"
-              data-testid={b.testId}
-              {...(b.title != null ? { title: b.title } : {})}
-            >
-              {b.label}
-            </Badge>
-          ))}
-          {selectedStation != null && (
-            <StationLimitStatusBadge issues={selectedStation.limitStatus} />
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 empty:hidden">{actions}</div>
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        actionsPosition="wrap"
+        title={title}
+        actionsClassName="empty:hidden"
+        actions={actions}
+        titleAside={
+          <>
+            {siblingNav}
+            {badges.map((b) => (
+              <Badge
+                key={b.testId}
+                variant={b.variant}
+                className="shrink-0"
+                data-testid={b.testId}
+                {...(b.title != null ? { title: b.title } : {})}
+              >
+                {b.label}
+              </Badge>
+            ))}
+            {selectedStation != null && (
+              <StationLimitStatusBadge issues={selectedStation.limitStatus} />
+            )}
+          </>
+        }
+      />
       <CardContent className="space-y-3">
         {selectedStation != null && (
           <StationLimitStatusMessage issues={selectedStation.limitStatus} />
@@ -431,9 +437,9 @@ export function InfrastructureDetail({
         isPending={transformerDelete.isPending}
       >
         {transformerDelete.isError && (
-          <p className="text-sm text-destructive">
+          <SaveError>
             {getErrorMessage(transformerDelete.error, t, 'loadManagement.saveFailed')}
-          </p>
+          </SaveError>
         )}
       </ConfirmDialog>
 
@@ -529,9 +535,9 @@ export function InfrastructureDetail({
         isPending={unmanagedDelete.isPending}
       >
         {unmanagedDelete.isError && (
-          <p className="text-sm text-destructive">
+          <SaveError>
             {getErrorMessage(unmanagedDelete.error, t, 'loadManagement.saveFailed')}
-          </p>
+          </SaveError>
         )}
       </ConfirmDialog>
       <UnmanagedLoadForm
@@ -608,9 +614,9 @@ export function InfrastructureDetail({
         isPending={removeStation.isPending}
       >
         {removeStation.isError && (
-          <p className="text-sm text-destructive">
+          <SaveError>
             {getErrorMessage(removeStation.error, t, 'loadManagement.saveFailed')}
-          </p>
+          </SaveError>
         )}
       </ConfirmDialog>
     </Card>

@@ -11,8 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { DateTimeInput } from '@/components/ui/date-time-input';
-import { Label } from '@/components/ui/label';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
 import { Pagination } from '@/components/ui/pagination';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
@@ -50,6 +49,9 @@ import {
 import { useHasPermission } from '@/lib/auth';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { CancelButton } from '@/components/cancel-button';
+import { FormField } from '@/components/ui/form-field';
 
 /** The API accepts at most this many slots per bulk reservation. */
 export const MAX_BULK_RESERVATION_SLOTS = 100;
@@ -385,16 +387,12 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                   <TableCell>{formatDateTime(fr.createdAt, timezone)}</TableCell>
                   <TableCell className="text-right">
                     {canWrite && canCancel(fr.status) && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t('fleets.cancelFleetReservation')}
+                      <RemoveIconButton
+                        title={t('fleets.cancelFleetReservation')}
                         onClick={() => {
                           setCancelId(fr.id);
                         }}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      />
                     )}
                   </TableCell>
                 </TableRow>
@@ -430,8 +428,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
               handleSubmit();
             }}
           >
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-reservation-name">{t('fleets.fleetReservationName')}</Label>
+            <FormField id="fleet-reservation-name" label={t('fleets.fleetReservationName')}>
               <Input
                 id="fleet-reservation-name"
                 value={name}
@@ -440,50 +437,36 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                 }}
                 placeholder={t('fleets.fleetReservationName')}
               />
-            </div>
+            </FormField>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="fleet-reservation-starts">{t('reservations.startsAt')}</Label>
-                <DateTimeInput
-                  id="fleet-reservation-starts"
-                  value={startsAt}
-                  onChange={(value) => {
-                    setStartsAt(value);
-                  }}
-                  invalid={hasSubmitted && dateValidation.startsAtError != null}
-                />
-                {hasSubmitted && dateValidation.startsAtError != null && (
-                  <p className="text-sm text-destructive">
-                    {dateErrorLabel[dateValidation.startsAtError]}
-                  </p>
-                )}
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="fleet-reservation-expires">{t('reservations.expiresAt')} *</Label>
-                <DateTimeInput
-                  id="fleet-reservation-expires"
-                  value={expiresAt}
-                  onChange={(value) => {
-                    setExpiresAt(value);
-                  }}
-                  invalid={hasSubmitted && dateValidation.expiresAtError != null}
-                />
-                {hasSubmitted && dateValidation.expiresAtError != null && (
-                  <p className="text-sm text-destructive">
-                    {dateErrorLabel[dateValidation.expiresAtError]}
-                  </p>
-                )}
-              </div>
-            </div>
+            <DateTimeRangeControl
+              id="fleet-reservation"
+              from={startsAt}
+              to={expiresAt}
+              onFromChange={setStartsAt}
+              onToChange={setExpiresAt}
+              labels={{
+                from: t('reservations.startsAt'),
+                to: `${t('reservations.expiresAt')} *`,
+              }}
+              errors={{
+                from:
+                  hasSubmitted && dateValidation.startsAtError != null
+                    ? dateErrorLabel[dateValidation.startsAtError]
+                    : undefined,
+                to:
+                  hasSubmitted && dateValidation.expiresAtError != null
+                    ? dateErrorLabel[dateValidation.expiresAtError]
+                    : undefined,
+              }}
+            />
 
             {maxHours > 0 && (
               <InfoNote>{t('reservations.maxHoursHint', { hours: maxHours })}</InfoNote>
             )}
 
             {/* Station slots */}
-            <div className="grid gap-2">
-              <Label>{t('fleets.stations')}</Label>
+            <FormField id="field-fleets-stations" label={t('fleets.stations')} as="group">
               <div className="grid gap-3">
                 {slots.map((slot, index) => {
                   // A station can appear in several slots, but each connector
@@ -533,22 +516,19 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                   {t('fleets.maxSlotsReached', { max: MAX_BULK_RESERVATION_SLOTS })}
                 </p>
               )}
-            </div>
+            </FormField>
 
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
+              <CancelButton
                 onClick={() => {
                   setDialogOpen(false);
                 }}
-              >
-                {t('common.cancel')}
-              </Button>
+              />
               <CreateButton
                 type="submit"
                 disabled={createMutation.isPending}
-                label={createMutation.isPending ? t('common.loading') : t('common.create')}
+                label={t('common.create')}
+                pending={createMutation.isPending}
               />
             </DialogFooter>
           </form>

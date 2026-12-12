@@ -60,11 +60,9 @@
   },
   "auth": {
     "signIn": "登录",
-    "signingIn": "登录中...",
     "createAccount": "创建账户",
     "registerCheckEmailTitle": "查看你的邮箱",
     "registerCheckEmail": "我们已向 {{email}} 发送了一封邮件。打开邮件中的链接继续，然后登录。",
-    "creatingAccount": "创建账户中...",
     "email": "邮箱",
     "password": "密码",
     "firstName": "名",
@@ -82,7 +80,6 @@
     "mfaCodeLabel": "验证码",
     "mfaVerify": "验证",
     "mfaResend": "重新发送验证码",
-    "mfaResending": "发送中...",
     "mfaResendFailed": "重新发送验证码失败，请重试。",
     "mfaInvalidCode": "验证码无效或已过期，请重试。",
     "mfaMethodEmail": "电子邮箱",
@@ -92,7 +89,6 @@
     "forgotPasswordTitle": "重置密码",
     "forgotPasswordSubtitle": "输入您的邮箱以接收重置链接",
     "sendResetLink": "发送重置链接",
-    "sendingResetLink": "发送中...",
     "resetLinkSent": "如果该邮箱存在账户，重置链接已发送。",
     "backToLogin": "返回登录",
     "resetPasswordTitle": "重置密码",
@@ -100,7 +96,6 @@
     "newPassword": "新密码",
     "confirmPassword": "确认密码",
     "resetPassword": "重置密码",
-    "resettingPassword": "重置中...",
     "passwordResetSuccess": "密码已重置。您现在可以登录。",
     "passwordsMustMatch": "两次输入的密码不一致",
     "invalidResetLink": "此重置链接无效或已过期。",
@@ -164,7 +159,6 @@
     "title": "充电会话",
     "noSessions": "暂无会话。",
     "unknownStation": "未知充电桩",
-    "pageOf": "{{page}} / {{total}}",
     "co2Avoided": "减少的CO₂",
     "evseNumber": "EVSE {{id}}",
     "connectorNumber": "连接器 {{id}}"
@@ -426,7 +420,6 @@
     "preAuthHold": "您的银行卡将被预授权 {{amount}}。您只需为实际使用的电量付费。",
     "orPayByCard": "或使用银行卡支付",
     "walletHoldLabel": "充电预授权",
-    "processing": "处理中...",
     "startCharging": "开始充电",
     "paymentFailed": "支付失败",
     "failedPaymentMethod": "创建支付方式失败",
@@ -1103,6 +1096,8 @@
     "FLEET_CARD_DRIVER_NOT_MEMBER": "该驾驶员不是拥有此 RFID 卡的车队的有效成员",
     "FLEET_HAS_CARDS": "该车队仍拥有 RFID 卡。请先将其从车队中移除。",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "车队用户不能拥有此权限",
+    "FINANCE_ROLE_ALL_SITES_REQUIRED": "财务经理可访问所有充电站",
+    "FINANCE_ROLE_PERMISSION_NOT_ALLOWED": "财务经理不能拥有此权限",
     "INVALID_FLEET_IDS": "一个或多个 fleetId 不存在",
     "TOKEN_MANAGED_BY_FLEET": "此 RFID 卡属于您的车队。如需更改，请联系您的车队。",
     "LIMIT_CHECK_NOT_FOUND": "未找到充电限制检查。",
@@ -1139,10 +1134,21 @@
     "LEGAL_DOCUMENT_VERSION_STALE": "该文件已发布新版本，请阅读后重新确认。",
     "LEGAL_DOCUMENT_LIMIT": "最多只能有 20 份有效的法律文件。请先归档一份。",
     "LEGAL_DOCUMENT_NOT_FOUND": "未找到法律文件。",
-    "LEGAL_DOCUMENT_SYSTEM": "服务条款和隐私政策不能归档或重命名。"
+    "LEGAL_DOCUMENT_SYSTEM": "服务条款和隐私政策不能归档或重命名。",
+    "INVOICE_PAYMENT_EXCEEDS_OUTSTANDING": "付款金额超过发票未付金额",
+    "PAYMENT_ALLOCATION_EXCEEDS_REMAINDER": "分配金额超过付款剩余金额",
+    "PAYMENT_REFUND_EXCEEDS_REMAINDER": "退款金额超过付款剩余金额",
+    "INVOICE_NOT_PAYABLE": "此发票无法接收付款",
+    "PAYMENT_CURRENCY_MISMATCH": "付款与发票的币种不同",
+    "PAYMENT_ALREADY_REVERSED": "该付款已被冲销",
+    "PAYMENT_ALLOCATION_EXISTS": "该付款已分配到此发票",
+    "PROVIDER_PAYMENT_LOCKED": "由支付服务商收取的付款不能手动分配、释放、冲销或退款",
+    "PAYMENT_ALLOCATION_ALREADY_RELEASED": "该分配已被解除",
+    "RECEIVED_PAYMENT_NOT_FOUND": "未找到收款记录"
   },
   "validation": {
     "required": "此字段为必填项",
+    "endAfterStart": "结束时间必须晚于开始时间",
     "email": "请输入有效的邮箱地址",
     "minLength": "至少需要 {{min}} 个字符",
     "maxLength": "最多 {{max}} 个字符",
@@ -1604,9 +1610,7 @@
     "passkeyVerified": "通行密钥已验证。",
     "resend": "发送新验证码",
     "sendFailed": "无法发送验证码。请重试。",
-    "sending": "发送中...",
-    "totpLabel": "身份验证器应用验证码",
-    "verifying": "验证中..."
+    "totpLabel": "身份验证器应用验证码"
   },
   "passkeys": {
     "add": "添加通行密钥或安全密钥",
@@ -1646,7 +1650,6 @@
     "typeDeviceBound": "保存在一台设备或一把密钥上",
     "typeNotBackedUp": "未备份的通行密钥",
     "typeSynced": "已同步的通行密钥",
-    "waiting": "等待中...",
     "browserUnsupported": "此浏览器不支持通行密钥和安全密钥。请在支持通行密钥的浏览器中打开此页面以添加。"
   },
   "passkeyUnavailable": {

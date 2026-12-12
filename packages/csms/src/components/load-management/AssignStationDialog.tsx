@@ -12,16 +12,19 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
-import { Badge } from '@/components/ui/badge';
 import { Info, Zap } from 'lucide-react';
 import { Link } from 'react-router';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { limitCheckPath } from '@/components/station/limit-check/limit-check-types';
 import { api } from '@/lib/api';
-import { SearchInput } from '@/components/search-input';
+import { EmptyState } from '@/components/ui/content-state';
+import { FormField } from '@/components/ui/form-field';
+import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
 import { getErrorMessage } from '@/lib/error-message';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
 
 interface StationStatus {
   id: string;
@@ -59,12 +62,11 @@ export function AssignStationDialog({
   const [filter, setFilter] = useState('');
 
   const assignedSet = new Set(assignedStationIds);
-  const availableStations = stations
-    .filter((s) => !assignedSet.has(s.id))
-    .filter(
-      (s) =>
-        filter.trim() === '' || s.stationId.toLowerCase().includes(filter.trim().toLowerCase()),
-    );
+  const unassigned = stations.filter((s) => !assignedSet.has(s.id));
+  const selected = unassigned.find((s) => s.id === selectedId) ?? null;
+  const availableStations = unassigned.filter(
+    (s) => filter.trim() === '' || s.stationId.toLowerCase().includes(filter.trim().toLowerCase()),
+  );
 
   const mutation = useMutation({
     mutationFn: (stationId: string) =>
@@ -105,68 +107,56 @@ export function AssignStationDialog({
             </AlertDescription>
           </Alert>
 
-          <SearchInput
-            value={filter}
-            onDebouncedChange={setFilter}
-            placeholder={t('loadManagement.searchComponents')}
-            ariaLabel={t('loadManagement.searchComponents')}
-            className="max-w-none"
-          />
-
-          {availableStations.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
-              {filter.trim() === ''
-                ? t('loadManagement.noAvailableStations')
-                : t('loadManagement.noStationsMatch')}
-            </p>
-          ) : (
-            <div className="space-y-1">
-              {availableStations.map((station) => (
-                <button
-                  key={station.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(station.id);
-                    mutation.reset();
-                  }}
-                  className={`w-full flex items-center gap-2 p-2 rounded-md text-sm transition-colors ${
-                    selectedId === station.id
-                      ? 'bg-primary/10 border border-primary'
-                      : 'hover:bg-muted border border-transparent'
-                  }`}
-                >
-                  <Zap className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 break-words text-left font-medium">
-                    {station.stationId}
+          <FormField id="assign-station-pick" label={t('loadManagement.station')} as="custom">
+            {selected != null ? (
+              <SearchComboboxSelection
+                id="assign-station-pick"
+                value={selected.stationId}
+                clearLabel={t('common.clear')}
+                onClear={() => {
+                  setSelectedId(null);
+                  mutation.reset();
+                }}
+              />
+            ) : (
+              <SearchCombobox
+                id="assign-station-pick"
+                query={filter}
+                onQueryChange={setFilter}
+                items={availableStations}
+                getKey={(station) => station.id}
+                placeholder={t('loadManagement.searchComponents')}
+                onSelect={(station) => {
+                  setSelectedId(station.id);
+                  setFilter('');
+                  mutation.reset();
+                }}
+                renderItem={(station) => (
+                  <span className="flex items-center gap-2">
+                    <Zap className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 break-words font-medium">{station.stationId}</span>
+                    <StationOnlineBadge isOnline={station.isOnline} className="ml-auto shrink-0" />
                   </span>
-                  <Badge
-                    variant={station.isOnline ? 'success' : 'outline'}
-                    className="ml-auto shrink-0 text-xs"
-                  >
-                    {station.isOnline ? t('status.online') : t('status.offline')}
-                  </Badge>
-                </button>
-              ))}
-            </div>
-          )}
+                )}
+              />
+            )}
+            {selected == null && unassigned.length === 0 && (
+              <EmptyState>{t('loadManagement.noAvailableStations')}</EmptyState>
+            )}
+          </FormField>
         </DialogBody>
 
         {mutation.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
         )}
 
         <DialogFooter>
-          <Button
-            variant="outline"
+          <CancelButton
             onClick={() => {
               mutation.reset();
               onClose();
             }}
-          >
-            {t('common.cancel')}
-          </Button>
+          />
           <CreateButton
             label={t('loadManagement.addStation')}
             disabled={selectedId == null || mutation.isPending}

@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import {
   Dialog,
   DialogContent,
@@ -46,8 +46,7 @@ export function DepotPasswordDialog({
             <AlertTriangle className="h-4 w-4" />
             <AlertDescription>{t('depotSystems.passwordShownOnce')}</AlertDescription>
           </Alert>
-          <div className="grid gap-2">
-            <Label htmlFor="depot-credentials-user">{t('depotSystems.userName')}</Label>
+          <FormField id="depot-credentials-user" label={t('depotSystems.userName')} as="custom">
             <div className="flex gap-2">
               <Input
                 id="depot-credentials-user"
@@ -57,9 +56,8 @@ export function DepotPasswordDialog({
               />
               <CopyButton value={credentials?.presystemId ?? ''} size="icon" />
             </div>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="depot-credentials-password">{t('depotSystems.password')}</Label>
+          </FormField>
+          <FormField id="depot-credentials-password" label={t('depotSystems.password')} as="custom">
             <div className="flex gap-2">
               <Input
                 id="depot-credentials-password"
@@ -70,7 +68,7 @@ export function DepotPasswordDialog({
               />
               <CopyButton value={credentials?.password ?? ''} size="icon" />
             </div>
-          </div>
+          </FormField>
         </div>
         <DialogFooter>
           <Button type="button" onClick={onClose}>

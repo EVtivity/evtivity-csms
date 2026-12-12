@@ -15,8 +15,9 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { api } from '@/lib/api';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { getErrorMessage } from '@/lib/error-message';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveError } from '@/components/ui/field-error';
 
 interface RegenerateResponse {
   recoveryCodes?: string[];
@@ -135,21 +136,12 @@ export function ProfileRecoveryCodes({
               )
             }
           />
-          {error !== '' && (
-            <p className="text-sm text-destructive" role="alert">
-              {error}
-            </p>
-          )}
+          {error !== '' && <SaveError>{error}</SaveError>}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={regenerateMutation.isPending} className="relative">
-              {regenerateMutation.isPending && (
-                <span className="absolute inset-0 flex items-center justify-center">
-                  <ButtonSpinner />
-                </span>
-              )}
-              <span className={regenerateMutation.isPending ? 'invisible' : ''}>
+              <ButtonPendingLabel pending={regenerateMutation.isPending}>
                 {t('profile.recoveryCodesRegenerate')}
-              </span>
+              </ButtonPendingLabel>
             </Button>
             <CancelButton onClick={close} />
           </div>

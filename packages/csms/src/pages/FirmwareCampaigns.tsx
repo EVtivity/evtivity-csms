@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +9,7 @@ import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useNavigate } from 'react-router';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
@@ -16,6 +17,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { EmptyState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/firmware-campaigns` (the API list sort definition in `lib/sorts/`). */
 const FIRMWARE_CAMPAIGN_SORT_KEYS = ['name', 'version', 'status', 'createdAt'] as const;
@@ -78,27 +80,25 @@ export function FirmwareCampaigns({ embedded }: { embedded?: boolean } = {}): Re
   const content = (
     <>
       {!embedded && (
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-2xl md:text-3xl font-bold">{t('nav.firmwareCampaigns')}</h1>
-          {createBtn}
+        <div className="mb-4">
+          <ListPageHeader title={t('nav.firmwareCampaigns')} actions={createBtn} />
         </div>
       )}
 
       <Card>
         {embedded && (
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1.5">
-              <CardTitle>{t('nav.firmwareCampaigns')}</CardTitle>
-              <CardDescription>{t('firmwareCampaigns.subtitle')}</CardDescription>
-            </div>
-            {createBtn}
-          </CardHeader>
+          <CardHeader
+            variant="actions"
+            title={t('nav.firmwareCampaigns')}
+            description={t('firmwareCampaigns.subtitle')}
+            actions={createBtn}
+          />
         )}
         <CardContent className={embedded ? '' : 'pt-6'}>
           {isLoading ? (
             <LoadingLogo size="inline" />
           ) : data == null || data.data.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('firmwareCampaigns.noCampaigns')}</p>
+            <EmptyState>{t('firmwareCampaigns.noCampaigns')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">

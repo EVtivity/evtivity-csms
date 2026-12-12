@@ -4,10 +4,11 @@
 import { useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { WysiwygEditor, type WysiwygEditorHandle } from '@/components/wysiwyg-editor';
 import type { TemplateVariable } from '@/lib/template-variables';
 import { Textarea } from '@/components/ui/textarea';
+import { VariableChip } from '@/components/ui/variable-chip';
+import { FormField } from '@/components/ui/form-field';
 
 interface TemplateEditorProps {
   channel: 'email' | 'sms' | 'webhook';
@@ -90,10 +91,7 @@ export function TemplateEditor({
   return (
     <div className="space-y-4">
       {isEmail && (
-        <div className="space-y-2">
-          <Label htmlFor="tpl-subject" className="leading-6">
-            {t('notifications.templateSubject')}
-          </Label>
+        <FormField id="tpl-subject" label={t('notifications.templateSubject')}>
           <Input
             id="tpl-subject"
             value={subject}
@@ -115,13 +113,10 @@ export function TemplateEditor({
             }}
             placeholder={t('notifications.templateSubject')}
           />
-        </div>
+        </FormField>
       )}
 
-      <div className="space-y-2">
-        <Label htmlFor="tpl-body" className="leading-6">
-          {t('notifications.templateBody')}
-        </Label>
+      <FormField id="tpl-body" label={t('notifications.templateBody')} as="custom">
         {isEmail ? (
           <WysiwygEditor ref={wysiwygRef} value={bodyHtml} onChange={onBodyHtmlChange} />
         ) : (
@@ -144,34 +139,27 @@ export function TemplateEditor({
             )}
           </div>
         )}
-      </div>
+      </FormField>
 
       {variables.length > 0 && (
-        <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground leading-6">
-            {t('notifications.variableHint')}
-          </Label>
+        <FormField
+          id="field-notifications-variable-hint"
+          label={t('notifications.variableHint')}
+          as="group"
+          labelClassName="text-xs text-muted-foreground"
+        >
           <div className="flex flex-wrap gap-2">
             {variables.map((v) => (
-              <button
-                type="button"
+              <VariableChip
                 key={v.name}
+                name={v.name}
+                description={v.description}
                 draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('text/plain', `{{${v.name}}}`);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-                onClick={() => {
-                  handleVariableClick(v.name);
-                }}
-                className="cursor-pointer px-2 py-1 bg-muted rounded-sm text-sm select-none hover:bg-muted/80 transition-colors"
-                title={v.description}
-              >
-                {`{{${v.name}}}`}
-              </button>
+                onInsert={handleVariableClick}
+              />
             ))}
           </div>
-        </div>
+        </FormField>
       )}
     </div>
   );

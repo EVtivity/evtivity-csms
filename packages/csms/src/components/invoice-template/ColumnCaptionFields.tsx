@@ -9,7 +9,7 @@ import type {
   InvoiceTemplateDocument,
 } from '@evtivity/lib/invoice-template-document';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   document: InvoiceTemplateDocument;
@@ -64,12 +64,13 @@ export function ColumnCaptionFields({
   };
 
   return (
-    <div className="space-y-2 pt-3">
-      <Label htmlFor={id}>
-        {t('invoiceTemplates.columnFormat.caption', {
-          language: t(`invoiceTemplates.languages.${language}`),
-        })}
-      </Label>
+    <FormField
+      id={id}
+      label={t('invoiceTemplates.columnFormat.caption', {
+        language: t(`invoiceTemplates.languages.${language}`),
+      })}
+      className="pt-3"
+    >
       <Input
         id={id}
         value={caption}
@@ -79,6 +80,6 @@ export function ColumnCaptionFields({
           setCaption(e.target.value);
         }}
       />
-    </div>
+    </FormField>
   );
 }

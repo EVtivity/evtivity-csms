@@ -9,7 +9,7 @@ import {
   FLEET_CARD_IMPORT_TEMPLATE,
   FLEET_USER_CARD_IMPORT_TEMPLATE,
 } from '@evtivity/lib/fleet-card-import';
-import { Button } from '@/components/ui/button';
+import { CancelButton } from '@/components/cancel-button';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
 import { ImportButton } from '@/components/import-button';
 import { TemplateButton } from '@/components/template-button';
@@ -26,6 +26,7 @@ import { readCsvText } from '@/lib/csv-parse';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatFileSize } from '@/lib/formatting';
 import { useIsFleetUser } from '@/lib/auth';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 export interface FleetCardImportResult {
   created: number;
@@ -146,11 +147,11 @@ export function FleetCardImportDialog({
               </span>
             )}
           </div>
-          {fileError != null && <p className="text-sm text-destructive">{fileError}</p>}
+          {fileError != null && <FieldError>{fileError}</FieldError>}
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'fleets.cards.import.failed')}
-            </p>
+            </SaveError>
           )}
 
           {result != null && (
@@ -180,9 +181,7 @@ export function FleetCardImportDialog({
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              {result != null ? t('common.close') : t('common.cancel')}
-            </Button>
+            <CancelButton onClick={close} label={result != null ? t('common.close') : undefined} />
             {result == null && (
               <ImportButton
                 label={t('fleets.cards.import.submit')}

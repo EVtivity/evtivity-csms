@@ -3,8 +3,9 @@
 
 // Production image rules: the service images run with NODE_ENV=production, so
 // an install outside Helm and CDK does not get the development relaxations;
-// every base image is pinned by digest; the build context leaves local secrets
-// out; the migrate image runs as node; the source label names the CSMS repository.
+// every base image is pinned by digest; every Node image runs the .nvmrc major
+// from one digest; the build context leaves local secrets out; the migrate
+// image runs as node; the source label names the CSMS repository.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -19,6 +20,27 @@ const IMAGES = readdirSync(join(ROOT, 'packages')).filter((pkg) =>
 
 function dockerfile(pkg: string): string {
   return readFileSync(join(ROOT, 'packages', pkg, 'Dockerfile'), 'utf8');
+}
+
+/**
+ * Every Node image reference outside the production Dockerfiles: the dev
+ * images and the Compose helper services.
+ */
+const OTHER_NODE_IMAGE_FILES = [
+  ...readdirSync(join(ROOT, 'packages'))
+    .filter((pkg) => existsSync(join(ROOT, 'packages', pkg, 'Dockerfile.dev')))
+    .map((pkg) => join('packages', pkg, 'Dockerfile.dev')),
+  'docker-compose.yml',
+];
+
+/**
+ * The Node image references (`node:<tag>[@sha256:<digest>]`) in a file, any
+ * tag; `--chown=node:node` is a user, not an image.
+ */
+function nodeImages(text: string): string[] {
+  return [...text.matchAll(/(?<![\w=:-])node:(?!node\b)[\w.-]+(?:@sha256:[0-9a-f]{64})?/g)].map(
+    (m) => m[0],
+  );
 }
 
 /** The lines of the last stage (the runtime image). */
@@ -43,6 +65,25 @@ describe('production Dockerfiles', () => {
       .filter((image) => !['deps', 'build'].includes(image));
     expect(bases.length).toBeGreaterThan(0);
     for (const image of bases) expect(image).toMatch(/@sha256:[0-9a-f]{64}$/);
+  });
+
+  it('runs every Node image on the .nvmrc major from one pinned digest', () => {
+    const major = readFileSync(join(ROOT, '.nvmrc'), 'utf8').trim();
+    expect(major).toMatch(/^[0-9]+$/);
+    const files = [
+      ...IMAGES.map((pkg) => join('packages', pkg, 'Dockerfile')),
+      ...OTHER_NODE_IMAGE_FILES,
+    ];
+    const digests = new Set<string>();
+    for (const file of files) {
+      const images = nodeImages(readFileSync(join(ROOT, file), 'utf8'));
+      expect(images.length, file).toBeGreaterThan(0);
+      for (const image of images) {
+        expect(image, file).toMatch(new RegExp(`^node:${major}[.-][\\w.-]*@sha256:[0-9a-f]{64}$`));
+        digests.add(image.split('@')[1] ?? '');
+      }
+    }
+    expect(digests.size).toBe(1);
   });
 
   it.each(IMAGES)('%s names the CSMS repository as its source', (pkg) => {

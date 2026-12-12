@@ -4,14 +4,13 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Key, Trash2, AlertTriangle, Pencil } from 'lucide-react';
+import { Key, AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -45,6 +44,12 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
+import { EditIconButton } from '@/components/edit-icon-button';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { EmptyState } from '@/components/ui/content-state';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const CODE_TABS = ['cURL', 'JavaScript', 'Python'] as const;
 type CodeTab = (typeof CODE_TABS)[number];
@@ -314,10 +319,7 @@ print(data)`;
           <p className="text-sm text-muted-foreground">{t('settings.apiKeysDescription')}</p>
 
           {keys.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-              <Key className="h-12 w-12 mb-4" />
-              <p className="text-sm">{t('settings.noApiKeys')}</p>
-            </div>
+            <EmptyState icon={Key} title={t('settings.noApiKeys')} />
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -354,10 +356,8 @@ print(data)`;
                         )}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t('settings.apiKeyEditPermissions')}
+                        <EditIconButton
+                          title={t('settings.apiKeyEditPermissions')}
                           onClick={() => {
                             resetProof();
                             setEditSubmitted(false);
@@ -368,19 +368,13 @@ print(data)`;
                                 : [...userPermissions],
                             );
                           }}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t('settings.apiKeyRevoke')}
+                        />
+                        <RemoveIconButton
+                          title={t('settings.apiKeyRevoke')}
                           onClick={() => {
                             setRevokeId(key.id);
                           }}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -404,8 +398,13 @@ print(data)`;
                 handleCreate();
               }}
             >
-              <div className="grid gap-2">
-                <Label htmlFor="api-key-name">{t('settings.apiKeyName')}</Label>
+              <FormField
+                id="api-key-name"
+                label={t('settings.apiKeyName')}
+                error={
+                  createSubmitted && createErrors['name'] != null ? createErrors['name'] : undefined
+                }
+              >
                 <Input
                   id="api-key-name"
                   value={name}
@@ -413,17 +412,9 @@ print(data)`;
                     setName(e.target.value);
                   }}
                   placeholder={t('settings.apiKeyNamePlaceholder')}
-                  aria-invalid={createSubmitted && createErrors['name'] != null}
-                  className={
-                    createSubmitted && createErrors['name'] != null ? 'border-destructive' : ''
-                  }
                 />
-                {createSubmitted && createErrors['name'] != null && (
-                  <p className="text-sm text-destructive">{createErrors['name']}</p>
-                )}
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="api-key-expiry-select">{t('settings.apiKeyExpiry')}</Label>
+              </FormField>
+              <FormField id="api-key-expiry-select" label={t('settings.apiKeyExpiry')}>
                 <Select
                   id="api-key-expiry-select"
                   value={expiryOption}
@@ -439,10 +430,17 @@ print(data)`;
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
               {expiryOption === 'custom' && (
-                <div className="grid gap-2">
-                  <Label htmlFor="api-key-custom-days">{t('settings.apiKeyCustomDays')}</Label>
+                <FormField
+                  id="api-key-custom-days"
+                  label={t('settings.apiKeyCustomDays')}
+                  error={
+                    createSubmitted && createErrors['customDays'] != null
+                      ? createErrors['customDays']
+                      : undefined
+                  }
+                >
                   <Input
                     id="api-key-custom-days"
                     type="number"
@@ -451,34 +449,24 @@ print(data)`;
                     onChange={(e) => {
                       setCustomDays(e.target.value);
                     }}
-                    aria-invalid={createSubmitted && createErrors['customDays'] != null}
-                    className={
-                      createSubmitted && createErrors['customDays'] != null
-                        ? 'border-destructive'
-                        : ''
-                    }
                   />
-                  {createSubmitted && createErrors['customDays'] != null && (
-                    <p className="text-sm text-destructive">{createErrors['customDays']}</p>
-                  )}
-                </div>
+                </FormField>
               )}
               {userPermissions.length > 0 && (
-                <div className="grid gap-2">
-                  <Label>{t('settings.apiKeyPermissions')}</Label>
-                  <p className="text-sm text-muted-foreground">
-                    {t('settings.apiKeyPermissionsDescription')}
-                  </p>
+                <FormField
+                  id="api-key-permissions"
+                  as="group"
+                  label={t('settings.apiKeyPermissions')}
+                  help={t('settings.apiKeyPermissionsDescription')}
+                  error={createSubmitted ? createErrors['permissions'] : undefined}
+                >
                   <PermissionEditor
                     value={selectedKeyPerms}
                     onChange={setSelectedKeyPerms}
                     columns={1}
                     maxHeight="14rem"
                   />
-                  {createSubmitted && createErrors['permissions'] != null && (
-                    <p className="text-sm text-destructive">{createErrors['permissions']}</p>
-                  )}
-                </div>
+                </FormField>
               )}
               {proofKinds.length > 0 && (
                 <FactorProofField
@@ -492,21 +480,13 @@ print(data)`;
                   showMissing={proofAsked}
                 />
               )}
-              {dialogError !== '' && (
-                <p className="text-sm text-destructive" role="alert">
-                  {dialogError}
-                </p>
-              )}
+              {dialogError !== '' && <SaveError>{dialogError}</SaveError>}
               <DialogFooter>
-                <Button
-                  variant="outline"
-                  type="button"
+                <CancelButton
                   onClick={() => {
                     setCreateOpen(false);
                   }}
-                >
-                  {t('common.cancel')}
-                </Button>
+                />
                 <CreateButton
                   type="submit"
                   disabled={createMutation.isPending}
@@ -598,9 +578,7 @@ print(data)`;
                 columns={1}
                 maxHeight="14rem"
               />
-              {editSubmitted && editPermsError != null && (
-                <p className="text-sm text-destructive">{editPermsError}</p>
-              )}
+              {editSubmitted && editPermsError != null && <FieldError>{editPermsError}</FieldError>}
               {editWidens && (
                 <FactorProofField
                   key={`edit-${String(proofRound)}`}
@@ -613,21 +591,13 @@ print(data)`;
                   showMissing={proofAsked}
                 />
               )}
-              {dialogError !== '' && (
-                <p className="text-sm text-destructive" role="alert">
-                  {dialogError}
-                </p>
-              )}
+              {dialogError !== '' && <SaveError>{dialogError}</SaveError>}
               <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
+                <CancelButton
                   onClick={() => {
                     setEditKey(null);
                   }}
-                >
-                  {t('common.cancel')}
-                </Button>
+                />
                 <Button type="submit" disabled={updateMutation.isPending}>
                   {t('common.save')}
                 </Button>

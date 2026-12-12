@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { formatCalendarDate } from '@/lib/formatting';
-import { DisabledWithReason } from './DisabledWithReason';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { COVERAGE_LABELS, type CoverageDay, type CoverageLabel } from './sim-connectivity';
 
 // The tone marks the border, the fill and the icon; the date and label stay in the

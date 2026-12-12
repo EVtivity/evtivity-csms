@@ -3,11 +3,43 @@
 
 import type { UiLanguage } from '@evtivity/lib/languages';
 import type { ReportSiteScope } from './report-scope.js';
+import type { ObjectStorage } from './storage/object-storage.js';
 
-/** File formats a report can be written in. */
-export const REPORT_FORMATS = ['csv', 'pdf', 'xlsx'] as const;
+/** File formats a report can be written in. `zip` holds files (the invoice PDFs). */
+export const REPORT_FORMATS = ['csv', 'pdf', 'xlsx', 'zip'] as const;
 
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
+
+/** The formats of a table report: every format but `zip`. */
+export const TABLE_REPORT_FORMATS = [
+  'csv',
+  'pdf',
+  'xlsx',
+] as const satisfies readonly ReportFormat[];
+
+/**
+ * The filters the dashboard offers for a report type (Generate and Schedules tabs), on
+ * top of the report period. `siteId` and `stationId` narrow the station reports;
+ * the finance reports take the others (`report-generators/finance-filters.ts`).
+ */
+export const REPORT_UI_FILTERS = [
+  'siteId',
+  'stationId',
+  'periodBasis',
+  'status',
+  'recipientType',
+  'paymentMethod',
+  'groupBy',
+  'refundSource',
+] as const;
+
+export type ReportUiFilter = (typeof REPORT_UI_FILTERS)[number];
+
+/** The filters of the station reports. */
+export const STATION_REPORT_UI_FILTERS = [
+  'siteId',
+  'stationId',
+] as const satisfies readonly ReportUiFilter[];
 
 export interface ReportGeneratorResult {
   data: Buffer;
@@ -28,7 +60,18 @@ export type ReportGenerator = (
   language: UiLanguage,
   siteIds: ReportSiteScope,
   access: ReportColumnAccess,
+  context?: ReportGeneratorContext,
 ) => Promise<ReportGeneratorResult>;
+
+/**
+ * What a generator needs from the process that runs it. The worker passes its object
+ * storage, so the invoice PDF report reads the stored invoice PDFs instead of
+ * rendering each one again.
+ */
+export interface ReportGeneratorContext {
+  /** The object storage of stored invoice PDFs, or null when none is configured. */
+  loadStorage?: (() => Promise<ObjectStorage | null>) | undefined;
+}
 
 /**
  * Which columns the report's reader may see: driver
@@ -75,6 +118,22 @@ export interface ReportGeneratorDescriptor {
    * and edit, on run now and for the creator at each scheduled run.
    */
   requiredPermissions?: readonly string[];
+  /**
+   * The report holds company-wide money (the finance reports: invoices and the payment
+   * ledger span sites), so only a requester with access to every site may run it, as
+   * on the invoice and ledger routes. A site-restricted requester never gets the type.
+   */
+  allSites?: boolean;
+  /** Whether a schedule may run the type (default true). The invoice PDF ZIP is on demand only. */
+  schedulable?: boolean;
+  /** The filters the dashboard offers for the type (default the station filters). */
+  uiFilters?: readonly ReportUiFilter[];
+  /**
+   * Why the report would be too large for one file, or null when it fits. Checked when
+   * the report is requested (400 VALIDATION_ERROR), after the period is resolved; the
+   * generator checks the same bound again.
+   */
+  volumeError?: (filters: Record<string, unknown>) => Promise<string | null>;
 }
 
 export class ReportGeneratorRegistry {

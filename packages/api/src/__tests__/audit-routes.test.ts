@@ -65,6 +65,7 @@ vi.mock('../middleware/rbac.js', async () => {
     authorize: () => async (request: { jwtVerify: () => Promise<void> }) => {
       await request.jwtVerify();
     },
+    requestReachesStationData: () => Promise.resolve(true),
     requestHasPermission: (_request: unknown, permission: string) =>
       Promise.resolve(mocks.granted.list == null || hasPermission(mocks.granted.list, permission)),
   };

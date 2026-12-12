@@ -8,7 +8,6 @@ import { Badge } from '@/components/ui/badge';
 import { CreateButton } from '@/components/create-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -22,6 +21,8 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { CardSection } from '@/components/ui/card-section';
+import { FormField } from '@/components/ui/form-field';
 
 export interface LocalCaStatus {
   configured: boolean;
@@ -113,16 +114,13 @@ export function PncLocalCaSection({
   });
 
   return (
-    <div className="space-y-4 rounded-lg border p-4" data-testid="pnc-local-ca">
+    <CardSection className="space-y-4" data-testid="pnc-local-ca">
       <div className="space-y-1">
         <p className="text-sm font-medium">{t('settings.pncLocalCa')}</p>
         <p className="text-xs text-muted-foreground">{t('settings.pncLocalCaDescription')}</p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 items-start">
-        <div className="space-y-2">
-          <Label htmlFor="pnc-emaid-country" className="leading-6">
-            {t('settings.pncEmaidCountry')}
-          </Label>
+        <FormField id="pnc-emaid-country" label={t('settings.pncEmaidCountry')}>
           <Input
             id="pnc-emaid-country"
             value={emaidCountry}
@@ -132,11 +130,8 @@ export function PncLocalCaSection({
             }}
             placeholder="US"
           />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="pnc-emaid-provider" className="leading-6">
-            {t('settings.pncEmaidProviderId')}
-          </Label>
+        </FormField>
+        <FormField id="pnc-emaid-provider" label={t('settings.pncEmaidProviderId')}>
           <Input
             id="pnc-emaid-provider"
             value={emaidProviderId}
@@ -146,7 +141,7 @@ export function PncLocalCaSection({
             }}
             placeholder="EVT"
           />
-        </div>
+        </FormField>
       </div>
       <p className="text-xs text-muted-foreground">{t('settings.pncEmaidHint')}</p>
 
@@ -237,6 +232,6 @@ export function PncLocalCaSection({
           return false;
         }}
       />
-    </div>
+    </CardSection>
   );
 }

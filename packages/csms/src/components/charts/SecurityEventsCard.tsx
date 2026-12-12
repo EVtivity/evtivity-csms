@@ -15,10 +15,7 @@ import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { SECURITY_SEVERITIES, type SecuritySeverity } from '@evtivity/lib/security-severity';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Badge } from '@/components/ui/badge';
-import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
@@ -39,6 +36,9 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 import { ChartBody, queryState } from './ChartBody';
 import { EmptyDonut } from './EmptyDonut';
+import { EmptyState } from '@/components/ui/content-state';
+import { ChartCard } from '@/components/charts/ChartCard';
+import { FormField } from '@/components/ui/form-field';
 
 /** The plot height of the severity donut; the empty and loading states keep it. */
 const SECURITY_DONUT_HEIGHT = 280;
@@ -137,19 +137,17 @@ export function SecurityEventsCard(): React.JSX.Element {
   }, [page, totalPages]);
 
   return (
-    <Card data-testid="security-events-card">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('dashboard.securityEvents.title')}
-          <InfoTooltip
-            content={<div className="max-w-56">{t('dashboard.securityEvents.info')}</div>}
-          />
-        </CardTitle>
+    <ChartCard
+      title={t('dashboard.securityEvents.title')}
+      info={t('dashboard.securityEvents.info')}
+      actions={
         <div className="flex flex-wrap items-end gap-2">
-          <div className="grid gap-1">
-            <Label htmlFor="security-events-range" className="text-xs">
-              {t('dashboard.securityEvents.range')}
-            </Label>
+          <FormField
+            id="security-events-range"
+            label={t('dashboard.securityEvents.range')}
+            labelClassName="text-xs"
+            compact
+          >
             <Select
               id="security-events-range"
               className="w-auto"
@@ -166,12 +164,14 @@ export function SecurityEventsCard(): React.JSX.Element {
               <option value="7d">{t('dashboard.securityEvents.range7d')}</option>
               <option value="30d">{t('dashboard.securityEvents.range30d')}</option>
             </Select>
-          </div>
+          </FormField>
           {canReadSites && siteCount > 1 && (
-            <div className="grid gap-1">
-              <Label htmlFor="security-events-site" className="text-xs">
-                {t('dashboard.securityEvents.site')}
-              </Label>
+            <FormField
+              id="security-events-site"
+              label={t('dashboard.securityEvents.site')}
+              labelClassName="text-xs"
+              compact
+            >
               <SiteCombobox
                 id="security-events-site"
                 className="w-48"
@@ -182,12 +182,14 @@ export function SecurityEventsCard(): React.JSX.Element {
                   setPage(1);
                 }}
               />
-            </div>
+            </FormField>
           )}
-          <div className="grid gap-1">
-            <Label htmlFor="security-events-severity" className="text-xs">
-              {t('dashboard.securityEvents.severity')}
-            </Label>
+          <FormField
+            id="security-events-severity"
+            label={t('dashboard.securityEvents.severity')}
+            labelClassName="text-xs"
+            compact
+          >
             <Select
               id="security-events-severity"
               className="w-auto"
@@ -205,95 +207,93 @@ export function SecurityEventsCard(): React.JSX.Element {
                 </option>
               ))}
             </Select>
+          </FormField>
+        </div>
+      }
+      testId="security-events-card"
+    >
+      <ChartBody
+        state={queryState(events)}
+        isEmpty={total === 0}
+        emptyText={t('dashboard.securityEvents.empty')}
+        emptyChart={<EmptyDonut text={t('dashboard.securityEvents.empty')} />}
+        height={SECURITY_DONUT_HEIGHT}
+      >
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+          <div data-testid="security-events-donut">
+            <ReactApexChart
+              options={options}
+              series={series}
+              type="donut"
+              height={SECURITY_DONUT_HEIGHT}
+            />
+          </div>
+          <div className="min-w-0 space-y-4">
+            {stations.length === 0 ? (
+              <EmptyState>{t('dashboard.securityEvents.noStations')}</EmptyState>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('dashboard.securityEvents.station')}</TableHead>
+                      <TableHead>{t('dashboard.securityEvents.site')}</TableHead>
+                      <TableHead>{t('dashboard.securityEvents.worstSeverity')}</TableHead>
+                      <TableHead className="text-right">
+                        {t('dashboard.securityEvents.events')}
+                      </TableHead>
+                      <TableHead>{t('dashboard.securityEvents.lastEvent')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {stations.map((row) => {
+                      const critical = row.worstSeverity === 'critical';
+                      return (
+                        <TableRow
+                          key={row.id}
+                          data-testid="security-events-row"
+                          data-severity={row.worstSeverity}
+                          className={cn(
+                            critical && 'border-l-4 border-l-destructive bg-destructive/10',
+                          )}
+                        >
+                          <TableCell className="font-medium">
+                            <Link
+                              to={`/stations/${encodeURIComponent(row.id)}?tab=security`}
+                              className="text-link hover:underline"
+                            >
+                              {row.stationId}
+                            </Link>
+                            {critical && (
+                              <span className="sr-only">
+                                {`, ${t('dashboard.securityEvents.criticalRow')}`}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell>{row.siteName ?? '-'}</TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={SEVERITY_VARIANT[row.worstSeverity] ?? 'outline'}
+                              className={cn(critical && 'text-destructive-foreground')}
+                            >
+                              {t(`severity.${row.worstSeverity}`)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{row.total}</TableCell>
+                          <TableCell className="whitespace-nowrap text-xs">
+                            {formatDateTime(row.lastEventAt, timezone)}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+            <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
           </div>
         </div>
-      </CardHeader>
-      <CardContent>
-        <ChartBody
-          state={queryState(events)}
-          isEmpty={total === 0}
-          emptyText={t('dashboard.securityEvents.empty')}
-          emptyChart={<EmptyDonut text={t('dashboard.securityEvents.empty')} />}
-          height={SECURITY_DONUT_HEIGHT}
-        >
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-            <div data-testid="security-events-donut">
-              <ReactApexChart
-                options={options}
-                series={series}
-                type="donut"
-                height={SECURITY_DONUT_HEIGHT}
-              />
-            </div>
-            <div className="min-w-0 space-y-4">
-              {stations.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  {t('dashboard.securityEvents.noStations')}
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('dashboard.securityEvents.station')}</TableHead>
-                        <TableHead>{t('dashboard.securityEvents.site')}</TableHead>
-                        <TableHead>{t('dashboard.securityEvents.worstSeverity')}</TableHead>
-                        <TableHead className="text-right">
-                          {t('dashboard.securityEvents.events')}
-                        </TableHead>
-                        <TableHead>{t('dashboard.securityEvents.lastEvent')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {stations.map((row) => {
-                        const critical = row.worstSeverity === 'critical';
-                        return (
-                          <TableRow
-                            key={row.id}
-                            data-testid="security-events-row"
-                            data-severity={row.worstSeverity}
-                            className={cn(
-                              critical && 'border-l-4 border-l-destructive bg-destructive/10',
-                            )}
-                          >
-                            <TableCell className="font-medium">
-                              <Link
-                                to={`/stations/${encodeURIComponent(row.id)}?tab=security`}
-                                className="text-link hover:underline"
-                              >
-                                {row.stationId}
-                              </Link>
-                              {critical && (
-                                <span className="sr-only">
-                                  {`, ${t('dashboard.securityEvents.criticalRow')}`}
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell>{row.siteName ?? '-'}</TableCell>
-                            <TableCell>
-                              <Badge
-                                variant={SEVERITY_VARIANT[row.worstSeverity] ?? 'outline'}
-                                className={cn(critical && 'text-destructive-foreground')}
-                              >
-                                {t(`severity.${row.worstSeverity}`)}
-                              </Badge>
-                            </TableCell>
-                            <TableCell className="text-right tabular-nums">{row.total}</TableCell>
-                            <TableCell className="whitespace-nowrap text-xs">
-                              {formatDateTime(row.lastEventAt, timezone)}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-              <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
-            </div>
-          </div>
-        </ChartBody>
-      </CardContent>
-    </Card>
+      </ChartBody>
+    </ChartCard>
   );
 }

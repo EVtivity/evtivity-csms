@@ -15,12 +15,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/toast';
 import { simErrorMessage } from '@/components/sim/sim-connectivity';
 import { api } from '@/lib/api';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import type { SimAttachmentItem } from './sim-detail';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface AttachSimDialogProps {
   open: boolean;
@@ -81,8 +82,11 @@ function AttachSimForm({ onOpenChange, simId }: AttachSimDialogProps): React.JSX
           <DialogTitle>{t('sims.detail.attachments.attachTitle')}</DialogTitle>
           <DialogDescription>{t('sims.detail.attachments.attachDescription')}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-2">
-          <Label htmlFor="sim-attach-station">{t('sims.detail.attachments.station')}</Label>
+        <FormField
+          id="sim-attach-station"
+          label={t('sims.detail.attachments.station')}
+          error={hasSubmitted && stationError != null ? stationError : undefined}
+        >
           <StationCombobox
             id="sim-attach-station"
             invalid={hasSubmitted && stationError != null}
@@ -92,13 +96,8 @@ function AttachSimForm({ onOpenChange, simId }: AttachSimDialogProps): React.JSX
               attach.reset();
             }}
           />
-          {hasSubmitted && stationError != null && (
-            <p className="text-sm text-destructive">{stationError}</p>
-          )}
-        </div>
-        {attach.isError && (
-          <p className="text-sm text-destructive">{simErrorMessage(attach.error, t)}</p>
-        )}
+        </FormField>
+        {attach.isError && <SaveError>{simErrorMessage(attach.error, t)}</SaveError>}
         <DialogFooter>
           <CancelButton
             onClick={() => {
@@ -106,14 +105,9 @@ function AttachSimForm({ onOpenChange, simId }: AttachSimDialogProps): React.JSX
             }}
           />
           <Button type="submit" className="relative" disabled={attach.isPending}>
-            {attach.isPending && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <ButtonSpinner />
-              </div>
-            )}
-            <span className={attach.isPending ? 'invisible' : ''}>
+            <ButtonPendingLabel pending={attach.isPending}>
               {t('sims.detail.attachments.attach')}
-            </span>
+            </ButtonPendingLabel>
           </Button>
         </DialogFooter>
       </form>

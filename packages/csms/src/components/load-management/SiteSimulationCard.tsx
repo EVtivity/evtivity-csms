@@ -9,15 +9,15 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { StartButton } from '@/components/start-button';
 import { StopButton } from '@/components/stop-button';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface SiteSimulationRun {
   id: string;
@@ -197,8 +197,12 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
                 <AlertDescription>{t(REASON_KEYS[state.reason])}</AlertDescription>
               </Alert>
             )}
-            <div className="grid gap-2">
-              <Label htmlFor="simulation-driver">{t('loadManagement.simulation.driver')}</Label>
+            <FormField
+              id="simulation-driver"
+              label={t('loadManagement.simulation.driver')}
+              help={t('loadManagement.simulation.driverHint')}
+              error={submitted && driverError != null ? t(driverError) : undefined}
+            >
               <DriverCombobox
                 id="simulation-driver"
                 invalid={submitted && driverError != null}
@@ -208,16 +212,25 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
                   start.reset();
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('loadManagement.simulation.driverHint')}
-              </p>
-              {submitted && driverError != null && (
-                <p className="text-sm text-destructive">{t(driverError)}</p>
-              )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="simulation-cars">{t('loadManagement.simulation.cars')}</Label>
+              <FormField
+                id="simulation-cars"
+                label={t('loadManagement.simulation.cars')}
+                help={
+                  driverCards == null
+                    ? t('loadManagement.simulation.carsHint', { evses: state.evses })
+                    : t('loadManagement.simulation.carsHintDriver', {
+                        evses: state.evses,
+                        cards: driverCards,
+                      })
+                }
+                error={
+                  submitted && error != null
+                    ? t('loadManagement.simulation.carsRange', { evses: max })
+                    : undefined
+                }
+              >
                 <Input
                   id="simulation-cars"
                   type="number"
@@ -226,32 +239,13 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
                   max={Math.max(1, max)}
                   step={1}
                   value={cars}
-                  aria-describedby="simulation-cars-hint"
-                  aria-invalid={submitted && error != null}
-                  className={submitted && error != null ? 'border-destructive' : ''}
                   onChange={(e) => {
                     setCars(carsInput(e.target.value));
                     start.reset();
                   }}
                 />
-                <p id="simulation-cars-hint" className="text-xs text-muted-foreground">
-                  {driverCards == null
-                    ? t('loadManagement.simulation.carsHint', { evses: state.evses })
-                    : t('loadManagement.simulation.carsHintDriver', {
-                        evses: state.evses,
-                        cards: driverCards,
-                      })}
-                </p>
-                {submitted && error != null && (
-                  <p className="text-sm text-destructive">
-                    {t('loadManagement.simulation.carsRange', { evses: max })}
-                  </p>
-                )}
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="simulation-length">
-                  {t('loadManagement.simulation.runLength')}
-                </Label>
+              </FormField>
+              <FormField id="simulation-length" label={t('loadManagement.simulation.runLength')}>
                 <Select
                   id="simulation-length"
                   value={minutes}
@@ -268,7 +262,7 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
             <StartButton
               type="submit"
@@ -278,9 +272,7 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
               }}
               disabled={!state.available || cardsLoading || start.isPending}
             />
-            {start.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(start.error, t)}</p>
-            )}
+            {start.isError && <SaveError error={start.error} />}
           </form>
         )}
       </div>

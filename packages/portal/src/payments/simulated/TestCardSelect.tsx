@@ -6,6 +6,7 @@ import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Select } from '@/components/ui/select';
 import { testCardLabel, type TestCard } from './cards';
+import { FormField } from '@/components/ui/form-field';
 
 /** "Test mode, no real money" banner shown on every simulated form. */
 export function TestModeNotice(): React.JSX.Element {
@@ -36,10 +37,7 @@ export function TestCardSelect({
 }: TestCardSelectProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="space-y-2">
-      <label htmlFor={id} className="block text-sm font-medium leading-6">
-        {t('paymentProviders.simulated.testCard')}
-      </label>
+    <FormField id={id} label={t('paymentProviders.simulated.testCard')}>
       <Select
         id={id}
         value={value}
@@ -54,6 +52,6 @@ export function TestCardSelect({
           </option>
         ))}
       </Select>
-    </div>
+    </FormField>
   );
 }

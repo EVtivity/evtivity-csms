@@ -13,13 +13,14 @@ import {
 import type { ViewerFile } from '@/components/FileViewerDialog';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { UserCombobox } from '@/components/user-combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { api, getApiErrorCode } from '@/lib/api';
+import { EmptyState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Attachment {
   id: number;
@@ -149,8 +150,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
     <div className="space-y-4">
       <Card>
         <CardContent className="space-y-4 pt-6">
-          <div className="space-y-2">
-            <Label htmlFor="case-status-select">{t('common.status')}</Label>
+          <FormField id="case-status-select" label={t('common.status')}>
             <Select
               id="case-status-select"
               value={editStatus}
@@ -171,9 +171,8 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="case-priority-edit">{t('supportCases.priority')}</Label>
+          </FormField>
+          <FormField id="case-priority-edit" label={t('supportCases.priority')}>
             <Select
               id="case-priority-edit"
               value={editPriority}
@@ -188,9 +187,8 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="case-category-edit">{t('supportCases.category')}</Label>
+          </FormField>
+          <FormField id="case-category-edit" label={t('supportCases.category')}>
             <Select
               id="case-category-edit"
               value={editCategory}
@@ -205,9 +203,8 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="case-assigned-to-edit">{t('supportCases.assignedTo')}</Label>
+          </FormField>
+          <FormField id="case-assigned-to-edit" label={t('supportCases.assignedTo')}>
             <UserCombobox
               id="case-assigned-to-edit"
               value={editAssignedTo}
@@ -221,7 +218,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
                 setEditAssignedTo(id);
               }}
             />
-          </div>
+          </FormField>
 
           <div className="flex flex-wrap items-center justify-end gap-3">
             {updateMutation.isSuccess && <SavedMessage />}
@@ -232,9 +229,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
             />
           </div>
 
-          {updateMutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
-          )}
+          {updateMutation.isError && <SaveError error={updateMutation.error} />}
         </CardContent>
       </Card>
 
@@ -254,9 +249,7 @@ export function CaseInfoSidebar({ caseDetail }: CaseInfoSidebarProps): React.JSX
         </CardHeader>
         <CardContent>
           {allAttachments.length === 0 ? (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('supportCases.noAttachments')}
-            </p>
+            <EmptyState>{t('supportCases.noAttachments')}</EmptyState>
           ) : (
             <div className="space-y-1">
               {allAttachments.map((att, idx) => (

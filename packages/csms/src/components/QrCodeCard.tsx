@@ -6,6 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useQrIcon } from '@/hooks/use-qr-icon';
 import { DownloadButton } from '@/components/download-button';
 import { guestChargeUrl } from '@/lib/guest-charge-url';
+import { CardSection } from '@/components/ui/card-section';
 
 export interface QrCodeCardProps {
   stationOcppId: string;
@@ -29,7 +30,7 @@ export function QrCodeCard({
   const svgId = `${svgIdPrefix}-${stationOcppId}-${String(evseId)}`;
 
   return (
-    <div className="flex flex-col items-center gap-2 rounded-lg border p-4">
+    <CardSection className="flex flex-col items-center gap-2">
       <QRCodeSVG
         id={svgId}
         value={portalUrl}
@@ -70,6 +71,6 @@ export function QrCodeCard({
           URL.revokeObjectURL(url);
         }}
       />
-    </div>
+    </CardSection>
   );
 }

@@ -3,9 +3,9 @@
 
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Label } from '@/components/ui/label';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { formatNumberUpTo } from '@/lib/formatting';
+import { FormField } from '@/components/ui/form-field';
 
 /** The two battery inputs as typed: a canonical decimal string, '' when empty. */
 export interface VehicleBattery {
@@ -72,10 +72,12 @@ export function VehicleBatteryFields({
   const { t } = useTranslation();
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-battery-capacity`} className="leading-6">
-          {t('vehicles.batteryCapacityKwh')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-battery-capacity`}
+        label={t('vehicles.batteryCapacityKwh')}
+        help={t('vehicles.batteryCapacityHelp')}
+        error={errors?.batteryCapacityKwh != null ? errors.batteryCapacityKwh : undefined}
+      >
         <DecimalInput
           id={`${idPrefix}-battery-capacity`}
           value={value.batteryCapacityKwh}
@@ -83,17 +85,14 @@ export function VehicleBatteryFields({
           onChange={(v) => {
             onChange({ ...value, batteryCapacityKwh: v });
           }}
-          className={errors?.batteryCapacityKwh != null ? 'border-destructive' : ''}
         />
-        <p className="text-xs text-muted-foreground">{t('vehicles.batteryCapacityHelp')}</p>
-        {errors?.batteryCapacityKwh != null && (
-          <p className="text-sm text-destructive">{errors.batteryCapacityKwh}</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-max-charge-power`} className="leading-6">
-          {t('vehicles.maxChargePowerKw')}
-        </Label>
+      </FormField>
+      <FormField
+        id={`${idPrefix}-max-charge-power`}
+        label={t('vehicles.maxChargePowerKw')}
+        help={t('vehicles.maxChargePowerHelp')}
+        error={errors?.maxChargePowerKw != null ? errors.maxChargePowerKw : undefined}
+      >
         <DecimalInput
           id={`${idPrefix}-max-charge-power`}
           value={value.maxChargePowerKw}
@@ -101,13 +100,8 @@ export function VehicleBatteryFields({
           onChange={(v) => {
             onChange({ ...value, maxChargePowerKw: v });
           }}
-          className={errors?.maxChargePowerKw != null ? 'border-destructive' : ''}
         />
-        <p className="text-xs text-muted-foreground">{t('vehicles.maxChargePowerHelp')}</p>
-        {errors?.maxChargePowerKw != null && (
-          <p className="text-sm text-destructive">{errors.maxChargePowerKw}</p>
-        )}
-      </div>
+      </FormField>
     </>
   );
 }

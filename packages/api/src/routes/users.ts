@@ -193,16 +193,19 @@ import {
   permissionCatalog,
   AI_EFFORTS,
   AI_PROVIDER_IDS,
+  financeRolePermissionsOutside,
   fleetUserPermissionsOutside,
   isAiEffort,
+  withinFinanceRolePermissions,
 } from '@evtivity/lib';
 import type { UserAccessScope } from '@evtivity/lib/user-access-scope';
 import {
   FLEET_MANAGER_ROLE_NAME,
   USER_ACCESS_SCOPES,
   accessScopeForRole,
+  requiresAllSites,
 } from '@evtivity/lib/user-access-scope';
-import { isFleetUser, userAccessFields } from '../lib/fleet-scope.js';
+import { isFinanceUser, isFleetUser, userAccessFields } from '../lib/fleet-scope.js';
 import { isValidTimezone } from '@evtivity/lib/timezone';
 import {
   newPasswordSchema,
@@ -288,7 +291,7 @@ const createUserBody = z.object({
       'Permissions of the new user, each one you hold (default: the role defaults). Sent here, one request and one proof create a user with its final permissions.',
     ),
   accessScope: accessScopeField.describe(
-    'What the user reaches: sites (all sites or its siteIds) or fleets (only its fleetIds; no site access, and only fleets:read, sessions:read, payments:read, fleetCards:read, fleetCards:write, settings.apiKeys:read and settings.apiKeys:write). The role decides it: fleets for the fleet_manager role only, sites for every other role (the default); another combination answers 400 VALIDATION_ERROR with details.field (accessScope or roleId). Only a user with access to every site sends fleets (403 FORBIDDEN otherwise), and only while the Fleets feature is on (403 FLEET_DISABLED)',
+    'What the user reaches: sites (all sites or its siteIds) or fleets (only its fleetIds; no site access, and only the fleet user permissions: fleets:read, sessions:read, payments:read, invoices:read, fleetCards:read, fleetCards:write, fleetBilling:write, fleetMembers:read, fleetMembers:write, settings.apiKeys:read and settings.apiKeys:write, else 400 FLEET_USER_PERMISSION_NOT_ALLOWED). The role decides it: fleets for the fleet_manager role only, sites for every other role (the default); another combination answers 400 VALIDATION_ERROR with details.field (accessScope or roleId). Only a user with access to every site sends fleets (403 FORBIDDEN otherwise), and only while the Fleets feature is on (403 FLEET_DISABLED). The finance_manager role takes sites with hasAllSiteAccess true and no siteIds (else 400 FINANCE_ROLE_ALL_SITES_REQUIRED) and only the finance allow-list (else 400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED)',
   ),
   fleetIds: fleetIdsField.describe(
     'Fleet IDs a fleets-scope user reaches (none allowed for the sites scope). An unknown fleet answers 400 INVALID_FLEET_IDS',
@@ -344,7 +347,7 @@ const updateUserBody = z.object({
       'Allow SSO to link this password account at its next SSO sign-in (cleared once linked). Turning it on from a session needs proof',
     ),
   accessScope: accessScopeField.describe(
-    'Move the user to sites (its fleet assignments are cleared) or fleets (its site access is cleared; its permissions, or the new role defaults, must be within the fleet user list, else 400 FLEET_USER_PERMISSION_NOT_ALLOWED). The role decides the scope: fleets for the fleet_manager role only, sites for every other role. A role change without accessScope moves the user to the scope of the new role; an accessScope that does not match the role after the change answers 400 VALIDATION_ERROR with details.field (accessScope or roleId). Only a user with access to every site sends fleets or fleetIds (403 FORBIDDEN), and only while the Fleets feature is on (403 FLEET_DISABLED)',
+    'Move the user to sites (its fleet assignments are cleared) or fleets (its site access is cleared; its permissions, or the new role defaults, must be within the fleet user list, else 400 FLEET_USER_PERMISSION_NOT_ALLOWED). The role decides the scope: fleets for the fleet_manager role only, sites for every other role. A role change without accessScope moves the user to the scope of the new role; an accessScope that does not match the role after the change answers 400 VALIDATION_ERROR with details.field (accessScope or roleId). Only a user with access to every site sends fleets or fleetIds (403 FORBIDDEN), and only while the Fleets feature is on (403 FLEET_DISABLED). A finance_manager user after the change keeps access to every site and no siteIds (else 400 FINANCE_ROLE_ALL_SITES_REQUIRED) and only the finance allow-list (else 400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED)',
   ),
   fleetIds: fleetIdsField.describe(
     'Fleet IDs of a fleets-scope user (replaces existing assignments). An unknown fleet answers 400 INVALID_FLEET_IDS',
@@ -587,7 +590,7 @@ const userCreated = z
   })
   .loose();
 
-/** The 400 body field of a fleet user permission or Fleet Manager access refusal. */
+/** The 400 body field of a fleet user or Finance Manager permission or access refusal. */
 const fleetPermissionErrorFields = {
   details: z
     .object({
@@ -595,7 +598,7 @@ const fleetPermissionErrorFields = {
         .array(z.string())
         .optional()
         .describe(
-          'The permissions outside the fleet user list (FLEET_USER_PERMISSION_NOT_ALLOWED)',
+          'The permissions outside the fleet user list (FLEET_USER_PERMISSION_NOT_ALLOWED) or the finance allow-list (FINANCE_ROLE_PERMISSION_NOT_ALLOWED)',
         ),
       field: z
         .string()
@@ -607,9 +610,29 @@ const fleetPermissionErrorFields = {
     .loose()
     .optional()
     .describe(
-      'With FLEET_USER_PERMISSION_NOT_ALLOWED: the refused permissions; with VALIDATION_ERROR: the field to change',
+      'With FLEET_USER_PERMISSION_NOT_ALLOWED or FINANCE_ROLE_PERMISSION_NOT_ALLOWED: the refused permissions; with VALIDATION_ERROR: the field to change',
     ),
 };
+
+/** Answers 400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED naming the permissions refused (I8). */
+async function sendFinancePermissionRefusal(
+  reply: FastifyReply,
+  outside: readonly string[],
+): Promise<void> {
+  await reply.status(400).send({
+    error: `A Finance Manager cannot hold: ${outside.join(', ')}`,
+    code: 'FINANCE_ROLE_PERMISSION_NOT_ALLOWED',
+    details: { permissions: [...outside] },
+  });
+}
+
+/** Answers 400 FINANCE_ROLE_ALL_SITES_REQUIRED (D6): a Finance Manager reaches every site. */
+async function sendFinanceAllSitesRefusal(reply: FastifyReply): Promise<void> {
+  await reply.status(400).send({
+    error: 'A Finance Manager has access to every site: send hasAllSiteAccess true and no siteIds',
+    code: 'FINANCE_ROLE_ALL_SITES_REQUIRED',
+  });
+}
 
 /** Answers 400 FLEET_USER_PERMISSION_NOT_ALLOWED naming the permissions refused. */
 async function sendFleetPermissionRefusal(
@@ -647,7 +670,9 @@ class LockedUserScopeError extends Error {
   constructor(
     readonly problem:
       | { kind: 'role_scope'; scope: UserAccessScope }
-      | { kind: 'permissions'; outside: string[] },
+      | { kind: 'permissions'; outside: string[] }
+      | { kind: 'finance_permissions'; outside: string[] }
+      | { kind: 'finance_sites' },
   ) {
     super('User access rule broken on the locked row');
   }
@@ -655,16 +680,21 @@ class LockedUserScopeError extends Error {
 
 /**
  * Checks the user row as the transaction locked it: the role and the access
- * scope match (`accessScopeForRole`), and a fleet user holds only the fleet user
- * permissions. A concurrent role, scope or permission change is decided on what
- * commits.
+ * scope match (`accessScopeForRole`), a fleet user holds only the fleet user
+ * permissions, and a Finance Manager user has access to every site and only
+ * the finance allow-list (I8, D6). A concurrent role, scope,
+ * site or permission change is decided on what commits.
  */
 async function assertLockedUserScope(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   userId: string,
 ): Promise<void> {
   const [row] = await tx
-    .select({ accessScope: users.accessScope, roleName: roles.name })
+    .select({
+      accessScope: users.accessScope,
+      hasAllSiteAccess: users.hasAllSiteAccess,
+      roleName: roles.name,
+    })
     .from(users)
     .innerJoin(roles, eq(roles.id, users.roleId))
     .where(eq(users.id, userId))
@@ -673,13 +703,27 @@ async function assertLockedUserScope(
   if (accessScopeForRole(row.roleName) !== row.accessScope) {
     throw new LockedUserScopeError({ kind: 'role_scope', scope: row.accessScope });
   }
-  if (row.accessScope === 'fleets') {
-    const held = await tx
-      .select({ permission: userPermissions.permission })
-      .from(userPermissions)
-      .where(eq(userPermissions.userId, userId));
-    const outside = fleetUserPermissionsOutside(held.map((r) => r.permission));
-    if (outside.length > 0) throw new LockedUserScopeError({ kind: 'permissions', outside });
+  const financeRole = requiresAllSites(row.roleName);
+  if (row.accessScope === 'fleets' || financeRole) {
+    const held = (
+      await tx
+        .select({ permission: userPermissions.permission })
+        .from(userPermissions)
+        .where(eq(userPermissions.userId, userId))
+    ).map((r) => r.permission);
+    if (row.accessScope === 'fleets') {
+      const outside = fleetUserPermissionsOutside(held);
+      if (outside.length > 0) throw new LockedUserScopeError({ kind: 'permissions', outside });
+    }
+    if (financeRole) {
+      const outside = financeRolePermissionsOutside(held);
+      if (outside.length > 0) {
+        throw new LockedUserScopeError({ kind: 'finance_permissions', outside });
+      }
+    }
+  }
+  if (financeRole && !row.hasAllSiteAccess) {
+    throw new LockedUserScopeError({ kind: 'finance_sites' });
   }
 }
 
@@ -692,8 +736,12 @@ async function sendLockedUserScopeRefusal(
   if (!(err instanceof LockedUserScopeError)) return false;
   if (err.problem.kind === 'role_scope') {
     await sendRoleScopeRefusal(reply, err.problem.scope, field);
-  } else {
+  } else if (err.problem.kind === 'permissions') {
     await sendFleetPermissionRefusal(reply, err.problem.outside);
+  } else if (err.problem.kind === 'finance_permissions') {
+    await sendFinancePermissionRefusal(reply, err.problem.outside);
+  } else {
+    await sendFinanceAllSitesRefusal(reply);
   }
   return true;
 }
@@ -1637,12 +1685,17 @@ export function userRoutes(app: FastifyInstance): void {
       ]);
 
       const stored = permRows.map((r) => r.permission);
+      // A fleet user acts with the fleet user permissions only, a Finance Manager
+      // with the finance allow-list only, stale rows included.
+      const fleetCut = user.accessScope === 'fleets' ? withinFleetUserCeiling(stored) : stored;
       return {
         ...user,
         fleetIds: await fleetIdsOf(user),
         role: role[0] ? { id: role[0].id, name: role[0].name } : null,
-        // A fleet user acts with the fleet user permissions only, stale rows included.
-        permissions: user.accessScope === 'fleets' ? withinFleetUserCeiling(stored) : stored,
+        permissions:
+          role[0] != null && requiresAllSites(role[0].name)
+            ? withinFinanceRolePermissions(fleetCut)
+            : fleetCut,
       };
     },
   );
@@ -2185,6 +2238,8 @@ export function userRoutes(app: FastifyInstance): void {
               ERROR_CODES.INVALID_FLEET_IDS,
               ERROR_CODES.INVALID_PERMISSIONS,
               ERROR_CODES.FLEET_USER_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_ALL_SITES_REQUIRED,
               ...SESSION_PROOF_ERROR_CODES,
             ],
             { ...sessionProofErrorFields, ...fleetPermissionErrorFields },
@@ -2264,6 +2319,14 @@ export function userRoutes(app: FastifyInstance): void {
           return;
         }
       }
+      // A Finance Manager reaches every site (D6): access to every site, no site list.
+      if (
+        requiresAllSites(role.name) &&
+        (!body.hasAllSiteAccess || (body.siteIds?.length ?? 0) > 0)
+      ) {
+        await sendFinanceAllSitesRefusal(reply);
+        return;
+      }
       const createFleetIds = [...new Set(body.fleetIds ?? [])];
       if (
         createScope === 'fleets'
@@ -2294,6 +2357,14 @@ export function userRoutes(app: FastifyInstance): void {
         const outside = fleetUserPermissionsOutside(createPermissions);
         if (outside.length > 0) {
           await sendFleetPermissionRefusal(reply, outside);
+          return;
+        }
+      }
+      // A Finance Manager holds only the finance allow-list (I8).
+      if (requiresAllSites(role.name)) {
+        const outside = financeRolePermissionsOutside(createPermissions);
+        if (outside.length > 0) {
+          await sendFinancePermissionRefusal(reply, outside);
           return;
         }
       }
@@ -2524,6 +2595,8 @@ export function userRoutes(app: FastifyInstance): void {
               ERROR_CODES.INVALID_SITE_IDS,
               ERROR_CODES.INVALID_FLEET_IDS,
               ERROR_CODES.FLEET_USER_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_ALL_SITES_REQUIRED,
               ...SESSION_PROOF_ERROR_CODES,
             ],
             { ...sessionProofErrorFields, ...fleetPermissionErrorFields },
@@ -2707,6 +2780,43 @@ export function userRoutes(app: FastifyInstance): void {
         }
       }
       const scopeChanged = scopeAfter !== before.accessScope;
+      // A Finance Manager after the change reaches every site (D6) and holds only
+      // the finance allow-list (I8); the locked row decides again on commit.
+      if (
+        newRoleName != null ||
+        body.hasAllSiteAccess !== undefined ||
+        body.siteIds !== undefined
+      ) {
+        let financeRoleName = newRoleName;
+        if (financeRoleName == null) {
+          const [stored] = await db
+            .select({ name: roles.name })
+            .from(roles)
+            .where(eq(roles.id, before.roleId));
+          financeRoleName = stored?.name ?? '';
+        }
+        if (requiresAllSites(financeRoleName)) {
+          const allSitesAfter = body.hasAllSiteAccess ?? before.hasAllSiteAccess;
+          if (!allSitesAfter || (body.siteIds?.length ?? 0) > 0) {
+            await sendFinanceAllSitesRefusal(reply);
+            return;
+          }
+          const outside = financeRolePermissionsOutside(
+            body.roleId !== undefined
+              ? newRoleDefaults
+              : (
+                  await db
+                    .select({ permission: userPermissions.permission })
+                    .from(userPermissions)
+                    .where(eq(userPermissions.userId, id))
+                ).map((r) => r.permission),
+          );
+          if (outside.length > 0) {
+            await sendFinancePermissionRefusal(reply, outside);
+            return;
+          }
+        }
+      }
       // Giving the Fleet Manager role, fleets access or fleets needs the feature on;
       // a user who already holds the role keeps it.
       if (
@@ -2874,7 +2984,10 @@ export function userRoutes(app: FastifyInstance): void {
 
       // One transaction: the user row, its site assignments and its
       // permissions change together or not at all.
-      const roleOrScopeChange = body.roleId !== undefined || body.accessScope !== undefined;
+      const roleOrScopeChange =
+        body.roleId !== undefined ||
+        body.accessScope !== undefined ||
+        body.hasAllSiteAccess !== undefined;
       let updated: Awaited<ReturnType<typeof updateUserRow>>;
       try {
         updated = await updateUserRow();
@@ -5476,7 +5589,7 @@ export function userRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Get current user permissions',
         description:
-          'The permissions the signed-in user acts with. For a fleet user, the stored ones cut to the fleet user list.',
+          'The permissions the signed-in user acts with. For a fleet user, the stored ones cut to the fleet user list; for a Finance Manager, cut to the finance allow-list.',
         operationId: 'getMyPermissions',
         security: [{ bearerAuth: [] }],
         response: { 200: arrayResponse(z.string()) },
@@ -5490,8 +5603,10 @@ export function userRoutes(app: FastifyInstance): void {
         .from(userPermissions)
         .where(eq(userPermissions.userId, userId));
       const stored = rows.map((r) => r.permission);
-      // A fleet user acts with the fleet user permissions only, stale rows included.
-      return (await isFleetUser(userId)) ? withinFleetUserCeiling(stored) : stored;
+      // A fleet user acts with the fleet user permissions only, a Finance Manager
+      // with the finance allow-list only, stale rows included.
+      const fleetCut = (await isFleetUser(userId)) ? withinFleetUserCeiling(stored) : stored;
+      return (await isFinanceUser(userId)) ? withinFinanceRolePermissions(fleetCut) : fleetCut;
     },
   );
 
@@ -5538,7 +5653,7 @@ export function userRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Replace a user permissions',
         description:
-          'Replaces the permissions of another user, each one you hold. A fleets-scope user takes only fleets:read, sessions:read, payments:read, fleetCards:read, fleetCards:write, settings.apiKeys:read and settings.apiKeys:write (400 FLEET_USER_PERMISSION_NOT_ALLOWED); a user whose role and access scope do not match answers 400 VALIDATION_ERROR with details.field roleId. From a signed-in session, a list that adds a permission needs `proof` (400 VALIDATION_ERROR with proofKinds without it); removing needs none. The user and the caller get a security.PermissionsGranted notice.',
+          'Replaces the permissions of another user, each one you hold. A fleets-scope user takes only the fleet user permissions (400 FLEET_USER_PERMISSION_NOT_ALLOWED), a finance_manager user only invoices, credit notes, payments and reports, sessions:read, drivers:read, fleets:read, fleetBilling:read and audit:read (400 FINANCE_ROLE_PERMISSION_NOT_ALLOWED); a user whose role and access scope do not match answers 400 VALIDATION_ERROR with details.field roleId. From a signed-in session, a list that adds a permission needs `proof` (400 VALIDATION_ERROR with proofKinds without it); removing needs none. The user and the caller get a security.PermissionsGranted notice.',
         operationId: 'updateUserPermissions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(userParams),
@@ -5546,10 +5661,12 @@ export function userRoutes(app: FastifyInstance): void {
         response: {
           200: arrayResponse(z.string()),
           400: errorWith(
-            'Invalid permissions, a permission a fleet user cannot hold, or a missing or wrong proof',
+            'Invalid permissions, a permission a fleet user or Finance Manager cannot hold, a Finance Manager without access to every site, or a missing or wrong proof',
             [
               ERROR_CODES.INVALID_PERMISSIONS,
               ERROR_CODES.FLEET_USER_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_PERMISSION_NOT_ALLOWED,
+              ERROR_CODES.FINANCE_ROLE_ALL_SITES_REQUIRED,
               ...SESSION_PROOF_ERROR_CODES,
             ],
             { ...sessionProofErrorFields, ...fleetPermissionErrorFields },
@@ -5578,8 +5695,9 @@ export function userRoutes(app: FastifyInstance): void {
 
       const actor = await getUserManagementActor(request);
       const [user] = await db
-        .select({ id: users.id, accessScope: users.accessScope })
+        .select({ id: users.id, accessScope: users.accessScope, roleName: roles.name })
         .from(users)
+        .innerJoin(roles, eq(roles.id, users.roleId))
         .where(eq(users.id, id));
 
       // The target's current permissions must be within the actor's own too:
@@ -5602,6 +5720,13 @@ export function userRoutes(app: FastifyInstance): void {
         const outside = fleetUserPermissionsOutside(permissions);
         if (outside.length > 0) {
           await sendFleetPermissionRefusal(reply, outside);
+          return;
+        }
+      }
+      if (requiresAllSites(user.roleName)) {
+        const outside = financeRolePermissionsOutside(permissions);
+        if (outside.length > 0) {
+          await sendFinancePermissionRefusal(reply, outside);
           return;
         }
       }

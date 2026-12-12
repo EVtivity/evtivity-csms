@@ -1,105 +1,75 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
-import { Pagination } from '@/components/ui/pagination';
-import { ErrorState, LoadingState } from '@/components/ui/content-state';
-import { SearchInput } from '@/components/search-input';
-import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import type { PricingGroup } from '@/lib/types';
+import { Button } from '@/components/ui/button';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { EntityPickForm } from '@/components/entity-pick-form';
+import {
+  PricingGroupCombobox,
+  type PricingGroupComboboxItem,
+} from '@/components/pricing-group-combobox';
 
 export interface PricingGroupPickListProps {
-  /** The group assigned now: shown highlighted with a Current badge and not selectable. */
-  currentGroupId: string | null | undefined;
-  /** The group being assigned, which shows a spinner. */
-  pendingGroupId: string | null;
+  /** The group assigned now: named above the field and left out of the results. */
+  currentGroup: { id: string; name: string } | null | undefined;
+  /** The assign request runs. */
   isPending: boolean;
-  emptyLabel: string;
-  onSelect: (group: PricingGroup) => void;
+  /** The submit button label (the page's Assign Pricing Group text). */
+  actionLabel: string;
+  /** Called with the picked group when the user asks to assign it. */
+  onSelect: (group: PricingGroupComboboxItem) => void;
 }
 
 /**
- * The pricing groups on the Assign Pricing Group pages (station, site, driver,
- * fleet), searched and paged on the server.
+ * The pricing group pick on the Assign Pricing Group pages (station, site,
+ * driver, fleet): a search combobox over every group (searched and paged on the
+ * server) and the Assign Pricing Group button.
  */
 export function PricingGroupPickList({
-  currentGroupId,
-  pendingGroupId,
+  currentGroup,
   isPending,
-  emptyLabel,
+  actionLabel,
   onSelect,
 }: PricingGroupPickListProps): React.JSX.Element {
   const { t } = useTranslation();
-  const {
-    data: groups,
-    page,
-    totalPages,
-    setPage,
-    search,
-    setSearch,
-    isLoading,
-    isError,
-    refetch,
-  } = usePaginatedQuery<PricingGroup>('pricing-groups', '/v1/pricing-groups');
-
-  const currentReason = t('pricing.currentGroupNotSelectable');
+  const [group, setGroup] = useState<PricingGroupComboboxItem | null>(null);
 
   return (
     <div className="space-y-4">
-      <SearchInput
-        value={search}
-        onDebouncedChange={setSearch}
-        placeholder={t('common.search')}
-        className="w-full"
-      />
-      {isLoading ? (
-        <LoadingState />
-      ) : isError ? (
-        <ErrorState onRetry={refetch} />
-      ) : groups == null || groups.length === 0 ? (
-        <p className="px-3 py-2 text-sm text-muted-foreground">{emptyLabel}</p>
-      ) : (
-        <div className="space-y-1">
-          {groups.map((group) => {
-            const isCurrent = currentGroupId != null && group.id === currentGroupId;
-            return (
-              <button
-                key={group.id}
-                type="button"
-                data-testid={`pricing-group-option-${group.id}`}
-                className={cn(
-                  'flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm transition-colors',
-                  isCurrent
-                    ? 'cursor-not-allowed bg-accent text-accent-foreground'
-                    : 'hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50',
-                )}
-                onClick={() => {
-                  if (!isCurrent) onSelect(group);
-                }}
-                disabled={isCurrent || isPending}
-                aria-disabled={isCurrent || isPending}
-                aria-current={isCurrent ? 'true' : undefined}
-                title={isCurrent ? currentReason : undefined}
-              >
-                {pendingGroupId === group.id && isPending && <ButtonSpinner />}
-                <span className="font-medium">{group.name}</span>
-                {group.description != null && (
-                  <span className="text-muted-foreground">{group.description}</span>
-                )}
-                {isCurrent && (
-                  <Badge variant="default" className="ml-auto shrink-0">
-                    {t('pricing.currentGroup')}
-                  </Badge>
-                )}
-              </button>
-            );
-          })}
-        </div>
+      {currentGroup != null && (
+        <p className="text-sm text-muted-foreground" data-testid="pricing-group-current">
+          {t('pricing.currentGroup')}: <span className="text-foreground">{currentGroup.name}</span>
+        </p>
       )}
-      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
+      <EntityPickForm
+        id="assign-pricing-group"
+        label={t('pricing.pricingGroup')}
+        picked={group != null}
+        onSubmit={() => {
+          if (group != null) onSelect(group);
+        }}
+        action={
+          <Button type="submit" disabled={isPending} className="relative">
+            <ButtonPendingLabel pending={isPending}>{actionLabel}</ButtonPendingLabel>
+          </Button>
+        }
+      >
+        {(field) => (
+          <PricingGroupCombobox
+            id={field.id}
+            invalid={field.invalid}
+            aria-describedby={field['aria-describedby']}
+            value={group?.id ?? ''}
+            valueLabel={group?.name ?? null}
+            excludeIds={currentGroup == null ? undefined : [currentGroup.id]}
+            onChange={(_groupId, next) => {
+              setGroup(next);
+            }}
+          />
+        )}
+      </EntityPickForm>
     </div>
   );
 }

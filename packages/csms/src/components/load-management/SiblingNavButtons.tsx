@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { type InfrastructureSelection } from './load-management-types';
+import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 
 /**
  * Previous and next arrows in a detail pane header: they select the item's
@@ -31,33 +30,18 @@ export function SiblingNavButtons({
   const prevLabel = t('loadManagement.previousItem');
   const nextLabel = t('loadManagement.nextItem');
   return (
-    <div className="flex shrink-0 items-center gap-2" data-testid="sibling-nav">
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        aria-label={prevLabel}
-        title={prevLabel}
-        disabled={prev == null}
-        onClick={() => {
-          if (prev != null) onSelect(prev);
-        }}
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="icon"
-        aria-label={nextLabel}
-        title={nextLabel}
-        disabled={next == null}
-        onClick={() => {
-          if (next != null) onSelect(next);
-        }}
-      >
-        <ChevronRight className="h-4 w-4" />
-      </Button>
-    </div>
+    <PrevNextButtons
+      data-testid="sibling-nav"
+      prevLabel={prevLabel}
+      nextLabel={nextLabel}
+      prevDisabled={prev == null}
+      nextDisabled={next == null}
+      onPrev={() => {
+        if (prev != null) onSelect(prev);
+      }}
+      onNext={() => {
+        if (next != null) onSelect(next);
+      }}
+    />
   );
 }

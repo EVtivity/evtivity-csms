@@ -22,12 +22,13 @@ import {
   type FirmwareDeliveryValue,
 } from '@/components/FirmwareDeliveryFields';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Campaign {
   id: string;
@@ -122,27 +123,26 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="campaign-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField
+              id="campaign-name"
+              label={t('common.name')}
+              error={hasSubmitted && errors.name}
+            >
               <Input
                 id="campaign-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-10 gap-4 items-start">
-              <div className="space-y-2 md:col-span-7">
-                <Label htmlFor="campaign-firmware-url" className="leading-6">
-                  {t('firmwareCampaigns.firmwareUrl')}
-                </Label>
+              <FormField
+                id="campaign-firmware-url"
+                label={t('firmwareCampaigns.firmwareUrl')}
+                error={hasSubmitted && errors.firmwareUrl}
+                className="md:col-span-7"
+              >
                 <Input
                   id="campaign-firmware-url"
                   placeholder="https://example.com/firmware-v2.bin"
@@ -150,16 +150,14 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
                   onChange={(e) => {
                     setFirmwareUrl(e.target.value);
                   }}
-                  className={hasSubmitted && errors.firmwareUrl ? 'border-destructive' : ''}
+                  invalid={hasSubmitted && errors.firmwareUrl != null}
                 />
-                {hasSubmitted && errors.firmwareUrl && (
-                  <p className="text-sm text-destructive">{errors.firmwareUrl}</p>
-                )}
-              </div>
-              <div className="space-y-2 md:col-span-3">
-                <Label htmlFor="campaign-version" className="leading-6">
-                  {t('firmwareCampaigns.version')}
-                </Label>
+              </FormField>
+              <FormField
+                id="campaign-version"
+                label={t('firmwareCampaigns.version')}
+                className="md:col-span-3"
+              >
                 <Input
                   id="campaign-version"
                   value={version}
@@ -167,7 +165,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
                     setVersion(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
 
             <FirmwareDeliveryFields
@@ -192,9 +190,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
               idPrefix="fw-create-filter"
               helpText={t('firmwareCampaigns.targetFilterHelp')}
             />
-            {hasSubmitted && errors.targetFilter && (
-              <p className="text-sm text-destructive">{errors.targetFilter}</p>
-            )}
+            {hasSubmitted && errors.targetFilter && <FieldError>{errors.targetFilter}</FieldError>}
 
             <div className="flex justify-end gap-2">
               <CancelButton

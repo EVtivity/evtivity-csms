@@ -9,6 +9,9 @@ import { uiLocale } from '@/lib/formatting';
 
 interface CountrySelectProps {
   id?: string | undefined;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
   /** A stored country: an ISO code, or free text an older release stored. */
   value: string;
   onChange: (code: string) => void;
@@ -18,6 +21,8 @@ interface CountrySelectProps {
 /** Every ISO 3166-1 country by its name in the UI language; the value is the alpha-2 code. */
 export function CountrySelect({
   id,
+  invalid,
+  'aria-describedby': describedBy,
   value,
   onChange,
   disabled,
@@ -37,6 +42,8 @@ export function CountrySelect({
     <>
       <Select
         id={id}
+        invalid={invalid}
+        aria-describedby={describedBy}
         value={code}
         disabled={disabled}
         onChange={(e) => {

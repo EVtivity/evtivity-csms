@@ -23,6 +23,7 @@ import type { ListSort } from '@/hooks/use-list-sort';
 import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { sessionDisplayCostCents } from '@evtivity/lib/session-cost';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
+import { Tooltip } from '@/components/ui/tooltip';
 
 export const SESSIONS_COLUMNS: ColumnMeta[] = [
   // Session rows have no name, so the session ID is their first column (owner decision 2026-11-11).
@@ -173,10 +174,12 @@ function SessionVehicleCell({ session }: { session: Session }): React.JSX.Elemen
   }
   if (session.vehicleCapture != null) {
     return (
-      <span title={t('sessions.capturedFromCharger')}>
-        <span className="font-mono">{formatVehicleId(session.vehicleCapture.value)}</span>{' '}
-        <span className="text-xs text-muted-foreground">{t('sessions.captured')}</span>
-      </span>
+      <Tooltip content={t('sessions.capturedFromCharger')}>
+        <span>
+          <span className="font-mono">{formatVehicleId(session.vehicleCapture.value)}</span>{' '}
+          <span className="text-xs text-muted-foreground">{t('sessions.captured')}</span>
+        </span>
+      </Tooltip>
     );
   }
   return <span className="text-muted-foreground">-</span>;

@@ -34,6 +34,7 @@ vi.mock('@evtivity/database', () => ({
   getSystemTimezone: vi.fn(() => Promise.resolve('Europe/Berlin')),
   loadFleetBillingContacts: vi.fn(() => Promise.resolve(h.contacts)),
   loadFleetManagerRecipients: vi.fn(() => Promise.resolve(h.managers)),
+  FLEET_MANAGER_INVOICE_NOTICE_PERMISSION: 'invoices:read',
   claimFleetManagerInvoiceNotice: vi.fn(() => Promise.resolve(h.managerClaim)),
   isFleetEnabled: vi.fn(() => Promise.resolve(h.fleetEnabled)),
 }));
@@ -84,7 +85,11 @@ vi.mock('../invoice-pdf.service.js', async (importOriginal) => ({
 }));
 
 import { dispatchDriverNotification, dispatchSystemNotification } from '@evtivity/lib';
-import { isFleetEnabled, loadFleetBillingContacts } from '@evtivity/database';
+import {
+  isFleetEnabled,
+  loadFleetBillingContacts,
+  loadFleetManagerRecipients,
+} from '@evtivity/database';
 import { generateInvoicePdf } from '../invoice-pdf.service.js';
 import { writeInvoiceSentAudit } from '../invoice-audit.js';
 import {
@@ -111,7 +116,9 @@ function detail(overrides: Record<string, unknown> = {}): Record<string, unknown
       language: 'de',
       issuedAt,
       dueAt: new Date('2026-10-16T09:00:00Z'),
+      status: 'issued',
       totalCents: 4165,
+      amountPaidCents: 0,
       currency: 'EUR',
       creditReason: null,
       memberBilled: false,
@@ -456,6 +463,8 @@ describe('notifyFleetManagersOfInvoice', () => {
       log,
     );
     expect(told).toBe(1);
+    // Invoice notices go to fleet users who may read invoices (review AZ-L3).
+    expect(vi.mocked(loadFleetManagerRecipients).mock.calls[0]?.[2]).toBe('invoices:read');
     const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
     expect(call?.[1]).toBe(FLEET_MANAGER_INVOICE_EVENT);
     expect(call?.[2]).toMatchObject({ email: 'manager@fleet.example', language: 'es' });

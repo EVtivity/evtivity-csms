@@ -9,6 +9,7 @@ import { ConfirmButton } from '@/components/confirm-button';
 import { RejectButton } from '@/components/reject-button';
 import type { AiConfirmationView } from './ai-turn';
 import { confirmSummary } from './confirm-summary';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 interface ConfirmActionCardProps {
   confirmation: AiConfirmationView;
@@ -133,14 +134,13 @@ export function ConfirmActionCard({
         {confirmSummary(t, event)}
       </p>
       {keyArgs.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        <DescriptionList layout="rows" className="gap-y-0.5 text-xs">
           {keyArgs.map(({ key, value }) => (
-            <div key={key} className="contents">
-              <dt className="text-muted-foreground">{key}</dt>
-              <dd className="min-w-0 break-all font-mono">{value}</dd>
-            </div>
+            <DescriptionItem key={key} label={key} valueClassName="font-mono">
+              {value}
+            </DescriptionItem>
           ))}
-        </dl>
+        </DescriptionList>
       )}
       <div className="flex items-start gap-2 font-mono text-xs">
         <Badge variant="outline" className="shrink-0">

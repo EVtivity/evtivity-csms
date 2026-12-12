@@ -7,7 +7,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { CreditCard, MessageSquare, PlayCircle, X } from 'lucide-react';
+import { CreditCard, MessageSquare, PlayCircle } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ConnectorStatusBadge } from '@/components/ConnectorStatusBadge';
@@ -29,6 +29,8 @@ import {
   connectionTypeLabelKey,
   SignalBarsIcon,
 } from './StationStateIcon';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 function maxPowerKw(station: Pick<LayoutStation, 'evses'>): number | null {
   let max: number | null = null;
@@ -172,87 +174,78 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
                   {station.model != null ? `${station.model} · ${kind}` : kind}
                 </p>
               </div>
-              <Button
+              <CloseIconButton
                 ref={closeRef}
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('common.close')}
+                title={t('common.close')}
+                size="sm"
                 onClick={onClose}
-              >
-                <X className="h-4 w-4" />
-              </Button>
+              />
             </div>
-            <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
-              <dt className="text-muted-foreground">{t('sites.layoutView.status')}</dt>
+            <DescriptionList layout="rows" className="my-3">
               {/* The station status: the badge of the Stations list (owner rule 2026-11-02). */}
-              <dd
-                className="flex items-center justify-end gap-1.5"
-                data-testid="layout-popup-status"
+              <DescriptionItem
+                label={t('sites.layoutView.status')}
+                align="end"
+                valueClassName="flex items-center justify-end gap-1.5"
+                valueTestId="layout-popup-status"
               >
                 <StationStatusBadge status={station.status} statusReason={station.statusReason} />
                 {!station.isOnline && <StationOnlineBadge isOnline={false} />}
-              </dd>
+              </DescriptionItem>
               {reason != null && (
-                <>
-                  <dt className="text-muted-foreground">{t('sites.layoutView.reason')}</dt>
-                  <dd className="text-right">{reason}</dd>
-                </>
+                <DescriptionItem label={t('sites.layoutView.reason')} align="end">
+                  {reason}
+                </DescriptionItem>
               )}
-              <dt className="text-muted-foreground">{t('sites.layoutView.power')}</dt>
-              <dd className="text-right tabular-nums">
+              <DescriptionItem label={t('sites.layoutView.power')} align="end">
                 {/* A unit charger: the live draw is the station's, so none shows for the unit. */}
                 {currentDrawKw == null && station.unitCharger != null
                   ? '-'
                   : formatNumber(currentDrawKw ?? 0, 1)}{' '}
                 / {max != null ? formatConnectorPowerKw(max) : '-'} kW
-              </dd>
+              </DescriptionItem>
               {allocatedLimitKw != null && allocatedLimitKw > 0 && (
-                <>
-                  <dt className="text-muted-foreground">{t('sites.layoutView.allocatedLimit')}</dt>
-                  <dd className="text-right tabular-nums">
-                    {formatNumber(allocatedLimitKw, 1)} kW
-                  </dd>
-                </>
+                <DescriptionItem label={t('sites.layoutView.allocatedLimit')} align="end">
+                  {formatNumber(allocatedLimitKw, 1)} kW
+                </DescriptionItem>
               )}
-              <dt className="text-muted-foreground">{t('sites.layoutView.sessionEnergy')}</dt>
-              <dd className="text-right tabular-nums">
+              <DescriptionItem label={t('sites.layoutView.sessionEnergy')} align="end">
                 {energy != null ? formatEnergy(energy) : t('sites.layoutView.noSession')}
-              </dd>
+              </DescriptionItem>
               {connectionType != null && (
-                <>
-                  <dt className="text-muted-foreground">{t('sites.layoutView.connection')}</dt>
-                  <dd
-                    className="flex items-center justify-end gap-1.5"
-                    data-testid="layout-connection"
-                  >
-                    <ConnectionTypeIcon type={connectionType} className="text-muted-foreground" />
-                    <span>{station.networkType ?? t(connectionTypeLabelKey(connectionType))}</span>
-                    {signal != null && (
-                      <span
-                        className="flex items-center gap-1 tabular-nums text-muted-foreground"
-                        data-testid="layout-signal"
-                        aria-label={t('sites.layoutView.connectionWithSignal', {
-                          type: t(connectionTypeLabelKey(connectionType)),
-                          bars: signal.bars,
-                        })}
-                      >
-                        <SignalBarsIcon bars={signal.bars} className="text-foreground" />
-                        {`${String(signal.dbm)} dBm`}
-                      </span>
-                    )}
-                  </dd>
-                </>
+                <DescriptionItem
+                  label={t('sites.layoutView.connection')}
+                  align="end"
+                  valueClassName="flex items-center justify-end gap-1.5"
+                  valueTestId="layout-connection"
+                >
+                  <ConnectionTypeIcon type={connectionType} className="text-muted-foreground" />
+                  <span>{station.networkType ?? t(connectionTypeLabelKey(connectionType))}</span>
+                  {signal != null && (
+                    <span
+                      className="flex items-center gap-1 tabular-nums text-muted-foreground"
+                      data-testid="layout-signal"
+                      aria-label={t('sites.layoutView.connectionWithSignal', {
+                        type: t(connectionTypeLabelKey(connectionType)),
+                        bars: signal.bars,
+                      })}
+                    >
+                      <SignalBarsIcon bars={signal.bars} className="text-foreground" />
+                      {`${String(signal.dbm)} dBm`}
+                    </span>
+                  )}
+                </DescriptionItem>
               )}
               {station.ocppVersion != null && (
-                <>
-                  <dt className="text-muted-foreground">{t('stations.ocppProtocol')}</dt>
-                  <dd className="text-right" data-testid="layout-ocpp-version">
-                    {station.ocppVersion}
-                  </dd>
-                </>
+                <DescriptionItem
+                  label={t('stations.ocppProtocol')}
+                  align="end"
+                  valueTestId="layout-ocpp-version"
+                >
+                  {station.ocppVersion}
+                </DescriptionItem>
               )}
-            </dl>
+            </DescriptionList>
             {station.displayMessage != null && (
               <div
                 className="mb-3 flex items-start gap-1.5 rounded-sm border border-primary/20 bg-primary/5 px-2 py-1.5"

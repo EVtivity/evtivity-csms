@@ -18,13 +18,14 @@ import { SaveButton } from '@/components/save-button';
 import { ResetButton } from '@/components/reset-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const LOGO_TYPES = ['image/png', 'image/svg+xml'];
 const MAX_LOGO_KB = MAX_PDF_LOGO_BYTES / 1024;
@@ -128,8 +129,12 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
       <CardContent className="space-y-6">
         <p className="text-sm text-muted-foreground">{t('settings.pdfBrandingDescription')}</p>
 
-        <div className="space-y-2">
-          <Label className="leading-6">{t('settings.pdfLogo')}</Label>
+        <FormField
+          id="pdf-logo"
+          label={t('settings.pdfLogo')}
+          as="group"
+          help={t('settings.pdfLogoHelp', { maxKb: MAX_LOGO_KB })}
+        >
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex h-20 w-64 items-center justify-center rounded-sm border bg-white p-2">
               <img
@@ -166,10 +171,7 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
               </div>
             </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {t('settings.pdfLogoHelp', { maxKb: MAX_LOGO_KB })}
-          </p>
-        </div>
+        </FormField>
 
         <form
           onSubmit={(e) => {
@@ -180,10 +182,7 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
           noValidate
           className="space-y-4"
         >
-          <div className="space-y-2">
-            <Label htmlFor="pdf-footer" className="leading-6">
-              {t('settings.pdfFooter')}
-            </Label>
+          <FormField id="pdf-footer" label={t('settings.pdfFooter')} as="custom">
             <Textarea
               id="pdf-footer"
               rows={MAX_PDF_FOOTER_LINES}
@@ -205,14 +204,14 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
               <span>{`${String(footer.length)} / ${String(MAX_PDF_FOOTER_LENGTH)}`}</span>
             </div>
             {footerInvalid && (
-              <p className="text-sm text-destructive">
+              <FieldError>
                 {t('settings.pdfFooterInvalid', {
                   maxLines: MAX_PDF_FOOTER_LINES,
                   maxLength: MAX_PDF_FOOTER_LENGTH,
                 })}
-              </p>
+              </FieldError>
             )}
-          </div>
+          </FormField>
 
           <div className="flex flex-wrap gap-2">
             {canWrite && (
@@ -226,9 +225,9 @@ export function PdfBrandingSettings({ settings }: Props): React.JSX.Element {
           </div>
           {footerMutation.isSuccess && <SavedMessage>{t('settings.pdfFooterSaved')}</SavedMessage>}
           {footerMutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(footerMutation.error, t, 'settings.pdfBrandingSaveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </CardContent>

@@ -22,9 +22,23 @@ export function tsxWatchArgs(entry, stampPath) {
   ];
 }
 
-/** Arguments for one `tsc -b` of the dist packages. */
+/**
+ * Arguments for one `tsc -b` of the dist packages. TypeScript 7 builds projects
+ * and checks files in parallel by default, which peaked near 3 GB for the API's
+ * four packages and was killed in its 2 GB container next to the service; one
+ * builder and one checker stay near 1.4 GB.
+ */
 export function tscBuildArgs(packages) {
-  return ['-b', '--preserveWatchOutput', ...packages];
+  return ['-b', '--preserveWatchOutput', '--builders', '1', '--checkers', '1', ...packages];
+}
+
+/**
+ * Environment for that build. TypeScript 7 is a native binary that NODE_OPTIONS
+ * does not bound; a 1 GiB Go memory limit lowers its peak from about 1.4 GB to
+ * about 1.1 GB for the API's four packages. A GOMEMLIMIT already set wins.
+ */
+export function tscBuildEnv(env) {
+  return { ...env, GOMEMLIMIT: env.GOMEMLIMIT ?? '1GiB' };
 }
 
 /**

@@ -60,11 +60,9 @@
   },
   "auth": {
     "signIn": "Sign In",
-    "signingIn": "Signing in...",
     "createAccount": "Create Account",
     "registerCheckEmailTitle": "Check Your Email",
     "registerCheckEmail": "We sent an email to {{email}}. Open the link in it to continue, then sign in.",
-    "creatingAccount": "Creating Account...",
     "email": "Email",
     "password": "Password",
     "firstName": "First name",
@@ -82,7 +80,6 @@
     "mfaCodeLabel": "Verification code",
     "mfaVerify": "Verify",
     "mfaResend": "Resend Code",
-    "mfaResending": "Sending...",
     "mfaResendFailed": "Failed to resend code. Try again.",
     "mfaInvalidCode": "Invalid or expired code. Try again.",
     "mfaMethodEmail": "email",
@@ -92,7 +89,6 @@
     "forgotPasswordTitle": "Reset Password",
     "forgotPasswordSubtitle": "Enter your email to receive a reset link",
     "sendResetLink": "Send Reset Link",
-    "sendingResetLink": "Sending...",
     "resetLinkSent": "If an account exists with that email, a reset link has been sent.",
     "backToLogin": "Back to Sign In",
     "resetPasswordTitle": "Reset Password",
@@ -100,7 +96,6 @@
     "newPassword": "New password",
     "confirmPassword": "Confirm password",
     "resetPassword": "Reset Password",
-    "resettingPassword": "Resetting...",
     "passwordResetSuccess": "Your password has been reset. You can now sign in.",
     "passwordsMustMatch": "Passwords must match",
     "invalidResetLink": "This reset link is invalid or has expired.",
@@ -164,7 +159,6 @@
     "title": "Charging Sessions",
     "noSessions": "No sessions yet.",
     "unknownStation": "Unknown station",
-    "pageOf": "{{page}} / {{total}}",
     "co2Avoided": "CO₂ Avoided",
     "evseNumber": "EVSE {{id}}",
     "connectorNumber": "Connector {{id}}"
@@ -426,7 +420,6 @@
     "preAuthHold": "A hold of {{amount}} will be placed on your card. You will only be charged for the energy used.",
     "orPayByCard": "or pay by card",
     "walletHoldLabel": "Charging hold",
-    "processing": "Processing...",
     "startCharging": "Start Charging",
     "paymentFailed": "Payment failed",
     "failedPaymentMethod": "Failed to create payment method",
@@ -1103,6 +1096,8 @@
     "FLEET_CARD_DRIVER_NOT_MEMBER": "The driver is not an active member of the fleet that owns this RFID card",
     "FLEET_HAS_CARDS": "This fleet still owns RFID cards. Remove them from the fleet first.",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "A fleet user cannot hold this permission",
+    "FINANCE_ROLE_ALL_SITES_REQUIRED": "A Finance Manager has access to every site",
+    "FINANCE_ROLE_PERMISSION_NOT_ALLOWED": "A Finance Manager cannot hold this permission",
     "INVALID_FLEET_IDS": "One or more fleetIds do not exist",
     "TOKEN_MANAGED_BY_FLEET": "This RFID card belongs to your fleet. Contact your fleet to change it.",
     "LIMIT_CHECK_NOT_FOUND": "Charging limit check not found.",
@@ -1139,10 +1134,21 @@
     "LEGAL_DOCUMENT_VERSION_STALE": "A newer version of the document was published. Read it and answer again.",
     "LEGAL_DOCUMENT_LIMIT": "At most 20 legal documents can be active. Archive one first.",
     "LEGAL_DOCUMENT_NOT_FOUND": "Legal document not found.",
-    "LEGAL_DOCUMENT_SYSTEM": "The Terms of Service and the Privacy Policy cannot be archived or renamed."
+    "LEGAL_DOCUMENT_SYSTEM": "The Terms of Service and the Privacy Policy cannot be archived or renamed.",
+    "INVOICE_PAYMENT_EXCEEDS_OUTSTANDING": "The payment is more than the invoice still owes",
+    "PAYMENT_ALLOCATION_EXCEEDS_REMAINDER": "The allocations are more than the payment has left",
+    "PAYMENT_REFUND_EXCEEDS_REMAINDER": "The refund is more than the payment has left",
+    "INVOICE_NOT_PAYABLE": "This invoice cannot take a payment",
+    "PAYMENT_CURRENCY_MISMATCH": "The payment and the invoice are in different currencies",
+    "PAYMENT_ALREADY_REVERSED": "The payment was already reversed",
+    "PAYMENT_ALLOCATION_EXISTS": "The payment is already allocated to this invoice",
+    "PROVIDER_PAYMENT_LOCKED": "A payment captured by a payment provider cannot be allocated, released, reversed or refunded by hand",
+    "PAYMENT_ALLOCATION_ALREADY_RELEASED": "The allocation was already released",
+    "RECEIVED_PAYMENT_NOT_FOUND": "Received payment not found"
   },
   "validation": {
     "required": "This field is required",
+    "endAfterStart": "The end must be after the start",
     "email": "Enter a valid email address",
     "minLength": "Must be at least {{min}} characters",
     "maxLength": "Must be at most {{max}} characters",
@@ -1605,9 +1611,7 @@
     "passkeyVerified": "Passkey verified.",
     "resend": "Send a New Code",
     "sendFailed": "Failed to send the code. Try again.",
-    "sending": "Sending...",
-    "totpLabel": "Authenticator App Code",
-    "verifying": "Verifying..."
+    "totpLabel": "Authenticator App Code"
   },
   "passkeys": {
     "add": "Add a Passkey or Security Key",
@@ -1647,7 +1651,6 @@
     "typeDeviceBound": "Saved on one device or key",
     "typeNotBackedUp": "Passkey, not backed up",
     "typeSynced": "Synced passkey",
-    "waiting": "Waiting...",
     "browserUnsupported": "This browser does not support passkeys or security keys. Open this page in a browser that does to add one."
   },
   "passkeyUnavailable": {

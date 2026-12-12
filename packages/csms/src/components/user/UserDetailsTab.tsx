@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Checkbox } from '@/components/ui/checkbox';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,9 @@ import { EditButton } from '@/components/edit-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FormField } from '@/components/ui/form-field';
+import { SaveError } from '@/components/ui/field-error';
 import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -20,7 +22,6 @@ import { useToast } from '@/components/ui/toast';
 import { applyAvatarChoice, userAvatarPath, type AvatarChoice } from '@/lib/avatar';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { getErrorMessage } from '@/lib/error-message';
 import { isAdminEquivalent } from '@evtivity/lib/admin-equivalent';
 import { permissionCatalog } from '@evtivity/lib/permissions';
 import {
@@ -265,34 +266,26 @@ export function UserDetailsTab({
             {...(isSelf ? {} : { description: t('avatar.editDescriptionUser') })}
             {...(canEditAvatar ? { onSave: saveAvatar } : {})}
           />
-          <div className="space-y-2">
-            <Label htmlFor="edit-email" className="leading-6">
-              {t('common.email')}
-            </Label>
+          <FormField
+            id="edit-email"
+            label={t('common.email')}
+            error={canAdminister && hasSubmittedEdit && editErrors.email}
+          >
             {canAdminister ? (
-              <>
-                <Input
-                  id="edit-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                  }}
-                  className={hasSubmittedEdit && editErrors.email ? 'border-destructive' : ''}
-                />
-                {hasSubmittedEdit && editErrors.email && (
-                  <p className="text-sm text-destructive">{editErrors.email}</p>
-                )}
-              </>
+              <Input
+                id="edit-email"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                }}
+              />
             ) : (
               <Input id="edit-email" value={user.email} disabled />
             )}
-          </div>
+          </FormField>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="edit-first" className="leading-6">
-                {t('users.firstName')}
-              </Label>
+            <FormField id="edit-first" label={t('users.firstName')}>
               <Input
                 id="edit-first"
                 value={firstName}
@@ -300,11 +293,8 @@ export function UserDetailsTab({
                   setFirstName(e.target.value);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-last" className="leading-6">
-                {t('users.lastName')}
-              </Label>
+            </FormField>
+            <FormField id="edit-last" label={t('users.lastName')}>
               <Input
                 id="edit-last"
                 value={lastName}
@@ -312,17 +302,14 @@ export function UserDetailsTab({
                   setLastName(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
           </div>
           {!canAdminister && (
             <p className="text-sm text-muted-foreground">{t('users.nameOnlyNotice')}</p>
           )}
           {canAdminister && (
             <>
-              <div className="space-y-2">
-                <Label htmlFor="edit-phone" className="leading-6">
-                  {t('users.phone')}
-                </Label>
+              <FormField id="edit-phone" label={t('users.phone')}>
                 <Input
                   id="edit-phone"
                   type="tel"
@@ -332,11 +319,12 @@ export function UserDetailsTab({
                   }}
                   placeholder={t('users.phonePlaceholder')}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-role" className="leading-6">
-                  {t('users.role')}
-                </Label>
+              </FormField>
+              <FormField
+                id="edit-role"
+                label={t('users.role')}
+                error={hasSubmittedEdit && editErrors.roleId}
+              >
                 <Select
                   id="edit-role"
                   value={roleId}
@@ -347,31 +335,28 @@ export function UserDetailsTab({
                     // the site access for every other role (Sites when it leaves Fleets).
                     if (name != null) setAccessKind(accessKindForRole(name, accessKind));
                   }}
-                  className={hasSubmittedEdit && editErrors.roleId ? 'border-destructive' : ''}
                 >
                   <option value="">{t('users.selectRole')}</option>
-                  {offeredRoles(roles ?? [], canGrantAllSites && fleetEnabled, user.roleId).map(
-                    (role) => (
-                      <option key={role.id} value={role.id}>
-                        {roleLabel(role.name, t)}
-                      </option>
-                    ),
-                  )}
+                  {offeredRoles(
+                    roles ?? [],
+                    canGrantAllSites && fleetEnabled,
+                    user.roleId,
+                    canGrantAllSites,
+                  ).map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {roleLabel(role.name, t)}
+                    </option>
+                  ))}
                 </Select>
-                {hasSubmittedEdit && editErrors.roleId && (
-                  <p className="text-sm text-destructive">{editErrors.roleId}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="edit-active"
-                  checked={isActive}
-                  onChange={(e) => {
-                    setIsActive(e.target.checked);
-                  }}
-                />
-                <Label htmlFor="edit-active">{t('common.active')}</Label>
-              </div>
+              </FormField>
+              <CheckboxField
+                id="edit-active"
+                label={t('common.active')}
+                checked={isActive}
+                onChange={(e) => {
+                  setIsActive(e.target.checked);
+                }}
+              />
               <UserAccessField
                 idPrefix="edit"
                 kind={accessKind}
@@ -398,11 +383,7 @@ export function UserDetailsTab({
               showMissing={hasSubmittedEdit}
             />
           )}
-          {updateMutation.isError && (
-            <p className="text-sm text-destructive" role="alert">
-              {getErrorMessage(updateMutation.error, t)}
-            </p>
-          )}
+          {updateMutation.isError && <SaveError error={updateMutation.error} />}
           <div className="flex justify-end gap-2">
             <CancelButton
               onClick={() => {
@@ -414,62 +395,39 @@ export function UserDetailsTab({
           </div>
         </form>
       ) : (
-        <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-          <div>
-            <dt className="text-muted-foreground">{t('common.email')}</dt>
-            <dd className="font-medium">{user.email}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('common.name')}</dt>
-            <dd className="font-medium">
-              {[user.firstName, user.lastName].filter(Boolean).join(' ') || '-'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('users.phone')}</dt>
-            <dd className="font-medium">{user.phone ?? '-'}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('users.role')}</dt>
-            <dd className="font-medium">
-              <Badge variant="secondary">{getRoleName(user.roleId)}</Badge>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('common.status')}</dt>
-            <dd className="font-medium">
-              <Badge variant={user.isActive ? 'default' : 'outline'}>
-                {user.isActive ? t('common.active') : t('common.inactive')}
-              </Badge>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('users.access.label')}</dt>
-            <dd className="font-medium">
-              {user.accessScope === 'fleets'
-                ? t('users.access.fleetsCount', { count: user.fleetIds?.length ?? 0 })
-                : user.hasAllSiteAccess
-                  ? t('users.allSites')
-                  : t('users.sitesCount', { count: user.siteIds.length })}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('users.lastLogin')}</dt>
-            <dd className="font-medium">
-              {user.lastLoginAt != null
-                ? formatDateTime(user.lastLoginAt, timezone)
-                : t('common.never')}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('common.created')}</dt>
-            <dd className="font-medium">{formatDateTime(user.createdAt, timezone)}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-            <dd className="font-medium">{formatDateTime(user.updatedAt, timezone)}</dd>
-          </div>
-        </dl>
+        <DescriptionList layout="grid">
+          <DescriptionItem label={t('common.email')}>{user.email}</DescriptionItem>
+          <DescriptionItem label={t('common.name')}>
+            {[user.firstName, user.lastName].filter(Boolean).join(' ') || '-'}
+          </DescriptionItem>
+          <DescriptionItem label={t('users.phone')}>{user.phone ?? '-'}</DescriptionItem>
+          <DescriptionItem label={t('users.role')}>
+            <Badge variant="secondary">{getRoleName(user.roleId)}</Badge>
+          </DescriptionItem>
+          <DescriptionItem label={t('common.status')}>
+            <Badge variant={user.isActive ? 'default' : 'outline'}>
+              {user.isActive ? t('common.active') : t('common.inactive')}
+            </Badge>
+          </DescriptionItem>
+          <DescriptionItem label={t('users.access.label')}>
+            {user.accessScope === 'fleets'
+              ? t('users.access.fleetsCount', { count: user.fleetIds?.length ?? 0 })
+              : user.hasAllSiteAccess
+                ? t('users.allSites')
+                : t('users.sitesCount', { count: user.siteIds.length })}
+          </DescriptionItem>
+          <DescriptionItem label={t('users.lastLogin')}>
+            {user.lastLoginAt != null
+              ? formatDateTime(user.lastLoginAt, timezone)
+              : t('common.never')}
+          </DescriptionItem>
+          <DescriptionItem label={t('common.created')}>
+            {formatDateTime(user.createdAt, timezone)}
+          </DescriptionItem>
+          <DescriptionItem label={t('common.lastUpdated')}>
+            {formatDateTime(user.updatedAt, timezone)}
+          </DescriptionItem>
+        </DescriptionList>
       )}
     </TabPanel>
   );

@@ -52,6 +52,9 @@ describe('Card variants', () => {
     expect(title).toContain('text-sm');
     expect(title).toContain('font-medium');
     expect(title).not.toContain('text-2xl');
+    // A long label wraps inside a narrow tile instead of running past it.
+    expect(title).toContain('min-w-0');
+    expect(title).toContain('[overflow-wrap:anywhere]');
   });
 
   it('the warning tone only changes the border', () => {
@@ -100,5 +103,60 @@ describe('Card variants', () => {
     const footer = screen.getByTestId('footer').className.split(' ');
     expect(footer).toContain('border-t');
     expect(footer).toContain('justify-end');
+  });
+
+  it('an actions header puts the title, description and actions in the TabPanel row', () => {
+    render(
+      <Card>
+        <CardHeader
+          variant="actions"
+          data-testid="header"
+          title="Details"
+          description="About it"
+          actionsClassName="*:grow"
+          actions={<button type="button">Edit</button>}
+        />
+      </Card>,
+    );
+    const header = screen.getByTestId('header').className.split(' ');
+    expect(header).toContain('sm:flex-row');
+    expect(header).toContain('sm:justify-between');
+    expect(screen.getByRole('heading', { name: 'Details' }).className).toContain('text-2xl');
+    expect(screen.getByText('About it').className).toContain('text-muted-foreground');
+    const actions = screen.getByRole('button', { name: 'Edit' }).parentElement;
+    expect(actions?.className).toContain('flex-wrap');
+    expect(actions?.className).toContain('*:grow');
+  });
+
+  it('an actions header leaves out a false or missing actions row', () => {
+    render(
+      <Card>
+        <CardHeader variant="actions" data-testid="header" title="Details" actions={false} />
+      </Card>,
+    );
+    expect(screen.getByTestId('header').children).toHaveLength(1);
+  });
+
+  it('the wrap position keeps one row with the title aside beside a truncated title', () => {
+    render(
+      <Card>
+        <CardHeader
+          variant="actions"
+          actionsPosition="wrap"
+          data-testid="header"
+          title="Panel A"
+          titleClassName="text-base"
+          titleAside={<span>Badge</span>}
+          actions={<button type="button">Edit</button>}
+        />
+      </Card>,
+    );
+    const header = screen.getByTestId('header').className.split(' ');
+    expect(header).toContain('flex-row');
+    expect(header).toContain('flex-wrap');
+    const title = screen.getByRole('heading', { name: 'Panel A' });
+    expect(title.className).toContain('truncate');
+    expect(title.className).toContain('text-base');
+    expect(screen.getByText('Badge').parentElement).toBe(title.parentElement);
   });
 });

@@ -3,11 +3,12 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { DATA_PLANS, isDataPlan } from '@evtivity/lib/station-data-plan';
 import type { DataPlan } from '@evtivity/lib/station-data-plan';
 import { api } from '@/lib/api';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FormField } from '@/components/ui/form-field';
 
 export interface TargetFilterValue {
   siteId?: string;
@@ -79,15 +80,12 @@ export function TargetFilterFields({
 
   return (
     <>
-      <div className="space-y-2">
-        <h3 className="text-sm font-medium">{t('configTemplates.targetFilter')}</h3>
-        <p className="text-xs text-muted-foreground">
-          {helpText ?? t('configTemplates.targetFilterHelp')}
-        </p>
-      </div>
+      <SectionHeading
+        title={t('configTemplates.targetFilter')}
+        description={helpText ?? t('configTemplates.targetFilterHelp')}
+      />
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-site`}>{t('configTemplates.site')}</Label>
+        <FormField id={`${idPrefix}-site`} label={t('configTemplates.site')}>
           <Select
             id={`${idPrefix}-site`}
             value={value.siteId ?? ''}
@@ -102,9 +100,8 @@ export function TargetFilterFields({
               </option>
             ))}
           </Select>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-vendor`}>{t('configTemplates.vendor')}</Label>
+        </FormField>
+        <FormField id={`${idPrefix}-vendor`} label={t('configTemplates.vendor')}>
           <Select
             id={`${idPrefix}-vendor`}
             value={value.vendorId ?? ''}
@@ -119,9 +116,8 @@ export function TargetFilterFields({
               </option>
             ))}
           </Select>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-model`}>{t('configTemplates.model')}</Label>
+        </FormField>
+        <FormField id={`${idPrefix}-model`} label={t('configTemplates.model')}>
           <Select
             id={`${idPrefix}-model`}
             value={value.model ?? ''}
@@ -136,9 +132,8 @@ export function TargetFilterFields({
               </option>
             ))}
           </Select>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-station`}>{t('configTemplates.station')}</Label>
+        </FormField>
+        <FormField id={`${idPrefix}-station`} label={t('configTemplates.station')}>
           <Select
             id={`${idPrefix}-station`}
             value={value.stationId ?? ''}
@@ -153,10 +148,9 @@ export function TargetFilterFields({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
         {showDataPlan && (
-          <div className="grid gap-2">
-            <Label htmlFor={`${idPrefix}-data-plan`}>{t('dataPlan.title')}</Label>
+          <FormField id={`${idPrefix}-data-plan`} label={t('dataPlan.title')}>
             <Select
               id={`${idPrefix}-data-plan`}
               value={value.dataPlan ?? ''}
@@ -175,7 +169,7 @@ export function TargetFilterFields({
                 </option>
               ))}
             </Select>
-          </div>
+          </FormField>
         )}
       </div>
     </>

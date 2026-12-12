@@ -4,8 +4,9 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldOff, Trash2 } from 'lucide-react';
+import { ShieldOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { RemoveIconButton } from '@/components/remove-icon-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -196,16 +197,12 @@ export function UserAccessCards({
                     </TableCell>
                     {canWrite && (
                       <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t('settings.apiKeyRevoke')}
+                        <RemoveIconButton
+                          title={t('settings.apiKeyRevoke')}
                           onClick={() => {
                             setRevokeKeyId(key.id);
                           }}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        />
                       </TableCell>
                     )}
                   </TableRow>

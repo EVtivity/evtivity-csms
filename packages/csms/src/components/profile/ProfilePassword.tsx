@@ -7,12 +7,14 @@ import { useMutation } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
 import { api, getApiErrorCode } from '@/lib/api';
 import { passwordRulesMessage } from '@/lib/password-rules';
 import { usePasswordPolicy, useWeakPasswordReply } from '@/hooks/use-password-policy';
 import { PasswordRequirements } from '@/components/PasswordRequirements';
 import type { PasswordRule } from '@evtivity/lib/password-policy';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export function ProfilePassword(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -98,14 +100,15 @@ export function ProfilePassword(): React.JSX.Element {
       </CardHeader>
       <CardContent>
         <form onSubmit={handleChangePassword} noValidate className="space-y-4 max-w-md">
-          {passwordError !== '' && <p className="text-sm text-destructive">{passwordError}</p>}
+          {passwordError !== '' && <FieldError>{passwordError}</FieldError>}
           {passwordSuccess && (
-            <p className="text-sm text-success">{t('profile.passwordChanged')}</p>
+            <StatusMessage tone="success">{t('profile.passwordChanged')}</StatusMessage>
           )}
-          <div className="space-y-2">
-            <Label htmlFor="current-password" className="leading-6">
-              {t('profile.currentPassword')}
-            </Label>
+          <FormField
+            id="current-password"
+            label={t('profile.currentPassword')}
+            error={hasSubmittedPassword && passwordValidationErrors.currentPassword}
+          >
             <PasswordInput
               id="current-password"
               value={currentPassword}
@@ -113,20 +116,9 @@ export function ProfilePassword(): React.JSX.Element {
                 setCurrentPassword(e.target.value);
               }}
               autoComplete="current-password"
-              className={
-                hasSubmittedPassword && passwordValidationErrors.currentPassword
-                  ? 'border-destructive'
-                  : ''
-              }
             />
-            {hasSubmittedPassword && passwordValidationErrors.currentPassword && (
-              <p className="text-sm text-destructive">{passwordValidationErrors.currentPassword}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="new-password" className="leading-6">
-              {t('profile.newPassword')}
-            </Label>
+          </FormField>
+          <FormField id="new-password" label={t('profile.newPassword')} as="custom">
             <PasswordInput
               id="new-password"
               value={newPassword}
@@ -143,16 +135,12 @@ export function ProfilePassword(): React.JSX.Element {
                 setServerMissing(null);
               }}
               autoComplete="new-password"
-              className={
-                hasSubmittedPassword && passwordValidationErrors.newPassword
-                  ? 'border-destructive'
-                  : ''
-              }
+              invalid={hasSubmittedPassword && passwordValidationErrors.newPassword != null}
             />
             {hasSubmittedPassword && passwordValidationErrors.newPassword && (
-              <p id="new-password-error" className="text-sm text-destructive">
+              <FieldError id="new-password-error">
                 {passwordValidationErrors.newPassword}
-              </p>
+              </FieldError>
             )}
             <PasswordRequirements
               policy={passwordPolicy}
@@ -161,11 +149,12 @@ export function ProfilePassword(): React.JSX.Element {
               password={newPassword}
               showUnmet={hasSubmittedPassword}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="confirm-password" className="leading-6">
-              {t('profile.confirmPassword')}
-            </Label>
+          </FormField>
+          <FormField
+            id="confirm-password"
+            label={t('profile.confirmPassword')}
+            error={hasSubmittedPassword && passwordValidationErrors.confirmPassword}
+          >
             <PasswordInput
               id="confirm-password"
               value={confirmPassword}
@@ -173,16 +162,8 @@ export function ProfilePassword(): React.JSX.Element {
                 setConfirmPassword(e.target.value);
               }}
               autoComplete="new-password"
-              className={
-                hasSubmittedPassword && passwordValidationErrors.confirmPassword
-                  ? 'border-destructive'
-                  : ''
-              }
             />
-            {hasSubmittedPassword && passwordValidationErrors.confirmPassword && (
-              <p className="text-sm text-destructive">{passwordValidationErrors.confirmPassword}</p>
-            )}
-          </div>
+          </FormField>
           <Button type="submit" disabled={changePasswordMutation.isPending}>
             {t('profile.changePassword')}
           </Button>

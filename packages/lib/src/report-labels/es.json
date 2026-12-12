@@ -242,5 +242,104 @@
     },
     "noPricingGroup": "Sin grupo de precios",
     "noTariff": "Sin tarifa"
+  },
+  "finance": {
+    "sheets": {
+      "invoices": "Facturas",
+      "outstandingInvoices": "Facturas pendientes",
+      "invoiceRevenue": "Ingresos facturados",
+      "invoiceTax": "Impuestos facturados",
+      "receivedPayments": "Pagos recibidos",
+      "refunds": "Reembolsos"
+    },
+    "columns": {
+      "invoiceNumber": "Número",
+      "kind": "Tipo",
+      "status": "Estado",
+      "paymentState": "Estado de pago",
+      "issued": "Emitida",
+      "due": "Vencimiento",
+      "daysPastDue": "Días de retraso",
+      "recipientType": "Tipo de destinatario",
+      "recipient": "Destinatario",
+      "driver": "Conductor",
+      "fleet": "Flota",
+      "periodStart": "Inicio del período de facturación",
+      "periodEnd": "Fin del período de facturación",
+      "net": "Neto",
+      "tax": "Impuesto",
+      "gross": "Bruto",
+      "paid": "Pagado",
+      "outstanding": "Pendiente",
+      "currency": "Moneda",
+      "paymentMethod": "Método de pago",
+      "creditsInvoice": "Abona la factura",
+      "month": "Mes",
+      "billingPeriod": "Período de facturación",
+      "credited": "Abonado",
+      "received": "Recibido",
+      "taxRate": "Tipo impositivo (%)",
+      "invoiceCount": "Facturas",
+      "receivedOn": "Recibido el",
+      "amount": "Importe",
+      "allocated": "Asignado",
+      "unallocated": "Sin asignar",
+      "refunded": "Reembolsado",
+      "method": "Método",
+      "reference": "Referencia",
+      "payer": "Pagador",
+      "allocatedInvoices": "Facturas asignadas",
+      "reversed": "Anulado el",
+      "reversalReason": "Motivo de anulación",
+      "note": "Nota",
+      "date": "Fecha",
+      "source": "Origen",
+      "state": "Estado",
+      "provider": "Proveedor",
+      "session": "Sesión",
+      "receivedPayment": "Pago recibido",
+      "invoice": "Factura"
+    },
+    "kinds": {
+      "invoice": "Factura",
+      "credit_note": "Nota de crédito"
+    },
+    "statuses": {
+      "draft": "Borrador",
+      "issued": "Emitida",
+      "paid": "Pagada",
+      "void": "Anulada",
+      "credited": "Acreditada"
+    },
+    "paymentStates": {
+      "unpaid": "Sin pagar",
+      "partially_paid": "Pagada parcialmente",
+      "paid": "Pagada",
+      "overdue": "Vencida"
+    },
+    "recipientTypes": {
+      "driver": "Conductor",
+      "fleet": "Flota",
+      "member": "Miembro de flota"
+    },
+    "methods": {
+      "bank_transfer": "Transferencia bancaria",
+      "cash": "Efectivo",
+      "direct_debit": "Domiciliación bancaria",
+      "card_external": "Tarjeta de crédito (fuera de EVtivity)",
+      "provider": "Proveedor de pagos",
+      "other": "Otro",
+      "mixed": "Mixto"
+    },
+    "refundSources": {
+      "provider": "Proveedor de pagos",
+      "recorded": "Registrado"
+    },
+    "refundStates": {
+      "pending": "Pendiente",
+      "succeeded": "Completado",
+      "failed": "Fallido"
+    },
+    "total": "Total"
   }
 }

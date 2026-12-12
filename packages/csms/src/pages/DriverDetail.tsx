@@ -5,11 +5,12 @@ import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { CreateButton } from '@/components/create-button';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Pagination } from '@/components/ui/pagination';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -39,6 +40,7 @@ import { DriverReservationsTab } from '@/components/driver/DriverReservationsTab
 import { AuthorizeLogView } from '@/components/AuthorizeLogView';
 import { LoadingLogo } from '@/components/loading-logo';
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
+import { FieldError } from '@/components/ui/field-error';
 
 interface Driver {
   id: string;
@@ -72,9 +74,11 @@ export function DriverDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const canReadAudit = useHasPermission('audit:read');
   // Invoices are company-wide: the API answers 404 to a site-restricted user.
-  const canReadPayments = useHasPermission('payments:read');
   const hasAllSiteAccess = useHasAllSiteAccess();
-  const canReadInvoices = canReadPayments && hasAllSiteAccess;
+  const canReadInvoices = useHasPermission('invoices:read') && hasAllSiteAccess;
+  // The RFID cards and the Authorize log of the driver need tokens:read, a new card tokens:write.
+  const canReadTokens = useHasPermission('tokens:read');
+  const canWriteTokens = useHasPermission('tokens:write');
   const canReadLegal = useHasPermission('legalDocuments:read');
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -100,7 +104,7 @@ export function DriverDetail(): React.JSX.Element {
   } = useQuery({
     queryKey: ['drivers', id, 'tokens'],
     queryFn: () => api.get<DriverToken[]>(`/v1/drivers/${id ?? ''}/tokens`),
-    enabled: id != null,
+    enabled: id != null && canReadTokens,
   });
 
   const sessionsSort = useListSort<SessionSortKey>(SESSION_SORT_KEYS);
@@ -134,30 +138,32 @@ export function DriverDetail(): React.JSX.Element {
   }
 
   if (driver == null) {
-    return <p className="text-destructive">{t('drivers.driverNotFound')}</p>;
+    return <FieldError>{t('drivers.driverNotFound')}</FieldError>;
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <BackButton to="/drivers" />
-          {driver.erasedAt == null && (
-            <AccountAvatar
-              avatar={driver.avatar}
-              firstName={driver.firstName}
-              lastName={driver.lastName}
-              size="lg"
-            />
-          )}
-          <div className="min-w-0">
-            <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">
-              {driver.erasedAt != null
-                ? t('drivers.erasedName')
-                : `${driver.firstName} ${driver.lastName}`}
-            </h1>
-            <CopyableId id={driver.id} />
-          </div>
+    <DetailPage
+      backTo="/drivers"
+      leading={
+        driver.erasedAt == null && (
+          <AccountAvatar
+            avatar={driver.avatar}
+            firstName={driver.firstName}
+            lastName={driver.lastName}
+            size="lg"
+          />
+        )
+      }
+      title={
+        <>
+          {driver.erasedAt != null
+            ? t('drivers.erasedName')
+            : `${driver.firstName} ${driver.lastName}`}
+        </>
+      }
+      subtitle={<CopyableId id={driver.id} />}
+      badges={
+        <>
           <Badge variant={driver.isActive ? 'default' : 'outline'}>
             {driver.erasedAt != null
               ? t('drivers.erased')
@@ -166,21 +172,18 @@ export function DriverDetail(): React.JSX.Element {
                 : t('common.inactive')}
           </Badge>
           {driver.simulatorOnly === true && (
-            <Badge variant="info" title={t('drivers.simulatorOnlyHint')}>
-              {t('drivers.simulatorOnly')}
-            </Badge>
+            <Tooltip content={t('drivers.simulatorOnlyHint')}>
+              <Badge variant="info">{t('drivers.simulatorOnly')}</Badge>
+            </Tooltip>
           )}
-        </div>
-        {/* items-start: Prev and Next line up with the top of the title row. The avatar is read-only here: drivers:write edits it in the Details tab edit form. */}
-        <div className="flex flex-wrap items-start gap-2" data-testid="driver-header-actions">
-          <EntityNavButtons resource="drivers" basePath="/drivers" currentId={id} />
-        </div>
-      </div>
-
+        </>
+      }
+      nav={<EntityNavButtons resource="drivers" basePath="/drivers" currentId={id} />}
+    >
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
-          <TabsTrigger value="tokens">{t('tokens.title')}</TabsTrigger>
+          {canReadTokens && <TabsTrigger value="tokens">{t('tokens.title')}</TabsTrigger>}
           <TabsTrigger value="payment-methods">{t('payments.paymentMethods')}</TabsTrigger>
           <TabsTrigger value="vehicles">{t('vehicles.title')}</TabsTrigger>
           <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>
@@ -188,7 +191,9 @@ export function DriverDetail(): React.JSX.Element {
           {reservationEnabled && (
             <TabsTrigger value="reservations">{t('reservations.title')}</TabsTrigger>
           )}
-          <TabsTrigger value="authorize-log">{t('tokens.authorizeLog')}</TabsTrigger>
+          {canReadTokens && (
+            <TabsTrigger value="authorize-log">{t('tokens.authorizeLog')}</TabsTrigger>
+          )}
           <TabsTrigger value="pricing">{t('drivers.pricing')}</TabsTrigger>
           {canReadLegal && <TabsTrigger value="legal">{t('drivers.legal.tab')}</TabsTrigger>}
           {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
@@ -196,34 +201,38 @@ export function DriverDetail(): React.JSX.Element {
 
         <DriverDetailsTab driver={driver} timezone={timezone} />
 
-        <TabsContent value="tokens">
-          <TabPanel
-            title={t('tokens.title')}
-            actions={
-              <CreateButton
-                label={t('tokens.createToken')}
-                onClick={() => {
-                  void navigate(`/drivers/${id ?? ''}/tokens/new`);
+        {canReadTokens && (
+          <TabsContent value="tokens">
+            <TabPanel
+              title={t('tokens.title')}
+              actions={
+                canWriteTokens ? (
+                  <CreateButton
+                    label={t('tokens.createToken')}
+                    onClick={() => {
+                      void navigate(`/drivers/${id ?? ''}/tokens/new`);
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              <TokensTable
+                tokens={tokens}
+                page={1}
+                totalPages={1}
+                onPageChange={() => {}}
+                timezone={timezone}
+                showDriver={false}
+                emptyMessage={t('tokens.noTokens')}
+                isLoading={tokensLoading}
+                isError={tokensError}
+                onRetry={() => {
+                  void refetchTokens();
                 }}
               />
-            }
-          >
-            <TokensTable
-              tokens={tokens}
-              page={1}
-              totalPages={1}
-              onPageChange={() => {}}
-              timezone={timezone}
-              showDriver={false}
-              emptyMessage={t('tokens.noTokens')}
-              isLoading={tokensLoading}
-              isError={tokensError}
-              onRetry={() => {
-                void refetchTokens();
-              }}
-            />
-          </TabPanel>
-        </TabsContent>
+            </TabPanel>
+          </TabsContent>
+        )}
 
         <DriverPaymentMethodsTab driverId={id ?? ''} timezone={timezone} />
 
@@ -291,13 +300,15 @@ export function DriverDetail(): React.JSX.Element {
           </TabsContent>
         )}
 
-        <TabsContent value="authorize-log">
-          <AuthorizeLogView
-            title={t('tokens.authorizeLog')}
-            fixedFilters={{ matchedDriverId: id ?? '' }}
-            queryKey={`authorize-attempts-driver-${id ?? ''}`}
-          />
-        </TabsContent>
+        {canReadTokens && (
+          <TabsContent value="authorize-log">
+            <AuthorizeLogView
+              title={t('tokens.authorizeLog')}
+              fixedFilters={{ matchedDriverId: id ?? '' }}
+              queryKey={`authorize-attempts-driver-${id ?? ''}`}
+            />
+          </TabsContent>
+        )}
 
         <DriverPricingTab driverId={id ?? ''} />
 
@@ -311,6 +322,6 @@ export function DriverDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="driver" entityId={id ?? ''} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

@@ -107,6 +107,7 @@ function detail(input: CaseInput): InvoiceDetail {
       creditReason: input.creditReason ?? null,
       paidAt: input.paidAt ?? null,
       paymentReference: null,
+      amountPaidCents: input.status === 'paid' ? subtotal + tax : 0,
       fleetId: input.fleet?.id ?? null,
       periodStart: input.periodStart ?? null,
       periodEnd: input.periodStart != null ? '2026-05-31' : null,

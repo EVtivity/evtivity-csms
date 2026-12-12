@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { cn } from '@/lib/utils';
+import { Progress } from '@/components/ui/progress';
 
 interface UsageBarProps {
   /** Share of the budget used, in percent; null when there is no limit. */
@@ -20,23 +20,11 @@ export function UsageBar({
   className,
 }: UsageBarProps): React.JSX.Element | null {
   if (percent == null) return null;
-  const clamped = Math.max(0, Math.min(100, percent));
-  const tone =
+  const variant =
     percent >= 100
-      ? 'bg-destructive'
+      ? 'destructive'
       : warnPercent != null && percent >= warnPercent
-        ? 'bg-warning'
-        : 'bg-primary';
-  return (
-    <div
-      role="progressbar"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(clamped)}
-      className={cn('h-2 w-full overflow-hidden rounded-full bg-muted', className)}
-    >
-      <div className={cn('h-full rounded-full', tone)} style={{ width: `${String(clamped)}%` }} />
-    </div>
-  );
+        ? 'warning'
+        : 'default';
+  return <Progress value={percent} variant={variant} aria-label={label} className={className} />;
 }

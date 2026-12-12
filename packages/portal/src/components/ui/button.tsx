@@ -33,6 +33,10 @@ const buttonVariants = cva(
         field: 'h-12 shrink-0 px-4',
         // Full-width option that wraps its text (a choice card, a connector row).
         row: 'h-auto min-h-12 w-full gap-2 whitespace-normal px-4 py-3',
+        // Text link inside a line of text (Clear under a list): no box of its own.
+        inline: 'h-auto p-0 text-xs',
+        // A text link at body size inside a line or a row (Enable Location).
+        text: 'h-auto p-0',
       },
     },
     defaultVariants: {

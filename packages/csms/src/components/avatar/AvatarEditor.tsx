@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { Shuffle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
 import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -17,6 +16,10 @@ import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import { getErrorMessage } from '@/lib/error-message';
 import type { AvatarChoice } from '@/lib/avatar';
 import { cn } from '@/lib/utils';
+import { LoadingState } from '@/components/ui/content-state';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { Label } from '@/components/ui/label';
+import { SaveError } from '@/components/ui/field-error';
 
 type AvatarLib = typeof import('@evtivity/lib/account-avatar');
 type Generated = import('@evtivity/lib/account-avatar').GeneratedAvatar;
@@ -133,36 +136,29 @@ export function AvatarEditor({
           size="lg"
           className="h-28 w-28 text-3xl"
         />
-        <div className="inline-flex rounded-md border p-1" role="group">
-          {(['create', 'upload'] as const).map((m) => (
-            <Button
-              key={m}
-              type="button"
-              size="sm"
-              variant={mode === m ? 'default' : 'ghost'}
-              aria-pressed={mode === m}
-              onClick={() => {
-                setMode(m);
-                setError(null);
-              }}
-            >
-              {t(m === 'create' ? 'avatar.create' : 'avatar.upload')}
-            </Button>
-          ))}
-        </div>
+        <SegmentedControl
+          aria-label={t('avatar.edit')}
+          value={mode}
+          onValueChange={(m) => {
+            setMode(m);
+            setError(null);
+          }}
+          options={[
+            { value: 'create', label: t('avatar.create') },
+            { value: 'upload', label: t('avatar.upload') },
+          ]}
+        />
       </div>
 
       {lib == null || draft == null ? (
-        <div className="flex justify-center py-6">
-          <Spinner className="h-6 w-6" />
-        </div>
+        <LoadingState />
       ) : mode === 'create' ? (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 items-start">
             {choices
               .filter((c) => c.kind === 'enum')
               .map((choice) => (
-                <label key={choice.key} className="space-y-1 text-sm font-medium">
+                <Label key={choice.key} className="space-y-1 leading-5">
                   <span>{t(`avatar.options.${choice.key}`, { defaultValue: choice.key })}</span>
                   <Select
                     value={lib.avatarVariantSelection(draft.options, choice.key)}
@@ -183,7 +179,7 @@ export function AvatarEditor({
                       </option>
                     ))}
                   </Select>
-                </label>
+                </Label>
               ))}
           </div>
 
@@ -236,11 +232,7 @@ export function AvatarEditor({
         </div>
       )}
 
-      {error != null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error != null && <SaveError>{error}</SaveError>}
 
       {/*
         The dialog footer (DialogFooter order): stacked full width on phones with

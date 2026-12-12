@@ -8,8 +8,8 @@ import { TabsContent } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
+import { SaveError } from '@/components/ui/field-error';
 
 interface Site {
   id: string;
@@ -59,9 +59,7 @@ export function SiteAutochargeTab({ site, siteId }: SiteAutochargeTabProps): Rea
           <option value="on">{t('vehicles.autochargeOn')}</option>
           <option value="off">{t('vehicles.autochargeOff')}</option>
         </Select>
-        {autochargeMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(autochargeMutation.error, t)}</p>
-        )}
+        {autochargeMutation.isError && <SaveError error={autochargeMutation.error} />}
       </TabPanel>
     </TabsContent>
   );

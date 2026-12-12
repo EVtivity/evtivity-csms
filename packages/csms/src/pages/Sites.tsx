@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useRef } from 'react';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { API_BASE_URL } from '@/lib/config';
 import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
 import { useTranslation } from 'react-i18next';
@@ -24,8 +25,8 @@ import { TemplateButton } from '@/components/template-button';
 import { ImportButton } from '@/components/import-button';
 import { ExportButton } from '@/components/export-button';
 import { SearchInput } from '@/components/search-input';
-import { FilterPopover } from '@/components/FilterBar';
-import { Label } from '@/components/ui/label';
+import { ListFilterBar } from '@/components/FilterBar';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -33,10 +34,10 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api, ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
-import { TableSkeleton } from '@/components/TableSkeleton';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { formatNumber } from '@/lib/formatting';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
 
 interface Site {
   id: string;
@@ -220,42 +221,46 @@ export function Sites(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('sites.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('sites.subtitle')}</p>
-        </div>
-        <div className="flex flex-col gap-2 *:w-full sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 sm:*:w-auto">
-          {canWrite && (
-            <TemplateButton label={t('sites.downloadTemplate')} onClick={handleDownloadTemplate} />
-          )}
-          {canWrite && (
-            <ImportButton
-              label={importMutation.isPending ? t('sites.importing') : t('sites.importCsv')}
-              onClick={() => {
-                fileInputRef.current?.click();
-              }}
-              disabled={importMutation.isPending}
+      <ListPageHeader
+        title={t('sites.title')}
+        subtitle={t('sites.subtitle')}
+        actions={
+          <>
+            {canWrite && (
+              <TemplateButton
+                label={t('sites.downloadTemplate')}
+                onClick={handleDownloadTemplate}
+              />
+            )}
+            {canWrite && (
+              <ImportButton
+                label={t('sites.importCsv')}
+                pending={importMutation.isPending}
+                onClick={() => {
+                  fileInputRef.current?.click();
+                }}
+                disabled={importMutation.isPending}
+              />
+            )}
+            <ExportButton label={t('sites.exportCsv')} onClick={handleExport} />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv"
+              className="hidden"
+              onChange={handleImportFile}
             />
-          )}
-          <ExportButton label={t('sites.exportCsv')} onClick={handleExport} />
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            onChange={handleImportFile}
-          />
-          {hasAllSiteAccess && canWrite && (
-            <CreateButton
-              label={t('sites.addSite')}
-              onClick={() => {
-                void navigate('/sites/new');
-              }}
-            />
-          )}
-        </div>
-      </div>
+            {hasAllSiteAccess && canWrite && (
+              <CreateButton
+                label={t('sites.addSite')}
+                onClick={() => {
+                  void navigate('/sites/new');
+                }}
+              />
+            )}
+          </>
+        }
+      />
 
       {importMutation.isSuccess && (
         <CsvImportResultCard
@@ -300,8 +305,7 @@ export function Sites(): React.JSX.Element {
         );
         const filters = (
           <>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sites.location')}</Label>
+            <FormField id="field-sites-location" label={t('sites.location')} as="custom">
               <Select
                 aria-label={t('sites.location')}
                 value={locationFilter}
@@ -317,9 +321,12 @@ export function Sites(): React.JSX.Element {
                   </option>
                 ))}
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sites.loadManagementFilter')}</Label>
+            </FormField>
+            <FormField
+              id="field-sites-load-management-filter"
+              label={t('sites.loadManagementFilter')}
+              as="custom"
+            >
               <Select
                 aria-label={t('sites.loadManagementFilter')}
                 value={loadManagementFilter}
@@ -332,9 +339,12 @@ export function Sites(): React.JSX.Element {
                 <option value="true">{t('common.yes')}</option>
                 <option value="false">{t('common.no')}</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sites.aiInsights.label')}</Label>
+            </FormField>
+            <FormField
+              id="field-sites-ai-insights-label"
+              label={t('sites.aiInsights.label')}
+              as="custom"
+            >
               <Select
                 aria-label={t('sites.aiInsights.label')}
                 value={aiInsightsFilter}
@@ -347,7 +357,7 @@ export function Sites(): React.JSX.Element {
                 <option value="in_scope">{t('sites.aiInsights.inScope')}</option>
                 <option value="suppressed">{t('sites.aiInsights.suppressed')}</option>
               </Select>
-            </div>
+            </FormField>
           </>
         );
         const activeFilterCount =
@@ -357,29 +367,19 @@ export function Sites(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 md:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setLocationFilter('');
-                    setLoadManagementFilter('');
-                    setAiInsightsFilter('');
-                    setPage(1);
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-              </div>
-              <div className="hidden items-end gap-4 md:flex">
-                <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-4">
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('sites.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('sites.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setLocationFilter('');
+                  setLoadManagementFilter('');
+                  setAiInsightsFilter('');
+                  setPage(1);
+                }}
+                gridClassName="md:grid-cols-4"
+              />
             </CardContent>
           </Card>
         );
@@ -410,11 +410,9 @@ export function Sites(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={6}>
-                    <TableSkeleton columns={6} rows={5} />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={6}>
+                  <LoadingState />
+                </TableStateRow>
               )}
               {sites?.map((site) => (
                 <TableRow
@@ -461,11 +459,9 @@ export function Sites(): React.JSX.Element {
                 </TableRow>
               ))}
               {sites?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground">
-                    {t('sites.noSitesFound')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={6}>
+                  <EmptyState>{t('sites.noSitesFound')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>

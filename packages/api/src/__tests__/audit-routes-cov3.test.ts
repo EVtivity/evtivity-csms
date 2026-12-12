@@ -70,6 +70,7 @@ vi.mock('../middleware/rbac.js', () => ({
     await request.jwtVerify();
   },
   requestHasPermission: () => Promise.resolve(true),
+  requestReachesStationData: () => Promise.resolve(true),
 }));
 vi.mock('../lib/site-access.js', () => ({ getUserSiteIds: mocks.getUserSiteIds }));
 vi.mock('../lib/user-management-scope.js', () => ({ visibleUserIds: mocks.visibleUserIds }));

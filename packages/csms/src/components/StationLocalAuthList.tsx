@@ -4,9 +4,8 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Trash2, Search, AlertTriangle } from 'lucide-react';
+import { Search, AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { PushButton } from '@/components/push-button';
 import { Input } from '@/components/ui/input';
@@ -37,6 +36,9 @@ import { api, ApiError } from '@/lib/api';
 import { useToast } from '@/components/ui/toast';
 import { formatDateTime } from '@/lib/timezone';
 import { Checkbox } from '@/components/ui/checkbox';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { Label } from '@/components/ui/label';
 
 interface LocalAuthEntry {
   id: number;
@@ -211,7 +213,8 @@ export function StationLocalAuthList({
         actions={
           <div className="flex flex-wrap gap-2">
             <PushButton
-              label={pushMutation.isPending ? t('stations.pushing') : t('stations.pushToStation')}
+              label={t('stations.pushToStation')}
+              pending={pushMutation.isPending}
               disabled={!isOnline || pushMutation.isPending}
               onClick={() => {
                 setPushConfirmOpen(true);
@@ -238,18 +241,14 @@ export function StationLocalAuthList({
         )}
 
         {/* Version info bar */}
-        <div className="flex flex-wrap items-center gap-4 mb-4 text-sm">
-          <div>
-            <span className="text-muted-foreground">{t('stations.csmsVersion')}:</span>{' '}
-            <span className="font-medium">{String(localVersion)}</span>
-          </div>
-          <div>
-            <span className="text-muted-foreground">{t('stations.lastSync')}:</span>{' '}
-            <span className="font-medium">
-              {lastSyncAt != null ? formatDateTime(lastSyncAt, timezone) : 'n/a'}
-            </span>
-          </div>
-        </div>
+        <DescriptionList layout="bar" className="mb-4 gap-x-4">
+          <DescriptionItem label={t('stations.csmsVersion')}>
+            {String(localVersion)}
+          </DescriptionItem>
+          <DescriptionItem label={t('stations.lastSync')}>
+            {lastSyncAt != null ? formatDateTime(lastSyncAt, timezone) : 'n/a'}
+          </DescriptionItem>
+        </DescriptionList>
 
         {/* Entries table */}
         {isLoading ? (
@@ -311,17 +310,13 @@ export function StationLocalAuthList({
                       </TableCell>
                       <TableCell>{formatDateTime(entry.addedAt, timezone)}</TableCell>
                       <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t('stations.removeEntry')}
+                        <RemoveIconButton
+                          title={t('stations.removeEntry')}
                           disabled={removeMutation.isPending}
                           onClick={() => {
                             setRemoveTarget(entry);
                           }}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -397,9 +392,9 @@ export function StationLocalAuthList({
                 </p>
               ) : (
                 availableTokens.map((token) => (
-                  <label
+                  <Label
                     key={token.id}
-                    className="flex items-center gap-3 px-4 py-2 hover:bg-accent cursor-pointer border-b last:border-b-0"
+                    className="font-normal leading-5 flex items-center gap-3 px-4 py-2 hover:bg-accent cursor-pointer border-b last:border-b-0"
                   >
                     <Checkbox
                       checked={selectedTokenIds.has(token.id)}
@@ -414,7 +409,7 @@ export function StationLocalAuthList({
                         {token.driverName != null ? ` - ${token.driverName}` : ''}
                       </div>
                     </div>
-                  </label>
+                  </Label>
                 ))
               )}
             </div>
@@ -431,7 +426,8 @@ export function StationLocalAuthList({
               }}
             />
             <CreateButton
-              label={addMutation.isPending ? t('stations.adding') : t('stations.addTokens')}
+              label={t('stations.addTokens')}
+              pending={addMutation.isPending}
               disabled={selectedTokenIds.size === 0 || addMutation.isPending}
               onClick={() => {
                 addMutation.mutate(Array.from(selectedTokenIds));

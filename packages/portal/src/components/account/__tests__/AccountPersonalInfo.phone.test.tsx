@@ -142,4 +142,12 @@ describe('AccountPersonalInfo phone number', () => {
     expect(await screen.findByText('validation.phone')).toBeTruthy();
     expect(screen.queryByText('profile.profileUpdateFailed')).toBeNull();
   });
+
+  it('announces a refused profile save as a form error', async () => {
+    patchMock.mockRejectedValueOnce(new Error('down'));
+    const field = mount();
+    save(field);
+    const error = await screen.findByText('profile.profileUpdateFailed');
+    expect(error.getAttribute('role')).toBe('alert');
+  });
 });

@@ -159,15 +159,15 @@ describe('SiteFleetReadinessTab', () => {
       if (url === '/v1/sites/sit_1/charging-plan') return Promise.resolve(plan());
       return Promise.reject(new Error(`unexpected ${url}`));
     });
-    const toggle = screen.getByRole('button', { name: 'fleets.departures.statuses.cancelled' });
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    const toggle = screen.getByRole('radio', { name: 'fleets.departures.statuses.cancelled' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(toggle);
     const row = await screen.findByTestId('readiness-row-vdp_x');
     expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_1/charging-plan?departureStatus=cancelled');
     expect(
       screen
-        .getByRole('button', { name: 'fleets.departures.statuses.cancelled' })
-        .getAttribute('aria-pressed'),
+        .getByRole('radio', { name: 'fleets.departures.statuses.cancelled' })
+        .getAttribute('aria-checked'),
     ).toBe('true');
     expect(within(row).getByTestId('readiness-reason-vdp_x').textContent).toBe(
       'fleets.departures.cancelReasons.superseded_by_depot_system',

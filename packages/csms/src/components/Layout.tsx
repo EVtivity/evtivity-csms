@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Menu, X, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { Menu, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { AiAssistantLauncher } from '@/components/ai/AiAssistantLauncher';
@@ -22,6 +22,7 @@ import { NoFleetsPage } from '@/components/NoFleetsPage';
 import { useSimsExist } from '@/hooks/use-sims-exist';
 import { visibleNavEntries, type NavEntry } from '@/navigation/registry';
 import { usePaymentTerminalFeature } from '@/components/payment-terminals/payment-terminal-types';
+import { CloseIconButton } from '@/components/close-icon-button';
 
 function SidebarContent({
   onNavClick,
@@ -182,6 +183,7 @@ export function Layout(): React.JSX.Element {
       {/* Mobile backdrop */}
       {mobileNavOpen && (
         <div
+          role="presentation"
           className="fixed inset-0 z-40 bg-background/80 backdrop-blur-xs lg:hidden"
           onClick={() => {
             setMobileNavOpen(false);
@@ -197,16 +199,12 @@ export function Layout(): React.JSX.Element {
         )}
       >
         <div className="absolute right-2 top-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t('nav.closeMenu')}
+          <CloseIconButton
+            title={t('nav.closeMenu')}
             onClick={() => {
               setMobileNavOpen(false);
             }}
-          >
-            <X className="h-5 w-5" />
-          </Button>
+          />
         </div>
         <SidebarContent
           companyName={companyName}

@@ -1,36 +1,34 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { cn } from '@/lib/utils';
+import type { LucideIcon } from 'lucide-react';
+import { EmptyState } from '@/components/ui/content-state';
 
 interface GuidedEmptyStateProps {
   title: string;
   description: string;
+  /** A small muted icon above the title. */
+  icon?: LucideIcon | undefined;
   /** The first actions to take, such as adding the first record. */
   actions?: React.ReactNode;
   className?: string;
 }
 
-/** An empty list that says what belongs there and how to start it. */
+/** An empty list that says what belongs there and how to start it (`EmptyState` with a title). */
 export function GuidedEmptyState({
   title,
   description,
+  icon,
   actions,
   className,
 }: GuidedEmptyStateProps): React.JSX.Element {
   return (
-    <div
-      data-testid="empty-state"
-      className={cn(
-        'mx-auto flex max-w-md flex-col items-center gap-2 py-8 text-center',
-        className,
-      )}
-    >
-      <p className="text-sm font-semibold">{title}</p>
-      <p className="text-sm text-muted-foreground">{description}</p>
-      {actions != null && (
-        <div className="mt-2 flex flex-wrap justify-center gap-2 *:grow sm:*:grow-0">{actions}</div>
-      )}
-    </div>
+    <EmptyState
+      icon={icon}
+      title={title}
+      description={description}
+      action={actions}
+      className={className}
+    />
   );
 }

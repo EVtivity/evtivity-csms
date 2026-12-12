@@ -55,6 +55,15 @@ describe('csvEscape', () => {
       expect(csvEscape(false)).toBe('false');
     });
 
+    it('keeps a plain decimal string such as a negative amount without a quote', () => {
+      expect(csvEscape('-23.80')).toBe('-23.80');
+      expect(csvEscape('-5')).toBe('-5');
+      expect(csvEscape('-5.')).toBe("'-5.");
+      expect(csvEscape('-1+1')).toBe("'-1+1");
+      expect(csvEscape('-2.5e3')).toBe("'-2.5e3");
+      expect(csvEscape('-1;=1')).toBe(`"'-1;'=1"`);
+    });
+
     it('prefixes leading = with a single quote', () => {
       expect(csvEscape('=SUM(A1:A10)')).toBe("'=SUM(A1:A10)");
     });

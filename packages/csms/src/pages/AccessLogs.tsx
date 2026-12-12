@@ -3,16 +3,24 @@
 
 import { useState, useMemo, Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTab } from '@/hooks/use-tab';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableRow,
+  ExpandedTableRow,
+} from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { SearchInput } from '@/components/search-input';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -21,6 +29,7 @@ import { DateRangeControl } from '@/components/DateRangeControl';
 import { httpMethodVariant, httpStatusVariant, workerStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 interface AccessLog {
   id: number;
@@ -57,30 +66,28 @@ function DetailRow({ log, colSpan }: { log: AccessLog; colSpan: number }): React
     meta != null && typeof meta === 'object' && Object.keys(meta).length > 0 ? meta : null;
 
   return (
-    <TableRow>
-      <TableCell colSpan={colSpan} className="bg-muted/30 p-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2 text-sm">
-          <div>
-            <span className="font-medium text-muted-foreground">{t('logs.ipAddress')}: </span>
-            <span className="text-xs">{log.remoteAddress ?? '-'}</span>
-          </div>
-          {log.userAgent != null && (
-            <div className="md:col-span-2">
-              <span className="font-medium text-muted-foreground">User Agent: </span>
-              <span className="text-xs break-all">{log.userAgent}</span>
-            </div>
-          )}
-          {body != null && (
-            <div className="md:col-span-2">
-              <p className="font-medium text-muted-foreground mb-1">{t('logs.requestBody')}</p>
-              <div className="rounded-sm border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
-                {JSON.stringify(body, null, 2)}
-              </div>
-            </div>
-          )}
+    <ExpandedTableRow colSpan={colSpan}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2 text-sm">
+        <div>
+          <span className="font-medium text-muted-foreground">{t('logs.ipAddress')}: </span>
+          <span className="text-xs">{log.remoteAddress ?? '-'}</span>
         </div>
-      </TableCell>
-    </TableRow>
+        {log.userAgent != null && (
+          <div className="md:col-span-2">
+            <span className="font-medium text-muted-foreground">User Agent: </span>
+            <span className="text-xs break-all">{log.userAgent}</span>
+          </div>
+        )}
+        {body != null && (
+          <div className="md:col-span-2">
+            <p className="font-medium text-muted-foreground mb-1">{t('logs.requestBody')}</p>
+            <div className="rounded-sm border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
+              {JSON.stringify(body, null, 2)}
+            </div>
+          </div>
+        )}
+      </div>
+    </ExpandedTableRow>
   );
 }
 
@@ -141,30 +148,18 @@ function LogFilterCard({
   return (
     <Card>
       <CardContent className="p-4">
-        <div className="flex items-center gap-2 md:hidden">
-          <div className="flex-1">{searchInput}</div>
-          <FilterPopover
-            activeCount={activeCount + rangeCount}
-            onClearAll={() => {
-              onClearAll();
-              range.clear();
-              onRangeChange();
-            }}
-          >
-            {allFilters}
-          </FilterPopover>
-        </div>
-        <div className="hidden items-end gap-4 md:flex">
-          <div
-            className={`grid flex-1 grid-cols-1 gap-4 ${filters != null ? 'md:grid-cols-3 lg:grid-cols-5' : 'md:grid-cols-3'}`}
-          >
-            <div className="space-y-2">
-              <Label className="leading-6">{t('logs.search')}</Label>
-              {searchInput}
-            </div>
-            {allFilters}
-          </div>
-        </div>
+        <ListFilterBar
+          search={searchInput}
+          searchLabel={t('logs.search')}
+          filters={allFilters}
+          activeCount={activeCount + rangeCount}
+          onClearAll={() => {
+            onClearAll();
+            range.clear();
+            onRangeChange();
+          }}
+          gridClassName={filters != null ? 'md:grid-cols-3 lg:grid-cols-5' : 'md:grid-cols-3'}
+        />
       </CardContent>
     </Card>
   );
@@ -272,11 +267,9 @@ function BrowserLogTab(): React.JSX.Element {
                 </Fragment>
               ))}
               {logs?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={4} className="text-center text-muted-foreground">
-                    {t('logs.noLogs')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={4}>
+                  <EmptyState>{t('logs.noLogs')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
@@ -370,11 +363,9 @@ function PortalLogTab(): React.JSX.Element {
                 </Fragment>
               ))}
               {logs?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={4} className="text-center text-muted-foreground">
-                    {t('logs.noLogs')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={4}>
+                  <EmptyState>{t('logs.noLogs')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
@@ -428,8 +419,7 @@ function ApiLogTab(): React.JSX.Element {
 
   const filters = (
     <>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('logs.method')}</Label>
+      <FormField id="field-logs-method" label={t('logs.method')} as="custom">
         <Select
           aria-label={t('logs.method')}
           value={filterMethod}
@@ -445,9 +435,8 @@ function ApiLogTab(): React.JSX.Element {
           <option value="PUT">PUT</option>
           <option value="DELETE">DELETE</option>
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('logs.status')}</Label>
+      </FormField>
+      <FormField id="field-logs-status" label={t('logs.status')} as="custom">
         <Select
           aria-label={t('logs.status')}
           value={filterStatus}
@@ -460,7 +449,7 @@ function ApiLogTab(): React.JSX.Element {
           <option value="4xx">4xx</option>
           <option value="5xx">5xx</option>
         </Select>
-      </div>
+      </FormField>
     </>
   );
 
@@ -555,11 +544,9 @@ function ApiLogTab(): React.JSX.Element {
                 </Fragment>
               ))}
               {filteredLogs?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    {t('logs.noLogs')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={7}>
+                  <EmptyState>{t('logs.noLogs')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
@@ -610,8 +597,7 @@ function WorkerLogTab(): React.JSX.Element {
 
   const filters = (
     <>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('logs.queue')}</Label>
+      <FormField id="field-logs-queue" label={t('logs.queue')} as="custom">
         <Select
           aria-label={t('logs.queue')}
           value={filterQueue}
@@ -625,9 +611,8 @@ function WorkerLogTab(): React.JSX.Element {
           <option value="load-management">load-management</option>
           <option value="guest-session-events">guest-session-events</option>
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('logs.status')}</Label>
+      </FormField>
+      <FormField id="field-logs-status" label={t('logs.status')} as="custom">
         <Select
           aria-label={t('logs.status')}
           value={filterStatus}
@@ -641,7 +626,7 @@ function WorkerLogTab(): React.JSX.Element {
           <option value="completed">completed</option>
           <option value="failed">failed</option>
         </Select>
-      </div>
+      </FormField>
     </>
   );
 
@@ -719,23 +704,19 @@ function WorkerLogTab(): React.JSX.Element {
                     </TableCell>
                   </TableRow>
                   {expandedId === log.id && log.error != null && (
-                    <TableRow>
-                      <TableCell colSpan={5} className="bg-muted/30 p-4">
-                        <p className="font-medium text-muted-foreground mb-1">
-                          {t('logs.errorDetails')}
-                        </p>
-                        <p className="text-sm whitespace-pre-wrap">{log.error}</p>
-                      </TableCell>
-                    </TableRow>
+                    <ExpandedTableRow colSpan={5}>
+                      <p className="font-medium text-muted-foreground mb-1">
+                        {t('logs.errorDetails')}
+                      </p>
+                      <p className="text-sm whitespace-pre-wrap">{log.error}</p>
+                    </ExpandedTableRow>
                   )}
                 </Fragment>
               ))}
               {logs?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground">
-                    {t('logs.noWorkerLogs')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={5}>
+                  <EmptyState>{t('logs.noWorkerLogs')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
@@ -753,10 +734,7 @@ export function AccessLogs(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold">{t('logs.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('logs.subtitle')}</p>
-      </div>
+      <ListPageHeader title={t('logs.title')} subtitle={t('logs.subtitle')} />
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InfoNote } from '@/components/ui/info-note';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { getErrorMessage } from '@/lib/error-message';
@@ -14,6 +13,8 @@ import {
   isDriverPreferenceEventType,
   type DriverNotificationChannel,
 } from '@evtivity/lib/notification-events';
+import { HelpTip } from '@/components/ui/help-tip';
+import { FieldError } from '@/components/ui/field-error';
 
 export type MandatoryChannels = Record<DriverNotificationChannel, boolean>;
 
@@ -71,7 +72,7 @@ export function DriverChoiceCard({
       <CardHeader>
         <CardTitle className="inline-flex items-center gap-1 text-base">
           {t('notifications.driverChoice.title')}
-          <InfoTooltip content={t('notifications.driverChoice.tooltip')} />
+          <HelpTip content={t('notifications.driverChoice.tooltip')} />
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -118,7 +119,7 @@ export function DriverChoiceCard({
             </p>
           </>
         )}
-        {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+        {error !== '' && <FieldError>{error}</FieldError>}
       </CardContent>
     </Card>
   );

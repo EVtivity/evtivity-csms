@@ -5,17 +5,17 @@ import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { useCreatedToast } from '@/components/saved-message';
 import type { PricingGroup } from '@/lib/types';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { FormField } from '@/components/ui/form-field';
 
 export function PricingGroupCreate(): React.JSX.Element {
   const { t } = useTranslation();
@@ -61,35 +61,20 @@ export function PricingGroupCreate(): React.JSX.Element {
   if (!canWrite) return <Navigate to="/pricing" replace />;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/pricing" />
-        <h1 className="text-2xl md:text-3xl font-bold">{t('pricing.createPricingGroup')}</h1>
-      </div>
-
+    <DetailPage backTo="/pricing" title={t('pricing.createPricingGroup')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="group-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField id="group-name" label={t('common.name')} error={hasSubmitted && errors.name}>
               <Input
                 id="group-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="group-description" className="leading-6">
-                {t('common.description')}
-              </Label>
+            </FormField>
+            <FormField id="group-description" label={t('common.description')}>
               <Input
                 id="group-description"
                 value={description}
@@ -97,17 +82,15 @@ export function PricingGroupCreate(): React.JSX.Element {
                   setDescription(e.target.value);
                 }}
               />
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="group-default"
-                checked={isDefault}
-                onChange={(e) => {
-                  setIsDefault(e.target.checked);
-                }}
-              />
-              <Label htmlFor="group-default">{t('common.default')}</Label>
-            </div>
+            </FormField>
+            <CheckboxField
+              id="group-default"
+              label={t('common.default')}
+              checked={isDefault}
+              onChange={(e) => {
+                setIsDefault(e.target.checked);
+              }}
+            />
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -123,6 +106,6 @@ export function PricingGroupCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

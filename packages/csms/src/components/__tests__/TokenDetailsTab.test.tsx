@@ -30,10 +30,14 @@ vi.mock('@/hooks/use-company-currency', () => ({
 vi.mock('@/components/driver-combobox', () => ({ DriverCombobox: () => null }));
 vi.mock('@/components/token/TokenFleetSelect', () => ({ TokenFleetSelect: () => null }));
 vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
-const access = vi.hoisted(() => ({ fleetCardsWrite: true, allSites: true }));
+const access = vi.hoisted(() => ({ fleetCardsWrite: true, tokensWrite: true, allSites: true }));
 vi.mock('@/lib/auth', () => ({
   useHasPermission: (permission: string) =>
-    permission === 'fleetCards:write' ? access.fleetCardsWrite : true,
+    permission === 'fleetCards:write'
+      ? access.fleetCardsWrite
+      : permission === 'tokens:write'
+        ? access.tokensWrite
+        : true,
   useHasAllSiteAccess: () => access.allSites,
 }));
 
@@ -77,6 +81,7 @@ afterEach(() => {
   cleanup();
   patchMock.mockReset();
   access.fleetCardsWrite = true;
+  access.tokensWrite = true;
   access.allSites = true;
 });
 
@@ -92,6 +97,13 @@ describe('TokenDetailsTab fleet card access', () => {
     access.allSites = false;
     renderTab(null, { fleetId: 'flt_1' });
     expect(screen.queryByText('common.edit')).toBeNull();
+  });
+
+  it('offers no edit or delete of any card without tokens:write', () => {
+    access.tokensWrite = false;
+    renderTab(null);
+    expect(screen.queryByText('common.edit')).toBeNull();
+    expect(screen.queryByText('common.delete')).toBeNull();
   });
 
   it('keeps edit and delete of a card without a fleet', () => {
@@ -406,5 +418,34 @@ describe('TokenDetailsTab sessions at once', () => {
     submitForm('tokens.sessionsAtOnce');
     expect(screen.getByText('tokens.sessionsAtOnceInvalid')).toBeTruthy();
     expect(patchMock).not.toHaveBeenCalled();
+  });
+});
+
+// Without drivers:read the API sends the driver id with null names (discussion 80 D12).
+describe('TokenDetailsTab driver without drivers:read', () => {
+  const HIDDEN = { driverId: 'drv_hidden', driverFirstName: null, driverLastName: null };
+
+  it('shows an unnamed driver, not unassigned', () => {
+    renderTab(null, HIDDEN);
+    expect(screen.getByTestId('token-driver-unnamed').textContent).toBe('common.unnamedDriver');
+    expect(screen.queryByText('tokens.unassigned')).toBeNull();
+    expect(document.body.textContent).not.toContain('drv_hidden');
+  });
+
+  it('keeps the driver on save', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab(null, HIDDEN);
+    fireEvent.click(screen.getByText('common.edit'));
+    fireEvent.click(screen.getByLabelText('tokens.prepaid'));
+    fireEvent.change(screen.getByLabelText('tokens.prepaidBalance (USD)'), {
+      target: { value: '1.00' },
+    });
+    submitForm('tokens.prepaidBalance (USD)');
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/tokens/dtk_1',
+        expect.objectContaining({ driverId: 'drv_hidden' }),
+      );
+    });
   });
 });

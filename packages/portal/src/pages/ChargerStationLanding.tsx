@@ -19,6 +19,7 @@ import { useStationEvents } from '@/hooks/use-station-events';
 import { EmptyState } from '@/components/ui/content-state';
 import { evseDisplayStatus } from '@evtivity/lib/evse-status';
 import { chargerUnitQuery } from '@/lib/station-units';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ConnectorItem {
   connectorId: number;
@@ -105,7 +106,7 @@ export function ChargerStationLanding(): React.JSX.Element {
         <AuthBranding companyName={companyName} companyLogo={companyLogo} />
         <Card className="w-full max-w-sm text-center">
           <CardContent className="p-6">
-            <p className="text-destructive">{t('charger.notFound')}</p>
+            <FieldError>{t('charger.notFound')}</FieldError>
           </CardContent>
         </Card>
         <AuthFooter companyName={companyName} branding={branding} />

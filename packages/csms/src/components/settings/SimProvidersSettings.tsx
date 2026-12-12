@@ -31,9 +31,12 @@ import { formatNumber } from '@/lib/formatting';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { DataRetentionLink } from './DataRetentionSettings';
 import { StoredSecretInput } from './StoredSecretInput';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
-import { SavedMessage } from '@/components/saved-message';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { ErrorState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export const SIM_PROVIDER_SETTINGS_KEY = ['sim-provider-settings'] as const;
 
@@ -118,9 +121,7 @@ function SaveRow({
       </div>
       {isSuccess && !dirty && <SavedMessage>{t('settings.sim.saved')}</SavedMessage>}
       {error != null && (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(error, t, 'settings.sim.saveFailed')}
-        </p>
+        <SaveError>{getErrorMessage(error, t, 'settings.sim.saveFailed')}</SaveError>
       )}
     </>
   );
@@ -224,30 +225,24 @@ function HologramCard({
             <Label htmlFor="sim-hologram-enabled">{t('settings.sim.hologramEnabled')}</Label>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="sim-hologram-org-id" className="leading-6">
-                {t('settings.sim.hologramOrgId')}
-              </Label>
+            <FormField
+              id="sim-hologram-org-id"
+              label={t('settings.sim.hologramOrgId')}
+              help={t('settings.sim.hologramOrgIdHint')}
+              error={hasSubmitted && errors.orgId != null ? errors.orgId : undefined}
+            >
               <Input
                 id="sim-hologram-org-id"
                 value={form.orgId}
                 inputMode="numeric"
                 autoComplete="off"
                 disabled={!canWrite}
-                className={hasSubmitted && errors.orgId != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ orgId: e.target.value });
                 }}
               />
-              {hasSubmitted && errors.orgId != null && (
-                <p className="text-sm text-destructive">{errors.orgId}</p>
-              )}
-              <p className="text-xs text-muted-foreground">{t('settings.sim.hologramOrgIdHint')}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="sim-hologram-api-key" className="leading-6">
-                {t('settings.sim.hologramApiKey')}
-              </Label>
+            </FormField>
+            <FormField id="sim-hologram-api-key" label={t('settings.sim.hologramApiKey')}>
               <StoredSecretInput
                 id="sim-hologram-api-key"
                 value={form.apiKey}
@@ -264,7 +259,7 @@ function HologramCard({
                 canWrite={canWrite}
                 hint={t('settings.sim.hologramApiKeyHint')}
               />
-            </div>
+            </FormField>
           </div>
 
           {canWrite && (
@@ -283,14 +278,9 @@ function HologramCard({
                   test.mutate();
                 }}
               >
-                {test.isPending && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </div>
-                )}
-                <span className={test.isPending ? 'invisible' : ''}>
+                <ButtonPendingLabel pending={test.isPending}>
                   {t('settings.sim.testConnection')}
-                </span>
+                </ButtonPendingLabel>
               </Button>
             </SaveRow>
           )}
@@ -301,15 +291,13 @@ function HologramCard({
             <p className="text-xs text-muted-foreground">{t('settings.sim.testEnableFirst')}</p>
           )}
           {test.isError && (
-            <p className="text-sm text-destructive">
-              {simErrorMessage(test.error, t, 'settings.sim.testFailed')}
-            </p>
+            <SaveError>{simErrorMessage(test.error, t, 'settings.sim.testFailed')}</SaveError>
           )}
           {test.data != null && (
             <div className="space-y-2">
-              <p className="text-sm text-success">
+              <StatusMessage tone="success">
                 {t('settings.sim.testSuccess', { count: test.data.deviceCount })}
-              </p>
+              </StatusMessage>
               {test.data.deviceCount === 0 && others.length > 0 && (
                 <Alert variant="warning">
                   <AlertTriangle className="h-4 w-4" />
@@ -424,31 +412,23 @@ function OneNceCard({
             <Label htmlFor="sim-1nce-enabled">{t('settings.sim.oneNceEnabled')}</Label>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="sim-1nce-client-id" className="leading-6">
-                {t('settings.sim.oneNceClientId')}
-              </Label>
+            <FormField
+              id="sim-1nce-client-id"
+              label={t('settings.sim.oneNceClientId')}
+              help={t('settings.sim.oneNceClientIdHint')}
+              error={hasSubmitted && errors.clientId != null ? errors.clientId : undefined}
+            >
               <Input
                 id="sim-1nce-client-id"
                 value={form.clientId}
                 autoComplete="off"
                 disabled={!canWrite}
-                className={hasSubmitted && errors.clientId != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ clientId: e.target.value });
                 }}
               />
-              {hasSubmitted && errors.clientId != null && (
-                <p className="text-sm text-destructive">{errors.clientId}</p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                {t('settings.sim.oneNceClientIdHint')}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="sim-1nce-client-secret" className="leading-6">
-                {t('settings.sim.oneNceClientSecret')}
-              </Label>
+            </FormField>
+            <FormField id="sim-1nce-client-secret" label={t('settings.sim.oneNceClientSecret')}>
               <StoredSecretInput
                 id="sim-1nce-client-secret"
                 value={form.clientSecret}
@@ -465,7 +445,7 @@ function OneNceCard({
                 canWrite={canWrite}
                 hint={t('settings.sim.oneNceClientSecretHint')}
               />
-            </div>
+            </FormField>
           </div>
 
           {canWrite && (
@@ -484,14 +464,9 @@ function OneNceCard({
                   test.mutate();
                 }}
               >
-                {test.isPending && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </div>
-                )}
-                <span className={test.isPending ? 'invisible' : ''}>
+                <ButtonPendingLabel pending={test.isPending}>
                   {t('settings.sim.testConnection')}
-                </span>
+                </ButtonPendingLabel>
               </Button>
             </SaveRow>
           )}
@@ -504,14 +479,12 @@ function OneNceCard({
             </p>
           )}
           {test.isError && (
-            <p className="text-sm text-destructive">
-              {simErrorMessage(test.error, t, 'settings.sim.testFailed')}
-            </p>
+            <SaveError>{simErrorMessage(test.error, t, 'settings.sim.testFailed')}</SaveError>
           )}
           {test.data != null && (
-            <p className="text-sm text-success">
+            <StatusMessage tone="success">
               {t('settings.sim.oneNceTestSuccess', { count: test.data.deviceCount })}
-            </p>
+            </StatusMessage>
           )}
         </form>
       </CardContent>
@@ -573,25 +546,22 @@ function SessionHistoryCard({
             <AlertDescription>{t('settings.sim.sessionHistoryNote')}</AlertDescription>
           </Alert>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="sim-fetch-days" className="leading-6">
-                {t('settings.sim.fetchDays')}
-              </Label>
+            <FormField
+              id="sim-fetch-days"
+              label={t('settings.sim.fetchDays')}
+              help={t('settings.sim.fetchDaysHint')}
+              error={hasSubmitted && errors.fetchDays != null ? errors.fetchDays : undefined}
+            >
               <Input
                 id="sim-fetch-days"
                 value={form.fetchDays}
                 inputMode="numeric"
                 disabled={!canWrite}
-                className={hasSubmitted && errors.fetchDays != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ fetchDays: e.target.value });
                 }}
               />
-              {hasSubmitted && errors.fetchDays != null && (
-                <p className="text-sm text-destructive">{errors.fetchDays}</p>
-              )}
-              <p className="text-xs text-muted-foreground">{t('settings.sim.fetchDaysHint')}</p>
-            </div>
+            </FormField>
           </div>
           <DataRetentionLink />
           {canWrite && (
@@ -679,23 +649,17 @@ function StationSignalCard({
   ): React.JSX.Element {
     const error = hasSubmitted ? errors[name] : undefined;
     return (
-      <div className="space-y-2">
-        <Label htmlFor={id} className="leading-6">
-          {label}
-        </Label>
+      <FormField id={id} label={label} help={hint} error={error != null ? error : undefined}>
         <Input
           id={id}
           value={form[name]}
           inputMode="numeric"
           disabled={!canWrite}
-          className={error != null ? 'border-destructive' : ''}
           onChange={(e) => {
             update({ [name]: e.target.value });
           }}
         />
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      </div>
+      </FormField>
     );
   }
 
@@ -736,27 +700,22 @@ function StationSignalCard({
               t('settings.sim.signalAlertBelowDbm'),
               t('settings.sim.signalAlertBelowDbmHint'),
             )}
-            <div className="space-y-2">
-              <Label htmlFor="sim-ocpp16-signal-keys" className="leading-6">
-                {t('settings.sim.ocpp16SignalKeys')}
-              </Label>
+            <FormField
+              id="sim-ocpp16-signal-keys"
+              label={t('settings.sim.ocpp16SignalKeys')}
+              help={t('settings.sim.ocpp16SignalKeysHint')}
+              error={hasSubmitted && errors.keys != null ? errors.keys : undefined}
+            >
               <Textarea
                 id="sim-ocpp16-signal-keys"
                 value={form.keys}
                 rows={3}
                 disabled={!canWrite}
-                className={hasSubmitted && errors.keys != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ keys: e.target.value });
                 }}
               />
-              {hasSubmitted && errors.keys != null && (
-                <p className="text-sm text-destructive">{errors.keys}</p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                {t('settings.sim.ocpp16SignalKeysHint')}
-              </p>
-            </div>
+            </FormField>
             {field(
               'sim-signal-good',
               'goodDbm',
@@ -811,17 +770,11 @@ export function SimProvidersSettings(): React.JSX.Element {
   if (isLoading) return <LoadingLogo size="inline" />;
   if (isError || data == null) {
     return (
-      <div className="space-y-2 text-center">
-        <p className="text-sm text-destructive">{t('common.loadError')}</p>
-        <Button
-          variant="outline"
-          onClick={() => {
-            void refetch();
-          }}
-        >
-          {t('common.retry')}
-        </Button>
-      </div>
+      <ErrorState
+        onRetry={() => {
+          void refetch();
+        }}
+      />
     );
   }
 

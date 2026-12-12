@@ -3,11 +3,10 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Label } from '@/components/ui/label';
-import { Toggle } from '@/components/ui/toggle';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ReservationsTable } from '@/components/ReservationsTable';
 import { api } from '@/lib/api';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 interface Station {
   id: string;
@@ -38,21 +37,17 @@ export function StationReservationsTab({
   return (
     <>
       <TabPanel title={t('reservations.title')}>
-        <div className="flex items-center justify-between">
-          <div className="grid gap-1">
-            <Label>{t('stations.reservationsEnabled')}</Label>
-            <p className="text-xs text-muted-foreground">{t('stations.reservationsEnabledHelp')}</p>
-          </div>
-          <Toggle
-            aria-label={t('stations.reservationsEnabled')}
-            size="lg"
-            checked={station.reservationsEnabled}
-            onCheckedChange={() => {
-              reservationToggleMutation.mutate(!station.reservationsEnabled);
-            }}
-            disabled={reservationToggleMutation.isPending}
-          />
-        </div>
+        <SettingToggleRow
+          id="stations-reservations-enabled"
+          confirm={false}
+          label={t('stations.reservationsEnabled')}
+          description={t('stations.reservationsEnabledHelp')}
+          checked={station.reservationsEnabled}
+          onCheckedChange={() => {
+            reservationToggleMutation.mutate(!station.reservationsEnabled);
+          }}
+          disabled={reservationToggleMutation.isPending}
+        />
       </TabPanel>
       <ReservationsTable stationId={station.id} timezone={timezone} hideStationName />
     </>

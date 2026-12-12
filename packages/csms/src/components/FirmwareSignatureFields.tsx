@@ -5,8 +5,8 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { validateFirmwareSignature } from '@evtivity/lib/firmware-signature';
 import type { FirmwareSignatureError } from '@evtivity/lib/firmware-signature';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { FormField } from '@/components/ui/form-field';
 
 /** Signing certificate (PEM) and signature (base64) of a secure firmware update (L01). */
 export interface FirmwareSignatureValue {
@@ -71,39 +71,39 @@ export function FirmwareSignatureFields({
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">{t('firmwareCampaigns.signingHint')}</p>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-signing-certificate`} className="leading-6">
-          {t('firmwareCampaigns.signingCertificate')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-signing-certificate`}
+        label={t('firmwareCampaigns.signingCertificate')}
+        error={errors.signingCertificate != null ? errors.signingCertificate : undefined}
+      >
         <Textarea
           id={`${idPrefix}-signing-certificate`}
           rows={5}
-          className={`font-mono text-xs ${errors.signingCertificate != null ? 'border-destructive' : ''}`}
+          className="font-mono text-xs"
+          invalid={errors.signingCertificate != null}
           placeholder={'-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----'}
           value={value.signingCertificate}
           onChange={(e) => {
             onChange({ ...value, signingCertificate: e.target.value });
           }}
         />
-        {errors.signingCertificate != null && (
-          <p className="text-sm text-destructive">{errors.signingCertificate}</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-signature`} className="leading-6">
-          {t('firmwareCampaigns.signature')}
-        </Label>
+      </FormField>
+      <FormField
+        id={`${idPrefix}-signature`}
+        label={t('firmwareCampaigns.signature')}
+        error={errors.signature != null ? errors.signature : undefined}
+      >
         <Textarea
           id={`${idPrefix}-signature`}
           rows={3}
-          className={`font-mono text-xs ${errors.signature != null ? 'border-destructive' : ''}`}
+          className="font-mono text-xs"
+          invalid={errors.signature != null}
           value={value.signature}
           onChange={(e) => {
             onChange({ ...value, signature: e.target.value });
           }}
         />
-        {errors.signature != null && <p className="text-sm text-destructive">{errors.signature}</p>}
-      </div>
+      </FormField>
     </div>
   );
 }

@@ -13,10 +13,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
@@ -37,6 +35,10 @@ import {
 } from './load-management-types';
 import { useSavedToast } from '@/components/saved-message';
 import { useSolarCarportRow } from './use-solar-carport-row';
+import { InfoNote } from '@/components/ui/info-note';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, FieldHint, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type AssetType = EnergyAssetItem['type'];
 type Telemetry = EnergyAssetItem['telemetry'];
@@ -245,8 +247,8 @@ export function EnergyAssetForm({
     return hasSubmitted ? (errors[field] ?? null) : null;
   }
 
-  function invalidClass(field: string): string {
-    return fieldError(field) != null || serverField === field ? 'border-destructive' : '';
+  function isInvalid(field: string): boolean {
+    return fieldError(field) != null || serverField === field;
   }
 
   function handleSubmit(e: React.SyntheticEvent): void {
@@ -266,15 +268,14 @@ export function EnergyAssetForm({
   ): React.JSX.Element {
     const error = fieldError(field);
     return (
-      <div className="grid gap-2">
-        <Label htmlFor={id}>{label}</Label>
-        <DecimalInput id={id} value={value} onChange={onChange} className={invalidClass(field)} />
+      <FormField id={id} label={label} as="custom">
+        <DecimalInput id={id} value={value} onChange={onChange} invalid={isInvalid(field)} />
         {error != null ? (
-          <p className="text-sm text-destructive">{error}</p>
+          <FieldError>{error}</FieldError>
         ) : (
           help != null && <p className="text-xs text-muted-foreground">{help}</p>
         )}
-      </div>
+      </FormField>
     );
   }
 
@@ -294,8 +295,7 @@ export function EnergyAssetForm({
         <DialogForm onSubmit={handleSubmit} noValidate>
           <DialogBody className="grid grid-cols-1 gap-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="asset-type">{t('loadManagement.assetType')}</Label>
+              <FormField id="asset-type" label={t('loadManagement.assetType')}>
                 <Select
                   id="asset-type"
                   value={type}
@@ -307,9 +307,12 @@ export function EnergyAssetForm({
                   <option value="battery">{t('loadManagement.assetTypeBattery')}</option>
                   <option value="solar">{t('loadManagement.assetTypeSolar')}</option>
                 </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="asset-name">{t('loadManagement.assetName')}</Label>
+              </FormField>
+              <FormField
+                id="asset-name"
+                label={t('loadManagement.assetName')}
+                error={fieldError('name') != null ? fieldError('name') : undefined}
+              >
                 <Input
                   id="asset-name"
                   value={name}
@@ -317,12 +320,9 @@ export function EnergyAssetForm({
                   onChange={(e) => {
                     setName(e.target.value);
                   }}
-                  className={invalidClass('name')}
+                  invalid={isInvalid('name')}
                 />
-                {fieldError('name') != null && (
-                  <p className="text-sm text-destructive">{fieldError('name')}</p>
-                )}
-              </div>
+              </FormField>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -352,8 +352,11 @@ export function EnergyAssetForm({
             </div>
 
             {showsCarportRow && (
-              <div className="grid gap-2">
-                <Label htmlFor="asset-solar-row">{t('sites.layoutSettings.solarRow')}</Label>
+              <FormField
+                id="asset-solar-row"
+                label={t('sites.layoutSettings.solarRow')}
+                help={t('loadManagement.solarRowHelp')}
+              >
                 <Select
                   id="asset-solar-row"
                   value={String(solarRow)}
@@ -367,8 +370,7 @@ export function EnergyAssetForm({
                     </option>
                   ))}
                 </Select>
-                <p className="text-xs text-muted-foreground">{t('loadManagement.solarRowHelp')}</p>
-              </div>
+              </FormField>
             )}
 
             {type === 'battery' && (
@@ -391,8 +393,7 @@ export function EnergyAssetForm({
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="asset-phases">{t('loadManagement.phases')}</Label>
+              <FormField id="asset-phases" label={t('loadManagement.phases')}>
                 <Select
                   id="asset-phases"
                   value={phases}
@@ -403,16 +404,15 @@ export function EnergyAssetForm({
                   <option value={1}>1</option>
                   <option value={3}>3</option>
                 </Select>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="asset-connection">{t('loadManagement.connectionPoint')}</Label>
+              </FormField>
+              <FormField id="asset-connection" label={t('loadManagement.connectionPoint')}>
                 <Select
                   id="asset-connection"
                   value={connection}
                   onChange={(e) => {
                     setConnection(e.target.value);
                   }}
-                  className={invalidClass('connection')}
+                  invalid={isInvalid('connection')}
                 >
                   <option value="">{t('loadManagement.connectionNone')}</option>
                   {transformers.length > 0 && (
@@ -434,7 +434,7 @@ export function EnergyAssetForm({
                     </optgroup>
                   )}
                 </Select>
-              </div>
+              </FormField>
             </div>
             <p className="-mt-4 text-xs text-muted-foreground">
               {t('loadManagement.connectionHelp')}
@@ -442,8 +442,11 @@ export function EnergyAssetForm({
 
             {type === 'battery' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="asset-grid-charging">{t('loadManagement.gridCharging')}</Label>
+                <FormField
+                  id="asset-grid-charging"
+                  label={t('loadManagement.gridCharging')}
+                  help={t('loadManagement.gridChargingHelp')}
+                >
                   <Select
                     id="asset-grid-charging"
                     value={gridCharging}
@@ -454,12 +457,12 @@ export function EnergyAssetForm({
                     <option value="possible">{t('loadManagement.gridChargingPossible')}</option>
                     <option value="never">{t('loadManagement.gridChargingNever')}</option>
                   </Select>
-                  <p className="text-xs text-muted-foreground">
-                    {t('loadManagement.gridChargingHelp')}
-                  </p>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="asset-reserve">{t('loadManagement.reservePercent')}</Label>
+                </FormField>
+                <FormField
+                  id="asset-reserve"
+                  label={t('loadManagement.reservePercent')}
+                  as="custom"
+                >
                   <Input
                     id="asset-reserve"
                     type="number"
@@ -468,29 +471,32 @@ export function EnergyAssetForm({
                     onChange={(e) => {
                       setReservePercent(e.target.value);
                     }}
-                    className={invalidClass('reservePercent')}
+                    invalid={isInvalid('reservePercent')}
                   />
                   {fieldError('reservePercent') != null ? (
-                    <p className="text-sm text-destructive">{fieldError('reservePercent')}</p>
+                    <FieldError>{fieldError('reservePercent')}</FieldError>
                   ) : (
                     <p className="text-xs text-muted-foreground">
                       {t('loadManagement.reserveHelp')}
                     </p>
                   )}
-                </div>
+                </FormField>
               </div>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="asset-telemetry">{t('loadManagement.telemetry')}</Label>
+              <FormField
+                id="asset-telemetry"
+                label={t('loadManagement.telemetry')}
+                help={t('loadManagement.telemetryHelp')}
+              >
                 <Select
                   id="asset-telemetry"
                   value={telemetry}
                   onChange={(e) => {
                     setTelemetry(e.target.value as Telemetry);
                   }}
-                  className={invalidClass('telemetry')}
+                  invalid={isInvalid('telemetry')}
                 >
                   <option value="none">{t('loadManagement.telemetryNone')}</option>
                   <option value="api">{t('loadManagement.telemetryApi')}</option>
@@ -498,11 +504,9 @@ export function EnergyAssetForm({
                     <option value="simulated">{t('loadManagement.telemetrySimulated')}</option>
                   )}
                 </Select>
-                <p className="text-xs text-muted-foreground">{t('loadManagement.telemetryHelp')}</p>
-              </div>
+              </FormField>
               {telemetry !== 'none' && (
-                <div className="grid gap-2">
-                  <Label htmlFor="asset-ttl">{t('loadManagement.readingTtl')}</Label>
+                <FormField id="asset-ttl" label={t('loadManagement.readingTtl')} as="custom">
                   <Input
                     id="asset-ttl"
                     type="number"
@@ -511,39 +515,29 @@ export function EnergyAssetForm({
                     onChange={(e) => {
                       setTtl(e.target.value);
                     }}
-                    className={invalidClass('readingTtlSeconds')}
+                    invalid={isInvalid('readingTtlSeconds')}
                   />
-                  <p
-                    className={
-                      fieldError('readingTtlSeconds') != null
-                        ? 'text-sm text-destructive'
-                        : 'text-xs text-muted-foreground'
-                    }
-                  >
+                  <FieldHint invalid={fieldError('readingTtlSeconds') != null}>
                     {t('loadManagement.readingTtlHelp')}
-                  </p>
+                  </FieldHint>
                   {readingTtlGivesNoCredit(telemetry, Number(ttl)) && (
-                    <p className="text-xs text-warning-text">
+                    <InfoNote tone="warning">
                       {t('loadManagement.readingTtlNoCredit', {
                         seconds: ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS,
                       })}
-                    </p>
+                    </InfoNote>
                   )}
-                </div>
+                </FormField>
               )}
             </div>
           </DialogBody>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

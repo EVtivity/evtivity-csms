@@ -84,6 +84,14 @@ const UserDetail = lazy(() =>
 const SessionDetail = lazy(() =>
   import('@/pages/SessionDetail').then((m) => ({ default: m.SessionDetail })),
 );
+const Invoices = lazy(() => import('@/pages/Invoices').then((m) => ({ default: m.Invoices })));
+const Payments = lazy(() => import('@/pages/Payments').then((m) => ({ default: m.Payments })));
+const ReceivedPaymentNew = lazy(() =>
+  import('@/pages/ReceivedPaymentNew').then((m) => ({ default: m.ReceivedPaymentNew })),
+);
+const ReceivedPaymentDetail = lazy(() =>
+  import('@/pages/ReceivedPaymentDetail').then((m) => ({ default: m.ReceivedPaymentDetail })),
+);
 const InvoiceDetail = lazy(() =>
   import('@/pages/InvoiceDetail').then((m) => ({ default: m.InvoiceDetail })),
 );
@@ -392,7 +400,46 @@ export function App(): React.JSX.Element {
                   />
                   <Route path="sessions" element={<Sessions />} />
                   <Route path="sessions/:id" element={<SessionDetail />} />
-                  <Route path="invoices/:id" element={<InvoiceDetail />} />
+                  <Route
+                    path="invoices"
+                    element={
+                      <AdminRoute requiredPermission="invoices:read">
+                        <Invoices />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="invoices/:id"
+                    element={
+                      <AdminRoute requiredPermission="invoices:read">
+                        <InvoiceDetail />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="payments"
+                    element={
+                      <AdminRoute requiredPermission="payments:read">
+                        <Payments />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="payments/received/new"
+                    element={
+                      <AdminRoute requiredPermission="payments:write">
+                        <ReceivedPaymentNew />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="payments/received/:id"
+                    element={
+                      <AdminRoute requiredPermission="payments:read">
+                        <ReceivedPaymentDetail />
+                      </AdminRoute>
+                    }
+                  />
                   <Route path="reservations" element={<Reservations />} />
                   <Route path="reservations/new" element={<ReservationCreate />} />
                   <Route path="reservations/:id" element={<ReservationDetail />} />
@@ -401,7 +448,14 @@ export function App(): React.JSX.Element {
                   <Route path="drivers/:id" element={<DriverDetail />} />
                   <Route path="payments/return" element={<PaymentReturn />} />
                   <Route path="drivers/:id/pricing/add" element={<DriverAssignPricing />} />
-                  <Route path="drivers/:id/tokens/new" element={<DriverTokenCreate />} />
+                  <Route
+                    path="drivers/:id/tokens/new"
+                    element={
+                      <AdminRoute requiredPermission="tokens:write">
+                        <DriverTokenCreate />
+                      </AdminRoute>
+                    }
+                  />
                   <Route path="drivers/:id/vehicles/new" element={<VehicleCreate />} />
                   <Route path="drivers/:id/vehicles/:vehicleId" element={<VehicleDetail />} />
                   <Route path="pricing" element={<Pricing />} />
@@ -417,10 +471,38 @@ export function App(): React.JSX.Element {
                   <Route path="fleets/:id/drivers/add" element={<FleetAddDriver />} />
                   <Route path="fleets/:id/stations/add" element={<FleetAddStation />} />
                   <Route path="fleets/:id/pricing/add" element={<FleetAssignPricing />} />
-                  <Route path="tokens" element={<Tokens />} />
-                  <Route path="tokens/new" element={<TokenCreate />} />
-                  <Route path="tokens/authorize-log" element={<AuthorizeLog />} />
-                  <Route path="tokens/:id" element={<TokenDetail />} />
+                  <Route
+                    path="tokens"
+                    element={
+                      <AdminRoute requiredPermission="tokens:read">
+                        <Tokens />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="tokens/new"
+                    element={
+                      <AdminRoute requiredPermission="tokens:write">
+                        <TokenCreate />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="tokens/authorize-log"
+                    element={
+                      <AdminRoute requiredPermission="tokens:read">
+                        <AuthorizeLog />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="tokens/:id"
+                    element={
+                      <AdminRoute requiredPermission="tokens:read">
+                        <TokenDetail />
+                      </AdminRoute>
+                    }
+                  />
                   <Route
                     path="users"
                     element={

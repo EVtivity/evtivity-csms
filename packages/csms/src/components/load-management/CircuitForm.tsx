@@ -13,9 +13,7 @@ import {
   DialogFooter,
   DialogForm,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
@@ -42,6 +40,9 @@ import { useSavedToast } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
 import { FormulaLabel } from './FormulaLabel';
 import { circuitCapacityFormula } from './infrastructure-formulas';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface CircuitStatus {
   id: string;
@@ -212,8 +213,7 @@ export function CircuitForm({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit}>
           <DialogBody className="grid grid-cols-1 gap-6">
-            <div className="grid gap-2">
-              <Label htmlFor="circuit-name">{t('loadManagement.circuitName')}</Label>
+            <FormField id="circuit-name" label={t('loadManagement.circuitName')}>
               <Input
                 id="circuit-name"
                 value={name}
@@ -222,10 +222,9 @@ export function CircuitForm({
                 }}
                 required
               />
-            </div>
+            </FormField>
 
-            <div className="grid gap-2">
-              <Label htmlFor="circuit-breaker">{t('loadManagement.breakerRating')}</Label>
+            <FormField id="circuit-breaker" label={t('loadManagement.breakerRating')}>
               <Input
                 id="circuit-breaker"
                 type="number"
@@ -236,7 +235,7 @@ export function CircuitForm({
                 }}
                 required
               />
-            </div>
+            </FormField>
 
             <ContinuousLoadField
               id="circuit-continuous-load"
@@ -273,8 +272,7 @@ export function CircuitForm({
             )}
 
             {panelPhases === 3 && (
-              <div className="grid gap-2">
-                <Label htmlFor="phase-connections">{t('loadManagement.phaseConnections')}</Label>
+              <FormField id="phase-connections" label={t('loadManagement.phaseConnections')}>
                 <Select
                   id="phase-connections"
                   value={phaseConnections ?? ''}
@@ -291,7 +289,7 @@ export function CircuitForm({
                   <option value="L2L3">L2+L3</option>
                   <option value="L1L2L3">L1+L2+L3</option>
                 </Select>
-              </div>
+              </FormField>
             )}
 
             {conductorPhases === 3 && (
@@ -351,15 +349,11 @@ export function CircuitForm({
           </DialogBody>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

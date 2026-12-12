@@ -1,10 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Pencil, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
   Table,
   TableBody,
@@ -20,6 +18,8 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSort } from '@/hooks/use-list-sort';
+import { EditIconButton } from '@/components/edit-icon-button';
+import { RemoveIconButton } from '@/components/remove-icon-button';
 
 /** The sort keys of `GET /v1/fleets/:id/vehicles` (`vehicleListSort` in the API). */
 export const VEHICLE_SORT_KEYS = [
@@ -89,7 +89,6 @@ export function VehiclesTable({
   plainDriver = false,
 }: VehiclesTableProps): React.JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const timezone = useUserTimezone();
   const hasActions = onEdit != null || onDelete != null;
   const baseCols = hideVin ? 4 : 5;
@@ -160,16 +159,15 @@ export function VehiclesTable({
                 {showDriver && plainDriver && <TableCell>{v.driverName ?? 'n/a'}</TableCell>}
                 {showDriver && !plainDriver && (
                   <TableCell>
-                    <button
-                      type="button"
+                    <Link
+                      to={`/drivers/${v.driverId}`}
                       className="font-medium text-link hover:underline"
                       onClick={(e) => {
                         e.stopPropagation();
-                        void navigate(`/drivers/${v.driverId}`);
                       }}
                     >
                       {v.driverName ?? 'n/a'}
-                    </button>
+                    </Link>
                   </TableCell>
                 )}
                 <TableCell>{v.year ?? 'n/a'}</TableCell>
@@ -203,30 +201,22 @@ export function VehiclesTable({
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
                       {onEdit != null && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={t('vehicles.editVehicle')}
+                        <EditIconButton
+                          title={t('vehicles.editVehicle')}
                           onClick={(e) => {
                             e.stopPropagation();
                             onEdit(v);
                           }}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
+                        />
                       )}
                       {onDelete != null && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={t('vehicles.deleteVehicle')}
+                        <RemoveIconButton
+                          title={t('vehicles.deleteVehicle')}
                           onClick={(e) => {
                             e.stopPropagation();
                             onDelete(v);
                           }}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        />
                       )}
                     </div>
                   </TableCell>

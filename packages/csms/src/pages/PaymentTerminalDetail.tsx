@@ -1,10 +1,10 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DetailPage } from '@/components/ui/detail-page';
 import { useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { BackButton } from '@/components/back-button';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -40,8 +40,7 @@ export function PaymentTerminalDetail(): React.JSX.Element {
   if (terminal.data == null) {
     const notFound = terminal.error instanceof ApiError && terminal.error.status === 404;
     return (
-      <div className="space-y-6">
-        <BackButton to="/payment-terminals" />
+      <DetailPage backTo="/payment-terminals" title={t('paymentTerminals.title')}>
         {notFound ? (
           <p className="text-center text-sm text-muted-foreground">
             {t('paymentTerminals.detail.notFound')}
@@ -53,7 +52,7 @@ export function PaymentTerminalDetail(): React.JSX.Element {
             }}
           />
         )}
-      </div>
+      </DetailPage>
     );
   }
   return <PaymentTerminalDetailView terminal={terminal.data} />;
@@ -68,25 +67,23 @@ function PaymentTerminalDetailView({ terminal }: { terminal: PaymentTerminal }):
   const [activeTab, setActiveTab] = useTab('details');
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/payment-terminals" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">
-            {terminalName(terminal, t)}
-          </h1>
-          <CopyableId id={terminal.id} />
-        </div>
+    <DetailPage
+      backTo="/payment-terminals"
+      title={terminalName(terminal, t)}
+      subtitle={<CopyableId id={terminal.id} />}
+      badges={
         <Badge variant={terminal.status === 'active' ? 'success' : 'secondary'}>
           {t(`paymentTerminals.status.${terminal.status}`)}
         </Badge>
+      }
+      nav={
         <EntityNavButtons
           resource="payment-terminals"
           basePath="/payment-terminals"
           currentId={terminal.id}
         />
-      </div>
-
+      }
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -117,6 +114,6 @@ function PaymentTerminalDetailView({ terminal }: { terminal: PaymentTerminal }):
           </TabsContent>
         )}
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

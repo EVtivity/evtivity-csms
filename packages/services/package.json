@@ -208,6 +208,15 @@
     "./invoice.service": {
       "import": "./src/invoice.service.ts"
     },
+    "./invoice-payment.service": {
+      "import": "./src/invoice-payment.service.ts"
+    },
+    "./finance-summary.service": {
+      "import": "./src/finance-summary.service.ts"
+    },
+    "./finance-payments.service": {
+      "import": "./src/finance-payments.service.ts"
+    },
     "./evse-limit-profiles": {
       "import": "./src/evse-limit-profiles.ts"
     },
@@ -318,7 +327,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/tsc.mjs -b",
     "test": "vitest run"
   },
   "dependencies": {
@@ -336,14 +345,14 @@
     "@smithy/node-http-handler": "^4.12.1",
     "drizzle-orm": "^0.45.2",
     "exceljs": "^3.10.0",
+    "fflate": "^0.8.3",
     "pdfkit": "^0.20.2",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "@types/node": "^25.2.3",
+    "@types/node": "^26.6.12",
     "@types/pdfkit": "^0.17.6",
     "@types/qrcode": "^1.5.6",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, CircleDashed, Loader2, TriangleAlert, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleDashed, TriangleAlert, XCircle } from 'lucide-react';
 import type { LimitCheckStep as Step } from '@evtivity/lib/charging-limit-check';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible } from '@/components/ui/collapsible';
@@ -23,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Spinner } from '@/components/ui/spinner';
 
 interface Props {
   step: Step;
@@ -53,7 +54,7 @@ function StateIcon({ state }: { state: string }): React.JSX.Element {
   }
   if (state === 'warning')
     return <TriangleAlert className={`${cls} text-warning-text`} aria-hidden="true" />;
-  if (state === 'running') return <Loader2 className={`${cls} animate-spin`} aria-hidden="true" />;
+  if (state === 'running') return <Spinner className={cls} />;
   return <CircleDashed className={`${cls} text-muted-foreground`} aria-hidden="true" />;
 }
 

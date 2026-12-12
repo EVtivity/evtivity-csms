@@ -12,6 +12,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
+import { Tooltip } from '@/components/ui/tooltip';
 
 interface FirmwareUpdate {
   id: number;
@@ -120,14 +121,18 @@ export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.El
                       <Badge variant={STATUS_VARIANT[fw.status ?? ''] ?? 'outline'}>
                         {fw.status ?? 'n/a'}
                       </Badge>
-                      {fw.statusInfo?.reasonCode != null && (
-                        <span
-                          className="text-xs text-muted-foreground"
-                          title={fw.statusInfo.additionalInfo}
-                        >
-                          {fw.statusInfo.reasonCode}
-                        </span>
-                      )}
+                      {fw.statusInfo?.reasonCode != null &&
+                        (fw.statusInfo.additionalInfo != null ? (
+                          <Tooltip content={fw.statusInfo.additionalInfo}>
+                            <span className="text-xs text-muted-foreground">
+                              {fw.statusInfo.reasonCode}
+                            </span>
+                          </Tooltip>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            {fw.statusInfo.reasonCode}
+                          </span>
+                        ))}
                     </div>
                   </TableCell>
                   <TableCell className="text-xs max-w-xs truncate">{fw.firmwareUrl}</TableCell>

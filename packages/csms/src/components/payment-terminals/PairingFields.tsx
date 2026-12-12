@@ -4,10 +4,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { StationCombobox } from '@/components/station-combobox';
 import { api } from '@/lib/api';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * One EVSE of `GET /v1/stations/:id/connectors`. `id` is the internal EVSE ID
@@ -91,10 +91,11 @@ export function PairingFields({
   return (
     <div className="space-y-4">
       {fixedStationId == null && (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-station`} className="leading-6">
-            {t('paymentTerminals.pairing.station')}
-          </Label>
+        <FormField
+          id={`${idPrefix}-station`}
+          label={t('paymentTerminals.pairing.station')}
+          error={stationError != null ? stationError : undefined}
+        >
           <StationCombobox
             id={`${idPrefix}-station`}
             invalid={stationError != null}
@@ -106,14 +107,14 @@ export function PairingFields({
               onChange({ stationId: station?.id ?? '', evseId: '' });
             }}
           />
-          {stationError != null && <p className="text-sm text-destructive">{stationError}</p>}
-        </div>
+        </FormField>
       )}
       {stationId !== '' && (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-connector`} className="leading-6">
-            {t('paymentTerminals.pairing.connector')}
-          </Label>
+        <FormField
+          id={`${idPrefix}-connector`}
+          label={t('paymentTerminals.pairing.connector')}
+          help={t('paymentTerminals.pairing.wholeStationHint')}
+        >
           <Select
             id={`${idPrefix}-connector`}
             value={value.evseId}
@@ -128,10 +129,7 @@ export function PairingFields({
               </option>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">
-            {t('paymentTerminals.pairing.wholeStationHint')}
-          </p>
-        </div>
+        </FormField>
       )}
     </div>
   );

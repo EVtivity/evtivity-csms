@@ -19,6 +19,15 @@ import { useAuth } from '@/lib/auth';
 import { costContainsTax } from '@evtivity/lib/price-display';
 import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 interface StatementSession {
   id: string;
@@ -117,48 +126,50 @@ export function MonthlyStatement(): React.JSX.Element {
           {data.sessions.length === 0 ? (
             <EmptyState>{t('statement.noSessions')}</EmptyState>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="px-2 py-2">{t('statement.location')}</th>
-                    <th className="px-2 py-2 text-right">{t('activity.energy')}</th>
-                    <th className="hidden md:table-cell px-2 py-2 text-right">
+            <div>
+              <Table>
+                <TableHeader>
+                  <TableRow className="text-xs text-muted-foreground">
+                    <TableHead>{t('statement.location')}</TableHead>
+                    <TableHead className="text-right">{t('activity.energy')}</TableHead>
+                    <TableHead className="hidden md:table-cell text-right">
                       {t('statement.duration')}
-                    </th>
-                    <th className="hidden md:table-cell px-2 py-2 text-right">
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell text-right">
                       {t('statement.miles')}
-                    </th>
-                    <th className="px-2 py-2 text-right">
+                    </TableHead>
+                    <TableHead className="text-right">
                       {costsIncludeTax ? t('statement.costInclTax') : t('statement.cost')}
-                    </th>
+                    </TableHead>
                     {hasCo2Data && (
-                      <th className="hidden md:table-cell px-2 py-2 text-right">
+                      <TableHead className="hidden md:table-cell text-right">
                         {t('statement.co2Avoided')}
-                      </th>
+                      </TableHead>
                     )}
-                    <th className="hidden md:table-cell px-2 py-2 text-right">
+                    <TableHead className="hidden md:table-cell text-right">
                       {t('statement.date')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {data.sessions.map((s) => (
-                    <tr key={s.id} className="border-b">
-                      <td className="px-2 py-2">
+                    <TableRow key={s.id}>
+                      <TableCell>
                         {s.siteName ?? 'n/a'}
                         {s.siteCity != null && (
                           <span className="text-xs text-muted-foreground">, {s.siteCity}</span>
                         )}
-                      </td>
-                      <td className="px-2 py-2 text-right">{formatEnergy(s.energyDeliveredWh)}</td>
-                      <td className="hidden md:table-cell px-2 py-2 text-right">
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {formatEnergy(s.energyDeliveredWh)}
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell text-right">
                         {formatDuration(s.startedAt, s.endedAt)}
-                      </td>
-                      <td className="hidden md:table-cell px-2 py-2 text-right">
+                      </TableCell>
+                      <TableCell className="hidden md:table-cell text-right">
                         {formatDistance(s.energyDeliveredWh, efficiency, distanceUnit)}
-                      </td>
-                      <td className="px-2 py-2 text-right">
+                      </TableCell>
+                      <TableCell className="text-right">
                         {/* A session invoiced to its fleet is not the driver's to
                             pay: it is listed as billed to the fleet and stays out
                             of the total. */}
@@ -167,42 +178,42 @@ export function MonthlyStatement(): React.JSX.Element {
                             ? t('fleetBilling.billedTo', { fleet: s.accountBilling.fleetName })
                             : t('fleetBilling.billedOnAccount')
                           : formatCents(s.finalCostCents, s.currency)}
-                      </td>
+                      </TableCell>
                       {hasCo2Data && (
-                        <td className="hidden md:table-cell px-2 py-2 text-right text-success">
+                        <TableCell className="hidden md:table-cell text-right text-success">
                           {s.co2AvoidedKg != null ? `${formatNumber(s.co2AvoidedKg, 2)} kg` : 'n/a'}
-                        </td>
+                        </TableCell>
                       )}
-                      <td className="hidden md:table-cell px-2 py-2 text-right text-xs whitespace-nowrap">
+                      <TableCell className="hidden md:table-cell text-right text-xs whitespace-nowrap">
                         {formatDate(s.startedAt, timezone)}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-                <tfoot>
-                  <tr className="font-semibold">
-                    <td className="px-2 py-2">{t('statement.total')}</td>
-                    <td className="px-2 py-2 text-right">
+                </TableBody>
+                <TableFooter>
+                  <TableRow divided={false}>
+                    <TableCell>{t('statement.total')}</TableCell>
+                    <TableCell className="text-right">
                       {formatEnergy(data.totals.totalEnergyWh)}
-                    </td>
-                    <td className="hidden md:table-cell px-2 py-2 text-right">n/a</td>
-                    <td className="hidden md:table-cell px-2 py-2 text-right">
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell text-right">n/a</TableCell>
+                    <TableCell className="hidden md:table-cell text-right">
                       {formatDistance(data.totals.totalEnergyWh, efficiency, distanceUnit)}
-                    </td>
-                    <td className="px-2 py-2 text-right">
+                    </TableCell>
+                    <TableCell className="text-right">
                       {formatCents(data.totals.totalCostCents, data.totals.currency)}
-                    </td>
+                    </TableCell>
                     {hasCo2Data && (
-                      <td className="hidden md:table-cell px-2 py-2 text-right text-success">
+                      <TableCell className="hidden md:table-cell text-right text-success">
                         {data.totals.totalCo2AvoidedKg != null
                           ? `${formatNumber(data.totals.totalCo2AvoidedKg, 2)} kg`
                           : 'n/a'}
-                      </td>
+                      </TableCell>
                     )}
-                    <td className="hidden md:table-cell px-2 py-2 text-right">n/a</td>
-                  </tr>
-                </tfoot>
-              </table>
+                    <TableCell className="hidden md:table-cell text-right">n/a</TableCell>
+                  </TableRow>
+                </TableFooter>
+              </Table>
               {data.totals.otherCurrencySessionCount > 0 && (
                 <p className="px-2 pt-3 text-xs text-muted-foreground">
                   {t('statement.otherCurrencyNote', {

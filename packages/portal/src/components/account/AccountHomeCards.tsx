@@ -19,8 +19,7 @@ import {
   arrayMove,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { GripVertical, Minus, Plus, type LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { GripVertical, type LucideIcon } from 'lucide-react';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { useHomeCards } from '@/lib/home-cards-store';
 import {
@@ -30,6 +29,8 @@ import {
   MAX_HOME_CARDS,
   type HomeCardId,
 } from '@/lib/home-cards';
+import { AddIconButton } from '@/components/add-icon-button';
+import { MinusIconButton } from '@/components/minus-icon-button';
 
 function SortableCardRow({
   id,
@@ -71,16 +72,12 @@ function SortableCardRow({
       </button>
       <Icon className="h-5 w-5 text-link" />
       <span className="flex-1 text-sm font-medium">{label}</span>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={t('homeCards.remove', { card: label })}
+      <MinusIconButton
+        title={t('homeCards.remove', { card: label })}
         disabled={!canRemove}
-        data-testid={`home-card-remove-${id}`}
+        testId={`home-card-remove-${id}`}
         onClick={onRemove}
-      >
-        <Minus className="h-4 w-4 text-destructive" />
-      </Button>
+      />
     </div>
   );
 }
@@ -153,18 +150,14 @@ export function AccountHomeCards(): React.JSX.Element {
                 >
                   <Icon className="h-5 w-5 text-muted-foreground" />
                   <span className="flex-1 text-sm font-medium">{label}</span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t('homeCards.add', { card: label })}
+                  <AddIconButton
+                    title={t('homeCards.add', { card: label })}
                     disabled={!canAdd}
-                    data-testid={`home-card-add-${id}`}
+                    testId={`home-card-add-${id}`}
                     onClick={() => {
                       setCards([...cards, id]);
                     }}
-                  >
-                    <Plus className="h-4 w-4 text-link" />
-                  </Button>
+                  />
                 </div>
               );
             })}

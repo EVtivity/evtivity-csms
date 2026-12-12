@@ -14,7 +14,7 @@ import { RemoveButton } from '@/components/remove-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { LanguageSelect, LANGUAGES } from '@/components/ui/language-select';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api, getApiErrorCode } from '@/lib/api';
@@ -29,6 +29,8 @@ import {
   type LegalTextsView,
 } from '@/lib/legal-documents';
 import { LegalPublishDialog, type LegalPublishChoice } from './LegalPublishDialog';
+import { SideList } from '@/components/ui/side-list';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 interface DraftValues {
   texts: LegalTextsView;
@@ -148,13 +150,13 @@ export function LegalDraftEditor({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[180px_1fr]">
-          <div className="space-y-1">
-            <Label
-              htmlFor={`legal-language-${doc.key}`}
-              className="mb-2 block text-xs text-muted-foreground"
-            >
-              {t('settings.language')}
-            </Label>
+          <FormField
+            id={`legal-language-${doc.key}`}
+            label={t('settings.language')}
+            as="custom"
+            labelClassName="mb-2 block text-xs text-muted-foreground"
+            compact
+          >
             <LanguageSelect
               id={`legal-language-${doc.key}`}
               className="md:hidden"
@@ -163,23 +165,16 @@ export function LegalDraftEditor({
                 if (isUiLanguage(value)) setLang(value);
               }}
             />
-            <div className="hidden space-y-1 md:block">
-              {LANGUAGES.map(({ code, label }) => (
-                <Button
-                  key={code}
-                  type="button"
-                  variant={lang === code ? 'default' : 'ghost'}
-                  size="row"
-                  aria-pressed={lang === code}
-                  onClick={() => {
-                    setLang(code);
-                  }}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-          </div>
+            <SideList
+              aria-label={t('settings.language')}
+              className="hidden md:block"
+              value={lang}
+              onChange={(value) => {
+                if (isUiLanguage(value)) setLang(value);
+              }}
+              items={LANGUAGES.map(({ code, label }) => ({ value: code, label }))}
+            />
+          </FormField>
           <div className="min-w-0 space-y-2">
             <WysiwygEditor
               key={`${doc.key}-${lang}`}
@@ -238,12 +233,10 @@ export function LegalDraftEditor({
             )}
           </div>
         )}
-        {englishMissing && (
-          <p className="text-sm text-destructive">{t('legalDocuments.editor.englishRequired')}</p>
-        )}
+        {englishMissing && <FieldError>{t('legalDocuments.editor.englishRequired')}</FieldError>}
         {conflict && (
           <div className="flex flex-wrap items-center gap-2" data-testid="legal-draft-conflict">
-            <p className="text-sm text-destructive">{t('errors.LEGAL_DOCUMENT_DRAFT_CHANGED')}</p>
+            <FieldError>{t('errors.LEGAL_DOCUMENT_DRAFT_CHANGED')}</FieldError>
             <RefreshButton
               label={t('legalDocuments.editor.reload')}
               onClick={() => {
@@ -252,9 +245,7 @@ export function LegalDraftEditor({
             />
           </div>
         )}
-        {save.isError && !conflict && (
-          <p className="text-sm text-destructive">{getErrorMessage(save.error, t)}</p>
-        )}
+        {save.isError && !conflict && <SaveError error={save.error} />}
 
         <ConfirmDialog
           open={confirmDiscard}
@@ -269,9 +260,7 @@ export function LegalDraftEditor({
             return false;
           }}
         >
-          {discard.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(discard.error, t)}</p>
-          )}
+          {discard.isError && <SaveError error={discard.error} />}
         </ConfirmDialog>
         <LegalPublishDialog
           open={publishing}

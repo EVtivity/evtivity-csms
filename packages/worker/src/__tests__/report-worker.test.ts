@@ -26,6 +26,9 @@ interface BullState {
   onFailed?: (job: Job | undefined, err: Error) => void;
 }
 const bull = vi.hoisted((): BullState => ({ name: '', opts: {} }));
+const { mockLoadStorage } = vi.hoisted(() => ({ mockLoadStorage: vi.fn() }));
+vi.mock('../lib/invoice-storage.js', () => ({ loadInvoiceStorage: mockLoadStorage }));
+
 vi.mock('bullmq', () => ({
   Worker: vi.fn(function (
     this: unknown,
@@ -160,7 +163,7 @@ describe('createReportWorker', () => {
 
     await bull.processor?.({ ...job, data: { reportId: 'rpt_1' } } as Job);
 
-    expect(mockGenerate).toHaveBeenCalledWith('rpt_1');
+    expect(mockGenerate).toHaveBeenCalledWith('rpt_1', { loadStorage: mockLoadStorage });
     expect(mockStarted).toHaveBeenCalledWith('report-generate', 'reports');
     expect(mockCompleted).toHaveBeenCalledWith(7, expect.any(Number));
   });

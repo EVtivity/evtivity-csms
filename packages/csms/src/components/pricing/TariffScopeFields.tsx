@@ -10,11 +10,13 @@ import { useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TariffChargingType } from '@evtivity/lib/tariff-scope';
-import { Checkbox } from '@/components/ui/checkbox';
+import { CheckboxList } from '@/components/ui/checkbox-list';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SearchInput } from '@/components/search-input';
 import { api } from '@/lib/api';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export interface TariffScopeValue {
   chargingType: TariffChargingType;
@@ -130,10 +132,11 @@ export function TariffScopeFields({
 
   return (
     <div className="col-span-full grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-charging-type`} className="leading-6">
-          {t('pricing.chargingType')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-charging-type`}
+        label={t('pricing.chargingType')}
+        help={t('pricing.chargingTypeHelper')}
+      >
         <Select
           id={`${idPrefix}-charging-type`}
           value={value.chargingType}
@@ -146,12 +149,12 @@ export function TariffScopeFields({
           <option value="ac">{t('pricing.chargingTypeAc')}</option>
           <option value="dc">{t('pricing.chargingTypeDc')}</option>
         </Select>
-        <p className="text-xs text-muted-foreground">{t('pricing.chargingTypeHelper')}</p>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-site-availability`} className="leading-6">
-          {t('pricing.siteAvailability')}
-        </Label>
+      </FormField>
+      <FormField
+        id={`${idPrefix}-site-availability`}
+        label={t('pricing.siteAvailability')}
+        as="custom"
+      >
         {siteAvailabilityAllowed ? (
           <>
             <Select
@@ -180,37 +183,22 @@ export function TariffScopeFields({
               </>
             )}
             {selected && (
-              <div
-                className={`max-h-48 overflow-y-auto rounded-md border p-3 space-y-2 ${
-                  error != null ? 'border-destructive' : 'border-border'
-                }`}
-              >
-                {sites.map((site) => (
-                  <div key={site.id} className="flex items-center gap-2">
-                    <Checkbox
-                      id={`${idPrefix}-site-${site.id}`}
-                      checked={value.siteIds?.includes(site.id) === true}
-                      onChange={(e) => {
-                        const current = value.siteIds ?? [];
-                        onChange({
-                          ...value,
-                          siteIds: e.target.checked
-                            ? [...current, site.id]
-                            : current.filter((id) => id !== site.id),
-                        });
-                      }}
-                    />
-                    <Label htmlFor={`${idPrefix}-site-${site.id}`}>{site.name}</Label>
-                  </div>
-                ))}
-              </div>
+              <CheckboxList
+                items={sites.map((site) => ({ id: site.id, label: site.name }))}
+                value={value.siteIds ?? []}
+                onChange={(siteIds) => {
+                  onChange({ ...value, siteIds });
+                }}
+                idPrefix={`${idPrefix}-site`}
+                invalid={error != null}
+              />
             )}
-            {error != null && <p className="text-xs text-destructive">{error}</p>}
+            {error != null && <FieldError>{error}</FieldError>}
           </>
         ) : (
           <p className="text-sm text-muted-foreground">{t('pricing.siteAvailabilityNotAllowed')}</p>
         )}
-      </div>
+      </FormField>
     </div>
   );
 }

@@ -5,7 +5,6 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
@@ -35,6 +34,10 @@ import {
   type DepartureTargetKind,
   type FleetVehicleOption,
 } from './departure-types';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** The target and priority a departure or a schedule holds, as the form edits them. */
 export interface TargetFormValues {
@@ -129,8 +132,7 @@ export function TargetFields({
   const { t } = useTranslation();
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
-      <div className="grid gap-2">
-        <Label htmlFor={`${idPrefix}-target-kind`}>{t('fleets.departures.targetKind')}</Label>
+      <FormField id={`${idPrefix}-target-kind`} label={t('fleets.departures.targetKind')}>
         <Select
           id={`${idPrefix}-target-kind`}
           value={values.targetKind}
@@ -141,13 +143,16 @@ export function TargetFields({
           <option value="energy">{t('fleets.departures.targetEnergy')}</option>
           <option value="soc">{t('fleets.departures.targetSoc')}</option>
         </Select>
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor={`${idPrefix}-target-value`}>
-          {values.targetKind === 'energy'
+      </FormField>
+      <FormField
+        id={`${idPrefix}-target-value`}
+        label={
+          values.targetKind === 'energy'
             ? t('fleets.departures.energyKwh')
-            : t('fleets.departures.socPercent')}
-        </Label>
+            : t('fleets.departures.socPercent')
+        }
+        error={error != null ? error : undefined}
+      >
         <Input
           id={`${idPrefix}-target-value`}
           type="number"
@@ -156,12 +161,9 @@ export function TargetFields({
           onChange={(e) => {
             onChange({ ...values, targetValue: e.target.value });
           }}
-          className={error != null ? 'border-destructive' : ''}
         />
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor={`${idPrefix}-priority`}>{t('fleets.departures.priority')}</Label>
+      </FormField>
+      <FormField id={`${idPrefix}-priority`} label={t('fleets.departures.priority')}>
         <Select
           id={`${idPrefix}-priority`}
           value={values.priority}
@@ -175,10 +177,14 @@ export function TargetFields({
             </option>
           ))}
         </Select>
-      </div>
+      </FormField>
       {values.targetKind === 'soc' && (
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-target-max`}>{t('fleets.departures.upToPercent')}</Label>
+        <FormField
+          id={`${idPrefix}-target-max`}
+          label={t('fleets.departures.upToPercent')}
+          help={t('fleets.departures.upToHelp')}
+          error={maxError != null ? maxError : undefined}
+        >
           <Input
             id={`${idPrefix}-target-max`}
             type="number"
@@ -187,11 +193,8 @@ export function TargetFields({
             onChange={(e) => {
               onChange({ ...values, targetMaxValue: e.target.value });
             }}
-            className={maxError != null ? 'border-destructive' : ''}
           />
-          <p className="text-xs text-muted-foreground">{t('fleets.departures.upToHelp')}</p>
-          {maxError != null && <p className="text-sm text-destructive">{maxError}</p>}
-        </div>
+        </FormField>
       )}
     </div>
   );
@@ -315,8 +318,11 @@ function ScheduleForm({
   return (
     <form onSubmit={handleSubmit} noValidate className="grid gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor="schedule-vehicle">{t('fleets.departures.vehicle')}</Label>
+        <FormField
+          id="schedule-vehicle"
+          label={t('fleets.departures.vehicle')}
+          error={shown('vehicle') != null ? shown('vehicle') : undefined}
+        >
           <Select
             id="schedule-vehicle"
             value={vehicleId}
@@ -324,7 +330,6 @@ function ScheduleForm({
             onChange={(e) => {
               setVehicleId(e.target.value);
             }}
-            className={shown('vehicle') != null ? 'border-destructive' : ''}
           >
             <option value="">{t('fleets.departures.selectVehicle')}</option>
             {schedule?.vehicle != null && !vehicles.some((v) => v.id === vehicleId) && (
@@ -336,12 +341,12 @@ function ScheduleForm({
               </option>
             ))}
           </Select>
-          {shown('vehicle') != null && (
-            <p className="text-sm text-destructive">{shown('vehicle')}</p>
-          )}
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="schedule-site">{t('fleets.departures.depot')}</Label>
+        </FormField>
+        <FormField
+          id="schedule-site"
+          label={t('fleets.departures.depot')}
+          error={shown('site') != null ? shown('site') : undefined}
+        >
           <SiteCombobox
             id="schedule-site"
             value={siteId}
@@ -354,8 +359,7 @@ function ScheduleForm({
               setSiteId(id);
             }}
           />
-          {shown('site') != null && <p className="text-sm text-destructive">{shown('site')}</p>}
-        </div>
+        </FormField>
       </div>
 
       <fieldset className="grid gap-2">
@@ -379,11 +383,15 @@ function ScheduleForm({
             );
           })}
         </div>
-        {shown('days') != null && <p className="text-sm text-destructive">{shown('days')}</p>}
+        {shown('days') != null && <FieldError>{shown('days')}</FieldError>}
       </fieldset>
 
-      <div className="grid gap-2">
-        <Label htmlFor="schedule-time">{t('fleets.departures.departureTime')}</Label>
+      <FormField
+        id="schedule-time"
+        label={t('fleets.departures.departureTime')}
+        help={t('fleets.departures.depotTimeHelp')}
+        error={shown('time') != null ? shown('time') : undefined}
+      >
         <TimeInput
           id="schedule-time"
           value={time}
@@ -391,9 +399,7 @@ function ScheduleForm({
           allowEmpty={false}
           invalid={shown('time') != null}
         />
-        <p className="text-xs text-muted-foreground">{t('fleets.departures.depotTimeHelp')}</p>
-        {shown('time') != null && <p className="text-sm text-destructive">{shown('time')}</p>}
-      </div>
+      </FormField>
 
       <TargetFields
         idPrefix="schedule"
@@ -418,20 +424,17 @@ function ScheduleForm({
       </div>
 
       {editing && (
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="schedule-active"
-            checked={isActive}
-            onChange={(e) => {
-              setIsActive(e.target.checked);
-            }}
-          />
-          <Label htmlFor="schedule-active">{t('fleets.departures.scheduleActive')}</Label>
-        </div>
+        <CheckboxField
+          id="schedule-active"
+          label={t('fleets.departures.scheduleActive')}
+          checked={isActive}
+          onChange={(e) => {
+            setIsActive(e.target.checked);
+          }}
+        />
       )}
 
-      <div className="grid gap-2">
-        <Label htmlFor="schedule-notes">{t('fleets.departures.notes')}</Label>
+      <FormField id="schedule-notes" label={t('fleets.departures.notes')}>
         <Textarea
           id="schedule-notes"
           value={notes}
@@ -439,18 +442,14 @@ function ScheduleForm({
             setNotes(e.target.value.slice(0, 500));
           }}
         />
-      </div>
+      </FormField>
 
       {mutation.isError && (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(mutation.error, t, 'fleets.departures.saveFailed')}
-        </p>
+        <SaveError>{getErrorMessage(mutation.error, t, 'fleets.departures.saveFailed')}</SaveError>
       )}
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
+        <CancelButton onClick={onDone} />
         {editing ? (
           <SaveButton isPending={mutation.isPending} />
         ) : (

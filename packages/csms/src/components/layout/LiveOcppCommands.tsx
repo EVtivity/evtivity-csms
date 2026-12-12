@@ -3,8 +3,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, Eraser, Pause, Play, Terminal, X } from 'lucide-react';
+import { ArrowDown, Eraser, Pause, Play, Terminal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DisclosureButton } from '@/components/ui/disclosure-button';
 import { Label } from '@/components/ui/label';
 import { CodeBlock } from '@/components/ai/CodeBlock';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
@@ -28,6 +29,8 @@ import {
   LAYOUT_CHIP_ITEM_CLASS,
 } from './layout-chip';
 import { summarizeOcppMessage } from './ocpp-message-summary';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { Tooltip } from '@/components/ui/tooltip';
 
 /** Within this many px of the bottom the list follows new lines. */
 const FOLLOW_SLACK_PX = 24;
@@ -53,27 +56,28 @@ export function LiveOcppButton({
   // Same frame and item classes as the charging summary chip above it, so both
   // have one height, padding, radius and type size at every width.
   return (
-    <button
-      type="button"
-      className={cn(
-        LAYOUT_CHIP_FRAME_CLASS,
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-      )}
-      aria-pressed={open}
-      title={label}
-      data-testid="live-ocpp-toggle"
-      onClick={onToggle}
-    >
-      <span
-        className={cn(LAYOUT_CHIP_ITEM_CLASS, open && 'bg-accent')}
-        data-testid="live-ocpp-toggle-item"
+    <Tooltip content={label}>
+      <button
+        type="button"
+        className={cn(
+          LAYOUT_CHIP_FRAME_CLASS,
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        )}
+        aria-pressed={open}
+        data-testid="live-ocpp-toggle"
+        onClick={onToggle}
       >
-        <Terminal className={LAYOUT_CHIP_ICON_CLASS} aria-hidden="true" />
-        <span className="max-sm:sr-only" data-testid="live-ocpp-toggle-label">
-          {label}
+        <span
+          className={cn(LAYOUT_CHIP_ITEM_CLASS, open && 'bg-accent')}
+          data-testid="live-ocpp-toggle-item"
+        >
+          <Terminal className={LAYOUT_CHIP_ICON_CLASS} aria-hidden="true" />
+          <span className="max-sm:sr-only" data-testid="live-ocpp-toggle-label">
+            {label}
+          </span>
         </span>
-      </span>
-    </button>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -121,14 +125,12 @@ function LiveOcppRow({
   ].join(' ');
   return (
     <li data-testid={`live-ocpp-line-${String(line.id)}`} data-dim={summary.dim || undefined}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="row-sm"
+      <DisclosureButton
+        open={expanded}
+        onOpenChange={onToggle}
+        controls={detailId}
+        chevron="none"
         className="font-mono"
-        aria-expanded={expanded}
-        aria-controls={detailId}
-        onClick={onToggle}
       >
         <span
           className={cn(
@@ -141,29 +143,31 @@ function LiveOcppRow({
             {lineTime(line.createdAt, timezone)}
           </span>
           <span className="shrink-0 font-semibold">{line.stationOcppId}</span>
-          <span
-            className={cn('shrink-0', inbound ? 'text-success' : 'text-link')}
-            title={t(
+          <Tooltip
+            content={t(
               inbound
                 ? 'sites.layoutView.liveOcpp.fromStation'
                 : 'sites.layoutView.liveOcpp.toStation',
             )}
+            triggerClassName="shrink-0"
           >
-            <span aria-hidden="true">{inbound ? '>' : '<'}</span>
-            <span className="sr-only">
-              {t(
-                inbound
-                  ? 'sites.layoutView.liveOcpp.fromStation'
-                  : 'sites.layoutView.liveOcpp.toStation',
-              )}
+            <span className={inbound ? 'text-success' : 'text-link'}>
+              <span aria-hidden="true">{inbound ? '>' : '<'}</span>
+              <span className="sr-only">
+                {t(
+                  inbound
+                    ? 'sites.layoutView.liveOcpp.fromStation'
+                    : 'sites.layoutView.liveOcpp.toStation',
+                )}
+              </span>
             </span>
-          </span>
+          </Tooltip>
           <span className="shrink-0">
             {line.action ?? (line.messageType === 4 ? 'CALLERROR' : '')}
           </span>
           <span className="min-w-0 truncate">{text}</span>
         </span>
-      </Button>
+      </DisclosureButton>
       {expanded && (
         <div id={detailId} className="w-0 min-w-full px-2" data-testid="live-ocpp-detail">
           <CodeBlock code={JSON.stringify(detailOf(line), null, 2)} language="JSON" bounded />
@@ -289,17 +293,12 @@ export function LiveOcppWindow({
           <Terminal className="h-4 w-4" aria-hidden="true" />
           {t('sites.layoutView.liveOcpp.title')}
         </h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t('sites.layoutView.liveOcpp.close')}
+        <CloseIconButton
           title={t('sites.layoutView.liveOcpp.close')}
-          data-testid="live-ocpp-close"
+          size="sm"
+          testId="live-ocpp-close"
           onClick={onClose}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        />
       </div>
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <Label htmlFor={filterId} className="sr-only">

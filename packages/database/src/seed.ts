@@ -94,6 +94,8 @@ import {
   fleetReservations,
   invoices,
   invoiceLineItems,
+  receivedPayments,
+  receivedPaymentAllocations,
 } from './schema/index.js';
 import { acceptPendingFixtureStations } from './lib/fixture-stations.js';
 import { issueOcpiRegistrationToken } from './lib/ocpi-registration-token.js';
@@ -124,6 +126,7 @@ import { DEFAULT_INVOICE_NUMBERING } from '@evtivity/lib/invoice-number-pattern'
 import {
   calculateCo2AvoidedKg,
   FLEET_MANAGER_ROLE_NAME,
+  FINANCE_ROLE_NAME,
   permissionCatalog,
   STATION_MESSAGE_DEFAULTS,
   STATION_MESSAGE_LANGUAGES,
@@ -1028,7 +1031,12 @@ async function seed(): Promise<void> {
       'Fleet access',
       permissionCatalog.defaultsFor(FLEET_MANAGER_ROLE_NAME),
     );
-    console.log('  3 roles ensured.');
+    await ensureRole(
+      FINANCE_ROLE_NAME,
+      'Finance access',
+      permissionCatalog.defaultsFor(FINANCE_ROLE_NAME),
+    );
+    console.log('  4 roles ensured.');
 
     // An existing admin keeps its password: a rerun must never reset it.
     const adminUserId = await ensureUser({
@@ -1101,6 +1109,7 @@ async function seed(): Promise<void> {
       `  Demo fleet history: ${String(fleetHistory.sessions)} account sessions added, ${String(fleetHistory.skippedBudget)} left out under the credit cap.`,
     );
     await seedDemoLegalAcceptancesStep();
+    await seedFinanceDemoStep(new Date(), companyCurrency);
     // Seeded invoices get the snapshot an upgraded install's invoices get.
     await backfillInvoiceSnapshots(client);
     console.log('Seed complete (demo data skipped).');
@@ -1533,7 +1542,12 @@ async function seed(): Promise<void> {
     'Fleet access',
     permissionCatalog.defaultsFor(FLEET_MANAGER_ROLE_NAME),
   );
-  console.log('  4 roles ensured.');
+  await ensureRole(
+    FINANCE_ROLE_NAME,
+    'Finance access',
+    permissionCatalog.defaultsFor(FINANCE_ROLE_NAME),
+  );
+  console.log('  5 roles ensured.');
 
   // ------ Users (20) ------
   const passwordHash = await argon2.hash('admin123');
@@ -2807,6 +2821,9 @@ async function seed(): Promise<void> {
       now: seedNow,
     });
     console.log(`  Member invoice demo created (${String(memberSessions)} member sessions).`);
+    // A Finance Manager user and a fleet whose invoices show every payment state
+    // (seed-demo-finance.ts).
+    await seedFinanceDemoStep(seedNow, companyCurrency);
   }
 
   // ------ Reservation insights ------
@@ -2980,7 +2997,7 @@ async function seed(): Promise<void> {
     // Issue order: last month's paid invoice first.
     const paidNumber = await numberOn(new Date(Date.UTC(curYear, curMonth - 1, 1)));
     const issuedNumber = await numberOn(new Date(Date.UTC(curYear, curMonth, 1)));
-    const [created] = await tx
+    const createdRows = await tx
       .insert(invoices)
       .values([
         {
@@ -3005,9 +3022,30 @@ async function seed(): Promise<void> {
           subtotalCents: 3185,
           taxCents: 255,
           totalCents: 3440,
+          // Paid through the payment ledger: its provider payment and allocation below.
+          amountPaidCents: 3440,
         },
       ])
       .returning({ id: invoices.id });
+    const created = createdRows[0];
+    const paidInvoice = createdRows[1];
+    if (paidInvoice != null) {
+      const [payment] = await tx
+        .insert(receivedPayments)
+        .values({
+          currency: companyCurrency,
+          amountCents: 3440,
+          receivedAt: new Date(Date.UTC(curYear, curMonth - 1, 1)),
+          method: 'provider',
+          payerDriverId: portalDriverId,
+        })
+        .returning({ id: receivedPayments.id });
+      if (payment != null) {
+        await tx
+          .insert(receivedPaymentAllocations)
+          .values({ paymentId: payment.id, invoiceId: paidInvoice.id, amountCents: 3440 });
+      }
+    }
     if (created != null && invoiceSessions.length > 0) {
       await tx.insert(invoiceLineItems).values(
         invoiceSessions.map((session, i) => {
@@ -4014,6 +4052,23 @@ async function seed(): Promise<void> {
   await backfillInvoiceSnapshots(client);
 
   await client.end();
+}
+
+/**
+ * The finance demo on the station of the fleet billing demo's sessions: on every demo seed
+ * and rerun, so a demo seeded earlier gets it. Fixed ids: a rerun adds nothing.
+ */
+async function seedFinanceDemoStep(now: Date, currency: string): Promise<void> {
+  const { financeDemoStation, seedFinanceDemo } = await import('./seed-demo-finance.js');
+  const station = await financeDemoStation(client);
+  if (station == null) {
+    console.log('  Finance demo skipped: the fleet billing demo sessions are missing.');
+    return;
+  }
+  const finance = await seedFinanceDemo(client, { now, currency, ...station });
+  console.log(
+    `  Finance demo: finance user ${finance.financeUser}, ${String(finance.sessions)} sessions, ${String(finance.payments.created)} payments recorded (${String(finance.payments.present)} present, ${String(finance.payments.skipped)} left out).`,
+  );
 }
 
 /** Demo drivers answer version 1 of each legal document, so the demo portal is not blocked. */

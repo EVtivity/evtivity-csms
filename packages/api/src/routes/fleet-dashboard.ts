@@ -89,7 +89,7 @@ const summaryItem = z
       )
       .optional()
       .describe(
-        'The newest fleet invoices and credit notes of the summary (never member invoices), at most 5. Only with payments:read, for a fleet user or a user with access to every site',
+        'The newest fleet invoices and credit notes of the summary (never member invoices), at most 5. Only with payments:read and invoices:read, for a fleet user or a user with access to every site',
       ),
   })
   .loose();
@@ -209,6 +209,7 @@ export function fleetDashboardRoutes(app: FastifyInstance): void {
         companyCurrency: money ? await getCompanyCurrency() : '',
         money,
         billing,
+        invoices: billing && (await requestHasPermission(request, 'invoices:read')),
       });
       return { fleetId, ...summary };
     },

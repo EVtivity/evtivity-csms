@@ -9,8 +9,8 @@ import {
 } from '@evtivity/lib/firmware-campaign';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
-import { Label } from '@/components/ui/label';
 import { formatDateTimeLocal } from '@/lib/reservation-datetime';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * Download retries, retry interval and install time of a firmware campaign, as
@@ -130,10 +130,12 @@ export function FirmwareDeliveryFields({
   const { t } = useTranslation();
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-retries`} className="leading-6">
-          {t('firmwareCampaigns.retries')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-retries`}
+        label={t('firmwareCampaigns.retries')}
+        help={t('firmwareCampaigns.retriesHelp')}
+        error={errors.retries != null ? errors.retries : undefined}
+      >
         <Input
           id={`${idPrefix}-retries`}
           type="number"
@@ -145,15 +147,14 @@ export function FirmwareDeliveryFields({
           onChange={(e) => {
             onChange({ ...value, retries: e.target.value });
           }}
-          className={errors.retries != null ? 'border-destructive' : ''}
         />
-        <p className="text-xs text-muted-foreground">{t('firmwareCampaigns.retriesHelp')}</p>
-        {errors.retries != null && <p className="text-sm text-destructive">{errors.retries}</p>}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-retry-interval`} className="leading-6">
-          {t('firmwareCampaigns.retryInterval')}
-        </Label>
+      </FormField>
+      <FormField
+        id={`${idPrefix}-retry-interval`}
+        label={t('firmwareCampaigns.retryInterval')}
+        help={t('firmwareCampaigns.retryIntervalHelp')}
+        error={errors.retryInterval != null ? errors.retryInterval : undefined}
+      >
         <Input
           id={`${idPrefix}-retry-interval`}
           type="number"
@@ -165,17 +166,14 @@ export function FirmwareDeliveryFields({
           onChange={(e) => {
             onChange({ ...value, retryInterval: e.target.value });
           }}
-          className={errors.retryInterval != null ? 'border-destructive' : ''}
         />
-        <p className="text-xs text-muted-foreground">{t('firmwareCampaigns.retryIntervalHelp')}</p>
-        {errors.retryInterval != null && (
-          <p className="text-sm text-destructive">{errors.retryInterval}</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-install-date-time`} className="leading-6">
-          {t('firmwareCampaigns.installDateTime')}
-        </Label>
+      </FormField>
+      <FormField
+        id={`${idPrefix}-install-date-time`}
+        label={t('firmwareCampaigns.installDateTime')}
+        help={t('firmwareCampaigns.installDateTimeHelp')}
+        error={errors.installDateTime != null ? errors.installDateTime : undefined}
+      >
         <DateTimeInput
           id={`${idPrefix}-install-date-time`}
           value={value.installDateTime}
@@ -184,13 +182,7 @@ export function FirmwareDeliveryFields({
           }}
           invalid={errors.installDateTime != null}
         />
-        <p className="text-xs text-muted-foreground">
-          {t('firmwareCampaigns.installDateTimeHelp')}
-        </p>
-        {errors.installDateTime != null && (
-          <p className="text-sm text-destructive">{errors.installDateTime}</p>
-        )}
-      </div>
+      </FormField>
     </div>
   );
 }

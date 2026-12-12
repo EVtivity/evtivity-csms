@@ -108,7 +108,7 @@ export function authorizeAttemptRoutes(app: FastifyInstance): void {
   app.get(
     '/authorize-attempts',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Tokens'],
         summary: 'List Authorize attempts (success and failure) for forensic triage',

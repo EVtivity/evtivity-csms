@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { formatChartTime, useUserTimezone } from '@/lib/timezone';
+import { EmptyState } from '@/components/ui/content-state';
 
 interface MeterValueSeries {
   measurand: string;
@@ -99,7 +100,7 @@ export function StationPowerChart({ data }: StationPowerChartProps): React.JSX.E
           <CardTitle className="text-base">{t('charts.powerKw')}</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-center text-sm text-muted-foreground">{t('charts.noPowerData')}</p>
+          <EmptyState>{t('charts.noPowerData')}</EmptyState>
         </CardContent>
       </Card>
     );

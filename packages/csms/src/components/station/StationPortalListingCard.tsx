@@ -3,12 +3,11 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Label } from '@/components/ui/label';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { TabPanel } from '@/components/ui/tab-panel';
-import { Toggle } from '@/components/ui/toggle';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 
 export interface StationPortalListingCardProps {
   stationId: string;
@@ -40,24 +39,18 @@ export function StationPortalListingCard({
 
   return (
     <TabPanel title={t('stations.portalListing.title')}>
-      <div className="flex items-center justify-between gap-4">
-        <div className="grid gap-1">
-          <Label>{t('stations.portalListing.label')}</Label>
-          <p className="text-xs text-muted-foreground">{t('stations.portalListing.help')}</p>
-        </div>
-        <Toggle
-          aria-label={t('stations.portalListing.label')}
-          size="lg"
-          checked={portalListed}
-          onCheckedChange={() => {
-            mutation.mutate(!portalListed);
-          }}
-          disabled={!canWrite || mutation.isPending}
-        />
-      </div>
-      {mutation.isError && (
-        <p className="mt-2 text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-      )}
+      <SettingToggleRow
+        id="station-portal-listing"
+        confirm={false}
+        label={t('stations.portalListing.label')}
+        description={t('stations.portalListing.help')}
+        checked={portalListed}
+        onCheckedChange={() => {
+          mutation.mutate(!portalListed);
+        }}
+        disabled={!canWrite || mutation.isPending}
+      />
+      {mutation.isError && <SaveError error={mutation.error} className="mt-2" />}
     </TabPanel>
   );
 }

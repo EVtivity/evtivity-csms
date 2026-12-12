@@ -17,7 +17,7 @@ export type XmlNode = XmlElement | null;
 
 // XML 1.0 allows tab, line feed, carriage return and the printable ranges only.
 // eslint-disable-next-line no-control-regex
-const INVALID_XML_CHARS = /[^\u0009\u000A\u000D -퟿-�\u{10000}-\u{10FFFF}]/gu;
+const INVALID_XML_CHARS = /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 
 export function escapeXml(value: string): string {
   return value

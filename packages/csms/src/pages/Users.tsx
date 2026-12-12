@@ -11,7 +11,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
-import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -22,7 +21,12 @@ import {
 } from '@/components/ui/table';
 import { CreateButton } from '@/components/create-button';
 import { SearchInput } from '@/components/search-input';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
+import { CancelButton } from '@/components/cancel-button';
+import { FormField } from '@/components/ui/form-field';
+import { SaveError } from '@/components/ui/field-error';
+import { ListPageHeader } from '@/components/ui/list-page-header';
+import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -30,7 +34,6 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { LoadingLogo } from '@/components/loading-logo';
 import {
   Dialog,
   DialogContent,
@@ -45,7 +48,6 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
-import { getErrorMessage } from '@/lib/error-message';
 import { roleLabel } from '@/lib/role-label';
 
 interface User {
@@ -168,18 +170,18 @@ export function UsersPage(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('users.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('users.subtitle')}</p>
-        </div>
-        <CreateButton
-          label={t('users.addUser')}
-          onClick={() => {
-            void navigate('/users/new');
-          }}
-        />
-      </div>
+      <ListPageHeader
+        title={t('users.title')}
+        subtitle={t('users.subtitle')}
+        actions={
+          <CreateButton
+            label={t('users.addUser')}
+            onClick={() => {
+              void navigate('/users/new');
+            }}
+          />
+        }
+      />
 
       {(() => {
         const searchInput = (
@@ -192,8 +194,7 @@ export function UsersPage(): React.JSX.Element {
         );
         const filters = (
           <>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('users.role')}</Label>
+            <FormField id="field-users-role" label={t('users.role')} as="custom">
               <Select
                 aria-label={t('users.role')}
                 value={filterRoleId}
@@ -208,9 +209,8 @@ export function UsersPage(): React.JSX.Element {
                   </option>
                 ))}
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('common.status')}</Label>
+            </FormField>
+            <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
                 value={filterStatus}
@@ -222,10 +222,9 @@ export function UsersPage(): React.JSX.Element {
                 <option value="active">{t('common.active')}</option>
                 <option value="inactive">{t('common.inactive')}</option>
               </Select>
-            </div>
+            </FormField>
             {showAccessFilter && (
-              <div className="space-y-2">
-                <Label className="leading-6">{t('users.access.label')}</Label>
+              <FormField id="field-users-access" label={t('users.access.label')} as="custom">
                 <Select
                   aria-label={t('users.access.label')}
                   value={filterAccess}
@@ -237,7 +236,7 @@ export function UsersPage(): React.JSX.Element {
                   <option value="sites">{t('users.access.sites')}</option>
                   <option value="fleets">{t('users.access.fleets')}</option>
                 </Select>
-              </div>
+              </FormField>
             )}
           </>
         );
@@ -248,30 +247,18 @@ export function UsersPage(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 md:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setFilterRoleId('');
-                    setFilterStatus('');
-                    setFilterAccess('');
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-              </div>
-              <div className="hidden items-end gap-4 md:flex">
-                <div
-                  className={`grid flex-1 grid-cols-1 gap-4 ${showAccessFilter ? 'md:grid-cols-4' : 'md:grid-cols-3'}`}
-                >
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('users.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('users.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setFilterRoleId('');
+                  setFilterStatus('');
+                  setFilterAccess('');
+                }}
+                gridClassName={showAccessFilter ? 'md:grid-cols-4' : 'md:grid-cols-3'}
+              />
             </CardContent>
           </Card>
         );
@@ -306,18 +293,14 @@ export function UsersPage(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    <LoadingLogo size="inline" />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <LoadingState />
+                </TableStateRow>
               )}
               {isError && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-destructive">
-                    {t('common.loadError')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <ErrorState />
+                </TableStateRow>
               )}
               {users?.map((user) => (
                 <TableRow
@@ -392,11 +375,9 @@ export function UsersPage(): React.JSX.Element {
                 </TableRow>
               ))}
               {users?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    {t('users.noUsersFound')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <EmptyState>{t('users.noUsersFound')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
@@ -436,21 +417,13 @@ export function UsersPage(): React.JSX.Element {
                 showMissing={proofAsked}
               />
             )}
-            {resendInviteMutation.isError && (
-              <p className="text-sm text-destructive" role="alert">
-                {getErrorMessage(resendInviteMutation.error, t)}
-              </p>
-            )}
+            {resendInviteMutation.isError && <SaveError error={resendInviteMutation.error} />}
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
+              <CancelButton
                 onClick={() => {
                   setInviteUser(null);
                 }}
-              >
-                {t('common.cancel')}
-              </Button>
+              />
               <Button type="submit" disabled={resendInviteMutation.isPending}>
                 {t('users.resendInvite')}
               </Button>

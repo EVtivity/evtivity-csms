@@ -5,13 +5,13 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const KEY = 'maintenance.defaultMessageTemplate';
 /** The longest template the API stores, the length of a maintenance event's own message. */
@@ -75,26 +75,23 @@ export function MaintenanceMessageSettings({ settings }: Props): React.JSX.Eleme
             mutation.mutate(template);
           }}
         >
-          <div className="grid gap-2">
-            <Label htmlFor="maintenance-message-template">
-              {t('settings.maintenanceMessage.template')}
-            </Label>
+          <FormField
+            id="maintenance-message-template"
+            label={t('settings.maintenanceMessage.template')}
+            help={t('settings.maintenanceMessage.templateHelp', { placeholders: PLACEHOLDERS })}
+            error={hasSubmitted && error != null ? error : undefined}
+          >
             <Textarea
               id="maintenance-message-template"
               rows={3}
               value={template}
-              aria-describedby="maintenance-message-template-help"
-              className={hasSubmitted && error != null ? 'border-destructive' : ''}
+              invalid={hasSubmitted && error != null}
               onChange={(e) => {
                 setValues({ template: e.target.value });
                 mutation.reset();
               }}
             />
-            <p id="maintenance-message-template-help" className="text-xs text-muted-foreground">
-              {t('settings.maintenanceMessage.templateHelp', { placeholders: PLACEHOLDERS })}
-            </p>
-            {hasSubmitted && error != null && <p className="text-sm text-destructive">{error}</p>}
-          </div>
+          </FormField>
           <div className="flex items-center gap-3">
             <SaveButton isPending={mutation.isPending} disabled={!hasUnsavedChanges} />
             {hasUnsavedChanges && (
@@ -102,9 +99,7 @@ export function MaintenanceMessageSettings({ settings }: Props): React.JSX.Eleme
             )}
             {mutation.isSuccess && !hasUnsavedChanges && <SavedMessage />}
           </div>
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && <SaveError error={mutation.error} />}
         </form>
       </CardContent>
     </Card>

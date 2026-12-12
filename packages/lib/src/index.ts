@@ -36,9 +36,6 @@ export type { DomainEvent, EventHandler, EventPersistence, EventBus } from './ev
 export { generateId, ID_PREFIXES } from './id.js';
 export type { EntityType } from './id.js';
 
-export { container, injectable, inject, singleton, resetContainer } from './container.js';
-export type { DependencyContainer } from './container.js';
-
 export {
   DEFAULT_TIMEZONE,
   formatDateTime,
@@ -673,10 +670,21 @@ export {
   FLEET_MANAGER_DEFAULTS,
   withinFleetUserPermissions,
   fleetUserPermissionsOutside,
+  FINANCE_DEFAULTS,
+  FINANCE_ALLOWED,
+  financeRolePermissionsOutside,
+  withinFinanceRolePermissions,
+  STATION_DATA_REPORT_TYPES,
+  roleCeilings,
+  ceilingsReachSiteSettings,
+  ceilingsReachStationData,
+  reportTypeWithinCeilings,
 } from './permissions.js';
 export {
   USER_ACCESS_SCOPES,
   FLEET_MANAGER_ROLE_NAME,
+  FINANCE_ROLE_NAME,
+  requiresAllSites,
   accessScopeForRole,
   isUserAccessScope,
 } from './user-access-scope.js';
@@ -923,6 +931,18 @@ export {
   parseInvoiceDiscountRule,
 } from './invoice-discount.js';
 export type { DiscountableLine, DiscountedLine, InvoiceDiscountRule } from './invoice-discount.js';
+export {
+  INVOICE_PAYMENT_STATES,
+  RECEIVED_PAYMENT_METHODS,
+  RECORDABLE_PAYMENT_METHODS,
+  invoicePaymentState,
+} from './invoice-payment-state.js';
+export type {
+  InvoicePaymentState,
+  InvoicePaymentStateInput,
+  InvoicePaymentStateResult,
+  ReceivedPaymentMethod,
+} from './invoice-payment-state.js';
 export {
   COMPANY_BANK_ACCOUNT_HOLDER_KEY,
   COMPANY_IBAN_KEY,

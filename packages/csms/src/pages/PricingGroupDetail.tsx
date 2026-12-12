@@ -5,7 +5,7 @@ import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -18,6 +18,7 @@ import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import type { PricingGroup } from '@/lib/types';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
 
 export function PricingGroupDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -39,20 +40,16 @@ export function PricingGroupDetail(): React.JSX.Element {
   }
 
   if (group == null) {
-    return <p className="text-sm text-destructive">{t('pricing.groupDetails')}</p>;
+    return <FieldError>{t('pricing.groupDetails')}</FieldError>;
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/pricing" />
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold md:text-3xl wrap-anywhere">{group.name}</h1>
-          <CopyableId id={group.id} />
-        </div>
-        <EntityNavButtons resource="pricing-groups" basePath="/pricing" currentId={id} />
-      </div>
-
+    <DetailPage
+      backTo="/pricing"
+      title={group.name}
+      subtitle={<CopyableId id={group.id} />}
+      nav={<EntityNavButtons resource="pricing-groups" basePath="/pricing" currentId={id} />}
+    >
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -83,6 +80,6 @@ export function PricingGroupDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="pricing_group" entityId={id ?? ''} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

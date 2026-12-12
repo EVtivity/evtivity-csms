@@ -31,6 +31,7 @@ import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { api } from '@/lib/api';
 import { FLEET_INVITATIONS_QUERY_KEY } from '@/lib/fleet-invitations';
 import type { FleetInvitationView } from '@/lib/fleet-invitations';
+import { CountBadge } from '@/components/ui/count-badge';
 
 interface RowProps {
   icon: React.ReactNode;
@@ -56,14 +57,7 @@ function Row({ icon, title, to, divider, count }: RowProps): React.JSX.Element {
     >
       <span className="text-muted-foreground">{icon}</span>
       <span className="flex-1 text-sm font-medium">{title}</span>
-      {count != null && count > 0 && (
-        <span
-          data-testid="account-row-count"
-          className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground"
-        >
-          {count}
-        </span>
-      )}
+      {count != null && <CountBadge count={count} tone="count" testId="account-row-count" />}
       <ChevronRight className="h-4 w-4 text-muted-foreground" />
     </button>
   );

@@ -53,6 +53,8 @@ describe('report labels', () => {
       labels.utilization,
       labels.stationHealth,
       labels.sustainability,
+      labels.tariffUsage,
+      labels.finance,
     ];
     for (const report of reports) {
       for (const name of Object.values(report.sheets)) {

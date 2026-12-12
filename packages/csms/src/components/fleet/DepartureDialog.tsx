@@ -4,11 +4,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
-import { Label } from '@/components/ui/label';
 import { SaveButton } from '@/components/save-button';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
@@ -41,6 +39,9 @@ import {
   type DepotSite,
   type FleetVehicleOption,
 } from './departure-types';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const MIN_AHEAD_MS = 5 * 60_000;
 const MAX_AHEAD_MS = 30 * 86_400_000;
@@ -214,15 +215,17 @@ function DepartureForm({
     <form onSubmit={handleSubmit} noValidate className="grid gap-4">
       {departure == null ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-          <div className="grid gap-2">
-            <Label htmlFor="departure-vehicle">{t('fleets.departures.vehicle')}</Label>
+          <FormField
+            id="departure-vehicle"
+            label={t('fleets.departures.vehicle')}
+            error={shown('vehicle') != null ? shown('vehicle') : undefined}
+          >
             <Select
               id="departure-vehicle"
               value={vehicleId}
               onChange={(e) => {
                 setVehicleId(e.target.value);
               }}
-              className={shown('vehicle') != null ? 'border-destructive' : ''}
             >
               <option value="">{t('fleets.departures.selectVehicle')}</option>
               {vehicles.map((v) => (
@@ -231,12 +234,12 @@ function DepartureForm({
                 </option>
               ))}
             </Select>
-            {shown('vehicle') != null && (
-              <p className="text-sm text-destructive">{shown('vehicle')}</p>
-            )}
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="departure-site">{t('fleets.departures.depot')}</Label>
+          </FormField>
+          <FormField
+            id="departure-site"
+            label={t('fleets.departures.depot')}
+            error={shown('site') != null ? shown('site') : undefined}
+          >
             <SiteCombobox
               id="departure-site"
               value={siteId}
@@ -247,8 +250,7 @@ function DepartureForm({
                 setPickedTimezone(site?.timezone ?? null);
               }}
             />
-            {shown('site') != null && <p className="text-sm text-destructive">{shown('site')}</p>}
-          </div>
+          </FormField>
         </div>
       ) : (
         <p className="text-sm">
@@ -258,8 +260,7 @@ function DepartureForm({
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor="departure-date">{t('fleets.departures.departureDate')}</Label>
+        <FormField id="departure-date" label={t('fleets.departures.departureDate')}>
           <DateInput
             id="departure-date"
             value={date}
@@ -268,9 +269,8 @@ function DepartureForm({
             }}
             invalid={shown('when') != null}
           />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="departure-time">{t('fleets.departures.departureTime')}</Label>
+        </FormField>
+        <FormField id="departure-time" label={t('fleets.departures.departureTime')}>
           <TimeInput
             id="departure-time"
             value={time}
@@ -278,16 +278,15 @@ function DepartureForm({
             allowEmpty={false}
             invalid={shown('when') != null}
           />
-        </div>
+        </FormField>
       </div>
       <p className="text-xs text-muted-foreground">
         {t('fleets.departures.depotTimeZone', { timezone: timezone ?? 'UTC' })}
       </p>
-      {shown('when') != null && <p className="text-sm text-destructive">{shown('when')}</p>}
+      {shown('when') != null && <FieldError>{shown('when')}</FieldError>}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor="departure-arrival-date">{t('fleets.departures.arrivalDate')}</Label>
+        <FormField id="departure-arrival-date" label={t('fleets.departures.arrivalDate')}>
           <DateInput
             id="departure-arrival-date"
             value={arrivalDate}
@@ -296,18 +295,16 @@ function DepartureForm({
             }}
             invalid={shown('arrival') != null}
           />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="departure-arrival-time">{t('fleets.departures.arrivalTime')}</Label>
+        </FormField>
+        <FormField id="departure-arrival-time" label={t('fleets.departures.arrivalTime')}>
           <TimeInput
             id="departure-arrival-time"
             value={arrivalTime}
             onChange={setArrivalTime}
             invalid={shown('arrival') != null}
           />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="departure-arrival-soc">{t('fleets.departures.arrivalSocPercent')}</Label>
+        </FormField>
+        <FormField id="departure-arrival-soc" label={t('fleets.departures.arrivalSocPercent')}>
           <Input
             id="departure-arrival-soc"
             type="number"
@@ -316,15 +313,13 @@ function DepartureForm({
             onChange={(e) => {
               setArrivalSoc(e.target.value);
             }}
-            className={shown('arrivalSoc') != null ? 'border-destructive' : ''}
+            invalid={shown('arrivalSoc') != null}
           />
-        </div>
+        </FormField>
       </div>
       <p className="text-xs text-muted-foreground">{t('fleets.departures.arrivalHelp')}</p>
-      {shown('arrival') != null && <p className="text-sm text-destructive">{shown('arrival')}</p>}
-      {shown('arrivalSoc') != null && (
-        <p className="text-sm text-destructive">{shown('arrivalSoc')}</p>
-      )}
+      {shown('arrival') != null && <FieldError>{shown('arrival')}</FieldError>}
+      {shown('arrivalSoc') != null && <FieldError>{shown('arrivalSoc')}</FieldError>}
 
       <TargetFields
         idPrefix="departure"
@@ -335,15 +330,11 @@ function DepartureForm({
       />
 
       {mutation.isError && (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(mutation.error, t, 'fleets.departures.saveFailed')}
-        </p>
+        <SaveError>{getErrorMessage(mutation.error, t, 'fleets.departures.saveFailed')}</SaveError>
       )}
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
+        <CancelButton onClick={onDone} />
         {departure != null ? (
           <SaveButton isPending={mutation.isPending} />
         ) : (

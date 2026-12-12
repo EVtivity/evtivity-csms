@@ -6,13 +6,14 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { AlertTriangle } from 'lucide-react';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
 import { RecalculateElectricityCostAction } from '@/components/ElectricityCostNotices';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { StationIdCombobox } from '@/components/station-id-combobox';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
 import {
@@ -22,7 +23,7 @@ import {
 } from '@/components/SessionsTable';
 import type { Session, SessionSortKey } from '@/components/SessionsTable';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -114,10 +115,7 @@ export function Sessions(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold">{t('sessions.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('sessions.subtitle')}</p>
-      </div>
+      <ListPageHeader title={t('sessions.title')} subtitle={t('sessions.subtitle')} />
 
       {(() => {
         const searchInput = (
@@ -130,8 +128,7 @@ export function Sessions(): React.JSX.Element {
         );
         const filters = (
           <>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sites.title')}</Label>
+            <FormField id="field-sites-title" label={t('sites.title')} as="custom">
               <SiteCombobox
                 aria-label={t('sites.title')}
                 value={filterSiteId}
@@ -140,9 +137,8 @@ export function Sessions(): React.JSX.Element {
                   setFilters({ siteId: id, stationId: '' });
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('stations.title')}</Label>
+            </FormField>
+            <FormField id="field-stations-title" label={t('stations.title')} as="custom">
               <StationIdCombobox
                 aria-label={t('stations.title')}
                 value={filterStationId}
@@ -152,9 +148,8 @@ export function Sessions(): React.JSX.Element {
                   setFilters({ stationId: id });
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('common.status')}</Label>
+            </FormField>
+            <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
                 value={filterStatus}
@@ -170,9 +165,12 @@ export function Sessions(): React.JSX.Element {
                 <option value="faulted">{t('status.faulted')}</option>
                 <option value="manual_billing">{t('sessions.manualBilling')}</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sessions.electricityCost')}</Label>
+            </FormField>
+            <FormField
+              id="field-sessions-electricity-cost"
+              label={t('sessions.electricityCost')}
+              as="custom"
+            >
               <Select
                 aria-label={t('sessions.electricityCost')}
                 value={filterCostMissing ? 'missing' : ''}
@@ -183,7 +181,7 @@ export function Sessions(): React.JSX.Element {
                 <option value="">{t('sessions.electricityCostAll')}</option>
                 <option value="missing">{t('sessions.electricityCostMissing')}</option>
               </Select>
-            </div>
+            </FormField>
           </>
         );
         const activeFilterCount =
@@ -202,28 +200,17 @@ export function Sessions(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 md:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setFilters({ siteId: '', stationId: '', status: '', costMissing: '' });
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-                {columnsToggle}
-              </div>
-              <div className="hidden items-end gap-4 md:flex">
-                <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('sessions.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-                {columnsToggle}
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('sessions.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setFilters({ siteId: '', stationId: '', status: '', costMissing: '' });
+                }}
+                columns={columnsToggle}
+                gridClassName="md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5"
+              />
             </CardContent>
           </Card>
         );

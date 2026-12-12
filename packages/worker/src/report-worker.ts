@@ -11,6 +11,7 @@ import {
   reportJobId,
 } from '@evtivity/services/report.service';
 import { QUEUE_NAMES } from './queues.js';
+import { loadInvoiceStorage } from './lib/invoice-storage.js';
 import { logJobStarted, logJobCompleted, logJobFailed } from './job-logger.js';
 
 const log = createLogger('report-worker');
@@ -73,7 +74,8 @@ export function createReportWorker(connection: ConnectionOptions): Worker {
       const logId = await logJobStarted(job.name, QUEUE_NAMES.REPORTS);
       const startTime = Date.now();
       try {
-        await generateReport(job.data.reportId);
+        // The invoice PDF report reads the stored invoice PDFs from object storage.
+        await generateReport(job.data.reportId, { loadStorage: loadInvoiceStorage });
         await logJobCompleted(logId, Date.now() - startTime);
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : 'Unknown error';

@@ -12,17 +12,25 @@ import type { UserAccess } from '../../lib/fleet-scope.js';
  *     (await import('./helpers/fleet-scope-mock.js')).fleetScopeMock(),
  *   );
  *
- * Every user has the sites scope unless `setMockUserAccess` names it a fleet user.
+ * Every user has the sites scope unless `setMockUserAccess` names it a fleet user,
+ * and no user has the Finance Manager role unless `setMockFinanceUser` names it.
  */
 let accessByUser = new Map<string, UserAccess>();
+let financeUsers = new Set<string>();
 
 export function setMockUserAccess(userId: string, access: UserAccess): void {
   accessByUser.set(userId, access);
 }
 
-/** Resets the mock: every user has the sites scope. */
+/** Names a user of the Finance Manager role. */
+export function setMockFinanceUser(userId: string): void {
+  financeUsers.add(userId);
+}
+
+/** Resets the mock: every user has the sites scope and no Finance Manager role. */
 export function resetFleetScopeMock(): void {
   accessByUser = new Map();
+  financeUsers = new Set();
 }
 
 function accessOf(userId: string): UserAccess {
@@ -46,6 +54,8 @@ export async function fleetScopeMock(): Promise<Record<string, unknown>> {
       );
     }),
     clearFleetScopeCacheLocal: vi.fn(),
+    isFinanceUser: vi.fn((userId: string) => Promise.resolve(financeUsers.has(userId))),
+    clearFinanceRoleCacheLocal: vi.fn(),
     requireFleetAccess: vi.fn(
       async (
         request: { user: { userId: string } },

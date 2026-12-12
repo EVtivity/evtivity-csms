@@ -4,15 +4,13 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Car, Trash2 } from 'lucide-react';
+import { Car } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
-import { Toggle } from '@/components/ui/toggle';
 import { api, ApiError } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
@@ -22,6 +20,10 @@ import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { isVehicleBodyType, isVehicleColor } from '@evtivity/lib/vehicle-appearance';
 import { VehicleAppearanceSelects, type VehicleAppearance } from './VehicleAppearanceSelects';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const CURRENT_YEAR = new Date().getFullYear();
 // Reasonable EV window: current model year + next year (manufacturers preview
@@ -218,16 +220,12 @@ export function AccountVehicles(): React.JSX.Element {
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {v.year != null && v.year !== '' && <Badge variant="outline">{v.year}</Badge>}
-                    <Button
-                      variant="ghost"
-                      size="icon"
+                    <RemoveIconButton
+                      title={t('vehicles.delete')}
                       onClick={() => {
                         setPendingDeleteId(v.id);
                       }}
-                      aria-label={t('vehicles.delete')}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
+                    />
                   </div>
                 </div>
                 <VehicleAppearanceSelects
@@ -242,54 +240,45 @@ export function AccountVehicles(): React.JSX.Element {
                   }}
                 />
                 {hasId && (
-                  <dl className="space-y-1 text-xs">
+                  <DescriptionList className="space-y-1 text-xs">
                     {v.vin != null && (
-                      <div className="flex gap-2">
-                        <dt className="text-muted-foreground">{t('vehicles.vin')}</dt>
-                        <dd className="font-mono">{v.vin}</dd>
-                      </div>
+                      <DescriptionItem label={t('vehicles.vin')} valueClassName="font-mono">
+                        {v.vin}
+                      </DescriptionItem>
                     )}
                     {v.evccid != null && (
-                      <div className="flex gap-2">
-                        <dt className="text-muted-foreground">{t('vehicles.evccid')}</dt>
-                        <dd className="font-mono">{formatVehicleId(v.evccid)}</dd>
-                      </div>
+                      <DescriptionItem label={t('vehicles.evccid')} valueClassName="font-mono">
+                        {formatVehicleId(v.evccid)}
+                      </DescriptionItem>
                     )}
                     {v.lastSeen != null && (
-                      <div className="flex gap-2">
-                        <dt className="text-muted-foreground">{t('vehicles.lastSeen')}</dt>
-                        <dd>
-                          {t('vehicles.lastSeenValue', {
-                            station: v.lastSeen.stationId,
-                            time: formatDate(v.lastSeen.at, timezone),
-                          })}
-                        </dd>
-                      </div>
+                      <DescriptionItem label={t('vehicles.lastSeen')} valueClassName="font-normal">
+                        {t('vehicles.lastSeenValue', {
+                          station: v.lastSeen.stationId,
+                          time: formatDate(v.lastSeen.at, timezone),
+                        })}
+                      </DescriptionItem>
                     )}
-                  </dl>
+                  </DescriptionList>
                 )}
                 {showAutocharge && (
-                  <div className="flex items-center justify-between gap-3 rounded-md border p-3">
-                    <div className="space-y-0.5">
-                      <p className="text-sm font-medium">{t('vehicles.autocharge')}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {v.autochargeBlocked === true
-                          ? t('vehicles.autochargeBlocked')
-                          : t('vehicles.autochargeHelp')}
-                      </p>
-                    </div>
-                    <Toggle
-                      aria-label={t('vehicles.autochargeFor', { vehicle: label })}
-                      checked={v.autochargeEnabled === true}
-                      disabled={
-                        autochargeMutation.isPending ||
-                        (v.autochargeBlocked === true && v.autochargeEnabled !== true)
-                      }
-                      onCheckedChange={(checked) => {
-                        autochargeMutation.mutate({ id: v.id, enabled: checked });
-                      }}
-                    />
-                  </div>
+                  <SettingToggleRow
+                    label={t('vehicles.autocharge')}
+                    description={
+                      v.autochargeBlocked === true
+                        ? t('vehicles.autochargeBlocked')
+                        : t('vehicles.autochargeHelp')
+                    }
+                    aria-label={t('vehicles.autochargeFor', { vehicle: label })}
+                    checked={v.autochargeEnabled === true}
+                    disabled={
+                      autochargeMutation.isPending ||
+                      (v.autochargeBlocked === true && v.autochargeEnabled !== true)
+                    }
+                    onCheckedChange={(checked) => {
+                      autochargeMutation.mutate({ id: v.id, enabled: checked });
+                    }}
+                  />
                 )}
               </CardContent>
             </Card>
@@ -356,7 +345,7 @@ export function AccountVehicles(): React.JSX.Element {
             options={YEAR_OPTIONS}
             inputMode="numeric"
             maxLength={4}
-            className={hasSubmitted && yearError ? 'border-destructive' : ''}
+            invalid={hasSubmitted && yearError}
           />
         </div>
 
@@ -368,10 +357,8 @@ export function AccountVehicles(): React.JSX.Element {
           }}
         />
 
-        {hasSubmitted && yearError && (
-          <p className="text-sm text-destructive">{t('vehicles.yearFormat')}</p>
-        )}
-        {submitError != null && <p className="text-sm text-destructive">{submitError}</p>}
+        {hasSubmitted && yearError && <FieldError>{t('vehicles.yearFormat')}</FieldError>}
+        {submitError != null && <SaveError>{submitError}</SaveError>}
 
         <CreateButton
           type="submit"

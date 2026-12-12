@@ -4,6 +4,7 @@
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Calendar } from 'lucide-react';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -17,9 +18,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { TableSkeleton } from '@/components/TableSkeleton';
 import { Pagination } from '@/components/ui/pagination';
-import { ErrorState } from '@/components/ui/content-state';
+import { ErrorState, LoadingState, EmptyState } from '@/components/ui/content-state';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -47,31 +47,31 @@ export function Pricing(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl font-bold md:text-3xl">{t('pricing.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('pricing.subtitle')}</p>
-        </div>
-        <div className="flex flex-col gap-2 *:w-full sm:flex-row sm:items-center sm:*:w-auto">
-          <Button
-            variant="outline"
-            onClick={() => {
-              void navigate('/pricing/holidays');
-            }}
-          >
-            <Calendar className="h-4 w-4" />
-            {t('pricing.manageHolidays')}
-          </Button>
-          {canWrite && (
-            <CreateButton
-              label={t('pricing.createPricingGroup')}
+      <ListPageHeader
+        title={t('pricing.title')}
+        subtitle={t('pricing.subtitle')}
+        actions={
+          <>
+            <Button
+              variant="outline"
               onClick={() => {
-                void navigate('/pricing/new');
+                void navigate('/pricing/holidays');
               }}
-            />
-          )}
-        </div>
-      </div>
+            >
+              <Calendar className="h-4 w-4" />
+              {t('pricing.manageHolidays')}
+            </Button>
+            {canWrite && (
+              <CreateButton
+                label={t('pricing.createPricingGroup')}
+                onClick={() => {
+                  void navigate('/pricing/new');
+                }}
+              />
+            )}
+          </>
+        }
+      />
 
       <Card>
         <CardContent className="p-4">
@@ -86,14 +86,12 @@ export function Pricing(): React.JSX.Element {
 
       <Card>
         <CardContent className="overflow-x-auto p-4">
-          {isLoading && <TableSkeleton columns={4} rows={5} />}
+          {isLoading && <LoadingState />}
 
           {isError && <ErrorState onRetry={refetch} />}
 
           {filtered != null && filtered.length === 0 && (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('pricing.noTariffsFound')}
-            </p>
+            <EmptyState>{t('pricing.noTariffsFound')}</EmptyState>
           )}
 
           {filtered != null && filtered.length > 0 && (

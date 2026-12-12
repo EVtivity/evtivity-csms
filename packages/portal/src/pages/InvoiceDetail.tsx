@@ -26,15 +26,7 @@ import {
   lineListNet,
 } from '@/lib/invoices';
 import type { PortalInvoiceDetail } from '@/lib/invoices';
-
-function Row({ label, value }: { label: string; value: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="flex justify-between gap-4 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right font-medium">{value}</span>
-    </div>
-  );
-}
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 /** One of the driver's invoices or credit notes (GET /v1/portal/invoices/:id) with its PDF. */
 export function InvoiceDetail(): React.JSX.Element {
@@ -116,19 +108,24 @@ export function InvoiceDetail(): React.JSX.Element {
             </p>
           )}
           {invoice.periodStart != null && invoice.periodEnd != null && (
-            <Row
+            <DescriptionItem
               label={t('invoices.period')}
-              value={`${formatDay(invoice.periodStart)} - ${formatDay(invoice.periodEnd)}`}
-            />
+            >{`${formatDay(invoice.periodStart)} - ${formatDay(invoice.periodEnd)}`}</DescriptionItem>
           )}
           {invoice.issuedAt != null && (
-            <Row label={t('invoices.issued')} value={formatDay(invoice.issuedAt, timezone)} />
+            <DescriptionItem label={t('invoices.issued')}>
+              {formatDay(invoice.issuedAt, timezone)}
+            </DescriptionItem>
           )}
           {invoice.dueAt != null && invoice.status === 'issued' && (
-            <Row label={t('invoices.due')} value={formatDay(invoice.dueAt, timezone)} />
+            <DescriptionItem label={t('invoices.due')}>
+              {formatDay(invoice.dueAt, timezone)}
+            </DescriptionItem>
           )}
           {invoice.paidAt != null && (
-            <Row label={t('invoices.paidOn')} value={formatDay(invoice.paidAt, timezone)} />
+            <DescriptionItem label={t('invoices.paidOn')}>
+              {formatDay(invoice.paidAt, timezone)}
+            </DescriptionItem>
           )}
           {invoice.creditedInvoice != null && (
             <p className="text-sm">
@@ -151,7 +148,7 @@ export function InvoiceDetail(): React.JSX.Element {
             </p>
           )}
           {invoice.creditReason != null && invoice.creditReason !== '' && (
-            <Row label={t('invoices.reason')} value={invoice.creditReason} />
+            <DescriptionItem label={t('invoices.reason')}>{invoice.creditReason}</DescriptionItem>
           )}
           <DownloadButton
             label={t('invoices.downloadPdf')}
@@ -236,35 +233,32 @@ export function InvoiceDetail(): React.JSX.Element {
               </div>
             ))}
           </div>
-          <div className="space-y-2 border-t border-border pt-3">
+          <DescriptionList className="space-y-2 border-t border-border pt-3">
             {discountTotals != null && (
               <>
-                <Row
-                  label={t('invoices.listSubtotal')}
-                  value={formatCents(discountTotals.listSubtotalCents, invoice.currency)}
-                />
-                <Row
-                  label={t('invoices.discountsTotal')}
-                  value={formatCents(-discountTotals.discountsTotalCents, invoice.currency)}
-                />
+                <DescriptionItem label={t('invoices.listSubtotal')}>
+                  {formatCents(discountTotals.listSubtotalCents, invoice.currency)}
+                </DescriptionItem>
+                <DescriptionItem label={t('invoices.discountsTotal')}>
+                  {formatCents(-discountTotals.discountsTotalCents, invoice.currency)}
+                </DescriptionItem>
               </>
             )}
-            <Row
-              label={t('invoices.net')}
-              value={formatCents(invoice.subtotalCents, invoice.currency)}
-            />
+            <DescriptionItem label={t('invoices.net')}>
+              {formatCents(invoice.subtotalCents, invoice.currency)}
+            </DescriptionItem>
             {invoice.taxBreakdown.map((tax) => (
-              <Row
+              <DescriptionItem
                 key={tax.taxRate}
                 label={t('sessionDetail.taxAdded', { rate: formatTaxPercent(tax.taxRate) })}
-                value={formatCents(tax.taxCents, invoice.currency)}
-              />
+              >
+                {formatCents(tax.taxCents, invoice.currency)}
+              </DescriptionItem>
             ))}
-            <Row
-              label={t('invoices.total')}
-              value={formatCents(invoice.totalCents, invoice.currency)}
-            />
-          </div>
+            <DescriptionItem label={t('invoices.total')}>
+              {formatCents(invoice.totalCents, invoice.currency)}
+            </DescriptionItem>
+          </DescriptionList>
         </CardContent>
       </Card>
     </div>

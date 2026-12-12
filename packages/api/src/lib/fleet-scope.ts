@@ -4,8 +4,9 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { SQL } from 'drizzle-orm';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { chargingSessions, db, userFleetAssignments, users } from '@evtivity/database';
+import { chargingSessions, db, roles, userFleetAssignments, users } from '@evtivity/database';
 import type { UserAccessScope } from '@evtivity/lib/user-access-scope';
+import { FINANCE_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 
 /**
  * What a CSMS user reaches: its sites (all sites or its assigned sites, see
@@ -48,6 +49,33 @@ export async function getUserAccessScope(userId: string): Promise<UserAccess> {
 /** Drop the cached access scope of a user in this process only. */
 export function clearFleetScopeCacheLocal(userId: string): void {
   cache.delete(userId);
+  financeRoleCache.delete(userId);
+}
+
+const financeRoleCache = new Map<string, { financeRole: boolean; expiresAt: number }>();
+
+/**
+ * Whether the user holds the Finance Manager role, whose permissions are cut
+ * to the finance allow-list (safety spec I8). Cached 60 s per user, dropped
+ * with the permission cache (every role change invalidates it) and the access
+ * scope cache. A missing user is not one.
+ */
+export async function isFinanceUser(userId: string): Promise<boolean> {
+  const cached = financeRoleCache.get(userId);
+  if (cached != null && cached.expiresAt > Date.now()) return cached.financeRole;
+  const [row] = await db
+    .select({ roleName: roles.name })
+    .from(users)
+    .innerJoin(roles, eq(roles.id, users.roleId))
+    .where(eq(users.id, userId));
+  const financeRole = row?.roleName === FINANCE_ROLE_NAME;
+  financeRoleCache.set(userId, { financeRole, expiresAt: Date.now() + CACHE_TTL_MS });
+  return financeRole;
+}
+
+/** Drop the cached Finance Manager flag of a user in this process only. */
+export function clearFinanceRoleCacheLocal(userId: string): void {
+  financeRoleCache.delete(userId);
 }
 
 /** Whether the user reaches only its assigned fleets. */

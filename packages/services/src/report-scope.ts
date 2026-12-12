@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, sql, type AnyColumn, type SQL } from 'drizzle-orm';
-import { db, users, userPermissions, userSiteAssignments } from '@evtivity/database';
-import { hasPermission } from '@evtivity/lib';
+import { db, roles, users, userPermissions, userSiteAssignments } from '@evtivity/database';
+import { hasPermission, reportTypeWithinCeilings, roleCeilings } from '@evtivity/lib';
+import { FINANCE_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 
 /**
  * The sites a report covers. null: every site, unsited stations included (an
@@ -104,24 +105,28 @@ export type ScheduleSkipReason =
   | 'creator_missing'
   | 'creator_inactive'
   | 'creator_lacks_reports_read'
-  | 'creator_lacks_report_permission';
+  | 'creator_lacks_report_permission'
+  | 'creator_role_excludes_report';
 
 /**
  * Whether a schedule's creator may still receive the report: an active user
  * holding reports:read and the report type's own permissions
  * (`requiredPermissions`, for example payments:read for revenue). A schedule
  * runs with its creator's access, so a schedule without a creator, or one
- * whose creator was deactivated or lost a needed permission, does not run.
- * Null when it may run.
+ * whose creator was deactivated or lost a needed permission, does not run, nor
+ * one whose report type the creator's role ceiling excludes (`reportType`: a
+ * Finance Manager gets no station data report). Null when it may run.
  */
 export async function scheduleSkipReason(
   createdById: string | null,
   requiredPermissions: readonly string[] = [],
+  reportType?: string,
 ): Promise<ScheduleSkipReason | null> {
   if (createdById == null) return 'no_creator';
   const [user] = await db
-    .select({ isActive: users.isActive })
+    .select({ isActive: users.isActive, accessScope: users.accessScope, roleName: roles.name })
     .from(users)
+    .leftJoin(roles, eq(roles.id, users.roleId))
     .where(eq(users.id, createdById));
   if (user == null) return 'creator_missing';
   if (!user.isActive) return 'creator_inactive';
@@ -131,9 +136,17 @@ export async function scheduleSkipReason(
     .where(eq(userPermissions.userId, createdById));
   const permissions = rows.map((row) => row.permission);
   if (!hasPermission(permissions, 'reports:read')) return 'creator_lacks_reports_read';
-  return requiredPermissions.every((p) => hasPermission(permissions, p))
-    ? null
-    : 'creator_lacks_report_permission';
+  if (!requiredPermissions.every((p) => hasPermission(permissions, p))) {
+    return 'creator_lacks_report_permission';
+  }
+  const ceilings = roleCeilings({
+    fleetUser: user.accessScope === 'fleets',
+    financeRole: user.roleName === FINANCE_ROLE_NAME,
+  });
+  if (reportType != null && !reportTypeWithinCeilings(reportType, ceilings)) {
+    return 'creator_role_excludes_report';
+  }
+  return null;
 }
 
 /**

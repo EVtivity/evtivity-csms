@@ -1,0 +1,225 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { randomUuidV4 } from '@evtivity/lib/uuid';
+import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DecimalInput } from '@/components/ui/decimal-input';
+import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { useToast } from '@/components/ui/toast';
+import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { formatCents } from '@/lib/formatting';
+import { RECORDABLE_PAYMENT_METHODS } from '@/components/invoices/payment-labels';
+import { FormField } from '@/components/ui/form-field';
+
+const REFERENCE_MAX = 200;
+const NOTE_MAX = 500;
+const MAX_CENTS = 2_147_483_647;
+
+export interface RecordPaymentInvoice {
+  id: string;
+  currency: string;
+  outstandingCents: number;
+  driverId: string | null;
+  fleetId?: string | null;
+  memberBilled?: boolean;
+}
+
+interface RecordPaymentDialogProps {
+  invoice: RecordPaymentInvoice;
+  onOpenChange: (open: boolean) => void;
+}
+
+/** A Date as a `DateTimeInput` value (`YYYY-MM-DDTHH:mm`) in the browser time zone. */
+export function toDatetimeLocal(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Records money that arrived for one invoice and assigns it there. The part
+ * above what the invoice still owes stays on the payment as credit. Mount it
+ * only while open: each opening is one submission with its own request id, and
+ * a retry after a failure sends the same id, so the payment is recorded once.
+ */
+export function RecordPaymentDialog({
+  invoice,
+  onOpenChange,
+}: RecordPaymentDialogProps): React.JSX.Element {
+  const { t } = useTranslation();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [requestId] = useState(() => randomUuidV4());
+  const [amount, setAmount] = useState(() =>
+    centsToMajorInput(Math.max(invoice.outstandingCents, 0)),
+  );
+  const [receivedAt, setReceivedAt] = useState(() => toDatetimeLocal(new Date()));
+  const [method, setMethod] = useState<string>('bank_transfer');
+  const [reference, setReference] = useState('');
+  const [note, setNote] = useState('');
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+
+  // Null for an empty or unreadable amount; parsed from the text, so no float rounding.
+  const amountCents = parseMajorInputToCents(amount);
+
+  function getValidationErrors(): Record<string, string> {
+    const errors: Record<string, string> = {};
+    if (amount === '') errors['amount'] = t('validation.required');
+    else if (amountCents == null || amountCents < 1) {
+      errors['amount'] = t('validation.min', { min: formatCents(1, invoice.currency) });
+    } else if (amountCents > MAX_CENTS) errors['amount'] = t('validation.invalidNumber');
+    if (receivedAt === '' || Number.isNaN(new Date(receivedAt).getTime())) {
+      errors['receivedAt'] = t('validation.required');
+    }
+    if (reference.trim().length > REFERENCE_MAX) {
+      errors['reference'] = t('validation.maxLength', { max: REFERENCE_MAX });
+    }
+    if (note.trim().length > NOTE_MAX) {
+      errors['note'] = t('validation.maxLength', { max: NOTE_MAX });
+    }
+    return errors;
+  }
+  const errors = getValidationErrors();
+
+  // A fleet invoice is paid by the fleet; a driver or member invoice by its driver.
+  const payer =
+    invoice.fleetId != null && invoice.memberBilled !== true
+      ? { payerFleetId: invoice.fleetId }
+      : invoice.driverId != null
+        ? { payerDriverId: invoice.driverId }
+        : {};
+
+  const mutation = useMutation({
+    mutationFn: (cents: number) => {
+      const trimmedReference = reference.trim();
+      const trimmedNote = note.trim();
+      return api.post('/v1/received-payments', {
+        requestId,
+        amountCents: cents,
+        currency: invoice.currency,
+        receivedAt: new Date(receivedAt).toISOString(),
+        method,
+        ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
+        ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
+        ...payer,
+        allocations: [
+          { invoiceId: invoice.id, amountCents: Math.min(cents, invoice.outstandingCents) },
+        ],
+      });
+    },
+    onSuccess: () => {
+      toast({ variant: 'success', title: t('invoices.recordPaymentSuccess') });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      void queryClient.invalidateQueries({ queryKey: ['received-payments'] });
+      void queryClient.invalidateQueries({ queryKey: ['finance'] });
+      if (invoice.driverId != null) {
+        void queryClient.invalidateQueries({ queryKey: ['drivers', invoice.driverId, 'invoices'] });
+      }
+      onOpenChange(false);
+    },
+    onError: (err: unknown) => {
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+    },
+  });
+
+  const overpaid = amountCents != null && amountCents > invoice.outstandingCents;
+
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={onOpenChange}
+      variant="default"
+      asForm
+      title={t('invoices.recordPayment')}
+      description={t('invoices.recordPaymentDescription', {
+        amount: formatCents(invoice.outstandingCents, invoice.currency),
+      })}
+      confirmLabel={t('invoices.recordPayment')}
+      isPending={mutation.isPending}
+      onConfirm={() => {
+        setHasSubmitted(true);
+        if (Object.keys(errors).length > 0 || amountCents == null || mutation.isPending) {
+          return false;
+        }
+        mutation.mutate(amountCents);
+        return false;
+      }}
+    >
+      <div className="space-y-4">
+        <FormField
+          id="record-payment-amount"
+          label={t('invoices.paymentAmount', { currency: invoice.currency })}
+          help={overpaid ? t('invoices.paymentAmountOverHelp') : t('invoices.paymentAmountHelp')}
+          error={hasSubmitted && errors['amount'] != null ? errors['amount'] : undefined}
+        >
+          <DecimalInput
+            id="record-payment-amount"
+            value={amount}
+            decimalScale={2}
+            onChange={setAmount}
+          />
+        </FormField>
+        <FormField
+          id="record-payment-date"
+          label={t('invoices.paymentDate')}
+          error={hasSubmitted && errors['receivedAt'] != null ? errors['receivedAt'] : undefined}
+        >
+          <DateTimeInput
+            id="record-payment-date"
+            value={receivedAt}
+            onChange={setReceivedAt}
+            invalid={hasSubmitted && errors['receivedAt'] != null}
+          />
+        </FormField>
+        <FormField id="record-payment-method" label={t('invoices.paymentMethod')}>
+          <Select
+            id="record-payment-method"
+            value={method}
+            onChange={(e) => {
+              setMethod(e.target.value);
+            }}
+          >
+            {RECORDABLE_PAYMENT_METHODS.map((value) => (
+              <option key={value} value={value}>
+                {t(`finance.paymentMethods.${value}`)}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <FormField
+          id="record-payment-reference"
+          label={t('invoices.paymentReference')}
+          error={hasSubmitted && errors['reference'] != null ? errors['reference'] : undefined}
+        >
+          <Input
+            id="record-payment-reference"
+            value={reference}
+            onChange={(e) => {
+              setReference(e.target.value);
+            }}
+          />
+        </FormField>
+        <FormField
+          id="record-payment-note"
+          label={t('invoices.paymentNote')}
+          error={hasSubmitted && errors['note'] != null ? errors['note'] : undefined}
+        >
+          <Textarea
+            id="record-payment-note"
+            value={note}
+            onChange={(e) => {
+              setNote(e.target.value);
+            }}
+          />
+        </FormField>
+      </div>
+    </ConfirmDialog>
+  );
+}

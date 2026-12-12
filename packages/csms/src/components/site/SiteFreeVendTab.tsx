@@ -5,14 +5,13 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Label } from '@/components/ui/label';
-import { Toggle } from '@/components/ui/toggle';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 interface Site {
   id: string;
@@ -56,26 +55,20 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
         title={t('sites.freeVend')}
         description={showDisabledNote ? t('sites.freeVendDisabledNote') : undefined}
       >
-        <div className="flex items-center justify-between">
-          <div className="grid gap-1">
-            <Label>{t('sites.freeVend')}</Label>
-            <p className="text-xs text-muted-foreground">{t('sites.freeVendDescription')}</p>
-          </div>
-          <Toggle
-            aria-label={t('sites.freeVend')}
-            size="lg"
-            checked={site.freeVendEnabled}
-            onCheckedChange={() => {
-              freeVendMutation.reset();
-              setConfirmOpen(true);
-            }}
-            disabled={!canWrite || freeVendMutation.isPending}
-          />
-        </div>
+        <SettingToggleRow
+          id="sites-free-vend"
+          confirm={false}
+          label={t('sites.freeVend')}
+          description={t('sites.freeVendDescription')}
+          checked={site.freeVendEnabled}
+          onCheckedChange={() => {
+            freeVendMutation.reset();
+            setConfirmOpen(true);
+          }}
+          disabled={!canWrite || freeVendMutation.isPending}
+        />
         {freeVendMutation.isError && !confirmOpen && (
-          <p className="mt-3 text-sm text-destructive">
-            {getErrorMessage(freeVendMutation.error, t)}
-          </p>
+          <SaveError error={freeVendMutation.error} className="mt-3" />
         )}
       </TabPanel>
 
@@ -94,9 +87,7 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
           return false;
         }}
       >
-        {freeVendMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(freeVendMutation.error, t)}</p>
-        )}
+        {freeVendMutation.isError && <SaveError error={freeVendMutation.error} />}
       </ConfirmDialog>
 
       {site.freeVendTemplateId21 != null && (

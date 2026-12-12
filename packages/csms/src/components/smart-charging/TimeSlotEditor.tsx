@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { TimeInput } from '@/components/ui/time-input';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import {
   Table,
   TableBody,
@@ -17,6 +15,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { offsetToWallClockHHMM, wallClockHHMMToOffset } from '@/lib/schedule-anchor';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { EmptyState } from '@/components/ui/content-state';
 
 export interface SchedulePeriod {
   startPeriod: number;
@@ -91,20 +91,22 @@ export function TimeSlotEditor({
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="text-base">{t('smartCharging.schedulePeriods')}</CardTitle>
-        <CreateButton
-          label={t('smartCharging.addTimeSlot')}
-          variant="outline"
-          size="sm"
-          onClick={addPeriod}
-        />
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        title={t('smartCharging.schedulePeriods')}
+        titleClassName="text-base"
+        actions={
+          <CreateButton
+            label={t('smartCharging.addTimeSlot')}
+            variant="outline"
+            size="sm"
+            onClick={addPeriod}
+          />
+        }
+      />
       <CardContent>
         {sorted.length === 0 ? (
-          <p className="text-center text-sm text-muted-foreground">
-            {t('smartCharging.noTemplates')}
-          </p>
+          <EmptyState>{t('smartCharging.noTemplates')}</EmptyState>
         ) : (
           <div className="overflow-x-auto">
             <Table>
@@ -157,17 +159,12 @@ export function TimeSlotEditor({
                       />
                     </TableCell>
                     <TableCell>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t('common.delete')}
+                      <RemoveIconButton
+                        title={t('common.delete')}
                         onClick={() => {
                           removePeriod(i);
                         }}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
+                      />
                     </TableCell>
                   </TableRow>
                 ))}

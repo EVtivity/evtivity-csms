@@ -15,7 +15,7 @@ import { DisableButton } from '@/components/disable-button';
 import { EditButton } from '@/components/edit-button';
 import { EnableButton } from '@/components/enable-button';
 import { RemoveButton } from '@/components/remove-button';
-import { DisabledWithReason } from '@/components/sim/DisabledWithReason';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { providerName, simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';

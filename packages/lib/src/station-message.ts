@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Intl.DurationFormat (formatStationElapsed) ships in Node 24 but not in the ES2022 lib.
+// Intl.DurationFormat (formatStationElapsed) ships in Node 24 and later but not in the ES2022 lib.
 /// <reference lib="es2025.intl" />
 
 import {

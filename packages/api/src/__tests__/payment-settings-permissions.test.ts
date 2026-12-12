@@ -38,7 +38,7 @@ import { registerAuth } from '../plugins/auth.js';
 import { paymentRoutes } from '../routes/payments.js';
 import { adyenSettingsRoutes } from '../routes/adyen-settings.js';
 import { paymentSettingsRoutes } from '../routes/payment-settings.js';
-import { setMockPermissions } from './helpers/rbac-permission-mock.js';
+import { setMockCeilings, setMockPermissions } from './helpers/rbac-permission-mock.js';
 
 const ROUTES = [
   ['GET', '/settings/stripe', 'settings.payment:read'],
@@ -79,11 +79,12 @@ describe('payment provider settings permissions', () => {
 
   beforeEach(() => {
     dbCall.mockClear();
+    setMockCeilings([]);
   });
 
   function send(method: string, url: string) {
     return app.inject({
-      method: method as 'GET' | 'POST' | 'PUT',
+      method: method as 'GET' | 'POST' | 'PUT' | 'DELETE',
       url,
       headers: { authorization: `Bearer ${token}` },
       ...(method === 'GET' ? {} : { payload: {} }),
@@ -104,4 +105,20 @@ describe('payment provider settings permissions', () => {
     expect(res.statusCode).not.toBe(403);
     expect(res.statusCode).not.toBe(401);
   });
+
+  it.each(['PUT', 'DELETE'])(
+    '%s /sites/:id/payment-config refuses payments:write under a ceiling with no site permission',
+    async (method) => {
+      setMockPermissions(['payments:write']);
+      setMockCeilings([['payments:read', 'payments:write']]);
+      const res = await send(method, '/sites/sit_000000000001/payment-config');
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+      expect(dbCall).not.toHaveBeenCalled();
+
+      setMockCeilings([['sites:read', 'payments:write']]);
+      const allowed = await send(method, '/sites/sit_000000000001/payment-config');
+      expect(allowed.statusCode).not.toBe(403);
+    },
+  );
 });

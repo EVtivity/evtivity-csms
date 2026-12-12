@@ -12,6 +12,7 @@ import { useToast } from '@/components/ui/toast';
 import { getErrorMessage } from '@/lib/error-message';
 import { api } from '@/lib/api';
 import { OCPI_ROLE_NAMES, roleNamesOf } from '@evtivity/lib/ocpi-roles';
+import { InfoNote } from '@/components/ui/info-note';
 
 interface PartnerRolesCardProps {
   partnerId: string;
@@ -85,9 +86,9 @@ export function PartnerRolesCard({
             : t('roaming.partners.declaredRoles', { roles: declared.join(', ') })}
         </p>
         {held.length > 0 && (
-          <p className="text-sm text-warning-text" role="status">
+          <InfoNote tone="warning" role="status">
             {t('roaming.partners.heldRoles', { roles: held.join(', ') })}
-          </p>
+          </InfoNote>
         )}
         <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
           {OCPI_ROLE_NAMES.map((role) => {

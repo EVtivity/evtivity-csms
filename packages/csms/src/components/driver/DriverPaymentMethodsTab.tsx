@@ -4,7 +4,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Trash2 } from 'lucide-react';
 import { CreateButton } from '@/components/create-button';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -24,6 +23,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { providerLabel } from '@/payments/provider-label';
+import { RemoveIconButton } from '@/components/remove-icon-button';
 
 interface DriverPaymentMethod {
   id: string;
@@ -163,16 +163,13 @@ export function DriverPaymentMethodsTab({
                     </TableCell>
                     <TableCell>{formatDateTime(pm.createdAt, timezone)}</TableCell>
                     <TableCell>
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                      <RemoveIconButton
+                        title={t('common.delete')}
                         onClick={() => {
                           setDeletePaymentMethodId(pm.id);
                         }}
                         disabled={deletePaymentMethodMutation.isPending}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
+                      />
                     </TableCell>
                   </TableRow>
                 ))}

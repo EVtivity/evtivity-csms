@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -21,7 +21,7 @@ import type {
 } from '@/components/roaming/TariffMappingFields';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 
 interface TariffMapping {
   id: number;
@@ -58,12 +58,7 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/roaming/tariffs" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('roaming.tariffs.createMapping')}</h1>
-      </div>
-
+    <DetailPage backTo="/roaming/tariffs" title={t('roaming.tariffs.createMapping')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -76,9 +71,7 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
               }}
               errors={hasSubmitted ? errors : {}}
             />
-            {createMutation.isError && !fieldError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            {createMutation.isError && !fieldError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -94,6 +87,6 @@ export function RoamingTariffMappingCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

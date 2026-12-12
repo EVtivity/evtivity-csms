@@ -6,10 +6,10 @@
 
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Label } from '@/components/ui/label';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { formatNumberUpTo } from '@/lib/formatting';
+import { FormField } from '@/components/ui/form-field';
 
 /** The two preconditioning inputs as typed, '' when empty. */
 export interface VehiclePreconditioning {
@@ -95,10 +95,12 @@ export function VehiclePreconditioningFields({
   const { t } = useTranslation();
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-preconditioning-power`} className="leading-6">
-          {t('vehicles.preconditioningPowerKw')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-preconditioning-power`}
+        label={t('vehicles.preconditioningPowerKw')}
+        help={t('vehicles.preconditioningPowerHelp')}
+        error={errors?.preconditioningPowerKw != null ? errors.preconditioningPowerKw : undefined}
+      >
         <DecimalInput
           id={`${idPrefix}-preconditioning-power`}
           value={value.preconditioningPowerKw}
@@ -106,17 +108,14 @@ export function VehiclePreconditioningFields({
           onChange={(v) => {
             onChange({ ...value, preconditioningPowerKw: v });
           }}
-          className={errors?.preconditioningPowerKw != null ? 'border-destructive' : ''}
         />
-        <p className="text-xs text-muted-foreground">{t('vehicles.preconditioningPowerHelp')}</p>
-        {errors?.preconditioningPowerKw != null && (
-          <p className="text-sm text-destructive">{errors.preconditioningPowerKw}</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-preconditioning-minutes`} className="leading-6">
-          {t('vehicles.preconditioningMinutes')}
-        </Label>
+      </FormField>
+      <FormField
+        id={`${idPrefix}-preconditioning-minutes`}
+        label={t('vehicles.preconditioningMinutes')}
+        help={t('vehicles.preconditioningMinutesHelp')}
+        error={errors?.preconditioningMinutes != null ? errors.preconditioningMinutes : undefined}
+      >
         <Input
           id={`${idPrefix}-preconditioning-minutes`}
           type="number"
@@ -128,13 +127,8 @@ export function VehiclePreconditioningFields({
           onChange={(e) => {
             onChange({ ...value, preconditioningMinutes: e.target.value });
           }}
-          className={errors?.preconditioningMinutes != null ? 'border-destructive' : ''}
         />
-        <p className="text-xs text-muted-foreground">{t('vehicles.preconditioningMinutesHelp')}</p>
-        {errors?.preconditioningMinutes != null && (
-          <p className="text-sm text-destructive">{errors.preconditioningMinutes}</p>
-        )}
-      </div>
+      </FormField>
     </>
   );
 }

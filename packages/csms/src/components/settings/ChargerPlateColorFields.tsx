@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { normalizeChargerPlateColor, resolveBrandColor } from '@evtivity/lib/charger-plate-colors';
 import { ClearableInput } from '@/components/ui/clearable-input';
 import { Label } from '@/components/ui/label';
+import { FieldError } from '@/components/ui/field-error';
 
 export interface ChargerPlateColors {
   chargerColorAc: string;
@@ -81,11 +82,7 @@ export function ChargerPlateColorFields({
                 className="w-36"
               />
             </div>
-            {invalid && (
-              <p id={`${id}-error`} className="text-sm text-destructive">
-                {t('validation.hexColor')}
-              </p>
-            )}
+            {invalid && <FieldError id={`${id}-error`}>{t('validation.hexColor')}</FieldError>}
             <p id={`${id}-hint`} className="text-xs text-muted-foreground">
               {t(`settings.${i18n}Description`)}
             </p>

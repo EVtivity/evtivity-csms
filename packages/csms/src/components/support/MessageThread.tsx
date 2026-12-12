@@ -1,11 +1,10 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bot, Download, Sparkles, Square, X } from 'lucide-react';
+import { Bot, Download, Sparkles, Square } from 'lucide-react';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
 import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { Button } from '@/components/ui/button';
@@ -23,6 +22,12 @@ import { formatNumber } from '@/lib/formatting';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
 import { Pagination } from '@/components/ui/pagination';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { EmptyState } from '@/components/ui/content-state';
+import { Progress } from '@/components/ui/progress';
+import { RemovableChip } from '@/components/ui/removable-chip';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 
 /** Messages per page of the thread; page 1 holds the newest. */
 export const CASE_MESSAGE_PAGE_SIZE = 20;
@@ -222,11 +227,7 @@ export function MessageThread({
         <CardTitle>{t('supportCases.messages')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {messages.length === 0 && (
-          <p className="text-center text-sm text-muted-foreground">
-            {t('supportCases.noMessages')}
-          </p>
-        )}
+        {messages.length === 0 && <EmptyState>{t('supportCases.noMessages')}</EmptyState>}
         {messages.map((msg) => (
           <MessageBubble
             key={msg.id}
@@ -264,21 +265,15 @@ export function MessageThread({
           {pendingFiles.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {pendingFiles.map((file, i) => (
-                <span
+                <RemovableChip
                   key={i}
-                  className="inline-flex items-center gap-1 rounded-sm bg-muted px-2 py-1 text-xs"
+                  removeLabel={t('ai.removeAttachment', { name: file.name })}
+                  onRemove={() => {
+                    removePendingFile(i);
+                  }}
                 >
                   {file.name}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      removePendingFile(i);
-                    }}
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
+                </RemovableChip>
               ))}
             </div>
           )}
@@ -290,27 +285,28 @@ export function MessageThread({
                   total: uploadProgress.total,
                 })}
               </p>
-              <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-primary animate-pulse"
-                  style={{
-                    width: `${String(Math.round((uploadProgress.current / uploadProgress.total) * 100))}%`,
-                  }}
-                />
-              </div>
+              <Progress
+                size="xs"
+                pulse
+                value={(uploadProgress.current / uploadProgress.total) * 100}
+                aria-label={t('supportCases.uploadingFileProgress', {
+                  current: uploadProgress.current,
+                  total: uploadProgress.total,
+                })}
+              />
             </div>
           )}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
             <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={isInternal}
-                  onChange={(e) => {
-                    setIsInternal(e.target.checked);
-                  }}
-                />
-                {t('supportCases.internalNote')}
-              </label>
+              <CheckboxField
+                id="support-internal-note"
+                label={t('supportCases.internalNote')}
+                labelClassName="font-normal leading-5"
+                checked={isInternal}
+                onChange={(e) => {
+                  setIsInternal(e.target.checked);
+                }}
+              />
               <FileUploadButton
                 variant="outline"
                 size="sm"
@@ -354,18 +350,17 @@ export function MessageThread({
             <Button
               type="submit"
               size="sm"
+              className="relative"
               disabled={isSending || aiStream.streaming || messageBody.trim() === ''}
             >
-              {isSending ? t('supportCases.uploading') : t('supportCases.sendMessage')}
+              <ButtonPendingLabel pending={isSending}>
+                {t('supportCases.sendMessage')}
+              </ButtonPendingLabel>
             </Button>
           </div>
           {aiSteps.length > 0 && <ToolSteps steps={aiSteps} label="ai.sources" />}
-          {aiErrorCode != null && (
-            <p role="alert" className="text-sm text-destructive">
-              {aiErrorText(aiErrorCode, t)}
-            </p>
-          )}
-          {sendError != null && <p className="text-sm text-destructive">{sendError}</p>}
+          {aiErrorCode != null && <SaveError>{aiErrorText(aiErrorCode, t)}</SaveError>}
+          {sendError != null && <FieldError>{sendError}</FieldError>}
         </form>
         <ConfirmDialog
           open={confirmAiOverwrite}

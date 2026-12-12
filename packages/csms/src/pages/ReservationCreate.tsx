@@ -5,11 +5,11 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
-import { DateTimeInput } from '@/components/ui/date-time-input';
-import { Label } from '@/components/ui/label';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { InfoNote } from '@/components/ui/info-note';
@@ -17,7 +17,6 @@ import { DriverCombobox } from '@/components/driver-combobox';
 import { SiteCombobox } from '@/components/site-combobox';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
 import { useCreatedToast } from '@/components/saved-message';
 import {
@@ -26,6 +25,8 @@ import {
   isStartsAtInFuture,
 } from '@/lib/reservation-datetime';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Reservation {
   id: string;
@@ -149,6 +150,8 @@ export function ReservationCreate(): React.JSX.Element {
     if (selectedStation == null) errors.stationId = t('validation.required');
     if (startsAt.trim() === '') errors.startsAt = t('validation.required');
     if (expiresAt.trim() === '') errors.expiresAt = t('validation.required');
+    else if (endNotAfterStart(startsAt, expiresAt))
+      errors.expiresAt = t('validation.endAfterStart');
     if (driverPaymentMissing) errors.driverId = t('reservations.paymentMethodRequired');
     return errors;
   }
@@ -191,19 +194,11 @@ export function ReservationCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/reservations" />
-        <h1 className="text-2xl md:text-3xl font-bold">{t('reservations.createReservation')}</h1>
-      </div>
-
+    <DetailPage backTo="/reservations" title={t('reservations.createReservation')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="reservation-site-select" className="leading-6">
-                {t('stations.site')}
-              </Label>
+            <FormField id="reservation-site-select" label={t('stations.site')}>
               <SiteCombobox
                 id="reservation-site-select"
                 value={selectedSiteId}
@@ -212,22 +207,24 @@ export function ReservationCreate(): React.JSX.Element {
                   setSelectedSiteId(id);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('reservations.stationId')}</Label>
+            </FormField>
+            <FormField
+              id="reservations-station-id"
+              label={t('reservations.stationId')}
+              error={hasSubmitted && errors.stationId ? errors.stationId : undefined}
+            >
               <StationCombobox
+                id="reservations-station-id"
                 value={selectedStation}
                 onSelect={setSelectedStation}
                 siteId={selectedSiteId || undefined}
               />
-              {hasSubmitted && errors.stationId && (
-                <p className="text-sm text-destructive">{errors.stationId}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="reservation-connector-select" className="leading-6">
-                {t('reservations.connector')}
-              </Label>
+            </FormField>
+            <FormField
+              id="reservation-connector-select"
+              label={t('reservations.connector')}
+              as="custom"
+            >
               {selectedStation != null && connectorOptions.length > 0 ? (
                 <Select
                   id="reservation-connector-select"
@@ -252,55 +249,38 @@ export function ReservationCreate(): React.JSX.Element {
                   </option>
                 </Select>
               )}
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="startsAt" className="leading-6">
-                  {t('reservations.startsAt')}
-                </Label>
-                <DateTimeInput
-                  id="startsAt"
-                  value={startsAt}
-                  onChange={(value) => {
-                    setStartsAt(value);
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="expiresAt" className="leading-6">
-                  {t('reservations.expiresAt')}
-                </Label>
-                <DateTimeInput
-                  id="expiresAt"
-                  value={expiresAt}
-                  onChange={(value) => {
-                    setExpiresAt(value);
-                  }}
-                  invalid={hasSubmitted && errors.expiresAt != null}
-                />
-                {hasSubmitted && errors.expiresAt && (
-                  <p className="text-sm text-destructive">{errors.expiresAt}</p>
-                )}
-              </div>
-            </div>
+            </FormField>
+            <DateTimeRangeControl
+              id="reservation"
+              from={startsAt}
+              to={expiresAt}
+              onFromChange={setStartsAt}
+              onToChange={setExpiresAt}
+              labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAt') }}
+              errors={{ to: hasSubmitted ? errors.expiresAt : undefined }}
+            />
             <InfoNote>
               {maxHours > 0
                 ? `${t('reservations.maxHoursHint', { hours: maxHours })} ${t('reservations.noShowFeeNote')}`
                 : t('reservations.noShowFeeNote')}
             </InfoNote>
             {isStartInFuture && <InfoNote>{t('reservations.scheduledNote')}</InfoNote>}
-            <div className="space-y-2">
-              <Label className="leading-6">{t('reservations.driver')}</Label>
-              <DriverCombobox value={selectedDriver} onSelect={setSelectedDriver} />
-              {selectedDriver != null && driverPaymentMissing && (
-                <p className="text-sm text-destructive">
-                  {t('reservations.paymentMethodRequired')}
-                </p>
-              )}
-            </div>
-            {createMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            <FormField
+              id="reservations-driver"
+              label={t('reservations.driver')}
+              error={
+                selectedDriver != null && driverPaymentMissing
+                  ? t('reservations.paymentMethodRequired')
+                  : undefined
+              }
+            >
+              <DriverCombobox
+                id="reservations-driver"
+                value={selectedDriver}
+                onSelect={setSelectedDriver}
+              />
+            </FormField>
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -316,6 +296,6 @@ export function ReservationCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

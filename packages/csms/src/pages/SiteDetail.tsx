@@ -6,12 +6,11 @@ import { useParams, useNavigate } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { CreateButton } from '@/components/create-button';
 import { Badge } from '@/components/ui/badge';
-import { Toggle } from '@/components/ui/toggle';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
@@ -26,8 +25,7 @@ import {
 import { StationsTable, STATION_SORT_KEYS, type StationSortKey } from '@/components/StationsTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { Select } from '@/components/ui/select';
-import { Label } from '@/components/ui/label';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { api } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
@@ -45,7 +43,7 @@ import { SiteDetailsTab } from '@/components/site/SiteDetailsTab';
 import { RecordInsight } from '@/components/ai/insights/RecordInsight';
 import { RecordInsightsTab } from '@/components/ai/insights/RecordInsightsTab';
 import { SiteAiCard } from '@/components/ai/usage/SiteAiCard';
-import { SiteMetricsTab } from '@/components/site/SiteMetricsTab';
+import { EntityMetricsTab } from '@/components/EntityMetricsTab';
 import { SiteQrCodesTab } from '@/components/site/SiteQrCodesTab';
 import { SitePricingTab } from '@/components/site/SitePricingTab';
 import { SiteFreeVendTab } from '@/components/site/SiteFreeVendTab';
@@ -57,7 +55,8 @@ import { SiteMaintenanceTab } from '@/components/SiteMaintenanceTab';
 import { SiteElectricityRatesTab } from '@/components/SiteElectricityRatesTab';
 import { SiteElectricityRatesNotice } from '@/components/ElectricityCostNotices';
 import { LoadingLogo } from '@/components/loading-logo';
-import { getErrorMessage } from '@/lib/error-message';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 interface Site {
   id: string;
@@ -257,26 +256,20 @@ export function SiteDetail(): React.JSX.Element {
   }
 
   if (site == null) {
-    return <p className="text-destructive">{t('sites.siteNotFound')}</p>;
+    return <FieldError>{t('sites.siteNotFound')}</FieldError>;
   }
 
   // Depot sites only, with the planning setting on or off (the tab says what turns planning on).
   const showFleetReadiness = canReadLoadManagement && usesDepotSpots(site.layoutSettings ?? {});
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/sites" />
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{site.name}</h1>
-            {underMaintenance && <Badge variant="warning">{t('nav.maintenance')}</Badge>}
-          </div>
-          <CopyableId id={site.id} />
-        </div>
-        <EntityNavButtons resource="sites" basePath="/sites" currentId={id} />
-      </div>
-
+    <DetailPage
+      backTo="/sites"
+      title={site.name}
+      subtitle={<CopyableId id={site.id} />}
+      badges={underMaintenance && <Badge variant="warning">{t('nav.maintenance')}</Badge>}
+      nav={<EntityNavButtons resource="sites" basePath="/sites" currentId={id} />}
+    >
       {activeTab !== 'electricity-rates' && (
         <SiteElectricityRatesNotice
           siteId={id ?? ''}
@@ -373,7 +366,7 @@ export function SiteDetail(): React.JSX.Element {
         </TabsContent>
 
         <TabsContent value="metrics">
-          <SiteMetricsTab siteId={id ?? ''} />
+          <EntityMetricsTab kind="site" id={id ?? ''} />
         </TabsContent>
 
         <TabsContent value="sessions">
@@ -381,65 +374,40 @@ export function SiteDetail(): React.JSX.Element {
             title={t('sessions.title')}
             actions={
               <>
-                <div className="hidden md:flex md:flex-wrap md:items-center md:gap-2">
-                  <StationIdCombobox
-                    aria-label={t('common.filterByStation')}
-                    value={sessionsStationId}
-                    siteId={id}
-                    placeholder={t('sessions.allStations')}
-                    onChange={(stationId) => {
-                      setSessionsStationId(stationId);
-                      setSessionsPage(1);
-                    }}
-                    className="sm:w-56"
-                  />
-                  <Select
-                    aria-label={t('common.filterByStatus')}
-                    value={sessionsStatus}
-                    onChange={(e) => {
-                      setSessionsStatus(e.target.value);
-                      setSessionsPage(1);
-                    }}
-                    className="sm:w-44"
-                  >
-                    <option value="">{t('sessions.allStatuses')}</option>
-                    <option value="active">{t('status.active')}</option>
-                    <option value="idling">{t('status.idle')}</option>
-                    <option value="completed">{t('status.completed')}</option>
-                    <option value="faulted">{t('status.faulted')}</option>
-                  </Select>
-                </div>
-                <FilterPopover
-                  className="md:hidden"
+                <ListFilterBar
+                  layout="inline"
+                  filters={
+                    <>
+                      <StationIdCombobox
+                        aria-label={t('common.filterByStation')}
+                        value={sessionsStationId}
+                        siteId={id}
+                        placeholder={t('sessions.allStations')}
+                        onChange={(stationId) => {
+                          setSessionsStationId(stationId);
+                          setSessionsPage(1);
+                        }}
+                        className="sm:w-56"
+                      />
+                      <Select
+                        aria-label={t('common.filterByStatus')}
+                        value={sessionsStatus}
+                        onChange={(e) => {
+                          setSessionsStatus(e.target.value);
+                          setSessionsPage(1);
+                        }}
+                        className="sm:w-44"
+                      >
+                        <option value="">{t('sessions.allStatuses')}</option>
+                        <option value="active">{t('status.active')}</option>
+                        <option value="idling">{t('status.idle')}</option>
+                        <option value="completed">{t('status.completed')}</option>
+                        <option value="faulted">{t('status.faulted')}</option>
+                      </Select>
+                    </>
+                  }
                   activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
-                >
-                  <StationIdCombobox
-                    aria-label={t('common.filterByStation')}
-                    value={sessionsStationId}
-                    siteId={id}
-                    placeholder={t('sessions.allStations')}
-                    onChange={(stationId) => {
-                      setSessionsStationId(stationId);
-                      setSessionsPage(1);
-                    }}
-                    className="sm:w-56"
-                  />
-                  <Select
-                    aria-label={t('common.filterByStatus')}
-                    value={sessionsStatus}
-                    onChange={(e) => {
-                      setSessionsStatus(e.target.value);
-                      setSessionsPage(1);
-                    }}
-                    className="sm:w-44"
-                  >
-                    <option value="">{t('sessions.allStatuses')}</option>
-                    <option value="active">{t('status.active')}</option>
-                    <option value="idling">{t('status.idle')}</option>
-                    <option value="completed">{t('status.completed')}</option>
-                    <option value="faulted">{t('status.faulted')}</option>
-                  </Select>
-                </FilterPopover>
+                />
               </>
             }
           >
@@ -486,27 +454,19 @@ export function SiteDetail(): React.JSX.Element {
         {reservationEnabled && (
           <TabsContent value="reservations">
             <TabPanel title={t('reservations.title')}>
-              <div className="flex items-center justify-between">
-                <div className="grid gap-1">
-                  <Label>{t('sites.reservationsEnabled')}</Label>
-                  <p className="text-xs text-muted-foreground">
-                    {t('sites.reservationsEnabledHelp')}
-                  </p>
-                </div>
-                <Toggle
-                  aria-label={t('sites.reservationsEnabled')}
-                  size="lg"
-                  checked={site.reservationsEnabled}
-                  onCheckedChange={() => {
-                    reservationToggleMutation.mutate(!site.reservationsEnabled);
-                  }}
-                  disabled={!canWriteSites || reservationToggleMutation.isPending}
-                />
-              </div>
+              <SettingToggleRow
+                id="sites-reservations-enabled"
+                confirm={false}
+                label={t('sites.reservationsEnabled')}
+                description={t('sites.reservationsEnabledHelp')}
+                checked={site.reservationsEnabled}
+                onCheckedChange={() => {
+                  reservationToggleMutation.mutate(!site.reservationsEnabled);
+                }}
+                disabled={!canWriteSites || reservationToggleMutation.isPending}
+              />
               {reservationToggleMutation.isError && (
-                <p className="mt-3 text-sm text-destructive">
-                  {getErrorMessage(reservationToggleMutation.error, t)}
-                </p>
+                <SaveError error={reservationToggleMutation.error} className="mt-3" />
               )}
             </TabPanel>
             <ReservationsTable siteId={id} timezone={site.timezone} />
@@ -547,6 +507,6 @@ export function SiteDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="site" entityId={id ?? ''} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

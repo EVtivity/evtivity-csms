@@ -43,21 +43,24 @@ vi.mock('@evtivity/payments', async (importOriginal) => {
   };
 });
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-  invalidatePermissionCache: vi.fn(),
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+    invalidatePermissionCache: vi.fn(),
+  };
+  return { ...mocked, authorizeSiteSettings: mocked.authorize };
+});
 
 vi.mock('../lib/payments.js', () => ({
   paymentContext: (logger: unknown) => ({ registry: 'registry', logger }),

@@ -4,13 +4,12 @@
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 const KEY = 'portal.registrationEnabled';
 
@@ -53,26 +52,17 @@ export function PortalRegistrationSettings({ settings }: Props): React.JSX.Eleme
         <CardDescription>{t('settings.portalRegistration.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('settings.portalRegistration.enabled')}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('settings.portalRegistration.enabledDesc')}
-            </p>
-          </div>
-          <ConfirmToggle
-            aria-label={t('settings.portalRegistration.enabled')}
-            label={t('settings.portalRegistration.enabled')}
-            offDescription={t('settings.portalRegistration.offEffect')}
-            size="lg"
-            checked={enabled}
-            disabled={mutation.isPending}
-            onCheckedChange={(checked) => {
-              setValues({ enabled: checked });
-              mutation.mutate(checked);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          label={t('settings.portalRegistration.enabled')}
+          description={t('settings.portalRegistration.enabledDesc')}
+          offDescription={t('settings.portalRegistration.offEffect')}
+          checked={enabled}
+          disabled={mutation.isPending}
+          onCheckedChange={(checked) => {
+            setValues({ enabled: checked });
+            mutation.mutate(checked);
+          }}
+        />
       </CardContent>
     </Card>
   );

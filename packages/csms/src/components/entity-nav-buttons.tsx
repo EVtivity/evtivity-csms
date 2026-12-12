@@ -1,11 +1,10 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { useEntityNeighbors } from '@/hooks/use-entity-neighbors';
+import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 
 interface EntityNavButtonsProps {
   /** API resource segment for the neighbors endpoint, e.g. 'sites' or 'ocpi/partners'. */
@@ -13,12 +12,6 @@ interface EntityNavButtonsProps {
   /** Frontend detail route prefix, e.g. '/sites' or '/roaming/partners'. */
   basePath: string;
   currentId: string | undefined;
-}
-
-interface NavButtonProps {
-  to: string | null;
-  label: string;
-  icon: React.JSX.Element;
 }
 
 /** The search param of a detail page's tab (`useTab` default). */
@@ -34,25 +27,6 @@ function neighborPath(basePath: string, id: string, tab: string | null): string 
   return `${path}?${new URLSearchParams({ [DETAIL_TAB_PARAM]: tab }).toString()}`;
 }
 
-function NavButton({ to, label, icon }: NavButtonProps): React.JSX.Element {
-  return (
-    <div className="flex flex-col items-center gap-1">
-      {to != null ? (
-        <Link to={to}>
-          <Button variant="outline" size="icon-header" aria-label={label}>
-            {icon}
-          </Button>
-        </Link>
-      ) : (
-        <Button variant="outline" size="icon-header" aria-label={label} disabled>
-          {icon}
-        </Button>
-      )}
-      <span className="text-xs text-muted-foreground">{label}</span>
-    </div>
-  );
-}
-
 export function EntityNavButtons({
   resource,
   basePath,
@@ -64,17 +38,13 @@ export function EntityNavButtons({
   const tab = searchParams.get(DETAIL_TAB_PARAM);
 
   return (
-    <div className="ml-auto flex shrink-0 items-start gap-2">
-      <NavButton
-        to={prevId != null ? neighborPath(basePath, prevId, tab) : null}
-        label={t('common.prev')}
-        icon={<ChevronLeft className="h-4 w-4" />}
-      />
-      <NavButton
-        to={nextId != null ? neighborPath(basePath, nextId, tab) : null}
-        label={t('common.next')}
-        icon={<ChevronRight className="h-4 w-4" />}
-      />
-    </div>
+    <PrevNextButtons
+      variant="header"
+      className="ml-auto"
+      prevLabel={t('common.prev')}
+      nextLabel={t('common.next')}
+      prevTo={prevId != null ? neighborPath(basePath, prevId, tab) : null}
+      nextTo={nextId != null ? neighborPath(basePath, nextId, tab) : null}
+    />
   );
 }

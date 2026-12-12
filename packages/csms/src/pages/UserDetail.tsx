@@ -6,7 +6,8 @@ import { useParams, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useTab } from '@/hooks/use-tab';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
+import { FieldError } from '@/components/ui/field-error';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { Badge } from '@/components/ui/badge';
@@ -63,7 +64,7 @@ export function UserDetail(): React.JSX.Element {
   }
 
   if (user == null) {
-    return <p className="text-destructive">{t('users.userNotFound')}</p>;
+    return <FieldError>{t('users.userNotFound')}</FieldError>;
   }
 
   // Account changes (password, invite, email, status, role, permissions, site
@@ -73,23 +74,25 @@ export function UserDetail(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/users" />
-        <AccountAvatar
-          avatar={user.avatar}
-          firstName={user.firstName}
-          lastName={user.lastName}
-          size="lg"
-        />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{user.email}</h1>
-          <CopyableId id={user.id} />
-        </div>
-        <Badge variant={user.isActive ? 'default' : 'outline'}>
-          {user.isActive ? t('common.active') : t('common.inactive')}
-        </Badge>
-        <EntityNavButtons resource="users" basePath="/users" currentId={id} />
-      </div>
+      <DetailPage
+        backTo="/users"
+        leading={
+          <AccountAvatar
+            avatar={user.avatar}
+            firstName={user.firstName}
+            lastName={user.lastName}
+            size="lg"
+          />
+        }
+        title={user.email}
+        subtitle={<CopyableId id={user.id} />}
+        badges={
+          <Badge variant={user.isActive ? 'default' : 'outline'}>
+            {user.isActive ? t('common.active') : t('common.inactive')}
+          </Badge>
+        }
+        nav={<EntityNavButtons resource="users" basePath="/users" currentId={id} />}
+      />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
@@ -113,6 +116,7 @@ export function UserDetail(): React.JSX.Element {
             userId={user.id}
             canEdit={canAdminister}
             fleetUser={user.accessScope === 'fleets'}
+            roleName={roles?.find((r) => r.id === user.roleId)?.name}
           />
         </TabsContent>
 

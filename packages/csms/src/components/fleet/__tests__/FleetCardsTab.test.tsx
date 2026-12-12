@@ -193,15 +193,23 @@ describe('FleetCardsTab', () => {
     });
     const member = within(dialog).getByLabelText('fleets.cards.member');
     fireEvent.change(member, { target: { value: 'Ana' } });
+    const searchUrl = (): string | undefined =>
+      h.get.mock.calls
+        .map((c) => String(c[0]))
+        .find((u) => u.includes('/drivers') && u.includes('search='));
+    await waitFor(() => {
+      expect(searchUrl()).toBeDefined();
+    });
+    const searched = searchUrl();
+    expect(searched).toContain('/v1/fleets/flt_1/drivers?');
+    expect(searched).toContain('search=Ana');
+    expect(searched).toContain('active=true');
+    // Find the option after the search reply rendered, not one of the first results.
     const option = await within(dialog).findByRole(
       'option',
       { name: 'Ana Lee' },
       { timeout: 2000 },
     );
-    const searched = h.get.mock.calls.map((c) => String(c[0])).find((u) => u.includes('/drivers'));
-    expect(searched).toContain('/v1/fleets/flt_1/drivers?');
-    expect(searched).toContain('search=Ana');
-    expect(searched).toContain('active=true');
     fireEvent.mouseDown(option);
     fireEvent.click(option);
     fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));

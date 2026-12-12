@@ -14,7 +14,7 @@ import {
   PaymentValidationError,
   refreshSitePayoutAccount,
 } from '@evtivity/payments';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, authorizeSiteSettings } from '../middleware/rbac.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
@@ -236,7 +236,7 @@ export function payoutAccountRoutes(app: FastifyInstance): void {
   app.post(
     '/sites/:id/payout-account',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeSiteSettings('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Create the Stripe payout account of a site',
@@ -340,7 +340,7 @@ export function payoutAccountRoutes(app: FastifyInstance): void {
   app.post(
     '/sites/:id/payout-account/refresh',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeSiteSettings('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Read the payout account status from Stripe',
@@ -385,7 +385,7 @@ export function payoutAccountRoutes(app: FastifyInstance): void {
   app.post(
     '/sites/:id/payout-account/invite',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeSiteSettings('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Create the onboarding link of a site payout account',

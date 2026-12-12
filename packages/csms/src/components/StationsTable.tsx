@@ -3,9 +3,9 @@
 
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { HelpCircle, Info, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { InfoTooltip as Tooltip } from '@/components/ui/info-tooltip';
+import { HelpCircle } from 'lucide-react';
+import { Tooltip } from '@/components/ui/tooltip';
+import { HelpTip } from '@/components/ui/help-tip';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -30,6 +30,7 @@ import { formatDateTime, formatRelativeTime } from '@/lib/timezone';
 import type { ColumnMeta, ColumnVisibility } from '@/lib/column-visibility';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { RemoveIconButton } from '@/components/remove-icon-button';
 
 export const STATIONS_COLUMNS: ColumnMeta[] = [
   {
@@ -172,7 +173,11 @@ function ConnectorTypeIcon({ type }: { type: string }): React.JSX.Element {
       break;
   }
 
-  return <Tooltip content={name}>{icon}</Tooltip>;
+  return (
+    <Tooltip content={name} triggerClassName="hidden lg:inline-flex">
+      {icon}
+    </Tooltip>
+  );
 }
 
 // The connector icons of a station with units: one group per unit (its name as
@@ -198,13 +203,14 @@ function UnitConnectorGroups({
           key={g.key}
           role="group"
           aria-label={g.name}
-          title={g.name}
           data-testid="unit-connector-group"
-          className="flex items-center gap-1 border-l border-border pl-1.5 first:border-l-0 first:pl-0"
+          className="flex items-center border-l border-border pl-1.5 first:border-l-0 first:pl-0"
         >
-          {g.types.map((type) => (
-            <ConnectorTypeIcon key={type} type={type} />
-          ))}
+          <Tooltip content={g.name} triggerClassName="items-center gap-1">
+            {g.types.map((type) => (
+              <ConnectorTypeIcon key={type} type={type} />
+            ))}
+          </Tooltip>
         </span>
       ))}
     </div>
@@ -286,16 +292,15 @@ export function StationsTable({
               <SortableTableHead sortKey="status" sort={sort}>
                 <span className="inline-flex items-center gap-1">
                   {t('stations.evseStatus')}
-                  <Tooltip
+                  <HelpTip
+                    label={t('stations.evseStatus')}
                     content={
                       <div className="w-56 space-y-1">
                         <p className="font-medium">{t('stations.evseStatus')}</p>
-                        <p className="text-muted-foreground">{t('stations.evseStatusTooltip')}</p>
+                        <p>{t('stations.evseStatusTooltip')}</p>
                       </div>
                     }
-                  >
-                    <Info className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Tooltip>
+                  />
                 </span>
               </SortableTableHead>
             )}
@@ -303,7 +308,8 @@ export function StationsTable({
               <SortableTableHead sortKey="connectors" sort={sort}>
                 <span className="inline-flex items-center gap-1">
                   {t('stations.connectors')}
-                  <Tooltip
+                  <HelpTip
+                    label={t('stations.connectors')}
                     content={
                       <div className="w-48 space-y-2">
                         <p className="font-medium">{t('stations.connectors')}</p>
@@ -335,9 +341,7 @@ export function StationsTable({
                         </div>
                       </div>
                     }
-                  >
-                    <Info className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Tooltip>
+                  />
                 </span>
               </SortableTableHead>
             )}
@@ -485,9 +489,9 @@ export function StationsTable({
               {isVisible('lastHeartbeat') && (
                 <TableCell>
                   {station.lastHeartbeat != null ? (
-                    <span title={formatDateTime(station.lastHeartbeat, timezone)}>
-                      {formatRelativeTime(station.lastHeartbeat, timezone)}
-                    </span>
+                    <Tooltip content={formatDateTime(station.lastHeartbeat, timezone)}>
+                      <span>{formatRelativeTime(station.lastHeartbeat, timezone)}</span>
+                    </Tooltip>
                   ) : (
                     '-'
                   )}
@@ -496,9 +500,9 @@ export function StationsTable({
               {isVisible('createdAt') && (
                 <TableCell>
                   {station.createdAt != null ? (
-                    <span title={formatDateTime(station.createdAt, timezone)}>
-                      {formatRelativeTime(station.createdAt, timezone)}
-                    </span>
+                    <Tooltip content={formatDateTime(station.createdAt, timezone)}>
+                      <span>{formatRelativeTime(station.createdAt, timezone)}</span>
+                    </Tooltip>
                   ) : (
                     t('common.na')
                   )}
@@ -506,17 +510,13 @@ export function StationsTable({
               )}
               {hasActions && (
                 <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t('fleets.removeStation')}
+                  <RemoveIconButton
+                    title={t('fleets.removeStation')}
                     onClick={(e) => {
                       e.stopPropagation();
                       onRemove(station);
                     }}
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
+                  />
                 </TableCell>
               )}
             </TableRow>

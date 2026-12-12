@@ -4,6 +4,21 @@
 export * from './schema/index.js';
 export { db, client } from './config.js';
 export { sessionSiteIdSql } from './lib/session-site.js';
+export {
+  invoiceOutstandingCentsSql,
+  invoicePaymentStateSql,
+  invoicePaymentMethodSql,
+  invoicePaidByMethodSql,
+} from './lib/invoice-payment-state-sql.js';
+export {
+  INVOICE_RECIPIENT_TYPES,
+  invoiceDriverNameSql,
+  invoiceDriverOrFleetNameSql,
+  invoiceRecipientNameSql,
+  invoiceRecipientTypeIs,
+  invoiceRecipientTypeSql,
+} from './lib/invoice-list-sql.js';
+export type { InvoiceRecipientType } from './lib/invoice-list-sql.js';
 export { siteLiveDrawKwSql, SITE_LIVE_DRAW_WINDOW_SECONDS } from './lib/site-live-draw.js';
 export { toDate, toDateOrNull, toIsoOrNull } from './lib/raw-timestamp.js';
 export type { RawTimestamp } from './lib/raw-timestamp.js';
@@ -301,6 +316,7 @@ export {
 export {
   FLEET_MANAGER_NOTICE_PERMISSION,
   loadFleetManagerRecipients,
+  FLEET_MANAGER_INVOICE_NOTICE_PERMISSION,
   claimFleetManagerInvoiceNotice,
 } from './lib/fleet-managers.js';
 export type { FleetManagerRecipient } from './lib/fleet-managers.js';

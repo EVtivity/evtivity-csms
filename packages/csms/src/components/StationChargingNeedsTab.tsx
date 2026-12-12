@@ -4,13 +4,11 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Trash2 } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
   Table,
@@ -40,6 +38,8 @@ import { formatEnergy, formatNumberUpTo } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
 import { OCPP21_ONLY_MONITOR_TYPES } from '@evtivity/lib/ocpp-version';
 import { Ocpp201Option } from '@/components/ocpp201-option';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { FormField } from '@/components/ui/form-field';
 
 interface SchedulePeriod {
   startPeriod: number;
@@ -498,27 +498,28 @@ export function StationChargingNeedsTab({
                     {rule.monitoringId != null ? String(rule.monitoringId) : '-'}
                   </TableCell>
                   <TableCell>
-                    <Badge
-                      variant={RULE_STATUS_VARIANTS[rule.status] ?? 'outline'}
-                      title={rule.errorInfo ?? undefined}
-                    >
-                      {t(ruleStatusLabel(rule.status))}
-                    </Badge>
+                    {rule.errorInfo != null ? (
+                      <Tooltip content={rule.errorInfo}>
+                        <Badge variant={RULE_STATUS_VARIANTS[rule.status] ?? 'outline'}>
+                          {t(ruleStatusLabel(rule.status))}
+                        </Badge>
+                      </Tooltip>
+                    ) : (
+                      <Badge variant={RULE_STATUS_VARIANTS[rule.status] ?? 'outline'}>
+                        {t(ruleStatusLabel(rule.status))}
+                      </Badge>
+                    )}
                   </TableCell>
                   <TableCell>{formatDateTime(rule.createdAt, timezone)}</TableCell>
                   <TableCell>
                     {canWrite && rule.status !== 'cleared' && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t('stationChargingNeeds.clearMonitor')}
+                      <RemoveIconButton
+                        title={t('stationChargingNeeds.clearMonitor')}
                         disabled={clearMutation.isPending}
                         onClick={() => {
                           setClearTarget(rule);
                         }}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      />
                     )}
                   </TableCell>
                 </TableRow>
@@ -542,10 +543,11 @@ export function StationChargingNeedsTab({
           </DialogHeader>
           <form onSubmit={handleCreate} noValidate className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="monitor-component" className="leading-6">
-                  {t('stationChargingNeeds.component')}
-                </Label>
+              <FormField
+                id="monitor-component"
+                label={t('stationChargingNeeds.component')}
+                error={hasSubmitted && errors.component}
+              >
                 <Input
                   id="monitor-component"
                   value={component}
@@ -554,16 +556,13 @@ export function StationChargingNeedsTab({
                   onChange={(e) => {
                     setComponent(e.target.value);
                   }}
-                  className={hasSubmitted && errors.component ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.component && (
-                  <p className="text-sm text-destructive">{errors.component}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="monitor-variable" className="leading-6">
-                  {t('stationChargingNeeds.variable')}
-                </Label>
+              </FormField>
+              <FormField
+                id="monitor-variable"
+                label={t('stationChargingNeeds.variable')}
+                error={hasSubmitted && errors.variable}
+              >
                 <Input
                   id="monitor-variable"
                   value={variable}
@@ -572,18 +571,11 @@ export function StationChargingNeedsTab({
                   onChange={(e) => {
                     setVariable(e.target.value);
                   }}
-                  className={hasSubmitted && errors.variable ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.variable && (
-                  <p className="text-sm text-destructive">{errors.variable}</p>
-                )}
-              </div>
+              </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="monitor-type" className="leading-6">
-                  {t('stationChargingNeeds.monitorType')}
-                </Label>
+              <FormField id="monitor-type" label={t('stationChargingNeeds.monitorType')}>
                 <Select
                   id="monitor-type"
                   value={type}
@@ -599,11 +591,12 @@ export function StationChargingNeedsTab({
                     />
                   ))}
                 </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="monitor-value" className="leading-6">
-                  {t('stationChargingNeeds.value')}
-                </Label>
+              </FormField>
+              <FormField
+                id="monitor-value"
+                label={t('stationChargingNeeds.value')}
+                error={hasSubmitted && errors.value}
+              >
                 <Input
                   id="monitor-value"
                   type="number"
@@ -611,16 +604,9 @@ export function StationChargingNeedsTab({
                   onChange={(e) => {
                     setValue(e.target.value);
                   }}
-                  className={hasSubmitted && errors.value ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.value && (
-                  <p className="text-sm text-destructive">{errors.value}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="monitor-severity" className="leading-6">
-                  {t('stationChargingNeeds.severity')}
-                </Label>
+              </FormField>
+              <FormField id="monitor-severity" label={t('stationChargingNeeds.severity')}>
                 <Select
                   id="monitor-severity"
                   value={severity}
@@ -634,7 +620,7 @@ export function StationChargingNeedsTab({
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
             <DialogFooter>
               <CancelButton
@@ -645,7 +631,8 @@ export function StationChargingNeedsTab({
               <CreateButton
                 type="submit"
                 disabled={createMutation.isPending}
-                label={createMutation.isPending ? t('common.creating') : t('common.create')}
+                label={t('common.create')}
+                pending={createMutation.isPending}
               />
             </DialogFooter>
           </form>

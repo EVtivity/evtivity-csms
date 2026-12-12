@@ -9,8 +9,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { SaveButton } from '@/components/save-button';
 import { Select } from '@/components/ui/select';
 import {
@@ -31,6 +30,8 @@ import {
   vehicleLabel,
   type FleetVehicleOption,
 } from '../fleet/departure-types';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
 
 export interface UnidentifiedSession {
   sessionId: string;
@@ -142,15 +143,19 @@ function AssignForm({
         mutation.mutate(vehicleId);
       }}
     >
-      <div className="grid gap-2">
-        <Label htmlFor="assign-vehicle">{t('fleets.departures.vehicle')}</Label>
+      <FormField
+        id="assign-vehicle"
+        label={t('fleets.departures.vehicle')}
+        as="custom"
+        error={error != null ? error : undefined}
+      >
         <Select
           id="assign-vehicle"
           value={vehicleId}
           onChange={(e) => {
             setVehicleId(e.target.value);
           }}
-          className={error != null ? 'border-destructive' : ''}
+          invalid={error != null}
         >
           <option value="">{t('fleets.departures.selectVehicle')}</option>
           {ownList.length > 0 && (
@@ -176,17 +181,14 @@ function AssignForm({
           {t('sites.fleetReadiness.assignVehicleHelp')}
         </p>
         {noneListed && <EmptyState>{t('sites.fleetReadiness.noVehicleToAssign')}</EmptyState>}
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
-      </div>
+      </FormField>
       {mutation.isError && (
-        <p className="text-sm text-destructive">
+        <SaveError>
           {getErrorMessage(mutation.error, t, 'sites.fleetReadiness.assignFailed')}
-        </p>
+        </SaveError>
       )}
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>
-          {t('common.cancel')}
-        </Button>
+        <CancelButton onClick={onClose} />
         <SaveButton
           isPending={mutation.isPending}
           label={t('sites.fleetReadiness.assignVehicle')}

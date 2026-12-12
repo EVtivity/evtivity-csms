@@ -93,14 +93,22 @@ function renderPage(id = 'inv_1'): void {
   );
 }
 
-function mockInvoice(data: Record<string, unknown>): void {
+function mockInvoice(data: Record<string, unknown>, payments: unknown[] = []): void {
   h.get.mockImplementation((path: string) => {
+    if (path.endsWith('/payments')) return Promise.resolve(payments);
     return path.startsWith('/v1/invoices/') ? Promise.resolve(data) : Promise.resolve({});
   });
 }
 
 beforeEach(() => {
-  h.permissions = new Set(['payments:read', 'payments:write']);
+  h.permissions = new Set([
+    'payments:read',
+    'payments:write',
+    'invoices:read',
+    'invoices:write',
+    'creditNotes:read',
+    'creditNotes:write',
+  ]);
 });
 
 afterEach(() => {
@@ -108,9 +116,106 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('InvoiceDetail payments (discussion 80)', () => {
+  it('shows the payment state by name and the outstanding amount', async () => {
+    mockInvoice(detail({ amountPaidCents: 500, dueAt: '2026-07-01T10:00:00.000Z' }));
+    renderPage();
+    const badge = await screen.findByTestId('payment-state-badge');
+    expect(badge.textContent).toBe('finance.paymentStates.overdue');
+    expect(screen.getByTestId('invoice-outstanding').textContent).toContain('6.90');
+  });
+
+  it('shows no payment state on a credit note', async () => {
+    mockInvoice(detail({ kind: 'credit_note', totalCents: -1190 }));
+    renderPage();
+    await screen.findAllByText('INV-202606-0042');
+    expect(screen.queryByTestId('payment-state-badge')).toBeNull();
+    expect(screen.queryByTestId('invoice-outstanding')).toBeNull();
+    expect(screen.queryByTestId('invoice-payments-card')).toBeNull();
+  });
+
+  it('offers Record Payment beside Mark Paid while money is owed, with payments:write', async () => {
+    mockInvoice(detail({ amountPaidCents: 500 }));
+    renderPage();
+    expect(await screen.findByText('invoices.recordPayment')).toBeDefined();
+    expect(screen.getByText('invoices.markPaid')).toBeDefined();
+    cleanup();
+
+    h.permissions = new Set(['invoices:read', 'payments:read']);
+    mockInvoice(detail({ amountPaidCents: 500 }));
+    renderPage();
+    await screen.findAllByText('INV-202606-0042');
+    expect(screen.queryByText('invoices.recordPayment')).toBeNull();
+    cleanup();
+
+    h.permissions = new Set(['invoices:read', 'payments:write']);
+    mockInvoice(detail({ status: 'paid', amountPaidCents: 1190 }));
+    renderPage();
+    await screen.findAllByText('INV-202606-0042');
+    expect(screen.queryByText('invoices.recordPayment')).toBeNull();
+  });
+
+  it('opens the Record Payment dialog with the outstanding amount', async () => {
+    mockInvoice(detail({ amountPaidCents: 500 }));
+    renderPage();
+    fireEvent.click(await screen.findByText('invoices.recordPayment'));
+    const amount = await screen.findByLabelText<HTMLInputElement>(/invoices\.paymentAmount/);
+    expect(amount.value).toBe('6.90');
+  });
+
+  it('lists the payments of the invoice with payments:read only', async () => {
+    mockInvoice(detail(), []);
+    renderPage();
+    expect(await screen.findByTestId('invoice-payments-card')).toBeDefined();
+    expect(h.get).toHaveBeenCalledWith('/v1/invoices/inv_1/payments');
+    cleanup();
+    vi.clearAllMocks();
+
+    h.permissions = new Set(['invoices:read']);
+    mockInvoice(detail());
+    renderPage();
+    await screen.findAllByText('INV-202606-0042');
+    expect(screen.queryByTestId('invoice-payments-card')).toBeNull();
+    expect(h.get).not.toHaveBeenCalledWith('/v1/invoices/inv_1/payments');
+  });
+
+  it('lists the billed sessions with sessions:read, never to a fleet user', async () => {
+    const lineItems = [
+      {
+        id: 1,
+        invoiceId: 'inv_1',
+        sessionId: 'ses_1',
+        sessionStationOcppId: 'CP-001',
+        sessionStartedAt: '2026-06-01T08:00:00.000Z',
+        sessionEnergyWh: 12000,
+        description: 'Energy',
+        quantity: '12',
+        unitPriceCents: 50,
+        totalCents: 600,
+        taxCents: 114,
+        taxRate: '0.19',
+        metadata: { kind: 'energy' },
+        createdAt: '2026-06-01T10:00:00.000Z',
+      },
+    ];
+    h.permissions.add('sessions:read');
+    mockInvoice(detail({}, { lineItems }));
+    renderPage();
+    expect(await screen.findByTestId('billed-session-row-ses_1')).toBeDefined();
+    cleanup();
+
+    h.permissions = new Set(['invoices:read', 'payments:read', 'sessions:read', 'fleet-user']);
+    mockInvoice(detail({}, { lineItems }));
+    renderPage();
+    await screen.findAllByText('INV-202606-0042');
+    expect(screen.queryByTestId('billed-sessions-card')).toBeNull();
+    expect(screen.queryByTestId('invoice-payments-card')).toBeNull();
+  });
+});
+
 describe('InvoiceDetail', () => {
   it('keeps the history section closed until the operator opens it', async () => {
-    h.permissions = new Set(['payments:read', 'audit:read']);
+    h.permissions = new Set(['invoices:read', 'audit:read']);
     mockInvoice(detail());
     renderPage();
 
@@ -141,7 +246,7 @@ describe('InvoiceDetail', () => {
 
     await screen.findByText('invoices.markPaid');
     const actions = screen.getByTestId('invoice-actions');
-    expect(actions.className).toContain('flex-wrap');
+    expect(screen.getByTestId('detail-page-actions').className).toContain('flex-wrap');
     for (const button of Array.from(actions.querySelectorAll('button'))) {
       expect(button.className).toContain('h-11');
       expect(button.className).toContain('sm:h-10');
@@ -228,8 +333,8 @@ describe('InvoiceDetail', () => {
     expect(screen.queryByText('invoices.markPaid')).toBeNull();
   });
 
-  it('hides every write action without payments:write', async () => {
-    h.permissions = new Set(['payments:read']);
+  it('hides every write action with invoices:read alone', async () => {
+    h.permissions = new Set(['invoices:read', 'payments:read']);
     mockInvoice(detail());
     renderPage();
 
@@ -237,6 +342,30 @@ describe('InvoiceDetail', () => {
     expect(screen.queryByText('invoices.markPaid')).toBeNull();
     expect(screen.queryByText('invoices.issueCreditNote')).toBeNull();
     expect(screen.queryByText('invoices.voidInvoice')).toBeNull();
+  });
+
+  it('ties each action to its own permission (discussion 80)', async () => {
+    h.permissions = new Set(['invoices:read', 'payments:write']);
+    mockInvoice(detail());
+    renderPage();
+    expect(await screen.findByText('invoices.markPaid')).toBeDefined();
+    expect(screen.queryByText('invoices.issueCreditNote')).toBeNull();
+    expect(screen.queryByText('invoices.resend')).toBeNull();
+    cleanup();
+
+    h.permissions = new Set(['invoices:read', 'creditNotes:write']);
+    mockInvoice(detail());
+    renderPage();
+    expect(await screen.findByText('invoices.issueCreditNote')).toBeDefined();
+    expect(screen.queryByText('invoices.markPaid')).toBeNull();
+    cleanup();
+
+    h.permissions = new Set(['invoices:write']);
+    mockInvoice(detail());
+    renderPage();
+    expect(await screen.findByText('invoices.resend')).toBeDefined();
+    expect(screen.queryByText('invoices.markPaid')).toBeNull();
+    expect(screen.queryByText('invoices.issueCreditNote')).toBeNull();
   });
 
   it('offers void only on a draft', async () => {

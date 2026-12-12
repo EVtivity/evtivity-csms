@@ -3,13 +3,13 @@
 
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, AlertTriangle, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import type { AiUsageNotice } from './usage-notices';
 import { useAiUsageNotices } from './usage-notices';
+import { CloseIconButton } from '@/components/close-icon-button';
 
 /** The text of a threshold notice; a site notice names the site. */
 export function useNoticeText(): (notice: AiUsageNotice, siteName: string | null) => string {
@@ -46,18 +46,14 @@ function NoticeAlert({ notice }: { notice: AiUsageNotice }): React.JSX.Element {
         <AlertTriangle className="h-4 w-4" />
       )}
       <AlertDescription>{text(notice, site?.name ?? null)}</AlertDescription>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
+      <CloseIconButton
+        title={t('common.dismiss')}
+        size="sm"
         className="absolute right-1 top-1"
-        aria-label={t('common.dismiss')}
         onClick={() => {
           dismiss(notice);
         }}
-      >
-        <X className="h-3.5 w-3.5" />
-      </Button>
+      />
     </Alert>
   );
 }

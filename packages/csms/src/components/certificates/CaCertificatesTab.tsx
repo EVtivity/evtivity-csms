@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Trash2, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { RefreshButton } from '@/components/refresh-button';
 import { UploadButton } from '@/components/upload-button';
@@ -30,15 +30,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { certificateStatusVariant } from '@/lib/status-variants';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { Textarea } from '@/components/ui/textarea';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { EmptyState } from '@/components/ui/content-state';
+import { FormField } from '@/components/ui/form-field';
 
 /** The sort keys of `GET /v1/pnc/ca-certificates` (the API list sort definition in `lib/sorts/`). */
 const CA_CERTIFICATE_SORT_KEYS = [
@@ -147,42 +149,44 @@ export function CaCertificatesTab(): React.JSX.Element {
                     />
                   </div>
                 )}
-                <Select
-                  aria-label={t('common.status')}
-                  value={caStatusFilter}
-                  onChange={(e) => {
-                    setCaStatusFilter(e.target.value);
-                  }}
-                  className="hidden w-auto md:block"
-                >
-                  <option value="">{t('common.all')}</option>
-                  <option value="active">{t('pnc.active')}</option>
-                  <option value="expired">{t('pnc.expired')}</option>
-                  <option value="revoked">{t('pnc.revoked')}</option>
-                </Select>
-                <FilterPopover
-                  className="md:hidden"
-                  activeCount={caStatusFilter ? 1 : 0}
-                  onClearAll={() => {
-                    setCaStatusFilter('');
-                  }}
-                >
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('common.status')}</Label>
+                <ListFilterBar
+                  layout="inline"
+                  filters={
                     <Select
                       aria-label={t('common.status')}
                       value={caStatusFilter}
                       onChange={(e) => {
                         setCaStatusFilter(e.target.value);
                       }}
+                      className="w-auto"
                     >
                       <option value="">{t('common.all')}</option>
                       <option value="active">{t('pnc.active')}</option>
                       <option value="expired">{t('pnc.expired')}</option>
                       <option value="revoked">{t('pnc.revoked')}</option>
                     </Select>
-                  </div>
-                </FilterPopover>
+                  }
+                  phoneFilters={
+                    <FormField id="field-common-status" label={t('common.status')} as="custom">
+                      <Select
+                        aria-label={t('common.status')}
+                        value={caStatusFilter}
+                        onChange={(e) => {
+                          setCaStatusFilter(e.target.value);
+                        }}
+                      >
+                        <option value="">{t('common.all')}</option>
+                        <option value="active">{t('pnc.active')}</option>
+                        <option value="expired">{t('pnc.expired')}</option>
+                        <option value="revoked">{t('pnc.revoked')}</option>
+                      </Select>
+                    </FormField>
+                  }
+                  activeCount={caStatusFilter ? 1 : 0}
+                  onClearAll={() => {
+                    setCaStatusFilter('');
+                  }}
+                />
               </div>
             </div>
           </CardHeader>
@@ -192,9 +196,7 @@ export function CaCertificatesTab(): React.JSX.Element {
               <AlertDescription>{t('pnc.caCertificatesHelp')}</AlertDescription>
             </Alert>
             {caCerts == null || caCerts.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                {t('pnc.noCaCertificates')}
-              </p>
+              <EmptyState>{t('pnc.noCaCertificates')}</EmptyState>
             ) : (
               <>
                 <Table>
@@ -245,17 +247,13 @@ export function CaCertificatesTab(): React.JSX.Element {
                         <TableCell>{cert.source ?? '-'}</TableCell>
                         <TableCell>
                           {canManageTrustStore && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={t('common.delete')}
+                            <RemoveIconButton
+                              title={t('common.delete')}
                               onClick={() => {
                                 deleteCaMutation.mutate(cert.id);
                               }}
                               disabled={deleteCaMutation.isPending}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            />
                           )}
                         </TableCell>
                       </TableRow>
@@ -276,10 +274,7 @@ export function CaCertificatesTab(): React.JSX.Element {
             <DialogTitle>{t('pnc.uploadCaCert')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="upload-cert-type" className="leading-6">
-                {t('pnc.certificateType')}
-              </Label>
+            <FormField id="upload-cert-type" label={t('pnc.certificateType')}>
               <Select
                 id="upload-cert-type"
                 value={uploadCertType}
@@ -292,11 +287,8 @@ export function CaCertificatesTab(): React.JSX.Element {
                 <option value="CSMSRootCertificate">CSMS Root Certificate</option>
                 <option value="ManufacturerRootCertificate">Manufacturer Root Certificate</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="upload-pem" className="leading-6">
-                PEM
-              </Label>
+            </FormField>
+            <FormField id="upload-pem" label="PEM">
               <Textarea
                 id="upload-pem"
                 className="h-48 font-mono"
@@ -307,7 +299,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                 placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
                 spellCheck={false}
               />
-            </div>
+            </FormField>
           </div>
           <DialogFooter>
             <Button

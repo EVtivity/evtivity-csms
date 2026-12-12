@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { CopyableId } from '@/components/copyable-id';
 import { Badge } from '@/components/ui/badge';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Button } from '@/components/ui/button';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -34,6 +35,10 @@ import { useState } from 'react';
 import { roamingPartnerStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { PartnerRolesCard } from '@/components/roaming/PartnerRolesCard';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { EmptyState } from '@/components/ui/content-state';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { SaveError } from '@/components/ui/field-error';
 
 interface PartnerEndpoint {
   id: number;
@@ -176,16 +181,22 @@ export function RoamingPartnerDetail(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{partner.name}</h1>
+    <DetailPage
+      backTo="/roaming/partners"
+      title={partner.name}
+      subtitle={
+        <>
           <CopyableId id={partner.id} />
           <p className="text-muted-foreground">
             {partner.countryCode}-{partner.partyId}
           </p>
-        </div>
-        <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
+        </>
+      }
+      nav={
+        <EntityNavButtons resource="ocpi/partners" basePath="/roaming/partners" currentId={id} />
+      }
+      actions={
+        <>
           {canWrite && partner.status !== 'connected' && (
             <Button
               variant="outline"
@@ -201,14 +212,15 @@ export function RoamingPartnerDetail(): React.JSX.Element {
             // need a fresh handshake; the API route accepts any status as long
             // as versionUrl is set.
             <Button
+              className="relative"
               onClick={() => {
                 registerMutation.mutate();
               }}
               disabled={registerMutation.isPending}
             >
-              {registerMutation.isPending
-                ? t('roaming.partners.registering')
-                : t('roaming.partners.register')}
+              <ButtonPendingLabel pending={registerMutation.isPending}>
+                {t('roaming.partners.register')}
+              </ButtonPendingLabel>
             </Button>
           )}
           {canWrite && partner.status !== 'disconnected' && (
@@ -221,10 +233,9 @@ export function RoamingPartnerDetail(): React.JSX.Element {
               {t('roaming.partners.disconnect')}
             </Button>
           )}
-          <EntityNavButtons resource="ocpi/partners" basePath="/roaming/partners" currentId={id} />
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {issuedToken != null && (
         <Card>
           <CardContent className="space-y-3 pt-6">
@@ -237,9 +248,7 @@ export function RoamingPartnerDetail(): React.JSX.Element {
         </Card>
       )}
 
-      {registerMutation.isError && (
-        <p className="text-sm text-destructive">{getErrorMessage(registerMutation.error, t)}</p>
-      )}
+      {registerMutation.isError && <SaveError error={registerMutation.error} />}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card>
@@ -272,19 +281,15 @@ export function RoamingPartnerDetail(): React.JSX.Element {
 
       <Card>
         <CardContent className="space-y-1 pt-6">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="partner-allow-private-network"
-              checked={partner.allowPrivateNetwork}
-              disabled={!canWrite || privateNetworkMutation.isPending}
-              onChange={(e) => {
-                privateNetworkMutation.mutate(e.target.checked);
-              }}
-            />
-            <Label htmlFor="partner-allow-private-network">
-              {t('roaming.partners.allowPrivateNetwork')}
-            </Label>
-          </div>
+          <CheckboxField
+            id="partner-allow-private-network"
+            label={t('roaming.partners.allowPrivateNetwork')}
+            checked={partner.allowPrivateNetwork}
+            disabled={!canWrite || privateNetworkMutation.isPending}
+            onChange={(e) => {
+              privateNetworkMutation.mutate(e.target.checked);
+            }}
+          />
           <p className="text-xs text-muted-foreground">
             {t('roaming.partners.allowPrivateNetworkHint')}
           </p>
@@ -317,7 +322,7 @@ export function RoamingPartnerDetail(): React.JSX.Element {
         </CardHeader>
         <CardContent>
           {partner.endpoints.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t('roaming.partners.noEndpoints')}</p>
+            <EmptyState>{t('roaming.partners.noEndpoints')}</EmptyState>
           ) : (
             <Table>
               <TableHeader>
@@ -349,7 +354,7 @@ export function RoamingPartnerDetail(): React.JSX.Element {
         </CardHeader>
         <CardContent>
           {syncLog == null || syncLog.length === 0 ? (
-            <p className="text-muted-foreground text-sm">{t('roaming.partners.noSyncLog')}</p>
+            <EmptyState>{t('roaming.partners.noSyncLog')}</EmptyState>
           ) : (
             <>
               <Table>
@@ -438,6 +443,6 @@ export function RoamingPartnerDetail(): React.JSX.Element {
       />
 
       <EntityHistoryTab entityType="ocpi_partner" entityId={id ?? ''} />
-    </div>
+    </DetailPage>
   );
 }

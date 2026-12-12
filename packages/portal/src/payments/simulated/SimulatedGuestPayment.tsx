@@ -10,6 +10,8 @@ import type { GuestPaymentProps } from '../types';
 import { readTestCards } from './cards';
 import { TestCardSelect, TestModeNotice } from './TestCardSelect';
 import { GuestAccountPrompt } from '@/components/GuestAccountPrompt';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveError } from '@/components/ui/field-error';
 
 /**
  * Guest payment of the test provider: the one-time card is a test card number.
@@ -51,7 +53,7 @@ export function SimulatedGuestPayment({
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       <TestModeNotice />
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+      {error !== '' && <SaveError>{error}</SaveError>}
       <TestCardSelect
         id="simulated-guest-card"
         cards={cards}
@@ -62,8 +64,8 @@ export function SimulatedGuestPayment({
       <p className="text-xs text-muted-foreground">
         {t('guest.preAuthHold', { amount: formatCents(amountCents, currency) })}
       </p>
-      <Button type="submit" className="w-full" size="lg" disabled={loading || disabled}>
-        {loading ? t('guest.processing') : t('guest.startCharging')}
+      <Button type="submit" className="relative w-full" size="lg" disabled={loading || disabled}>
+        <ButtonPendingLabel pending={loading}>{t('guest.startCharging')}</ButtonPendingLabel>
       </Button>
     </form>
   );

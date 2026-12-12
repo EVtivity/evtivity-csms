@@ -5,11 +5,10 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { LanguageSelect } from '@/components/ui/language-select';
 import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
@@ -20,6 +19,8 @@ import { PendingAvatarField } from '@/components/avatar/PendingAvatarField';
 import { useToast } from '@/components/ui/toast';
 import { useCreatedToast } from '@/components/saved-message';
 import { applyAvatarChoice, driverAvatarPath, type AvatarChoice } from '@/lib/avatar';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Driver {
   id: string;
@@ -126,12 +127,7 @@ export function DriverCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/drivers" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('drivers.createDriver')}</h1>
-      </div>
-
+    <DetailPage backTo="/drivers" title={t('drivers.createDriver')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -144,43 +140,38 @@ export function DriverCreate(): React.JSX.Element {
               hint={t('avatar.savedWithNewAccount')}
             />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="driver-firstName" className="leading-6">
-                  {t('drivers.firstName')}
-                </Label>
+              <FormField
+                id="driver-firstName"
+                label={t('drivers.firstName')}
+                error={hasSubmitted && errors.firstName}
+              >
                 <Input
                   id="driver-firstName"
                   value={firstName}
                   onChange={(e) => {
                     setFirstName(e.target.value);
                   }}
-                  className={hasSubmitted && errors.firstName ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.firstName && (
-                  <p className="text-sm text-destructive">{errors.firstName}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="driver-lastName" className="leading-6">
-                  {t('drivers.lastName')}
-                </Label>
+              </FormField>
+              <FormField
+                id="driver-lastName"
+                label={t('drivers.lastName')}
+                error={hasSubmitted && errors.lastName}
+              >
                 <Input
                   id="driver-lastName"
                   value={lastName}
                   onChange={(e) => {
                     setLastName(e.target.value);
                   }}
-                  className={hasSubmitted && errors.lastName ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.lastName && (
-                  <p className="text-sm text-destructive">{errors.lastName}</p>
-                )}
-              </div>
+              </FormField>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="driver-email" className="leading-6">
-                {t('common.email')}
-              </Label>
+            <FormField
+              id="driver-email"
+              label={t('common.email')}
+              error={hasSubmitted && errors.email}
+            >
               <Input
                 id="driver-email"
                 type="email"
@@ -188,16 +179,9 @@ export function DriverCreate(): React.JSX.Element {
                 onChange={(e) => {
                   setEmail(e.target.value);
                 }}
-                className={hasSubmitted && errors.email ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.email && (
-                <p className="text-sm text-destructive">{errors.email}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="driver-phone" className="leading-6">
-                {t('drivers.phone')}
-              </Label>
+            </FormField>
+            <FormField id="driver-phone" label={t('drivers.phone')}>
               <Input
                 id="driver-phone"
                 value={phone}
@@ -205,19 +189,13 @@ export function DriverCreate(): React.JSX.Element {
                   setPhone(e.target.value);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="driver-language" className="leading-6">
-                {t('drivers.language')}
-              </Label>
+            </FormField>
+            <FormField id="driver-language" label={t('drivers.language')} as="custom">
               <LanguageSelect id="driver-language" value={language} onChange={setLanguage} />
               <p className="text-sm text-muted-foreground">{t('drivers.languageHelp')}</p>
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="driver-timezone" className="leading-6">
-                  {t('drivers.timezone')}
-                </Label>
+              <FormField id="driver-timezone" label={t('drivers.timezone')}>
                 <TimezoneSelect
                   id="driver-timezone"
                   value={timezone}
@@ -225,11 +203,8 @@ export function DriverCreate(): React.JSX.Element {
                     setTimezone(value);
                   }}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="driver-distance-unit" className="leading-6">
-                  {t('drivers.distanceUnit')}
-                </Label>
+              </FormField>
+              <FormField id="driver-distance-unit" label={t('drivers.distanceUnit')} as="custom">
                 <DistanceUnitSelect
                   id="driver-distance-unit"
                   value={distanceUnit}
@@ -238,11 +213,9 @@ export function DriverCreate(): React.JSX.Element {
                   }}
                 />
                 <p className="text-sm text-muted-foreground">{t('drivers.distanceUnitHelp')}</p>
-              </div>
+              </FormField>
             </div>
-            {createMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -258,6 +231,6 @@ export function DriverCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

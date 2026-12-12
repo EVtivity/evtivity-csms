@@ -17,6 +17,8 @@ import {
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { PowerBar } from './PowerBar';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { CardSection } from '@/components/ui/card-section';
 
 export interface LiveSession {
   sessionId: string;
@@ -116,16 +118,15 @@ function StationLiveCard({
   const showTariff = sessions.some((s) => s.tariff !== undefined);
   const showDriver = sessions.some((s) => s.driver !== undefined);
   return (
-    <section
-      className="space-y-3 rounded-lg border p-4"
+    <CardSection
+      as="section"
+      className="space-y-3"
       data-testid={`live-station-${station.stationId}`}
       aria-label={station.stationId}
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-base font-semibold">{station.stationId}</h3>
-        <Badge variant={station.isOnline ? 'success' : 'outline'}>
-          {t(station.isOnline ? 'status.online' : 'status.offline')}
-        </Badge>
+        <StationOnlineBadge isOnline={station.isOnline} />
         {showPriority && (
           <Badge variant="secondary">
             {t('loadManagement.live.stationPriority', { priority: station.loadPriority })}
@@ -234,6 +235,6 @@ function StationLiveCard({
           </Table>
         </div>
       )}
-    </section>
+    </CardSection>
   );
 }

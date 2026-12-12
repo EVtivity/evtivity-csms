@@ -112,6 +112,7 @@ function fleetDetail(language: string | null = 'en'): InvoiceDetail {
       creditReason: null,
       paidAt: null,
       paymentReference: null,
+      amountPaidCents: 0,
       fleetId: 'flt_1',
       periodStart: '2026-09-01',
       periodEnd: '2026-09-30',

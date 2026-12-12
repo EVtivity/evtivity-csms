@@ -19,6 +19,7 @@ import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
 
 const STATUS_VARIANT: Record<
   string,
@@ -57,7 +58,7 @@ export function FirmwareCampaignDetail(): React.JSX.Element {
   }
 
   if (campaign == null) {
-    return <p className="text-destructive">{t('firmwareCampaigns.notFound')}</p>;
+    return <FieldError>{t('firmwareCampaigns.notFound')}</FieldError>;
   }
 
   return (

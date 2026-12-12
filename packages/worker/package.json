@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/tsc.mjs -b",
     "test": "vitest run"
   },
   "dependencies": {
@@ -32,8 +32,7 @@
   },
   "devDependencies": {
     "@evtivity/api": "*",
-    "@types/node": "^25.2.3",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "@types/node": "^26.6.12",
+    "vitest": "^5.1.2"
   }
 }

@@ -9,12 +9,13 @@ import type { ChargingKind, DataPlan, DataPlanSource } from '@evtivity/lib/stati
 import { SaveButton } from '@/components/save-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
-import { getErrorMessage } from '@/lib/error-message';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export interface StationDataPlanState {
   id: string;
@@ -57,24 +58,24 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
         description={t('dataPlan.station.description')}
         bodyClassName="space-y-4"
       >
-        <dl className="grid grid-cols-1 gap-4 text-sm md:grid-cols-3">
-          <div>
-            <dt className="text-muted-foreground">{t('dataPlan.planLabel')}</dt>
-            <dd className="font-medium">{t(`dataPlan.plans.${station.effectiveDataPlan}`)}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('dataPlan.sourceLabel')}</dt>
-            <dd className="font-medium">{t(`dataPlan.sources.${station.dataPlanSource}`)}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('dataPlan.kindLabel')}</dt>
-            <dd className="font-medium">{t(`dataPlan.kinds.${station.chargingKind}`)}</dd>
-          </div>
-        </dl>
+        <DescriptionList layout="grid" columns={3}>
+          <DescriptionItem label={t('dataPlan.planLabel')}>
+            {t(`dataPlan.plans.${station.effectiveDataPlan}`)}
+          </DescriptionItem>
+          <DescriptionItem label={t('dataPlan.sourceLabel')}>
+            {t(`dataPlan.sources.${station.dataPlanSource}`)}
+          </DescriptionItem>
+          <DescriptionItem label={t('dataPlan.kindLabel')}>
+            {t(`dataPlan.kinds.${station.chargingKind}`)}
+          </DescriptionItem>
+        </DescriptionList>
         {canWrite && (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="grid gap-2 sm:w-72">
-              <Label htmlFor="station-data-plan">{t('dataPlan.station.choice')}</Label>
+            <FormField
+              id="station-data-plan"
+              label={t('dataPlan.station.choice')}
+              className="sm:w-72"
+            >
               <Select
                 id="station-data-plan"
                 value={choice}
@@ -89,7 +90,7 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
                 ))}
                 <option value="">{t('dataPlan.useSitePlan')}</option>
               </Select>
-            </div>
+            </FormField>
             <SaveButton
               type="button"
               isPending={saveMutation.isPending}
@@ -115,9 +116,7 @@ export function StationDataPlanCard({ station }: Props): React.JSX.Element {
           return false;
         }}
       >
-        {saveMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(saveMutation.error, t)}</p>
-        )}
+        {saveMutation.isError && <SaveError error={saveMutation.error} />}
       </ConfirmDialog>
     </>
   );

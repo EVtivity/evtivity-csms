@@ -9,9 +9,11 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ApiError } from '@/lib/api';
-import { cn } from '@/lib/utils';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { rateLimitedMessage } from '@/lib/error-message';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export const MFA_METHOD_LABELS: Record<string, string> = {
   email: 'profile.mfaMethodEmail',
@@ -119,22 +121,18 @@ export function MfaSetupForm<T>({
         }}
       >
         {children}
-        {error !== '' && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="space-y-2">
-          <label htmlFor="mfa-method-select" className="block text-sm font-medium leading-6">
-            {t('profile.mfaSelectMethod')}
-          </label>
+        {error !== '' && <SaveError>{error}</SaveError>}
+        <FormField
+          id="mfa-method-select"
+          label={t('profile.mfaSelectMethod')}
+          error={hasSubmitted && methodError != null ? methodError : undefined}
+        >
           <Select
             id="mfa-method-select"
             value={method}
             onChange={(e) => {
               setMethod(e.target.value);
             }}
-            className={hasSubmitted && methodError != null ? 'border-destructive' : ''}
           >
             <option value="">{t('profile.mfaSelectMethod')}</option>
             {availableMethods.map((m) => (
@@ -143,21 +141,11 @@ export function MfaSetupForm<T>({
               </option>
             ))}
           </Select>
-          {hasSubmitted && methodError != null && (
-            <p className="text-sm text-destructive" role="alert">
-              {methodError}
-            </p>
-          )}
-        </div>
+        </FormField>
         <Button type="submit" disabled={setupMutation.isPending} className="relative">
-          {setupMutation.isPending && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </span>
-          )}
-          <span className={setupMutation.isPending ? 'invisible' : ''}>
+          <ButtonPendingLabel pending={setupMutation.isPending}>
             {t('profile.mfaSetUp')}
-          </span>
+          </ButtonPendingLabel>
         </Button>
       </form>
     );
@@ -179,7 +167,7 @@ export function MfaSetupForm<T>({
         });
       }}
     >
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+      {error !== '' && <SaveError>{error}</SaveError>}
       {setupData.qrDataUri != null && (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">{t('profile.mfaScanQr')}</p>
@@ -203,10 +191,11 @@ export function MfaSetupForm<T>({
           )}
         </div>
       )}
-      <div className="space-y-2">
-        <label htmlFor="mfa-verify-code" className="block text-sm font-medium leading-6">
-          {t('profile.mfaEnterCode')}
-        </label>
+      <FormField
+        id="mfa-verify-code"
+        label={t('profile.mfaEnterCode')}
+        error={codeSubmitted && codeError != null ? codeError : undefined}
+      >
         <Input
           id="mfa-verify-code"
           value={code}
@@ -216,41 +205,23 @@ export function MfaSetupForm<T>({
           inputMode="numeric"
           autoComplete="one-time-code"
           placeholder="000000"
-          aria-invalid={codeSubmitted && codeError != null}
-          className={cn(
-            'max-w-[200px]',
-            codeSubmitted && codeError != null && 'border-destructive',
-          )}
+          className="max-w-[200px]"
         />
-        {codeSubmitted && codeError != null && (
-          <p className="text-sm text-destructive" role="alert">
-            {codeError}
-          </p>
-        )}
-      </div>
+      </FormField>
       <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex">
         <Button type="submit" disabled={confirmMutation.isPending} className="relative">
-          {confirmMutation.isPending && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </span>
-          )}
-          <span className={confirmMutation.isPending ? 'invisible' : ''}>
+          <ButtonPendingLabel pending={confirmMutation.isPending}>
             {t('profile.mfaVerify')}
-          </span>
+          </ButtonPendingLabel>
         </Button>
-        <Button
-          type="button"
-          variant="outline"
+        <CancelButton
           onClick={() => {
             setSetupData(null);
             setCode('');
             setError('');
             setCodeSubmitted(false);
           }}
-        >
-          {t('common.cancel')}
-        </Button>
+        />
       </div>
     </form>
   );

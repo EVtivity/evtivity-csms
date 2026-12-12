@@ -10,14 +10,15 @@ import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
 import { UseVehicleButton } from '@/components/use-vehicle-button';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export interface SessionVehicleCapture {
   value: string;
@@ -217,10 +218,7 @@ function VehicleClaimDialog({
       }}
     >
       <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="claim-target" className="leading-6">
-            {t('vehicles.vehicle')}
-          </Label>
+        <FormField id="claim-target" label={t('vehicles.vehicle')}>
           <Select
             id="claim-target"
             value={selected}
@@ -235,13 +233,10 @@ function VehicleClaimDialog({
             ))}
             <option value={NEW_VEHICLE}>{t('vehicles.newVehicle')}</option>
           </Select>
-        </div>
+        </FormField>
         {selected === NEW_VEHICLE && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="claim-make" className="leading-6">
-                {t('vehicles.make')}
-              </Label>
+            <FormField id="claim-make" label={t('vehicles.make')}>
               <Input
                 id="claim-make"
                 value={make}
@@ -249,11 +244,8 @@ function VehicleClaimDialog({
                   setMake(e.target.value);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="claim-model" className="leading-6">
-                {t('vehicles.model')}
-              </Label>
+            </FormField>
+            <FormField id="claim-model" label={t('vehicles.model')}>
               <Input
                 id="claim-model"
                 value={model}
@@ -261,21 +253,17 @@ function VehicleClaimDialog({
                   setModel(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
           </div>
         )}
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('vehicles.autocharge')}</Label>
-            <p className="text-xs text-muted-foreground">{t('vehicles.autochargeHelp')}</p>
-          </div>
-          <Toggle
-            aria-label={t('vehicles.autocharge')}
-            checked={enableAutocharge}
-            onCheckedChange={setEnableAutocharge}
-          />
-        </div>
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
+        <SettingToggleRow
+          label={t('vehicles.autocharge')}
+          description={t('vehicles.autochargeHelp')}
+          confirm={false}
+          checked={enableAutocharge}
+          onCheckedChange={setEnableAutocharge}
+        />
+        {error != null && <FieldError>{error}</FieldError>}
       </div>
     </ConfirmDialog>
   );

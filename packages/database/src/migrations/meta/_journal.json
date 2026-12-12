@@ -1737,6 +1737,13 @@
       "when": 1791000053500,
       "tag": "0493_release_0_1_53_validate",
       "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1797051824716,
+      "tag": "0494_release_0_1_54",
+      "breakpoints": true
     }
   ]
 }

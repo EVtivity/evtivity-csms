@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type postgres from 'postgres';
 import {
+  FLEET_MANAGER_INVOICE_NOTICE_PERMISSION,
   FLEET_MANAGER_NOTICE_PERMISSION,
   claimFleetManagerInvoiceNotice,
   loadFleetManagerRecipients,
@@ -27,6 +28,13 @@ function fakeSql(rows: unknown[]): {
 }
 
 describe('loadFleetManagerRecipients', () => {
+  it('reads the recipients of invoice notices by invoices:read (review AZ-L3)', async () => {
+    const db = fakeSql([]);
+    await loadFleetManagerRecipients(db.sql, 'flt_1', FLEET_MANAGER_INVOICE_NOTICE_PERMISSION);
+    expect(db.values()).toEqual(['flt_1', 'invoices:read']);
+    expect(FLEET_MANAGER_INVOICE_NOTICE_PERMISSION).toBe('invoices:read');
+  });
+
   it('reads the active fleet users of the fleet who may read its payments', async () => {
     const db = fakeSql([
       {

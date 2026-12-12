@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Trash2 } from 'lucide-react';
 import { EditButton } from '@/components/edit-button';
 import { RemoveButton } from '@/components/remove-button';
@@ -13,7 +13,7 @@ import { CopyableId } from '@/components/copyable-id';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import {
   TariffMappingFields,
   tariffMappingBody,
@@ -26,10 +26,11 @@ import type {
   TariffMappingValues,
 } from '@/components/roaming/TariffMappingFields';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useSavedToast } from '@/components/saved-message';
 import { useHasPermission } from '@/lib/auth';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 interface TariffMapping {
   id: number;
@@ -106,37 +107,37 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
   }
 
   if (mapping == null) {
-    return <p className="text-sm text-destructive">{t('roaming.tariffs.mappingDetails')}</p>;
+    return <FieldError>{t('roaming.tariffs.mappingDetails')}</FieldError>;
   }
 
   const displayName = mapping.ocpiTariffId;
   const sourceName = mapping.pricingGroupName ?? mapping.tariffName ?? '-';
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/roaming/tariffs" />
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold md:text-3xl wrap-anywhere">{displayName}</h1>
-          <CopyableId id={String(mapping.id)} />
-        </div>
-      </div>
-
+    <DetailPage
+      backTo="/roaming/tariffs"
+      title={displayName}
+      subtitle={<CopyableId id={String(mapping.id)} />}
+    >
       <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle>{t('common.details')}</CardTitle>
-          {canWrite && (
-            <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
-              <RemoveButton
-                label={t('common.delete')}
-                onClick={() => {
-                  setDeleteOpen(true);
-                }}
-              />
-            </div>
-          )}
-        </CardHeader>
+        <CardHeader
+          variant="actions"
+          title={t('common.details')}
+          actionsClassName="*:grow sm:*:grow-0"
+          actions={
+            canWrite && (
+              <>
+                {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+                <RemoveButton
+                  label={t('common.delete')}
+                  onClick={() => {
+                    setDeleteOpen(true);
+                  }}
+                />
+              </>
+            )
+          }
+        />
         <CardContent>
           {editing ? (
             <form onSubmit={handleSave} noValidate className="space-y-4">
@@ -149,11 +150,7 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
                 }}
                 errors={hasSubmitted ? validationErrors : {}}
               />
-              {updateMutation.isError && !fieldError && (
-                <p className="text-sm text-destructive">
-                  {getErrorMessage(updateMutation.error, t)}
-                </p>
-              )}
+              {updateMutation.isError && !fieldError && <SaveError error={updateMutation.error} />}
               <div className="flex justify-end gap-2">
                 <CancelButton
                   onClick={() => {
@@ -166,34 +163,28 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
             </form>
           ) : (
             <div className="space-y-4">
-              <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                <div>
-                  <dt className="text-muted-foreground">{t('roaming.tariffs.publishedFrom')}</dt>
-                  <dd className="font-medium">
-                    {mapping.pricingGroupId != null
-                      ? t('roaming.tariffs.sourcePricingGroup')
-                      : t('roaming.tariffs.sourceTariff')}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">
-                    {mapping.pricingGroupId != null
+              <DescriptionList layout="grid">
+                <DescriptionItem label={t('roaming.tariffs.publishedFrom')}>
+                  {mapping.pricingGroupId != null
+                    ? t('roaming.tariffs.sourcePricingGroup')
+                    : t('roaming.tariffs.sourceTariff')}
+                </DescriptionItem>
+                <DescriptionItem
+                  label={
+                    mapping.pricingGroupId != null
                       ? t('roaming.tariffs.pricingGroup')
-                      : t('roaming.tariffs.internalTariff')}
-                  </dt>
-                  <dd className="font-medium">{sourceName}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('roaming.tariffs.ocpiTariffId')}</dt>
-                  <dd className="font-medium">{mapping.ocpiTariffId}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('roaming.tariffs.partner')}</dt>
-                  <dd className="font-medium">
-                    {mapping.partnerName ?? t('roaming.tariffs.allPartners')}
-                  </dd>
-                </div>
-              </dl>
+                      : t('roaming.tariffs.internalTariff')
+                  }
+                >
+                  {sourceName}
+                </DescriptionItem>
+                <DescriptionItem label={t('roaming.tariffs.ocpiTariffId')}>
+                  {mapping.ocpiTariffId}
+                </DescriptionItem>
+                <DescriptionItem label={t('roaming.tariffs.partner')}>
+                  {mapping.partnerName ?? t('roaming.tariffs.allPartners')}
+                </DescriptionItem>
+              </DescriptionList>
               <p className="text-xs text-muted-foreground">{t('roaming.tariffs.generatedHint')}</p>
             </div>
           )}
@@ -212,6 +203,6 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
           deleteMutation.mutate();
         }}
       />
-    </div>
+    </DetailPage>
   );
 }

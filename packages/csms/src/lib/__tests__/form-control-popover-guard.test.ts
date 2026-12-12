@@ -31,8 +31,6 @@ const ALLOWED: Record<string, string> = {
   '../../components/SpeedDial.tsx': 'action menu of a floating button, not a form control',
   '../../components/ColumnVisibilityToggle.tsx':
     'the shared column menu (frontend/ui.md), a list of shared Checkbox controls',
-  '../../components/FilterBar.tsx':
-    'the shared FilterPopover (frontend/ui.md), a panel of shared controls',
   '../../pages/Dashboard.tsx':
     'the Historical range panel, which holds the shared DateRangeControl date fields',
   '../../components/layout/SiteLayout3D.tsx':

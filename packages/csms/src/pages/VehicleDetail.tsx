@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Trash2 } from 'lucide-react';
 import { EditButton } from '@/components/edit-button';
 import { RemoveButton } from '@/components/remove-button';
@@ -14,11 +14,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Combobox } from '@/components/ui/combobox';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Badge } from '@/components/ui/badge';
-import { Toggle } from '@/components/ui/toggle';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/toast';
 import { BlockButton, UnblockButton } from '@/components/block-button';
@@ -59,6 +57,10 @@ import {
   vehiclePreconditioningErrors,
   type VehiclePreconditioning,
 } from '@/components/VehiclePreconditioningFields';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Vehicle {
   id: string;
@@ -310,7 +312,7 @@ export function VehicleDetail(): React.JSX.Element {
   }
 
   if (vehicle == null) {
-    return <p className="text-sm text-destructive">{t('vehicles.vehicleNotFound')}</p>;
+    return <FieldError>{t('vehicles.vehicleNotFound')}</FieldError>;
   }
 
   const displayName = [vehicle.make, vehicle.model].filter(Boolean).join(' ') || 'n/a';
@@ -318,16 +320,12 @@ export function VehicleDetail(): React.JSX.Element {
   const hasVehicleId = vehicle.vin != null || vehicle.evccid != null;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to={`/drivers/${id ?? ''}?tab=vehicles`} />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{displayName}</h1>
-          <CopyableId id={vehicle.id} />
-        </div>
-        {blocked && <Badge variant="destructive">{t('vehicles.blocked')}</Badge>}
-      </div>
-
+    <DetailPage
+      backTo={`/drivers/${id ?? ''}?tab=vehicles`}
+      title={displayName}
+      subtitle={<CopyableId id={vehicle.id} />}
+      badges={blocked && <Badge variant="destructive">{t('vehicles.blocked')}</Badge>}
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -352,40 +350,35 @@ export function VehicleDetail(): React.JSX.Element {
             {editing ? (
               <form onSubmit={handleSave} noValidate className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-make" className="leading-6">
-                      {t('vehicles.make')}
-                    </Label>
+                  <FormField
+                    id="edit-make"
+                    label={t('vehicles.make')}
+                    error={hasSubmitted && validationErrors.make}
+                  >
                     <Combobox
                       id="edit-make"
                       value={make}
                       onChange={setMake}
                       options={lookup?.makes ?? []}
-                      className={hasSubmitted && validationErrors.make ? 'border-destructive' : ''}
                     />
-                    {hasSubmitted && validationErrors.make && (
-                      <p className="text-sm text-destructive">{validationErrors.make}</p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-model" className="leading-6">
-                      {t('vehicles.model')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id="edit-model"
+                    label={t('vehicles.model')}
+                    error={hasSubmitted && validationErrors.model}
+                  >
                     <Combobox
                       id="edit-model"
                       value={model}
                       onChange={setModel}
                       options={filteredModels}
-                      className={hasSubmitted && validationErrors.model ? 'border-destructive' : ''}
                     />
-                    {hasSubmitted && validationErrors.model && (
-                      <p className="text-sm text-destructive">{validationErrors.model}</p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-year" className="leading-6">
-                      {t('vehicles.year')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id="edit-year"
+                    label={t('vehicles.year')}
+                    error={hasSubmitted && validationErrors.year}
+                  >
                     <Combobox
                       id="edit-year"
                       value={year}
@@ -393,18 +386,15 @@ export function VehicleDetail(): React.JSX.Element {
                       options={YEAR_OPTIONS}
                       inputMode="numeric"
                       maxLength={4}
-                      className={hasSubmitted && validationErrors.year ? 'border-destructive' : ''}
                     />
-                    {hasSubmitted && validationErrors.year && (
-                      <p className="text-sm text-destructive">{validationErrors.year}</p>
-                    )}
-                  </div>
+                  </FormField>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-vin" className="leading-6">
-                      {t('vehicles.vin')}
-                    </Label>
+                  <FormField
+                    id="edit-vin"
+                    label={t('vehicles.vin')}
+                    error={hasSubmitted && validationErrors.vin}
+                  >
                     <Input
                       id="edit-vin"
                       value={vin}
@@ -412,16 +402,9 @@ export function VehicleDetail(): React.JSX.Element {
                         setVin(e.target.value);
                       }}
                       maxLength={17}
-                      className={hasSubmitted && validationErrors.vin ? 'border-destructive' : ''}
                     />
-                    {hasSubmitted && validationErrors.vin && (
-                      <p className="text-sm text-destructive">{validationErrors.vin}</p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="edit-plate" className="leading-6">
-                      {t('vehicles.licensePlate')}
-                    </Label>
+                  </FormField>
+                  <FormField id="edit-plate" label={t('vehicles.licensePlate')}>
                     <Input
                       id="edit-plate"
                       value={licensePlate}
@@ -429,7 +412,7 @@ export function VehicleDetail(): React.JSX.Element {
                         setLicensePlate(e.target.value);
                       }}
                     />
-                  </div>
+                  </FormField>
                   <VehicleAppearanceFields
                     idPrefix="edit"
                     value={appearance}
@@ -450,10 +433,13 @@ export function VehicleDetail(): React.JSX.Element {
                       hasSubmitted ? vehiclePreconditioningErrors(preconditioning, t) : undefined
                     }
                   />
-                  <div className="space-y-2 md:col-span-2">
-                    <Label htmlFor="edit-evccid" className="leading-6">
-                      {t('vehicles.evccid')}
-                    </Label>
+                  <FormField
+                    id="edit-evccid"
+                    label={t('vehicles.evccid')}
+                    help={t('vehicles.evccidHelp')}
+                    error={hasSubmitted && validationErrors.evccid}
+                    className="md:col-span-2"
+                  >
                     <Input
                       id="edit-evccid"
                       value={evccid}
@@ -461,21 +447,11 @@ export function VehicleDetail(): React.JSX.Element {
                         setEvccid(e.target.value);
                       }}
                       maxLength={255}
-                      className={
-                        hasSubmitted && validationErrors.evccid ? 'border-destructive' : ''
-                      }
+                      invalid={hasSubmitted && validationErrors.evccid != null}
                     />
-                    <p className="text-xs text-muted-foreground">{t('vehicles.evccidHelp')}</p>
-                    {hasSubmitted && validationErrors.evccid && (
-                      <p className="text-sm text-destructive">{validationErrors.evccid}</p>
-                    )}
-                  </div>
+                  </FormField>
                 </div>
-                {updateMutation.isError && (
-                  <p className="text-sm text-destructive">
-                    {getErrorMessage(updateMutation.error, t)}
-                  </p>
-                )}
+                {updateMutation.isError && <SaveError error={updateMutation.error} />}
                 <div className="flex justify-end gap-2">
                   <CancelButton
                     onClick={() => {
@@ -487,88 +463,56 @@ export function VehicleDetail(): React.JSX.Element {
                 </div>
               </form>
             ) : (
-              <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.make')}</dt>
-                  <dd className="font-medium">{vehicle.make ?? 'n/a'}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.model')}</dt>
-                  <dd className="font-medium">{vehicle.model ?? 'n/a'}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.year')}</dt>
-                  <dd className="font-medium">{vehicle.year ?? 'n/a'}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.vin')}</dt>
-                  <dd className="font-medium">{vehicle.vin ?? 'n/a'}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.licensePlate')}</dt>
-                  <dd className="font-medium">{vehicle.licensePlate ?? 'n/a'}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.color')}</dt>
-                  <dd className="font-medium">
-                    {vehicleAppearanceLabel(t, 'colors', vehicle.color)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.bodyType')}</dt>
-                  <dd className="font-medium">
-                    {vehicleAppearanceLabel(t, 'bodyTypes', vehicle.bodyType)}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.batteryCapacityKwh')}</dt>
-                  <dd className="font-medium">
-                    {formatBatteryValue(vehicle.batteryCapacityKwh, 'kWh') ?? 'n/a'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.maxChargePowerKw')}</dt>
-                  <dd className="font-medium">
-                    {formatBatteryValue(vehicle.maxChargePowerKw, 'kW') ?? 'n/a'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.acPhases')}</dt>
-                  <dd className="font-medium">{vehicleAcPhasesLabel(vehicle.acPhases, t)}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.preconditioningPowerKw')}</dt>
-                  <dd className="font-medium">
-                    {formatPreconditioningPower(vehicle.preconditioningPowerKw) ?? 'n/a'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.preconditioningMinutes')}</dt>
-                  <dd className="font-medium">
-                    {t('vehicles.preconditioningMinutesValue', {
-                      count: vehicle.preconditioningMinutes ?? 30,
-                    })}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.evccid')}</dt>
-                  <dd className="font-medium font-mono">
-                    {vehicle.evccid != null ? formatVehicleId(vehicle.evccid) : 'n/a'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('vehicles.owner')}</dt>
-                  <dd className="font-medium">
-                    {driver != null ? (
-                      <Link to={`/drivers/${driver.id}`} className="text-link hover:underline">
-                        {driver.firstName} {driver.lastName}
-                      </Link>
-                    ) : (
-                      'n/a'
-                    )}
-                  </dd>
-                </div>
-              </dl>
+              <DescriptionList layout="grid">
+                <DescriptionItem label={t('vehicles.make')}>
+                  {vehicle.make ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.model')}>
+                  {vehicle.model ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.year')}>
+                  {vehicle.year ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.vin')}>{vehicle.vin ?? 'n/a'}</DescriptionItem>
+                <DescriptionItem label={t('vehicles.licensePlate')}>
+                  {vehicle.licensePlate ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.color')}>
+                  {vehicleAppearanceLabel(t, 'colors', vehicle.color)}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.bodyType')}>
+                  {vehicleAppearanceLabel(t, 'bodyTypes', vehicle.bodyType)}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.batteryCapacityKwh')}>
+                  {formatBatteryValue(vehicle.batteryCapacityKwh, 'kWh') ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.maxChargePowerKw')}>
+                  {formatBatteryValue(vehicle.maxChargePowerKw, 'kW') ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.acPhases')}>
+                  {vehicleAcPhasesLabel(vehicle.acPhases, t)}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.preconditioningPowerKw')}>
+                  {formatPreconditioningPower(vehicle.preconditioningPowerKw) ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.preconditioningMinutes')}>
+                  {t('vehicles.preconditioningMinutesValue', {
+                    count: vehicle.preconditioningMinutes ?? 30,
+                  })}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.evccid')} valueClassName="font-mono">
+                  {vehicle.evccid != null ? formatVehicleId(vehicle.evccid) : 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.owner')}>
+                  {driver != null ? (
+                    <Link to={`/drivers/${driver.id}`} className="text-link hover:underline">
+                      {driver.firstName} {driver.lastName}
+                    </Link>
+                  ) : (
+                    'n/a'
+                  )}
+                </DescriptionItem>
+              </DescriptionList>
             )}
           </TabPanel>
 
@@ -595,39 +539,29 @@ export function VehicleDetail(): React.JSX.Element {
               ) : undefined
             }
           >
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('vehicles.autocharge')}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {hasVehicleId ? t('vehicles.autochargeHelp') : t('vehicles.autochargeNeedsId')}
-                </p>
-              </div>
-              <Toggle
-                aria-label={t('vehicles.autocharge')}
-                size="lg"
-                checked={vehicle.autochargeEnabled}
-                disabled={!canWrite || autochargeMutation.isPending || !hasVehicleId}
-                onCheckedChange={(checked) => {
-                  autochargeMutation.mutate(checked);
-                }}
-              />
-            </div>
-            {blocked && (
-              <p className="text-sm text-destructive">{t('vehicles.blockedDescription')}</p>
-            )}
-            <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt className="text-muted-foreground">{t('vehicles.lastSeen')}</dt>
-                <dd className="font-medium">
-                  {vehicle.lastSeen != null
-                    ? t('vehicles.lastSeenValue', {
-                        station: vehicle.lastSeen.stationId,
-                        time: formatDateTime(vehicle.lastSeen.at, timezone),
-                      })
-                    : t('vehicles.neverSeen')}
-                </dd>
-              </div>
-            </dl>
+            <SettingToggleRow
+              label={t('vehicles.autocharge')}
+              description={
+                hasVehicleId ? t('vehicles.autochargeHelp') : t('vehicles.autochargeNeedsId')
+              }
+              confirm={false}
+              checked={vehicle.autochargeEnabled}
+              disabled={!canWrite || autochargeMutation.isPending || !hasVehicleId}
+              onCheckedChange={(checked) => {
+                autochargeMutation.mutate(checked);
+              }}
+            />
+            {blocked && <FieldError>{t('vehicles.blockedDescription')}</FieldError>}
+            <DescriptionList layout="grid">
+              <DescriptionItem label={t('vehicles.lastSeen')}>
+                {vehicle.lastSeen != null
+                  ? t('vehicles.lastSeenValue', {
+                      station: vehicle.lastSeen.stationId,
+                      time: formatDateTime(vehicle.lastSeen.at, timezone),
+                    })
+                  : t('vehicles.neverSeen')}
+              </DescriptionItem>
+            </DescriptionList>
           </TabPanel>
         </TabsContent>
 
@@ -651,9 +585,7 @@ export function VehicleDetail(): React.JSX.Element {
           return false;
         }}
       >
-        {blockMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(blockMutation.error, t)}</p>
-        )}
+        {blockMutation.isError && <SaveError error={blockMutation.error} />}
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -668,10 +600,8 @@ export function VehicleDetail(): React.JSX.Element {
           deleteMutation.mutate();
         }}
       >
-        {deleteMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(deleteMutation.error, t)}</p>
-        )}
+        {deleteMutation.isError && <SaveError error={deleteMutation.error} />}
       </ConfirmDialog>
-    </div>
+    </DetailPage>
   );
 }

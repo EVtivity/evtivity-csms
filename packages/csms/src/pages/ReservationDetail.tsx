@@ -4,7 +4,7 @@
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +30,7 @@ import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { reservationStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ReservationDetail {
   id: string;
@@ -113,7 +114,7 @@ export function ReservationDetail(): React.JSX.Element {
   }
 
   if (reservation == null) {
-    return <p className="text-destructive">{t('reservations.notFound')}</p>;
+    return <FieldError>{t('reservations.notFound')}</FieldError>;
   }
 
   const hasSession =
@@ -126,24 +127,26 @@ export function ReservationDetail(): React.JSX.Element {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/reservations" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">
-            {t('reservations.detail')} #{reservation.reservationId}
-          </h1>
-          <CopyableId id={reservation.id} />
-        </div>
-        <Badge variant={reservationStatusVariant(reservation.status)}>
-          {getStatusLabel(reservation.status, t as (key: string) => string)}
-        </Badge>
-        {aiOn && reservationExplainable(reservation, feePayments, insights) && (
-          <ExplainButton context={explainContext} />
-        )}
-        <EntityNavButtons resource="reservations" basePath="/reservations" currentId={id} />
-      </div>
-
+    <DetailPage
+      backTo="/reservations"
+      title={
+        <>
+          {t('reservations.detail')} #{reservation.reservationId}
+        </>
+      }
+      subtitle={<CopyableId id={reservation.id} />}
+      badges={
+        <>
+          <Badge variant={reservationStatusVariant(reservation.status)}>
+            {getStatusLabel(reservation.status, t as (key: string) => string)}
+          </Badge>
+          {aiOn && reservationExplainable(reservation, feePayments, insights) && (
+            <ExplainButton context={explainContext} />
+          )}
+        </>
+      }
+      nav={<EntityNavButtons resource="reservations" basePath="/reservations" currentId={id} />}
+    >
       {showInsightsTab && (
         <RecordInsight
           filter={{ reservationId: id }}
@@ -197,6 +200,6 @@ export function ReservationDetail(): React.JSX.Element {
           <ReservationCommandsTab reservationId={id ?? ''} timezone={timezone} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

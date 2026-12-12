@@ -6,6 +6,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 const ROWS = ['move', 'rotate', 'tilt', 'zoom', 'fit', 'faster'] as const;
 const POINTER_ROWS = ['pointerRotate', 'pointerPan', 'pointerZoom'] as const;
@@ -17,14 +18,18 @@ function KeyList({
 }): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+    <DescriptionList layout="rows" className="gap-y-1">
       {rows.map((row) => (
-        <div key={row} className="contents">
-          <dt className="font-medium">{t(`sites.layoutView.keyboard.${row}`)}</dt>
-          <dd className="text-muted-foreground">{t(`sites.layoutView.keyboard.${row}Keys`)}</dd>
-        </div>
+        <DescriptionItem
+          key={row}
+          label={t(`sites.layoutView.keyboard.${row}`)}
+          labelClassName="font-medium text-foreground"
+          valueClassName="text-muted-foreground"
+        >
+          {t(`sites.layoutView.keyboard.${row}Keys`)}
+        </DescriptionItem>
       ))}
-    </dl>
+    </DescriptionList>
   );
 }
 

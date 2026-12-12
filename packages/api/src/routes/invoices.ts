@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, inArray, ilike } from 'drizzle-orm';
+import { eq, and, or, count, inArray, ilike, gte, lte, type SQL } from 'drizzle-orm';
 import {
   db,
   client,
@@ -15,8 +15,24 @@ import {
   writeAudit,
   chargingSessions,
   chargingStations,
+  drivers,
+  invoiceOutstandingCentsSql,
+  invoicePaymentStateSql,
+  invoicePaymentMethodSql,
+  invoicePaidByMethodSql,
+  invoiceDriverNameSql,
+  invoiceDriverOrFleetNameSql,
+  invoiceRecipientNameSql,
+  invoiceRecipientTypeIs,
+  INVOICE_RECIPIENT_TYPES,
 } from '@evtivity/database';
-import { dispatchDriverNotification, escapeLikePattern, notificationMoney } from '@evtivity/lib';
+import {
+  dispatchDriverNotification,
+  escapeLikePattern,
+  notificationMoney,
+  INVOICE_PAYMENT_STATES,
+  RECEIVED_PAYMENT_METHODS,
+} from '@evtivity/lib';
 import type { ServiceLogger } from '@evtivity/lib';
 import { driverInvoiceEmailExtras } from '@evtivity/services/invoice-email-branding';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -110,6 +126,43 @@ export const invoiceListItem = z
   })
   .loose();
 
+const invoiceFinanceListItem = invoiceListItem
+  .extend({
+    recipientName: z
+      .string()
+      .nullable()
+      .describe(
+        'Who the invoice is addressed to: the bill-to name printed on it, else the fleet name of a fleet invoice, else the driver name',
+      ),
+    driverName: z
+      .string()
+      .nullable()
+      .describe('Name of the driver of a driver or member invoice, null on fleet invoices'),
+    amountPaidCents: z
+      .number()
+      .int()
+      .describe('Sum of the payments allocated to the invoice, in cents'),
+    outstandingCents: z
+      .number()
+      .int()
+      .describe(
+        'What is still owed in cents: total minus the allocated sum on an issued invoice, else 0',
+      ),
+    paymentState: z
+      .enum(INVOICE_PAYMENT_STATES)
+      .nullable()
+      .describe(
+        'unpaid, partially_paid, paid or overdue; null on credit notes and on draft, void or credited invoices',
+      ),
+    paymentMethod: z
+      .string()
+      .nullable()
+      .describe(
+        'Method of the payments allocated to the invoice (bank_transfer, cash, direct_debit, card_external, provider, other), mixed when they differ, null without an allocation',
+      ),
+  })
+  .loose();
+
 const invoiceRecord = z
   .object({
     id: z.string().describe('Invoice ID'),
@@ -192,6 +245,11 @@ const invoiceRecord = z
       .number()
       .int()
       .describe('Total amount in cents (subtotal + tax), negative on a credit note'),
+    amountPaidCents: z
+      .number()
+      .int()
+      .optional()
+      .describe('Sum of the payments allocated to the invoice, in cents'),
     metadata: z.record(z.string(), z.unknown()).nullable().describe('Free-form invoice metadata'),
     createdAt: z.string().describe('Timestamp when the invoice was created'),
     updatedAt: z.string().describe('Timestamp when the invoice was last updated'),
@@ -268,6 +326,11 @@ const invoiceLineItem = z
       .nullable()
       .optional()
       .describe('Start time of the linked session, for display'),
+    sessionEnergyWh: z
+      .number()
+      .nullable()
+      .optional()
+      .describe('Energy the linked session delivered in Wh, for display; null while unknown'),
   })
   .loose();
 
@@ -406,11 +469,62 @@ const invoiceListQuery = paginationQuery.extend({
     .string()
     .max(64)
     .optional()
-    .describe('Start of an invoice or credit note number, ignoring case (at most 64 characters)'),
+    .describe(
+      'Start of an invoice or credit note number, or part of the recipient, driver or fleet name, ignoring case (at most 64 characters)',
+    ),
   driverId: ID_PARAMS.driverId.optional().describe('Filter by driver ID'),
   fleetId: ID_PARAMS.fleetId.optional().describe('Filter by fleet ID (fleet invoices)'),
   status: z.enum(invoiceStatusEnum.enumValues).optional().describe('Filter by invoice status'),
   kind: z.enum(INVOICE_KINDS).optional().describe('Filter by kind: invoice or credit_note'),
+  paymentState: z
+    .enum(INVOICE_PAYMENT_STATES)
+    .optional()
+    .describe(
+      'Filter by payment state (unpaid, partially_paid, paid, overdue). Credit notes and draft, void or credited invoices have none',
+    ),
+  recipientType: z
+    .enum(INVOICE_RECIPIENT_TYPES)
+    .optional()
+    .describe(
+      'Filter by recipient: driver (driver invoices), fleet (fleet invoices) or member (member invoices of a fleet addressed to a driver), with their credit notes',
+    ),
+  issuedFrom: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe('Issued at or after this time (ISO 8601)'),
+  issuedTo: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe('Issued at or before this time (ISO 8601)'),
+  dueFrom: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe('Due at or after this time (ISO 8601)'),
+  dueTo: z.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe('Due at or before this time (ISO 8601)'),
+  periodFrom: z.iso
+    .date()
+    .optional()
+    .describe(
+      'Billing period ends on or after this day (YYYY-MM-DD). Only fleet and member invoices have a billing period',
+    ),
+  periodTo: z.iso
+    .date()
+    .optional()
+    .describe(
+      'Billing period starts on or before this day (YYYY-MM-DD). Only fleet and member invoices have a billing period',
+    ),
+  paymentMethod: z
+    .enum(RECEIVED_PAYMENT_METHODS)
+    .optional()
+    .describe('Invoices with money of this payment method allocated to them'),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .optional()
+    .describe('Only invoices in this ISO 4217 currency (the payment allocation picker)'),
   ...invoiceListSort.query,
 });
 
@@ -447,13 +561,21 @@ const aggregatedInvoiceBody = z.object({
 });
 
 /**
- * Adds the station OCPP id and the start time of each line's session, so the
- * invoice page names a session by them instead of its internal id. One query
- * for every session of the invoice.
+ * Adds the station OCPP id, the start time and the delivered energy of each
+ * line's session, so the invoice page names a session by them instead of its
+ * internal id and lists its billed sessions. One query for every session.
  */
 async function withSessionLabels<T extends { sessionId: string | null }>(
   lineItems: T[],
-): Promise<Array<T & { sessionStationOcppId: string | null; sessionStartedAt: Date | null }>> {
+): Promise<
+  Array<
+    T & {
+      sessionStationOcppId: string | null;
+      sessionStartedAt: Date | null;
+      sessionEnergyWh: number | null;
+    }
+  >
+> {
   const sessionIds = [
     ...new Set(lineItems.map((item) => item.sessionId).filter((sid) => sid != null)),
   ];
@@ -464,6 +586,7 @@ async function withSessionLabels<T extends { sessionId: string | null }>(
             id: chargingSessions.id,
             stationOcppId: chargingStations.stationId,
             startedAt: chargingSessions.startedAt,
+            energyDeliveredWh: chargingSessions.energyDeliveredWh,
           })
           .from(chargingSessions)
           .leftJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
@@ -476,6 +599,7 @@ async function withSessionLabels<T extends { sessionId: string | null }>(
       ...item,
       sessionStationOcppId: row?.stationOcppId ?? null,
       sessionStartedAt: row?.startedAt ?? null,
+      sessionEnergyWh: row?.energyDeliveredWh != null ? Number(row.energyDeliveredWh) : null,
     };
   });
 }
@@ -719,22 +843,56 @@ async function complianceOf(
   return invoiceComplianceProblems(snapshot, invoice, lineItems, revision?.document ?? null);
 }
 
+/** The WHERE of the operator invoice list, over invoices left joined with fleets and drivers. */
+function invoiceListWhere(query: z.infer<typeof invoiceListQuery>): SQL | undefined {
+  const conditions: Array<SQL | undefined> = [];
+  const term = query.search?.trim() ?? '';
+  if (term !== '') {
+    const contains = `%${escapeLikePattern(term)}%`;
+    conditions.push(
+      or(
+        ilike(invoices.invoiceNumber, `${escapeLikePattern(term)}%`),
+        ilike(invoiceRecipientNameSql, contains),
+        ilike(invoiceDriverOrFleetNameSql, contains),
+        ilike(fleets.name, contains),
+      ),
+    );
+  }
+  if (query.driverId != null) conditions.push(eq(invoices.driverId, query.driverId));
+  if (query.fleetId != null) conditions.push(eq(invoices.fleetId, query.fleetId));
+  if (query.status != null) conditions.push(eq(invoices.status, query.status));
+  if (query.kind != null) conditions.push(eq(invoices.kind, query.kind));
+  if (query.paymentState != null) {
+    conditions.push(eq(invoicePaymentStateSql(), query.paymentState));
+  }
+  if (query.recipientType != null) conditions.push(invoiceRecipientTypeIs(query.recipientType));
+  if (query.issuedFrom != null) conditions.push(gte(invoices.issuedAt, new Date(query.issuedFrom)));
+  if (query.issuedTo != null) conditions.push(lte(invoices.issuedAt, new Date(query.issuedTo)));
+  if (query.dueFrom != null) conditions.push(gte(invoices.dueAt, new Date(query.dueFrom)));
+  if (query.dueTo != null) conditions.push(lte(invoices.dueAt, new Date(query.dueTo)));
+  if (query.periodFrom != null) conditions.push(gte(invoices.periodEnd, query.periodFrom));
+  if (query.periodTo != null) conditions.push(lte(invoices.periodStart, query.periodTo));
+  if (query.paymentMethod != null) conditions.push(invoicePaidByMethodSql(query.paymentMethod));
+  if (query.currency != null) conditions.push(eq(invoices.currency, query.currency));
+  return conditions.length > 0 ? and(...conditions) : undefined;
+}
+
 export function invoiceRoutes(app: FastifyInstance): void {
   // List invoices
   app.get(
     '/invoices',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       schema: {
         tags: ['Invoices'],
         summary: 'List invoices',
         operationId: 'listInvoices',
         description:
-          'Invoices and credit notes, newest first. search matches the start of the invoice or credit note number, ignoring case. Invoices span sites, so a user restricted to some sites gets 404 INVOICE_NOT_FOUND.',
+          'Invoices and credit notes, newest first. search matches the start of the invoice or credit note number, or part of the recipient, driver or fleet name, ignoring case. Each row carries its payment state and outstanding amount. Invoices span sites, so a user restricted to some sites gets 404 INVOICE_NOT_FOUND.',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(invoiceListQuery),
         response: {
-          200: paginatedResponse(invoiceListItem),
+          200: paginatedResponse(invoiceFinanceListItem),
           404: invoiceNotFound,
         },
       },
@@ -742,38 +900,34 @@ export function invoiceRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, invoiceAccessDenied))) return;
       const query = request.query as z.infer<typeof invoiceListQuery>;
-      const { page, limit, driverId, fleetId, status, kind, search } = query;
+      const { page, limit } = query;
       const offset = (page - 1) * limit;
-
-      const conditions = [];
-      const term = search?.trim() ?? '';
-      if (term !== '') {
-        conditions.push(ilike(invoices.invoiceNumber, `${escapeLikePattern(term)}%`));
-      }
-      if (driverId != null) {
-        conditions.push(eq(invoices.driverId, driverId));
-      }
-      if (fleetId != null) {
-        conditions.push(eq(invoices.fleetId, fleetId));
-      }
-      if (status != null) {
-        conditions.push(eq(invoices.status, status));
-      }
-      if (kind != null) {
-        conditions.push(eq(invoices.kind, kind));
-      }
-      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      const whereClause = invoiceListWhere(query);
 
       const [data, countResult] = await Promise.all([
         db
-          .select(invoiceListColumns)
+          .select({
+            ...invoiceListColumns,
+            recipientName: invoiceRecipientNameSql,
+            driverName: invoiceDriverNameSql,
+            amountPaidCents: invoices.amountPaidCents,
+            outstandingCents: invoiceOutstandingCentsSql(),
+            paymentState: invoicePaymentStateSql(),
+            paymentMethod: invoicePaymentMethodSql(),
+          })
           .from(invoices)
           .leftJoin(fleets, eq(fleets.id, invoices.fleetId))
+          .leftJoin(drivers, eq(drivers.id, invoices.driverId))
           .where(whereClause)
           .orderBy(...invoiceListSort.orderBy(query))
           .limit(limit)
           .offset(offset),
-        db.select({ count: count() }).from(invoices).where(whereClause),
+        db
+          .select({ count: count() })
+          .from(invoices)
+          .leftJoin(fleets, eq(fleets.id, invoices.fleetId))
+          .leftJoin(drivers, eq(drivers.id, invoices.driverId))
+          .where(whereClause),
       ]);
 
       return {
@@ -787,7 +941,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.get(
     '/invoices/:id',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       config: { fleetScope: true },
       schema: {
         tags: ['Invoices'],
@@ -830,7 +984,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/invoices/session/:sessionId',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Invoices'],
         summary: 'Generate an invoice for a single charging session',
@@ -881,7 +1035,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/invoices/aggregated',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Invoices'],
         summary: 'Generate an aggregated invoice for a driver over a date range',
@@ -929,7 +1083,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.patch(
     '/invoices/:id/void',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Invoices'],
         summary: 'Void a draft invoice',
@@ -985,7 +1139,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.patch(
     '/invoices/:id/paid',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:read', 'payments:write')],
       schema: {
         tags: ['Invoices'],
         summary: 'Mark an invoice paid',
@@ -1026,7 +1180,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
       // (409) the error handler sends.
       const trimmed = body.reference?.trim() ?? '';
       const reference = trimmed === '' ? null : trimmed;
-      const result = await markInvoicePaid(id, { paidAt, reference });
+      const result = await markInvoicePaid(id, { paidAt, reference }, getAuditActor(request));
       if (result == null) {
         await reply.status(404).send({ error: 'Invoice not found', code: 'INVOICE_NOT_FOUND' });
         return;
@@ -1055,7 +1209,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/invoices/:id/credit-note',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:read', 'creditNotes:write')],
       schema: {
         tags: ['Invoices'],
         summary: 'Credit an invoice with a credit note',
@@ -1082,7 +1236,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
       const reason = (request.body as z.infer<typeof creditNoteBody>).reason.trim();
 
       // The 409 refusals are AppErrors the error handler sends.
-      const result = await creditInvoice(id, reason);
+      const result = await creditInvoice(id, reason, getAuditActor(request));
       if (result == null) {
         await reply.status(404).send({ error: 'Invoice not found', code: 'INVOICE_NOT_FOUND' });
         return;
@@ -1131,7 +1285,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.post(
     '/invoices/:id/send',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorize('invoices:write')],
       schema: {
         tags: ['Invoices'],
         summary: 'Email an invoice to its driver or fleet',
@@ -1230,7 +1384,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.get(
     '/invoices/:id/pdf',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       config: {
         fleetScope: true,
         rateLimit: perUserRateLimit('invoice-pdf', INVOICE_DOWNLOADS_PER_MINUTE),
@@ -1273,7 +1427,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.get(
     '/invoices/:id/einvoice',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       config: {
         fleetScope: true,
         rateLimit: perUserRateLimit('invoice-einvoice', INVOICE_DOWNLOADS_PER_MINUTE),
@@ -1314,7 +1468,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
   app.get(
     '/invoices/:id/download',
     {
-      onRequest: [authorize('payments:read')],
+      onRequest: [authorize('invoices:read')],
       config: { fleetScope: true },
       schema: {
         tags: ['Invoices'],

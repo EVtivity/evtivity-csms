@@ -130,7 +130,8 @@ describe('GuestCheckout', () => {
       target: { value: 'guest@example.com' },
     });
     fireEvent.click(await screen.findByRole('button', { name: 'guest.startCharging' }));
-    expect(await screen.findByText('translated:errors.PAYMENT_FAILED')).toBeTruthy();
+    const error = await screen.findByText('translated:errors.PAYMENT_FAILED');
+    expect(error.getAttribute('role')).toBe('alert');
   });
 
   it('sends the guest back to the charger page when no provider is active', async () => {

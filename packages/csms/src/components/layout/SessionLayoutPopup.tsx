@@ -10,8 +10,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { AccountAvatar } from '@/components/AccountAvatar';
 import { cn } from '@/lib/utils';
 import { formatCents, formatDuration, formatEnergy, formatNumber } from '@/lib/formatting';
@@ -19,6 +18,8 @@ import type { LayoutSession } from './StationCard';
 import type { DepartureReadinessReason } from '../fleet/departure-types';
 import { departureLabel } from './layout-departure';
 import { formatDepotDateTime, formatDepotTime } from '@/lib/depot-time';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 /** "First Last" split for the initials of an avatar without a picture. */
 export function splitDriverName(name: string | null): {
@@ -112,83 +113,88 @@ export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupP
               <p className="text-xs text-muted-foreground">{t('sites.layoutView.sessionActive')}</p>
             </div>
           </div>
-          <Button
-            ref={closeRef}
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('common.close')}
-            onClick={onClose}
-          >
-            <X className="h-4 w-4" />
-          </Button>
+          <CloseIconButton ref={closeRef} title={t('common.close')} size="sm" onClick={onClose} />
         </div>
-        <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
-          <dt className="text-muted-foreground">{t('sites.layoutView.sessionEnergy')}</dt>
-          <dd className="text-right tabular-nums" data-testid="session-popup-energy">
+        <DescriptionList layout="rows" className="my-3">
+          <DescriptionItem
+            label={t('sites.layoutView.sessionEnergy')}
+            align="end"
+            valueTestId="session-popup-energy"
+          >
             {formatEnergy(session.energyDeliveredWh)}
-          </dd>
-          <dt className="text-muted-foreground">{t('sites.layoutView.sessionCost')}</dt>
-          <dd className="text-right tabular-nums" data-testid="session-popup-cost">
+          </DescriptionItem>
+          <DescriptionItem
+            label={t('sites.layoutView.sessionCost')}
+            align="end"
+            valueTestId="session-popup-cost"
+          >
             {session.currentCostCents != null
               ? formatCents(session.currentCostCents, session.currency)
               : '-'}
-          </dd>
-          <dt className="text-muted-foreground">{t('sites.layoutView.sessionDuration')}</dt>
-          <dd className="text-right tabular-nums">{formatDuration(session.startedAt, now)}</dd>
-          <dt className="text-muted-foreground">{t('sites.layoutView.sessionStation')}</dt>
-          <dd className="text-right">
+          </DescriptionItem>
+          <DescriptionItem label={t('sites.layoutView.sessionDuration')} align="end">
+            {formatDuration(session.startedAt, now)}
+          </DescriptionItem>
+          <DescriptionItem label={t('sites.layoutView.sessionStation')} align="end">
             <Link to={`/stations/${stationId}`} className="text-link hover:underline">
               {stationLabel}
             </Link>
-          </dd>
+          </DescriptionItem>
           {departure != null && (
             <>
-              <dt className="text-muted-foreground">{t('fleets.departures.departure')}</dt>
-              <dd className="text-right" data-testid="session-popup-departure">
+              <DescriptionItem
+                label={t('fleets.departures.departure')}
+                align="end"
+                valueTestId="session-popup-departure"
+              >
                 {departure.departureAt == null
                   ? t('fleets.departures.asSoonAsPossible')
                   : formatDepotDateTime(departure.departureAt, departure.timezone)}
-              </dd>
-              <dt className="text-muted-foreground">{t('fleets.departures.target')}</dt>
-              <dd className="text-right tabular-nums">
+              </DescriptionItem>
+              <DescriptionItem label={t('fleets.departures.target')} align="end">
                 {departure.targetKwh != null
                   ? `${formatNumber(departure.targetKwh, 1)} kWh`
                   : `${formatNumber(departure.targetSocPercent ?? 0, 0)}%`}
-              </dd>
-              <dt className="text-muted-foreground">{t('fleets.departures.delivered')}</dt>
-              <dd className="text-right tabular-nums">
+              </DescriptionItem>
+              <DescriptionItem label={t('fleets.departures.delivered')} align="end">
                 {`${formatNumber(departure.deliveredKwh ?? 0, 1)} kWh`}
-              </dd>
+              </DescriptionItem>
               {planned && (
                 <>
-                  <dt className="text-muted-foreground">{t('fleets.departures.predictedReady')}</dt>
-                  <dd className="text-right" data-testid="session-popup-predicted-ready">
+                  <DescriptionItem
+                    label={t('fleets.departures.predictedReady')}
+                    align="end"
+                    valueTestId="session-popup-predicted-ready"
+                  >
                     {departure.predictedReadyAt != null
                       ? formatDepotTime(departure.predictedReadyAt, departure.timezone)
                       : '-'}
-                  </dd>
-                  <dt className="text-muted-foreground">{t('fleets.departures.state')}</dt>
-                  <dd
-                    className="text-right"
-                    style={label?.color != null ? { color: label.color } : undefined}
-                    data-testid="session-popup-state"
+                  </DescriptionItem>
+                  <DescriptionItem
+                    label={t('fleets.departures.state')}
+                    align="end"
+                    valueTestId="session-popup-state"
                   >
-                    {label?.state ?? '-'}
-                  </dd>
-                  <dt className="text-muted-foreground">{t('fleets.departures.reason')}</dt>
-                  <dd className="text-right" data-testid="session-popup-reason">
+                    <span style={label?.color != null ? { color: label.color } : undefined}>
+                      {label?.state ?? '-'}
+                    </span>
+                  </DescriptionItem>
+                  <DescriptionItem
+                    label={t('fleets.departures.reason')}
+                    align="end"
+                    valueTestId="session-popup-reason"
+                  >
                     {departure.reason != null
                       ? t(
                           `fleets.departures.reasons.${departure.reason as DepartureReadinessReason}`,
                         )
                       : '-'}
-                  </dd>
+                  </DescriptionItem>
                 </>
               )}
             </>
           )}
-        </dl>
+        </DescriptionList>
         <div className="grid gap-2">
           <Link
             to={`/sessions/${session.id}`}

@@ -13,8 +13,9 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { certificateStatusVariant } from '@/lib/status-variants';
+import { EmptyState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/pnc/station-certificates` (the API list sort definition in `lib/sorts/`). */
 const STATION_CERTIFICATE_SORT_KEYS = [
@@ -76,41 +77,30 @@ export function StationCertificatesTab(): React.JSX.Element {
         <CardHeader>
           <div className="flex flex-row items-center justify-between gap-2">
             <CardTitle>{t('pnc.stationCertificates')}</CardTitle>
-            <Select
-              aria-label={t('common.filterByStatus')}
-              value={stationCertStatusFilter}
-              onChange={(e) => {
-                setStationCertStatusFilter(e.target.value);
-              }}
-              className="hidden w-32 md:block"
-            >
-              <option value="">{t('common.all')}</option>
-              <option value="active">{t('pnc.active')}</option>
-              <option value="expired">{t('pnc.expired')}</option>
-              <option value="revoked">{t('pnc.revoked')}</option>
-            </Select>
-            <FilterPopover className="md:hidden" activeCount={stationCertStatusFilter ? 1 : 0}>
-              <Select
-                aria-label={t('common.filterByStatus')}
-                value={stationCertStatusFilter}
-                onChange={(e) => {
-                  setStationCertStatusFilter(e.target.value);
-                }}
-                className="w-32"
-              >
-                <option value="">{t('common.all')}</option>
-                <option value="active">{t('pnc.active')}</option>
-                <option value="expired">{t('pnc.expired')}</option>
-                <option value="revoked">{t('pnc.revoked')}</option>
-              </Select>
-            </FilterPopover>
+            <ListFilterBar
+              layout="inline"
+              filters={
+                <Select
+                  aria-label={t('common.filterByStatus')}
+                  value={stationCertStatusFilter}
+                  onChange={(e) => {
+                    setStationCertStatusFilter(e.target.value);
+                  }}
+                  className="w-32"
+                >
+                  <option value="">{t('common.all')}</option>
+                  <option value="active">{t('pnc.active')}</option>
+                  <option value="expired">{t('pnc.expired')}</option>
+                  <option value="revoked">{t('pnc.revoked')}</option>
+                </Select>
+              }
+              activeCount={stationCertStatusFilter ? 1 : 0}
+            />
           </div>
         </CardHeader>
         <CardContent>
           {stationCerts == null || stationCerts.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {t('pnc.noStationCertificates')}
-            </p>
+            <EmptyState>{t('pnc.noStationCertificates')}</EmptyState>
           ) : (
             <>
               <Table>

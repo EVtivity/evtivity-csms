@@ -17,11 +17,12 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock } }));
 vi.mock('@/hooks/use-report-types', () => ({
   useReportTypes: () => ({
-    offered: [{ type: 'sessions', formats: ['csv'] }],
+    offered: [{ type: 'sessions', formats: ['csv'], filters: ['siteId', 'stationId'] }],
     isError: false,
     refetch: () => undefined,
   }),
   reportTypeFormats: () => ['csv'],
+  reportTypeFilters: () => ['siteId', 'stationId'],
 }));
 
 import { GenerateTab } from '../GenerateTab';

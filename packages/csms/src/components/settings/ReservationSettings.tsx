@@ -7,7 +7,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -15,6 +14,8 @@ import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
 import { SavedMessage } from '@/components/saved-message';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -140,10 +141,11 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
           className="space-y-4"
         >
           <div className="grid gap-6 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="reservation-buffer-minutes" className="leading-6">
-                {t('settings.reservationBufferMinutes')}
-              </Label>
+            <FormField
+              id="reservation-buffer-minutes"
+              label={t('settings.reservationBufferMinutes')}
+              help={t('settings.reservationBufferMinutesHelp')}
+            >
               <Input
                 id="reservation-buffer-minutes"
                 type="number"
@@ -153,15 +155,13 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
                   setBufferMinutes(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.reservationBufferMinutesHelp')}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="reservation-cancellation-window" className="leading-6">
-                {t('settings.reservationCancellationWindowMinutes')}
-              </Label>
+            <FormField
+              id="reservation-cancellation-window"
+              label={t('settings.reservationCancellationWindowMinutes')}
+              help={t('settings.reservationCancellationWindowMinutesHelp')}
+            >
               <Input
                 id="reservation-cancellation-window"
                 type="number"
@@ -171,18 +171,16 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
                   setCancellationWindowMinutes(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.reservationCancellationWindowMinutesHelp')}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="reservation-cancellation-fee" className="leading-6">
-                {t('settings.reservationCancellationFee', {
-                  currency: currency ?? '...',
-                  context: taxBasis,
-                })}
-              </Label>
+            <FormField
+              id="reservation-cancellation-fee"
+              label={t('settings.reservationCancellationFee', {
+                currency: currency ?? '...',
+                context: taxBasis,
+              })}
+              help={t('settings.reservationCancellationFeeHelp', { context: taxBasis })}
+            >
               <Input
                 id="reservation-cancellation-fee"
                 type="number"
@@ -193,15 +191,13 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
                   setCancellationFee(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.reservationCancellationFeeHelp', { context: taxBasis })}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="reservation-max-hours" className="leading-6">
-                {t('settings.reservationMaxHours')}
-              </Label>
+            <FormField
+              id="reservation-max-hours"
+              label={t('settings.reservationMaxHours')}
+              help={t('settings.reservationMaxHoursHelp')}
+            >
               <Input
                 id="reservation-max-hours"
                 type="number"
@@ -211,20 +207,13 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
                   setMaxHours(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.reservationMaxHoursHelp')}
-              </p>
-            </div>
+            </FormField>
           </div>
 
           <SaveButton isPending={isPending} />
 
           {isSuccess && <SavedMessage>{t('settings.reservationSettingsSaved')}</SavedMessage>}
-          {isError && (
-            <p className="text-sm text-destructive">
-              {t('settings.reservationSettingsSaveFailed')}
-            </p>
-          )}
+          {isError && <SaveError>{t('settings.reservationSettingsSaveFailed')}</SaveError>}
         </form>
       </CardContent>
     </Card>

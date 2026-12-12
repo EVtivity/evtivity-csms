@@ -7,9 +7,9 @@ import { PricingGroupCombobox } from '@/components/pricing-group-combobox';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { FormField } from '@/components/ui/form-field';
 
 export type TariffMappingSource = 'tariff' | 'pricingGroup';
 
@@ -125,10 +125,11 @@ export function TariffMappingFields({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-ocpi-id`} className="leading-6">
-          {t('roaming.tariffs.ocpiTariffId')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-ocpi-id`}
+        label={t('roaming.tariffs.ocpiTariffId')}
+        error={errors.ocpiTariffId}
+      >
         <Input
           id={`${idPrefix}-ocpi-id`}
           value={values.ocpiTariffId}
@@ -137,15 +138,15 @@ export function TariffMappingFields({
             set({ ocpiTariffId: e.target.value });
           }}
           placeholder="TARIFF-001"
-          className={errors.ocpiTariffId ? 'border-destructive' : ''}
+          invalid={errors.ocpiTariffId != null}
         />
-        {errors.ocpiTariffId && <p className="text-xs text-destructive">{errors.ocpiTariffId}</p>}
-      </div>
+      </FormField>
 
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-partner`} className="leading-6">
-          {t('roaming.tariffs.partner')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-partner`}
+        label={t('roaming.tariffs.partner')}
+        help={t('roaming.tariffs.partnerHint')}
+      >
         <PartnerCombobox
           id={`${idPrefix}-partner`}
           value={values.partnerId}
@@ -154,13 +155,17 @@ export function TariffMappingFields({
             set({ partnerId: id });
           }}
         />
-        <p className="text-xs text-muted-foreground">{t('roaming.tariffs.partnerHint')}</p>
-      </div>
+      </FormField>
 
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-source`} className="leading-6">
-          {t('roaming.tariffs.publishedFrom')}
-        </Label>
+      <FormField
+        id={`${idPrefix}-source`}
+        label={t('roaming.tariffs.publishedFrom')}
+        help={
+          values.source === 'pricingGroup'
+            ? t('roaming.tariffs.sourcePricingGroupHint')
+            : t('roaming.tariffs.sourceTariffHint')
+        }
+      >
         <Select
           id={`${idPrefix}-source`}
           value={values.source}
@@ -171,18 +176,14 @@ export function TariffMappingFields({
           <option value="pricingGroup">{t('roaming.tariffs.sourcePricingGroup')}</option>
           <option value="tariff">{t('roaming.tariffs.sourceTariff')}</option>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {values.source === 'pricingGroup'
-            ? t('roaming.tariffs.sourcePricingGroupHint')
-            : t('roaming.tariffs.sourceTariffHint')}
-        </p>
-      </div>
+      </FormField>
 
       {values.source === 'pricingGroup' ? (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-group`} className="leading-6">
-            {t('roaming.tariffs.pricingGroup')}
-          </Label>
+        <FormField
+          id={`${idPrefix}-group`}
+          label={t('roaming.tariffs.pricingGroup')}
+          error={errors.source}
+        >
           <PricingGroupCombobox
             id={`${idPrefix}-group`}
             value={values.pricingGroupId}
@@ -192,20 +193,20 @@ export function TariffMappingFields({
               set({ pricingGroupId: id });
             }}
           />
-          {errors.source && <p className="text-xs text-destructive">{errors.source}</p>}
-        </div>
+        </FormField>
       ) : (
-        <div className="space-y-2">
-          <Label htmlFor={`${idPrefix}-tariff`} className="leading-6">
-            {t('roaming.tariffs.internalTariff')}
-          </Label>
+        <FormField
+          id={`${idPrefix}-tariff`}
+          label={t('roaming.tariffs.internalTariff')}
+          error={errors.source}
+        >
           <Select
             id={`${idPrefix}-tariff`}
             value={values.tariffId}
             onChange={(e) => {
               set({ tariffId: e.target.value });
             }}
-            className={errors.source ? 'border-destructive' : ''}
+            invalid={errors.source != null}
           >
             <option value="">{t('roaming.tariffs.selectTariff')}</option>
             {(tariffList?.data ?? []).map((tariff) => (
@@ -214,8 +215,7 @@ export function TariffMappingFields({
               </option>
             ))}
           </Select>
-          {errors.source && <p className="text-xs text-destructive">{errors.source}</p>}
-        </div>
+        </FormField>
       )}
 
       <p className="text-xs text-muted-foreground">{t('roaming.tariffs.generatedHint')}</p>

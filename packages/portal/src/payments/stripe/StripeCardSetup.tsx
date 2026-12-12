@@ -9,6 +9,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import type { CardSetupProps } from '../types';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { cardElementOptions, getStripe, stringField } from './load';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 function CardSetupForm({
   clientSecret,
@@ -62,7 +64,7 @@ function CardSetupForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+      {error !== '' && <SaveError>{error}</SaveError>}
       <div className="rounded-lg border border-input p-3">
         <CardElement options={cardElementOptions()} />
       </div>
@@ -70,9 +72,7 @@ function CardSetupForm({
         <Button type="submit" className="relative flex-1" disabled={stripe == null || loading}>
           <ButtonPendingLabel pending={loading}>{t('payments.saveCard')}</ButtonPendingLabel>
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel} disabled={loading}>
-          {t('common.cancel')}
-        </Button>
+        <CancelButton onClick={onCancel} disabled={loading} />
       </div>
     </form>
   );
@@ -90,7 +90,7 @@ export function StripeCardSetup({
 
   // The API validates both before answering; a broken session must not mount a blank form.
   if (publishableKey == null || clientSecret == null) {
-    return <p className="text-sm text-destructive">{t('payments.cardSetupFailed')}</p>;
+    return <FieldError>{t('payments.cardSetupFailed')}</FieldError>;
   }
 
   return (

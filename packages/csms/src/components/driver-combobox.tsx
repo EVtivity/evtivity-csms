@@ -1,10 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
-import { api } from '@/lib/api';
+import { EntityCombobox } from '@/components/entity-combobox';
 
 interface Driver {
   id: string;
@@ -13,12 +11,9 @@ interface Driver {
   email: string | null;
 }
 
-interface DriverListResponse {
-  data: Driver[];
-  total: number;
-}
-
 interface DriverComboboxProps {
+  /** Ids of the help and error lines that describe the field (`FormField` passes them). */
+  'aria-describedby'?: string | undefined;
   /** The input id, so a `Label htmlFor` names the field. */
   id?: string | undefined;
   /** Draws the field border in the error color (a form error after a submit). */
@@ -27,68 +22,39 @@ interface DriverComboboxProps {
   onSelect: (driver: { id: string; name: string } | null) => void;
 }
 
+function driverName(driver: Driver): string {
+  return `${driver.firstName} ${driver.lastName}`;
+}
+
+/** Search the drivers by name or email and pick one (the first results show on focus). */
 export function DriverCombobox({
+  'aria-describedby': describedBy,
   id,
   invalid,
   value,
   onSelect,
 }: DriverComboboxProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [input, setInput] = useState('');
-  const [results, setResults] = useState<Driver[]>([]);
-
-  useEffect(() => {
-    if (input.length === 0) {
-      setResults([]);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      const params = new URLSearchParams({ search: input, limit: '10', page: '1' });
-      void api.get<DriverListResponse>(`/v1/drivers?${params.toString()}`).then((res) => {
-        setResults(res.data);
-      });
-    }, 300);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [input]);
-
-  if (value) {
-    return (
-      <SearchComboboxSelection
-        id={id}
-        value={value.name}
-        invalid={invalid}
-        aria-label={id == null ? t('tokens.driver') : undefined}
-        clearLabel={t('common.clear')}
-        onClear={() => {
-          onSelect(null);
-        }}
-      />
-    );
-  }
-
   return (
-    <SearchCombobox
+    <EntityCombobox<Driver>
+      aria-describedby={describedBy}
       id={id}
       invalid={invalid}
-      query={input}
-      onQueryChange={setInput}
-      items={input.length === 0 ? [] : results}
-      getKey={(driver) => driver.id}
+      value={value?.id ?? ''}
+      valueLabel={value?.name ?? null}
+      onChange={(_driverId, driver) => {
+        onSelect(driver == null ? null : { id: driver.id, name: driverName(driver) });
+      }}
       placeholder={t('tokens.searchDrivers')}
       aria-label={t('tokens.searchDrivers')}
-      onSelect={(driver) => {
-        onSelect({ id: driver.id, name: `${driver.firstName} ${driver.lastName}` });
-        setInput('');
-      }}
+      pickedAriaLabel={id == null ? t('tokens.driver') : null}
+      queryKey="drivers"
+      listPath="/v1/drivers"
+      itemPath={(driverId) => `/v1/drivers/${encodeURIComponent(driverId)}`}
+      getLabel={driverName}
       renderItem={(driver) => (
         <>
-          <span className="font-medium">
-            {driver.firstName} {driver.lastName}
-          </span>
+          <span className="font-medium">{driverName(driver)}</span>
           {driver.email && <span className="ml-2 text-muted-foreground">{driver.email}</span>}
         </>
       )}

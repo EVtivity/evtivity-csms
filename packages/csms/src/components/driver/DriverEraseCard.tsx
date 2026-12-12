@@ -8,13 +8,13 @@ import { Trash2 } from 'lucide-react';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { RemoveButton } from '@/components/remove-button';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 export interface DriverEraseCardProps {
   driver: { id: string; erasedAt?: string | null };
@@ -94,8 +94,11 @@ export function DriverEraseCard({
           return false;
         }}
       >
-        <div className="space-y-2">
-          <Label htmlFor="erase-confirm">{t('drivers.eraseConfirmLabel', { id: driver.id })}</Label>
+        <FormField
+          id="erase-confirm"
+          label={t('drivers.eraseConfirmLabel', { id: driver.id })}
+          as="custom"
+        >
           <Input
             id="erase-confirm"
             autoComplete="off"
@@ -104,15 +107,11 @@ export function DriverEraseCard({
               setConfirmText(e.target.value);
               setMismatch(false);
             }}
-            className={mismatch ? 'border-destructive' : ''}
+            invalid={mismatch}
           />
-          {mismatch && (
-            <p className="text-sm text-destructive">{t('drivers.eraseConfirmMismatch')}</p>
-          )}
-          {eraseMutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(eraseMutation.error, t)}</p>
-          )}
-        </div>
+          {mismatch && <FieldError>{t('drivers.eraseConfirmMismatch')}</FieldError>}
+          {eraseMutation.isError && <SaveError error={eraseMutation.error} />}
+        </FormField>
       </ConfirmDialog>
     </TabPanel>
   );

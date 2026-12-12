@@ -25,7 +25,6 @@ import {
   CONNECTOR_CURRENT_AMPS_DECIMALS,
   CONNECTOR_POWER_KW_DECIMALS,
 } from '@evtivity/lib/connector-power';
-import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogContent,
@@ -57,6 +56,8 @@ import { orderedUnits, type StationUnit } from '@/lib/station-units';
 import { StationUnitTree } from '@/components/station/StationUnitTree';
 import { StationCreateUnitButton } from '@/components/station/station-unit-actions';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { CardSection } from '@/components/ui/card-section';
+import { FormField } from '@/components/ui/form-field';
 
 // Connector types grouped by region for the create/edit dropdowns. Tesla is
 // dropped because NACS is the same connector. The options show the shared
@@ -513,7 +514,7 @@ export function ConnectorStatus({
 
   // One EVSE card, shown in the plain grid or under its unit.
   const renderEvseCard = (evse: Evse): React.JSX.Element => (
-    <div key={evse.evseId} className="rounded-lg border p-4 space-y-3">
+    <CardSection key={evse.evseId} className="space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium">{t('charts.evse', { id: evse.evseId })}</span>
@@ -737,7 +738,7 @@ export function ConnectorStatus({
       ) : (
         <EmptyState>{t('charts.noConnectors')}</EmptyState>
       )}
-    </div>
+    </CardSection>
   );
 
   return (
@@ -790,10 +791,7 @@ export function ConnectorStatus({
             <DialogTitle>{t('stations.addEvse')}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleAddEvse} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="new-evse-id" className="leading-6">
-                {t('stations.evseIdLabel')}
-              </Label>
+            <FormField id="new-evse-id" label={t('stations.evseIdLabel')}>
               <Input
                 id="new-evse-id"
                 type="number"
@@ -809,11 +807,8 @@ export function ConnectorStatus({
                   }
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-evse-conn-id" className="leading-6">
-                {t('stations.connectorIdLabel')}
-              </Label>
+            </FormField>
+            <FormField id="new-evse-conn-id" label={t('stations.connectorIdLabel')}>
               <Input
                 id="new-evse-conn-id"
                 type="number"
@@ -825,11 +820,8 @@ export function ConnectorStatus({
                   setNewEvseConnector((prev) => ({ ...prev, connectorId: e.target.value }));
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-evse-conn-type" className="leading-6">
-                {t('stations.connectorType')}
-              </Label>
+            </FormField>
+            <FormField id="new-evse-conn-type" label={t('stations.connectorType')}>
               <Select
                 id="new-evse-conn-type"
                 value={newEvseConnector.connectorType}
@@ -840,11 +832,8 @@ export function ConnectorStatus({
                 <option value="">— Select one —</option>
                 <ConnectorTypeOptions />
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-evse-conn-power" className="leading-6">
-                {t('stations.maxPower')}
-              </Label>
+            </FormField>
+            <FormField id="new-evse-conn-power" label={t('stations.maxPower')} as="custom">
               <DecimalInput
                 id="new-evse-conn-power"
                 decimalScale={CONNECTOR_POWER_KW_DECIMALS}
@@ -855,11 +844,8 @@ export function ConnectorStatus({
                 }}
               />
               <MaxPowerKindHint connectorType={newEvseConnector.connectorType} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="new-evse-conn-current" className="leading-6">
-                {t('stations.maxCurrent')}
-              </Label>
+            </FormField>
+            <FormField id="new-evse-conn-current" label={t('stations.maxCurrent')}>
               <DecimalInput
                 id="new-evse-conn-current"
                 decimalScale={CONNECTOR_CURRENT_AMPS_DECIMALS}
@@ -868,12 +854,9 @@ export function ConnectorStatus({
                   setNewEvseConnector((prev) => ({ ...prev, maxCurrentAmps: value }));
                 }}
               />
-            </div>
+            </FormField>
             {showUnitField && (
-              <div className="space-y-2">
-                <Label htmlFor="new-evse-unit" className="leading-6">
-                  {t('stationUnits.unit')}
-                </Label>
+              <FormField id="new-evse-unit" label={t('stationUnits.unit')}>
                 <Select
                   id="new-evse-unit"
                   value={newEvseUnitId}
@@ -888,7 +871,7 @@ export function ConnectorStatus({
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             )}
             <DialogFooter>
               <CancelButton
@@ -913,10 +896,7 @@ export function ConnectorStatus({
             <DialogTitle>{t('stations.addConnector')}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleAddConnector} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="add-conn-id" className="leading-6">
-                {t('stations.connectorIdLabel')}
-              </Label>
+            <FormField id="add-conn-id" label={t('stations.connectorIdLabel')}>
               <Input
                 id="add-conn-id"
                 type="number"
@@ -927,11 +907,8 @@ export function ConnectorStatus({
                   setNewConnector((prev) => ({ ...prev, connectorId: e.target.value }));
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="add-conn-type" className="leading-6">
-                {t('stations.connectorType')}
-              </Label>
+            </FormField>
+            <FormField id="add-conn-type" label={t('stations.connectorType')}>
               <Select
                 id="add-conn-type"
                 value={newConnector.connectorType}
@@ -942,11 +919,8 @@ export function ConnectorStatus({
                 <option value="">— Select one —</option>
                 <ConnectorTypeOptions />
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="add-conn-power" className="leading-6">
-                {t('stations.maxPower')}
-              </Label>
+            </FormField>
+            <FormField id="add-conn-power" label={t('stations.maxPower')} as="custom">
               <DecimalInput
                 id="add-conn-power"
                 decimalScale={CONNECTOR_POWER_KW_DECIMALS}
@@ -957,11 +931,8 @@ export function ConnectorStatus({
                 }}
               />
               <MaxPowerKindHint connectorType={newConnector.connectorType} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="add-conn-current" className="leading-6">
-                {t('stations.maxCurrent')}
-              </Label>
+            </FormField>
+            <FormField id="add-conn-current" label={t('stations.maxCurrent')}>
               <DecimalInput
                 id="add-conn-current"
                 decimalScale={CONNECTOR_CURRENT_AMPS_DECIMALS}
@@ -970,7 +941,7 @@ export function ConnectorStatus({
                   setNewConnector((prev) => ({ ...prev, maxCurrentAmps: value }));
                 }}
               />
-            </div>
+            </FormField>
             <DialogFooter>
               <CancelButton
                 onClick={() => {
@@ -997,15 +968,16 @@ export function ConnectorStatus({
           </DialogHeader>
           <form onSubmit={handleEditEvse} className="space-y-4">
             {editConnectors.map((c, i) => (
-              <div key={c.connectorId} className="rounded-lg border p-3 space-y-2">
+              <CardSection key={c.connectorId} className="space-y-2 p-3">
                 <p className="text-sm font-medium">
                   {t('charts.connector', { id: c.connectorId })}
                 </p>
                 <div className="grid grid-cols-3 gap-2 items-start">
-                  <div className="space-y-1">
-                    <Label htmlFor={`edit-type-${String(i)}`} className="leading-6">
-                      {t('stations.connectorType')}
-                    </Label>
+                  <FormField
+                    id={`edit-type-${String(i)}`}
+                    label={t('stations.connectorType')}
+                    compact
+                  >
                     <Select
                       id={`edit-type-${String(i)}`}
                       value={c.connectorType}
@@ -1021,11 +993,13 @@ export function ConnectorStatus({
                       <option value="">— Select one —</option>
                       <ConnectorTypeOptions />
                     </Select>
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor={`edit-power-${String(i)}`} className="leading-6">
-                      {t('stations.maxPower')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id={`edit-power-${String(i)}`}
+                    label={t('stations.maxPower')}
+                    as="custom"
+                    compact
+                  >
                     <DecimalInput
                       id={`edit-power-${String(i)}`}
                       decimalScale={CONNECTOR_POWER_KW_DECIMALS}
@@ -1041,11 +1015,12 @@ export function ConnectorStatus({
                       }}
                     />
                     <MaxPowerKindHint connectorType={c.connectorType} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor={`edit-current-${String(i)}`} className="leading-6">
-                      {t('stations.maxCurrent')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id={`edit-current-${String(i)}`}
+                    label={t('stations.maxCurrent')}
+                    compact
+                  >
                     <DecimalInput
                       id={`edit-current-${String(i)}`}
                       decimalScale={CONNECTOR_CURRENT_AMPS_DECIMALS}
@@ -1059,9 +1034,9 @@ export function ConnectorStatus({
                         );
                       }}
                     />
-                  </div>
+                  </FormField>
                 </div>
-              </div>
+              </CardSection>
             ))}
             <DialogFooter>
               <CancelButton

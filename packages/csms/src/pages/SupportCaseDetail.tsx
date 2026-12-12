@@ -12,7 +12,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { AddIconButton } from '@/components/add-icon-button';
 import { CopyableId } from '@/components/copyable-id';
@@ -23,7 +23,6 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { SearchCombobox } from '@/components/ui/search-combobox';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   Table,
@@ -45,6 +44,8 @@ import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { formatCents, formatNumber } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Attachment {
   id: number;
@@ -245,7 +246,7 @@ export function SupportCaseDetail(): React.JSX.Element {
   if (caseDetail == null) {
     // A 404 (missing case, or a case outside the operator's sites) leaves
     // caseDetail undefined.
-    return <p className="text-sm text-destructive">{t('supportCases.notFound')}</p>;
+    return <FieldError>{t('supportCases.notFound')}</FieldError>;
   }
 
   function canRefundSession(sessionId: string): boolean {
@@ -281,21 +282,21 @@ export function SupportCaseDetail(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/support-cases" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{caseDetail.caseNumber}</h1>
-          <CopyableId id={caseDetail.id} />
-        </div>
-        <Badge>{t(`supportCases.statuses.${caseDetail.status}`, caseDetail.status)}</Badge>
-        <SupportCaseAiBadge
-          aiState={caseDetail.aiState ?? null}
-          resolutionSource={caseDetail.resolutionSource ?? null}
-        />
-        <EntityNavButtons resource="support-cases" basePath="/support-cases" currentId={id} />
-      </div>
-
+    <DetailPage
+      backTo="/support-cases"
+      title={caseDetail.caseNumber}
+      subtitle={<CopyableId id={caseDetail.id} />}
+      badges={
+        <>
+          <Badge>{t(`supportCases.statuses.${caseDetail.status}`, caseDetail.status)}</Badge>
+          <SupportCaseAiBadge
+            aiState={caseDetail.aiState ?? null}
+            resolutionSource={caseDetail.resolutionSource ?? null}
+          />
+        </>
+      }
+      nav={<EntityNavButtons resource="support-cases" basePath="/support-cases" currentId={id} />}
+    >
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           {/* Subject and description */}
@@ -563,10 +564,11 @@ export function SupportCaseDetail(): React.JSX.Element {
         confirmIcon={<RotateCcw className="h-4 w-4" />}
         onConfirm={handleRefundConfirm}
       >
-        <div className="space-y-2">
-          <Label htmlFor="support-case-refund-amount" className="leading-6">
-            {t('supportCases.refundAmountLabel')}
-          </Label>
+        <FormField
+          id="support-case-refund-amount"
+          label={t('supportCases.refundAmountLabel')}
+          error={refundError !== '' ? refundError : undefined}
+        >
           <DecimalInput
             id="support-case-refund-amount"
             decimalScale={2}
@@ -575,10 +577,8 @@ export function SupportCaseDetail(): React.JSX.Element {
               setRefundAmount(value);
               setRefundError('');
             }}
-            className={refundError !== '' ? 'border-destructive' : ''}
           />
-          {refundError !== '' && <p className="text-sm text-destructive">{refundError}</p>}
-        </div>
+        </FormField>
       </ConfirmDialog>
 
       <ConfirmDialog
@@ -597,7 +597,7 @@ export function SupportCaseDetail(): React.JSX.Element {
           setRemoveSessionId(null);
         }}
       />
-    </div>
+    </DetailPage>
   );
 }
 

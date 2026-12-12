@@ -1,14 +1,13 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { Shuffle, Upload } from 'lucide-react';
+import { Shuffle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Select } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { DriverAvatar } from '@/components/account/DriverAvatar';
@@ -16,9 +15,14 @@ import { api } from '@/lib/api';
 import { usePortalFeatures, PORTAL_FEATURES_QUERY_KEY } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
 import { cn } from '@/lib/utils';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { AVATAR_QUERY_KEY, uploadAvatarImage, type DriverAvatar as Avatar } from '@/lib/avatar';
+import { LoadingState } from '@/components/ui/content-state';
+import { CancelButton } from '@/components/cancel-button';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { UploadButton } from '@/components/upload-button';
+import { Label } from '@/components/ui/label';
+import { SaveError } from '@/components/ui/field-error';
 
 type AvatarLib = typeof import('@evtivity/lib/account-avatar');
 type Generated = Extract<Avatar, { kind: 'generated' }>;
@@ -197,16 +201,14 @@ export function AvatarEditor({
 
       {tab === 'create' &&
         (lib == null || draft == null ? (
-          <div className="flex justify-center py-6">
-            <Spinner className="h-6 w-6" />
-          </div>
+          <LoadingState />
         ) : (
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 items-start">
               {choices
                 .filter((c) => c.kind === 'enum')
                 .map((choice) => (
-                  <label key={choice.key} className="space-y-1 text-sm font-medium">
+                  <Label key={choice.key} className="space-y-1">
                     <span>{t(`account.avatarOptions.${choice.key}`)}</span>
                     <Select
                       value={lib.avatarVariantSelection(draft.options, choice.key)}
@@ -227,7 +229,7 @@ export function AvatarEditor({
                         </option>
                       ))}
                     </Select>
-                  </label>
+                  </Label>
                 ))}
             </div>
 
@@ -279,25 +281,20 @@ export function AvatarEditor({
               e.target.value = '';
             }}
           />
-          <Button
-            type="button"
-            className="w-full"
-            disabled={busy || lib == null}
+          <UploadButton
+            variant="default"
+            fullWidth
+            label={t('account.avatarChooseImage')}
+            pending={busy}
+            disabled={lib == null}
             onClick={() => {
               storage.guard(uploadEnabled, () => fileInput.current?.click());
             }}
-          >
-            {busy ? <ButtonSpinner className="mr-2" /> : <Upload className="mr-2 h-4 w-4" />}
-            {t('account.avatarChooseImage')}
-          </Button>
+          />
         </div>
       )}
 
-      {error != null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error != null && <SaveError>{error}</SaveError>}
 
       {/*
         The dialog footer: stacked full width on phones with Save on top (the
@@ -319,15 +316,7 @@ export function AvatarEditor({
             {t('account.avatarRemove')}
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          className="sm:order-2"
-          disabled={busy}
-          onClick={onDone}
-        >
-          {t('common.cancel')}
-        </Button>
+        <CancelButton className="sm:order-2" disabled={busy} onClick={onDone} />
         {tab === 'create' && lib != null && draft != null && (
           <>
             <Button
@@ -364,29 +353,24 @@ export function AvatarEditor({
   );
 }
 
-/** The editor in an overlay, the same pattern as the portal confirm dialog. */
+/** The editor in the portal `Dialog`. */
 export function AvatarEditorDialog({
   open,
   title,
   ...editor
-}: AvatarEditorProps & { open: boolean; title: string }): React.JSX.Element | null {
-  const titleId = useId();
-  if (!open) return null;
+}: AvatarEditorProps & { open: boolean; title: string }): React.JSX.Element {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center">
-      <div className="fixed inset-0 bg-background/80 backdrop-blur-xs" onClick={editor.onDone} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="relative z-40 mx-4 max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-lg border bg-card p-6 shadow-lg"
-      >
-        <h2 id={titleId} className="text-lg font-semibold">
-          {title}
-        </h2>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) editor.onDone();
+      }}
+    >
+      <DialogContent scrollable>
+        <DialogTitle>{title}</DialogTitle>
         <AvatarEditor {...editor} />
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

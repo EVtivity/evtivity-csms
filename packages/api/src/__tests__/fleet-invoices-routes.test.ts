@@ -9,7 +9,14 @@ vi.mock('../lib/fleet-scope.js', async () =>
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 
-let heldPermissions = new Set<string>(['payments:read', 'payments:write']);
+let heldPermissions = new Set<string>([
+  'payments:read',
+  'payments:write',
+  'invoices:read',
+  'invoices:write',
+  'creditNotes:read',
+  'creditNotes:write',
+]);
 
 vi.mock('../middleware/rbac.js', () => ({
   authorize: (permission: string) => {
@@ -72,6 +79,15 @@ vi.mock('@evtivity/database', () => {
     writeAudit: vi.fn().mockResolvedValue(undefined),
     getSystemTimezone: vi.fn().mockResolvedValue('UTC'),
     listMovableFleetSessions: vi.fn(),
+    invoiceOutstandingCentsSql: vi.fn(() => ({})),
+    invoicePaymentStateSql: vi.fn(() => ({})),
+    invoicePaymentMethodSql: vi.fn(() => ({})),
+    invoicePaidByMethodSql: vi.fn(() => ({})),
+    invoiceDriverNameSql: {},
+    invoiceRecipientNameSql: {},
+    invoiceDriverOrFleetNameSql: {},
+    invoiceRecipientTypeIs: vi.fn(() => ({})),
+    INVOICE_RECIPIENT_TYPES: ['driver', 'fleet', 'member'],
   };
 });
 
@@ -126,6 +142,7 @@ import { getInvoice } from '@evtivity/services/invoice.service';
 import { registerAuth } from '../plugins/auth.js';
 import { fleetInvoiceRoutes } from '../routes/fleet-invoices.js';
 import { invoiceRoutes } from '../routes/invoices.js';
+import { invoiceListSort } from '../lib/sorts/invoice-list-sort.js';
 import { resetFleetScopeMock, setMockUserAccess } from './helpers/fleet-scope-mock.js';
 
 const FLEET_ID = 'flt_000000000001';
@@ -209,7 +226,14 @@ afterAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   siteAccess.siteIds = null;
-  heldPermissions = new Set(['payments:read', 'payments:write']);
+  heldPermissions = new Set([
+    'payments:read',
+    'payments:write',
+    'invoices:read',
+    'invoices:write',
+    'creditNotes:read',
+    'creditNotes:write',
+  ]);
   vi.mocked(createFleetInvoice).mockResolvedValue({
     invoice: invoiceRow(),
     lineItems: [{ sessionId: 'ses_000000000001' }, { sessionId: 'ses_000000000001' }],
@@ -299,7 +323,7 @@ describe('GET /fleets/:id/billing/unbilled', () => {
     });
   });
 
-  it('defaults to the previous month and needs payments:read', async () => {
+  it('defaults to the previous month and needs invoices:read', async () => {
     vi.mocked(previewFleetInvoice).mockResolvedValue(preview);
     await app.inject({
       method: 'GET',
@@ -308,7 +332,7 @@ describe('GET /fleets/:id/billing/unbilled', () => {
     });
     expect(vi.mocked(previewFleetInvoice).mock.calls[0]?.[1]).toMatch(/^\d{4}-\d{2}$/);
 
-    heldPermissions = new Set();
+    heldPermissions = new Set(['payments:read', 'payments:write']);
     const res = await app.inject({
       method: 'GET',
       url: `/fleets/${FLEET_ID}/billing/unbilled`,
@@ -395,9 +419,9 @@ describe('POST /fleets/:id/invoices', () => {
     expect(sendAccountInvoiceEmail).not.toHaveBeenCalled();
   });
 
-  it('needs payments:write and a YYYY-MM period', async () => {
+  it('needs invoices:write and a YYYY-MM period', async () => {
     expect((await generate({ period: '09/2026' })).statusCode).toBe(400);
-    heldPermissions = new Set(['payments:read']);
+    heldPermissions = new Set(['payments:read', 'payments:write', 'invoices:read']);
     expect((await generate()).statusCode).toBe(403);
     expect(createFleetInvoice).not.toHaveBeenCalled();
   });
@@ -485,10 +509,10 @@ describe('POST /fleets/:id/member-invoices', () => {
     expect(sendAccountInvoiceEmail).not.toHaveBeenCalled();
   });
 
-  it('needs payments:write, a period and a driver id', async () => {
+  it('needs invoices:write, a period and a driver id', async () => {
     expect((await generateMember({ period: '2026-09' })).statusCode).toBe(400);
     expect((await generateMember({ period: '2026-9', driverId: DRIVER_ID })).statusCode).toBe(400);
-    heldPermissions = new Set(['payments:read']);
+    heldPermissions = new Set(['payments:read', 'payments:write', 'invoices:read']);
     expect((await generateMember()).statusCode).toBe(403);
     expect(createMemberInvoice).not.toHaveBeenCalled();
   });
@@ -533,13 +557,13 @@ describe('POST /fleets/:id/member-invoices/batch', () => {
     expect(enqueueMemberInvoiceBatch).not.toHaveBeenCalled();
   });
 
-  it('passes the service refusals through and needs payments:write', async () => {
+  it('passes the service refusals through and needs invoices:write', async () => {
     vi.mocked(listMemberInvoiceDrivers).mockRejectedValueOnce(
       new AppError('Fleet not found', 404, 'FLEET_NOT_FOUND'),
     );
     expect((await batchMembers()).statusCode).toBe(404);
     expect((await batchMembers({ period: 'x' })).statusCode).toBe(400);
-    heldPermissions = new Set(['payments:read']);
+    heldPermissions = new Set(['payments:read', 'payments:write', 'invoices:read']);
     expect((await batchMembers()).statusCode).toBe(403);
     expect(enqueueMemberInvoiceBatch).not.toHaveBeenCalled();
   });
@@ -599,7 +623,18 @@ describe('GET /invoices without a fleetId filter', () => {
   });
 
   it('lists every invoice for a user with access to every site', async () => {
-    listRows.rows = [{ ...invoiceRow(), fleetName: 'Acme Logistics' }];
+    listRows.rows = [
+      {
+        ...invoiceRow(),
+        fleetName: 'Acme Logistics',
+        recipientName: 'Acme Logistics',
+        driverName: null,
+        amountPaidCents: 0,
+        outstandingCents: 0,
+        paymentState: null,
+        paymentMethod: null,
+      },
+    ];
     listRows.total = 1;
 
     const res = await list();
@@ -611,7 +646,7 @@ describe('GET /invoices without a fleetId filter', () => {
   it('accepts every sort key in both directions', async () => {
     listRows.rows = [];
     listRows.total = 0;
-    for (const sort of ['invoiceNumber', 'kind', 'status', 'issuedAt', 'dueAt', 'total']) {
+    for (const sort of invoiceListSort.keys) {
       for (const order of ['asc', 'desc']) {
         const res = await app.inject({
           method: 'GET',
@@ -812,7 +847,14 @@ describe('POST /fleets/:id/billing-recipient', () => {
     try {
       expect((await move(body)).statusCode).toBe(403);
     } finally {
-      heldPermissions = new Set(['payments:read', 'payments:write']);
+      heldPermissions = new Set([
+        'payments:read',
+        'payments:write',
+        'invoices:read',
+        'invoices:write',
+        'creditNotes:read',
+        'creditNotes:write',
+      ]);
     }
     expect(moveSessionsBilling).not.toHaveBeenCalled();
   });

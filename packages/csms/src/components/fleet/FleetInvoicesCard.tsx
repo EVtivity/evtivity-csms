@@ -12,7 +12,8 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { GuidedEmptyState } from '@/components/ui/guided-empty-state';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { MonthPicker } from '@/components/ui/month-picker';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
@@ -154,7 +155,7 @@ export function FleetInvoicesCard({
   fleetId: string;
   recipient?: AccountInvoiceRecipient | undefined;
 }): React.JSX.Element | null {
-  const canRead = useHasPermission('payments:read');
+  const canRead = useHasPermission('invoices:read');
   if (!canRead) return null;
   return (
     <>
@@ -175,7 +176,7 @@ function FleetUnbilledCard({
   const timezone = useUserTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const canWrite = useHasPermission('payments:write');
+  const canWrite = useHasPermission('invoices:write');
   // A fleet user has no driver or session pages to open.
   const isFleetUser = useIsFleetUser();
   const [period, setPeriod] = useState(previousMonth());
@@ -230,15 +231,19 @@ function FleetUnbilledCard({
       bodyClassName="space-y-4 text-sm"
       actions={
         <div className="flex flex-wrap items-end gap-2">
-          <div className="space-y-1">
-            <Label htmlFor="fleet-invoice-period">{t('fleets.invoices.period')}</Label>
+          <FormField
+            id="fleet-invoice-period"
+            label={t('fleets.invoices.period')}
+            as="custom"
+            compact
+          >
             <MonthPicker
               id="fleet-invoice-period"
               value={period}
               latest={previousMonth()}
               onChange={setPeriod}
             />
-          </div>
+          </FormField>
           {canWrite && (
             <Button
               disabled={!canGenerate || generate.isPending}
@@ -275,28 +280,23 @@ function FleetUnbilledCard({
               </Link>
             </p>
           )}
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.invoices.sessions')}</dt>
-              <dd className="font-medium">{data.sessionCount}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.invoices.energy')}</dt>
-              <dd className="font-medium">{kwh(data.energyWh)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.invoices.net')}</dt>
-              <dd className="font-medium">{money(data.netCents)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.invoices.tax')}</dt>
-              <dd className="font-medium">{money(data.taxCents)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.invoices.total')}</dt>
-              <dd className="font-medium">{money(data.totalCents)}</dd>
-            </div>
-          </dl>
+          <DescriptionList layout="grid" className="grid-cols-2 sm:grid-cols-5 md:grid-cols-5">
+            <DescriptionItem label={t('fleets.invoices.sessions')}>
+              {data.sessionCount}
+            </DescriptionItem>
+            <DescriptionItem label={t('fleets.invoices.energy')}>
+              {kwh(data.energyWh)}
+            </DescriptionItem>
+            <DescriptionItem label={t('fleets.invoices.net')}>
+              {money(data.netCents)}
+            </DescriptionItem>
+            <DescriptionItem label={t('fleets.invoices.tax')}>
+              {money(data.taxCents)}
+            </DescriptionItem>
+            <DescriptionItem label={t('fleets.invoices.total')}>
+              {money(data.totalCents)}
+            </DescriptionItem>
+          </DescriptionList>
           {data.beforeDiscount === true && (
             <p
               className="text-sm text-muted-foreground"
@@ -314,7 +314,7 @@ function FleetUnbilledCard({
             </p>
           )}
           {data.drivers.length === 0 ? (
-            <p className="text-muted-foreground">{t('fleets.invoices.noUnbilled')}</p>
+            <EmptyState>{t('fleets.invoices.noUnbilled')}</EmptyState>
           ) : (
             <div className="space-y-2">
               {move.canMove && fleetDriverIds(data).length > 0 && (
@@ -502,7 +502,11 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
-  const canWrite = useHasPermission('payments:write');
+  // Resend needs invoices:write, Mark Paid payments:write and a credit note
+  // creditNotes:write, as their routes.
+  const canWrite = useHasPermission('invoices:write');
+  const canRecordPayment = useHasPermission('payments:write');
+  const canWriteCreditNotes = useHasPermission('creditNotes:write');
   // A fleet user reads only fleet invoices, so there is nothing to filter by recipient.
   const isFleetUser = useIsFleetUser();
   const [page, setPage] = useState(1);
@@ -558,8 +562,11 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
       title={t('fleets.invoices.listTitle')}
       actions={
         isFleetUser ? undefined : (
-          <div className="space-y-1">
-            <Label htmlFor="fleet-invoice-recipient-filter">{t('fleets.invoices.recipient')}</Label>
+          <FormField
+            id="fleet-invoice-recipient-filter"
+            label={t('fleets.invoices.recipient')}
+            compact
+          >
             <Select
               id="fleet-invoice-recipient-filter"
               className="sm:w-48"
@@ -573,7 +580,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
               <option value="fleet">{t('fleets.invoices.recipientFleet')}</option>
               <option value="member">{t('fleets.invoices.recipientMember')}</option>
             </Select>
-          </div>
+          </FormField>
         )
       }
     >
@@ -707,7 +714,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                               <Mail className="h-4 w-4" />
                             </Button>
                           )}
-                          {canWrite && !isCreditNote && row.status === 'issued' && (
+                          {canRecordPayment && !isCreditNote && row.status === 'issued' && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -720,7 +727,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                               <CheckCircle className="h-4 w-4" />
                             </Button>
                           )}
-                          {canWrite &&
+                          {canWriteCreditNotes &&
                             !isCreditNote &&
                             (row.status === 'issued' || row.status === 'paid') && (
                               <Button

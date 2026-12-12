@@ -5,13 +5,13 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { AI_INSIGHTS_KEY } from './insight-api';
 import { DateTimeInput } from '@/components/ui/date-time-input';
+import { FormField } from '@/components/ui/form-field';
 
 export type AiInsightsSuppressTarget = 'station' | 'site';
 
@@ -99,8 +99,11 @@ export function AiInsightsSuppressDialog({
         return false;
       }}
     >
-      <div className="space-y-2">
-        <Label htmlFor={`ai-suppress-reason-${target}`}>{t('stations.aiInsights.reason')}</Label>
+      <FormField
+        id={`ai-suppress-reason-${target}`}
+        label={t('stations.aiInsights.reason')}
+        error={reasonMissing ? t('stations.aiInsights.reasonRequired') : undefined}
+      >
         <Textarea
           id={`ai-suppress-reason-${target}`}
           value={reason}
@@ -110,12 +113,8 @@ export function AiInsightsSuppressDialog({
             setReasonMissing(false);
           }}
         />
-        {reasonMissing && (
-          <p className="text-sm text-destructive">{t('stations.aiInsights.reasonRequired')}</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`ai-suppress-until-${target}`}>{t('stations.aiInsights.endDate')}</Label>
+      </FormField>
+      <FormField id={`ai-suppress-until-${target}`} label={t('stations.aiInsights.endDate')}>
         <DateTimeInput
           id={`ai-suppress-until-${target}`}
           value={until}
@@ -123,7 +122,7 @@ export function AiInsightsSuppressDialog({
             setUntil(next);
           }}
         />
-      </div>
+      </FormField>
     </ConfirmDialog>
   );
 }

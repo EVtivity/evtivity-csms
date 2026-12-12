@@ -14,12 +14,12 @@ import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { LEGAL_DOCUMENTS_KEY } from '@/lib/legal-documents';
 import { LegalImpactNotice } from './LegalImpactNotice';
+import { SaveError } from '@/components/ui/field-error';
 
 /** How much each requirement asks of a driver: an acknowledgment never satisfies accept (OD-10). */
 const REQUIREMENT_RANK: Record<LegalRequirement, number> = { none: 0, acknowledge: 1, accept: 2 };
@@ -79,10 +79,11 @@ export function LegalRequirementCard({
             else mutation.mutate(value);
           }}
         >
-          <div className="space-y-2">
-            <Label htmlFor={`legal-requirement-${documentKey}`}>
-              {t('legalDocuments.requirement.label')}
-            </Label>
+          <FormField
+            id={`legal-requirement-${documentKey}`}
+            label={t('legalDocuments.requirement.label')}
+            as="custom"
+          >
             <Select
               id={`legal-requirement-${documentKey}`}
               value={value}
@@ -109,7 +110,7 @@ export function LegalRequirementCard({
                 accept: t('legalDocuments.requirement.options.accept'),
               })}
             </p>
-          </div>
+          </FormField>
           {canWrite && (
             <div className="flex flex-wrap items-center gap-3">
               <SaveButton isPending={mutation.isPending} disabled={!changed} />
@@ -119,9 +120,7 @@ export function LegalRequirementCard({
               )}
             </div>
           )}
-          {mutation.isError && !confirming && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && !confirming && <SaveError error={mutation.error} />}
         </form>
         <ConfirmDialog
           open={confirming}
@@ -146,9 +145,7 @@ export function LegalRequirementCard({
               asksDrivers
             />
           )}
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && <SaveError error={mutation.error} />}
         </ConfirmDialog>
       </CardContent>
     </Card>

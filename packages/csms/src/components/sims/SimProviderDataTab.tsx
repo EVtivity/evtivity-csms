@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
-import { DisabledWithReason } from '@/components/sim/DisabledWithReason';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SimProviderStatusCard } from '@/components/sim/SimProviderStatusCard';
 import { SimRefreshCard } from '@/components/sim/SimRefreshCard';
 import { SimTimelineCard } from '@/components/sim/SimTimelineCard';

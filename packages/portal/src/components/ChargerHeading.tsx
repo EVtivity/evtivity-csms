@@ -35,12 +35,24 @@ export function ChargerHeading({
         </h1>
         {adornment}
       </div>
+      <ChargerHeadingLines stationId={stationId} siteName={siteName} />
+    </div>
+  );
+}
+
+/** The lines under a charger name: the station of a unit charger, then the location. */
+export function ChargerHeadingLines({
+  stationId,
+  siteName,
+}: Pick<ChargerHeadingProps, 'stationId' | 'siteName'>): React.JSX.Element {
+  return (
+    <>
       {stationId != null && (
         <p className="text-xs text-muted-foreground" data-testid="charger-station-id">
           {stationId}
         </p>
       )}
       {siteName != null && <p className="text-xs text-muted-foreground">{siteName}</p>}
-    </div>
+    </>
   );
 }

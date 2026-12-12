@@ -12,7 +12,7 @@ import ts from 'typescript';
  * depot system dialog). The row carries `items-start`. This guard parses every
  * CSMS and portal source file with the TypeScript compiler API and fails on a
  * multi-column grid (`grid-cols-2` and up, any breakpoint, or an arbitrary
- * `grid-cols-[...]`) with at least two children that each hold a `Label`,
+ * `grid-cols-[...]`) with at least two children that each hold a `Label` or `FormField`,
  * unless the grid has `items-start` (or `content-start`), or every such child
  * has `self-start` or `content-start`.
  */
@@ -61,7 +61,8 @@ function classNameOf(n: JsxNode): string {
 }
 
 function holdsLabel(node: ts.Node): boolean {
-  if (isJsx(node) && /^(?:Label|label)$/.test(openingOf(node).tagName.getText())) return true;
+  if (isJsx(node) && /^(?:Label|label|FormField)$/.test(openingOf(node).tagName.getText()))
+    return true;
   return ts.forEachChild(node, (c) => (holdsLabel(c) ? true : undefined)) === true;
 }
 
@@ -126,12 +127,17 @@ describe('fields on one row are top aligned', () => {
             <div className="grid gap-2"><Label>A</Label><Input /></div>
             <Button>Go</Button>
           </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField id="a" label="A"><Input /></FormField>
+            <FormField id="b" label="B" help="Help"><Input /></FormField>
+          </div>
         </>
       );
     `;
     expect(misalignedFieldRows('x.tsx', src)).toEqual([
       'x.tsx:4 grid grid-cols-1 gap-4 sm:grid-cols-2',
       "x.tsx:8 {cn('grid md:grid-cols-3 gap-4', x)}",
+      'x.tsx:23 grid grid-cols-2 gap-4',
     ]);
   });
 
@@ -140,7 +146,9 @@ describe('fields on one row are top aligned', () => {
   it('keeps every field row of the CSMS and the portal top aligned', { timeout: 60_000 }, () => {
     const offenders = Object.entries({ ...CSMS_SOURCES, ...PORTAL_SOURCES }).flatMap(
       ([file, src]) =>
-        src.includes('Label') || src.includes('<label') ? misalignedFieldRows(file, src) : [],
+        src.includes('Label') || src.includes('<label') || src.includes('FormField')
+          ? misalignedFieldRows(file, src)
+          : [],
     );
     expect(offenders).toEqual([]);
   });

@@ -7,6 +7,7 @@ import type { LegalDocumentNames } from '@evtivity/lib/legal-documents';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LANGUAGES } from '@/components/ui/language-select';
+import { FieldError } from '@/components/ui/field-error';
 
 /**
  * The name of a document in each UI language (the Rename dialog). At least
@@ -43,12 +44,12 @@ export function LegalDocumentNamesFields({
               value={names[code] ?? ''}
               aria-invalid={error != null}
               aria-describedby={code === 'en' ? undefined : `${idPrefix}-names-help`}
-              className={error != null ? 'border-destructive' : ''}
+              invalid={error != null}
               onChange={(e) => {
                 onChange({ ...names, [code]: e.target.value });
               }}
             />
-            {error != null && <p className="text-sm text-destructive">{error}</p>}
+            {error != null && <FieldError>{error}</FieldError>}
           </div>
         );
       })}

@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -8,11 +9,11 @@ import { useSearchParams } from 'react-router';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { StationIdCombobox } from '@/components/station-id-combobox';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { useToast } from '@/components/ui/toast';
 import { SearchInput } from '@/components/search-input';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { TemplateButton } from '@/components/template-button';
 import { ImportButton } from '@/components/import-button';
@@ -83,7 +84,7 @@ export function Sims(): React.JSX.Element {
   if (!flags.simEnabled) {
     return (
       <div className="space-y-6">
-        <h1 className="text-2xl md:text-3xl font-bold">{t('sims.title')}</h1>
+        <ListPageHeader title={t('sims.title')} />
         <Card>
           <CardContent className="p-6 text-center text-muted-foreground">
             {t('sims.featureOff')}
@@ -238,8 +239,7 @@ function SimsList(): React.JSX.Element {
   );
   const filterControls = (
     <>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('sims.filters.provider')}</Label>
+      <FormField id="field-sims-filters-provider" label={t('sims.filters.provider')} as="custom">
         <Select
           aria-label={t('sims.filters.provider')}
           value={filters.provider ?? ''}
@@ -254,9 +254,12 @@ function SimsList(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('sims.filters.attachment')}</Label>
+      </FormField>
+      <FormField
+        id="field-sims-filters-attachment"
+        label={t('sims.filters.attachment')}
+        as="custom"
+      >
         <Select
           aria-label={t('sims.filters.attachment')}
           value={filters.attachment ?? ''}
@@ -271,9 +274,12 @@ function SimsList(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('sims.filters.csmsStatus')}</Label>
+      </FormField>
+      <FormField
+        id="field-sims-filters-csms-status"
+        label={t('sims.filters.csmsStatus')}
+        as="custom"
+      >
         <Select
           aria-label={t('sims.filters.csmsStatus')}
           value={filters.status ?? ''}
@@ -288,9 +294,12 @@ function SimsList(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('sims.filters.providerStatus')}</Label>
+      </FormField>
+      <FormField
+        id="field-sims-filters-provider-status"
+        label={t('sims.filters.providerStatus')}
+        as="custom"
+      >
         <Select
           aria-label={t('sims.filters.providerStatus')}
           value={filters.state ?? ''}
@@ -305,9 +314,8 @@ function SimsList(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label className="leading-6">{t('sims.filters.station')}</Label>
+      </FormField>
+      <FormField id="field-sims-filters-station" label={t('sims.filters.station')} as="custom">
         <StationIdCombobox
           aria-label={t('sims.filters.station')}
           value={filterStationId}
@@ -316,7 +324,7 @@ function SimsList(): React.JSX.Element {
             setFilters({ stationId: id });
           }}
         />
-      </div>
+      </FormField>
     </>
   );
   const columnsToggle = (
@@ -332,37 +340,38 @@ function SimsList(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold">{t('sims.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('sims.subtitle')}</p>
-        </div>
-        <div className="flex flex-col gap-2 *:w-full sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 sm:*:w-auto">
-          {canImport && (
-            <TemplateButton label={t('sims.downloadTemplate')} onClick={handleDownloadTemplate} />
-          )}
-          {canImport && (
-            <ImportButton
-              label={importMutation.isPending ? t('sites.importing') : t('sites.importCsv')}
-              onClick={() => {
-                fileInputRef.current?.click();
-              }}
-              disabled={importMutation.isPending}
-            />
-          )}
-          <ExportButton label={t('sites.exportCsv')} onClick={handleExport} />
-          {canImport && (
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv"
-              className="hidden"
-              aria-label={t('sites.importCsv')}
-              onChange={handleImportFile}
-            />
-          )}
-        </div>
-      </div>
+      <ListPageHeader
+        title={t('sims.title')}
+        subtitle={t('sims.subtitle')}
+        actions={
+          <>
+            {canImport && (
+              <TemplateButton label={t('sims.downloadTemplate')} onClick={handleDownloadTemplate} />
+            )}
+            {canImport && (
+              <ImportButton
+                label={t('sites.importCsv')}
+                pending={importMutation.isPending}
+                onClick={() => {
+                  fileInputRef.current?.click();
+                }}
+                disabled={importMutation.isPending}
+              />
+            )}
+            <ExportButton label={t('sites.exportCsv')} onClick={handleExport} />
+            {canImport && (
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                aria-label={t('sites.importCsv')}
+                onChange={handleImportFile}
+              />
+            )}
+          </>
+        }
+      />
 
       {importMutation.isSuccess && result != null && (
         <CsvImportResultCard
@@ -383,23 +392,15 @@ function SimsList(): React.JSX.Element {
 
       <Card>
         <CardContent className="p-4">
-          <div className="flex items-center gap-2 md:hidden">
-            <div className="min-w-0 flex-1">{searchInput}</div>
-            <FilterPopover activeCount={activeFilterCount} onClearAll={clearFilters}>
-              {filterControls}
-            </FilterPopover>
-            {columnsToggle}
-          </div>
-          <div className="hidden items-end gap-4 md:flex">
-            <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-6">
-              <div className="space-y-2">
-                <Label className="leading-6">{t('sims.search')}</Label>
-                {searchInput}
-              </div>
-              {filterControls}
-            </div>
-            {columnsToggle}
-          </div>
+          <ListFilterBar
+            search={searchInput}
+            searchLabel={t('sims.search')}
+            filters={filterControls}
+            activeCount={activeFilterCount}
+            onClearAll={clearFilters}
+            columns={columnsToggle}
+            gridClassName="md:grid-cols-3 xl:grid-cols-6"
+          />
         </CardContent>
       </Card>
 

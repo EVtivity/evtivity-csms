@@ -4,7 +4,7 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Plus, Minus, Clock } from 'lucide-react';
+import { Clock } from 'lucide-react';
 import {
   priceForDisplay,
   resolveTaxBasis,
@@ -14,6 +14,7 @@ import {
 import { isTariffFree } from '@evtivity/lib/payment-helpers';
 import { formatFlatPrice, formatNumberUpTo, formatTaxPercent, formatUnitPrice } from '@/lib/utils';
 import type { DriverBilling } from '@/lib/fleet-billing';
+import { DisclosureButton } from '@/components/ui/disclosure-button';
 
 export interface TariffRestrictionsLite {
   timeRange?: { startTime: string; endTime: string };
@@ -236,22 +237,14 @@ export function PricingDisplay({
   const restrictionLabel = formatRestrictions(pricing.restrictions, t);
   return (
     <div className="space-y-2">
-      <button
-        type="button"
-        className="flex items-center justify-center gap-2 w-full"
-        aria-expanded={expanded}
-        aria-controls={detailsId}
-        onClick={() => {
-          setExpanded((prev) => !prev);
-        }}
+      <DisclosureButton
+        open={expanded}
+        onOpenChange={setExpanded}
+        controls={detailsId}
+        className="flex items-center justify-center gap-2"
       >
         <span className="text-base font-semibold text-link">{view.main}</span>
-        {expanded ? (
-          <Minus className="h-4 w-4 text-muted-foreground" />
-        ) : (
-          <Plus className="h-4 w-4 text-muted-foreground" />
-        )}
-      </button>
+      </DisclosureButton>
       {view.taxNote != null && (
         <p className="text-center text-xs text-muted-foreground">{view.taxNote}</p>
       )}
@@ -308,16 +301,14 @@ function ChargingKindPrices({
   const sharedNote = sharedTaxNote ? (views[0]?.taxNote ?? null) : null;
   return (
     <div className="space-y-2">
-      <button
-        type="button"
-        className="flex w-full items-start justify-center gap-6"
+      <DisclosureButton
+        open={expanded}
+        onOpenChange={setExpanded}
+        controls={detailsId}
+        className="flex items-start justify-center gap-6"
+        indicatorClassName="mt-5"
         data-testid="pricing-by-kind"
-        aria-expanded={expanded}
-        aria-controls={detailsId}
         aria-label={t('charger.priceDetailsToggle')}
-        onClick={() => {
-          setExpanded((prev) => !prev);
-        }}
       >
         {views.map((v) => (
           <span key={v.kind} className="text-center">
@@ -333,12 +324,7 @@ function ChargingKindPrices({
             )}
           </span>
         ))}
-        {expanded ? (
-          <Minus className="mt-5 h-4 w-4 text-muted-foreground" />
-        ) : (
-          <Plus className="mt-5 h-4 w-4 text-muted-foreground" />
-        )}
-      </button>
+      </DisclosureButton>
       {sharedNote != null && (
         <p className="text-center text-xs text-muted-foreground">{sharedNote}</p>
       )}

@@ -80,6 +80,16 @@ vi.mock('@evtivity/database', () => {
     fleets: table('fleets'),
     chargingSessions: table('chargingSessions'),
     chargingStations: table('chargingStations'),
+    drivers: table('drivers'),
+    invoiceOutstandingCentsSql: vi.fn(() => ({})),
+    invoicePaymentStateSql: vi.fn(() => ({})),
+    invoicePaymentMethodSql: vi.fn(() => ({})),
+    invoicePaidByMethodSql: vi.fn(() => ({})),
+    invoiceDriverNameSql: {},
+    invoiceRecipientNameSql: {},
+    invoiceDriverOrFleetNameSql: {},
+    invoiceRecipientTypeIs: vi.fn(() => ({})),
+    INVOICE_RECIPIENT_TYPES: ['driver', 'fleet', 'member'],
     invoiceStatusEnum: { enumValues: ['draft', 'issued', 'paid', 'void', 'credited'] },
     INVOICE_KINDS: ['invoice', 'credit_note'],
     invoiceAuditLog: { __table: 'invoice_audit_log' },
@@ -117,12 +127,18 @@ vi.mock('@evtivity/services/fleet-invoice-notice', () => ({
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: vi.fn() }));
 
 import { eq, inArray } from 'drizzle-orm';
+import {
+  invoicePaidByMethodSql,
+  invoicePaymentStateSql,
+  invoiceRecipientTypeIs,
+} from '@evtivity/database';
 import { dispatchDriverNotification } from '@evtivity/lib';
 import { getInvoice } from '@evtivity/services/invoice.service';
 import { creditInvoice } from '@evtivity/services/credit-note.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
 import { registerAuth } from '../plugins/auth.js';
 import { invoiceRoutes } from '../routes/invoices.js';
+import { invoiceListSort } from '../lib/sorts/invoice-list-sort.js';
 
 const INVOICE_ID = 'inv_000000000001';
 const CREDIT_NOTE_ID = 'inv_000000000002';
@@ -220,7 +236,18 @@ describe('invoice routes - cov3', () => {
 
   it('filters the list by fleet, status and kind', async () => {
     state.results.push(
-      [{ ...invoiceRow({ fleetId: 'flt_000000000001' }), fleetName: 'Acme', driverName: null }],
+      [
+        {
+          ...invoiceRow({ fleetId: 'flt_000000000001' }),
+          fleetName: 'Acme',
+          driverName: null,
+          recipientName: 'Acme',
+          amountPaidCents: 0,
+          outstandingCents: 0,
+          paymentState: null,
+          paymentMethod: null,
+        },
+      ],
       [{ count: 1 }],
     );
     const res = await app.inject({
@@ -233,6 +260,50 @@ describe('invoice routes - cov3', () => {
     expect(eq).toHaveBeenCalledWith('invoices.fleetId', 'flt_000000000001');
     expect(eq).toHaveBeenCalledWith('invoices.status', 'paid');
     expect(eq).toHaveBeenCalledWith('invoices.kind', 'credit_note');
+  });
+
+  it('passes the finance filters to the query and accepts every sort key', async () => {
+    state.results.push([], [{ count: 0 }]);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/invoices?paymentState=overdue&recipientType=member&paymentMethod=cash&issuedFrom=2026-01-01T00:00:00Z&issuedTo=2026-01-31T23:59:59Z&dueFrom=2026-02-01T00:00:00Z&dueTo=2026-02-28T00:00:00Z&periodFrom=2026-01-01&periodTo=2026-01-31&search=acme',
+      headers,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(invoicePaidByMethodSql).toHaveBeenCalledWith('cash');
+    expect(eq).toHaveBeenCalledWith(expect.anything(), 'overdue');
+    expect(invoiceRecipientTypeIs).toHaveBeenCalledWith('member');
+    expect(vi.mocked(invoicePaymentStateSql)).toHaveBeenCalled();
+    for (const sort of invoiceListSort.keys) {
+      for (const order of ['asc', 'desc']) {
+        state.results.push([], [{ count: 0 }]);
+        const sorted = await app.inject({
+          method: 'GET',
+          url: `/invoices?sort=${sort}&order=${order}`,
+          headers,
+        });
+        expect(sorted.statusCode, `${sort} ${order}`).toBe(200);
+      }
+    }
+  });
+
+  it('refuses an unknown sort key, payment state, recipient type, method or malformed date', async () => {
+    for (const query of [
+      'sort=amount_paid_cents',
+      'sort=invoices.id',
+      'sort=total&order=up',
+      'paymentState=late',
+      'recipientType=company',
+      'paymentMethod=bitcoin',
+      'paymentMethod=mixed',
+      'currency=eur',
+      'currency=EURO',
+      'periodFrom=2026-13-01',
+      'issuedFrom=yesterday',
+    ]) {
+      const res = await app.inject({ method: 'GET', url: `/invoices?${query}`, headers });
+      expect(res.statusCode, query).toBe(400);
+    }
   });
 
   it('names each line item session by its station and start, one read for all', async () => {

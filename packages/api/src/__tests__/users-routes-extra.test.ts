@@ -2066,6 +2066,7 @@ describe('User routes (extended coverage)', () => {
       setupDbResults(
         [userRow()],
         [], // the target's permissions (subset of the actor's)
+        [{ name: 'operator' }], // the role: not one that needs every site
         [{ id: 'site-a' }, { id: 'site-b' }],
         // The sites and permissions before the change, kept in the audit row.
         [{ siteId: 'site-old' }],
@@ -2073,6 +2074,8 @@ describe('User routes (extended coverage)', () => {
         [userRow()],
         [],
         [],
+        // The locked row: role and access still match after the change.
+        [{ accessScope: 'sites', hasAllSiteAccess: false, roleName: 'operator' }],
         [{ siteId: 'site-a' }, { siteId: 'site-b' }],
         [{ permission: 'stations:read' }],
       );
@@ -2110,7 +2113,7 @@ describe('User routes (extended coverage)', () => {
     });
 
     it('clears all assignments for an empty siteIds list without a site lookup', async () => {
-      setupDbResults([userRow()], [], [], [], [userRow()], [], [], []);
+      setupDbResults([userRow()], [], [{ name: 'operator' }], [], [], [userRow()], [], [], []);
       const res = await app.inject({
         method: 'PATCH',
         url: `/users/${OTHER}`,

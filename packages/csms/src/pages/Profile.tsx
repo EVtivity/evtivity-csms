@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTab } from '@/hooks/use-tab';
@@ -19,6 +20,7 @@ import { useIsFleetUser } from '@/lib/auth';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { LoadingLogo } from '@/components/loading-logo';
 import type { AvatarData } from '@/components/AccountAvatar';
+import { FieldError } from '@/components/ui/field-error';
 
 export interface UserMe {
   id: string;
@@ -68,12 +70,12 @@ export function Profile(): React.JSX.Element {
   }
 
   if (user == null) {
-    return <p className="text-destructive">{t('profile.userNotFound')}</p>;
+    return <FieldError>{t('profile.userNotFound')}</FieldError>;
   }
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl md:text-3xl font-bold">{t('profile.title')}</h1>
+      <ListPageHeader title={t('profile.title')} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>

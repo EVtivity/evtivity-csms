@@ -49,7 +49,12 @@ describe('MfaSetupForm', () => {
     const button = screen.getByRole('button', { name: 'profile.mfaSetUp' });
     expect(button.hasAttribute('disabled')).toBe(false);
     fireEvent.click(button);
-    expect(screen.getByRole('alert').textContent).toBe('validation.selectRequired');
+    // A field error names itself through the select (aria-invalid, aria-describedby), no live role.
+    const select = screen.getByLabelText('profile.mfaSelectMethod');
+    expect(select.getAttribute('aria-invalid')).toBe('true');
+    expect(
+      document.getElementById(select.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe('validation.selectRequired');
     expect(setup).not.toHaveBeenCalled();
   });
 
@@ -74,6 +79,30 @@ describe('MfaSetupForm', () => {
       expect(setup).toHaveBeenCalledWith('totp');
     });
   });
+  it('announces a refused verification as a form error', async () => {
+    const confirm = vi.fn(() => Promise.reject(new Error('refused')));
+    const setup = vi.fn(() =>
+      Promise.resolve({ secret: 'ABCDEF', qrDataUri: 'data:image/png;base64,x' }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MfaSetupForm
+          availableMethods={['totp']}
+          setup={setup}
+          confirm={confirm}
+          onConfirmed={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'profile.mfaSetUp' }));
+    fireEvent.change(await screen.findByLabelText('profile.mfaEnterCode'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'profile.mfaVerify' }));
+    const error = await screen.findByText('profile.mfaVerifyFailed');
+    expect(error.getAttribute('role')).toBe('alert');
+  });
+
   it('keeps Verify enabled, names a short code after a submit and sends only six digits', async () => {
     const confirm = vi.fn(() => Promise.resolve({}));
     const setup = vi.fn(() =>
@@ -96,7 +125,10 @@ describe('MfaSetupForm', () => {
     fireEvent.change(code, { target: { value: '12a3' } });
     expect((code as HTMLInputElement).value).toBe('123');
     fireEvent.click(verify);
-    expect(screen.getByRole('alert').textContent).toBe('profile.mfaEnterCode');
+    expect(code.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(code.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'profile.mfaEnterCode',
+    );
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.change(code, { target: { value: '1234567' } });
     expect((code as HTMLInputElement).value).toBe('123456');

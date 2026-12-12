@@ -5,14 +5,14 @@ import { useState } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PricingGroupPickList } from '@/components/pricing/PricingGroupPickList';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import type { PricingGroup } from '@/lib/types';
+import { SaveError } from '@/components/ui/field-error';
 
 export function FleetAssignPricing(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -21,8 +21,7 @@ export function FleetAssignPricing(): React.JSX.Element {
   const { t } = useTranslation();
   const canEdit = useHasCompanyWidePermission('fleets:write');
 
-  const [mutatingId, setMutatingId] = useState<string | null>(null);
-  const [pendingGroup, setPendingGroup] = useState<PricingGroup | null>(null);
+  const [pendingGroup, setPendingGroup] = useState<{ id: string; name: string } | null>(null);
 
   const { data: currentGroup } = useQuery({
     queryKey: ['fleets', id, 'pricing-group'],
@@ -36,33 +35,20 @@ export function FleetAssignPricing(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'pricing-group'] });
       void navigate(`/fleets/${id ?? ''}?tab=pricing`);
     },
-    onSettled: () => {
-      setMutatingId(null);
-    },
   });
 
   if (!canEdit) return <Navigate to={`/fleets/${id ?? ''}?tab=pricing`} replace />;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/fleets/${id ?? ''}?tab=pricing`} />
-        <h1 className="text-2xl md:text-3xl font-bold">{t('fleets.assignPricingGroup')}</h1>
-      </div>
-
+    <DetailPage backTo={`/fleets/${id ?? ''}?tab=pricing`} title={t('fleets.assignPricingGroup')}>
       <Card>
         <CardContent className="pt-6">
-          {assignMutation.isError && (
-            <p className="mb-4 text-sm text-destructive">
-              {getErrorMessage(assignMutation.error, t)}
-            </p>
-          )}
+          {assignMutation.isError && <SaveError error={assignMutation.error} className="mb-4" />}
 
           <PricingGroupPickList
-            currentGroupId={currentGroup?.id}
-            pendingGroupId={mutatingId}
+            currentGroup={currentGroup}
             isPending={assignMutation.isPending}
-            emptyLabel={t('fleets.noPricingGroupResults')}
+            actionLabel={t('fleets.assignPricingGroup')}
             onSelect={setPendingGroup}
           />
         </CardContent>
@@ -80,12 +66,11 @@ export function FleetAssignPricing(): React.JSX.Element {
         isPending={assignMutation.isPending}
         onConfirm={() => {
           if (pendingGroup != null) {
-            setMutatingId(pendingGroup.id);
             assignMutation.mutate(pendingGroup.id);
             setPendingGroup(null);
           }
         }}
       />
-    </div>
+    </DetailPage>
   );
 }

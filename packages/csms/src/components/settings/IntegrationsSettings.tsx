@@ -10,14 +10,12 @@ import { RfidSelfServiceSettings } from '@/components/settings/RfidSelfServiceSe
 import { SessionsAtOnceSettings } from '@/components/settings/SessionsAtOnceSettings';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
@@ -36,8 +34,11 @@ import { SimProvidersSettings } from '@/components/settings/SimProvidersSettings
 import { OcppDataPlanSettings } from '@/components/settings/OcppDataPlanSettings';
 import { StorageSettings, STORAGE_TAB_PARAM } from '@/components/settings/StorageSettings';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
-import { SavedMessage } from '@/components/saved-message';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 // A bus depot system opened in place belongs to its sub tab; another sub tab drops it.
 const SUB_TAB_CLEARS = ['depotSystem', 'depotTab', STORAGE_TAB_PARAM];
@@ -515,10 +516,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               {t('settings.ocppCsmsConfigDescription')}
             </p>
             <div className="grid gap-4 max-w-lg">
-              <div className="grid gap-2">
-                <Label htmlFor="ocpp-connection-timeout">
-                  {t('settings.ocppConnectionTimeout')}
-                </Label>
+              <FormField
+                id="ocpp-connection-timeout"
+                label={t('settings.ocppConnectionTimeout')}
+                help={t('settings.ocppConnectionTimeoutHelp')}
+              >
                 <Input
                   id="ocpp-connection-timeout"
                   type="number"
@@ -529,12 +531,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setOcppConnectionTimeout(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.ocppConnectionTimeoutHelp')}
-                </p>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="ocpp-reset-retries">{t('settings.ocppResetRetries')}</Label>
+              </FormField>
+              <FormField
+                id="ocpp-reset-retries"
+                label={t('settings.ocppResetRetries')}
+                help={t('settings.ocppResetRetriesHelp')}
+              >
                 <Input
                   id="ocpp-reset-retries"
                   type="number"
@@ -545,14 +547,20 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setOcppResetRetries(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.ocppResetRetriesHelp')}
-                </p>
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="ocpp-offline-command-ttl">
-                  {t('settings.ocppOfflineCommandTtl')}
-                </Label>
+              </FormField>
+              <FormField
+                id="ocpp-offline-command-ttl"
+                label={t('settings.ocppOfflineCommandTtl')}
+                help={t('settings.ocppOfflineCommandTtlHelp')}
+                error={
+                  ocppOfflineTtlInvalid
+                    ? t('settings.ocppOfflineCommandTtlRange', {
+                        min: OFFLINE_COMMAND_TTL_HOURS_MIN,
+                        max: OFFLINE_COMMAND_TTL_HOURS_MAX,
+                      })
+                    : undefined
+                }
+              >
                 <Input
                   id="ocpp-offline-command-ttl"
                   type="number"
@@ -560,40 +568,20 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   max={OFFLINE_COMMAND_TTL_HOURS_MAX}
                   step={1}
                   value={ocppOfflineCommandTtlHours}
-                  className={ocppOfflineTtlInvalid ? 'border-destructive' : ''}
                   onChange={(e) => {
                     setOcppOfflineCommandTtlHours(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.ocppOfflineCommandTtlHelp')}
-                </p>
-                {ocppOfflineTtlInvalid && (
-                  <p className="text-sm text-destructive">
-                    {t('settings.ocppOfflineCommandTtlRange', {
-                      min: OFFLINE_COMMAND_TTL_HOURS_MIN,
-                      max: OFFLINE_COMMAND_TTL_HOURS_MAX,
-                    })}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="grid gap-1">
-                  <Label>{t('settings.ocppApprovalRequired')}</Label>
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.ocppApprovalRequiredHelp')}
-                  </p>
-                </div>
-                <ConfirmToggle
-                  aria-label={t('settings.ocppApprovalRequired')}
-                  label={t('settings.ocppApprovalRequired')}
-                  size="lg"
-                  checked={ocppApprovalRequired}
-                  onCheckedChange={() => {
-                    setOcppApprovalRequired(!ocppApprovalRequired);
-                  }}
-                />
-              </div>
+              </FormField>
+              <SettingToggleRow
+                id="ocpp-approval-required"
+                label={t('settings.ocppApprovalRequired')}
+                description={t('settings.ocppApprovalRequiredHelp')}
+                checked={ocppApprovalRequired}
+                onCheckedChange={() => {
+                  setOcppApprovalRequired(!ocppApprovalRequired);
+                }}
+              />
             </div>
           </CardContent>
         </Card>
@@ -624,11 +612,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           }}
         />
         {ocppDefaultsMutation.isSuccess && <SavedMessage />}
-        {ocppDefaultsMutation.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(ocppDefaultsMutation.error, t)}
-          </p>
-        )}
+        {ocppDefaultsMutation.isError && <SaveError error={ocppDefaultsMutation.error} />}
       </TabsContent>
       <TabsContent value="roaming" className="mt-4">
         <Card>
@@ -638,22 +622,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.roamingDescription')}</p>
 
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.roamingEnabled')}</Label>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.roamingEnabled')}
-                label={t('settings.roamingEnabled')}
-                offDescription={t('settings.roamingOffDescription')}
-                size="lg"
-                checked={roamingEnabled}
-                onCheckedChange={() => {
-                  roamingMutation.mutate(!roamingEnabled);
-                }}
-                disabled={roamingMutation.isPending}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.roamingEnabled')}
+              offDescription={t('settings.roamingOffDescription')}
+              checked={roamingEnabled}
+              onCheckedChange={() => {
+                roamingMutation.mutate(!roamingEnabled);
+              }}
+              disabled={roamingMutation.isPending}
+            />
           </CardContent>
         </Card>
       </TabsContent>
@@ -665,30 +642,20 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.pncDescription')}</p>
 
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.pncEnabled')}</Label>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.pncEnabled')}
-                label={t('settings.pncEnabled')}
-                offDescription={t('settings.pncOffDescription')}
-                size="lg"
-                checked={pncEnabled}
-                onCheckedChange={() => {
-                  pncToggleMutation.mutate(!pncEnabled);
-                }}
-                disabled={pncToggleMutation.isPending}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.pncEnabled')}
+              offDescription={t('settings.pncOffDescription')}
+              checked={pncEnabled}
+              onCheckedChange={() => {
+                pncToggleMutation.mutate(!pncEnabled);
+              }}
+              disabled={pncToggleMutation.isPending}
+            />
 
             {pncEnabled && (
               <>
                 <div className="grid gap-4 sm:grid-cols-2 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="pnc-provider" className="leading-6">
-                      {t('settings.pncProvider')}
-                    </Label>
+                  <FormField id="pnc-provider" label={t('settings.pncProvider')}>
                     <Select
                       id="pnc-provider"
                       value={pncProvider}
@@ -700,12 +667,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       <option value="hubject">{t('settings.pncProviderHubject')}</option>
                       <option value="local">{t('settings.pncProviderLocal')}</option>
                     </Select>
-                  </div>
+                  </FormField>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="pnc-warning-days" className="leading-6">
-                      {t('settings.pncExpirationWarningDays')}
-                    </Label>
+                  <FormField id="pnc-warning-days" label={t('settings.pncExpirationWarningDays')}>
                     <Input
                       id="pnc-warning-days"
                       type="number"
@@ -716,12 +680,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                         setPncWarningDays(e.target.value);
                       }}
                     />
-                  </div>
+                  </FormField>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="pnc-critical-days" className="leading-6">
-                      {t('settings.pncExpirationCriticalDays')}
-                    </Label>
+                  <FormField id="pnc-critical-days" label={t('settings.pncExpirationCriticalDays')}>
                     <Input
                       id="pnc-critical-days"
                       type="number"
@@ -732,13 +693,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                         setPncCriticalDays(e.target.value);
                       }}
                     />
-                  </div>
+                  </FormField>
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="pnc-ocsp-allowed-hosts" className="leading-6">
-                    {t('settings.pncOcspAllowedPrivateHosts')}
-                  </Label>
+                <FormField
+                  id="pnc-ocsp-allowed-hosts"
+                  label={t('settings.pncOcspAllowedPrivateHosts')}
+                  help={t('settings.pncOcspAllowedPrivateHostsHint')}
+                >
                   <Textarea
                     id="pnc-ocsp-allowed-hosts"
                     rows={3}
@@ -748,10 +710,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     }}
                     placeholder="ocsp.internal.example"
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.pncOcspAllowedPrivateHostsHint')}
-                  </p>
-                </div>
+                </FormField>
 
                 {pncProvider === 'local' && (
                   <PncLocalCaSection
@@ -764,10 +723,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
 
                 {pncProvider === 'hubject' && (
                   <div className="grid gap-4 sm:grid-cols-2 items-start">
-                    <div className="space-y-2">
-                      <Label htmlFor="pnc-hubject-base-url" className="leading-6">
-                        {t('settings.pncHubjectBaseUrl')}
-                      </Label>
+                    <FormField id="pnc-hubject-base-url" label={t('settings.pncHubjectBaseUrl')}>
                       <Input
                         id="pnc-hubject-base-url"
                         value={pncHubjectBaseUrl}
@@ -776,12 +732,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                         }}
                         placeholder="https://open.plugncharge-test.hubject.com"
                       />
-                    </div>
+                    </FormField>
 
-                    <div className="space-y-2">
-                      <Label htmlFor="pnc-hubject-client-id" className="leading-6">
-                        {t('settings.pncHubjectClientId')}
-                      </Label>
+                    <FormField id="pnc-hubject-client-id" label={t('settings.pncHubjectClientId')}>
                       <Input
                         id="pnc-hubject-client-id"
                         value={pncHubjectClientId}
@@ -789,12 +742,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                           setPncHubjectClientId(e.target.value);
                         }}
                       />
-                    </div>
+                    </FormField>
 
-                    <div className="space-y-2">
-                      <Label htmlFor="pnc-hubject-client-secret" className="leading-6">
-                        {t('settings.pncHubjectClientSecret')}
-                      </Label>
+                    <FormField
+                      id="pnc-hubject-client-secret"
+                      label={t('settings.pncHubjectClientSecret')}
+                    >
                       <PasswordInput
                         id="pnc-hubject-client-secret"
                         value={pncHubjectClientSecret}
@@ -807,12 +760,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                             : ''
                         }
                       />
-                    </div>
+                    </FormField>
 
-                    <div className="space-y-2">
-                      <Label htmlFor="pnc-hubject-token-url" className="leading-6">
-                        {t('settings.pncHubjectTokenUrl')}
-                      </Label>
+                    <FormField id="pnc-hubject-token-url" label={t('settings.pncHubjectTokenUrl')}>
                       <Input
                         id="pnc-hubject-token-url"
                         value={pncHubjectTokenUrl}
@@ -821,7 +771,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                         }}
                         placeholder="https://hubject.b2clogin.com/.../oauth2/v2.0/token"
                       />
-                    </div>
+                    </FormField>
                   </div>
                 )}
 
@@ -878,15 +828,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   </Button>
                 </div>
                 {pncSaveMutation.isSuccess && <SavedMessage>{t('settings.pncSaved')}</SavedMessage>}
-                {pncSaveMutation.isError && (
-                  <p className="text-sm text-destructive">{t('settings.pncSaveFailed')}</p>
-                )}
+                {pncSaveMutation.isError && <SaveError>{t('settings.pncSaveFailed')}</SaveError>}
                 {pncTestMutation.isSuccess && (
-                  <p className="text-sm text-success">{t('settings.pncTestSuccess')}</p>
+                  <StatusMessage tone="success">{t('settings.pncTestSuccess')}</StatusMessage>
                 )}
-                {pncTestMutation.isError && (
-                  <p className="text-sm text-destructive">{t('settings.pncTestFailed')}</p>
-                )}
+                {pncTestMutation.isError && <SaveError>{t('settings.pncTestFailed')}</SaveError>}
               </>
             )}
           </CardContent>
@@ -898,25 +844,16 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <CardTitle>{t('settings.reservation')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.reservationEnabled')}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.reservationEnabledDesc')}
-                </p>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.reservationEnabled')}
-                label={t('settings.reservationEnabled')}
-                size="lg"
-                checked={reservationEnabled}
-                onCheckedChange={() => {
-                  setReservationEnabled(!reservationEnabled);
-                  reservationMutation.mutate(!reservationEnabled);
-                }}
-                disabled={reservationMutation.isPending}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.reservationEnabled')}
+              description={t('settings.reservationEnabledDesc')}
+              checked={reservationEnabled}
+              onCheckedChange={() => {
+                setReservationEnabled(!reservationEnabled);
+                reservationMutation.mutate(!reservationEnabled);
+              }}
+              disabled={reservationMutation.isPending}
+            />
             <div className="mt-4">
               <ReservationSettings settings={settings} />
             </div>
@@ -929,23 +866,16 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <CardTitle>{t('settings.support')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.supportEnabled')}</Label>
-                <p className="text-xs text-muted-foreground">{t('settings.supportEnabledDesc')}</p>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.supportEnabled')}
-                label={t('settings.supportEnabled')}
-                size="lg"
-                checked={supportEnabled}
-                onCheckedChange={() => {
-                  setSupportEnabled(!supportEnabled);
-                  supportMutation.mutate(!supportEnabled);
-                }}
-                disabled={supportMutation.isPending}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.supportEnabled')}
+              description={t('settings.supportEnabledDesc')}
+              checked={supportEnabled}
+              onCheckedChange={() => {
+                setSupportEnabled(!supportEnabled);
+                supportMutation.mutate(!supportEnabled);
+              }}
+              disabled={supportMutation.isPending}
+            />
           </CardContent>
         </Card>
       </TabsContent>
@@ -962,43 +892,28 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <CardTitle>{t('settings.fleet')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.fleetEnabled')}</Label>
-                <p className="text-xs text-muted-foreground">{t('settings.fleetEnabledDesc')}</p>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.fleetEnabled')}
-                label={t('settings.fleetEnabled')}
-                size="lg"
-                checked={fleetEnabled}
-                onCheckedChange={() => {
-                  setFleetEnabled(!fleetEnabled);
-                  fleetMutation.mutate(!fleetEnabled);
-                }}
-                disabled={fleetMutation.isPending}
-              />
-            </div>
-            <div className="mt-4 flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.fleetChargingEnabled')}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.fleetChargingEnabledDesc')}
-                </p>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.fleetChargingEnabled')}
-                label={t('settings.fleetChargingEnabled')}
-                offDescription={t('settings.fleetChargingEnabledOff')}
-                size="lg"
-                checked={fleetChargingEnabled}
-                onCheckedChange={() => {
-                  setFleetChargingEnabled(!fleetChargingEnabled);
-                  fleetChargingMutation.mutate(!fleetChargingEnabled);
-                }}
-                disabled={fleetChargingMutation.isPending}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.fleetEnabled')}
+              description={t('settings.fleetEnabledDesc')}
+              checked={fleetEnabled}
+              onCheckedChange={() => {
+                setFleetEnabled(!fleetEnabled);
+                fleetMutation.mutate(!fleetEnabled);
+              }}
+              disabled={fleetMutation.isPending}
+            />
+            <SettingToggleRow
+              rowClassName="mt-4"
+              label={t('settings.fleetChargingEnabled')}
+              description={t('settings.fleetChargingEnabledDesc')}
+              offDescription={t('settings.fleetChargingEnabledOff')}
+              checked={fleetChargingEnabled}
+              onCheckedChange={() => {
+                setFleetChargingEnabled(!fleetChargingEnabled);
+                fleetChargingMutation.mutate(!fleetChargingEnabled);
+              }}
+              disabled={fleetChargingMutation.isPending}
+            />
             <div className="mt-4">
               <FleetCreditReservationSettings settings={settings} />
             </div>
@@ -1017,34 +932,26 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <CardTitle>{t('settings.guestCharging')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.guestChargingEnabled')}</Label>
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.guestChargingEnabledDesc')}
-                </p>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.guestChargingEnabled')}
-                label={t('settings.guestChargingEnabled')}
-                size="lg"
-                checked={guestChargingEnabled}
-                onCheckedChange={() => {
-                  setGuestChargingEnabled(!guestChargingEnabled);
-                  guestChargingMutation.mutate(!guestChargingEnabled);
-                }}
-                disabled={guestChargingMutation.isPending}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.guestChargingEnabled')}
+              description={t('settings.guestChargingEnabledDesc')}
+              checked={guestChargingEnabled}
+              onCheckedChange={() => {
+                setGuestChargingEnabled(!guestChargingEnabled);
+                guestChargingMutation.mutate(!guestChargingEnabled);
+              }}
+              disabled={guestChargingMutation.isPending}
+            />
             <div className="mt-4 space-y-4">
               <p className="text-sm text-muted-foreground">
                 {t('settings.guestLimitsDescription')}
               </p>
               <div className="grid gap-4 sm:grid-cols-2 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="guest-starts-per-ip">
-                    {t('settings.guestStartsPerIpPerHour')}
-                  </Label>
+                <FormField
+                  id="guest-starts-per-ip"
+                  label={t('settings.guestStartsPerIpPerHour')}
+                  help={t('settings.guestStartsPerIpPerHourHelp')}
+                >
                   <Input
                     id="guest-starts-per-ip"
                     type="number"
@@ -1056,14 +963,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       setGuestStartsPerIp(e.target.value);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.guestStartsPerIpPerHourHelp')}
-                  </p>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="guest-declines-per-ip">
-                    {t('settings.guestDeclinesPerIpPerHour')}
-                  </Label>
+                </FormField>
+                <FormField
+                  id="guest-declines-per-ip"
+                  label={t('settings.guestDeclinesPerIpPerHour')}
+                  help={t('settings.guestDeclinesPerIpPerHourHelp')}
+                >
                   <Input
                     id="guest-declines-per-ip"
                     type="number"
@@ -1075,10 +980,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       setGuestDeclinesPerIp(e.target.value);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.guestDeclinesPerIpPerHourHelp')}
-                  </p>
-                </div>
+                </FormField>
               </div>
               <SaveButton
                 isPending={guestLimitsMutation.isPending}
@@ -1111,8 +1013,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.idlingDescription')}</p>
-            <div className="grid justify-end gap-2 max-w-xs">
-              <Label htmlFor="idling-grace-period">{t('settings.idleGracePeriodMinutes')}</Label>
+            <FormField
+              id="idling-grace-period"
+              label={t('settings.idleGracePeriodMinutes')}
+              help={t('settings.idleGracePeriodHelp')}
+              className="grid justify-end max-w-xs"
+            >
               <Input
                 id="idling-grace-period"
                 type="number"
@@ -1123,8 +1029,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   setIdlingGracePeriod(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">{t('settings.idleGracePeriodHelp')}</p>
-            </div>
+            </FormField>
             <SaveButton
               isPending={idlingGracePeriodMutation.isPending}
               type="button"
@@ -1150,10 +1055,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.sessionDescription')}</p>
-            <div className="grid gap-2 max-w-xs">
-              <Label htmlFor="stale-session-timeout">
-                {t('settings.staleSessionTimeoutHours')}
-              </Label>
+            <FormField
+              id="stale-session-timeout"
+              label={t('settings.staleSessionTimeoutHours')}
+              help={t('settings.staleSessionTimeoutHelp')}
+              className="max-w-xs"
+            >
               <Input
                 id="stale-session-timeout"
                 type="number"
@@ -1164,10 +1071,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   setStaleSessionTimeout(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.staleSessionTimeoutHelp')}
-              </p>
-            </div>
+            </FormField>
             <SaveButton
               isPending={staleSessionTimeoutMutation.isPending}
               type="button"
@@ -1183,10 +1087,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {staleSessionTimeoutMutation.isSuccess && <SavedMessage />}
-            <div className="grid gap-2 max-w-xs">
-              <Label htmlFor="ev-connection-timeout">
-                {t('settings.evConnectionTimeoutSeconds')}
-              </Label>
+            <FormField
+              id="ev-connection-timeout"
+              label={t('settings.evConnectionTimeoutSeconds')}
+              help={t('settings.evConnectionTimeoutHelp')}
+              className="max-w-xs"
+            >
               <Input
                 id="ev-connection-timeout"
                 type="number"
@@ -1197,10 +1103,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   setEvConnectionTimeout(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.evConnectionTimeoutHelp')}
-              </p>
-            </div>
+            </FormField>
             <SaveButton
               isPending={evConnectionTimeoutMutation.isPending}
               type="button"
@@ -1227,21 +1130,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.pricingDescription')}</p>
 
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.splitBilling')}</Label>
-                <p className="text-xs text-muted-foreground">{t('settings.splitBillingDesc')}</p>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.splitBilling')}
-                label={t('settings.splitBilling')}
-                size="lg"
-                checked={splitBillingEnabled}
-                onCheckedChange={() => {
-                  setSplitBillingEnabled(!splitBillingEnabled);
-                }}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.splitBilling')}
+              description={t('settings.splitBillingDesc')}
+              checked={splitBillingEnabled}
+              onCheckedChange={() => {
+                setSplitBillingEnabled(!splitBillingEnabled);
+              }}
+            />
 
             <SaveButton
               isPending={pricingSettingsMutation.isPending}
@@ -1281,8 +1177,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
 
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="grid gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="google-maps-api-key">{t('settings.googleMapsApiKey')}</Label>
+                <FormField
+                  id="google-maps-api-key"
+                  label={t('settings.googleMapsApiKey')}
+                  help={t('settings.googleMapsApiKeyHint')}
+                >
                   <PasswordInput
                     id="google-maps-api-key"
                     placeholder={t('settings.googleMapsApiKeyPlaceholder')}
@@ -1291,14 +1190,10 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       setGoogleMapsApiKey(e.target.value);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.googleMapsApiKeyHint')}
-                  </p>
-                </div>
+                </FormField>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-                  <div className="grid gap-2">
-                    <Label htmlFor="google-maps-lat">{t('settings.googleMapsDefaultLat')}</Label>
+                  <FormField id="google-maps-lat" label={t('settings.googleMapsDefaultLat')}>
                     <DecimalInput
                       id="google-maps-lat"
                       placeholder="39.8283"
@@ -1306,9 +1201,8 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       onChange={setGoogleMapsDefaultLat}
                       allowNegative
                     />
-                  </div>
-                  <div className="grid gap-2">
-                    <Label htmlFor="google-maps-lng">{t('settings.googleMapsDefaultLng')}</Label>
+                  </FormField>
+                  <FormField id="google-maps-lng" label={t('settings.googleMapsDefaultLng')}>
                     <DecimalInput
                       id="google-maps-lng"
                       placeholder="-98.5795"
@@ -1316,11 +1210,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       onChange={setGoogleMapsDefaultLng}
                       allowNegative
                     />
-                  </div>
+                  </FormField>
                 </div>
 
-                <div className="grid gap-2">
-                  <Label htmlFor="google-maps-zoom">{t('settings.googleMapsDefaultZoom')}</Label>
+                <FormField
+                  id="google-maps-zoom"
+                  label={t('settings.googleMapsDefaultZoom')}
+                  help={t('settings.googleMapsZoomHint')}
+                >
                   <Input
                     id="google-maps-zoom"
                     type="number"
@@ -1332,10 +1229,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                       setGoogleMapsDefaultZoom(e.target.value);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t('settings.googleMapsZoomHint')}
-                  </p>
-                </div>
+                </FormField>
               </div>
 
               <GoogleMapPicker
@@ -1371,7 +1265,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             />
             {googleMapsMutation.isSuccess && <SavedMessage />}
             {googleMapsMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.googleMapsSaveFailed')}</p>
+              <SaveError>{t('settings.googleMapsSaveFailed')}</SaveError>
             )}
           </CardContent>
         </Card>
@@ -1388,10 +1282,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
             <p className="text-sm text-muted-foreground">{t('settings.ftpServerDescription')}</p>
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="ftp-host" className="leading-6">
-                  {t('settings.ftpHost')}
-                </Label>
+              <FormField id="ftp-host" label={t('settings.ftpHost')}>
                 <Input
                   id="ftp-host"
                   value={ftpHost}
@@ -1399,12 +1290,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setFtpHost(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="ftp-port" className="leading-6">
-                  {t('settings.ftpPort')}
-                </Label>
+              <FormField id="ftp-port" label={t('settings.ftpPort')}>
                 <Input
                   id="ftp-port"
                   type="number"
@@ -1413,12 +1301,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setFtpPort(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="ftp-username" className="leading-6">
-                  {t('settings.ftpUsername')}
-                </Label>
+              <FormField id="ftp-username" label={t('settings.ftpUsername')}>
                 <Input
                   id="ftp-username"
                   value={ftpUsername}
@@ -1426,12 +1311,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setFtpUsername(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="ftp-password" className="leading-6">
-                  {t('settings.ftpPassword')}
-                </Label>
+              <FormField id="ftp-password" label={t('settings.ftpPassword')}>
                 <PasswordInput
                   id="ftp-password"
                   value={ftpPassword}
@@ -1439,12 +1321,9 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setFtpPassword(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="ftp-path" className="leading-6">
-                  {t('settings.ftpPath')}
-                </Label>
+              <FormField id="ftp-path" label={t('settings.ftpPath')} className="sm:col-span-2">
                 <Input
                   id="ftp-path"
                   value={ftpPath}
@@ -1452,7 +1331,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setFtpPath(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
 
             <SaveButton
@@ -1478,9 +1357,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {ftpMutation.isSuccess && <SavedMessage>{t('settings.ftpSaved')}</SavedMessage>}
-            {ftpMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.ftpSaveFailed')}</p>
-            )}
+            {ftpMutation.isError && <SaveError>{t('settings.ftpSaveFailed')}</SaveError>}
           </CardContent>
         </Card>
       </TabsContent>
@@ -1492,24 +1369,20 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.sentryDescription')}</p>
 
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label className="leading-6">{t('settings.sentryEnabled')}</Label>
-              </div>
-              <ConfirmToggle
-                aria-label={t('settings.sentryEnabled')}
-                label={t('settings.sentryEnabled')}
-                size="lg"
-                checked={sentryEnabled}
-                onCheckedChange={() => {
-                  setSentryEnabled(!sentryEnabled);
-                }}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('settings.sentryEnabled')}
+              checked={sentryEnabled}
+              onCheckedChange={() => {
+                setSentryEnabled(!sentryEnabled);
+              }}
+            />
 
             <div className="grid gap-4 max-w-md">
-              <div className="grid gap-2">
-                <Label htmlFor="sentry-dsn">{t('settings.sentryDsn')}</Label>
+              <FormField
+                id="sentry-dsn"
+                label={t('settings.sentryDsn')}
+                help={t('settings.sentryDsnHint')}
+              >
                 <Input
                   id="sentry-dsn"
                   placeholder="https://examplePublicKey@o0.ingest.sentry.io/0"
@@ -1518,11 +1391,13 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setSentryDsn(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">{t('settings.sentryDsnHint')}</p>
-              </div>
+              </FormField>
 
-              <div className="grid gap-2">
-                <Label htmlFor="sentry-environment">{t('settings.sentryEnvironment')}</Label>
+              <FormField
+                id="sentry-environment"
+                label={t('settings.sentryEnvironment')}
+                help={t('settings.sentryEnvironmentHint')}
+              >
                 <Input
                   id="sentry-environment"
                   placeholder="production"
@@ -1531,10 +1406,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     setSentryEnvironment(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('settings.sentryEnvironmentHint')}
-                </p>
-              </div>
+              </FormField>
             </div>
 
             <SaveButton
@@ -1556,9 +1428,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {sentryMutation.isSuccess && <SavedMessage />}
-            {sentryMutation.isError && (
-              <p className="text-sm text-destructive">{t('settings.sentrySaveFailed')}</p>
-            )}
+            {sentryMutation.isError && <SaveError>{t('settings.sentrySaveFailed')}</SaveError>}
           </CardContent>
         </Card>
       </TabsContent>

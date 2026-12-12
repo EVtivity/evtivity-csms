@@ -44,7 +44,7 @@ export const FLEET_INVOICE_RUN_FAILED_EVENT = 'fleet.InvoiceRunFailed';
 export const FLEET_INVOICE_OVERDUE_EVENT = 'invoice.FleetOverdue';
 
 /** Operators with this permission issue invoices and get the run failure notice. */
-export const FLEET_INVOICE_RUN_PERMISSION = 'payments:write';
+export const FLEET_INVOICE_RUN_PERMISSION = 'invoices:write';
 
 /** The audit label of invoices the scheduled run issued. */
 export const FLEET_INVOICE_RUN_ACTOR = 'fleet-invoice-run';
@@ -675,7 +675,7 @@ export interface FleetInvoiceRunDigestSummary {
 
 /**
  * Sends one fleet.InvoiceRunFailed per month to the operators who issue
- * invoices (`payments:write`), listing every fleet of that month whose
+ * invoices (`invoices:write`), listing every fleet of that month whose
  * scheduled invoice failed for good and was not reported yet. The rows are
  * claimed (`reported_at`) before the send, so replicas running the cron
  * together never send a fleet twice; a fleet that fails later gets a later

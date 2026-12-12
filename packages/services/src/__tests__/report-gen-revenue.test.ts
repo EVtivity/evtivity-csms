@@ -153,7 +153,8 @@ describe('generateRevenueReport', () => {
       '0.00',
       '0.00',
       '3.00',
-      "'-3.00",
+      // A negative amount is a plain number, not a formula: no quote.
+      '-3.00',
       '0.00',
     ]);
     expect(rows[2]!.slice(0, 7)).toEqual([

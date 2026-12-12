@@ -7,7 +7,7 @@ import { useTab } from '@/hooks/use-tab';
 import { stationAvailabilityActions } from '@/lib/station-availability-actions';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { Button } from '@/components/ui/button';
@@ -40,7 +40,7 @@ import { StationImages } from '@/components/StationImages';
 import { StationSimulate } from '@/components/StationSimulate';
 import { StationInfoTab } from '@/components/station/StationInfoTab';
 import { StationConnectivityTab } from '@/components/station/StationConnectivityTab';
-import { StationMetricsTab } from '@/components/station/StationMetricsTab';
+import { EntityMetricsTab } from '@/components/EntityMetricsTab';
 import { StationSessionsTab } from '@/components/station/StationSessionsTab';
 import { StationQrTab } from '@/components/station/StationQrTab';
 import { StationPricingTab } from '@/components/station/StationPricingTab';
@@ -59,6 +59,8 @@ import { useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import type { StationUnit } from '@/lib/station-units';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { SaveError } from '@/components/ui/field-error';
 
 interface Station {
   id: string;
@@ -128,7 +130,7 @@ export function StationDetail(): React.JSX.Element {
     if (detailsTab === 'charging-profiles') setDetailsTab('smart-charging');
   }, [detailsTab, setDetailsTab]);
   const { t } = useTranslation();
-  const canReadAuthorizeLog = useHasPermission('drivers:read');
+  const canReadAuthorizeLog = useHasPermission('tokens:read');
   const canReadAudit = useHasPermission('audit:read');
   const canWriteStations = useHasPermission('stations:write');
   const { toast } = useToast();
@@ -239,7 +241,7 @@ export function StationDetail(): React.JSX.Element {
   }
 
   if (station == null) {
-    return <p className="text-destructive">{t('stations.stationNotFound')}</p>;
+    return <SaveError>{t('stations.stationNotFound')}</SaveError>;
   }
 
   const siteTimezone = station.siteTimezone ?? 'America/New_York';
@@ -247,17 +249,13 @@ export function StationDetail(): React.JSX.Element {
   const explainContext = { kind: 'station' as const, id: station.id, label: station.stationId };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <BackButton to="/stations" />
-          <div className="min-w-0">
-            <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{station.stationId}</h1>
-            <CopyableId id={station.id} />
-          </div>
-          <Badge variant={station.isOnline ? 'success' : 'destructive'}>
-            {station.isOnline ? t('status.online') : t('status.offline')}
-          </Badge>
+    <DetailPage
+      backTo="/stations"
+      title={station.stationId}
+      subtitle={<CopyableId id={station.id} />}
+      badges={
+        <>
+          <StationOnlineBadge isOnline={station.isOnline} />
           <StationStatusBadge status={station.status} statusReason={station.statusReason} />
           {station.isSimulator && <Badge variant="info">{t('stations.simulator')}</Badge>}
           {station.siteFreeVendEnabled && <Badge variant="info">{t('stations.freeVend')}</Badge>}
@@ -267,9 +265,11 @@ export function StationDetail(): React.JSX.Element {
           {station.onboardingStatus === 'blocked' && (
             <Badge variant="destructive">{t('status.blocked')}</Badge>
           )}
-        </div>
-        {/* items-start: the buttons line up with the Prev and Next buttons, not their labels. */}
-        <div className="flex flex-wrap items-start gap-2" data-testid="station-header-actions">
+        </>
+      }
+      nav={<EntityNavButtons resource="stations" basePath="/stations" currentId={id} />}
+      actions={
+        <>
           {(!station.isOnline || station.status === 'faulted') && (
             <ExplainButton context={explainContext} size="header" />
           )}
@@ -291,10 +291,9 @@ export function StationDetail(): React.JSX.Element {
               }}
             />
           )}
-          <EntityNavButtons resource="stations" basePath="/stations" currentId={id} />
-        </div>
-      </div>
-
+        </>
+      }
+    >
       <ConfirmDialog
         open={availabilityConfirm != null}
         onOpenChange={(open) => {
@@ -473,7 +472,7 @@ export function StationDetail(): React.JSX.Element {
         </TabsContent>
 
         <TabsContent value="metrics">
-          <StationMetricsTab stationId={id ?? ''} />
+          <EntityMetricsTab kind="station" id={id ?? ''} />
         </TabsContent>
 
         <TabsContent value="sessions">
@@ -669,6 +668,6 @@ export function StationDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="station" entityId={station.id} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

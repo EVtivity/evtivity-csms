@@ -13,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { DownloadButton } from '@/components/download-button';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -28,6 +27,9 @@ import {
   type SimSource,
   type SimTimelinePage,
 } from './sim-connectivity';
+import { ErrorState } from '@/components/ui/content-state';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError } from '@/components/ui/field-error';
 
 interface SimRangeDialogProps {
   open: boolean;
@@ -146,40 +148,28 @@ function SimRangeForm({
             onToChange={setToDate}
           />
         </div>
-        {hasSubmitted && errorText != null && (
-          <p className="text-sm text-destructive">{errorText}</p>
-        )}
-        {fetchError != null && <p className="text-sm text-destructive">{fetchError}</p>}
+        {hasSubmitted && errorText != null && <FieldError>{errorText}</FieldError>}
+        {fetchError != null && <FieldError>{fetchError}</FieldError>}
         {coverage.isLoading ? (
           <LoadingLogo size="inline" />
         ) : coverage.isError ? (
-          <div className="space-y-2 text-center" data-testid="sim-range-coverage-error">
-            <p className="text-sm text-destructive">{t('common.loadError')}</p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                void coverage.refetch();
-              }}
-            >
-              {t('common.retry')}
-            </Button>
-          </div>
+          <ErrorState
+            onRetry={() => {
+              void coverage.refetch();
+            }}
+            testId="sim-range-coverage-error"
+          />
         ) : (
           coverage.data != null &&
           coverage.data.days.length > 0 && <SimCoverageStrip days={coverage.data.days} />
         )}
         <DialogFooter className="flex-col-reverse md:flex-row">
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full md:w-auto"
+          <CancelButton
             onClick={() => {
               onOpenChange(false);
             }}
-          >
-            {t('common.cancel')}
-          </Button>
+            className="w-full md:w-auto"
+          />
           <DownloadButton
             type="submit"
             variant="default"

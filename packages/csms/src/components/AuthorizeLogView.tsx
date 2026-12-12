@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { SearchInput } from '@/components/search-input';
@@ -28,6 +27,7 @@ import { useCanExplain } from '@/components/ai/ExplainButton';
 import { AuthorizeInsightCell } from '@/components/ai/insights/AuthorizeInsightCell';
 import { useAuthorizationInsights } from '@/components/ai/insights/insight-api';
 import { formatVehicleId } from '@evtivity/lib/vehicle-id';
+import { FormField } from '@/components/ui/form-field';
 
 interface AuthorizeAttempt {
   id: number;
@@ -155,10 +155,7 @@ export function AuthorizeLogView({
         bodyClassName={hideIdTokenFilter ? undefined : 'grid grid-cols-1 gap-4 md:grid-cols-2'}
       >
         {!hideIdTokenFilter && (
-          <div className="space-y-2">
-            <Label htmlFor="authorize-log-token" className="leading-6">
-              {t('tokens.idToken')}
-            </Label>
+          <FormField id="authorize-log-token" label={t('tokens.idToken')} as="custom">
             <SearchInput
               id="authorize-log-token"
               value={idToken}
@@ -166,12 +163,9 @@ export function AuthorizeLogView({
               placeholder={t('tokens.filterIdToken')}
               className="max-w-none"
             />
-          </div>
+          </FormField>
         )}
-        <div className="space-y-2">
-          <Label htmlFor="authorize-log-outcome" className="leading-6">
-            {t('tokens.outcome')}
-          </Label>
+        <FormField id="authorize-log-outcome" label={t('tokens.outcome')}>
           <Select
             id="authorize-log-outcome"
             value={outcome}
@@ -185,7 +179,7 @@ export function AuthorizeLogView({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       </TabPanel>
 
       <TabPanel body="flush">

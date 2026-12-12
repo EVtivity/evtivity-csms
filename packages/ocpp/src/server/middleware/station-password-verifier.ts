@@ -286,7 +286,7 @@ export function libuvThreadpoolSize(
  *
  * availableParallelism() is libuv's uv_available_parallelism(), which honors
  * the Linux cgroup CPU quota (v1 cpu.cfs_quota_us, v2 cpu.max) since libuv
- * 1.49. Node 24, the minimum this package runs on, ships a newer libuv: a
+ * 1.49. Node 26, the minimum this package runs on, ships a newer libuv: a
  * container limited to 1.5 CPUs reports 1, not the host's CPU count.
  */
 export function defaultArgon2Concurrency(

@@ -1,0 +1,91 @@
+// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// SPDX-License-Identifier: BUSL-1.1
+
+import * as React from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import type { CardContentVariant } from '@/components/ui/card';
+import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { cn } from '@/lib/utils';
+
+/**
+ * `row`: the actions on the right of the title, wrapping under it when narrow.
+ * `stack`: the actions under the title on phones, beside it from `sm`.
+ * `below`: the actions stacked under the title at every width.
+ */
+export type ChartCardHeaderLayout = 'row' | 'stack' | 'below';
+
+const HEADER_LAYOUT: Record<ChartCardHeaderLayout, string> = {
+  row: 'flex flex-row flex-wrap items-center justify-between gap-2 space-y-0',
+  stack:
+    'flex flex-col gap-3 space-y-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between',
+  below: 'space-y-4',
+};
+
+interface ChartCardProps {
+  title: React.ReactNode;
+  /** The help text behind the info icon beside the title. */
+  info?: React.ReactNode;
+  /** Short muted lines under the title (a chart summary). */
+  description?: React.ReactNode;
+  /** Controls of the card header (a date range, filters, links). */
+  actions?: React.ReactNode;
+  headerLayout?: ChartCardHeaderLayout;
+  contentVariant?: CardContentVariant;
+  contentClassName?: string | undefined;
+  className?: string | undefined;
+  testId?: string | undefined;
+  /** Content after the body, such as a divided "View all" footer. */
+  footer?: React.ReactNode;
+  /** The card body, usually a `ChartBody`. */
+  children: React.ReactNode;
+}
+
+/** A dashboard or metrics chart card: the title with its info icon, the actions, the body. */
+export const ChartCard = React.forwardRef<HTMLDivElement, ChartCardProps>(
+  (
+    {
+      title,
+      info,
+      description,
+      actions,
+      headerLayout = 'row',
+      contentVariant,
+      contentClassName,
+      className,
+      testId,
+      footer,
+      children,
+    },
+    ref,
+  ) => {
+    const heading = (
+      <CardTitle className="text-base flex items-center gap-1.5">
+        {title}
+        {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
+      </CardTitle>
+    );
+    return (
+      <Card ref={ref} className={className} data-testid={testId}>
+        <CardHeader className={cn(HEADER_LAYOUT[headerLayout])}>
+          {description == null ? (
+            heading
+          ) : (
+            <div className="space-y-1">
+              {heading}
+              {description}
+            </div>
+          )}
+          {actions}
+        </CardHeader>
+        <CardContent
+          {...(contentVariant != null ? { variant: contentVariant } : {})}
+          className={contentClassName}
+        >
+          {children}
+        </CardContent>
+        {footer}
+      </Card>
+    );
+  },
+);
+ChartCard.displayName = 'ChartCard';

@@ -29,6 +29,8 @@ import { api } from '@/lib/api';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { settingPlace } from '@/lib/setting-place';
+import { EmptyState } from '@/components/ui/content-state';
+import { SectionHeading } from '@/components/ui/section-heading';
 
 interface OcppProcessConfig {
   version: string;
@@ -487,7 +489,7 @@ function SectionTable({ section }: { section: InfoSection }): React.JSX.Element 
   const { t } = useTranslation();
   return (
     <div className="space-y-2" data-testid={`system-info-section-${section.id}`}>
-      <h3 className="text-sm font-semibold text-foreground">{section.title}</h3>
+      <SectionHeading title={section.title} />
       {section.groups.map((group, index) => (
         <div key={group.heading ?? `group-${String(index)}`} className="space-y-1">
           {group.heading != null && (
@@ -580,12 +582,7 @@ export function SystemInfoDialog({ open, onOpenChange }: Props): React.JSX.Eleme
               </Select>
             </div>
             {visible.length === 0 ? (
-              <p
-                className="py-6 text-center text-sm text-muted-foreground"
-                data-testid="system-info-no-matches"
-              >
-                {t('systemInfo.noMatches')}
-              </p>
+              <EmptyState testId="system-info-no-matches">{t('systemInfo.noMatches')}</EmptyState>
             ) : (
               visible.map((section) => <SectionTable key={section.id} section={section} />)
             )}

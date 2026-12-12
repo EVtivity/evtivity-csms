@@ -413,8 +413,12 @@ describe('Login with a passkey', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'auth.signInWithPasskey' }));
     await settle();
-    const pending = screen.getByRole<HTMLButtonElement>('button', { name: 'auth.signingIn' });
+    // The label stays; the pending ring shows over it.
+    const pending = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'auth.signInWithPasskey',
+    });
     expect(pending.disabled).toBe(true);
+    expect(pending.querySelector('[data-testid="button-pending-spinner"]')).not.toBeNull();
     // The aborted autofill attempt did not restart autofill under the open button prompt.
     expect(autofillCalls()).toHaveLength(1);
   });

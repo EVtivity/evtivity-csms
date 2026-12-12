@@ -3,10 +3,11 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { loadPaymentModule } from './registry';
 import type { CardSetupProps, GuestPaymentProps, PaymentProviderModule } from './types';
+import { ErrorState } from '@/components/ui/content-state';
+import { FieldError } from '@/components/ui/field-error';
 
 export type ProviderHostProps =
   | { provider: string; component: 'CardSetup'; props: CardSetupProps }
@@ -60,23 +61,17 @@ export function ProviderHost(hostProps: ProviderHostProps): React.JSX.Element {
 
   if (state.kind === 'failed') {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-destructive">{t('paymentProviders.loadFailed')}</p>
-        <Button
-          variant="outline"
-          onClick={() => {
-            setAttempt((n) => n + 1);
-          }}
-        >
-          {t('errors.retry')}
-        </Button>
-      </div>
+      <ErrorState
+        message={t('paymentProviders.loadFailed')}
+        retryLabel={t('errors.retry')}
+        onRetry={() => {
+          setAttempt((n) => n + 1);
+        }}
+      />
     );
   }
 
-  const unsupported = (
-    <p className="text-sm text-destructive">{t('paymentProviders.providerNotSupported')}</p>
-  );
+  const unsupported = <FieldError>{t('paymentProviders.providerNotSupported')}</FieldError>;
   if (state.kind === 'unsupported') return unsupported;
 
   if (hostProps.component === 'CardSetup') {

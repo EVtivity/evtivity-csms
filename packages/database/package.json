@@ -14,7 +14,7 @@
     "./src/*": "./src/*"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/tsc.mjs -b",
     "generate": "node --import tsx ../../node_modules/drizzle-kit/bin.cjs generate && node ../../scripts/check-migrations.mjs --fix-last",
     "migrate": "node ../../scripts/run-migrations.mjs && node ../../scripts/verify-migrations-applied.mjs && node --import=tsx/esm src/sync-admin-permissions.ts",
     "seed": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed.ts",
@@ -29,17 +29,16 @@
   },
   "dependencies": {
     "@evtivity/lib": "*",
-    "argon2": "^0.44.0",
+    "argon2": "^0.45.3",
     "drizzle-orm": "^0.45.2",
     "nanoid": "^6.0.1",
     "postgres": "^4.1.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.2.3",
+    "@types/node": "^26.6.12",
     "drizzle-kit": "^0.31.10",
-    "tsx": "^4.19.0",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.2"
   }
 }

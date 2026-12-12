@@ -12,7 +12,6 @@ import {
 } from '@evtivity/lib/legal-documents';
 import { SaveButton } from '@/components/save-button';
 import { useSavedToast } from '@/components/saved-message';
-import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogBody,
@@ -23,10 +22,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { legalNameErrors } from '@/lib/legal-document-names';
 import { LEGAL_DOCUMENTS_KEY, legalDocumentProblemMessages } from '@/lib/legal-documents';
 import { LegalDocumentNamesFields } from './LegalDocumentNamesFields';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 /** Renames a document an operator added. Its key and its records stay the same. */
 export function LegalDocumentRenameDialog({
@@ -96,27 +96,19 @@ export function LegalDocumentRenameDialog({
             {mutation.isError && (
               <div className="space-y-1" role="alert" data-testid="legal-rename-error">
                 {problems.length > 0 ? (
-                  problems.map((message) => (
-                    <p key={message} className="text-sm text-destructive">
-                      {message}
-                    </p>
-                  ))
+                  problems.map((message) => <FieldError key={message}>{message}</FieldError>)
                 ) : (
-                  <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
+                  <SaveError error={mutation.error} />
                 )}
               </div>
             )}
           </DialogBody>
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 changeOpen(false);
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

@@ -91,6 +91,9 @@ export const invoices = pgTable(
     paidAt: timestamp('paid_at', { withTimezone: true }),
     // The operator's note of a payment received outside EVtivity (bank transfer reference).
     paymentReference: varchar('payment_reference', { length: 200 }),
+    // The sum of the invoice's active payment allocations, written only by the payment
+    // ledger service in the transaction that changes them.
+    amountPaidCents: integer('amount_paid_cents').notNull().default(0),
     metadata: jsonb('metadata'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -100,6 +103,10 @@ export const invoices = pgTable(
     index('idx_invoices_status').on(table.status),
     index('idx_invoices_invoice_number').on(table.invoiceNumber),
     index('idx_invoices_fleet_id').on(table.fleetId),
+    index('idx_invoices_issued_at').on(table.issuedAt),
+    index('idx_invoices_due_at_issued')
+      .on(table.dueAt)
+      .where(sql`status = 'issued'`),
     // One live invoice per fleet and period; a void or credited one frees it.
     uniqueIndex('uq_invoices_fleet_period')
       .on(table.fleetId, table.periodStart)
@@ -114,6 +121,10 @@ export const invoices = pgTable(
       .on(table.creditedInvoiceId)
       .where(sql`credited_invoice_id IS NOT NULL`),
     check('invoices_kind_check', sql`${table.kind} IN ('invoice', 'credit_note')`),
+    check(
+      'invoices_amount_paid_check',
+      sql`${table.amountPaidCents} BETWEEN 0 AND GREATEST(${table.totalCents}, 0)`,
+    ),
     check(
       'invoices_fleet_period_check',
       sql`${table.fleetId} IS NULL OR (${table.periodStart} IS NOT NULL AND ${table.periodEnd} IS NOT NULL AND ${table.periodEnd} >= ${table.periodStart})`,

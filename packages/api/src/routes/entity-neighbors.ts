@@ -27,6 +27,7 @@ import {
   aiInsights,
   sims,
   paymentTerminals,
+  receivedPayments,
   isOperatorStation,
   inOperatorStation,
 } from '@evtivity/database';
@@ -215,7 +216,7 @@ const TARGETS: NeighborTarget[] = [
     path: '/tokens/:id/neighbors',
     tag: 'Tokens',
     operationId: 'getTokenNeighbors',
-    permission: 'drivers:read',
+    permission: 'tokens:read',
     notFoundCode: 'TOKEN_NOT_FOUND',
     idColumn: driverTokens.id,
     createdAtColumn: driverTokens.createdAt,
@@ -243,12 +244,23 @@ const TARGETS: NeighborTarget[] = [
     path: '/invoices/:id/neighbors',
     tag: 'Invoices',
     operationId: 'getInvoiceNeighbors',
-    permission: 'payments:read',
+    permission: 'invoices:read',
     notFoundCode: 'INVOICE_NOT_FOUND',
     idColumn: invoices.id,
     createdAtColumn: invoices.createdAt,
     // Invoices are company-wide money: a site-restricted user sees none,
     // matching the list and the per-invoice routes (404 INVOICE_NOT_FOUND).
+    allSitesOnly: true,
+  },
+  {
+    path: '/received-payments/:id/neighbors',
+    tag: 'Received Payments',
+    operationId: 'getReceivedPaymentNeighbors',
+    permission: 'payments:read',
+    notFoundCode: 'RECEIVED_PAYMENT_NOT_FOUND',
+    idColumn: receivedPayments.id,
+    createdAtColumn: receivedPayments.createdAt,
+    // The ledger is company-wide money: a site-restricted user sees none.
     allSitesOnly: true,
   },
   {

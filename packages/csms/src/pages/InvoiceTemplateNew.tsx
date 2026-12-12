@@ -11,12 +11,12 @@ import { useCreatedToast } from '@/components/saved-message';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { INVOICE_TEMPLATES_KEY, STANDARD_TEMPLATE_ID } from '@/lib/invoice-templates';
 import type { InvoiceTemplateSummary } from '@/lib/invoice-templates';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** New invoice template: a name and the template it starts from. */
 export function InvoiceTemplateNew(): React.JSX.Element {
@@ -63,21 +63,21 @@ export function InvoiceTemplateNew(): React.JSX.Element {
       <form onSubmit={handleSubmit} noValidate className="space-y-6">
         <Card>
           <CardContent className="space-y-4 pt-6">
-            <div className="space-y-2">
-              <Label htmlFor="invoice-template-name">{t('invoiceTemplates.name')}</Label>
+            <FormField
+              id="invoice-template-name"
+              label={t('invoiceTemplates.name')}
+              error={shown.name != null ? shown.name : undefined}
+            >
               <Input
                 id="invoice-template-name"
                 value={name}
-                className={shown.name != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   setName(e.target.value);
                   create.reset();
                 }}
               />
-              {shown.name != null && <p className="text-sm text-destructive">{shown.name}</p>}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="invoice-template-from">{t('invoiceTemplates.startFrom')}</Label>
+            </FormField>
+            <FormField id="invoice-template-from" label={t('invoiceTemplates.startFrom')}>
               <Select
                 id="invoice-template-from"
                 value={from}
@@ -91,12 +91,10 @@ export function InvoiceTemplateNew(): React.JSX.Element {
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
           </CardContent>
         </Card>
-        {create.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(create.error, t)}</p>
-        )}
+        {create.isError && <SaveError error={create.error} />}
         <div className="flex justify-end gap-2">
           <CancelButton
             onClick={() => {

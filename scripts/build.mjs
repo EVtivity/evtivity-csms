@@ -300,7 +300,7 @@ async function main() {
       entryPoints: [resolve(root, config.entry)],
       bundle: true,
       platform: 'node',
-      target: 'node24',
+      target: 'node26',
       format: 'esm',
       outfile,
       sourcemap: 'linked',

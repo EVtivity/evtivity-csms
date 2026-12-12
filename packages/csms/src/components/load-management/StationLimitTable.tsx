@@ -3,8 +3,6 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import {
   Table,
@@ -18,6 +16,7 @@ import { formatNumberUpTo } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import type { StationLimitView } from './evse-limit-text';
 import { ChargingProfileDialog } from './ChargingProfileDialog';
+import { ViewIconButton } from '@/components/view-icon-button';
 
 /**
  * The limit of a station held by one station limit: the heading, then a
@@ -61,9 +60,10 @@ export function StationLimitTable({ limit }: { limit: StationLimitView }): React
               <TableCell>
                 <div className="flex items-center gap-1">
                   <span className="text-muted-foreground">{limit.profileId}</span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
+                  <ViewIconButton
+                    title={t('loadManagement.viewProfileFor', {
+                      target: t('loadManagement.stationLimit'),
+                    })}
                     onClick={() => {
                       setViewProfile({
                         evseNumber: 0,
@@ -71,15 +71,7 @@ export function StationLimitTable({ limit }: { limit: StationLimitView }): React
                         profile: limit.profile,
                       });
                     }}
-                    aria-label={t('loadManagement.viewProfileFor', {
-                      target: t('loadManagement.stationLimit'),
-                    })}
-                    title={t('loadManagement.viewProfileFor', {
-                      target: t('loadManagement.stationLimit'),
-                    })}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
+                  />
                 </div>
               </TableCell>
             </TableRow>

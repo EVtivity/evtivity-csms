@@ -3,6 +3,35 @@
 
 import { useTranslation } from 'react-i18next';
 import { useToast } from '@/components/ui/toast';
+import { cn } from '@/lib/utils';
+
+/**
+ * The one inline result line of an action that keeps its view on screen: a
+ * done state ("Test succeeded", "Password changed", "Reset link sent") with
+ * `tone="success"` (`role="status"`), or the failure line of the same result
+ * with `tone="error"` (`role="alert"`).
+ */
+export function StatusMessage({
+  tone,
+  children,
+  className,
+  'data-testid': testId,
+}: {
+  tone: 'success' | 'error';
+  children: React.ReactNode;
+  className?: string | undefined;
+  'data-testid'?: string;
+}): React.JSX.Element {
+  return (
+    <p
+      role={tone === 'error' ? 'alert' : 'status'}
+      className={cn('text-sm', tone === 'error' ? 'text-destructive' : 'text-success', className)}
+      data-testid={testId}
+    >
+      {children}
+    </p>
+  );
+}
 
 /**
  * The one success message of a save that keeps its form on screen, shown next
@@ -12,12 +41,18 @@ import { useToast } from '@/components/ui/toast';
  * closes its form (a dialog, an edit mode, a navigation) raises a success toast
  * with the same text instead.
  */
-export function SavedMessage({ children }: { children?: React.ReactNode }): React.JSX.Element {
+export function SavedMessage({
+  children,
+  className,
+}: {
+  children?: React.ReactNode;
+  className?: string;
+}): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <p role="status" className="text-sm text-success" data-testid="saved-message">
+    <StatusMessage tone="success" className={className} data-testid="saved-message">
       {children ?? t('common.saved')}
-    </p>
+    </StatusMessage>
   );
 }
 

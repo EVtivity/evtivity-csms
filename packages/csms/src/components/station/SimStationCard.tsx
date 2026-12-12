@@ -3,25 +3,26 @@
 
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Info } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import {
   DATALINK_LABEL_KEYS,
   signalGradeVariant,
   type StationDataLink,
   type StationSignal,
 } from '@/components/sim/sim-connectivity';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { EmptyState } from '@/components/ui/content-state';
+import { HelpTip } from '@/components/ui/help-tip';
+import { SectionHeading } from '@/components/ui/section-heading';
 
 const GRADE_KEYS = {
   good: 'stations.sim.station.grade.good',
@@ -91,21 +92,13 @@ export function SimStationCard({
         <span className="flex flex-wrap items-center gap-2" data-testid="sim-signal">
           <span>{reading}</span>
           <Badge variant={signalGradeVariant(signal.grade)}>{t(GRADE_KEYS[signal.grade])}</Badge>
-          <Tooltip
+          <HelpTip
+            label={t('stations.sim.station.gradeInfo')}
             content={t('stations.sim.station.gradeCaveat', {
               good: formatNumber(station.thresholds.goodDbm, 0),
               fair: formatNumber(station.thresholds.fairDbm, 0),
             })}
-          >
-            <span
-              role="img"
-              tabIndex={0}
-              aria-label={t('stations.sim.station.gradeInfo')}
-              className="inline-flex rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Info className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            </span>
-          </Tooltip>
+          />
         </span>
         <span className="block text-xs text-muted-foreground">
           {signal.inferred
@@ -141,14 +134,9 @@ export function SimStationCard({
                   readDeviceModel.mutate();
                 }}
               >
-                {readDeviceModel.isPending && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </div>
-                )}
-                <span className={readDeviceModel.isPending ? 'invisible' : ''}>
+                <ButtonPendingLabel pending={readDeviceModel.isPending}>
                   {t('stations.sim.station.readDeviceModel')}
-                </span>
+                </ButtonPendingLabel>
               </Button>
             )}
           </div>
@@ -157,9 +145,10 @@ export function SimStationCard({
           station.dataLinks.map((link) => (
             <div key={link.instance ?? ''} className="space-y-2">
               {link.instance != null && (
-                <h4 className="text-sm font-medium">
-                  {t('stations.sim.station.modem', { instance: link.instance })}
-                </h4>
+                <SectionHeading
+                  as="h4"
+                  title={t('stations.sim.station.modem', { instance: link.instance })}
+                />
               )}
               <DescriptionList>
                 {signalItem(link)}
@@ -182,9 +171,7 @@ export function SimStationCard({
         )}
         {station.protocol === 'ocpp1.6' &&
           (Object.keys(station.values).length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {t('stations.sim.station.noOcpp16Keys')}
-            </p>
+            <EmptyState>{t('stations.sim.station.noOcpp16Keys')}</EmptyState>
           ) : (
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground">

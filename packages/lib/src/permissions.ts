@@ -7,7 +7,7 @@
  * Write implies read for the same resource.
  */
 
-import { FLEET_MANAGER_ROLE_NAME } from './user-access-scope.js';
+import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from './user-access-scope.js';
 
 export type PermissionAction = 'read' | 'write';
 
@@ -40,6 +40,9 @@ const BUILT_IN_GROUPS = [
   { resource: 'sites', kind: 'page' },
   { resource: 'sessions', kind: 'page' },
   { resource: 'drivers', kind: 'page' },
+  // The RFID card (Tokens) page and its routes: read lists the cards, write adds,
+  // edits, imports and deactivates them. Driver accounts stay on drivers.
+  { resource: 'tokens', kind: 'page' },
   { resource: 'fleets', kind: 'page' },
   // RFID cards a fleet owns: read lists them, write adds, assigns and deactivates them.
   { resource: 'fleetCards', kind: 'page' },
@@ -53,6 +56,12 @@ const BUILT_IN_GROUPS = [
   { resource: 'reservations', kind: 'page' },
   { resource: 'support', kind: 'page' },
   { resource: 'payments', kind: 'page' },
+  // Invoices and member invoices: read lists, views, prints and downloads them;
+  // write generates, voids and resends them.
+  { resource: 'invoices', kind: 'page' },
+  // Credit notes: write issues a credit note for an invoice (with invoices:read).
+  // Credit notes are read as invoices, so creditNotes:read is in the catalog unused.
+  { resource: 'creditNotes', kind: 'page' },
   { resource: 'pricing', kind: 'page' },
   { resource: 'roaming', kind: 'page' },
   { resource: 'smartCharging', kind: 'page' },
@@ -114,6 +123,8 @@ const OPERATOR_DEFAULTS: readonly Permission[] = [
   'sessions:write',
   'drivers:read',
   'drivers:write',
+  'tokens:read',
+  'tokens:write',
   'legalDocuments:read',
   'fleets:read',
   'fleets:write',
@@ -125,6 +136,10 @@ const OPERATOR_DEFAULTS: readonly Permission[] = [
   'support:write',
   'payments:read',
   'payments:write',
+  'invoices:read',
+  'invoices:write',
+  'creditNotes:read',
+  'creditNotes:write',
   'pricing:read',
   'pricing:write',
   'roaming:read',
@@ -164,12 +179,14 @@ const VIEWER_DEFAULTS: readonly Permission[] = [
   'sites:read',
   'sessions:read',
   'drivers:read',
+  'tokens:read',
   'legalDocuments:read',
   'fleets:read',
   'fleetCards:read',
   'reservations:read',
   'support:read',
   'payments:read',
+  'invoices:read',
   'pricing:read',
   'roaming:read',
   'smartCharging:read',
@@ -197,6 +214,7 @@ export const FLEET_USER_PERMISSIONS: readonly Permission[] = [
   'fleets:read',
   'sessions:read',
   'payments:read',
+  'invoices:read',
   'fleetCards:read',
   'fleetCards:write',
   'fleetBilling:write',
@@ -226,6 +244,115 @@ export function fleetUserPermissionsOutside(permissions: readonly string[]): str
 /** True when every permission is one a fleet user may hold. */
 export function withinFleetUserPermissions(permissions: readonly string[]): boolean {
   return fleetUserPermissionsOutside(permissions).length === 0;
+}
+
+/**
+ * The permissions a new user of the Finance Manager role starts with: invoices, credit
+ * notes, payments and reports, plus reading the sessions, drivers, fleets and fleet
+ * billing details an invoice refers to, and the audit log.
+ */
+export const FINANCE_DEFAULTS: readonly Permission[] = [
+  'invoices:read',
+  'invoices:write',
+  'creditNotes:read',
+  'creditNotes:write',
+  'payments:read',
+  'payments:write',
+  'reports:read',
+  'reports:write',
+  'sessions:read',
+  'drivers:read',
+  'fleets:read',
+  'fleetBilling:read',
+  'audit:read',
+];
+
+/**
+ * The most a Finance Manager user may hold (I8). No station, session control, load
+ * management, smart charging, tariff, RFID card, fleet card or member, settings, user
+ * or role permission.
+ */
+export const FINANCE_ALLOWED: readonly Permission[] = FINANCE_DEFAULTS;
+
+/** The permissions of the list a Finance Manager user may not hold. */
+export function financeRolePermissionsOutside(permissions: readonly string[]): string[] {
+  const allowed = new Set<string>(FINANCE_ALLOWED);
+  return permissions.filter((p) => !allowed.has(p));
+}
+
+/**
+ * The permissions a Finance Manager user acts with: only those of the finance
+ * allow-list, whatever its stored rows hold (I8).
+ */
+export function withinFinanceRolePermissions(permissions: readonly string[]): string[] {
+  const allowed = new Set<string>(FINANCE_ALLOWED);
+  return permissions.filter((p) => allowed.has(p));
+}
+
+/**
+ * The report types that hold station data: every station and session report and NEVI.
+ * The NEVI routes (`/v1/nevi/*`) hold the same data.
+ */
+export const STATION_DATA_REPORT_TYPES: readonly string[] = [
+  'revenue',
+  'utilization',
+  'energy',
+  'stationHealth',
+  'sessions',
+  'sustainability',
+  'driverActivity',
+  'tariffUsage',
+  'nevi',
+];
+
+/** Which role ceilings cut a user's permissions (see `roleCeilings`). */
+export interface RoleCeilingFlags {
+  /** The user reaches only its fleets (access scope `fleets`). */
+  fleetUser: boolean;
+  /** The user holds the Finance Manager role. */
+  financeRole: boolean;
+}
+
+/**
+ * The most a user may hold for its role, as lists: the fleet user list for a fleet user,
+ * the finance allow-list for a Finance Manager user, none for every other user.
+ */
+export function roleCeilings(flags: RoleCeilingFlags): readonly (readonly Permission[])[] {
+  const ceilings: (readonly Permission[])[] = [];
+  if (flags.fleetUser) ceilings.push(FLEET_USER_PERMISSIONS);
+  if (flags.financeRole) ceilings.push(FINANCE_ALLOWED);
+  return ceilings;
+}
+
+/**
+ * Whether a user under these role ceilings may reach station data: only when every
+ * ceiling allows a station permission. The Finance Manager ceiling and the fleet user
+ * list hold none, so their users never get a station data report or the NEVI routes,
+ * whatever permissions they hold. This is the role ceiling only: the caller's own
+ * permissions (`reports:*` and the type's required permissions) still apply.
+ */
+export function ceilingsReachStationData(ceilings: readonly (readonly string[])[]): boolean {
+  return ceilings.every((ceiling) => ceiling.some((p) => p.startsWith('stations:')));
+}
+
+/**
+ * Whether a user under these role ceilings may change a site's payment provider or payout
+ * settings: only when every ceiling allows a site permission. The Finance Manager ceiling
+ * holds none, so it records and assigns payments but never redirects a site's payouts.
+ */
+export function ceilingsReachSiteSettings(ceilings: readonly (readonly string[])[]): boolean {
+  return ceilings.every((ceiling) => ceiling.some((p) => p.startsWith('sites:')));
+}
+
+/**
+ * Whether a user under these role ceilings may produce or read reports of the type:
+ * a station data type (`STATION_DATA_REPORT_TYPES`) needs ceilings that reach station data.
+ */
+export function reportTypeWithinCeilings(
+  reportType: string,
+  ceilings: readonly (readonly string[])[],
+): boolean {
+  return !STATION_DATA_REPORT_TYPES.includes(reportType) || ceilingsReachStationData(ceilings);
 }
 
 /**
@@ -277,12 +404,13 @@ export class PermissionCatalog {
 
   /**
    * The permissions a new user of the role starts with. Admin gets every permission, viewer
-   * the read-only set, fleet_manager the fleet user set, and operator (and any other role)
-   * the operational set.
+   * the read-only set, fleet_manager the fleet user set, finance_manager the finance set,
+   * and operator (and any other role) the operational set.
    */
   defaultsFor(role: string | undefined): string[] {
     if (role === 'admin') return this.all();
     if (role === FLEET_MANAGER_ROLE_NAME) return [...FLEET_MANAGER_DEFAULTS];
+    if (role === FINANCE_ROLE_NAME) return [...FINANCE_DEFAULTS];
     return [...(role === 'viewer' ? VIEWER_DEFAULTS : OPERATOR_DEFAULTS)];
   }
 }

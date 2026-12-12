@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import {
@@ -15,9 +16,11 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ExpandedTableRow,
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { formatDateTime } from '@/lib/timezone';
+import { FieldError } from '@/components/ui/field-error';
 
 export interface OcppLogEntry {
   id: number;
@@ -191,9 +194,9 @@ export function OcppLogTable({
                       {showProcessingStatusColumn && (
                         <TableCell>
                           {isQueued ? (
-                            <Badge variant="warning" title={t('ocppLogs.queuedHint')}>
-                              {t('ocppLogs.queued')}
-                            </Badge>
+                            <Tooltip content={t('ocppLogs.queuedHint')}>
+                              <Badge variant="warning">{t('ocppLogs.queued')}</Badge>
+                            </Tooltip>
                           ) : (
                             <Badge variant="secondary">{t('ocppLogs.processed')}</Badge>
                           )}
@@ -206,24 +209,22 @@ export function OcppLogTable({
                       )}
                     </TableRow>
                     {isExpanded && (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={colCount} className="p-3">
-                          <p className="text-xs text-muted-foreground mb-1">
-                            Message ID: {log.messageId}
-                          </p>
-                          {log.errorCode != null && (
-                            <p className="text-xs text-destructive mb-1">
-                              Error: {log.errorCode}
-                              {log.errorDescription != null ? ` - ${log.errorDescription}` : ''}
-                            </p>
-                          )}
-                          {log.payload != null && Object.keys(log.payload).length > 0 && (
-                            <pre className="text-xs bg-background rounded-sm p-2 overflow-x-auto max-h-64">
-                              {JSON.stringify(log.payload, null, 2)}
-                            </pre>
-                          )}
-                        </TableCell>
-                      </TableRow>
+                      <ExpandedTableRow colSpan={colCount}>
+                        <p className="text-xs text-muted-foreground mb-1">
+                          Message ID: {log.messageId}
+                        </p>
+                        {log.errorCode != null && (
+                          <FieldError className="mb-1">
+                            Error: {log.errorCode}
+                            {log.errorDescription != null ? ` - ${log.errorDescription}` : ''}
+                          </FieldError>
+                        )}
+                        {log.payload != null && Object.keys(log.payload).length > 0 && (
+                          <pre className="text-xs bg-background rounded-sm p-2 overflow-x-auto max-h-64">
+                            {JSON.stringify(log.payload, null, 2)}
+                          </pre>
+                        )}
+                      </ExpandedTableRow>
                     )}
                   </Fragment>
                 );

@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
 export interface MeterValueItem {
@@ -86,40 +86,28 @@ export function MeterValuesTable({
       emptyMessage={t('sessions.noMeterValues')}
       actions={
         <>
-          <Select
-            aria-label={t('common.filterByMeasurand')}
-            value={measurandFilter}
-            onChange={(e) => {
-              setMeasurandFilter(e.target.value);
-              setPage(1);
-            }}
-            className="hidden w-64 md:block"
-          >
-            <option value="">{t('sessions.meterValueFilterMeasurand')}</option>
-            {COMMON_MEASURANDS.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </Select>
-          <FilterPopover className="md:hidden" activeCount={measurandFilter ? 1 : 0}>
-            <Select
-              aria-label={t('common.filterByMeasurand')}
-              value={measurandFilter}
-              onChange={(e) => {
-                setMeasurandFilter(e.target.value);
-                setPage(1);
-              }}
-              className="w-64"
-            >
-              <option value="">{t('sessions.meterValueFilterMeasurand')}</option>
-              {COMMON_MEASURANDS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </FilterPopover>
+          <ListFilterBar
+            layout="inline"
+            filters={
+              <Select
+                aria-label={t('common.filterByMeasurand')}
+                value={measurandFilter}
+                onChange={(e) => {
+                  setMeasurandFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="w-64"
+              >
+                <option value="">{t('sessions.meterValueFilterMeasurand')}</option>
+                {COMMON_MEASURANDS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </Select>
+            }
+            activeCount={measurandFilter ? 1 : 0}
+          />
         </>
       }
     >

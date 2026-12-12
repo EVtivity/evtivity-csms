@@ -17,7 +17,6 @@ import {
   type DataRetentionSettingKey,
 } from '@evtivity/lib/data-retention';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -35,6 +34,8 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
+import { ErrorState } from '@/components/ui/content-state';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 export const DATA_RETENTION_QUERY_KEY = ['data-retention-settings'] as const;
 export const DATA_RETENTION_TAB_PATH = '/settings?tab=dataRetention';
@@ -143,7 +144,7 @@ function RetentionGroupCard({
                   }}
                   aria-invalid={error != null}
                   aria-describedby={`${id}-hint`}
-                  className={error != null ? 'border-destructive' : ''}
+                  invalid={error != null}
                 />
                 <p id={`${id}-hint`} className="text-xs text-muted-foreground">
                   {t('settings.dataRetention.range', {
@@ -153,7 +154,7 @@ function RetentionGroupCard({
                   })}
                   {def.keepForever && ` ${t('settings.dataRetention.keepForever')}`}
                 </p>
-                {error != null && <p className="text-sm text-destructive">{error}</p>}
+                {error != null && <FieldError>{error}</FieldError>}
               </div>
             );
           })}
@@ -271,9 +272,9 @@ function DataRetentionForm({
         />
       )}
       {mutation.isError && (
-        <p className="text-sm text-destructive">
+        <SaveError>
           {getErrorMessage(mutation.error, t, 'settings.dataRetention.saveFailed')}
-        </p>
+        </SaveError>
       )}
       {canWrite && (
         <div className="flex items-center justify-end gap-4">
@@ -314,18 +315,12 @@ export function DataRetentionSettings({ canWrite }: { canWrite: boolean }): Reac
         <LoadingLogo size="inline" />
       ) : isError || data == null ? (
         <Card data-testid="data-retention-load-error">
-          <CardContent className="flex flex-col items-center gap-3 pt-6">
-            <p className="text-center text-sm text-destructive">{t('common.loadError')}</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
+          <CardContent>
+            <ErrorState
+              onRetry={() => {
                 void refetch();
               }}
-            >
-              {t('common.retry')}
-            </Button>
+            />
           </CardContent>
         </Card>
       ) : (

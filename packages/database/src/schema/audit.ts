@@ -1008,6 +1008,8 @@ export const invoiceAuditActionEnum = pgEnum('invoice_audit_action', [
   'invoice_credited',
   'invoice_generated',
   'invoice_sent',
+  'payment_allocated',
+  'allocation_released',
 ]);
 
 export const invoiceAuditLog = pgTable(
@@ -1184,6 +1186,40 @@ export const paymentAuditLog = pgTable(
   (table) => [
     index('idx_payment_audit_entity_id').on(table.paymentId),
     index('idx_payment_audit_created_at').on(table.createdAt),
+  ],
+);
+
+// Payment ledger audit (v0.1.54, discussion 80): every change of a received payment,
+// keyed by its id, with the amounts before and after. Written by the ledger service.
+export const receivedPaymentAuditActionEnum = pgEnum('received_payment_audit_action', [
+  'payment_recorded',
+  'payment_allocated',
+  'allocation_released',
+  'payment_reversed',
+  'refund_recorded',
+]);
+
+export const receivedPaymentAuditLog = pgTable(
+  'received_payment_audit_log',
+  {
+    id: serial('id').primaryKey(),
+    paymentId: text('payment_id'),
+    paymentIdSnapshot: text('payment_id_snapshot').notNull(),
+    action: receivedPaymentAuditActionEnum('action').notNull(),
+    actor: auditActorEnum('actor').notNull(),
+    actorUserId: text('actor_user_id'),
+    actorDriverId: text('actor_driver_id'),
+    actorApiKeyId: text('actor_api_key_id'),
+    actorLabel: varchar('actor_label', { length: 100 }),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    notes: text('notes'),
+    viaAi: jsonb('via_ai'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_received_payment_audit_payment_id').on(table.paymentId),
+    index('idx_received_payment_audit_created_at').on(table.createdAt),
   ],
 );
 
@@ -1583,6 +1619,7 @@ export const AUDIT_TABLES = {
   depot_system: depotSystemAuditLog,
   invoice_template: invoiceTemplateAuditLog,
   legal_document: legalDocumentAuditLog,
+  received_payment: receivedPaymentAuditLog,
 } as const;
 
 export type AuditEntityType = keyof typeof AUDIT_TABLES;

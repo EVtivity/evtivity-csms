@@ -171,6 +171,7 @@ export function sampleInvoiceDetail(
         creditReason: kind === 'creditNote' ? 'Wrong tariff' : null,
         paidAt: null,
         paymentReference: null,
+        amountPaidCents: 0,
         fleetId: fleetLike ? 'flt_sample' : null,
         periodStart: fleetLike ? '2026-05-01' : null,
         periodEnd: fleetLike ? '2026-05-31' : null,

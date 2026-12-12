@@ -25,6 +25,7 @@ import { BillToButton } from '@/components/bill-to-button';
 import { useBillingRecipientMove } from './use-billing-recipient-move';
 import { Pagination } from '@/components/ui/pagination';
 import { useClientPage } from '@/hooks/use-client-page';
+import { EmptyState } from '@/components/ui/content-state';
 
 /** A member row of GET /v1/fleets/:id/billing/unbilled (`members`). */
 export interface FleetMemberPreview {
@@ -71,7 +72,7 @@ export function FleetMemberInvoices({
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const canWrite = useHasPermission('payments:write');
+  const canWrite = useHasPermission('invoices:write');
   const [target, setTarget] = useState<FleetMemberPreview | null>(null);
   const [allOpen, setAllOpen] = useState(false);
   const pending = members.filter(canInvoiceMember);
@@ -162,7 +163,7 @@ export function FleetMemberInvoices({
         </div>
       </div>
       {members.length === 0 ? (
-        <p className="text-muted-foreground">{t('fleets.invoices.noMembers')}</p>
+        <EmptyState>{t('fleets.invoices.noMembers')}</EmptyState>
       ) : (
         <div className="overflow-x-auto">
           <Table>

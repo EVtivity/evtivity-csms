@@ -40,7 +40,7 @@ import { siteInScope } from '../../../lib/site-scope.js';
 export const EXPLAIN_READ_PERMISSION: Readonly<Record<AiContextKind, string>> = {
   station: 'stations:read',
   session: 'sessions:read',
-  authorization: 'drivers:read',
+  authorization: 'tokens:read',
   reservation: 'reservations:read',
   insight: 'aiInsights:read',
 };

@@ -5,13 +5,11 @@ import { Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CreateButton } from '@/components/create-button';
 import { TemplateBadges } from '@/components/invoice-template/TemplateBadges';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -27,6 +25,7 @@ import { useHasPermission } from '@/lib/auth';
 import { INVOICE_TEMPLATES_KEY } from '@/lib/invoice-templates';
 import type { InvoiceTemplateSummary } from '@/lib/invoice-templates';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 
 /** Settings > Invoice Templates: every template, archived ones on request. */
 export function InvoiceTemplates(): React.JSX.Element {
@@ -48,20 +47,17 @@ export function InvoiceTemplates(): React.JSX.Element {
   const missingNote = templates.filter((tpl) => tpl.exemptionNoteMissing === true);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/settings?tab=payment&sub=invoices" />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-bold wrap-anywhere md:text-3xl">
-            {t('invoiceTemplates.title')}
-          </h1>
-        </div>
-        {canWrite && (
+    <DetailPage
+      backTo="/settings?tab=payment&sub=invoices"
+      title={t('invoiceTemplates.title')}
+      actions={
+        canWrite ? (
           <Link to="/settings/invoice-templates/new" tabIndex={-1}>
             <CreateButton label={t('invoiceTemplates.newTemplate')} />
           </Link>
-        )}
-      </div>
+        ) : null
+      }
+    >
       <p className="text-sm text-muted-foreground">{t('invoiceTemplates.description')}</p>
       {missingNote.length > 0 && (
         <Alert variant="destructive" className="items-start" data-testid="exemption-note-missing">
@@ -79,22 +75,16 @@ export function InvoiceTemplates(): React.JSX.Element {
       <Card>
         <CardContent className="space-y-4 pt-6">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="invoice-templates-archived"
-                checked={includeArchived}
-                aria-describedby="invoice-templates-archived-help"
-                onChange={(e) => {
-                  setArchived(e.target.checked ? '1' : '');
-                }}
-              />
-              <Label htmlFor="invoice-templates-archived">
-                {t('invoiceTemplates.showArchived')}
-              </Label>
-            </div>
-            <p id="invoice-templates-archived-help" className="text-xs text-muted-foreground">
-              {t('invoiceTemplates.showArchivedHelp')}
-            </p>
+            <CheckboxField
+              id="invoice-templates-archived"
+              label={t('invoiceTemplates.showArchived')}
+              help={t('invoiceTemplates.showArchivedHelp')}
+              helpId="invoice-templates-archived-help"
+              checked={includeArchived}
+              onChange={(e) => {
+                setArchived(e.target.checked ? '1' : '');
+              }}
+            />
           </div>
           <div className="overflow-x-auto">
             <Table>
@@ -160,7 +150,7 @@ export function InvoiceTemplates(): React.JSX.Element {
           </div>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }
 

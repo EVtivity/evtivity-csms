@@ -1,13 +1,11 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible } from '@/components/ui/collapsible';
 import { useToast } from '@/components/ui/toast';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorCode } from '@/lib/api';
@@ -21,6 +19,8 @@ import {
   type WebhookEndpoint,
 } from './PaymentWebhookSetup';
 import { providerErrorMessage } from './payment-provider-errors';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FieldError } from '@/components/ui/field-error';
 
 export const STRIPE_WEBHOOK_PATH = '/v1/webhooks/payments/stripe';
 
@@ -65,7 +65,6 @@ export function StripeWebhookCard({
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [manualOpen, setManualOpen] = useState(false);
 
   const urlState = useWebhookUrl(STRIPE_WEBHOOK_PATH);
 
@@ -118,7 +117,7 @@ export function StripeWebhookCard({
         />
 
         <div className="space-y-3">
-          <h3 className="text-sm font-medium">{t('settings.stripeWebhookEndpoints')}</h3>
+          <SectionHeading title={t('settings.stripeWebhookEndpoints')} />
           {secretKeyConfigured === undefined || setup.isLoading ? (
             <LoadingLogo size="inline" />
           ) : notConfigured ? (
@@ -126,9 +125,10 @@ export function StripeWebhookCard({
               {t('settings.stripeWebhookNotConfigured')}
             </p>
           ) : setup.isError ? (
-            <p className="text-sm text-destructive">
-              {t('settings.stripeWebhookLoadFailed')} {providerErrorMessage(setup.error, t)}
-            </p>
+            <FieldError>
+              {t('settings.stripeWebhookLoadFailed')}
+              {providerErrorMessage(setup.error, t)}
+            </FieldError>
           ) : setup.data != null ? (
             <>
               <div className="flex flex-wrap gap-4">
@@ -150,24 +150,8 @@ export function StripeWebhookCard({
           ) : null}
         </div>
 
-        <div className="space-y-3">
-          <Button
-            type="button"
-            variant="ghost"
-            className="-ml-3 gap-1"
-            aria-expanded={manualOpen}
-            onClick={() => {
-              setManualOpen((open) => !open);
-            }}
-          >
-            {manualOpen ? (
-              <ChevronDown className="h-4 w-4" />
-            ) : (
-              <ChevronRight className="h-4 w-4" />
-            )}
-            {t('settings.stripeWebhookManual')}
-          </Button>
-          {manualOpen && setup.data != null && (
+        <Collapsible title={t('settings.stripeWebhookManual')}>
+          {setup.data != null ? (
             <div className="space-y-3 text-sm" data-testid="stripe-webhook-manual">
               <p className="text-muted-foreground">
                 {t('settings.stripeWebhookManualBody', { apiVersion: setup.data.apiVersion })}
@@ -189,13 +173,12 @@ export function StripeWebhookCard({
                 {`stripe listen --forward-to ${listenUrl} --forward-connect-to ${listenUrl}`}
               </pre>
             </div>
-          )}
-          {manualOpen && setup.data == null && (
+          ) : (
             <p className="text-sm text-muted-foreground">
               {t('settings.stripeWebhookNotConfigured')}
             </p>
           )}
-        </div>
+        </Collapsible>
       </CardContent>
     </Card>
   );

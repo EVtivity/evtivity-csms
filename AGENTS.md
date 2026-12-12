@@ -6,7 +6,7 @@ To set up, troubleshoot, or report an issue with a running EVtivity install, use
 
 ## Project
 
-An OCPP 1.6, 2.0.1 and 2.1 Charging Station Management System. npm workspaces, TypeScript (strict, ESM), Node.js 24 or later.
+An OCPP 1.6, 2.0.1 and 2.1 Charging Station Management System. npm workspaces, TypeScript (strict, ESM), Node.js 26 or later.
 
 | Package                                                  | Purpose                                                                                                                    |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |

@@ -7,7 +7,6 @@ import { useMutation } from '@tanstack/react-query';
 import { tryParseJson } from '@evtivity/lib/safe-json';
 import { useTranslation, Trans } from 'react-i18next';
 import { Info } from 'lucide-react';
-import { Spinner } from '@/components/ui/spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,6 +48,9 @@ import {
 import { DateTimeInput } from '@/components/ui/date-time-input';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { Textarea } from '@/components/ui/textarea';
+import { ProgressLine } from '@/components/ui/progress-line';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FormField } from '@/components/ui/form-field';
 
 const RESET_TYPES = ['Immediate', 'OnIdle'] as const;
 
@@ -378,10 +380,7 @@ function QuickActionForm({
   switch (action) {
     case 'Reset':
       return (
-        <div className="space-y-2">
-          <Label htmlFor="reset-type-select" className="leading-6">
-            {t('commands.type')}
-          </Label>
+        <FormField id="reset-type-select" label={t('commands.type')}>
           <Select
             id="reset-type-select"
             value={form.resetType}
@@ -395,15 +394,12 @@ function QuickActionForm({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       );
     case 'ChangeAvailability':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="operational-status-select" className="leading-6">
-              {t('commands.operationalStatus')}
-            </Label>
+          <FormField id="operational-status-select" label={t('commands.operationalStatus')}>
             <Select
               id="operational-status-select"
               value={form.operationalStatus}
@@ -414,11 +410,8 @@ function QuickActionForm({
               <option value="Operative">{t('commands.operative')}</option>
               <option value="Inoperative">{t('commands.inoperative')}</option>
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd-avail-evse-id" className="leading-6">
-              {t('commands.evseIdOptional')}
-            </Label>
+          </FormField>
+          <FormField id="cmd-avail-evse-id" label={t('commands.evseIdOptional')}>
             <Input
               id="cmd-avail-evse-id"
               type="number"
@@ -428,16 +421,13 @@ function QuickActionForm({
               }}
               placeholder={t('commands.leaveEmptyForStation')}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'UnlockConnector':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd-unlock-evse-id" className="leading-6">
-              {t('commands.evseId')}
-            </Label>
+          <FormField id="cmd-unlock-evse-id" label={t('commands.evseId')}>
             <Input
               id="cmd-unlock-evse-id"
               type="number"
@@ -446,11 +436,8 @@ function QuickActionForm({
                 onChange({ evseId: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd-unlock-connector-id" className="leading-6">
-              {t('commands.connectorId')}
-            </Label>
+          </FormField>
+          <FormField id="cmd-unlock-connector-id" label={t('commands.connectorId')}>
             <Input
               id="cmd-unlock-connector-id"
               type="number"
@@ -459,16 +446,13 @@ function QuickActionForm({
                 onChange({ connectorId: e.target.value });
               }}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'RequestStartTransaction':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd-start-id-token" className="leading-6">
-              {t('commands.idToken')}
-            </Label>
+          <FormField id="cmd-start-id-token" label={t('commands.idToken')}>
             <Input
               id="cmd-start-id-token"
               value={form.idToken}
@@ -476,11 +460,8 @@ function QuickActionForm({
                 onChange({ idToken: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="token-type-select" className="leading-6">
-              {t('commands.tokenType')}
-            </Label>
+          </FormField>
+          <FormField id="token-type-select" label={t('commands.tokenType')}>
             <Select
               id="token-type-select"
               value={form.idTokenType}
@@ -494,11 +475,8 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd-start-evse-id" className="leading-6">
-              {t('commands.evseIdOptional')}
-            </Label>
+          </FormField>
+          <FormField id="cmd-start-evse-id" label={t('commands.evseIdOptional')}>
             <Input
               id="cmd-start-evse-id"
               type="number"
@@ -507,15 +485,12 @@ function QuickActionForm({
                 onChange({ evseId: e.target.value });
               }}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'RequestStopTransaction':
       return (
-        <div className="space-y-2">
-          <Label htmlFor="cmd-stop-transaction-id" className="leading-6">
-            {t('commands.transactionId')}
-          </Label>
+        <FormField id="cmd-stop-transaction-id" label={t('commands.transactionId')}>
           <Input
             id="cmd-stop-transaction-id"
             value={form.transactionId}
@@ -523,15 +498,12 @@ function QuickActionForm({
               onChange({ transactionId: e.target.value });
             }}
           />
-        </div>
+        </FormField>
       );
     case 'TriggerMessage':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="trigger-message-select" className="leading-6">
-              {t('commands.requestedMessage')}
-            </Label>
+          <FormField id="trigger-message-select" label={t('commands.requestedMessage')}>
             <Select
               id="trigger-message-select"
               value={form.triggerMessage}
@@ -545,11 +517,15 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd-trigger-evse-id" className="leading-6">
-              {t('commands.evseId')} ({t('common.optional')})
-            </Label>
+          </FormField>
+          <FormField
+            id="cmd-trigger-evse-id"
+            label={
+              <>
+                {t('commands.evseId')}({t('common.optional')})
+              </>
+            }
+          >
             <Input
               id="cmd-trigger-evse-id"
               type="number"
@@ -558,7 +534,7 @@ function QuickActionForm({
                 onChange({ evseId: e.target.value });
               }}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'ClearCache':
@@ -569,10 +545,7 @@ function QuickActionForm({
         : ALL_VARIABLES;
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="get-component-name-select" className="leading-6">
-              {t('commands.componentName')}
-            </Label>
+          <FormField id="get-component-name-select" label={t('commands.componentName')}>
             <Select
               id="get-component-name-select"
               value={form.componentName}
@@ -587,11 +560,8 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="get-variable-name-select" className="leading-6">
-              {t('commands.variableName')}
-            </Label>
+          </FormField>
+          <FormField id="get-variable-name-select" label={t('commands.variableName')}>
             <Select
               id="get-variable-name-select"
               value={form.variableName}
@@ -606,11 +576,8 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="get-attribute-type-select" className="leading-6">
-              {t('commands.attributeType')}
-            </Label>
+          </FormField>
+          <FormField id="get-attribute-type-select" label={t('commands.attributeType')}>
             <Select
               id="get-attribute-type-select"
               value={form.attributeType}
@@ -624,7 +591,7 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
+          </FormField>
           <Alert variant="info">
             <Info className="h-4 w-4" />
             <AlertDescription>
@@ -650,10 +617,7 @@ function QuickActionForm({
         : ALL_VARIABLES;
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="set-component-name-select" className="leading-6">
-              {t('commands.componentName')}
-            </Label>
+          <FormField id="set-component-name-select" label={t('commands.componentName')}>
             <Select
               id="set-component-name-select"
               value={form.componentName}
@@ -668,11 +632,8 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="set-variable-name-select" className="leading-6">
-              {t('commands.variableName')}
-            </Label>
+          </FormField>
+          <FormField id="set-variable-name-select" label={t('commands.variableName')}>
             <Select
               id="set-variable-name-select"
               value={form.variableName}
@@ -687,11 +648,8 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="set-attribute-type-select" className="leading-6">
-              {t('commands.attributeType')}
-            </Label>
+          </FormField>
+          <FormField id="set-attribute-type-select" label={t('commands.attributeType')}>
             <Select
               id="set-attribute-type-select"
               value={form.attributeType}
@@ -705,11 +663,8 @@ function QuickActionForm({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd-set-var-value" className="leading-6">
-              {t('commands.value')}
-            </Label>
+          </FormField>
+          <FormField id="cmd-set-var-value" label={t('commands.value')}>
             <Input
               id="cmd-set-var-value"
               value={form.variableValue}
@@ -717,7 +672,7 @@ function QuickActionForm({
                 onChange({ variableValue: e.target.value });
               }}
             />
-          </div>
+          </FormField>
           <Alert variant="info">
             <Info className="h-4 w-4" />
             <AlertDescription>
@@ -740,10 +695,7 @@ function QuickActionForm({
     case 'UpdateFirmware':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd-fw-url" className="leading-6">
-              {t('commands.firmwareLocationUrl')}
-            </Label>
+          <FormField id="cmd-fw-url" label={t('commands.firmwareLocationUrl')}>
             <Input
               id="cmd-fw-url"
               value={form.firmwareUrl}
@@ -752,11 +704,8 @@ function QuickActionForm({
               }}
               placeholder="https://..."
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd-fw-retrieve-dt" className="leading-6">
-              {t('commands.retrieveDateTime')}
-            </Label>
+          </FormField>
+          <FormField id="cmd-fw-retrieve-dt" label={t('commands.retrieveDateTime')}>
             <DateTimeInput
               id="cmd-fw-retrieve-dt"
               value={form.retrieveDateTime}
@@ -764,7 +713,7 @@ function QuickActionForm({
                 onChange({ retrieveDateTime: next });
               }}
             />
-          </div>
+          </FormField>
           <FirmwareSignatureFields
             value={firmwareSigning(form)}
             onChange={(v) => {
@@ -797,10 +746,7 @@ function QuickActionForm16({
   switch (action) {
     case 'Reset':
       return (
-        <div className="space-y-2">
-          <Label htmlFor="reset-type-16-select" className="leading-6">
-            {t('commands.type')}
-          </Label>
+        <FormField id="reset-type-16-select" label={t('commands.type')}>
           <Select
             id="reset-type-16-select"
             value={form.resetType}
@@ -814,15 +760,12 @@ function QuickActionForm16({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       );
     case 'ChangeAvailability':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-avail-connector-id" className="leading-6">
-              {t('commands.connectorIdRequired')}
-            </Label>
+          <FormField id="cmd16-avail-connector-id" label={t('commands.connectorIdRequired')}>
             <Input
               id="cmd16-avail-connector-id"
               type="number"
@@ -832,11 +775,8 @@ function QuickActionForm16({
               }}
               placeholder="0"
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="availability-type-16-select" className="leading-6">
-              {t('commands.type')}
-            </Label>
+          </FormField>
+          <FormField id="availability-type-16-select" label={t('commands.type')}>
             <Select
               id="availability-type-16-select"
               value={form.operationalStatus}
@@ -847,15 +787,12 @@ function QuickActionForm16({
               <option value="Operative">{t('commands.operative')}</option>
               <option value="Inoperative">{t('commands.inoperative')}</option>
             </Select>
-          </div>
+          </FormField>
         </div>
       );
     case 'UnlockConnector':
       return (
-        <div className="space-y-2">
-          <Label htmlFor="cmd16-unlock-connector-id" className="leading-6">
-            {t('commands.connectorIdRequired')}
-          </Label>
+        <FormField id="cmd16-unlock-connector-id" label={t('commands.connectorIdRequired')}>
           <Input
             id="cmd16-unlock-connector-id"
             type="number"
@@ -864,15 +801,12 @@ function QuickActionForm16({
               onChange({ connectorId: e.target.value });
             }}
           />
-        </div>
+        </FormField>
       );
     case 'RemoteStartTransaction':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-start-id-tag" className="leading-6">
-              {t('commands.idTag')}
-            </Label>
+          <FormField id="cmd16-start-id-tag" label={t('commands.idTag')}>
             <Input
               id="cmd16-start-id-tag"
               value={form.idToken}
@@ -880,11 +814,15 @@ function QuickActionForm16({
                 onChange({ idToken: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-start-connector-id" className="leading-6">
-              {t('commands.connectorId')} ({t('common.optional')})
-            </Label>
+          </FormField>
+          <FormField
+            id="cmd16-start-connector-id"
+            label={
+              <>
+                {t('commands.connectorId')}({t('common.optional')})
+              </>
+            }
+          >
             <Input
               id="cmd16-start-connector-id"
               type="number"
@@ -893,15 +831,12 @@ function QuickActionForm16({
                 onChange({ connectorId: e.target.value });
               }}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'RemoteStopTransaction':
       return (
-        <div className="space-y-2">
-          <Label htmlFor="cmd16-stop-transaction-id" className="leading-6">
-            {t('commands.transactionId')}
-          </Label>
+        <FormField id="cmd16-stop-transaction-id" label={t('commands.transactionId')}>
           <Input
             id="cmd16-stop-transaction-id"
             type="number"
@@ -910,15 +845,12 @@ function QuickActionForm16({
               onChange({ transactionId: e.target.value });
             }}
           />
-        </div>
+        </FormField>
       );
     case 'TriggerMessage':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="trigger-message-16-select" className="leading-6">
-              {t('commands.requestedMessage')}
-            </Label>
+          <FormField id="trigger-message-16-select" label={t('commands.requestedMessage')}>
             <Select
               id="trigger-message-16-select"
               value={form.triggerMessage}
@@ -932,11 +864,15 @@ function QuickActionForm16({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-trigger-connector-id" className="leading-6">
-              {t('commands.connectorId')} ({t('common.optional')})
-            </Label>
+          </FormField>
+          <FormField
+            id="cmd16-trigger-connector-id"
+            label={
+              <>
+                {t('commands.connectorId')}({t('common.optional')})
+              </>
+            }
+          >
             <Input
               id="cmd16-trigger-connector-id"
               type="number"
@@ -945,17 +881,14 @@ function QuickActionForm16({
                 onChange({ connectorId: e.target.value });
               }}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'ClearCache':
       return <p className="text-sm text-muted-foreground">{t('commands.clearCacheDescription')}</p>;
     case 'GetConfiguration':
       return (
-        <div className="space-y-2">
-          <Label htmlFor="cmd16-get-config-key" className="leading-6">
-            {t('commands.configKeyOptional')}
-          </Label>
+        <FormField id="cmd16-get-config-key" label={t('commands.configKeyOptional')} as="custom">
           <Select
             id="cmd16-get-config-key"
             value={form.getConfigKey}
@@ -986,15 +919,12 @@ function QuickActionForm16({
               />
             </AlertDescription>
           </Alert>
-        </div>
+        </FormField>
       );
     case 'ChangeConfiguration':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-change-config-key" className="leading-6">
-              {t('commands.configKey')}
-            </Label>
+          <FormField id="cmd16-change-config-key" label={t('commands.configKey')} as="custom">
             <Select
               id="cmd16-change-config-key"
               value={form.configKey}
@@ -1025,11 +955,8 @@ function QuickActionForm16({
                 />
               </AlertDescription>
             </Alert>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-change-config-value" className="leading-6">
-              {t('commands.configValue')}
-            </Label>
+          </FormField>
+          <FormField id="cmd16-change-config-value" label={t('commands.configValue')}>
             <Input
               id="cmd16-change-config-value"
               value={form.configValue}
@@ -1037,16 +964,13 @@ function QuickActionForm16({
                 onChange({ configValue: e.target.value });
               }}
             />
-          </div>
+          </FormField>
         </div>
       );
     case 'UpdateFirmware':
       return (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-fw-url" className="leading-6">
-              {t('commands.firmwareLocationUrl')}
-            </Label>
+          <FormField id="cmd16-fw-url" label={t('commands.firmwareLocationUrl')}>
             <Input
               id="cmd16-fw-url"
               value={form.firmwareUrl}
@@ -1055,11 +979,8 @@ function QuickActionForm16({
               }}
               placeholder="https://..."
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-fw-retrieve-dt" className="leading-6">
-              {t('commands.retrieveDateTime')}
-            </Label>
+          </FormField>
+          <FormField id="cmd16-fw-retrieve-dt" label={t('commands.retrieveDateTime')}>
             <DateTimeInput
               id="cmd16-fw-retrieve-dt"
               value={form.retrieveDateTime}
@@ -1067,11 +988,8 @@ function QuickActionForm16({
                 onChange({ retrieveDateTime: next });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-fw-retries" className="leading-6">
-              {t('commands.retries')}
-            </Label>
+          </FormField>
+          <FormField id="cmd16-fw-retries" label={t('commands.retries')}>
             <Input
               id="cmd16-fw-retries"
               type="number"
@@ -1080,11 +998,8 @@ function QuickActionForm16({
                 onChange({ firmwareRetries: e.target.value });
               }}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cmd16-fw-retry-interval" className="leading-6">
-              {t('commands.retryInterval')}
-            </Label>
+          </FormField>
+          <FormField id="cmd16-fw-retry-interval" label={t('commands.retryInterval')}>
             <Input
               id="cmd16-fw-retry-interval"
               type="number"
@@ -1093,7 +1008,7 @@ function QuickActionForm16({
                 onChange({ firmwareRetryInterval: e.target.value });
               }}
             />
-          </div>
+          </FormField>
           <FirmwareSignatureFields
             value={firmwareSigning(form)}
             onChange={(v) => {
@@ -1350,11 +1265,8 @@ export function StationCommands({
       </div>
 
       <div className="space-y-3">
-        <h3 className="text-sm font-medium">{t('commands.advancedCommand')}</h3>
-        <div className="space-y-2">
-          <Label htmlFor="advanced-action-select" className="leading-6">
-            {t('commands.action')}
-          </Label>
+        <SectionHeading title={t('commands.advancedCommand')} />
+        <FormField id="advanced-action-select" label={t('commands.action')}>
           <Select
             id="advanced-action-select"
             value={advancedAction}
@@ -1374,16 +1286,17 @@ export function StationCommands({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
         {advancedAction !== '' && (
           <>
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label className="whitespace-nowrap">{t('commands.payloadJson')}</Label>
                 {!schemaLoading && !schemaError && (
-                  <button
+                  <Button
                     type="button"
-                    className="text-xs text-muted-foreground hover:text-foreground underline"
+                    variant="link"
+                    size="inline"
                     onClick={() => {
                       if (rawMode) {
                         syncJsonToForm();
@@ -1395,7 +1308,7 @@ export function StationCommands({
                     }}
                   >
                     {rawMode ? t('commands.switchToForm') : t('commands.switchToJson')}
-                  </button>
+                  </Button>
                 )}
               </div>
               {schemaLoading ? (
@@ -1541,10 +1454,7 @@ export function StationCommands({
           </DialogHeader>
           <div className="min-w-0" data-testid="advanced-command-body">
             {advancedMutation.isPending && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="h-4 w-4" />
-                {t('commands.waitingForResponse')}
-              </div>
+              <ProgressLine>{t('commands.waitingForResponse')}</ProgressLine>
             )}
             {advancedResult != null && (
               <div>

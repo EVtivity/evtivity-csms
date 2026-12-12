@@ -5,8 +5,6 @@ import { useMemo } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { useAuth } from '@/lib/auth';
 import {
   CHART_COLORS,
@@ -16,6 +14,7 @@ import {
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { ChartBody, type QueryState } from './ChartBody';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 export interface SessionActivityData {
   days: Array<{ date: string; sessionCount: number; energyWh: number }>;
@@ -103,26 +102,19 @@ export function SessionActivityChart({
   const isEmpty = data == null || data.totals.sessionCount === 0;
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-        <div className="space-y-1">
-          <CardTitle className="text-base flex items-center gap-1.5">
-            {title}
-            {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-          </CardTitle>
-          {summary.map((line) => (
-            <p key={line} className="text-xs text-muted-foreground">
-              {line}
-            </p>
-          ))}
-        </div>
-        {actions}
-      </CardHeader>
-      <CardContent>
-        <ChartBody state={state} isEmpty={isEmpty} emptyText={emptyText}>
-          <ReactApexChart options={options} series={series} type="line" height={300} />
-        </ChartBody>
-      </CardContent>
-    </Card>
+    <ChartCard
+      title={title}
+      info={info}
+      description={summary.map((line) => (
+        <p key={line} className="text-xs text-muted-foreground">
+          {line}
+        </p>
+      ))}
+      actions={actions}
+    >
+      <ChartBody state={state} isEmpty={isEmpty} emptyText={emptyText}>
+        <ReactApexChart options={options} series={series} type="line" height={300} />
+      </ChartBody>
+    </ChartCard>
   );
 }

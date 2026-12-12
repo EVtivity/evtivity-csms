@@ -5,13 +5,12 @@ import { useMemo } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, escapeChartText, getGridColor } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 const ROW_HEIGHT_PX = 36;
 const AXIS_HEIGHT_PX = 80;
@@ -99,23 +98,15 @@ export function EvsesByConnectorTypeChart({
   );
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('dashboard.evsesByConnectorType')}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('dashboard.noEvses')}>
-          <ReactApexChart
-            options={options}
-            series={series}
-            type="bar"
-            height={connectorChartHeight(data.length)}
-          />
-        </ChartBody>
-      </CardContent>
-    </Card>
+    <ChartCard title={t('dashboard.evsesByConnectorType')} info={info}>
+      <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('dashboard.noEvses')}>
+        <ReactApexChart
+          options={options}
+          series={series}
+          type="bar"
+          height={connectorChartHeight(data.length)}
+        />
+      </ChartBody>
+    </ChartCard>
   );
 }

@@ -9,6 +9,7 @@ import { CancelButton } from '@/components/cancel-button';
 import { getErrorMessage } from '@/lib/error-message';
 import type { CardSetupProps } from '../types';
 import { cardElementOptions, getStripe, stringField } from './load';
+import { FieldError } from '@/components/ui/field-error';
 
 function CardSetupForm({
   clientSecret,
@@ -65,7 +66,7 @@ function CardSetupForm({
       <div className="rounded-md border bg-background p-3">
         <CardElement options={cardElementOptions()} />
       </div>
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
+      {error != null && <FieldError>{error}</FieldError>}
       <div className="flex justify-end gap-2">
         <CreateButton
           type="submit"
@@ -93,7 +94,7 @@ export function StripeCardSetup({
   if (publishableKey == null || clientSecret == null) {
     return (
       <div className="space-y-4">
-        <p className="text-sm text-destructive">{t('payments.setupFailed')}</p>
+        <FieldError>{t('payments.setupFailed')}</FieldError>
         <div className="flex justify-end">
           <CancelButton onClick={onCancel} />
         </div>

@@ -123,6 +123,26 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'DELETE /sites/:siteId/unmanaged-loads/:id': { audited: 'site' },
   'DELETE /smart-charging/templates/:id': { audited: 'smart_charging_template' },
   'DELETE /station-message-templates/:state': { audited: 'station_message_template' },
+  'POST /received-payments': {
+    audited: ['received_payment', 'invoice'],
+    service: 'services/src/invoice-payment.service.ts',
+  },
+  'POST /received-payments/:id/allocations': {
+    audited: ['received_payment', 'invoice'],
+    service: 'services/src/invoice-payment.service.ts',
+  },
+  'POST /received-payments/:id/allocations/:allocationId/release': {
+    audited: ['received_payment', 'invoice'],
+    service: 'services/src/invoice-payment.service.ts',
+  },
+  'POST /received-payments/:id/refund': {
+    audited: 'received_payment',
+    service: 'services/src/invoice-payment.service.ts',
+  },
+  'POST /received-payments/:id/reverse': {
+    audited: ['received_payment', 'invoice'],
+    service: 'services/src/invoice-payment.service.ts',
+  },
   'POST /stations/:id/limit-checks': {
     audited: 'station',
     service: 'services/src/station-limit-check.service.ts',

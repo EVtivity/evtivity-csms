@@ -1,4 +1,4 @@
-FROM node:24-slim
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 # A registry connection reset (ECONNRESET) failed whole release builds; retry longer.
 ENV npm_config_fetch_retries=5 \
     npm_config_fetch_retry_mintimeout=20000 \
@@ -57,6 +57,7 @@ COPY scripts/lib/ scripts/lib/
 COPY scripts/docker-dependency-manifests.mjs scripts/docker-dependency-manifests.d.mts scripts/
 # Live mode (mounted sources): node scripts/dev-live.mjs <entry> <dist packages>.
 COPY scripts/dev-live.mjs scripts/dev-live.mjs
-RUN npx tsc -b --force packages/lib packages/database packages/payments packages/ocpp packages/css packages/octt
+COPY scripts/tsc.mjs scripts/tsc.mjs
+RUN node scripts/tsc.mjs -b --force packages/lib packages/database packages/payments packages/ocpp packages/css packages/octt
 
 CMD ["node", "--import", "tsx", "packages/worker/src/index.ts"]

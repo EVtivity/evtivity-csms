@@ -11,7 +11,15 @@
 //   `CheckCircle2`);
 // - the brand logo loader (`Spinner`) inside a button: a pending button shows
 //   `ButtonPendingLabel` or `ButtonSpinner`;
-// - a hand-built inline save success message instead of `SavedMessage`.
+// - a hand-built inline success line (a `<p>` or `<span>` with `text-success`
+//   and content) instead of `SavedMessage` or `StatusMessage`;
+// - a hand-built field warning (a `<p>` with `text-warning-text`) instead of
+//   `InfoNote tone="warning"`;
+// - a button label swapped for progress text ("Saving...", "Importing...")
+//   instead of the pending ring (`ButtonPendingLabel` or a shared button's
+//   `pending`);
+// - `ButtonSpinner` used outside the shared button files: a pending button
+//   draws its ring through `ButtonPendingLabel` or a shared button.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -39,6 +47,28 @@ const BOX_ALLOWED: Record<string, string> = {
 const SPINNER_ALLOWED: Record<string, string> = {
   'csms/src/components/StationImages.tsx': 'a thumbnail loading inside its button',
   'csms/src/components/ai/ToolSteps.tsx': 'a running AI tool inside its expand toggle',
+};
+
+// Places that draw `ButtonSpinner` themselves, each with the reason.
+const BUTTON_SPINNER_ALLOWED: Record<string, string> = {
+  'csms/src/components/ai/AiPanel.tsx':
+    'the icon-only Send of the assistant composer swaps its icon for the ring while a file uploads',
+  'csms/src/components/support/MessageThread.tsx':
+    'the AI draft Stop button shows the ring while the draft streams',
+};
+
+// Success-colored text that is a value, not a result message, each with the reason.
+const SUCCESS_TEXT_ALLOWED: Record<string, string> = {
+  'csms/src/components/SessionsTable.tsx': 'the CO2 avoided value of a table cell',
+  'csms/src/components/session/SessionDetailsTab.tsx': 'the CO2 avoided value of a details row',
+  'portal/src/components/PricingDisplay.tsx': 'the free vend price line',
+  'portal/src/pages/SessionDetail.tsx': 'the CO2 avoided value of the session',
+  'portal/src/pages/Activity.tsx': 'the CO2 avoided total of the month',
+};
+
+// Warning-colored paragraphs that are not field warnings, each with the reason.
+const WARNING_TEXT_ALLOWED: Record<string, string> = {
+  'csms/src/components/ai/ConfirmActionCard.tsx': 'the link count line of the AI confirm card',
 };
 
 function sourceFiles(dir: string): string[] {
@@ -155,8 +185,29 @@ const BOX = new RegExp(
   `className="[^"]*\\bborder-${STATUS}\\b[^"]*\\bbg-${STATUS}\\/|className="[^"]*\\bbg-${STATUS}\\/[^"]*\\bborder-${STATUS}\\b|<Card className="[^"]*\\bborder-${STATUS}\\b`,
   'g',
 );
-const INLINE_SAVED =
-  /<p className="text-sm text-success"[^>]*>\s*\{t\('[^']*[sS]aved[^']*'\)\}\s*<\/p>/g;
+/** Each `<p>` or `<span>` with content whose literal class list holds `color`. */
+function coloredText(source: string, color: string, tags: string[]): number[] {
+  const out: number[] = [];
+  const re = new RegExp(`<(${tags.join('|')})\\b`, 'g');
+  const colorRe = new RegExp(`className="[^"]*\\b${color}\\b`);
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) != null) {
+    const { end, selfClosing } = tagEnd(source, m.index);
+    if (selfClosing || !colorRe.test(source.slice(m.index, end + 1))) continue;
+    const close = source.indexOf(`</${m[1] ?? ''}>`, end);
+    if (source.slice(end + 1, close === -1 ? undefined : close).trim() !== '') out.push(m.index);
+  }
+  return out;
+}
+
+// A ternary that swaps a label for progress text: `pending ? t('a') : t('b')`.
+const PENDING_LABEL =
+  /\b[\w.]*(?:isPending|[pP]ending|[lL]oading|[sS]ending|[sS]aving|[sS]ubmitting)\s*\?\s*t\('[^']+'\)\s*:\s*t\(/g;
+
+const isButtonSpinnerHome = (rel: string): boolean =>
+  /\/components\/ui\//.test(rel) ||
+  /\/ButtonPendingLabel\.tsx$/.test(rel) ||
+  /\/components\/[a-z-]+-button\.tsx$/.test(rel);
 
 const files = FRONTEND_SRC.flatMap((dir) => sourceFiles(path.join(PACKAGES_DIR, dir)));
 const isShared = (rel: string): boolean =>
@@ -185,8 +236,21 @@ describe('notices and save feedback use the shared components', () => {
       '<div className="rounded-md border border-warning/40 bg-warning/10 p-3">'.match(BOX),
     ).not.toBeNull();
     expect(
-      '<p className="text-sm text-success">{t(\'common.saved\')}</p>'.match(INLINE_SAVED),
-    ).not.toBeNull();
+      coloredText('<p className="text-sm text-success">{t(\'a\')}</p>', 'text-success', ['p']),
+    ).toHaveLength(1);
+    expect(
+      coloredText(
+        '<span className="text-xs text-success" data-testid="x">\n{t(\'a\')}\n</span>',
+        'text-success',
+        ['p', 'span'],
+      ),
+    ).toHaveLength(1);
+    expect(
+      coloredText('<Check className="h-3 w-3 text-success" />', 'text-success', ['p', 'span']),
+    ).toEqual([]);
+    expect(
+      coloredText('<p className="text-xs text-warning-text">{x}</p>', 'text-warning-text', ['p']),
+    ).toHaveLength(1);
   });
 
   it('builds no notice box by hand', () => {
@@ -265,17 +329,72 @@ describe('notices and save feedback use the shared components', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('shows inline save success through SavedMessage', () => {
+  it('shows inline success through SavedMessage or StatusMessage', () => {
     const offenders: string[] = [];
     for (const file of files) {
       const rel = path.relative(PACKAGES_DIR, file);
-      if (isShared(rel)) continue;
+      if (isShared(rel) || SUCCESS_TEXT_ALLOWED[rel] != null) continue;
       const source = withoutComments(readFileSync(file, 'utf8'));
-      for (const m of source.matchAll(INLINE_SAVED)) {
-        offenders.push(`${rel}:${String(lineOf(source, m.index))} use SavedMessage`);
+      for (const index of coloredText(source, 'text-success', ['p', 'span'])) {
+        offenders.push(
+          `${rel}:${String(lineOf(source, index))} use SavedMessage or StatusMessage tone="success"`,
+        );
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('shows field warnings through InfoNote tone="warning"', () => {
+    const offenders: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(PACKAGES_DIR, file);
+      if (/\/components\/ui\//.test(rel) || WARNING_TEXT_ALLOWED[rel] != null) continue;
+      const source = withoutComments(readFileSync(file, 'utf8'));
+      for (const index of coloredText(source, 'text-warning-text', ['p'])) {
+        offenders.push(`${rel}:${String(lineOf(source, index))} use InfoNote tone="warning"`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('never swaps a button label for progress text', () => {
+    const offenders: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(PACKAGES_DIR, file);
+      const source = withoutComments(readFileSync(file, 'utf8'));
+      for (const m of source.matchAll(PENDING_LABEL)) {
+        // An <option> placeholder may say it is loading: no ring can show there.
+        if (source.lastIndexOf('<option', m.index) > source.lastIndexOf('</option>', m.index)) {
+          continue;
+        }
+        offenders.push(
+          `${rel}:${String(lineOf(source, m.index))} keep the label, use ButtonPendingLabel or pending`,
+        );
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('draws ButtonSpinner only inside the shared button pieces', () => {
+    const offenders: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(PACKAGES_DIR, file);
+      if (isButtonSpinnerHome(rel) || BUTTON_SPINNER_ALLOWED[rel] != null) continue;
+      const source = withoutComments(readFileSync(file, 'utf8'));
+      const m = /<ButtonSpinner\b/.exec(source);
+      if (m != null) {
+        offenders.push(`${rel}:${String(lineOf(source, m.index))} use ButtonPendingLabel`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('detects a progress label swap', () => {
+    expect(
+      "{mutation.isPending ? t('common.saving') : t('common.save')}".match(PENDING_LABEL),
+    ).not.toBeNull();
+    expect("label={loading ? t('a') : t('b')}".match(PENDING_LABEL)).not.toBeNull();
+    expect("{open ? t('common.close') : t('common.open')}".match(PENDING_LABEL)).toBeNull();
   });
 
   it('keeps every allowlist entry in use', () => {
@@ -283,6 +402,18 @@ describe('notices and save feedback use the shared components', () => {
     for (const rel of Object.keys(SPINNER_ALLOWED)) {
       const source = readFileSync(path.join(PACKAGES_DIR, rel), 'utf8');
       if (!/<Spinner\b/.test(source)) stale.push(rel);
+    }
+    for (const rel of Object.keys(BUTTON_SPINNER_ALLOWED)) {
+      const source = withoutComments(readFileSync(path.join(PACKAGES_DIR, rel), 'utf8'));
+      if (!/<ButtonSpinner\b/.test(source)) stale.push(rel);
+    }
+    for (const rel of Object.keys(SUCCESS_TEXT_ALLOWED)) {
+      const source = withoutComments(readFileSync(path.join(PACKAGES_DIR, rel), 'utf8'));
+      if (coloredText(source, 'text-success', ['p', 'span']).length === 0) stale.push(rel);
+    }
+    for (const rel of Object.keys(WARNING_TEXT_ALLOWED)) {
+      const source = withoutComments(readFileSync(path.join(PACKAGES_DIR, rel), 'utf8'));
+      if (coloredText(source, 'text-warning-text', ['p']).length === 0) stale.push(rel);
     }
     for (const rel of Object.keys(BOX_ALLOWED)) {
       const source = withoutComments(readFileSync(path.join(PACKAGES_DIR, rel), 'utf8'));

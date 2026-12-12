@@ -15,14 +15,15 @@ import { copyText } from '@/components/ui/clipboard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/ui/toast';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { providerErrorMessage } from './payment-provider-errors';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type PayoutState = 'onboarding' | 'action_required' | 'pending' | 'active' | 'disabled';
 type CapabilityState = 'active' | 'inactive' | 'pending' | 'unrequested';
@@ -249,7 +250,7 @@ export function SitePayoutAccountCard({
         {account.isLoading ? (
           <LoadingLogo size="inline" />
         ) : account.isError || view == null ? (
-          <p className="text-destructive">{t('payments.payoutAccountLoadFailed')}</p>
+          <SaveError>{t('payments.payoutAccountLoadFailed')}</SaveError>
         ) : view.accountId == null ? (
           <div className="space-y-3">
             <p className="text-muted-foreground">{t('payments.payoutAccountNone')}</p>
@@ -340,10 +341,7 @@ export function SitePayoutAccountCard({
             )}
 
             {manualLink != null && (
-              <div className="space-y-2">
-                <Label htmlFor="payout-onboarding-link">
-                  {t('payments.payoutAccountManualCopy')}
-                </Label>
+              <FormField id="payout-onboarding-link" label={t('payments.payoutAccountManualCopy')}>
                 <Input
                   id="payout-onboarding-link"
                   readOnly
@@ -352,7 +350,7 @@ export function SitePayoutAccountCard({
                     e.target.select();
                   }}
                 />
-              </div>
+              </FormField>
             )}
 
             {canWrite && (
@@ -370,9 +368,9 @@ export function SitePayoutAccountCard({
                       {t('payments.payoutAccountCopyLink')}
                     </Button>
                     {siteContactEmail == null ? (
-                      <Tooltip content={t('payments.payoutAccountNoContactEmail')}>
+                      <DisabledWithReason reason={t('payments.payoutAccountNoContactEmail')}>
                         {emailButton}
-                      </Tooltip>
+                      </DisabledWithReason>
                     ) : (
                       emailButton
                     )}
@@ -402,8 +400,12 @@ export function SitePayoutAccountCard({
         onConfirm={submitCreate}
       >
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="payout-contact-email">{t('payments.payoutAccountContactEmail')}</Label>
+          <FormField
+            id="payout-contact-email"
+            label={t('payments.payoutAccountContactEmail')}
+            help={t('payments.payoutAccountContactEmailHint')}
+            error={createSubmitted && emailError != null ? emailError : undefined}
+          >
             <Input
               id="payout-contact-email"
               type="email"
@@ -412,17 +414,14 @@ export function SitePayoutAccountCard({
                 setContactEmail(e.target.value);
                 setCreateError(null);
               }}
-              className={createSubmitted && emailError != null ? 'border-destructive' : ''}
             />
-            {createSubmitted && emailError != null && (
-              <p className="text-sm text-destructive">{emailError}</p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {t('payments.payoutAccountContactEmailHint')}
-            </p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="payout-country">{t('payments.payoutAccountCountry')}</Label>
+          </FormField>
+          <FormField
+            id="payout-country"
+            label={t('payments.payoutAccountCountry')}
+            help={t('payments.payoutAccountCountryHint')}
+            error={createSubmitted && countryError != null ? countryError : undefined}
+          >
             <Input
               id="payout-country"
               value={country}
@@ -430,16 +429,9 @@ export function SitePayoutAccountCard({
                 setCountry(e.target.value);
                 setCreateError(null);
               }}
-              className={createSubmitted && countryError != null ? 'border-destructive' : ''}
             />
-            {createSubmitted && countryError != null && (
-              <p className="text-sm text-destructive">{countryError}</p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {t('payments.payoutAccountCountryHint')}
-            </p>
-          </div>
-          {createError != null && <p className="text-sm text-destructive">{createError}</p>}
+          </FormField>
+          {createError != null && <FieldError>{createError}</FieldError>}
         </div>
       </ConfirmDialog>
 

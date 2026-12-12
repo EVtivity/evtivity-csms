@@ -15,6 +15,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 
 interface Props {
   driver: { id: string; invoiceTemplateId?: string | null; erasedAt?: string | null };
@@ -73,9 +74,9 @@ export function DriverInvoiceTemplateCard({ driver }: Props): React.JSX.Element 
             {save.isSuccess && !dirty && <SavedMessage />}
           </div>
           {save.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(save.error, t, 'invoiceTemplates.assignment.saveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       ) : (

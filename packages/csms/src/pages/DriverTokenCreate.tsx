@@ -5,17 +5,17 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useCreatedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface DriverToken {
   id: string;
@@ -69,35 +69,24 @@ export function DriverTokenCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/drivers/${id ?? ''}?tab=tokens`} />
-        <h1 className="text-2xl md:text-3xl font-bold">{t('tokens.createToken')}</h1>
-      </div>
-
+    <DetailPage backTo={`/drivers/${id ?? ''}?tab=tokens`} title={t('tokens.createToken')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="idToken" className="leading-6">
-                {t('tokens.idToken')}
-              </Label>
+            <FormField
+              id="idToken"
+              label={t('tokens.idToken')}
+              error={hasSubmitted && errors.idToken}
+            >
               <Input
                 id="idToken"
                 value={idToken}
                 onChange={(e) => {
                   setIdToken(e.target.value);
                 }}
-                className={hasSubmitted && errors.idToken ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.idToken && (
-                <p className="text-sm text-destructive">{errors.idToken}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="label" className="leading-6">
-                {t('tokens.label')}
-              </Label>
+            </FormField>
+            <FormField id="label" label={t('tokens.label')} as="custom">
               <Input
                 id="label"
                 value={label}
@@ -107,11 +96,8 @@ export function DriverTokenCreate(): React.JSX.Element {
                 }}
               />
               <p className="text-sm text-muted-foreground">{t('tokens.labelHint')}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tokenType" className="leading-6">
-                {t('tokens.type')}
-              </Label>
+            </FormField>
+            <FormField id="tokenType" label={t('tokens.type')}>
               <Select
                 id="tokenType"
                 value={tokenType}
@@ -125,10 +111,8 @@ export function DriverTokenCreate(): React.JSX.Element {
                   </option>
                 ))}
               </Select>
-            </div>
-            {createMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            </FormField>
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -144,6 +128,6 @@ export function DriverTokenCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

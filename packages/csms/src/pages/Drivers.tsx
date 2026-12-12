@@ -4,9 +4,10 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
 import { SearchInput } from '@/components/search-input';
@@ -17,7 +18,7 @@ import {
   type Driver,
 } from '@/components/DriversTable';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -47,18 +48,18 @@ export function Drivers(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('drivers.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('drivers.subtitle')}</p>
-        </div>
-        <CreateButton
-          label={t('drivers.addDriver')}
-          onClick={() => {
-            void navigate('/drivers/new');
-          }}
-        />
-      </div>
+      <ListPageHeader
+        title={t('drivers.title')}
+        subtitle={t('drivers.subtitle')}
+        actions={
+          <CreateButton
+            label={t('drivers.addDriver')}
+            onClick={() => {
+              void navigate('/drivers/new');
+            }}
+          />
+        }
+      />
 
       {(() => {
         const searchInput = (
@@ -70,8 +71,7 @@ export function Drivers(): React.JSX.Element {
           />
         );
         const filters = (
-          <div className="space-y-2">
-            <Label className="leading-6">{t('common.status')}</Label>
+          <FormField id="field-common-status" label={t('common.status')} as="custom">
             <Select
               aria-label={t('common.status')}
               value={filterStatus}
@@ -83,7 +83,7 @@ export function Drivers(): React.JSX.Element {
               <option value="active">{t('common.active')}</option>
               <option value="inactive">{t('common.inactive')}</option>
             </Select>
-          </div>
+          </FormField>
         );
         const activeFilterCount = filterStatus !== '' ? 1 : 0;
         const columnsToggle = (
@@ -97,28 +97,17 @@ export function Drivers(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 md:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setFilterStatus('');
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-                {columnsToggle}
-              </div>
-              <div className="hidden items-end gap-4 md:flex">
-                <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('drivers.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-                {columnsToggle}
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('drivers.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setFilterStatus('');
+                }}
+                columns={columnsToggle}
+                gridClassName="md:grid-cols-2"
+              />
             </CardContent>
           </Card>
         );

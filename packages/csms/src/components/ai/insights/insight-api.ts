@@ -56,7 +56,7 @@ export interface AiInsightView extends AiInsightDto {
   driverName?: string | null;
   /** The token matched by the refused attempt of an authorization insight. */
   tokenId?: string | null;
-  /** The token's idToken; null without `drivers:read` or when the token is gone. */
+  /** The token's idToken; null without `tokens:read` or when the token is gone. */
   tokenLabel?: string | null;
   /** Detail only: the votes (one per user) and the viewer's own vote. */
   feedback?: InsightFeedbackSummary;

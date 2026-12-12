@@ -12,7 +12,8 @@ import { useAuth } from '@/lib/auth';
 import { api, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
 import { usePhoneInput } from '@/hooks/use-phone-input';
 import { getErrorMessage } from '@/lib/error-message';
-import { TIMEZONE_OPTIONS } from '@/lib/timezone';
+import { TimezoneSelect } from '@/components/ui/timezone-select';
+import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { useCompanyPriceDisplay } from '@/hooks/use-price-display';
 import { isPriceDisplay, type PriceDisplay } from '@evtivity/lib/price-display';
 import { UI_THEMES, type UiTheme } from '@evtivity/lib/ui-theme';
@@ -20,13 +21,15 @@ import { proofRejection, type ProofRejection } from '@/components/FactorProofFie
 import { MFA_STATUS_KEY, type PortalMfaStatus } from '@/lib/mfa-status';
 import { useDriverAvatar } from '@/lib/avatar';
 import { AvatarField } from './AvatarEditor';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { SavedMessage } from '@/components/saved-message';
 import {
   PhoneChangeProof,
   phoneChangeNeedsProof,
   type PhoneChangeExtras,
 } from './PhoneChangeProof';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** i18n key suffix of each theme (`profile.uiTheme<Suffix>`). */
 const THEME_KEY: Record<UiTheme, 'Default' | 'Soft' | 'HighContrast'> = {
@@ -161,17 +164,11 @@ export function AccountPersonalInfo(): React.JSX.Element {
         lastName={driver?.lastName}
         mode="live"
       />
-      <div className="space-y-2">
-        <label htmlFor="acctEmail" className="block text-sm font-medium leading-6">
-          {t('profile.email')}
-        </label>
+      <FormField id="acctEmail" label={t('profile.email')}>
         <Input id="acctEmail" value={driver?.email ?? ''} disabled />
-      </div>
+      </FormField>
       <div className="grid grid-cols-2 gap-3 items-start">
-        <div className="space-y-2">
-          <label htmlFor="acctFirst" className="block text-sm font-medium leading-6">
-            {t('profile.firstName')}
-          </label>
+        <FormField id="acctFirst" label={t('profile.firstName')}>
           <Input
             id="acctFirst"
             value={firstName}
@@ -179,11 +176,8 @@ export function AccountPersonalInfo(): React.JSX.Element {
               setFirstName(e.target.value);
             }}
           />
-        </div>
-        <div className="space-y-2">
-          <label htmlFor="acctLast" className="block text-sm font-medium leading-6">
-            {t('profile.lastName')}
-          </label>
+        </FormField>
+        <FormField id="acctLast" label={t('profile.lastName')}>
           <Input
             id="acctLast"
             value={lastName}
@@ -191,25 +185,22 @@ export function AccountPersonalInfo(): React.JSX.Element {
               setLastName(e.target.value);
             }}
           />
-        </div>
+        </FormField>
       </div>
-      <div className="space-y-2">
-        <label htmlFor="acctPhone" className="block text-sm font-medium leading-6">
-          {t('profile.phone')}
-        </label>
+      <FormField id="acctPhone" label={t('profile.phone')} as="custom">
         <Input
           id="acctPhone"
           type="tel"
           value={phone.value}
           aria-invalid={phoneError ? true : undefined}
-          className={phoneError ? 'border-destructive' : ''}
+          invalid={phoneError}
           onChange={(e) => {
             phone.onChange(e.target.value);
             setPhoneServerError(false);
           }}
           onBlur={phone.onBlur}
         />
-        {phoneError && <p className="text-xs text-destructive">{t('validation.phone')}</p>}
+        {phoneError && <FieldError>{t('validation.phone')}</FieldError>}
         {phoneNeedsProof && mfaStatus != null && !phone.invalid && (
           <PhoneChangeProof
             phone={phone.toSend}
@@ -219,14 +210,11 @@ export function AccountPersonalInfo(): React.JSX.Element {
             showMissing={hasSubmitted}
           />
         )}
-      </div>
+      </FormField>
 
       <hr className="border-border" />
 
-      <div className="space-y-2">
-        <label htmlFor="acctLang" className="block text-sm font-medium leading-6">
-          {t('profile.language')}
-        </label>
+      <FormField id="acctLang" label={t('profile.language')}>
         <Select
           id="acctLang"
           value={selectedLanguage}
@@ -240,29 +228,11 @@ export function AccountPersonalInfo(): React.JSX.Element {
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="acctTz" className="block text-sm font-medium leading-6">
-          {t('profile.timezone')}
-        </label>
-        <Select
-          id="acctTz"
-          value={selectedTimezone}
-          onChange={(e) => {
-            setSelectedTimezone(e.target.value);
-          }}
-        >
-          {TIMEZONE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="acctUiTheme" className="block text-sm font-medium leading-6">
-          {t('profile.uiTheme')}
-        </label>
+      </FormField>
+      <FormField id="acctTz" label={t('profile.timezone')}>
+        <TimezoneSelect id="acctTz" value={selectedTimezone} onChange={setSelectedTimezone} />
+      </FormField>
+      <FormField id="acctUiTheme" label={t('profile.uiTheme')} as="custom">
         <Select
           id="acctUiTheme"
           value={selectedUiTheme}
@@ -280,11 +250,8 @@ export function AccountPersonalInfo(): React.JSX.Element {
         <p id="acctUiThemeDescription" className="text-sm text-muted-foreground">
           {t(`profile.uiTheme${THEME_KEY[selectedUiTheme]}Description`)}
         </p>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="acctTheme" className="block text-sm font-medium leading-6">
-          {t('profile.theme')}
-        </label>
+      </FormField>
+      <FormField id="acctTheme" label={t('profile.theme')}>
         <Select
           id="acctTheme"
           value={selectedTheme}
@@ -295,29 +262,21 @@ export function AccountPersonalInfo(): React.JSX.Element {
           <option value="light">{t('profile.themeLight')}</option>
           <option value="dark">{t('profile.themeDark')}</option>
         </Select>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="acctDistance" className="block text-sm font-medium leading-6">
-          {t('profile.distanceUnit')}
-        </label>
-        <Select
+      </FormField>
+      <FormField id="acctDistance" label={t('profile.distanceUnit')}>
+        <DistanceUnitSelect
           id="acctDistance"
           value={selectedDistanceUnit}
-          onChange={(e) => {
-            setSelectedDistanceUnit(e.target.value as 'miles' | 'km');
-          }}
-        >
-          <option value="miles">{t('profile.distanceMiles')}</option>
-          <option value="km">{t('profile.distanceKm')}</option>
-        </Select>
-      </div>
-      <div className="space-y-2">
-        <label htmlFor="acctPriceDisplay" className="block text-sm font-medium leading-6">
-          {t('profile.priceDisplay')}
-        </label>
+          onChange={setSelectedDistanceUnit}
+        />
+      </FormField>
+      <FormField
+        id="acctPriceDisplay"
+        label={t('profile.priceDisplay')}
+        help={t('profile.priceDisplayHelper')}
+      >
         <Select
           id="acctPriceDisplay"
-          aria-describedby="acctPriceDisplayHelp"
           value={selectedPriceDisplay ?? ''}
           onChange={(e) => {
             setSelectedPriceDisplay(isPriceDisplay(e.target.value) ? e.target.value : null);
@@ -339,21 +298,13 @@ export function AccountPersonalInfo(): React.JSX.Element {
           <option value="gross">{t('profile.priceDisplayGross')}</option>
           <option value="net">{t('profile.priceDisplayNet')}</option>
         </Select>
-        <p id="acctPriceDisplayHelp" className="text-xs text-muted-foreground">
-          {t('profile.priceDisplayHelper')}
-        </p>
-      </div>
+      </FormField>
 
       <Button type="submit" className="relative w-full" disabled={profileLoading}>
-        {profileLoading && (
-          <span className="absolute inset-0 flex items-center justify-center">
-            <ButtonSpinner />
-          </span>
-        )}
-        <span className={profileLoading ? 'invisible' : ''}>{t('common.save')}</span>
+        <ButtonPendingLabel pending={profileLoading}>{t('common.save')}</ButtonPendingLabel>
       </Button>
       {profileSaved && <SavedMessage>{t('profile.profileUpdated')}</SavedMessage>}
-      {profileMsg !== '' && <p className="text-sm text-destructive">{profileMsg}</p>}
+      {profileMsg !== '' && <SaveError>{profileMsg}</SaveError>}
     </form>
   );
 }

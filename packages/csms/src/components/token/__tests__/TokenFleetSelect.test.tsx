@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({
@@ -57,11 +57,14 @@ describe('TokenFleetSelect', () => {
     const onChange = vi.fn();
     renderSelect(onChange);
     const field = screen.getByLabelText('tokens.fleet');
-    expect(h.get).not.toHaveBeenCalled();
+    fireEvent.focus(field);
     fireEvent.change(field, { target: { value: 'Acme' } });
+    await waitFor(() => {
+      expect(h.get.mock.calls.map((c) => String(c[0]))).toContain(
+        '/v1/fleets?page=1&limit=10&search=Acme',
+      );
+    });
     const option = await screen.findByRole('option', { name: 'Acme Vans' }, { timeout: 2000 });
-    expect(String(h.get.mock.calls[0]?.[0])).toContain('/v1/fleets?');
-    expect(String(h.get.mock.calls[0]?.[0])).toContain('search=Acme');
     fireEvent.click(option);
     expect(onChange).toHaveBeenCalledWith('flt_1');
   });

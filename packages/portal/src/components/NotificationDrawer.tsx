@@ -4,10 +4,16 @@
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 interface Notification {
   id: number;
@@ -42,10 +48,7 @@ interface NotificationDrawerProps {
   onClose: () => void;
 }
 
-export function NotificationDrawer({
-  open,
-  onClose,
-}: NotificationDrawerProps): React.JSX.Element | null {
+export function NotificationDrawer({ open, onClose }: NotificationDrawerProps): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
@@ -78,25 +81,21 @@ export function NotificationDrawer({
     });
   }, [open, queryClient]);
 
-  if (!open) return null;
-
   const notifications = data?.data ?? [];
 
   return (
-    <>
-      <div className="fixed inset-0 z-40 bg-black/50" onClick={onClose} role="presentation" />
-      <div className="fixed bottom-0 left-0 right-0 z-50 max-h-[80dvh] overflow-y-auto rounded-t-lg bg-background pb-[env(safe-area-inset-bottom,0px)]">
-        <div className="sticky top-0 flex items-center justify-between border-b bg-background p-4">
-          <h2 className="text-lg font-semibold">{t('notifications.title')}</h2>
-          <button
-            onClick={onClose}
-            className="rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground"
-            aria-label={t('common.close')}
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <div className="p-4">
+    <Dialog
+      open={open}
+      variant="sheet"
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader closable>
+          <DialogTitle>{t('notifications.title')}</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
           {isLoading && <LoadingState />}
           {isError && (
             <ErrorState
@@ -121,8 +120,8 @@ export function NotificationDrawer({
           <div className="mt-4">
             <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
           </div>
-        </div>
-      </div>
-    </>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   );
 }

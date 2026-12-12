@@ -15,7 +15,7 @@ import {
   settingAuditLog,
 } from '@evtivity/database';
 import { encryptString, permissionCatalog } from '@evtivity/lib';
-import { FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
+import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 import { decryptForRead } from '../lib/settings-crypto.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
@@ -289,6 +289,15 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
         if (role.name === FLEET_MANAGER_ROLE_NAME) {
           await reply.status(400).send({
             error: 'The Fleet Manager role cannot be the default role of SSO users',
+            code: 'VALIDATION_ERROR',
+            details: { field: 'defaultRoleId' },
+          });
+          return;
+        }
+        // A Finance Manager moves money: an admin sets one up, SSO never creates one.
+        if (role.name === FINANCE_ROLE_NAME) {
+          await reply.status(400).send({
+            error: 'The Finance Manager role cannot be the default role of SSO users',
             code: 'VALIDATION_ERROR',
             details: { field: 'defaultRoleId' },
           });

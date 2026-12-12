@@ -6,9 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { roleLabel } from '@/lib/role-label';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -17,6 +15,10 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import type { MfaRequiredMode } from '@evtivity/lib/mfa-config';
+import { ErrorState } from '@/components/ui/content-state';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { CardSection } from '@/components/ui/card-section';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 /** The MFA settings in effect: the `mfa` field of GET /v1/security/settings. */
 export interface SecurityMfaSwitches {
@@ -98,31 +100,17 @@ function ToggleRow({
   onChange: (v: boolean) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-      <div className="space-y-0.5">
-        <Label htmlFor={id} className="leading-6">
-          {label}
-        </Label>
-        {description != null && (
-          <p
-            className={`text-xs ${warning === true ? 'text-destructive' : 'text-muted-foreground'}`}
-          >
-            {description}
-          </p>
-        )}
-      </div>
-      <ConfirmToggle
-        id={id}
-        aria-label={label}
-        label={label}
-        size="lg"
-        checked={checked}
-        onCheckedChange={() => {
-          onChange(!checked);
-        }}
-        disabled={disabled}
-      />
-    </div>
+    <SettingToggleRow
+      id={id}
+      label={label}
+      description={description}
+      descriptionTone={warning === true ? 'destructive' : 'muted'}
+      checked={checked}
+      onCheckedChange={() => {
+        onChange(!checked);
+      }}
+      disabled={disabled}
+    />
   );
 }
 
@@ -240,13 +228,8 @@ export function SecurityMfaSettings({
   if (loadFailed && settings == null) {
     return (
       <Card data-testid="mfa-settings-load-error">
-        <CardContent className="flex flex-col items-center gap-3 pt-6">
-          <p className="text-center text-sm text-destructive">{t('common.loadError')}</p>
-          {onRetry != null && (
-            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-              {t('common.retry')}
-            </Button>
-          )}
+        <CardContent>
+          <ErrorState onRetry={onRetry} />
         </CardContent>
       </Card>
     );
@@ -328,7 +311,7 @@ export function SecurityMfaSettings({
             }}
           />
 
-          <div className="space-y-2 rounded-lg border p-4">
+          <CardSection className="space-y-2">
             <Label htmlFor="mfa-required-select" className="leading-6">
               {t('settings.mfaRequired')}
             </Label>
@@ -340,7 +323,7 @@ export function SecurityMfaSettings({
               onChange={(e) => {
                 markChanged({ required: e.target.value as MfaRequiredMode });
               }}
-              className={hasSubmitted && validationErrors['required'] ? 'border-destructive' : ''}
+              invalid={hasSubmitted && validationErrors['required'] != null}
             >
               {(Object.keys(REQUIRED_LABELS) as MfaRequiredMode[]).map((mode) => (
                 <option key={mode} value={mode}>
@@ -349,7 +332,7 @@ export function SecurityMfaSettings({
               ))}
             </Select>
             {hasSubmitted && validationErrors['required'] != null && (
-              <p className="text-sm text-destructive">{validationErrors['required']}</p>
+              <FieldError>{validationErrors['required']}</FieldError>
             )}
             {required === 'roles' && (
               <fieldset className="space-y-2 pt-2">
@@ -372,11 +355,11 @@ export function SecurityMfaSettings({
                   </div>
                 ))}
                 {hasSubmitted && validationErrors['requiredRoles'] != null && (
-                  <p className="text-sm text-destructive">{validationErrors['requiredRoles']}</p>
+                  <FieldError>{validationErrors['requiredRoles']}</FieldError>
                 )}
               </fieldset>
             )}
-          </div>
+          </CardSection>
 
           <div className="space-y-2">
             <ToggleRow
@@ -390,14 +373,12 @@ export function SecurityMfaSettings({
               }}
             />
             {hasSubmitted && validationErrors['requireDrivers'] != null && (
-              <p className="text-sm text-destructive">{validationErrors['requireDrivers']}</p>
+              <FieldError>{validationErrors['requireDrivers']}</FieldError>
             )}
           </div>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'settings.mfaSaveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(mutation.error, t, 'settings.mfaSaveFailed')}</SaveError>
           )}
           {canWrite && (
             <div className="flex items-center justify-end gap-4">

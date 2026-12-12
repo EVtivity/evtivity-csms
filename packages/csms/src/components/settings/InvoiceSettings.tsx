@@ -12,15 +12,16 @@ import {
 } from '@evtivity/lib/einvoice-countries';
 import { InvoicePreviewButton } from '@/components/invoice-template/InvoicePreviewButton';
 import { SaveButton } from '@/components/save-button';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const PAYMENT_TERMS_KEY = 'invoice.paymentTermsDays';
 const DEFAULT_PAYMENT_TERMS_DAYS = 30;
@@ -136,10 +137,13 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
           noValidate
           className="space-y-4"
         >
-          <div className="space-y-2 sm:max-w-sm">
-            <Label htmlFor="invoice-payment-terms-days" className="leading-6">
-              {t('settings.invoicePaymentTermsDays')}
-            </Label>
+          <FormField
+            id="invoice-payment-terms-days"
+            label={t('settings.invoicePaymentTermsDays')}
+            help={t('settings.invoicePaymentTermsDaysHelp')}
+            error={error != null ? error : undefined}
+            className="sm:max-w-sm"
+          >
             <Input
               id="invoice-payment-terms-days"
               type="number"
@@ -147,22 +151,20 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
               max={MAX_PAYMENT_TERMS_DAYS}
               step="1"
               value={days}
-              aria-invalid={error != null}
               disabled={readOnly}
               onChange={(e) => {
                 setDays(e.target.value);
               }}
             />
-            {error != null && <p className="text-sm text-destructive">{error}</p>}
-            <p className="text-xs text-muted-foreground">
-              {t('settings.invoicePaymentTermsDaysHelp')}
-            </p>
-          </div>
+          </FormField>
 
-          <div className="space-y-2 sm:max-w-sm">
-            <Label htmlFor="fleet-invoice-run-day" className="leading-6">
-              {t('settings.fleetInvoiceRunDay')}
-            </Label>
+          <FormField
+            id="fleet-invoice-run-day"
+            label={t('settings.fleetInvoiceRunDay')}
+            help={t('settings.fleetInvoiceRunDayHelp')}
+            error={runDayError != null ? runDayError : undefined}
+            className="sm:max-w-sm"
+          >
             <Input
               id="fleet-invoice-run-day"
               type="number"
@@ -170,45 +172,34 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
               max={MAX_RUN_DAY}
               step="1"
               value={runDay}
-              aria-invalid={runDayError != null}
               disabled={readOnly}
               onChange={(e) => {
                 setRunDay(e.target.value);
               }}
             />
-            {runDayError != null && <p className="text-sm text-destructive">{runDayError}</p>}
-            <p className="text-xs text-muted-foreground">{t('settings.fleetInvoiceRunDayHelp')}</p>
-          </div>
+          </FormField>
 
-          <div className="flex items-start gap-3">
-            <ConfirmToggle
-              id="invoice-attach-pdf"
-              label={t('settings.invoiceAttachPdf')}
-              checked={attachPdf}
-              disabled={readOnly}
-              aria-describedby="invoice-attach-pdf-help"
-              onCheckedChange={(checked) => {
-                setForm((prev) => ({ ...prev, attachPdf: checked }));
-              }}
-              className="mt-0.5"
-            />
-            <div className="space-y-1">
-              <Label htmlFor="invoice-attach-pdf">{t('settings.invoiceAttachPdf')}</Label>
-              <p id="invoice-attach-pdf-help" className="text-xs text-muted-foreground">
-                {t('settings.invoiceAttachPdfHelp')}
-              </p>
-            </div>
-          </div>
+          <SettingToggleRow
+            id="invoice-attach-pdf"
+            label={t('settings.invoiceAttachPdf')}
+            description={t('settings.invoiceAttachPdfHelp')}
+            checked={attachPdf}
+            disabled={readOnly}
+            onCheckedChange={(checked) => {
+              setForm((prev) => ({ ...prev, attachPdf: checked }));
+            }}
+          />
 
-          <div className="space-y-2 sm:max-w-sm">
-            <Label htmlFor="invoice-einvoice-default-format" className="leading-6">
-              {t('settings.invoiceEInvoiceDefaultFormat')}
-            </Label>
+          <FormField
+            id="invoice-einvoice-default-format"
+            label={t('settings.invoiceEInvoiceDefaultFormat')}
+            help={t('settings.invoiceEInvoiceDefaultFormatHelp')}
+            className="sm:max-w-sm"
+          >
             <Select
               id="invoice-einvoice-default-format"
               value={einvoiceFormat}
               disabled={readOnly}
-              aria-describedby="invoice-einvoice-default-format-help"
               onChange={(e) => {
                 setForm((prev) => ({
                   ...prev,
@@ -223,10 +214,7 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
                 </option>
               ))}
             </Select>
-            <p id="invoice-einvoice-default-format-help" className="text-xs text-muted-foreground">
-              {t('settings.invoiceEInvoiceDefaultFormatHelp')}
-            </p>
-          </div>
+          </FormField>
 
           {readOnly ? (
             <p className="text-sm text-muted-foreground">
@@ -241,9 +229,9 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
 
           {mutation.isSuccess && <SavedMessage>{t('settings.invoiceSettingsSaved')}</SavedMessage>}
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'settings.invoiceSettingsSaveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </CardContent>

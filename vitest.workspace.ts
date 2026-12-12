@@ -56,7 +56,6 @@ export default defineConfig({
         '**/generated/**',
         '**/database/**',
         '**/index.ts',
-        '**/lib/src/container.ts',
         '**/node_modules/**',
         '**/__tests__/**',
         '**/*.test.ts',

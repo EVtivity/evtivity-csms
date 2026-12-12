@@ -6,12 +6,15 @@ import { useSearchParams, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Mail, CheckCircle, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { Spinner } from '@/components/ui/spinner';
 import { AuthLayout } from '@/components/AuthLayout';
 import { useAuth } from '@/lib/auth';
 import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 // The API allows one verification email a minute (and five a day) per driver.
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -108,9 +111,7 @@ export function VerifyEmail(): React.JSX.Element {
   if (token != null) {
     return (
       <AuthLayout>
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">{t('auth.verifyEmailTitle')}</h2>
-        </CardHeader>
+        <AuthCardHeader title={t('auth.verifyEmailTitle')} />
         <CardContent className="flex flex-col items-center gap-4">
           {status === 'loading' && (
             <>
@@ -121,13 +122,13 @@ export function VerifyEmail(): React.JSX.Element {
           {status === 'success' && (
             <>
               <CheckCircle className="h-8 w-8 text-success" />
-              <p className="text-sm text-success">{t('auth.verifyEmailSuccess')}</p>
+              <StatusMessage tone="success">{t('auth.verifyEmailSuccess')}</StatusMessage>
             </>
           )}
           {status === 'error' && (
             <>
               <AlertCircle className="h-8 w-8 text-destructive" />
-              <p className="text-sm text-destructive">{verifyError}</p>
+              <FieldError>{verifyError}</FieldError>
             </>
           )}
         </CardContent>
@@ -144,22 +145,16 @@ export function VerifyEmail(): React.JSX.Element {
       data-testid="verify-email-pending"
     >
       <Card className="w-full max-w-sm">
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">{t('auth.verifyEmailTitle')}</h2>
-          <p className="text-sm text-muted-foreground">
-            {t('auth.verifyEmailSubtitle', { email: driver?.email ?? '' })}
-          </p>
-        </CardHeader>
+        <AuthCardHeader
+          title={t('auth.verifyEmailTitle')}
+          subtitle={t('auth.verifyEmailSubtitle', { email: driver?.email ?? '' })}
+        />
         <CardContent className="flex flex-col items-center gap-4">
           <Mail className="h-12 w-12 text-muted-foreground" />
           {resendSuccess && (
-            <p className="text-sm text-success">{t('auth.resendVerificationSuccess')}</p>
+            <StatusMessage tone="success">{t('auth.resendVerificationSuccess')}</StatusMessage>
           )}
-          {resendError != null && (
-            <p className="text-sm text-destructive" role="alert">
-              {getErrorMessage(resendError, t)}
-            </p>
-          )}
+          {resendError != null && <SaveError error={resendError} />}
           <Button
             variant="outline"
             className="w-full"

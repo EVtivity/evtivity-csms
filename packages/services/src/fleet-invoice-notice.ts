@@ -8,12 +8,14 @@ import {
   isFleetEnabled,
   loadFleetBillingContacts,
   loadFleetManagerRecipients,
+  FLEET_MANAGER_INVOICE_NOTICE_PERMISSION,
 } from '@evtivity/database';
 import {
   dispatchDriverNotification,
   dispatchSystemNotification,
   notificationMoney,
 } from '@evtivity/lib';
+import { invoicePaymentState } from '@evtivity/lib/invoice-payment-state';
 import type { EmailAttachment, NotificationDelivery, ServiceLogger } from '@evtivity/lib';
 import { createLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -112,11 +114,19 @@ export function fleetInvoiceVariables(detail: InvoiceDetail): Record<string, unk
     };
   }
   const sessions = new Set(lineItems.map((item) => item.sessionId).filter((id) => id != null));
+  // What is still owed, so an overdue notice of a partially paid invoice never asks for the paid part.
+  const { outstandingCents } = invoicePaymentState(invoice);
+  const amountPaidCents = Math.max(invoice.totalCents - outstandingCents, 0);
   return {
     ...common,
     invoiceNumber: invoice.invoiceNumber,
     dueAt: invoice.dueAt?.toISOString() ?? '',
     sessionCount: sessions.size,
+    outstanding: notificationMoney(outstandingCents, invoice.currency),
+    outstandingCents,
+    amountPaid: notificationMoney(amountPaidCents, invoice.currency),
+    amountPaidCents,
+    partiallyPaid: outstandingCents > 0 && amountPaidCents > 0,
   };
 }
 
@@ -253,7 +263,11 @@ export async function notifyFleetManagersOfInvoice(
     const invoice = detail?.invoice;
     if (detail == null || invoice == null || invoice.fleetId == null) return 0;
     if (invoice.memberBilled || invoice.kind !== 'invoice') return 0;
-    const managers = await loadFleetManagerRecipients(client, invoice.fleetId);
+    const managers = await loadFleetManagerRecipients(
+      client,
+      invoice.fleetId,
+      FLEET_MANAGER_INVOICE_NOTICE_PERMISSION,
+    );
     if (managers.length === 0) return 0;
     if (!(await claimFleetManagerInvoiceNotice(client, invoice.id))) return 0;
     const base = (deps.csmsUrl ?? process.env['CSMS_URL'] ?? 'http://localhost:7100').replace(

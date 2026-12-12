@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
+import { CancelButton } from '@/components/cancel-button';
 import { FileUploadButton } from '@/components/ui/file-upload-button';
 import { ImportButton } from '@/components/import-button';
 import {
@@ -20,6 +20,7 @@ import { readCsvText } from '@/lib/csv-parse';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatFileSize } from '@/lib/formatting';
 import { fleetDepartureKeys } from './departure-types';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 /** The CSV import limit of the API (512 KB). */
 const MAX_CSV_BYTES = 512 * 1024;
@@ -122,11 +123,11 @@ export function DepartureImportDialog({
               </span>
             )}
           </div>
-          {fileError != null && <p className="text-sm text-destructive">{fileError}</p>}
+          {fileError != null && <FieldError>{fileError}</FieldError>}
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'fleets.departures.importFailed')}
-            </p>
+            </SaveError>
           )}
 
           {result != null && (
@@ -158,9 +159,7 @@ export function DepartureImportDialog({
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              {result != null ? t('common.close') : t('common.cancel')}
-            </Button>
+            <CancelButton onClick={close} label={result != null ? t('common.close') : undefined} />
             {result == null && (
               <ImportButton
                 label={t('fleets.departures.importCsv')}

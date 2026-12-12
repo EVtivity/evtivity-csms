@@ -5,9 +5,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Trash2 } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
 import { DownloadButton } from '@/components/download-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
@@ -26,6 +25,8 @@ import {
   downloadAccountData,
   type AccountDeletionStatus,
 } from '@/lib/account-data';
+import { RemoveButton } from '@/components/remove-button';
+import { SaveError } from '@/components/ui/field-error';
 
 /**
  * Download My Data and Delete Account (GDPR Articles 20 and 17), on the
@@ -123,18 +124,15 @@ export function AccountDataActions(): React.JSX.Element {
       </div>
       <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{t('accountData.deleteDescription')}</p>
-        <Button
-          variant="destructive"
+        <RemoveButton
+          label={t('accountData.delete')}
           className="w-full sm:w-auto"
           disabled={deleteDisabled}
           aria-describedby={blockers.length > 0 ? 'account-delete-blocked' : undefined}
           onClick={() => {
             changeOpen(true);
           }}
-        >
-          <Trash2 className="mr-2 h-4 w-4" />
-          {t('accountData.delete')}
-        </Button>
+        />
         {blockers.length > 0 && (
           <div
             id="account-delete-blocked"
@@ -163,9 +161,7 @@ export function AccountDataActions(): React.JSX.Element {
       >
         <p className="text-sm">{t('accountData.deleteConsequences')}</p>
         {status.isError && (
-          <p className="text-sm text-destructive" role="alert">
-            {getErrorMessage(status.error, t, 'accountData.loadFailed')}
-          </p>
+          <SaveError>{getErrorMessage(status.error, t, 'accountData.loadFailed')}</SaveError>
         )}
         {blockers.length > 0 && (
           <div className="space-y-1" role="alert" data-testid="account-delete-blockers">
@@ -199,11 +195,7 @@ export function AccountDataActions(): React.JSX.Element {
             showMissing={submitted}
           />
         )}
-        {error !== '' && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        {error !== '' && <SaveError>{error}</SaveError>}
       </ConfirmDialog>
     </div>
   );

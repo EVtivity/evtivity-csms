@@ -5,8 +5,9 @@
  * Form controls come from the shared components in `components/ui`
  * (`frontend/ui.md`, shared controls), never a hand-built or native widget:
  *
- * - no raw `<select>` (`Select`, `MonthPicker`, `LanguageSelect`) or
- *   `<textarea>` (`Textarea`);
+ * - no raw `<select>` (`Select`, `MonthPicker`, `LanguageSelect`),
+ *   `<textarea>` (`Textarea`) or `<label>` (`Label`, which each app keeps in
+ *   `components/ui/label.tsx`);
  * - no raw `<input>` (`Input`, `Checkbox`, `Radio`, `DecimalInput`, ...),
  *   except `type="file"` (the hidden picker behind an upload button),
  *   `type="color"` (no shared color picker) and `type="hidden"`;
@@ -54,6 +55,7 @@ export const noRawFormControl = {
     messages: {
       rawSelect: 'Use the shared Select (or MonthPicker, LanguageSelect) instead of <select>.',
       rawTextarea: 'Use the shared Textarea instead of <textarea>.',
+      rawLabel: 'Use the shared Label instead of <label>.',
       rawInput: 'Use the shared Input, Checkbox, Radio or DecimalInput instead of <input>{{type}}.',
       nativePicker:
         'type="{{type}}" draws a browser-specific picker: use the shared {{component}}.',
@@ -70,6 +72,7 @@ export const noRawFormControl = {
 
         if (name === 'select') context.report({ node, messageId: 'rawSelect' });
         else if (name === 'textarea') context.report({ node, messageId: 'rawTextarea' });
+        else if (name === 'label') context.report({ node, messageId: 'rawLabel' });
         else if (name === 'input' && (type == null || !ALLOWED_INPUT_TYPES.has(type))) {
           context.report({
             node,

@@ -1,10 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { LoadingLogo } from '@/components/loading-logo';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 
 /** The plot height of a dashboard chart card; every state of the card body keeps it. */
 export const CHART_HEIGHT = 300;
@@ -29,19 +27,6 @@ export function queryState(query: {
       void query.refetch();
     },
   };
-}
-
-/** The load error of a card, with a Retry button. */
-export function LoadErrorRetry({ onRetry }: { onRetry: () => void }): React.JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p className="text-sm text-destructive">{t('common.loadError')}</p>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-        {t('common.retry')}
-      </Button>
-    </div>
-  );
 }
 
 /**
@@ -76,7 +61,7 @@ export function ChartBody({
   if (state?.isError === true) {
     return (
       <ChartPlaceholder height={height}>
-        <LoadErrorRetry onRetry={state.onRetry} />
+        <ErrorState onRetry={state.onRetry} />
       </ChartPlaceholder>
     );
   }

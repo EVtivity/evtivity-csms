@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { INVOICE_PAGE_NUMBER_POSITIONS } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { Radio } from '@/components/ui/radio';
+import { Label } from '@/components/ui/label';
 
 interface Props {
   document: InvoiceTemplateDocument;
@@ -29,7 +30,10 @@ export function PageNumberField({
       </p>
       <div className="grid max-w-sm grid-cols-2 items-start gap-2">
         {INVOICE_PAGE_NUMBER_POSITIONS.map((position) => (
-          <label key={position} className="flex items-center gap-2 rounded-md border p-3 text-sm">
+          <Label
+            key={position}
+            className="font-normal leading-5 flex items-center gap-2 rounded-md border p-3"
+          >
             <Radio
               name="invoice-page-number-position"
               value={position}
@@ -40,7 +44,7 @@ export function PageNumberField({
               }}
             />
             {t(`invoiceTemplates.pageNumberPositions.${position}`)}
-          </label>
+          </Label>
         ))}
       </div>
     </fieldset>

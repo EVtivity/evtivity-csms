@@ -11,16 +11,19 @@ import { RemoveButton } from '@/components/remove-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { TabPanel } from '@/components/ui/tab-panel';
+import { StatTile } from '@/components/ui/stat-tile';
 import { EnergyChart } from '@/components/charts/EnergyChart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatEnergy, formatDurationMinutes } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useSavedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Fleet {
   id: string;
@@ -138,7 +141,10 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
             {canWrite && !editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
             {hasAllSiteAccess && (
-              <div title={driverCount > 0 ? t('fleets.removeDriversFirst') : undefined}>
+              <DisabledWithReason
+                reason={driverCount > 0 ? t('fleets.removeDriversFirst') : ''}
+                active={driverCount > 0}
+              >
                 <RemoveButton
                   label={t('common.delete')}
                   onClick={() => {
@@ -147,33 +153,23 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
                   }}
                   disabled={deleteMutation.isPending || driverCount > 0}
                 />
-              </div>
+              </DisabledWithReason>
             )}
           </div>
         }
       >
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField id="edit-name" label={t('common.name')} error={hasSubmitted && errors.name}>
               <Input
                 id="edit-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-desc" className="leading-6">
-                {t('common.description')}
-              </Label>
+            </FormField>
+            <FormField id="edit-desc" label={t('common.description')}>
               <Textarea
                 id="edit-desc"
                 value={description}
@@ -181,7 +177,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
                   setDescription(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -192,63 +188,38 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('common.name')}</dt>
-              <dd className="font-medium">{fleet.name}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.description')}</dt>
-              <dd className="font-medium">{fleet.description ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(fleet.createdAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-              <dd className="font-medium">{formatDateTime(fleet.updatedAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.totalDrivers')}</dt>
-              <dd className="font-medium">{driverCount}</dd>
-            </div>
-          </dl>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('common.name')}>{fleet.name}</DescriptionItem>
+            <DescriptionItem label={t('common.description')}>
+              {fleet.description ?? '-'}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(fleet.createdAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.lastUpdated')}>
+              {formatDateTime(fleet.updatedAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('fleets.totalDrivers')}>{driverCount}</DescriptionItem>
+          </DescriptionList>
         )}
       </TabPanel>
 
       {metrics != null && (
         <TabPanel title={t('fleets.metrics')}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">{t('fleets.totalSessions')}</p>
-              <p className="text-2xl font-bold">{String(metrics.totalSessions)}</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">{t('fleets.totalEnergy')}</p>
-              <p className="text-2xl font-bold">{formatEnergy(metrics.totalEnergyWh)}</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">{t('fleets.avgSessionDuration')}</p>
-              <p className="text-2xl font-bold">
-                {formatDurationMinutes(metrics.avgSessionDurationMinutes)}
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">{t('fleets.activeDrivers')}</p>
-              <p className="text-2xl font-bold">{String(metrics.activeDrivers)}</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">{t('fleets.sessionSuccess')}</p>
-              <p className="text-2xl font-bold">{String(metrics.sessionSuccessPercent)}%</p>
-              <p className="text-xs text-muted-foreground">
-                {String(metrics.completedSessions)}/{String(metrics.totalSessions)}
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">{t('fleets.totalVehicles')}</p>
-              <p className="text-2xl font-bold">{String(metrics.totalVehicles)}</p>
-            </div>
+            <StatTile label={t('fleets.totalSessions')} value={String(metrics.totalSessions)} />
+            <StatTile label={t('fleets.totalEnergy')} value={formatEnergy(metrics.totalEnergyWh)} />
+            <StatTile
+              label={t('fleets.avgSessionDuration')}
+              value={formatDurationMinutes(metrics.avgSessionDurationMinutes)}
+            />
+            <StatTile label={t('fleets.activeDrivers')} value={String(metrics.activeDrivers)} />
+            <StatTile
+              label={t('fleets.sessionSuccess')}
+              value={`${String(metrics.sessionSuccessPercent)}%`}
+              hint={`${String(metrics.completedSessions)}/${String(metrics.totalSessions)}`}
+            />
+            <StatTile label={t('fleets.totalVehicles')} value={String(metrics.totalVehicles)} />
           </div>
         </TabPanel>
       )}
@@ -267,9 +238,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
         }}
       >
         {/* 409 FLEET_HAS_OPEN_BILLING or FLEET_HAS_RESERVATIONS: the fleet stays. */}
-        {deleteMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(deleteMutation.error, t)}</p>
-        )}
+        {deleteMutation.isError && <SaveError error={deleteMutation.error} />}
       </ConfirmDialog>
     </div>
   );

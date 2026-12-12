@@ -111,7 +111,7 @@ describe('SecuritySsoSettings', () => {
 });
 
 describe('SecuritySsoSettings default role', () => {
-  it('never offers the Fleet Manager role for auto-provisioned users', async () => {
+  it('never offers the Fleet Manager or Finance Manager role for auto-provisioned users', async () => {
     stored = { ...STORED, 'sso.autoProvision': true };
     api.get.mockImplementation((url: string) => {
       if (url === '/v1/users/me/mfa') {
@@ -122,6 +122,7 @@ describe('SecuritySsoSettings default role', () => {
         return Promise.resolve([
           { id: 'rol_000000000002', name: 'operator' },
           { id: 'rol_000000000004', name: 'fleet_manager' },
+          { id: 'rol_000000000005', name: 'finance_manager' },
         ]);
       }
       return Promise.resolve([]);
@@ -132,6 +133,7 @@ describe('SecuritySsoSettings default role', () => {
       expect(select.querySelector('option[value="rol_000000000002"]')).not.toBeNull();
     });
     expect(select.querySelector('option[value="rol_000000000004"]')).toBeNull();
+    expect(select.querySelector('option[value="rol_000000000005"]')).toBeNull();
   });
 });
 

@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { AttachButton } from '@/components/attach-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -26,7 +26,6 @@ import { CreateButton } from '@/components/create-button';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { useUserTimezone } from '@/lib/timezone';
 import { PairingFields, type PairingValue } from './PairingFields';
 import { TerminalOnlineStatus } from './PaymentTerminalsTable';
@@ -36,6 +35,7 @@ import {
   usePaymentTerminalFeature,
   type PaymentTerminal,
 } from './payment-terminal-types';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const COLUMN_COUNT = 4;
 
@@ -210,14 +210,15 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
         }}
       >
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="station-terminal-pick" className="leading-6">
-              {t('paymentTerminals.stationCard.terminal')}
-            </Label>
+          <FormField
+            id="station-terminal-pick"
+            label={t('paymentTerminals.stationCard.terminal')}
+            as="custom"
+          >
             <Select
               id="station-terminal-pick"
               value={terminalId}
-              className={pairSubmitted && terminalId === '' ? 'border-destructive' : ''}
+              invalid={pairSubmitted && terminalId === ''}
               onChange={(e) => {
                 setTerminalId(e.target.value);
                 pair.reset();
@@ -231,14 +232,14 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
               ))}
             </Select>
             {pairSubmitted && terminalId === '' && (
-              <p className="text-sm text-destructive">{t('validation.selectRequired')}</p>
+              <FieldError>{t('validation.selectRequired')}</FieldError>
             )}
             {candidates != null && unpaired.length === 0 && (
               <p className="text-xs text-muted-foreground">
                 {t('paymentTerminals.stationCard.noUnpaired')}
               </p>
             )}
-          </div>
+          </FormField>
           <PairingFields
             idPrefix="station-terminal-pair"
             value={pairing}
@@ -248,9 +249,7 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
               pair.reset();
             }}
           />
-          {pair.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(pair.error, t)}</p>
-          )}
+          {pair.isError && <SaveError error={pair.error} />}
         </div>
       </ConfirmDialog>
     </TabPanel>

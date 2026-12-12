@@ -4,13 +4,12 @@
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 const KEY = 'system.updateCheckEnabled';
 
@@ -59,24 +58,17 @@ export function UpdateCheckSettings({ settings, canWrite }: Props): React.JSX.El
         <CardDescription>{t('settings.updateCheck.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('settings.updateCheck.enabled')}</Label>
-            <p className="text-xs text-muted-foreground">{t('settings.updateCheck.enabledDesc')}</p>
-          </div>
-          <ConfirmToggle
-            aria-label={t('settings.updateCheck.enabled')}
-            label={t('settings.updateCheck.enabled')}
-            offDescription={t('settings.updateCheck.offEffect')}
-            size="lg"
-            checked={enabled}
-            disabled={!canWrite || mutation.isPending}
-            onCheckedChange={(checked) => {
-              setEnabled(checked);
-              mutation.mutate(checked);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          label={t('settings.updateCheck.enabled')}
+          description={t('settings.updateCheck.enabledDesc')}
+          offDescription={t('settings.updateCheck.offEffect')}
+          checked={enabled}
+          disabled={!canWrite || mutation.isPending}
+          onCheckedChange={(checked) => {
+            setEnabled(checked);
+            mutation.mutate(checked);
+          }}
+        />
       </CardContent>
     </Card>
   );

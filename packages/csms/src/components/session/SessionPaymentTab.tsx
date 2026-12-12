@@ -7,7 +7,6 @@ import { RotateCcw } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefundButton } from '@/components/refund-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
@@ -15,10 +14,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { parseMajorInputToCents } from '@evtivity/lib/currency';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { paymentStatusVariant } from '@/lib/status-variants';
 import { SessionNoPaymentReason, type NoPaymentReasonContext } from './SessionNoPaymentReason';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** One entry of the refund ledger (payment_records.provider_refunds). */
 export interface ProviderRefund {
@@ -263,9 +263,7 @@ export function SessionPaymentTab({
                 }}
               />
             )}
-            {refundMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(refundMutation.error, t)}</p>
-            )}
+            {refundMutation.isError && <SaveError error={refundMutation.error} />}
           </div>
         )}
       </TabPanel>
@@ -285,10 +283,11 @@ export function SessionPaymentTab({
         confirmIcon={<RotateCcw className="h-4 w-4" />}
         onConfirm={handleRefundConfirm}
       >
-        <div className="space-y-2">
-          <Label htmlFor="session-refund-amount" className="leading-6">
-            {t('sessions.refundAmount')}
-          </Label>
+        <FormField
+          id="session-refund-amount"
+          label={t('sessions.refundAmount')}
+          error={refundError !== '' ? refundError : undefined}
+        >
           <DecimalInput
             id="session-refund-amount"
             decimalScale={2}
@@ -297,10 +296,8 @@ export function SessionPaymentTab({
               setRefundAmount(value);
               setRefundError('');
             }}
-            className={refundError !== '' ? 'border-destructive' : ''}
           />
-          {refundError !== '' && <p className="text-sm text-destructive">{refundError}</p>}
-        </div>
+        </FormField>
       </ConfirmDialog>
     </>
   );

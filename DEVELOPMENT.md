@@ -1,6 +1,6 @@
 # Development
 
-Two ways to run the system locally. Both require Docker and Node.js 24+.
+Two ways to run the system locally. Both require Docker and Node.js 26+.
 
 ## 1. Local Development (recommended)
 

@@ -3,8 +3,8 @@
 
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { FormField } from '@/components/ui/form-field';
 
 export type VehicleAcPhases = 1 | 3;
 
@@ -32,10 +32,11 @@ export function VehicleAcPhasesField({
 }): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="space-y-2">
-      <Label htmlFor={`${idPrefix}-ac-phases`} className="leading-6">
-        {t('vehicles.acPhases')}
-      </Label>
+    <FormField
+      id={`${idPrefix}-ac-phases`}
+      label={t('vehicles.acPhases')}
+      help={t('vehicles.acPhasesHelp')}
+    >
       <Select
         id={`${idPrefix}-ac-phases`}
         value={value == null ? '' : String(value)}
@@ -47,7 +48,6 @@ export function VehicleAcPhasesField({
         <option value="1">{t('vehicles.acPhasesSingle')}</option>
         <option value="3">{t('vehicles.acPhasesThree')}</option>
       </Select>
-      <p className="text-xs text-muted-foreground">{t('vehicles.acPhasesHelp')}</p>
-    </div>
+    </FormField>
   );
 }

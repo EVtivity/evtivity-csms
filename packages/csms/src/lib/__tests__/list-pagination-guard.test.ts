@@ -41,6 +41,8 @@ const FORBIDDEN: Array<{ name: string; pattern: RegExp }> = [
   { name: 'fetchNextPage', pattern: /\bfetch(Next|Previous)Page\b/ },
   { name: 'IntersectionObserver', pattern: /\bIntersectionObserver\b/ },
   { name: 'load more', pattern: /\bload[-_ ]?more\b/i },
+  // Prev and Next buttons built by hand beside the shared Pagination.
+  { name: 'hand prev/next paging', pattern: /\bsetPage\(\s*\(?\w+\)?\s*=>\s*\w+\s*[-+]\s*1\s*\)/ },
 ];
 
 function findings(sources: Record<string, string>): string[] {
@@ -55,6 +57,13 @@ function findings(sources: Record<string, string>): string[] {
 }
 
 describe('list paging', () => {
+  it('detects hand Prev and Next paging', () => {
+    const rule = FORBIDDEN.find((entry) => entry.name === 'hand prev/next paging');
+    expect(rule?.pattern.test('onClick={() => { setPage((p) => p - 1); }}')).toBe(true);
+    expect(rule?.pattern.test('setPage(p => p + 1)')).toBe(true);
+    expect(rule?.pattern.test('<Pagination onPageChange={setPage} />')).toBe(false);
+  });
+
   it('finds the source files to scan', () => {
     expect(Object.keys(CSMS_SOURCES).length).toBeGreaterThan(100);
     expect(Object.keys(PORTAL_SOURCES).length).toBeGreaterThan(20);

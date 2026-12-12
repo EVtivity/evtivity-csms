@@ -10,6 +10,8 @@ import {
   type NamedOwedLegalDocument,
   type OwedLegalDocument,
 } from '@/lib/legal';
+import { Label } from '@/components/ui/label';
+import { FieldError } from '@/components/ui/field-error';
 
 /** What the guest checkout needs for its one legal checkbox (owner decision OD-3). */
 export interface GuestLegalState {
@@ -113,9 +115,9 @@ export function GuestLegalConsent({ legal }: { legal: GuestLegalState }): React.
             }}
           />
         </span>
-        <label htmlFor="guest-legal-consent" className="text-sm leading-5">
+        <Label htmlFor="guest-legal-consent" className="font-normal leading-5">
           {label}
-        </label>
+        </Label>
       </div>
       {mixed ? (
         <>
@@ -131,9 +133,7 @@ export function GuestLegalConsent({ legal }: { legal: GuestLegalState }): React.
           <DocumentLinks docs={legal.owed} />
         </p>
       )}
-      {missing && (
-        <p className="pl-6 text-xs text-destructive">{t('legal.guestConsentRequired')}</p>
-      )}
+      {missing && <FieldError className="pl-6">{t('legal.guestConsentRequired')}</FieldError>}
     </div>
   );
 }

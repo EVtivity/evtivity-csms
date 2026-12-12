@@ -3,6 +3,7 @@
 
 import { Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 
 interface PushButtonProps {
   /** Defaults to button, so the button never submits a form it sits in. */
@@ -10,18 +11,30 @@ interface PushButtonProps {
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  /** While true the button is disabled and shows the pending ring over its label. */
+  pending?: boolean;
 }
 
 export function PushButton({
   label,
   onClick,
   disabled,
+  pending = false,
   type = 'button',
 }: PushButtonProps): React.JSX.Element {
   return (
-    <Button type={type} className="gap-1.5" disabled={disabled} onClick={onClick}>
-      <Upload className="h-4 w-4" />
-      {label}
+    <Button
+      type={type}
+      className="relative gap-1.5"
+      disabled={disabled === true || pending}
+      onClick={onClick}
+    >
+      <ButtonPendingLabel pending={pending}>
+        <span className="flex items-center gap-1.5">
+          <Upload className="h-4 w-4" aria-hidden="true" />
+          {label}
+        </span>
+      </ButtonPendingLabel>
     </Button>
   );
 }

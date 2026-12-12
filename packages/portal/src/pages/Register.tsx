@@ -9,7 +9,8 @@ import { toUiLanguage } from '@evtivity/lib/languages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthLayout } from '@/components/AuthLayout';
 import { useAuth } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -26,6 +27,8 @@ import type { PasswordRule } from '@evtivity/lib/password-policy';
 import { AvatarField, type GeneratedAvatarChoice } from '@/components/account/AvatarEditor';
 import { LegalConsentCheckboxes } from '@/components/legal/LegalConsentCheckboxes';
 import { legalAcceptancesFor, useCurrentLegalVersions } from '@/lib/legal';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const NAME_MAX_LENGTH = 100;
 const EMAIL_MAX_LENGTH = 255;
@@ -162,9 +165,7 @@ export function Register(): React.JSX.Element {
   if (submittedEmail != null) {
     return (
       <AuthLayout>
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">{t('auth.registerCheckEmailTitle')}</h2>
-        </CardHeader>
+        <AuthCardHeader title={t('auth.registerCheckEmailTitle')} />
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
             {t('auth.registerCheckEmail', { email: submittedEmail })}
@@ -194,9 +195,7 @@ export function Register(): React.JSX.Element {
   if (registration.state !== 'open' || legalVersions.isLoading || legalVersions.isError) {
     return (
       <AuthLayout>
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">{t('auth.createAccount')}</h2>
-        </CardHeader>
+        <AuthCardHeader title={t('auth.createAccount')} />
         <CardContent className="space-y-4">
           {registration.state === 'loading' || legalVersions.isLoading ? (
             <LoadingState />
@@ -220,17 +219,16 @@ export function Register(): React.JSX.Element {
 
   return (
     <AuthLayout>
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.createAccount')}</h2>
-      </CardHeader>
+      <AuthCardHeader title={t('auth.createAccount')} />
       <CardContent>
         <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
-          {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+          {error !== '' && <FieldError>{error}</FieldError>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-            <div className="space-y-2">
-              <label htmlFor="firstName" className="block text-sm font-medium leading-6">
-                {t('auth.firstName')}
-              </label>
+            <FormField
+              id="firstName"
+              label={t('auth.firstName')}
+              error={hasSubmitted && validationErrors['firstName']}
+            >
               <Input
                 id="firstName"
                 autoComplete="off"
@@ -239,18 +237,14 @@ export function Register(): React.JSX.Element {
                   setFirstName(e.target.value);
                   clearServerError('firstName');
                 }}
-                className={
-                  hasSubmitted && validationErrors['firstName'] ? 'border-destructive' : ''
-                }
+                invalid={hasSubmitted && validationErrors['firstName'] != null}
               />
-              {hasSubmitted && validationErrors['firstName'] && (
-                <p className="text-xs text-destructive">{validationErrors['firstName']}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="lastName" className="block text-sm font-medium leading-6">
-                {t('auth.lastName')}
-              </label>
+            </FormField>
+            <FormField
+              id="lastName"
+              label={t('auth.lastName')}
+              error={hasSubmitted && validationErrors['lastName']}
+            >
               <Input
                 id="lastName"
                 autoComplete="off"
@@ -259,17 +253,15 @@ export function Register(): React.JSX.Element {
                   setLastName(e.target.value);
                   clearServerError('lastName');
                 }}
-                className={hasSubmitted && validationErrors['lastName'] ? 'border-destructive' : ''}
+                invalid={hasSubmitted && validationErrors['lastName'] != null}
               />
-              {hasSubmitted && validationErrors['lastName'] && (
-                <p className="text-xs text-destructive">{validationErrors['lastName']}</p>
-              )}
-            </div>
+            </FormField>
           </div>
-          <div className="space-y-2">
-            <label htmlFor="email" className="block text-sm font-medium leading-6">
-              {t('auth.email')}
-            </label>
+          <FormField
+            id="email"
+            label={t('auth.email')}
+            error={hasSubmitted && validationErrors['email']}
+          >
             <Input
               id="email"
               type="email"
@@ -279,37 +271,29 @@ export function Register(): React.JSX.Element {
                 setEmail(e.target.value);
                 clearServerError('email');
               }}
-              className={hasSubmitted && validationErrors['email'] ? 'border-destructive' : ''}
+              invalid={hasSubmitted && validationErrors['email'] != null}
             />
-            {hasSubmitted && validationErrors['email'] && (
-              <p className="text-xs text-destructive">{validationErrors['email']}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="phone" className="block text-sm font-medium leading-6">
-              {t('auth.phoneOptional')}
-            </label>
+          </FormField>
+          <FormField
+            id="phone"
+            label={t('auth.phoneOptional')}
+            error={hasSubmitted && validationErrors['phone']}
+          >
             <Input
               id="phone"
               type="tel"
               autoComplete="off"
               value={phone.value}
               aria-invalid={hasSubmitted && validationErrors['phone'] ? true : undefined}
-              className={hasSubmitted && validationErrors['phone'] ? 'border-destructive' : ''}
+              invalid={hasSubmitted && validationErrors['phone'] != null}
               onChange={(e) => {
                 phone.onChange(e.target.value);
                 clearServerError('phone');
               }}
               onBlur={phone.onBlur}
             />
-            {hasSubmitted && validationErrors['phone'] && (
-              <p className="text-xs text-destructive">{validationErrors['phone']}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="password" className="block text-sm font-medium leading-6">
-              {t('auth.password')}
-            </label>
+          </FormField>
+          <FormField id="password" label={t('auth.password')} as="custom">
             <PasswordInput
               id="password"
               autoComplete="off"
@@ -324,12 +308,10 @@ export function Register(): React.JSX.Element {
                 setPassword(e.target.value);
                 setServerMissing(null);
               }}
-              className={hasSubmitted && validationErrors['password'] ? 'border-destructive' : ''}
+              invalid={hasSubmitted && validationErrors['password'] != null}
             />
             {hasSubmitted && validationErrors['password'] && (
-              <p id="password-error" className="text-xs text-destructive">
-                {validationErrors['password']}
-              </p>
+              <FieldError id="password-error">{validationErrors['password']}</FieldError>
             )}
             <PasswordRequirements
               policy={passwordPolicy}
@@ -338,7 +320,7 @@ export function Register(): React.JSX.Element {
               password={password}
               showUnmet={hasSubmitted}
             />
-          </div>
+          </FormField>
           <AvatarField
             avatar={avatar == null ? null : { kind: 'generated', updatedAt: null, ...avatar }}
             firstName={firstName}
@@ -363,8 +345,8 @@ export function Register(): React.JSX.Element {
             size="lg"
             disabled={recaptchaConfigPending || loading}
           >
-            <ButtonPendingLabel pending={recaptchaConfigPending}>
-              {loading ? t('auth.creatingAccount') : t('auth.createAccount')}
+            <ButtonPendingLabel pending={recaptchaConfigPending || loading}>
+              {t('auth.createAccount')}
             </ButtonPendingLabel>
           </Button>
         </form>

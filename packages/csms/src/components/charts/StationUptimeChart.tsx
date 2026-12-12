@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, getGridColor, categoryChartResponsive } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
+import { EmptyState } from '@/components/ui/content-state';
 
 interface StationUptimeChartProps {
   data: { date: string; uptimePercent: number }[];
@@ -25,7 +26,7 @@ export function StationUptimeChart({ data }: StationUptimeChartProps): React.JSX
           <CardTitle className="text-base">{t('charts.uptimePerDay')}</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-center text-sm text-muted-foreground">{t('charts.noUptimeData')}</p>
+          <EmptyState>{t('charts.noUptimeData')}</EmptyState>
         </CardContent>
       </Card>
     );

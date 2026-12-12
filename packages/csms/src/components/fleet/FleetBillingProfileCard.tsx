@@ -12,10 +12,8 @@ import { CancelButton } from '@/components/cancel-button';
 import { EditButton } from '@/components/edit-button';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { LanguageSelect, LANGUAGES } from '@/components/ui/language-select';
-import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
@@ -33,6 +31,9 @@ import { FleetDiscountFields } from './FleetDiscountFields';
 import { FleetEInvoiceFields, FleetEInvoiceSummary } from './FleetEInvoiceFields';
 import type { EInvoiceForm } from './FleetEInvoiceFields';
 import { vatIdFormatProblem } from '@evtivity/lib/vat-id-format';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FormField } from '@/components/ui/form-field';
 
 /** The fleet billing profile as the API returns it on the fleet. */
 export interface FleetBillingProfile {
@@ -266,13 +267,17 @@ export function FleetBillingProfileCard({
     help?: string,
     error?: string,
   ): React.JSX.Element => (
-    <div className="space-y-2">
-      <Label htmlFor={`billing-${key}`}>{label}</Label>
+    <FormField
+      id={`billing-${key}`}
+      label={label}
+      as="custom"
+      error={error != null ? error : undefined}
+    >
       <Input
         id={`billing-${key}`}
         value={form[key]}
         maxLength={maxLength}
-        className={error != null ? 'border-destructive' : undefined}
+        invalid={error != null}
         aria-describedby={help != null ? `billing-${key}-help` : undefined}
         onChange={(e) => {
           set(key, e.target.value);
@@ -283,8 +288,7 @@ export function FleetBillingProfileCard({
           {help}
         </p>
       )}
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
-    </div>
+    </FormField>
   );
 
   const languageLabel =
@@ -315,23 +319,20 @@ export function FleetBillingProfileCard({
     >
       {editing ? (
         <form onSubmit={handleSave} noValidate className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="billing-contacts">{t('fleets.billingProfile.contacts')}</Label>
+          <FormField
+            id="billing-contacts"
+            label={t('fleets.billingProfile.contacts')}
+            help={t('fleets.billingProfile.contactsHelp')}
+            error={hasSubmitted && errors.contacts != null ? errors.contacts : undefined}
+          >
             <Textarea
               id="billing-contacts"
               value={form.contacts}
               onChange={(e) => {
                 set('contacts', e.target.value);
               }}
-              className={hasSubmitted && errors.contacts != null ? 'border-destructive' : undefined}
             />
-            <p className="text-xs text-muted-foreground">
-              {t('fleets.billingProfile.contactsHelp')}
-            </p>
-            {hasSubmitted && errors.contacts != null && (
-              <p className="text-sm text-destructive">{errors.contacts}</p>
-            )}
-          </div>
+          </FormField>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
             {textField('legalName', t('fleets.billingProfile.legalName'), 255)}
             {textField(
@@ -346,8 +347,7 @@ export function FleetBillingProfileCard({
             {textField('state', t('fleets.billingProfile.state'), 100)}
             {textField('zip', t('fleets.billingProfile.zip'), 20)}
             {textField('country', t('fleets.billingProfile.country'), 100)}
-            <div className="space-y-2">
-              <Label htmlFor="billing-language">{t('fleets.billingProfile.invoiceLanguage')}</Label>
+            <FormField id="billing-language" label={t('fleets.billingProfile.invoiceLanguage')}>
               <LanguageSelect
                 id="billing-language"
                 value={form.language}
@@ -355,34 +355,32 @@ export function FleetBillingProfileCard({
                   set('language', v);
                 }}
               />
-            </div>
+            </FormField>
             {!managerMode && (
               <>
-                <div className="space-y-2">
-                  <Label htmlFor="billing-terms">{t('fleets.billingProfile.paymentTerms')}</Label>
+                <FormField
+                  id="billing-terms"
+                  label={t('fleets.billingProfile.paymentTerms')}
+                  help={t('fleets.billingProfile.paymentTermsHelp')}
+                  error={
+                    hasSubmitted && errors.paymentTerms != null ? errors.paymentTerms : undefined
+                  }
+                >
                   <Input
                     id="billing-terms"
                     inputMode="numeric"
                     value={form.paymentTerms}
                     placeholder={t('fleets.billingProfile.paymentTermsDefault')}
-                    className={
-                      hasSubmitted && errors.paymentTerms != null ? 'border-destructive' : ''
-                    }
                     onChange={(e) => {
                       set('paymentTerms', e.target.value);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t('fleets.billingProfile.paymentTermsHelp')}
-                  </p>
-                  {hasSubmitted && errors.paymentTerms != null && (
-                    <p className="text-sm text-destructive">{errors.paymentTerms}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="billing-invoice-date">
-                    {t('fleets.billingProfile.invoiceDate')}
-                  </Label>
+                </FormField>
+                <FormField
+                  id="billing-invoice-date"
+                  label={t('fleets.billingProfile.invoiceDate')}
+                  help={t('fleets.billingProfile.invoiceDateHelp')}
+                >
                   <Select
                     id="billing-invoice-date"
                     value={form.invoiceDateMode}
@@ -400,31 +398,22 @@ export function FleetBillingProfileCard({
                       {t('fleets.billingProfile.invoiceDatePeriodEnd')}
                     </option>
                   </Select>
-                  <p className="text-xs text-muted-foreground">
-                    {t('fleets.billingProfile.invoiceDateHelp')}
-                  </p>
-                </div>
+                </FormField>
               </>
             )}
           </div>
           {!managerMode && (
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="billing-auto-invoice"
-                  checked={form.autoInvoice}
-                  aria-describedby="billing-auto-invoice-help"
-                  onChange={(e) => {
-                    set('autoInvoice', e.target.checked);
-                  }}
-                />
-                <Label htmlFor="billing-auto-invoice">
-                  {t('fleets.billingProfile.autoInvoice')}
-                </Label>
-              </div>
-              <p id="billing-auto-invoice-help" className="text-xs text-muted-foreground">
-                {t('fleets.billingProfile.autoInvoiceHelp')}
-              </p>
+              <CheckboxField
+                id="billing-auto-invoice"
+                label={t('fleets.billingProfile.autoInvoice')}
+                help={t('fleets.billingProfile.autoInvoiceHelp')}
+                helpId="billing-auto-invoice-help"
+                checked={form.autoInvoice}
+                onChange={(e) => {
+                  set('autoInvoice', e.target.checked);
+                }}
+              />
             </div>
           )}
           {!managerMode && canAssign && (
@@ -467,32 +456,24 @@ export function FleetBillingProfileCard({
           </div>
         </form>
       ) : (
-        <dl className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="md:col-span-2">
-            <dt className="text-muted-foreground">{t('fleets.billingProfile.contacts')}</dt>
-            <dd className="font-medium break-all">
-              {savedContacts.length > 0
-                ? savedContacts.join(', ')
-                : t('fleets.billingProfile.noContacts')}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('fleets.billingProfile.billTo')}</dt>
-            <dd className="font-medium">
-              <div>{fleet.billingLegalName ?? fleet.name}</div>
-              {address.map((line) => (
-                <div key={line}>{line}</div>
-              ))}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('fleets.billingProfile.taxId')}</dt>
-            <dd className="font-medium">{fleet.billingTaxId ?? '-'}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">{t('fleets.billingProfile.invoiceLanguage')}</dt>
-            <dd className="font-medium">{languageLabel}</dd>
-          </div>
+        <DescriptionList layout="grid">
+          <DescriptionItem label={t('fleets.billingProfile.contacts')} span={2}>
+            {savedContacts.length > 0
+              ? savedContacts.join(', ')
+              : t('fleets.billingProfile.noContacts')}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.billingProfile.billTo')}>
+            <div>{fleet.billingLegalName ?? fleet.name}</div>
+            {address.map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.billingProfile.taxId')}>
+            {fleet.billingTaxId ?? '-'}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.billingProfile.invoiceLanguage')}>
+            {languageLabel}
+          </DescriptionItem>
           <FleetEInvoiceSummary
             buyerReference={fleet.einvoiceBuyerReference ?? null}
             endpoint={
@@ -504,50 +485,39 @@ export function FleetBillingProfileCard({
           />
           {!managerMode && (
             <>
-              <div>
-                <dt className="text-muted-foreground">{t('fleets.billingProfile.paymentTerms')}</dt>
-                <dd className="font-medium">
-                  {fleet.paymentTermsDays == null
-                    ? t('fleets.billingProfile.paymentTermsDefault')
-                    : String(fleet.paymentTermsDays)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('fleets.billingProfile.invoiceDate')}</dt>
-                <dd className="font-medium">
-                  {fleet.invoiceDateMode === 'period_end'
-                    ? t('fleets.billingProfile.invoiceDatePeriodEnd')
-                    : t('fleets.billingProfile.invoiceDateRunDate')}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('fleets.billingProfile.autoInvoice')}</dt>
-                <dd>
-                  <Badge variant={fleet.autoInvoice === true ? 'success' : 'outline'}>
-                    {fleet.autoInvoice === true ? t('fleets.billing.on') : t('fleets.billing.off')}
-                  </Badge>
-                </dd>
-              </div>
+              <DescriptionItem label={t('fleets.billingProfile.paymentTerms')}>
+                {fleet.paymentTermsDays == null
+                  ? t('fleets.billingProfile.paymentTermsDefault')
+                  : String(fleet.paymentTermsDays)}
+              </DescriptionItem>
+              <DescriptionItem label={t('fleets.billingProfile.invoiceDate')}>
+                {fleet.invoiceDateMode === 'period_end'
+                  ? t('fleets.billingProfile.invoiceDatePeriodEnd')
+                  : t('fleets.billingProfile.invoiceDateRunDate')}
+              </DescriptionItem>
+              <DescriptionItem
+                label={t('fleets.billingProfile.autoInvoice')}
+                valueClassName="font-normal"
+              >
+                <Badge variant={fleet.autoInvoice === true ? 'success' : 'outline'}>
+                  {fleet.autoInvoice === true ? t('fleets.billing.on') : t('fleets.billing.off')}
+                </Badge>
+              </DescriptionItem>
               {canAssign && (
-                <div>
-                  <dt className="text-muted-foreground">
-                    {t('invoiceTemplates.assignment.label')}
-                  </dt>
-                  <dd className="font-medium">
-                    {templateName(templates, fleet.invoiceTemplateId) ??
-                      t('invoiceTemplates.assignment.default')}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('invoiceTemplates.assignment.label')}>
+                  {templateName(templates, fleet.invoiceTemplateId) ??
+                    t('invoiceTemplates.assignment.default')}
+                </DescriptionItem>
               )}
-              <div>
-                <dt className="text-muted-foreground">{t('fleets.billing.discount.title')}</dt>
-                <dd className="font-medium" data-testid="fleet-discount-summary">
-                  {discountSummary(fleet, currency, t)}
-                </dd>
-              </div>
+              <DescriptionItem
+                label={t('fleets.billing.discount.title')}
+                valueTestId="fleet-discount-summary"
+              >
+                {discountSummary(fleet, currency, t)}
+              </DescriptionItem>
             </>
           )}
-        </dl>
+        </DescriptionList>
       )}
     </TabPanel>
   );

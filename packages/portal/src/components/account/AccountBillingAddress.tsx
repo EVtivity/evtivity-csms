@@ -13,6 +13,9 @@ import { getErrorMessage } from '@/lib/error-message';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SavedMessage } from '@/components/saved-message';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { Label } from '@/components/ui/label';
+import { SaveError } from '@/components/ui/field-error';
 
 /** The driver billing address (GET /v1/portal/auth/me `billingAddress`). */
 export interface DriverBillingAddress {
@@ -116,16 +119,14 @@ export function AccountBillingAddress(): React.JSX.Element | null {
         className="space-y-4"
         data-testid="account-billing-address"
       >
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{t('billingAddress.title')}</h3>
-          <p className="text-xs text-muted-foreground">{t('billingAddress.description')}</p>
-        </div>
+        <SectionHeading
+          title={t('billingAddress.title')}
+          description={t('billingAddress.description')}
+        />
         {showNudge && <InfoNote>{t('billingAddress.nudge')}</InfoNote>}
         {FIELDS.map(({ key, label, maxLength, autoComplete }) => (
           <div key={key} className="space-y-2">
-            <label htmlFor={`bill-${key}`} className="block text-sm font-medium leading-6">
-              {t(`billingAddress.${label}`)}
-            </label>
+            <Label htmlFor={`bill-${key}`}>{t(`billingAddress.${label}`)}</Label>
             <Input
               id={`bill-${key}`}
               value={form[key]}
@@ -146,7 +147,7 @@ export function AccountBillingAddress(): React.JSX.Element | null {
           <ButtonPendingLabel pending={saving}>{t('common.save')}</ButtonPendingLabel>
         </Button>
         {saved && <SavedMessage>{t('billingAddress.updated')}</SavedMessage>}
-        {message !== '' && <p className="text-sm text-destructive">{message}</p>}
+        {message !== '' && <SaveError>{message}</SaveError>}
       </form>
     </>
   );

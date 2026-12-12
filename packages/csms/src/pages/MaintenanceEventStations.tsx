@@ -7,10 +7,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CopyableId } from '@/components/copyable-id';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
 import { Pagination } from '@/components/ui/pagination';
 import {
@@ -23,7 +23,8 @@ import {
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
-import { stationStatusVariant, stationStatusClassName } from '@/lib/status-variants';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { StationStatusBadge } from '@/components/StationStatusBadge';
 
 /** The sort keys of `GET /v1/sites/:siteId/maintenance/events/:id/stations` (the API list sort definition in `lib/sorts/`). */
 const FANOUT_STATION_SORT_KEYS = [
@@ -138,18 +139,12 @@ export function MaintenanceEventStations(): React.JSX.Element {
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <BackButton to={`/sites/${siteId ?? ''}?tab=maintenance`} />
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl md:text-3xl font-bold">{t('maintenance.stationResults')}</h1>
-            {event != null && <Badge variant="outline">{t(STATUS_I18N_KEY[event.status])}</Badge>}
-          </div>
-          {eventId != null && <CopyableId id={eventId} />}
-        </div>
-      </div>
-
+    <DetailPage
+      backTo={`/sites/${siteId ?? ''}?tab=maintenance`}
+      title={t('maintenance.stationResults')}
+      subtitle={eventId != null && <CopyableId id={eventId} />}
+      badges={event != null && <Badge variant="outline">{t(STATUS_I18N_KEY[event.status])}</Badge>}
+    >
       {event != null && (
         <p className="text-sm text-muted-foreground">
           {formatDateTime(event.plannedStartAt, timezone)} —{' '}
@@ -159,25 +154,29 @@ export function MaintenanceEventStations(): React.JSX.Element {
       )}
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle>{t('maintenance.stationResults')}</CardTitle>
-          <Select
-            aria-label={t('maintenance.filterByPhase')}
-            className="w-auto"
-            value={phaseFilter}
-            onChange={(ev) => {
-              setPhaseFilter(ev.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">{t('maintenance.allPhases')}</option>
-            {Object.entries(PHASE_I18N_KEY).map(([phase, key]) => (
-              <option key={phase} value={phase}>
-                {t(key)}
-              </option>
-            ))}
-          </Select>
-        </CardHeader>
+        <CardHeader
+          variant="actions"
+          actionsPosition="inline"
+          title={t('maintenance.stationResults')}
+          actions={
+            <Select
+              aria-label={t('maintenance.filterByPhase')}
+              className="w-auto"
+              value={phaseFilter}
+              onChange={(ev) => {
+                setPhaseFilter(ev.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">{t('maintenance.allPhases')}</option>
+              {Object.entries(PHASE_I18N_KEY).map(([phase, key]) => (
+                <option key={phase} value={phase}>
+                  {t(key)}
+                </option>
+              ))}
+            </Select>
+          }
+        />
         <CardContent>
           <div className="overflow-x-auto">
             <Table>
@@ -205,11 +204,9 @@ export function MaintenanceEventStations(): React.JSX.Element {
               </TableHeader>
               <TableBody>
                 {rows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="text-center text-muted-foreground py-6">
-                      {t('maintenance.noStationResults')}
-                    </TableCell>
-                  </TableRow>
+                  <TableStateRow colSpan={8}>
+                    <EmptyState>{t('maintenance.noStationResults')}</EmptyState>
+                  </TableStateRow>
                 ) : (
                   rows.map((r) => (
                     <TableRow key={r.id} data-testid={`maintenance-station-row-${String(r.id)}`}>
@@ -233,12 +230,7 @@ export function MaintenanceEventStations(): React.JSX.Element {
                       </TableCell>
                       <TableCell>
                         {r.currentStatus != null ? (
-                          <Badge
-                            variant={stationStatusVariant(r.currentStatus)}
-                            className={stationStatusClassName(r.currentStatus)}
-                          >
-                            {t(`status.${r.currentStatus}`, r.currentStatus)}
-                          </Badge>
+                          <StationStatusBadge status={r.currentStatus} />
                         ) : (
                           <span className="text-muted-foreground">{t('common.na')}</span>
                         )}
@@ -255,6 +247,6 @@ export function MaintenanceEventStations(): React.JSX.Element {
           <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

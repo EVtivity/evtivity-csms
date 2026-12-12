@@ -6,10 +6,9 @@ import source from '../CaseInfoSidebar.tsx?raw';
 
 describe('Case info sidebar fields', () => {
   it('spaces every label from its dropdown like the standard form field', () => {
-    const labels = source.match(/<Label htmlFor="case-[a-z-]+">/g) ?? [];
-    const spaced =
-      source.match(/<div className="space-y-2">\s*<Label htmlFor="case-[a-z-]+">/g) ?? [];
-    expect(labels.length).toBe(4);
-    expect(spaced.length).toBe(labels.length);
+    const fields = source.match(/<FormField\s+id="case-[a-z-]+"/g) ?? [];
+    expect(fields.length).toBe(4);
+    expect(source).not.toMatch(/<FormField[^>]*\bcompact\b/);
+    expect(source).not.toMatch(/<Label htmlFor="case-/);
   });
 });

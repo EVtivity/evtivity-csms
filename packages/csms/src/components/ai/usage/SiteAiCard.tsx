@@ -8,7 +8,7 @@ import { SaveButton } from '@/components/save-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ErrorState } from '@/components/ui/content-state';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
@@ -16,6 +16,7 @@ import { aiRequestErrorText } from '../ai-error-text';
 import { UsageBar } from './UsageBar';
 import { SavedMessage } from '@/components/saved-message';
 import { AI_USAGE_KEY, useAiCostFormatter, useSiteAiUsage } from './usage-api';
+import { FieldHint, SaveError } from '@/components/ui/field-error';
 
 /** The site PATCH bound (`routes/sites.ts`). */
 const MAX_SITE_BUDGET = 1_000_000_000_000;
@@ -117,17 +118,15 @@ export function SiteAiCard({
         </div>
       )}
 
-      <div className="space-y-2">
-        <Label htmlFor="site-ai-budget" className="leading-6">
-          {t('aiUsage.siteBudget')}
-        </Label>
+      <FormField id="site-ai-budget" label={t('aiUsage.siteBudget')} as="custom">
         <Input
           id="site-ai-budget"
           type="number"
           inputMode="numeric"
           min={0}
           step={1}
-          className={hasSubmitted && invalid ? 'max-w-sm border-destructive' : 'max-w-sm'}
+          className="max-w-sm"
+          invalid={hasSubmitted && invalid}
           disabled={!canEdit}
           value={budget}
           onChange={(e) => {
@@ -135,18 +134,10 @@ export function SiteAiCard({
             patch.reset();
           }}
         />
-        <p
-          className={
-            hasSubmitted && invalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'
-          }
-        >
-          {t('aiUsage.siteBudgetHelp')}
-        </p>
-      </div>
+        <FieldHint invalid={hasSubmitted && invalid}>{t('aiUsage.siteBudgetHelp')}</FieldHint>
+      </FormField>
 
-      {patch.isError && (
-        <p className="text-sm text-destructive">{aiRequestErrorText(patch.error, t)}</p>
-      )}
+      {patch.isError && <SaveError>{aiRequestErrorText(patch.error, t)}</SaveError>}
       {canEdit && (
         <div className="flex items-center justify-end gap-4">
           {patch.isSuccess && !dirty && <SavedMessage>{t('settings.aiSaved')}</SavedMessage>}

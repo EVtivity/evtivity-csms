@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useRef, useState } from 'react';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { API_BASE_URL } from '@/lib/config';
 import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
 import { useNavigate } from 'react-router';
@@ -9,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select } from '@/components/ui/select';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { Button } from '@/components/ui/button';
 import { ClipboardList } from 'lucide-react';
@@ -20,13 +21,13 @@ import { SearchInput } from '@/components/search-input';
 import { TokensTable, TOKENS_COLUMNS, TOKEN_SORT_KEYS, type Token } from '@/components/TokensTable';
 import { useListSort } from '@/hooks/use-list-sort';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { getErrorMessage } from '@/lib/error-message';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
+import { SaveError } from '@/components/ui/field-error';
 
 interface TokenImportRow {
   idToken: string;
@@ -45,7 +46,8 @@ export function Tokens(): React.JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [filterType, setFilterType] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
-  const canReadDrivers = useHasPermission('drivers:read');
+  // The page needs tokens:read; import and new cards need tokens:write, as their routes.
+  const canWrite = useHasPermission('tokens:write');
   const listSort = useListSort(TOKEN_SORT_KEYS);
 
   const { data: filterOptions } = useQuery({
@@ -138,13 +140,11 @@ export function Tokens(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('tokens.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('tokens.subtitle')}</p>
-        </div>
-        <div className="flex flex-col gap-2 *:w-full sm:flex-row sm:flex-wrap sm:items-center sm:gap-2 sm:*:w-auto">
-          {canReadDrivers && (
+      <ListPageHeader
+        title={t('tokens.title')}
+        subtitle={t('tokens.subtitle')}
+        actions={
+          <>
             <Button
               variant="outline"
               onClick={() => {
@@ -154,34 +154,37 @@ export function Tokens(): React.JSX.Element {
               <ClipboardList className="h-4 w-4 mr-2" />
               {t('tokens.authorizeLog')}
             </Button>
-          )}
-          <ImportButton
-            label={importMutation.isPending ? t('tokens.importing') : t('tokens.importCsv')}
-            onClick={() => {
-              fileInputRef.current?.click();
-            }}
-            disabled={importMutation.isPending}
-          />
-          <ExportButton label={t('tokens.exportCsv')} onClick={handleExport} />
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            onChange={handleImportFile}
-          />
-          <CreateButton
-            label={t('tokens.addToken')}
-            onClick={() => {
-              void navigate('/tokens/new');
-            }}
-          />
-        </div>
-      </div>
+            {canWrite && (
+              <ImportButton
+                label={t('tokens.importCsv')}
+                pending={importMutation.isPending}
+                onClick={() => {
+                  fileInputRef.current?.click();
+                }}
+                disabled={importMutation.isPending}
+              />
+            )}
+            <ExportButton label={t('tokens.exportCsv')} onClick={handleExport} />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv"
+              className="hidden"
+              onChange={handleImportFile}
+            />
+            {canWrite && (
+              <CreateButton
+                label={t('tokens.addToken')}
+                onClick={() => {
+                  void navigate('/tokens/new');
+                }}
+              />
+            )}
+          </>
+        }
+      />
 
-      {importMutation.isError && (
-        <p className="text-sm text-destructive">{getErrorMessage(importMutation.error, t)}</p>
-      )}
+      {importMutation.isError && <SaveError error={importMutation.error} />}
 
       {importMutation.isSuccess && (
         <div className="rounded-md border p-3 text-sm">
@@ -212,8 +215,7 @@ export function Tokens(): React.JSX.Element {
         );
         const filters = (
           <>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('tokens.type')}</Label>
+            <FormField id="field-tokens-type" label={t('tokens.type')} as="custom">
               <Select
                 aria-label={t('tokens.type')}
                 value={filterType}
@@ -228,9 +230,8 @@ export function Tokens(): React.JSX.Element {
                   </option>
                 ))}
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('common.status')}</Label>
+            </FormField>
+            <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
                 value={filterStatus}
@@ -242,7 +243,7 @@ export function Tokens(): React.JSX.Element {
                 <option value="active">{t('common.active')}</option>
                 <option value="inactive">{t('common.inactive')}</option>
               </Select>
-            </div>
+            </FormField>
           </>
         );
         const activeFilterCount = (filterType !== '' ? 1 : 0) + (filterStatus !== '' ? 1 : 0);
@@ -257,29 +258,18 @@ export function Tokens(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 md:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setFilterType('');
-                    setFilterStatus('');
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-                {columnsToggle}
-              </div>
-              <div className="hidden items-end gap-4 md:flex">
-                <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-3">
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('tokens.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-                {columnsToggle}
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('tokens.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setFilterType('');
+                  setFilterStatus('');
+                }}
+                columns={columnsToggle}
+                gridClassName="md:grid-cols-3"
+              />
             </CardContent>
           </Card>
         );

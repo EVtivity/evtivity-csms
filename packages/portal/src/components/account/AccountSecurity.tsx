@@ -27,8 +27,12 @@ import type { PasswordRule } from '@evtivity/lib/password-policy';
 import { MFA_STATUS_KEY, PASSKEYS_KEY, type PortalMfaStatus } from '@/lib/mfa-status';
 import { AccountRecoveryCodes } from './AccountRecoveryCodes';
 import { AccountPasskeys } from './AccountPasskeys';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { RecoveryCodesDisplay } from './RecoveryCodesDisplay';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 function methodLabelKey(method: string | null): string {
   if (method === 'totp') return 'profile.mfaMethodTotp';
@@ -239,21 +243,16 @@ export function AccountSecurity(): React.JSX.Element {
     <div className="space-y-6">
       {/* Password change */}
       <form onSubmit={(e) => void handlePasswordChange(e)} noValidate className="space-y-4">
-        <h3 className="text-sm font-semibold">{t('profile.changePassword')}</h3>
+        <SectionHeading title={t('profile.changePassword')} />
         {passwordChanged && (
-          <p className="text-sm text-success" role="status">
-            {t('profile.passwordChanged')}
-          </p>
+          <StatusMessage tone="success">{t('profile.passwordChanged')}</StatusMessage>
         )}
-        {passwordError !== '' && (
-          <p className="text-sm text-destructive" role="alert">
-            {passwordError}
-          </p>
-        )}
-        <div className="space-y-2">
-          <label htmlFor="secCurrentPw" className="block text-sm font-medium leading-6">
-            {t('profile.currentPassword')}
-          </label>
+        {passwordError !== '' && <SaveError>{passwordError}</SaveError>}
+        <FormField
+          id="secCurrentPw"
+          label={t('profile.currentPassword')}
+          error={hasSubmittedPassword && passwordErrors.currentPassword}
+        >
           <PasswordInput
             id="secCurrentPw"
             value={currentPassword}
@@ -261,18 +260,9 @@ export function AccountSecurity(): React.JSX.Element {
               setCurrentPassword(e.target.value);
               setPasswordChanged(false);
             }}
-            className={
-              hasSubmittedPassword && passwordErrors.currentPassword ? 'border-destructive' : ''
-            }
           />
-          {hasSubmittedPassword && passwordErrors.currentPassword && (
-            <p className="text-sm text-destructive">{passwordErrors.currentPassword}</p>
-          )}
-        </div>
-        <div className="space-y-2">
-          <label htmlFor="secNewPw" className="block text-sm font-medium leading-6">
-            {t('profile.newPassword')}
-          </label>
+        </FormField>
+        <FormField id="secNewPw" label={t('profile.newPassword')} as="custom">
           <PasswordInput
             id="secNewPw"
             value={newPassword}
@@ -287,14 +277,10 @@ export function AccountSecurity(): React.JSX.Element {
               setServerMissing(null);
               setPasswordChanged(false);
             }}
-            className={
-              hasSubmittedPassword && passwordErrors.newPassword ? 'border-destructive' : ''
-            }
+            invalid={hasSubmittedPassword && passwordErrors.newPassword != null}
           />
           {hasSubmittedPassword && passwordErrors.newPassword && (
-            <p id="sec-new-password-error" className="text-sm text-destructive">
-              {passwordErrors.newPassword}
-            </p>
+            <FieldError id="sec-new-password-error">{passwordErrors.newPassword}</FieldError>
           )}
           <PasswordRequirements
             policy={passwordPolicy}
@@ -303,21 +289,18 @@ export function AccountSecurity(): React.JSX.Element {
             password={newPassword}
             showUnmet={hasSubmittedPassword}
           />
-        </div>
+        </FormField>
         <Button type="submit" className="relative w-full" disabled={passwordLoading}>
-          {passwordLoading && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </span>
-          )}
-          <span className={passwordLoading ? 'invisible' : ''}>{t('profile.changePassword')}</span>
+          <ButtonPendingLabel pending={passwordLoading}>
+            {t('profile.changePassword')}
+          </ButtonPendingLabel>
         </Button>
       </form>
 
       {/* MFA */}
       {mfaStatus == null && mfaLoadFailed && (
         <div className="flex flex-col items-center gap-3" data-testid="mfa-load-error">
-          <p className="text-center text-sm text-destructive">{t('profile.mfaLoadError')}</p>
+          <FieldError align="center">{t('profile.mfaLoadError')}</FieldError>
           <Button
             type="button"
             variant="outline"
@@ -331,12 +314,8 @@ export function AccountSecurity(): React.JSX.Element {
       )}
       {mfaStatus != null && (mfaEnabled || passkeysOnly || availableMethods.length > 0) && (
         <div className="space-y-4">
-          <h3 className="text-sm font-semibold">{t('profile.mfaSecurity')}</h3>
-          {mfaMsg !== '' && (
-            <p className="text-sm text-destructive" role="alert">
-              {mfaMsg}
-            </p>
-          )}
+          <SectionHeading title={t('profile.mfaSecurity')} />
+          {mfaMsg !== '' && <SaveError>{mfaMsg}</SaveError>}
 
           {newRecoveryCodes != null ? (
             <RecoveryCodesDisplay
@@ -397,11 +376,7 @@ export function AccountSecurity(): React.JSX.Element {
                       rejection={disableRejection}
                       showMissing={disableSubmitted}
                     />
-                    {disableError !== '' && (
-                      <p className="text-sm text-destructive" role="alert">
-                        {disableError}
-                      </p>
-                    )}
+                    {disableError !== '' && <SaveError>{disableError}</SaveError>}
                   </ConfirmDialog>
                 </>
               )}
@@ -448,10 +423,7 @@ export function AccountSecurity(): React.JSX.Element {
                 )}
                 {availableMethods.length > 0 && (
                   <>
-                    <div className="space-y-2">
-                      <label htmlFor="secMfaMethod" className="block text-sm font-medium leading-6">
-                        {t('profile.mfaSelectMethod')}
-                      </label>
+                    <FormField id="secMfaMethod" label={t('profile.mfaSelectMethod')}>
                       <Select
                         id="secMfaMethod"
                         value={selectedMfaMethod}
@@ -465,14 +437,11 @@ export function AccountSecurity(): React.JSX.Element {
                           </option>
                         ))}
                       </Select>
-                    </div>
+                    </FormField>
                     <Button type="submit" className="relative w-full" disabled={mfaLoading}>
-                      {mfaLoading && (
-                        <span className="absolute inset-0 flex items-center justify-center">
-                          <ButtonSpinner />
-                        </span>
-                      )}
-                      <span className={mfaLoading ? 'invisible' : ''}>{t('profile.mfaSetUp')}</span>
+                      <ButtonPendingLabel pending={mfaLoading}>
+                        {t('profile.mfaSetUp')}
+                      </ButtonPendingLabel>
                     </Button>
                   </>
                 )}
@@ -510,10 +479,7 @@ export function AccountSecurity(): React.JSX.Element {
                   )}
                 </div>
               )}
-              <div className="space-y-2">
-                <label htmlFor="secMfaCode" className="block text-sm font-medium leading-6">
-                  {t('profile.mfaEnterCode')}
-                </label>
+              <FormField id="secMfaCode" label={t('profile.mfaEnterCode')} as="custom">
                 <Input
                   id="secMfaCode"
                   value={mfaCode}
@@ -526,21 +492,16 @@ export function AccountSecurity(): React.JSX.Element {
                   aria-describedby={
                     hasSubmittedMfa && mfaErrors.mfaCode ? 'sec-mfa-code-error' : undefined
                   }
-                  className={hasSubmittedMfa && mfaErrors.mfaCode ? 'border-destructive' : ''}
+                  invalid={hasSubmittedMfa && mfaErrors.mfaCode != null}
                 />
                 {hasSubmittedMfa && mfaErrors.mfaCode && (
-                  <p id="sec-mfa-code-error" className="text-sm text-destructive">
-                    {mfaErrors.mfaCode}
-                  </p>
+                  <FieldError id="sec-mfa-code-error">{mfaErrors.mfaCode}</FieldError>
                 )}
-              </div>
+              </FormField>
               <Button type="submit" className="relative w-full" disabled={mfaLoading}>
-                {mfaLoading && (
-                  <span className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </span>
-                )}
-                <span className={mfaLoading ? 'invisible' : ''}>{t('profile.mfaVerify')}</span>
+                <ButtonPendingLabel pending={mfaLoading}>
+                  {t('profile.mfaVerify')}
+                </ButtonPendingLabel>
               </Button>
             </form>
           )}

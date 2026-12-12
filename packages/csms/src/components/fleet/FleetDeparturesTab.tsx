@@ -13,7 +13,6 @@ import { Info, X } from 'lucide-react';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { CreateButton } from '@/components/create-button';
 import { ImportButton } from '@/components/import-button';
@@ -58,6 +57,7 @@ import {
 } from './departure-types';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * The sort keys of `GET /v1/fleets/:id/departure-schedules` (`departureScheduleListSort` in
@@ -221,8 +221,11 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
             <AlertDescription>{t('fleets.departures.notPlannedNotice')}</AlertDescription>
           </Alert>
         )}
-        <div className="grid gap-2 sm:max-w-xs">
-          <Label htmlFor="departure-status-filter">{t('fleets.departures.statusFilter')}</Label>
+        <FormField
+          id="departure-status-filter"
+          label={t('fleets.departures.statusFilter')}
+          className="sm:max-w-xs"
+        >
           <Select
             id="departure-status-filter"
             value={listFilter.status}
@@ -237,7 +240,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>

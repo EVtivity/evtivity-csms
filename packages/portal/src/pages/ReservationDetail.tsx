@@ -1,14 +1,16 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PageHeader } from '@/components/PageHeader';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { CopyableId } from '@/components/copyable-id';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorCard } from '@/components/ui/error-card';
@@ -25,6 +27,7 @@ import {
 import type { ReservationFee } from '@/lib/reservation-fee';
 import { useDriverTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 interface ReservationDetailData {
   id: string;
@@ -69,7 +72,6 @@ function statusVariant(
 export function ReservationDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const timezone = useDriverTimezone();
   const queryClient = useQueryClient();
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -123,25 +125,14 @@ export function ReservationDetail(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t('common.back')}
-          onClick={() => {
-            void navigate(-1);
-          }}
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <div className="flex-1">
-          <h1 className="text-xl font-bold">{t('reservationDetail.title')}</h1>
-          <CopyableId id={reservation.id} />
-        </div>
+      <PageHeader
+        title={t('reservationDetail.title')}
+        subtitle={<CopyableId id={reservation.id} />}
+      >
         <Badge variant={statusVariant(reservation.status)}>
           {t(`reservations.${reservation.status}`)}
         </Badge>
-      </div>
+      </PageHeader>
 
       <Card>
         <CardHeader>
@@ -165,21 +156,20 @@ export function ReservationDetail(): React.JSX.Element {
         <CardHeader>
           <CardTitle className="text-sm">{t('reservationDetail.schedule')}</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
-          {reservation.startsAt != null && (
-            <Row
-              label={t('reservations.startsAt')}
-              value={formatDate(reservation.startsAt, timezone)}
-            />
-          )}
-          <Row
-            label={t('reservations.expiresAt')}
-            value={formatDate(reservation.expiresAt, timezone)}
-          />
-          <Row
-            label={t('reservationDetail.createdAt')}
-            value={formatDate(reservation.createdAt, timezone)}
-          />
+        <CardContent>
+          <DescriptionList>
+            {reservation.startsAt != null && (
+              <DescriptionItem label={t('reservations.startsAt')}>
+                {formatDate(reservation.startsAt, timezone)}
+              </DescriptionItem>
+            )}
+            <DescriptionItem label={t('reservations.expiresAt')}>
+              {formatDate(reservation.expiresAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservationDetail.createdAt')}>
+              {formatDate(reservation.createdAt, timezone)}
+            </DescriptionItem>
+          </DescriptionList>
         </CardContent>
       </Card>
 
@@ -220,12 +210,7 @@ export function ReservationDetail(): React.JSX.Element {
       )}
 
       {reservation.status === 'used' && reservation.sessionId != null && (
-        <Card
-          className="cursor-pointer hover:shadow-md transition-shadow"
-          onClick={() => {
-            void navigate(`/sessions/${reservation.sessionId ?? ''}`);
-          }}
-        >
+        <LinkCard hover="shadow" to={`/sessions/${reservation.sessionId}`}>
           <CardContent className="flex items-center justify-between p-4">
             <div>
               <p className="text-sm font-medium">{t('reservationDetail.viewSession')}</p>
@@ -235,7 +220,7 @@ export function ReservationDetail(): React.JSX.Element {
             </div>
             <ChevronRight className="h-5 w-5 text-muted-foreground" />
           </CardContent>
-        </Card>
+        </LinkCard>
       )}
 
       {canCancel && (
@@ -282,15 +267,6 @@ export function ReservationDetail(): React.JSX.Element {
           return false;
         }}
       />
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }): React.JSX.Element {
-  return (
-    <div className="flex justify-between text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
     </div>
   );
 }

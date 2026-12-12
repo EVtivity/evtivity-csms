@@ -7,6 +7,7 @@ import {
   createBuildScheduler,
   isBuildInput,
   tscBuildArgs,
+  tscBuildEnv,
   tsxWatchArgs,
 } from '../../../../scripts/lib/dev-live.mjs';
 
@@ -41,7 +42,20 @@ describe('dev live mode', () => {
     );
     expect(args.at(-1)).toBe('packages/ocpp/src/start.ts');
     expect(args[args.indexOf('--exclude') + 1]).toBe('**/dist/**');
-    expect(tscBuildArgs(['packages/lib'])).toEqual(['-b', '--preserveWatchOutput', 'packages/lib']);
+    expect(tscBuildArgs(['packages/lib'])).toEqual([
+      '-b',
+      '--preserveWatchOutput',
+      '--builders',
+      '1',
+      '--checkers',
+      '1',
+      'packages/lib',
+    ]);
+  });
+
+  it('bounds the live tsc build at a 1 GiB Go memory limit unless one is set', () => {
+    expect(tscBuildEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin', GOMEMLIMIT: '1GiB' });
+    expect(tscBuildEnv({ GOMEMLIMIT: '512MiB' }).GOMEMLIMIT).toBe('512MiB');
   });
 
   it('runs one build for a burst of changes and stamps it once', async () => {

@@ -609,6 +609,7 @@ const RECORD_PERMISSIONS = [
   'sites:read',
   'reservations:read',
   'drivers:read',
+  'tokens:read',
 ];
 
 async function renderDetail(kind: InsightKind, overrides: Partial<AiInsightView> = {}) {
@@ -676,11 +677,17 @@ describe('insight record links (Details card)', () => {
     },
   );
 
-  it('each permission gates only its own records: drivers:read opens the token and the driver', async () => {
+  it('each permission gates only its own records: drivers:read the driver, tokens:read the token', async () => {
     perms.add('drivers:read');
     await renderDetail('authorization_refused');
-    expect(screen.getByTestId('ai-insight-record-token').tagName).toBe('A');
+    expect(screen.getByTestId('ai-insight-record-token').tagName).toBe('SPAN');
     expect(screen.getByTestId('ai-insight-record-driver').tagName).toBe('A');
+    cleanup();
+    perms.delete('drivers:read');
+    perms.add('tokens:read');
+    await renderDetail('authorization_refused');
+    expect(screen.getByTestId('ai-insight-record-token').tagName).toBe('A');
+    expect(screen.getByTestId('ai-insight-record-driver').tagName).toBe('SPAN');
     expect(screen.getByTestId('ai-insight-record-station').tagName).toBe('SPAN');
     expect(screen.getByTestId('ai-insight-record-site').tagName).toBe('SPAN');
   });

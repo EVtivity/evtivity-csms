@@ -8,7 +8,6 @@ import { RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Table,
@@ -31,6 +30,7 @@ import { cdrPushStatusVariant } from '@/lib/status-variants';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { formatMajorAmount, formatNumber } from '@/lib/formatting';
+import { FormField } from '@/components/ui/form-field';
 
 interface CdrEntry {
   id: number;
@@ -240,8 +240,7 @@ export function RoamingCdrs(): React.JSX.Element {
         }}
       >
         {needsReason && (
-          <div className="space-y-2">
-            <Label htmlFor="cdr-reason">{t('roaming.cdrs.reason')}</Label>
+          <FormField id="cdr-reason" label={t('roaming.cdrs.reason')}>
             <Textarea
               id="cdr-reason"
               value={reason}
@@ -250,7 +249,7 @@ export function RoamingCdrs(): React.JSX.Element {
                 setReason(e.target.value);
               }}
             />
-          </div>
+          </FormField>
         )}
       </ConfirmDialog>
     </div>

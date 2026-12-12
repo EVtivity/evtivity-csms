@@ -14,7 +14,7 @@ import {
   type SessionSortKey,
 } from '@/components/SessionsTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { api } from '@/lib/api';
 
 export interface StationSessionsTabProps {
@@ -66,38 +66,27 @@ export function StationSessionsTab({
       title={t('sessions.title')}
       actions={
         <>
-          <Select
-            aria-label={t('common.filterByStatus')}
-            value={sessionsStatus}
-            onChange={(e) => {
-              setSessionsStatus(e.target.value);
-              setSessionsPage(1);
-            }}
-            className="hidden sm:w-44 md:block"
-          >
-            <option value="">{t('sessions.allStatuses')}</option>
-            <option value="active">{t('status.active')}</option>
-            <option value="idling">{t('status.idle')}</option>
-            <option value="completed">{t('status.completed')}</option>
-            <option value="faulted">{t('status.faulted')}</option>
-          </Select>
-          <FilterPopover className="md:hidden" activeCount={sessionsStatus ? 1 : 0}>
-            <Select
-              aria-label={t('common.filterByStatus')}
-              value={sessionsStatus}
-              onChange={(e) => {
-                setSessionsStatus(e.target.value);
-                setSessionsPage(1);
-              }}
-              className="sm:w-44"
-            >
-              <option value="">{t('sessions.allStatuses')}</option>
-              <option value="active">{t('status.active')}</option>
-              <option value="idling">{t('status.idle')}</option>
-              <option value="completed">{t('status.completed')}</option>
-              <option value="faulted">{t('status.faulted')}</option>
-            </Select>
-          </FilterPopover>
+          <ListFilterBar
+            layout="inline"
+            filters={
+              <Select
+                aria-label={t('common.filterByStatus')}
+                value={sessionsStatus}
+                onChange={(e) => {
+                  setSessionsStatus(e.target.value);
+                  setSessionsPage(1);
+                }}
+                className="sm:w-44"
+              >
+                <option value="">{t('sessions.allStatuses')}</option>
+                <option value="active">{t('status.active')}</option>
+                <option value="idling">{t('status.idle')}</option>
+                <option value="completed">{t('status.completed')}</option>
+                <option value="faulted">{t('status.faulted')}</option>
+              </Select>
+            }
+            activeCount={sessionsStatus ? 1 : 0}
+          />
         </>
       }
     >

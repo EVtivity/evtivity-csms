@@ -436,6 +436,23 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   markInvoicePaid: N,
   sendInvoice: N,
   voidInvoice: N,
+  // Finance figures (read only)
+  getFinanceOutstandingByAge: R,
+  getFinanceRevenue: R,
+  getFinanceSummary: R,
+  listFinancePayments: R,
+  listFinancePaymentsToAssign: R,
+  listFinanceRefunds: R,
+  // Received Payments: the ledger is read only through the assistant; money never moves through it.
+  allocateReceivedPayment: N,
+  getReceivedPayment: R,
+  getReceivedPaymentNeighbors: N,
+  listInvoicePayments: R,
+  listReceivedPayments: R,
+  recordReceivedPayment: N,
+  recordReceivedPaymentRefund: N,
+  releaseReceivedPaymentAllocation: N,
+  reverseReceivedPayment: N,
   // Load Management
   assignStationCircuit: W,
   // Panel and circuit ratings and phase topology (breaker amps, voltage,
@@ -1526,6 +1543,17 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   // Invoices
   getInvoice: false,
   listInvoices: false,
+  // Finance figures
+  getFinanceOutstandingByAge: false,
+  getFinanceRevenue: false,
+  getFinanceSummary: false,
+  listFinancePayments: false,
+  listFinancePaymentsToAssign: false,
+  listFinanceRefunds: false,
+  // Received Payments
+  getReceivedPayment: false,
+  listInvoicePayments: false,
+  listReceivedPayments: false,
   // Load Management
   assignStationCircuit: false,
   getPanel: true,

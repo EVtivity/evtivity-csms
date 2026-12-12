@@ -4,7 +4,6 @@
 import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { LoadingLogo } from '@/components/loading-logo';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
@@ -12,6 +11,7 @@ import type { ListSort } from '@/hooks/use-list-sort';
 import { providerName, stateBadgeVariant, type SimState } from '@/components/sim/sim-connectivity';
 import type { ColumnMeta, ColumnVisibility } from '@/lib/column-visibility';
 import { formatDate, formatDateTime } from '@/lib/timezone';
+import { ErrorState, TableStateRow, EmptyState } from '@/components/ui/content-state';
 
 /** One SIM of `GET /v1/sims`: the fields the list shows. */
 export interface SimListItem {
@@ -198,14 +198,9 @@ export function SimsTable({
             </TableRow>
           )}
           {isError && !isLoading && (
-            <TableRow>
-              <TableCell colSpan={colCount} className="text-center">
-                <span className="text-destructive">{t('common.loadError')}</span>
-                <Button variant="outline" size="sm" className="ml-3" onClick={onRetry}>
-                  {t('common.retry')}
-                </Button>
-              </TableCell>
-            </TableRow>
+            <TableStateRow colSpan={colCount}>
+              <ErrorState onRetry={onRetry} />
+            </TableStateRow>
           )}
           {sims?.map((sim) => {
             const fetchedAt = simLastFetchedAt(sim);
@@ -297,11 +292,9 @@ export function SimsTable({
             );
           })}
           {!isError && sims?.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={colCount} className="text-center text-muted-foreground">
-                {t('sims.noSims')}
-              </TableCell>
-            </TableRow>
+            <TableStateRow colSpan={colCount}>
+              <EmptyState>{t('sims.noSims')}</EmptyState>
+            </TableStateRow>
           )}
         </TableBody>
       </Table>

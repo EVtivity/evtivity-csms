@@ -4,7 +4,7 @@
 import type { FastifyRequest } from 'fastify';
 import type { Permission } from '@evtivity/lib';
 import type { AuditEntityType } from '@evtivity/database';
-import { requestHasPermission } from '../middleware/rbac.js';
+import { requestHasPermission, requestReachesStationData } from '../middleware/rbac.js';
 
 /**
  * The read permission an audit entity type needs on top of `audit:read`:
@@ -19,9 +19,10 @@ export const AUDIT_READ_PERMISSION: Readonly<Partial<Record<AuditEntityType, Per
   role: 'users:read',
   api_key: 'users:read',
   payment: 'payments:read',
-  invoice: 'payments:read',
+  invoice: 'invoices:read',
+  received_payment: 'payments:read',
   driver: 'drivers:read',
-  token: 'drivers:read',
+  token: 'tokens:read',
   // Fleet billing rows hold the credit limit
   // and billing mode (payments:read on the fleet routes), vehicle rows the VIN
   // and Autocharge ids (drivers:read), schedule rows the recipients.
@@ -86,9 +87,23 @@ export async function hideSiteRowDrivers<
 }
 
 /**
+ * Audit entity types whose history is station side data with no read permission of
+ * their own: refused to a role whose ceiling holds no station data (the Finance
+ * Manager), as its station reports are; every other caller follows `audit:read`.
+ */
+export const STATION_SIDE_AUDIT_TYPES: readonly AuditEntityType[] = [
+  'site',
+  'station',
+  'station_image',
+  'local_auth_list',
+  'event_alert_rule',
+];
+
+/**
  * The audit entity types of `types` the request may read: each needs its
  * resource read permission (`requestHasPermission`, so an API key's scope
- * applies). Answered with one permission check per distinct permission.
+ * applies) and, for a station side type, a role ceiling that reaches station
+ * data. Answered with one permission check per distinct permission.
  */
 export async function readableAuditTypes(
   request: FastifyRequest,
@@ -101,7 +116,11 @@ export async function readableAuditTypes(
       held.set(permission, await requestHasPermission(request, permission));
     }),
   );
+  const stationSide = types.some((t) => STATION_SIDE_AUDIT_TYPES.includes(t))
+    ? await requestReachesStationData(request)
+    : true;
   return types.filter((t) => {
+    if (!stationSide && STATION_SIDE_AUDIT_TYPES.includes(t)) return false;
     const permission = AUDIT_READ_PERMISSION[t];
     return permission == null || held.get(permission) === true;
   });

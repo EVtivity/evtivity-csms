@@ -38,6 +38,9 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { CHARGER_PLACEMENT_LABEL, SITE_TYPE_LABEL } from '@/components/site/site-type';
 import { cn } from '@/lib/utils';
+import { Card } from '@/components/ui/card';
+import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const L = LAYOUT_GRID_LIMITS;
 
@@ -174,8 +177,9 @@ export function LayoutSettingsPanel({
   const id = (name: string): string => `layout-settings-${name}`;
 
   return (
-    <section
-      className="mb-3 space-y-4 rounded-lg border bg-card p-4"
+    <Card
+      role="region"
+      className="mb-3 space-y-4 p-4"
       aria-labelledby={id('title')}
       data-testid="layout-settings-panel"
     >
@@ -231,15 +235,19 @@ export function LayoutSettingsPanel({
                   setCountField(field, e.target.value);
                 }}
               />
-              <p className={invalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+              <FieldHint invalid={invalid}>
                 {t('sites.layoutSettings.range', { min: limit.min, max: limit.max, unit: '' })}
-              </p>
+              </FieldHint>
             </div>
           );
         })}
         {(siteType === 'parking_lot' || siteType === 'depot') && (
-          <div className="space-y-1.5">
-            <Label htmlFor={id('facing')}>{t('sites.layoutSettings.facingDeg')}</Label>
+          <FormField
+            id={id('facing')}
+            label={t('sites.layoutSettings.facingDeg')}
+            help={t('sites.layoutSettings.facingHint')}
+            compact
+          >
             <Select
               id={id('facing')}
               value={String(settings.facingDeg)}
@@ -253,12 +261,16 @@ export function LayoutSettingsPanel({
                 </option>
               ))}
             </Select>
-            <p className="text-xs text-muted-foreground">{t('sites.layoutSettings.facingHint')}</p>
-          </div>
+          </FormField>
         )}
         {siteType === 'office_retail' && (
-          <div className="col-span-2 space-y-1.5 sm:col-span-2">
-            <Label htmlFor={id('mounting')}>{t('sites.layoutSettings.mounting')}</Label>
+          <FormField
+            id={id('mounting')}
+            label={t('sites.layoutSettings.mounting')}
+            help={t(MOUNTING_HINT[mounting])}
+            compact
+            className="col-span-2 sm:col-span-2"
+          >
             <Select
               id={id('mounting')}
               value={mounting}
@@ -272,28 +284,22 @@ export function LayoutSettingsPanel({
                 </option>
               ))}
             </Select>
-            <p className="text-xs text-muted-foreground">{t(MOUNTING_HINT[mounting])}</p>
-          </div>
+          </FormField>
         )}
       </div>
       {siteType === 'office_retail' && (
         <p className="text-xs text-muted-foreground">{t('sites.layoutSettings.chargersHint')}</p>
       )}
       {siteType === 'curbside' && (
-        <p className={sidesEmpty ? 'text-sm text-destructive' : 'text-xs text-muted-foreground'}>
-          {t('sites.layoutSettings.sidesHint')}
-        </p>
+        <FieldHint invalid={sidesEmpty}>{t('sites.layoutSettings.sidesHint')}</FieldHint>
       )}
       {siteType === 'depot' && (
-        <p
-          className={sidesEmpty ? 'text-sm text-destructive' : 'text-xs text-muted-foreground'}
-          data-testid="layout-settings-depot-hint"
-        >
+        <FieldHint invalid={sidesEmpty} data-testid="layout-settings-depot-hint">
           {t('sites.layoutSettings.depotHint')}
-        </p>
+        </FieldHint>
       )}
       {capacity < stationCount && (
-        <p className="text-sm text-destructive" role="alert">
+        <SaveError>
           {siteType === 'parking_lot'
             ? t('sites.layoutSettings.tooSmall', { spots: capacity, stations: stationCount })
             : siteType === 'depot'
@@ -305,7 +311,7 @@ export function LayoutSettingsPanel({
                   spots: capacity,
                   stations: stationCount,
                 })}
-        </p>
+        </SaveError>
       )}
       {showsTransformers(settings) && (
         <p className="text-xs text-muted-foreground" data-testid="layout-power-equipment-note">
@@ -322,6 +328,6 @@ export function LayoutSettingsPanel({
           />
         </p>
       )}
-    </section>
+    </Card>
   );
 }

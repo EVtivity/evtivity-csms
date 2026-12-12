@@ -124,7 +124,7 @@ describe('PanelTree stations on a circuit', () => {
     iconBefore('Circuit 1', 'circuit');
     iconBefore('CS-ON', 'station', true);
     iconBefore('HVAC', 'unmanaged');
-    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.unmanagedStations' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'loadManagement.unmanagedStations' }));
     iconBefore('CS-OFF', 'station');
   });
 
@@ -143,7 +143,7 @@ describe('PanelTree stations on a circuit', () => {
   it('lists stations not on a circuit in the Unmanaged view, without row controls', () => {
     renderTree();
     expect(screen.queryByText('CS-OFF')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.unmanagedStations' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'loadManagement.unmanagedStations' }));
     expect(screen.getByText('CS-OFF')).toBeTruthy();
     expect(screen.queryByTestId('circuit-station-CS-OFF')).toBeNull();
   });
@@ -202,7 +202,7 @@ describe('PanelTree stations on a circuit', () => {
   it('selects a station that is not on a circuit', () => {
     const onSelect = vi.fn();
     renderTree({}, onSelect);
-    fireEvent.click(screen.getByRole('button', { name: 'loadManagement.unmanagedStations' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'loadManagement.unmanagedStations' }));
     fireEvent.click(screen.getByText('CS-OFF'));
     expect(onSelect).toHaveBeenCalledWith({ kind: 'station', id: 'sta_off' });
   });

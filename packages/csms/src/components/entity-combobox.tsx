@@ -28,8 +28,10 @@ export interface EntityComboboxProps<T extends { id: string }> {
   onChange: (id: string, item: T | null) => void;
   placeholder: string;
   'aria-label'?: string | undefined;
+  /** Ids of the help and error lines that describe the field (`FormField` passes them). */
+  'aria-describedby'?: string | undefined;
   /** Items left out of the results (those already picked). */
-  excludeIds?: readonly string[] | undefined;
+  excludeIds?: readonly string[] | ReadonlySet<string> | undefined;
   className?: string | undefined;
 }
 
@@ -38,12 +40,22 @@ interface EntityComboboxConfig<T extends { id: string }> {
   queryKey: string;
   /** The list route, such as `/v1/sites`; it must accept `search`, `page` and `limit`. */
   listPath: string;
+  /** `page` (default): the route answers `{ data, total }`; `array`: a bare list (a search route). */
+  listResponse?: 'page' | 'array' | undefined;
   /** Extra list filters (a site scope). */
   listParams?: Record<string, string> | undefined;
-  /** The detail route of one id, such as `/v1/sites/<id>`. */
-  itemPath: (id: string) => string;
+  /**
+   * The detail route of one id, such as `/v1/sites/<id>`. Without it the picked
+   * field shows `valueLabel` (a list with no detail route, such as fleet members).
+   */
+  itemPath?: ((id: string) => string) | undefined;
   getLabel: (item: T) => string;
   renderItem?: ((item: T) => React.ReactNode) | undefined;
+  /**
+   * The accessible name of the picked field when it differs from the search
+   * field's; null leaves it to the field's `Label`.
+   */
+  pickedAriaLabel?: string | null | undefined;
 }
 
 /**
@@ -62,6 +74,7 @@ export function EntityCombobox<T extends { id: string }>({
   onChange,
   placeholder,
   'aria-label': ariaLabel,
+  'aria-describedby': describedBy,
   excludeIds,
   className,
   queryKey,
@@ -70,6 +83,8 @@ export function EntityCombobox<T extends { id: string }>({
   itemPath,
   getLabel,
   renderItem,
+  pickedAriaLabel,
+  listResponse = 'page',
 }: EntityComboboxProps<T> & EntityComboboxConfig<T>): React.JSX.Element {
   const { t } = useTranslation();
   const [input, setInput] = useState('');
@@ -84,14 +99,17 @@ export function EntityCombobox<T extends { id: string }>({
 
   const results = useQuery({
     queryKey: [queryKey, 'combobox', listUrl],
-    queryFn: () => api.get<{ data: T[]; total: number }>(listUrl),
+    queryFn: async () =>
+      listResponse === 'array'
+        ? { data: await api.get<T[]>(listUrl) }
+        : api.get<{ data: T[] }>(listUrl),
     enabled: value === '' && disabled !== true,
   });
 
-  const needsName = value !== '' && (valueLabel == null || valueLabel === '');
+  const needsName = itemPath != null && value !== '' && (valueLabel == null || valueLabel === '');
   const picked = useQuery({
     queryKey: [queryKey, value],
-    queryFn: () => api.get<T>(itemPath(value)),
+    queryFn: () => api.get<T>(itemPath?.(value) ?? ''),
     enabled: needsName,
   });
 
@@ -103,14 +121,15 @@ export function EntityCombobox<T extends { id: string }>({
           ? getLabel(picked.data)
           : picked.isError
             ? value
-            : '';
+            : (valueLabel ?? '');
     return (
       <SearchComboboxSelection
         id={id}
         value={label}
         invalid={invalid}
         disabled={disabled}
-        aria-label={ariaLabel}
+        aria-describedby={describedBy}
+        aria-label={pickedAriaLabel === undefined ? ariaLabel : (pickedAriaLabel ?? undefined)}
         className={className}
         clearLabel={t('common.clear')}
         onClear={() => {
@@ -127,6 +146,7 @@ export function EntityCombobox<T extends { id: string }>({
       id={id}
       invalid={invalid}
       disabled={disabled}
+      aria-describedby={describedBy}
       query={input}
       onQueryChange={setInput}
       items={items}

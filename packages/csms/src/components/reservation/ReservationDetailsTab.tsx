@@ -10,9 +10,8 @@ import { EditButton } from '@/components/edit-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
-import { DateTimeInput } from '@/components/ui/date-time-input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -29,7 +28,6 @@ import { DriverCombobox } from '@/components/driver-combobox';
 import { StationCombobox } from '@/components/station-combobox';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { formatCents } from '@/lib/formatting';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
@@ -37,6 +35,11 @@ import { reservationFeeLabel } from '@/lib/reservation-fee';
 import type { ReservationCancellationFee } from '@/lib/reservation-fee';
 import { reservationStatusVariant } from '@/lib/status-variants';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 
 function getStatusLabel(status: string, t: (key: string) => string): string {
   switch (status) {
@@ -280,6 +283,7 @@ export function ReservationDetailsTab({
     e.preventDefault();
     setEditSubmitted(true);
     if (editExpiresAt.trim() === '') return;
+    if (endNotAfterStart(editStartsAt, editExpiresAt)) return;
 
     const body: {
       driverId?: string | null;
@@ -363,10 +367,7 @@ export function ReservationDetailsTab({
       >
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-connector-select" className="leading-6">
-                {t('reservations.connector')}
-              </Label>
+            <FormField id="edit-connector-select" label={t('reservations.connector')} as="custom">
               {connectorOptions.length > 0 ? (
                 <Select
                   id="edit-connector-select"
@@ -387,44 +388,29 @@ export function ReservationDetailsTab({
                   <option value="">{t('common.loading')}</option>
                 </Select>
               )}
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="editStartsAt" className="leading-6">
-                  {t('reservations.startsAt')}
-                </Label>
-                <DateTimeInput
-                  id="editStartsAt"
-                  value={editStartsAt}
-                  onChange={(value) => {
-                    setEditStartsAt(value);
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="editExpiresAt" className="leading-6">
-                  {t('reservations.expiresAtLabel')}
-                </Label>
-                <DateTimeInput
-                  id="editExpiresAt"
-                  value={editExpiresAt}
-                  onChange={(value) => {
-                    setEditExpiresAt(value);
-                  }}
-                  invalid={editSubmitted && editExpiresAt.trim() === ''}
-                />
-                {editSubmitted && editExpiresAt.trim() === '' && (
-                  <p className="text-sm text-destructive">{t('validation.required')}</p>
-                )}
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('reservations.driverLabel')}</Label>
-              <DriverCombobox value={editDriver} onSelect={setEditDriver} />
-            </div>
-            {editMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(editMutation.error, t)}</p>
-            )}
+            </FormField>
+            <DateTimeRangeControl
+              id="edit-reservation"
+              from={editStartsAt}
+              to={editExpiresAt}
+              onFromChange={setEditStartsAt}
+              onToChange={setEditExpiresAt}
+              labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAtLabel') }}
+              errors={{
+                to:
+                  editSubmitted && editExpiresAt.trim() === ''
+                    ? t('validation.required')
+                    : undefined,
+              }}
+            />
+            <FormField id="reservations-driver-label" label={t('reservations.driverLabel')}>
+              <DriverCombobox
+                id="reservations-driver-label"
+                value={editDriver}
+                onSelect={setEditDriver}
+              />
+            </FormField>
+            {editMutation.isError && <SaveError error={editMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -436,132 +422,102 @@ export function ReservationDetailsTab({
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('stations.site')}</dt>
-              <dd className="font-medium">{reservation.siteName ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.stationLabel')}</dt>
-              <dd className="font-medium">
-                <Link to={`/stations/${reservation.stationId}`} className="hover:underline">
-                  {reservation.stationOcppId}
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('stations.site')}>
+              {reservation.siteName ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.stationLabel')}>
+              <Link to={`/stations/${reservation.stationId}`} className="hover:underline">
+                {reservation.stationOcppId}
+              </Link>
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.connector')}>
+              {reservation.evseOcppId != null
+                ? `Port ${String(reservation.evseOcppId)}${reservation.connectorType ? `: ${typeLabel(reservation.connectorType)}` : ''}${reservation.connectorMaxPowerKw ? ` (${reservation.connectorMaxPowerKw} kW)` : ''}`
+                : 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.statusLabel')}>
+              <Badge variant={reservationStatusVariant(reservation.status)}>
+                {getStatusLabel(reservation.status, t as (key: string) => string)}
+              </Badge>
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.startsAt')}>
+              {reservation.startsAt != null
+                ? formatDateTime(reservation.startsAt, timezone)
+                : formatDateTime(reservation.createdAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.expiresAtLabel')}>
+              {formatDateTime(reservation.expiresAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.driverLabel')}>
+              {driverName != null ? (
+                <Link to={`/drivers/${reservation.driverId ?? ''}`} className="hover:underline">
+                  {driverName}
                 </Link>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.connector')}</dt>
-              <dd className="font-medium">
-                {reservation.evseOcppId != null
-                  ? `Port ${String(reservation.evseOcppId)}${reservation.connectorType ? `: ${typeLabel(reservation.connectorType)}` : ''}${reservation.connectorMaxPowerKw ? ` (${reservation.connectorMaxPowerKw} kW)` : ''}`
-                  : 'n/a'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.statusLabel')}</dt>
-              <dd className="font-medium">
-                <Badge variant={reservationStatusVariant(reservation.status)}>
-                  {getStatusLabel(reservation.status, t as (key: string) => string)}
-                </Badge>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.startsAt')}</dt>
-              <dd className="font-medium">
-                {reservation.startsAt != null
-                  ? formatDateTime(reservation.startsAt, timezone)
-                  : formatDateTime(reservation.createdAt, timezone)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.expiresAtLabel')}</dt>
-              <dd className="font-medium">{formatDateTime(reservation.expiresAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.driverLabel')}</dt>
-              <dd className="font-medium">
-                {driverName != null ? (
-                  <Link to={`/drivers/${reservation.driverId ?? ''}`} className="hover:underline">
-                    {driverName}
-                  </Link>
-                ) : (
-                  <span className="text-muted-foreground">{t('reservations.noDriver')}</span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.token')}</dt>
-              <dd className="font-medium">
-                {reservation.tokenId != null && reservation.tokenIdToken != null ? (
-                  <Link to={`/tokens/${reservation.tokenId}`} className="text-link hover:underline">
-                    <span>{reservation.tokenIdToken}</span>
-                    {reservation.tokenType != null && (
-                      <span className="ml-1 text-xs text-muted-foreground">
-                        ({reservation.tokenType})
-                      </span>
-                    )}
-                  </Link>
-                ) : (
-                  <span className="text-muted-foreground">n/a</span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('reservations.createdAtLabel')}</dt>
-              <dd className="font-medium">{formatDateTime(reservation.createdAt, timezone)}</dd>
-            </div>
+              ) : (
+                <span className="text-muted-foreground">{t('reservations.noDriver')}</span>
+              )}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.token')}>
+              {reservation.tokenId != null && reservation.tokenIdToken != null ? (
+                <Link to={`/tokens/${reservation.tokenId}`} className="text-link hover:underline">
+                  <span>{reservation.tokenIdToken}</span>
+                  {reservation.tokenType != null && (
+                    <span className="ml-1 text-xs text-muted-foreground">
+                      ({reservation.tokenType})
+                    </span>
+                  )}
+                </Link>
+              ) : (
+                <span className="text-muted-foreground">n/a</span>
+              )}
+            </DescriptionItem>
+            <DescriptionItem label={t('reservations.createdAtLabel')}>
+              {formatDateTime(reservation.createdAt, timezone)}
+            </DescriptionItem>
             {reservation.status === 'cancelled' && reservation.cancelledBy != null && (
               <>
-                <div>
-                  <dt className="text-muted-foreground">{t('reservations.cancelledByLabel')}</dt>
-                  <dd className="font-medium">
-                    {/* Dynamic key per actor enum value. */}
+                <DescriptionItem label={t('reservations.cancelledByLabel')}>
+                  {/* Dynamic key per actor enum value. */}
+                  {t(
+                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+                    `reservations.cancelledByActor.${reservation.cancelledBy}` as never,
+                  )}
+                </DescriptionItem>
+                {reservation.cancelReason != null && (
+                  <DescriptionItem label={t('reservations.cancelReasonLabel')}>
+                    {/* Dynamic key per cancel-reason enum value. */}
                     {t(
                       // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                      `reservations.cancelledByActor.${reservation.cancelledBy}` as never,
+                      `reservations.cancelReason.${reservation.cancelReason}` as never,
                     )}
-                  </dd>
-                </div>
-                {reservation.cancelReason != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('reservations.cancelReasonLabel')}</dt>
-                    <dd className="font-medium">
-                      {/* Dynamic key per cancel-reason enum value. */}
-                      {t(
-                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                        `reservations.cancelReason.${reservation.cancelReason}` as never,
-                      )}
-                    </dd>
-                  </div>
+                  </DescriptionItem>
                 )}
                 {reservation.cancelNote != null && reservation.cancelNote.trim() !== '' && (
-                  <div className="md:col-span-2">
-                    <dt className="text-muted-foreground">{t('reservations.cancelNoteLabel')}</dt>
-                    <dd className="font-medium whitespace-pre-wrap">{reservation.cancelNote}</dd>
-                  </div>
+                  <DescriptionItem
+                    label={t('reservations.cancelNoteLabel')}
+                    span={2}
+                    valueClassName="whitespace-pre-wrap"
+                  >
+                    {reservation.cancelNote}
+                  </DescriptionItem>
                 )}
                 {reservation.cancellationFeeCents > 0 && feeCurrency != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('reservations.cancellationFee')}</dt>
-                    <dd className="font-medium">
-                      {formatCents(reservation.cancellationFeeCents, feeCurrency)}
-                    </dd>
-                  </div>
+                  <DescriptionItem label={t('reservations.cancellationFee')}>
+                    {formatCents(reservation.cancellationFeeCents, feeCurrency)}
+                  </DescriptionItem>
                 )}
               </>
             )}
             {policyActive && feeCurrency != null && reservation.status !== 'cancelled' && (
-              <div className="md:col-span-2">
-                <dt className="text-muted-foreground">{t('reservations.cancellationPolicy')}</dt>
-                <dd className="font-medium">
-                  {t('reservations.cancellationPolicyText', {
-                    fee: policyFeeLabel,
-                    minutes: policyWindowMinutes,
-                  })}
-                </dd>
-              </div>
+              <DescriptionItem label={t('reservations.cancellationPolicy')} span={2}>
+                {t('reservations.cancellationPolicyText', {
+                  fee: policyFeeLabel,
+                  minutes: policyWindowMinutes,
+                })}
+              </DescriptionItem>
             )}
-          </dl>
+          </DescriptionList>
         )}
       </TabPanel>
 
@@ -585,20 +541,23 @@ export function ReservationDetailsTab({
       >
         <div className="grid gap-3">
           {policyActive && feeCurrency != null && (
-            <label className="flex items-start gap-2 text-sm">
-              <Checkbox
-                checked={cancelChargeFee}
-                onChange={(e) => {
-                  setCancelChargeFee(e.target.checked);
-                }}
-              />
-              <span>{t('reservations.chargeCancellationFeeLabel', { fee: policyFeeLabel })}</span>
-            </label>
+            <CheckboxField
+              id="reservation-cancel-charge-fee"
+              label={t('reservations.chargeCancellationFeeLabel', { fee: policyFeeLabel })}
+              labelClassName="font-normal leading-5"
+              rowClassName="items-start"
+              checked={cancelChargeFee}
+              onChange={(e) => {
+                setCancelChargeFee(e.target.checked);
+              }}
+            />
           )}
-          <div className="grid gap-1.5">
-            <Label htmlFor="cancel-note" className="text-sm">
-              {t('reservations.cancelReasonNoteLabel')}
-            </Label>
+          <FormField
+            id="cancel-note"
+            label={t('reservations.cancelReasonNoteLabel')}
+            labelClassName="text-sm"
+            compact
+          >
             <Textarea
               id="cancel-note"
               value={cancelNote}
@@ -609,7 +568,7 @@ export function ReservationDetailsTab({
               rows={3}
               maxLength={500}
             />
-          </div>
+          </FormField>
         </div>
       </ConfirmDialog>
 
@@ -619,18 +578,21 @@ export function ReservationDetailsTab({
             <DialogTitle>{t('reservations.reassignTitle')}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4">
-            <div className="grid gap-2">
-              <Label>{t('reservations.stationLabel')}</Label>
+            <FormField id="reservations-station-label" label={t('reservations.stationLabel')}>
               <StationCombobox
+                id="reservations-station-label"
                 value={reassignStation}
                 onSelect={(s) => {
                   setReassignStation(s);
                   setReassignConnectorKey('');
                 }}
               />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="reassign-connector-select">{t('reservations.connector')}</Label>
+            </FormField>
+            <FormField
+              id="reassign-connector-select"
+              label={t('reservations.connector')}
+              as="custom"
+            >
               {reassignStation != null && reassignConnectorOptions.length > 0 ? (
                 <Select
                   id="reassign-connector-select"
@@ -655,23 +617,17 @@ export function ReservationDetailsTab({
                   </option>
                 </Select>
               )}
-            </div>
-            {reassignMutation.isError && (
-              <p className="text-sm text-destructive">
-                {getErrorMessage(reassignMutation.error, t)}
-              </p>
-            )}
+            </FormField>
+            {reassignMutation.isError && <SaveError error={reassignMutation.error} />}
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 setReassignOpen(false);
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <Button
+              className="relative"
               onClick={() => {
                 if (reassignStation == null) return;
                 const body: { newStationOcppId: string; newEvseId?: number } = {
@@ -687,7 +643,9 @@ export function ReservationDetailsTab({
               }}
               disabled={reassignMutation.isPending || reassignStation == null}
             >
-              {reassignMutation.isPending ? t('common.saving') : t('common.confirm')}
+              <ButtonPendingLabel pending={reassignMutation.isPending}>
+                {t('common.confirm')}
+              </ButtonPendingLabel>
             </Button>
           </DialogFooter>
         </DialogContent>

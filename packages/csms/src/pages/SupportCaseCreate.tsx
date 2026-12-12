@@ -5,23 +5,23 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
-import { X } from 'lucide-react';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { SearchCombobox } from '@/components/ui/search-combobox';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { UserCombobox } from '@/components/user-combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { sessionLabel } from '@/lib/session-label';
 import { useCreatedToast } from '@/components/saved-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { RemovableChip } from '@/components/ui/removable-chip';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface SupportCase {
   id: string;
@@ -107,35 +107,28 @@ export function SupportCaseCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/support-cases" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('supportCases.createCase')}</h1>
-      </div>
-
+    <DetailPage backTo="/support-cases" title={t('supportCases.createCase')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="subject" className="leading-6">
-                {t('supportCases.subject')}
-              </Label>
+            <FormField
+              id="subject"
+              label={t('supportCases.subject')}
+              error={hasSubmitted && errors.subject}
+            >
               <Input
                 id="subject"
                 value={subject}
                 onChange={(e) => {
                   setSubject(e.target.value);
                 }}
-                className={hasSubmitted && errors.subject ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.subject && (
-                <p className="text-sm text-destructive">{errors.subject}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="description" className="leading-6">
-                {t('supportCases.description')}
-              </Label>
+            </FormField>
+            <FormField
+              id="description"
+              label={t('supportCases.description')}
+              error={hasSubmitted && errors.description}
+            >
               <Textarea
                 id="description"
                 value={description}
@@ -143,18 +136,11 @@ export function SupportCaseCreate(): React.JSX.Element {
                   setDescription(e.target.value);
                 }}
                 aria-invalid={hasSubmitted && errors.description ? true : undefined}
-                className={hasSubmitted && errors.description ? 'border-destructive' : undefined}
                 rows={3}
               />
-              {hasSubmitted && errors.description && (
-                <p className="text-sm text-destructive">{errors.description}</p>
-              )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="case-category-select" className="leading-6">
-                  {t('supportCases.category')}
-                </Label>
+              <FormField id="case-category-select" label={t('supportCases.category')}>
                 <Select
                   id="case-category-select"
                   value={category}
@@ -168,11 +154,8 @@ export function SupportCaseCreate(): React.JSX.Element {
                     </option>
                   ))}
                 </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="case-priority-select" className="leading-6">
-                  {t('supportCases.priority')}
-                </Label>
+              </FormField>
+              <FormField id="case-priority-select" label={t('supportCases.priority')}>
                 <Select
                   id="case-priority-select"
                   value={priority}
@@ -186,16 +169,20 @@ export function SupportCaseCreate(): React.JSX.Element {
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('supportCases.driver')}</Label>
-              <DriverCombobox value={selectedDriver} onSelect={setSelectedDriver} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="case-session-search" className="leading-6">
-                {t('supportCases.linkedSessions')}
-              </Label>
+            <FormField id="support-cases-driver" label={t('supportCases.driver')}>
+              <DriverCombobox
+                id="support-cases-driver"
+                value={selectedDriver}
+                onSelect={setSelectedDriver}
+              />
+            </FormField>
+            <FormField
+              id="case-session-search"
+              label={t('supportCases.linkedSessions')}
+              as="custom"
+            >
               {selectedSessions.length > 0 && (
                 <div className="flex flex-wrap gap-1 mb-2">
                   {selectedSessions.map((s) => {
@@ -209,22 +196,15 @@ export function SupportCaseCreate(): React.JSX.Element {
                       timezone,
                     );
                     return (
-                      <span
+                      <RemovableChip
                         key={s.id}
-                        className="inline-flex items-center gap-1 rounded-sm bg-muted px-2 py-0.5 text-xs"
+                        removeLabel={t('supportCases.removeSession')}
+                        onRemove={() => {
+                          setSelectedSessions((prev) => prev.filter((p) => p.id !== s.id));
+                        }}
                       >
                         <span className="font-medium">{label}</span>
-                        <button
-                          type="button"
-                          aria-label={t('supportCases.removeSession')}
-                          onClick={() => {
-                            setSelectedSessions((prev) => prev.filter((p) => p.id !== s.id));
-                          }}
-                          className="text-muted-foreground hover:text-foreground"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
+                      </RemovableChip>
                     );
                   })}
                 </div>
@@ -266,11 +246,8 @@ export function SupportCaseCreate(): React.JSX.Element {
                   );
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="case-assigned-to-select" className="leading-6">
-                {t('supportCases.assignedTo')}
-              </Label>
+            </FormField>
+            <FormField id="case-assigned-to-select" label={t('supportCases.assignedTo')}>
               <UserCombobox
                 id="case-assigned-to-select"
                 value={assignedTo}
@@ -278,10 +255,8 @@ export function SupportCaseCreate(): React.JSX.Element {
                   setAssignedTo(id);
                 }}
               />
-            </div>
-            {createMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            </FormField>
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -297,6 +272,6 @@ export function SupportCaseCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

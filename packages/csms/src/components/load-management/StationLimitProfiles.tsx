@@ -10,6 +10,7 @@ import { StationLimitTable } from './StationLimitTable';
 import { useStationUnits } from './use-station-units';
 import { LoadingLogo } from '@/components/loading-logo';
 import { type LimitSendState } from './use-limit-send-wait';
+import { SaveError } from '@/components/ui/field-error';
 
 /** The note under an EVSE table without limits, by the station's state. */
 function emptyEvseLimitsNote(station: CircuitStationStatus, t: TFunction): string {
@@ -70,7 +71,7 @@ export function StationLimitProfiles({
       )}
       {station.stationLimit != null && <StationLimitTable limit={station.stationLimit} />}
       {station.usesUnits === true && unitsQuery.isError && (
-        <p className="text-sm text-destructive">{t('loadManagement.unitsLoadFailed')}</p>
+        <SaveError>{t('loadManagement.unitsLoadFailed')}</SaveError>
       )}
       <EvseLimitsTable
         limits={limits}

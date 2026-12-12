@@ -23,4 +23,15 @@ describe('window.open in the portal', () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter((c) => !c.includes("'noopener,noreferrer'"))).toEqual([]);
   });
+
+  it('uses no native prompt, confirm or alert dialog (a shared Dialog asks instead)', () => {
+    const found: string[] = [];
+    for (const [file, source] of Object.entries(SOURCES)) {
+      if (/\bwindow\.(prompt|confirm|alert)\(/.test(source)) found.push(file);
+    }
+    expect(found).toEqual([]);
+    expect(/\bwindow\.(prompt|confirm|alert)\(/.test("const url = window.prompt('URL');")).toBe(
+      true,
+    );
+  });
 });

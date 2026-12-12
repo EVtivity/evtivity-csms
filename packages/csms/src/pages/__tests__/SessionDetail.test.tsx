@@ -156,7 +156,7 @@ describe('SessionDetail header', () => {
     perms.add('sessions:write');
     renderPage();
     await screen.findByRole('button', { name: 'sessions.stopSession' });
-    const actions = screen.getByTestId('session-header-actions');
+    const actions = screen.getByTestId('detail-page-actions');
     const header = actions.parentElement;
     expect(header?.className).toContain('sm:justify-between');
     expect(header?.className).toContain('sm:flex-row');

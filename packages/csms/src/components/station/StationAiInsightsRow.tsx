@@ -22,6 +22,7 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
+import { DescriptionItem } from '@/components/ui/description-list';
 
 export interface StationAiInsightsState {
   siteId?: string | null;
@@ -89,91 +90,92 @@ export function StationAiInsightsRow({
   });
 
   return (
-    <div data-testid="station-ai-insights">
-      <dt className="text-muted-foreground">{t('stations.aiInsights.label')}</dt>
-      <dd className="space-y-1 font-medium">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant={off ? 'secondary' : suppressed ? 'warning' : 'success'}
-            data-testid="station-ai-insights-badge"
+    <DescriptionItem
+      label={t('stations.aiInsights.label')}
+      testId="station-ai-insights"
+      valueClassName="space-y-1"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge
+          variant={off ? 'secondary' : suppressed ? 'warning' : 'success'}
+          data-testid="station-ai-insights-badge"
+        >
+          {off
+            ? t('aiInsights.scopeStatus.off')
+            : suppressed
+              ? t('stations.aiInsights.suppressed')
+              : t('stations.aiInsights.inScope')}
+        </Badge>
+        {canWrite && !operatorSuppressed && !off && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setSuppressOpen(true);
+            }}
           >
-            {off
-              ? t('aiInsights.scopeStatus.off')
-              : suppressed
-                ? t('stations.aiInsights.suppressed')
-                : t('stations.aiInsights.inScope')}
-          </Badge>
-          {canWrite && !operatorSuppressed && !off && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSuppressOpen(true);
-              }}
-            >
-              {t('stations.aiInsights.suppress')}
-            </Button>
+            {t('stations.aiInsights.suppress')}
+          </Button>
+        )}
+        {canWrite && operatorSuppressed && !withSite && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setResumeOpen(true);
+            }}
+          >
+            {t('stations.aiInsights.resume')}
+          </Button>
+        )}
+      </div>
+      {off && station.aiInsightsScope != null && (
+        <AiInsightsScopeNote
+          scope={station.aiInsightsScope}
+          data-testid="station-ai-insights-scope"
+        />
+      )}
+      {withSite && (
+        <p
+          className="text-sm font-normal text-muted-foreground"
+          data-testid="station-ai-insights-with-site"
+        >
+          {t('stations.aiInsights.withSite')}
+          {station.siteId != null && (
+            <>
+              {' · '}
+              <Link
+                to={`/sites/${encodeURIComponent(station.siteId)}`}
+                className="text-link hover:underline"
+              >
+                {station.siteName ?? t('common.unnamedSite')}
+              </Link>
+            </>
           )}
-          {canWrite && operatorSuppressed && !withSite && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setResumeOpen(true);
-              }}
-            >
-              {t('stations.aiInsights.resume')}
-            </Button>
-          )}
-        </div>
-        {off && station.aiInsightsScope != null && (
-          <AiInsightsScopeNote
-            scope={station.aiInsightsScope}
-            data-testid="station-ai-insights-scope"
-          />
-        )}
-        {withSite && (
-          <p
-            className="text-sm font-normal text-muted-foreground"
-            data-testid="station-ai-insights-with-site"
-          >
-            {t('stations.aiInsights.withSite')}
-            {station.siteId != null && (
-              <>
-                {' · '}
-                <Link
-                  to={`/sites/${encodeURIComponent(station.siteId)}`}
-                  className="text-link hover:underline"
-                >
-                  {station.siteName ?? t('common.unnamedSite')}
-                </Link>
-              </>
-            )}
-          </p>
-        )}
-        {operatorSuppressed && (
-          <p
-            className="text-sm font-normal text-muted-foreground"
-            data-testid="station-ai-insights-detail"
-          >
-            {station.aiInsightsSuppressedUntil != null
-              ? t('stations.aiInsights.until', {
-                  date: formatDateTime(station.aiInsightsSuppressedUntil, timezone),
-                })
-              : t('stations.aiInsights.untilResumed')}
-            {' · '}
-            {t('stations.aiInsights.by', {
-              name: station.aiInsightsSuppressedByName ?? t('common.na'),
-              reason: station.aiInsightsSuppressedReason ?? '',
-            })}
-          </p>
-        )}
-        {station.aiInsightsSuppressedByMaintenance === true && (
-          <p className="text-sm font-normal text-muted-foreground">
-            {t('stations.aiInsights.maintenance')}
-          </p>
-        )}
-      </dd>
+        </p>
+      )}
+      {operatorSuppressed && (
+        <p
+          className="text-sm font-normal text-muted-foreground"
+          data-testid="station-ai-insights-detail"
+        >
+          {station.aiInsightsSuppressedUntil != null
+            ? t('stations.aiInsights.until', {
+                date: formatDateTime(station.aiInsightsSuppressedUntil, timezone),
+              })
+            : t('stations.aiInsights.untilResumed')}
+          {' · '}
+          {t('stations.aiInsights.by', {
+            name: station.aiInsightsSuppressedByName ?? t('common.na'),
+            reason: station.aiInsightsSuppressedReason ?? '',
+          })}
+        </p>
+      )}
+      {station.aiInsightsSuppressedByMaintenance === true && (
+        <p className="text-sm font-normal text-muted-foreground">
+          {t('stations.aiInsights.maintenance')}
+        </p>
+      )}
 
       <AiInsightsSuppressDialog
         target="station"
@@ -195,6 +197,6 @@ export function StationAiInsightsRow({
           return false;
         }}
       />
-    </div>
+    </DescriptionItem>
   );
 }

@@ -22,6 +22,7 @@ import {
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { formatDepotDateTime, formatDepotTime } from '@/lib/depot-time';
+import { EmptyState } from '@/components/ui/content-state';
 
 const HORIZON_MS = 24 * 3_600_000;
 const SLOT_MS = 15 * 60_000;
@@ -233,11 +234,7 @@ export function ChargingPlanChart({
   );
 
   if (data.slots.length === 0) {
-    return (
-      <p className="text-center text-sm text-muted-foreground" data-testid="plan-chart-empty">
-        {t('sites.fleetReadiness.noPlan')}
-      </p>
-    );
+    return <EmptyState testId="plan-chart-empty">{t('sites.fleetReadiness.noPlan')}</EmptyState>;
   }
 
   return (

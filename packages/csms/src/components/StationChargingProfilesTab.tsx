@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Eye, Trash2 } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { RefreshButton } from '@/components/refresh-button';
 import { PushButton } from '@/components/push-button';
@@ -41,6 +41,13 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { compositeScheduleAnchor, ocppProfileId } from '@/lib/charging-profile-display';
 import { useHasPermission } from '@/lib/auth';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { ViewIconButton } from '@/components/view-icon-button';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { EmptyState } from '@/components/ui/content-state';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface ChargingProfile {
   id: number;
@@ -260,7 +267,8 @@ export function StationChargingProfilesTab({
           canManageProfiles ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
               <RefreshButton
-                label={isRefreshing ? t('stations.refreshing') : t('stations.refreshProfiles')}
+                label={t('stations.refreshProfiles')}
+                pending={isRefreshing}
                 disabled={!isOnline || isOcpp16}
                 isPending={isRefreshing}
                 onClick={() => {
@@ -348,29 +356,21 @@ export function StationChargingProfilesTab({
                       {formatDateTime(profile.createdAt, timezone)}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon"
+                      <ViewIconButton
+                        title={t('common.view')}
                         onClick={() => {
                           setViewProfile(profile);
                         }}
-                        aria-label={t('common.view')}
-                      >
-                        <Eye className="h-4 w-4" />
-                      </Button>
+                      />
                       {canManageProfiles && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
+                        <RemoveIconButton
+                          title={t('stations.clearProfile')}
                           disabled={!isOnline || ocppProfileId(profile) == null}
                           onClick={() => {
                             const ocppId = ocppProfileId(profile);
                             if (ocppId != null) setClearProfileId(ocppId);
                           }}
-                          aria-label={t('stations.clearProfile')}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        />
                       )}
                     </TableCell>
                   </TableRow>
@@ -423,10 +423,7 @@ export function StationChargingProfilesTab({
             <DialogTitle>{t('stations.pushChargingProfile')}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4">
-            <div className="grid gap-2">
-              <label htmlFor="push-template-select" className="text-sm font-medium">
-                {t('stations.selectTemplate')}
-              </label>
+            <FormField id="push-template-select" label={t('stations.selectTemplate')}>
               <Select
                 id="push-template-select"
                 value={selectedTemplateId}
@@ -442,7 +439,7 @@ export function StationChargingProfilesTab({
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
             {pushResult != null && (
               <div className="flex items-center gap-2">
                 <span className="text-sm font-medium">{t('stations.pushResult')}:</span>
@@ -456,21 +453,21 @@ export function StationChargingProfilesTab({
             )}
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 setPushDialogOpen(false);
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <Button
+              className="relative"
               disabled={selectedTemplateId === '' || pushMutation.isPending}
               onClick={() => {
                 pushMutation.mutate(selectedTemplateId);
               }}
             >
-              {pushMutation.isPending ? t('common.loading') : t('stations.pushChargingProfile')}
+              <ButtonPendingLabel pending={pushMutation.isPending}>
+                {t('stations.pushChargingProfile')}
+              </ButtonPendingLabel>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -556,7 +553,7 @@ export function StationChargingProfilesTab({
           {compositeMutation.isPending ? (
             <LoadingLogo size="inline" />
           ) : compositeMutation.isError ? (
-            <p className="text-sm text-destructive">{t('common.error')}</p>
+            <FieldError>{t('common.error')}</FieldError>
           ) : compositeSchedule != null ? (
             (() => {
               // The composite schedule's anchor is `schedule.scheduleStart`. If it
@@ -633,9 +630,7 @@ export function StationChargingProfilesTab({
                       </details>
                     </>
                   ) : (
-                    <p className="text-sm text-muted-foreground">
-                      {t('stations.noChargingProfiles')}
-                    </p>
+                    <EmptyState>{t('stations.noChargingProfiles')}</EmptyState>
                   )}
                 </div>
               );

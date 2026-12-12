@@ -152,7 +152,11 @@ vi.mock('../lib/user-management-scope.js', async (importOriginal) => ({
 }));
 
 import { registerAuth } from '../plugins/auth.js';
-import { resetFleetScopeMock, setMockUserAccess } from './helpers/fleet-scope-mock.js';
+import {
+  resetFleetScopeMock,
+  setMockFinanceUser,
+  setMockUserAccess,
+} from './helpers/fleet-scope-mock.js';
 import { apiKeyRoutes } from '../routes/api-keys.js';
 import { db, writeAudit } from '@evtivity/database';
 
@@ -256,6 +260,41 @@ describe('API key routes: validation and update paths', () => {
       expect(res.statusCode).toBe(403);
       expect(res.json().code).toBe('PERMISSIONS_EXCEED_OWN');
       expect(mockApiKeyService.createApiKey).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Finance Manager keys (I8)', () => {
+    beforeEach(() => {
+      setMockFinanceUser(VALID_USER_ID);
+      effectivePermissions.value = ['invoices:read', 'payments:read'];
+    });
+    afterEach(() => {
+      resetFleetScopeMock();
+    });
+
+    it('refuses a key scope outside the finance allow-list on create and names it', async () => {
+      setupDbResults([]);
+      const res = await post({ name: 'Finance', permissions: ['invoices:read', 'stations:read'] });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({
+        code: 'FINANCE_ROLE_PERMISSION_NOT_ALLOWED',
+        details: { permissions: ['stations:read'] },
+      });
+      expect(mockApiKeyService.createApiKey).not.toHaveBeenCalled();
+    });
+
+    it('refuses widening a key past the finance allow-list on update', async () => {
+      setupDbResults([{ id: 5, permissions: ['invoices:read'] }]);
+      const res = await patch('5', { permissions: ['tokens:read'] });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('FINANCE_ROLE_PERMISSION_NOT_ALLOWED');
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('lets a Finance Manager narrow its key within the list', async () => {
+      setupDbResults([{ id: 5, permissions: ['invoices:read', 'payments:read'] }], []);
+      const res = await patch('5', { permissions: ['invoices:read'] });
+      expect(res.statusCode).toBe(200);
     });
   });
 

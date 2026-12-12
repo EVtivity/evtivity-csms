@@ -73,6 +73,6 @@ describe('save feedback', () => {
   it('keeps the label in place while pending', () => {
     render(<ButtonPendingLabel pending>Save</ButtonPendingLabel>);
     expect(screen.getByTestId('button-spinner')).toBeTruthy();
-    expect(screen.getByText('Save').className).toContain('invisible');
+    expect(screen.getByText('Save').className).toContain('opacity-0');
   });
 });

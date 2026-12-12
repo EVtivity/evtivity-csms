@@ -16,7 +16,6 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
 import { ErrorState } from '@/components/ui/content-state';
-import { Label } from '@/components/ui/label';
 import { LanguageSelect } from '@/components/ui/language-select';
 import { api } from '@/lib/api';
 import {
@@ -29,6 +28,7 @@ import {
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { NotFound } from '@/pages/NotFound';
 import { safeLegalHtml } from '@/lib/legal-html';
+import { FormField } from '@/components/ui/form-field';
 
 /** One published version of a legal document with its text per language. Read only. */
 export function LegalDocumentVersion(): React.JSX.Element {
@@ -98,8 +98,7 @@ export function LegalDocumentVersion(): React.JSX.Element {
           {data.changeNote}
         </p>
       )}
-      <div className="max-w-xs space-y-2">
-        <Label htmlFor="legal-version-language">{t('settings.language')}</Label>
+      <FormField id="legal-version-language" label={t('settings.language')} className="max-w-xs">
         <LanguageSelect
           id="legal-version-language"
           value={lang}
@@ -107,7 +106,7 @@ export function LegalDocumentVersion(): React.JSX.Element {
             if (isUiLanguage(value)) setLang(value);
           }}
         />
-      </div>
+      </FormField>
       <Card>
         <CardContent className="pt-6">
           <div

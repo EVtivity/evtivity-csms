@@ -10,6 +10,7 @@ import { ImageOff, Link2 } from 'lucide-react';
 import { allowedAiLink, buildAiLinkAllowlist } from '@evtivity/lib/ai-markdown-policy';
 import { PORTAL_BASE_URL } from '@/lib/config';
 import { CodeBlock } from './CodeBlock';
+import { Tooltip } from '@/components/ui/tooltip';
 
 // Model output is untrusted (plan 3.9): links only to the website, this app and the portal.
 const LINK_ALLOWLIST = buildAiLinkAllowlist([window.location.origin, PORTAL_BASE_URL]);
@@ -47,10 +48,12 @@ function ImageChip({ src, alt }: { src: string | undefined; alt: string }): Reac
   // Never an <img>: an injected image URL would load on render and carry data out.
   if (href == null) {
     return (
-      <span className={chip} title={t('ai.imageBlocked')}>
-        <ImageOff className="h-3 w-3" aria-hidden="true" />
-        {label}
-      </span>
+      <Tooltip content={t('ai.imageBlocked')}>
+        <span className={chip}>
+          <ImageOff className="h-3 w-3" aria-hidden="true" />
+          {label}
+        </span>
+      </Tooltip>
     );
   }
   return (

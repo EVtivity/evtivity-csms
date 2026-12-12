@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { api } from '@/lib/api';
 import { storeGuestQrToken } from '@/lib/guest-start';
@@ -65,11 +66,7 @@ export function QrLanding(): React.JSX.Element {
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4">
       <AuthBranding companyName={companyName} companyLogo={companyLogo} />
       <Card className="w-full max-w-sm">
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">
-            {invalid ? t('qr.invalidTitle') : t('qr.checking')}
-          </h2>
-        </CardHeader>
+        <AuthCardHeader title={invalid ? t('qr.invalidTitle') : t('qr.checking')} />
         {invalid && (
           <CardContent>
             <p className="text-center text-sm text-muted-foreground">{t('qr.invalidMessage')}</p>

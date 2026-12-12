@@ -27,11 +27,13 @@ import {
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export interface CampaignDetail {
   id: string;
@@ -257,39 +259,40 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               updateMutation.mutate(body);
             }}
           >
-            <div className="grid gap-2">
-              <Label htmlFor="fcd-edit-name">{t('common.name')}</Label>
+            <FormField
+              id="fcd-edit-name"
+              label={t('common.name')}
+              error={hasSubmitted && validationErrors.editName}
+            >
               <Input
                 id="fcd-edit-name"
                 value={editName}
                 onChange={(e) => {
                   setEditName(e.target.value);
                 }}
-                className={hasSubmitted && validationErrors.editName ? 'border-destructive' : ''}
               />
-              {hasSubmitted && validationErrors.editName && (
-                <p className="text-sm text-destructive">{validationErrors.editName}</p>
-              )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-10 gap-4 items-start">
-              <div className="grid gap-2 md:col-span-7">
-                <Label htmlFor="fcd-edit-firmware-url">{t('firmwareCampaigns.firmwareUrl')}</Label>
+              <FormField
+                id="fcd-edit-firmware-url"
+                label={t('firmwareCampaigns.firmwareUrl')}
+                error={hasSubmitted && validationErrors.editFirmwareUrl}
+                className="md:col-span-7"
+              >
                 <Input
                   id="fcd-edit-firmware-url"
                   value={editFirmwareUrl}
                   onChange={(e) => {
                     setEditFirmwareUrl(e.target.value);
                   }}
-                  className={
-                    hasSubmitted && validationErrors.editFirmwareUrl ? 'border-destructive' : ''
-                  }
+                  invalid={hasSubmitted && validationErrors.editFirmwareUrl != null}
                 />
-                {hasSubmitted && validationErrors.editFirmwareUrl && (
-                  <p className="text-sm text-destructive">{validationErrors.editFirmwareUrl}</p>
-                )}
-              </div>
-              <div className="grid gap-2 md:col-span-3">
-                <Label htmlFor="fcd-edit-version">{t('firmwareCampaigns.version')}</Label>
+              </FormField>
+              <FormField
+                id="fcd-edit-version"
+                label={t('firmwareCampaigns.version')}
+                className="md:col-span-3"
+              >
                 <Input
                   id="fcd-edit-version"
                   value={editVersion}
@@ -297,7 +300,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                     setEditVersion(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
 
             <FirmwareDeliveryFields
@@ -323,7 +326,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               helpText={t('firmwareCampaigns.targetFilterHelp')}
             />
             {hasSubmitted && validationErrors.editTargetFilter && (
-              <p className="text-sm text-destructive">{validationErrors.editTargetFilter}</p>
+              <FieldError>{validationErrors.editTargetFilter}</FieldError>
             )}
 
             <div className="flex justify-end gap-2">
@@ -337,84 +340,60 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('firmwareCampaigns.firmwareUrl')}</dt>
-              <dd className="font-medium break-all">{campaign.firmwareUrl}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('firmwareCampaigns.version')}</dt>
-              <dd className="font-medium">{campaign.version ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('firmwareCampaigns.signatureStatus')}</dt>
-              <dd className="font-medium">
-                {campaign.signingCertificate != null && campaign.signature != null
-                  ? t('firmwareCampaigns.signed')
-                  : t('firmwareCampaigns.unsigned')}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('firmwareCampaigns.retries')}</dt>
-              <dd className="font-medium">
-                {campaign.retries ?? t('firmwareCampaigns.stationDecides')}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('firmwareCampaigns.retryInterval')}</dt>
-              <dd className="font-medium">
-                {campaign.retryInterval ?? t('firmwareCampaigns.stationDecides')}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('firmwareCampaigns.installDateTime')}</dt>
-              <dd className="font-medium">
-                {campaign.installDateTime != null
-                  ? formatDateTime(campaign.installDateTime, timezone)
-                  : t('firmwareCampaigns.afterDownload')}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(campaign.createdAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-              <dd className="font-medium">{formatDateTime(campaign.updatedAt, timezone)}</dd>
-            </div>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('firmwareCampaigns.firmwareUrl')}>
+              {campaign.firmwareUrl}
+            </DescriptionItem>
+            <DescriptionItem label={t('firmwareCampaigns.version')}>
+              {campaign.version ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('firmwareCampaigns.signatureStatus')}>
+              {campaign.signingCertificate != null && campaign.signature != null
+                ? t('firmwareCampaigns.signed')
+                : t('firmwareCampaigns.unsigned')}
+            </DescriptionItem>
+            <DescriptionItem label={t('firmwareCampaigns.retries')}>
+              {campaign.retries ?? t('firmwareCampaigns.stationDecides')}
+            </DescriptionItem>
+            <DescriptionItem label={t('firmwareCampaigns.retryInterval')}>
+              {campaign.retryInterval ?? t('firmwareCampaigns.stationDecides')}
+            </DescriptionItem>
+            <DescriptionItem label={t('firmwareCampaigns.installDateTime')}>
+              {campaign.installDateTime != null
+                ? formatDateTime(campaign.installDateTime, timezone)
+                : t('firmwareCampaigns.afterDownload')}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(campaign.createdAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.lastUpdated')}>
+              {formatDateTime(campaign.updatedAt, timezone)}
+            </DescriptionItem>
             {hasFilter && (
               <>
                 {campaign.targetFilter?.siteId != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('firmwareCampaigns.site')}</dt>
-                    <dd className="font-medium">{resolveSiteName(campaign.targetFilter.siteId)}</dd>
-                  </div>
+                  <DescriptionItem label={t('firmwareCampaigns.site')}>
+                    {resolveSiteName(campaign.targetFilter.siteId)}
+                  </DescriptionItem>
                 )}
                 {campaign.targetFilter?.vendorId != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('firmwareCampaigns.vendor')}</dt>
-                    <dd className="font-medium">
-                      {resolveVendorName(campaign.targetFilter.vendorId)}
-                    </dd>
-                  </div>
+                  <DescriptionItem label={t('firmwareCampaigns.vendor')}>
+                    {resolveVendorName(campaign.targetFilter.vendorId)}
+                  </DescriptionItem>
                 )}
                 {campaign.targetFilter?.model != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('firmwareCampaigns.model')}</dt>
-                    <dd className="font-medium">{campaign.targetFilter.model}</dd>
-                  </div>
+                  <DescriptionItem label={t('firmwareCampaigns.model')}>
+                    {campaign.targetFilter.model}
+                  </DescriptionItem>
                 )}
                 {campaign.targetFilter?.stationId != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('configTemplates.station')}</dt>
-                    <dd className="font-medium">
-                      {resolveStationName(campaign.targetFilter.stationId)}
-                    </dd>
-                  </div>
+                  <DescriptionItem label={t('configTemplates.station')}>
+                    {resolveStationName(campaign.targetFilter.stationId)}
+                  </DescriptionItem>
                 )}
               </>
             )}
-          </dl>
+          </DescriptionList>
         )}
       </TabPanel>
 

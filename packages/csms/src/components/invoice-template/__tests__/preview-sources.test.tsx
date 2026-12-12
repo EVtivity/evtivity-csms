@@ -97,13 +97,19 @@ describe('PreviewSourcePicker', () => {
     return <PreviewSourcePicker state={usePreviewSource()} />;
   }
 
-  it('offers a real invoice only with payments:read', () => {
+  it('offers a real invoice only with invoices:read', () => {
     render(<Picker />, { wrapper });
     expect(
       screen.queryByRole('option', { name: 'invoiceTemplates.preview.samples.invoice' }),
     ).toBeNull();
     cleanup();
     perms.set = new Set(['payments:read']);
+    render(<Picker />, { wrapper });
+    expect(
+      screen.queryByRole('option', { name: 'invoiceTemplates.preview.samples.invoice' }),
+    ).toBeNull();
+    cleanup();
+    perms.set = new Set(['invoices:read']);
     render(<Picker />, { wrapper });
     expect(
       screen.getByRole('option', { name: 'invoiceTemplates.preview.samples.invoice' }),

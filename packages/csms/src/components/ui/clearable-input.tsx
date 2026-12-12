@@ -10,13 +10,12 @@ interface ClearableInputProps extends Omit<InputProps, 'onChange'> {
   value: string;
   onChange: (value: string) => void;
   onClear?: () => void;
-  invalid?: boolean;
   clearLabel?: string;
 }
 
 export const ClearableInput = forwardRef<HTMLInputElement, ClearableInputProps>(
   function ClearableInput(
-    { value, onChange, onClear, invalid, clearLabel = 'Clear', className, ...rest },
+    { value, onChange, onClear, clearLabel = 'Clear', className, ...rest },
     ref,
   ) {
     function handleClear(): void {
@@ -32,11 +31,7 @@ export const ClearableInput = forwardRef<HTMLInputElement, ClearableInputProps>(
           onChange={(e) => {
             onChange(e.target.value);
           }}
-          className={cn(
-            value !== '' ? 'pr-9' : '',
-            invalid === true ? 'border-destructive' : '',
-            className,
-          )}
+          className={cn(value !== '' ? 'pr-9' : '', className)}
           {...rest}
         />
         {value !== '' && (

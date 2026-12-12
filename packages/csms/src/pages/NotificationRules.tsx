@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTab } from '@/hooks/use-tab';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -20,10 +21,7 @@ export function NotificationRules(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold">{t('notifications.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('notifications.subtitle')}</p>
-      </div>
+      <ListPageHeader title={t('notifications.title')} subtitle={t('notifications.subtitle')} />
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

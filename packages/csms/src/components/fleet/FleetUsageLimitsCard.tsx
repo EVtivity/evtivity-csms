@@ -7,7 +7,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { USAGE_LIMIT_BOUNDS } from '@evtivity/lib/fleet-usage-limits';
 import { TabPanel } from '@/components/ui/tab-panel';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,10 +24,13 @@ import { SaveButton } from '@/components/save-button';
 import { useSavedToast } from '@/components/saved-message';
 import { api } from '@/lib/api';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatCents, formatNumber, formatNumberUpTo } from '@/lib/formatting';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { parseUsageLimitInput } from '@/components/fleet/FleetCardChargeFields';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type UsageKind = 'daily_sessions' | 'concurrent_sessions' | 'energy' | 'pool_spend';
 
@@ -186,18 +188,20 @@ export function FleetUsageLimitsCard({ fleetId }: { fleetId: string }): React.JS
         }}
       >
         {data != null && (
-          <dl className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <DescriptionList layout="grid">
             {rows.map(({ field, key }) => (
-              <div key={field}>
-                <dt className="text-muted-foreground">{t(`fleets.usageLimits.${key}`)}</dt>
-                <dd className="font-medium tabular-nums">{valueText(field, data[field])}</dd>
-              </div>
+              <DescriptionItem
+                key={field}
+                label={t(`fleets.usageLimits.${key}`)}
+                valueClassName="tabular-nums"
+              >
+                {valueText(field, data[field])}
+              </DescriptionItem>
             ))}
-            <div>
-              <dt className="text-muted-foreground">{t('fleets.usageLimits.alertPercent')}</dt>
-              <dd className="font-medium">{data.usageAlertPercent}</dd>
-            </div>
-          </dl>
+            <DescriptionItem label={t('fleets.usageLimits.alertPercent')}>
+              {data.usageAlertPercent}
+            </DescriptionItem>
+          </DescriptionList>
         )}
       </TabPanel>
       {editing && data != null && (
@@ -327,15 +331,15 @@ function FleetUsageLimitsDialog({
                     }}
                     aria-describedby={`${id}-hint`}
                     aria-invalid={invalid ? true : undefined}
-                    className={invalid ? 'border-destructive' : ''}
+                    invalid={invalid}
                   />
                   {invalid && (
-                    <p className="text-sm text-destructive">
+                    <FieldError>
                       {t('fleets.usageLimits.invalidWhole', {
                         min: formatNumber(bounds.min, 0),
                         max: formatNumber(bounds.max, 0),
                       })}
-                    </p>
+                    </FieldError>
                   )}
                   <p id={`${id}-hint`} className="text-xs text-muted-foreground">
                     {t(`fleets.usageLimits.${key}Hint`)}
@@ -362,15 +366,15 @@ function FleetUsageLimitsDialog({
                     decimalScale={2}
                     aria-describedby={`${id}-hint`}
                     aria-invalid={invalid ? true : undefined}
-                    className={invalid ? 'border-destructive' : ''}
+                    invalid={invalid}
                   />
                   {invalid && (
-                    <p className="text-sm text-destructive">
+                    <FieldError>
                       {t('fleets.usageLimits.invalidAmount', {
                         min: formatCents(bounds.min, currency),
                         max: formatCents(bounds.max, currency),
                       })}
-                    </p>
+                    </FieldError>
                   )}
                   <p id={`${id}-hint`} className="text-xs text-muted-foreground">
                     {t(`fleets.usageLimits.${key}Hint`)}
@@ -378,8 +382,16 @@ function FleetUsageLimitsDialog({
                 </div>
               );
             })}
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-usage-alert">{t('fleets.usageLimits.alertPercent')}</Label>
+            <FormField
+              id="fleet-usage-alert"
+              label={t('fleets.usageLimits.alertPercent')}
+              help={t('fleets.usageLimits.alertPercentHint')}
+              error={
+                hasSubmitted && typeof percentValue !== 'number'
+                  ? t('fleets.creditLimit.invalidPercent')
+                  : undefined
+              }
+            >
               <Input
                 id="fleet-usage-alert"
                 type="number"
@@ -391,27 +403,13 @@ function FleetUsageLimitsDialog({
                   setPercent(e.target.value);
                   mutation.reset();
                 }}
-                aria-describedby="fleet-usage-alert-hint"
                 aria-invalid={hasSubmitted && typeof percentValue !== 'number' ? true : undefined}
-                className={
-                  hasSubmitted && typeof percentValue !== 'number' ? 'border-destructive' : ''
-                }
               />
-              {hasSubmitted && typeof percentValue !== 'number' && (
-                <p className="text-sm text-destructive">{t('fleets.creditLimit.invalidPercent')}</p>
-              )}
-              <p id="fleet-usage-alert-hint" className="text-xs text-muted-foreground">
-                {t('fleets.usageLimits.alertPercentHint')}
-              </p>
-            </div>
+            </FormField>
           </DialogBody>
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && <SaveError error={mutation.error} />}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

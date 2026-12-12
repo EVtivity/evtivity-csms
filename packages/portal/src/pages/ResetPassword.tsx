@@ -6,7 +6,8 @@ import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { PasswordInput } from '@/components/ui/password-input';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthLayout } from '@/components/AuthLayout';
 import { api, ApiError } from '@/lib/api';
 import { passwordRulesMessage } from '@/lib/password-rules';
@@ -16,6 +17,9 @@ import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { PasswordRequirements } from '@/components/PasswordRequirements';
 import { rateLimitedMessage } from '@/lib/error-message';
 import type { PasswordRule } from '@evtivity/lib/password-policy';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export function ResetPassword(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -86,16 +90,14 @@ export function ResetPassword(): React.JSX.Element {
 
   return (
     <AuthLayout>
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.resetPasswordTitle')}</h2>
-        {!success && token != null && (
-          <p className="text-sm text-muted-foreground">{t('auth.resetPasswordSubtitle')}</p>
-        )}
-      </CardHeader>
+      <AuthCardHeader
+        title={t('auth.resetPasswordTitle')}
+        subtitle={!success && token != null ? t('auth.resetPasswordSubtitle') : null}
+      />
       <CardContent>
         {token == null ? (
           <div className="space-y-4">
-            <p className="text-sm text-destructive">{t('auth.invalidResetLink')}</p>
+            <FieldError>{t('auth.invalidResetLink')}</FieldError>
             <Link
               to="/forgot-password"
               className="block text-center text-sm font-medium text-link hover:underline"
@@ -105,7 +107,7 @@ export function ResetPassword(): React.JSX.Element {
           </div>
         ) : success ? (
           <div className="space-y-4">
-            <p className="text-sm text-success">{t('auth.passwordResetSuccess')}</p>
+            <StatusMessage tone="success">{t('auth.passwordResetSuccess')}</StatusMessage>
             <Link
               to="/login"
               className="block text-center text-sm font-medium text-link hover:underline"
@@ -121,10 +123,7 @@ export function ResetPassword(): React.JSX.Element {
             noValidate
             className="space-y-4"
           >
-            <div className="space-y-2">
-              <label htmlFor="password" className="block text-sm font-medium leading-6">
-                {t('auth.newPassword')}
-              </label>
+            <FormField id="password" label={t('auth.newPassword')} as="custom">
               <PasswordInput
                 id="password"
                 value={password}
@@ -138,12 +137,10 @@ export function ResetPassword(): React.JSX.Element {
                   setPassword(e.target.value);
                   setServerMissing(null);
                 }}
-                className={hasSubmitted && validationErrors.password ? 'border-destructive' : ''}
+                invalid={hasSubmitted && validationErrors.password != null}
               />
               {hasSubmitted && validationErrors.password && (
-                <p id="password-error" className="text-sm text-destructive">
-                  {validationErrors.password}
-                </p>
+                <FieldError id="password-error">{validationErrors.password}</FieldError>
               )}
               <PasswordRequirements
                 policy={passwordPolicy}
@@ -152,28 +149,23 @@ export function ResetPassword(): React.JSX.Element {
                 password={password}
                 showUnmet={hasSubmitted}
               />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="confirmPassword" className="block text-sm font-medium leading-6">
-                {t('auth.confirmPassword')}
-              </label>
+            </FormField>
+            <FormField
+              id="confirmPassword"
+              label={t('auth.confirmPassword')}
+              error={hasSubmitted && validationErrors.confirmPassword}
+            >
               <PasswordInput
                 id="confirmPassword"
                 value={confirmPassword}
                 onChange={(e) => {
                   setConfirmPassword(e.target.value);
                 }}
-                className={
-                  hasSubmitted && validationErrors.confirmPassword ? 'border-destructive' : ''
-                }
               />
-              {hasSubmitted && validationErrors.confirmPassword && (
-                <p className="text-sm text-destructive">{validationErrors.confirmPassword}</p>
-              )}
-            </div>
+            </FormField>
             {error != null && (
               <div className="space-y-2">
-                <p className="text-sm text-destructive">{error}</p>
+                <FieldError>{error}</FieldError>
                 {error === t('auth.invalidResetLink') && (
                   <Link
                     to="/forgot-password"
@@ -189,8 +181,8 @@ export function ResetPassword(): React.JSX.Element {
               className="relative w-full"
               disabled={recaptchaConfigPending || loading}
             >
-              <ButtonPendingLabel pending={recaptchaConfigPending}>
-                {loading ? t('auth.resettingPassword') : t('auth.resetPassword')}
+              <ButtonPendingLabel pending={recaptchaConfigPending || loading}>
+                {t('auth.resetPassword')}
               </ButtonPendingLabel>
             </Button>
             <Link

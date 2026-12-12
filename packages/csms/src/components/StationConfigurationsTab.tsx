@@ -40,6 +40,9 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { CancelButton } from '@/components/cancel-button';
+import { FormField } from '@/components/ui/form-field';
 
 interface StationVariable {
   id: number;
@@ -357,10 +360,7 @@ export function StationConfigurationsTab({
             <DialogTitle>{t('stations.pushConfiguration')}</DialogTitle>
           </DialogHeader>
           <div className="grid gap-4">
-            <div className="grid gap-2">
-              <label htmlFor="push-config-template-select" className="text-sm font-medium">
-                {t('stations.selectConfigTemplate')}
-              </label>
+            <FormField id="push-config-template-select" label={t('stations.selectConfigTemplate')}>
               <Select
                 id="push-config-template-select"
                 value={selectedTemplateId}
@@ -376,7 +376,7 @@ export function StationConfigurationsTab({
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
             {pushResult != null && (
               <div className="grid gap-2">
                 <span className="text-sm font-medium">{t('stations.pushConfigResult')}:</span>
@@ -427,21 +427,21 @@ export function StationConfigurationsTab({
             )}
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 setPushDialogOpen(false);
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <Button
+              className="relative"
               disabled={selectedTemplateId === '' || pushMutation.isPending}
               onClick={() => {
                 pushMutation.mutate(selectedTemplateId);
               }}
             >
-              {pushMutation.isPending ? t('common.loading') : t('stations.pushConfiguration')}
+              <ButtonPendingLabel pending={pushMutation.isPending}>
+                {t('stations.pushConfiguration')}
+              </ButtonPendingLabel>
             </Button>
           </DialogFooter>
         </DialogContent>

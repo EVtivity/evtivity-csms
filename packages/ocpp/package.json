@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/tsc.mjs -b",
     "test": "vitest run"
   },
   "dependencies": {
@@ -28,7 +28,7 @@
     "@peculiar/x509": "^2.1.0",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
-    "argon2": "^0.44.0",
+    "argon2": "^0.45.3",
     "handlebars": "^4.7.10",
     "ioredis": "^5.9.3",
     "nodemailer": "^10.0.11",
@@ -38,9 +38,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.2.3",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.1",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

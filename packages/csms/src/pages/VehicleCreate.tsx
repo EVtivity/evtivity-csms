@@ -5,16 +5,14 @@ import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Combobox } from '@/components/ui/combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { normalizeEvccid } from '@evtivity/lib/vehicle-id';
-import { getErrorMessage } from '@/lib/error-message';
 import {
   VehicleAppearanceFields,
   type VehicleAppearance,
@@ -35,6 +33,8 @@ import {
   vehiclePreconditioningErrors,
   type VehiclePreconditioning,
 } from '@/components/VehiclePreconditioningFields';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface VehicleLookup {
   makes: string[];
@@ -176,50 +176,40 @@ export function VehicleCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/drivers/${id ?? ''}?tab=vehicles`} />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('vehicles.createVehicle')}</h1>
-      </div>
-
+    <DetailPage backTo={`/drivers/${id ?? ''}?tab=vehicles`} title={t('vehicles.createVehicle')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="vehicle-make" className="leading-6">
-                  {t('vehicles.make')}
-                </Label>
+              <FormField
+                id="vehicle-make"
+                label={t('vehicles.make')}
+                error={hasSubmitted && errors.make}
+              >
                 <Combobox
                   id="vehicle-make"
                   value={make}
                   onChange={setMake}
                   options={lookup?.makes ?? []}
-                  className={hasSubmitted && errors.make ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.make && (
-                  <p className="text-sm text-destructive">{errors.make}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="vehicle-model" className="leading-6">
-                  {t('vehicles.model')}
-                </Label>
+              </FormField>
+              <FormField
+                id="vehicle-model"
+                label={t('vehicles.model')}
+                error={hasSubmitted && errors.model}
+              >
                 <Combobox
                   id="vehicle-model"
                   value={model}
                   onChange={setModel}
                   options={filteredModels}
-                  className={hasSubmitted && errors.model ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.model && (
-                  <p className="text-sm text-destructive">{errors.model}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="vehicle-year" className="leading-6">
-                  {t('vehicles.year')}
-                </Label>
+              </FormField>
+              <FormField
+                id="vehicle-year"
+                label={t('vehicles.year')}
+                error={hasSubmitted && errors.year}
+              >
                 <Combobox
                   id="vehicle-year"
                   value={year}
@@ -227,18 +217,15 @@ export function VehicleCreate(): React.JSX.Element {
                   options={YEAR_OPTIONS}
                   inputMode="numeric"
                   maxLength={4}
-                  className={hasSubmitted && errors.year ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.year && (
-                  <p className="text-sm text-destructive">{errors.year}</p>
-                )}
-              </div>
+              </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="vehicle-vin" className="leading-6">
-                  {t('vehicles.vin')}
-                </Label>
+              <FormField
+                id="vehicle-vin"
+                label={t('vehicles.vin')}
+                error={hasSubmitted && errors.vin}
+              >
                 <Input
                   id="vehicle-vin"
                   value={vin}
@@ -246,16 +233,9 @@ export function VehicleCreate(): React.JSX.Element {
                     setVin(e.target.value);
                   }}
                   maxLength={17}
-                  className={hasSubmitted && errors.vin ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.vin && (
-                  <p className="text-sm text-destructive">{errors.vin}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="vehicle-plate" className="leading-6">
-                  {t('vehicles.licensePlate')}
-                </Label>
+              </FormField>
+              <FormField id="vehicle-plate" label={t('vehicles.licensePlate')}>
                 <Input
                   id="vehicle-plate"
                   value={licensePlate}
@@ -263,7 +243,7 @@ export function VehicleCreate(): React.JSX.Element {
                     setLicensePlate(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
               <VehicleAppearanceFields
                 idPrefix="vehicle"
                 value={appearance}
@@ -282,10 +262,13 @@ export function VehicleCreate(): React.JSX.Element {
                 onChange={setPreconditioning}
                 errors={hasSubmitted ? vehiclePreconditioningErrors(preconditioning, t) : undefined}
               />
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="vehicle-evccid" className="leading-6">
-                  {t('vehicles.evccid')}
-                </Label>
+              <FormField
+                id="vehicle-evccid"
+                label={t('vehicles.evccid')}
+                help={t('vehicles.evccidHelp')}
+                error={hasSubmitted && errors.evccid}
+                className="md:col-span-2"
+              >
                 <Input
                   id="vehicle-evccid"
                   value={evccid}
@@ -293,16 +276,12 @@ export function VehicleCreate(): React.JSX.Element {
                     setEvccid(e.target.value);
                   }}
                   maxLength={255}
-                  className={hasSubmitted && errors.evccid ? 'border-destructive' : ''}
+                  invalid={hasSubmitted && errors.evccid != null}
                 />
-                <p className="text-xs text-muted-foreground">{t('vehicles.evccidHelp')}</p>
-                {hasSubmitted && errors.evccid && (
-                  <p className="text-sm text-destructive">{errors.evccid}</p>
-                )}
-              </div>
+              </FormField>
             </div>
             {createMutation.isError && Object.keys(errors).length === 0 && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
+              <SaveError error={createMutation.error} />
             )}
             <div className="flex justify-end gap-2">
               <CancelButton
@@ -319,6 +298,6 @@ export function VehicleCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

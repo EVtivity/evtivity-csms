@@ -8,13 +8,19 @@ export interface ReportTypeInfo {
   type: string;
   formats: string[];
   generateFromUi: boolean;
+  /** Whether a schedule may run the type; the invoice PDF ZIP runs on demand only. */
+  schedulable: boolean;
+  /** The filters the type takes on top of the report period. */
+  filters: string[];
 }
 
 export interface ReportTypes {
   /** Every report type, for listing and filtering reports. */
   all: ReportTypeInfo[];
-  /** The types the Generate and Schedules tabs offer. */
+  /** The types the Generate tab offers. */
   offered: ReportTypeInfo[];
+  /** The types the Schedules tab offers. */
+  schedulable: ReportTypeInfo[];
   /** True when the types could not be loaded; the lists are then empty. */
   isError: boolean;
   /** Loads the types again after an error. */
@@ -35,11 +41,17 @@ export function useReportTypes(): ReportTypes {
   return {
     all,
     offered: all.filter((t) => t.generateFromUi),
+    schedulable: all.filter((t) => t.generateFromUi && t.schedulable),
     isError,
     refetch: () => {
       void refetch();
     },
   };
+}
+
+/** The filters a report type takes; none for an unknown type. */
+export function reportTypeFilters(types: ReportTypeInfo[], type: string): string[] {
+  return types.find((t) => t.type === type)?.filters ?? EMPTY_FORMATS;
 }
 
 /** The formats a report type is written in; none for an unknown type. */

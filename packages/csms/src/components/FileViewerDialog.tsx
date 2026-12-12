@@ -3,8 +3,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, FileText } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { FileText } from 'lucide-react';
 import { DownloadButton } from '@/components/download-button';
 import {
   Dialog,
@@ -15,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { formatFileSize } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
+import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 
 export { formatFileSize };
 
@@ -147,30 +147,19 @@ export function FileViewerDialog({
         </div>
 
         <DialogFooter className="gap-2">
-          <div className="flex items-center gap-2 mr-auto">
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={!hasPrev}
-              onClick={() => {
-                onNavigate(currentIndex - 1);
-              }}
-              aria-label={t('common.prev')}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={!hasNext}
-              onClick={() => {
-                onNavigate(currentIndex + 1);
-              }}
-              aria-label={t('common.next')}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
+          <PrevNextButtons
+            className="mr-auto"
+            prevLabel={t('common.prev')}
+            nextLabel={t('common.next')}
+            prevDisabled={!hasPrev}
+            nextDisabled={!hasNext}
+            onPrev={() => {
+              onNavigate(currentIndex - 1);
+            }}
+            onNext={() => {
+              onNavigate(currentIndex + 1);
+            }}
+          />
           {downloadUrl != null && (
             <DownloadButton
               label={t('common.download')}

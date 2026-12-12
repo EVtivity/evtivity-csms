@@ -19,6 +19,9 @@ interface AiModelFieldProps {
   onChange: (value: string) => void;
   defaults: AiDefaults | undefined;
   disabled?: boolean;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
 }
 
 /**
@@ -35,6 +38,8 @@ export function AiModelField({
   onChange,
   defaults,
   disabled,
+  invalid,
+  'aria-describedby': describedBy,
 }: AiModelFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   const entry = providerModels(defaults, provider);
@@ -45,6 +50,8 @@ export function AiModelField({
       <>
         <Input
           id={id}
+          invalid={invalid}
+          aria-describedby={describedBy}
           disabled={disabled}
           value={value}
           onChange={(e) => {
@@ -64,6 +71,8 @@ export function AiModelField({
     <>
       <Select
         id={id}
+        invalid={invalid}
+        aria-describedby={describedBy}
         value={selectValue}
         disabled={disabled}
         onChange={(e) => {

@@ -16,6 +16,9 @@ import { DateInput } from '@/components/ui/date-input';
 import { Select } from '@/components/ui/select';
 import { LoadingLogo } from '@/components/loading-logo';
 import { localDate, REPLAY_SPEEDS, type ReplaySpeed } from './site-layout-replay';
+import { ErrorState } from '@/components/ui/content-state';
+import { Card } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
 
 /** How many days back a day can be replayed. */
 export const REPLAY_MAX_DAYS = 90;
@@ -86,16 +89,16 @@ export function LayoutReplayBar({
 
   const shown = Math.floor(minute);
   return (
-    <div
-      className="mb-3 grid gap-2 rounded-lg border bg-card p-3 text-sm sm:grid-cols-[auto_1fr_auto] sm:items-center"
+    <Card
+      className="mb-3 grid gap-2 p-3 text-sm sm:grid-cols-[auto_1fr_auto] sm:items-center"
       data-testid="site-layout-replay"
       role="group"
       aria-label={t('sites.layoutView.replayLabel')}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={dateId} className="text-muted-foreground">
+        <Label htmlFor={dateId} className="font-normal text-muted-foreground">
           {t('sites.layoutView.replayDay')}
-        </label>
+        </Label>
         <DateInput
           id={dateId}
           className="w-auto"
@@ -123,9 +126,9 @@ export function LayoutReplayBar({
         >
           {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
         </Button>
-        <label htmlFor={sliderId} className="sr-only">
+        <Label htmlFor={sliderId} className="sr-only">
           {t('sites.layoutView.replayTime')}
-        </label>
+        </Label>
         <Input
           id={sliderId}
           type="range"
@@ -173,14 +176,7 @@ export function LayoutReplayBar({
           <LoadingLogo size="inline" />
         </div>
       )}
-      {isError && (
-        <div className="flex items-center gap-2 text-xs text-destructive sm:col-span-3">
-          {t('common.loadError')}
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            {t('common.retry')}
-          </Button>
-        </div>
-      )}
-    </div>
+      {isError && <ErrorState onRetry={onRetry} />}
+    </Card>
   );
 }

@@ -7,6 +7,7 @@ import type { FastifyRequest } from 'fastify';
 const held = vi.hoisted(() => ({ permissions: new Set<string>() }));
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: vi.fn(async (_r: unknown, p: string) => held.permissions.has(p)),
+  requestReachesStationData: vi.fn(async () => true),
 }));
 
 import { AUDIT_TABLES } from '@evtivity/database';

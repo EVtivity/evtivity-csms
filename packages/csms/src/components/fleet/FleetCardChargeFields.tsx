@@ -9,15 +9,16 @@ import {
   USAGE_LIMIT_BOUNDS,
   type FleetCardChargeScope,
 } from '@evtivity/lib/fleet-usage-limits';
-import { Checkbox } from '@/components/ui/checkbox';
+import { CheckboxList } from '@/components/ui/checkbox-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { SiteMultiPicker } from '@/components/site-multi-picker';
 import { api } from '@/lib/api';
 import { useIsFleetUser } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
-import { cn } from '@/lib/utils';
+import { FieldError } from '@/components/ui/field-error';
 
 /** The usage limit fields of a fleet RFID card, as the API names them. */
 export type CardUsageLimitField =
@@ -160,8 +161,12 @@ export function FleetCardChargeScopeField({
   const scopeId = `${idPrefix}-scope`;
 
   return (
-    <div className="grid gap-2">
-      <Label htmlFor={scopeId}>{t('fleets.cards.chargeScope.label')}</Label>
+    <FormField
+      id={scopeId}
+      label={t('fleets.cards.chargeScope.label')}
+      as="custom"
+      error={error != null ? error : undefined}
+    >
       <Select
         id={scopeId}
         value={scope}
@@ -196,37 +201,19 @@ export function FleetCardChargeScopeField({
         />
       )}
       {scope === 'sites' && isFleetUser && (
-        <div
-          className={cn(
-            'max-h-48 space-y-2 overflow-y-auto rounded-md border p-3',
-            error != null ? 'border-destructive' : 'border-border',
-          )}
-          data-testid={`${idPrefix}-sites-list`}
-          role="group"
+        <CheckboxList
+          items={sites.map((site) => ({
+            id: site.id,
+            label: site.name ?? t('common.unnamedSite'),
+          }))}
+          value={siteIds}
+          onChange={changeSites}
+          idPrefix={`${idPrefix}-site`}
+          invalid={error != null}
+          emptyText={t('fleets.cards.chargeScope.noSites')}
           aria-label={t('fleets.cards.chargeScope.sitesLabel')}
-        >
-          {sites.length === 0 && (
-            <p className="text-xs text-muted-foreground">{t('fleets.cards.chargeScope.noSites')}</p>
-          )}
-          {sites.map((site) => (
-            <div key={site.id} className="flex items-center gap-2">
-              <Checkbox
-                id={`${idPrefix}-site-${site.id}`}
-                checked={siteIds.includes(site.id)}
-                onChange={(e) => {
-                  changeSites(
-                    e.target.checked
-                      ? [...siteIds, site.id]
-                      : siteIds.filter((id) => id !== site.id),
-                  );
-                }}
-              />
-              <Label htmlFor={`${idPrefix}-site-${site.id}`}>
-                {site.name ?? t('common.unnamedSite')}
-              </Label>
-            </div>
-          ))}
-        </div>
+          data-testid={`${idPrefix}-sites-list`}
+        />
       )}
       {scope === 'sites' && (
         <p className="text-xs text-muted-foreground">
@@ -235,8 +222,7 @@ export function FleetCardChargeScopeField({
           })}
         </p>
       )}
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
-    </div>
+    </FormField>
   );
 }
 
@@ -274,15 +260,15 @@ export function FleetCardUsageLimitFields({
               }}
               aria-describedby={`${id}-hint`}
               aria-invalid={isInvalid ? true : undefined}
-              className={isInvalid ? 'border-destructive' : ''}
+              invalid={isInvalid}
             />
             {isInvalid && (
-              <p className="text-sm text-destructive">
+              <FieldError>
                 {t('fleets.cards.usageLimits.invalid', {
                   min: formatNumber(bounds.min, 0),
                   max: formatNumber(bounds.max, 0),
                 })}
-              </p>
+              </FieldError>
             )}
             <p id={`${id}-hint`} className="text-xs text-muted-foreground">
               {t(`fleets.cards.usageLimits.${key}Hint`)}

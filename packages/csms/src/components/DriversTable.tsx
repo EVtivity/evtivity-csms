@@ -3,9 +3,7 @@
 
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import {
   Table,
   TableBody,
@@ -20,6 +18,7 @@ import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/component
 import { AccountAvatar, type AvatarData } from '@/components/AccountAvatar';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSort } from '@/hooks/use-list-sort';
+import { RemoveIconButton } from '@/components/remove-icon-button';
 
 export const DRIVERS_COLUMNS: ColumnMeta[] = [
   {
@@ -200,17 +199,14 @@ export function DriversTable({
                 )}
                 {hasRemove && (
                   <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="sm"
+                    <RemoveIconButton
+                      title={t('common.remove')}
                       onClick={(e) => {
                         e.stopPropagation();
                         onRemove(driver.id);
                       }}
                       disabled={removeDisabled}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
+                    />
                   </TableCell>
                 )}
               </TableRow>

@@ -5,7 +5,7 @@ import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { CopyableId } from '@/components/copyable-id';
@@ -27,6 +27,7 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
 
 interface TokenData {
   id: string;
@@ -81,24 +82,24 @@ export function TokenDetail(): React.JSX.Element {
   }
 
   if (token == null) {
-    return <p className="text-destructive">{t('tokens.tokenNotFound')}</p>;
+    return <FieldError>{t('tokens.tokenNotFound')}</FieldError>;
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/tokens" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{token.idToken}</h1>
+    <DetailPage
+      backTo="/tokens"
+      title={token.idToken}
+      subtitle={
+        <>
           {token.label != null && token.label !== '' && (
             <p className="text-sm text-muted-foreground wrap-anywhere">{token.label}</p>
           )}
           <CopyableId id={token.id} />
-        </div>
-        <TokenStatusBadge token={token} />
-        <EntityNavButtons resource="tokens" basePath="/tokens" currentId={id} />
-      </div>
-
+        </>
+      }
+      badges={<TokenStatusBadge token={token} />}
+      nav={<EntityNavButtons resource="tokens" basePath="/tokens" currentId={id} />}
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -146,6 +147,6 @@ export function TokenDetail(): React.JSX.Element {
           />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

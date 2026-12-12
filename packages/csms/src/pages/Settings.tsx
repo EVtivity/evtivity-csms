@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate } from 'react-router';
 import { Info } from 'lucide-react';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -158,24 +159,24 @@ export function Settings(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('settings.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('settings.subtitle')}</p>
-        </div>
-        {hasAllSiteAccess && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setShowSystemInfo(true);
-            }}
-          >
-            <Info className="mr-2 h-4 w-4" />
-            {t('systemInfo.button')}
-          </Button>
-        )}
-      </div>
+      <ListPageHeader
+        title={t('settings.title')}
+        subtitle={t('settings.subtitle')}
+        actions={
+          hasAllSiteAccess ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowSystemInfo(true);
+              }}
+            >
+              <Info className="mr-2 h-4 w-4" />
+              {t('systemInfo.button')}
+            </Button>
+          ) : null
+        }
+      />
       {hasAllSiteAccess && (
         <SystemInfoDialog open={showSystemInfo} onOpenChange={setShowSystemInfo} />
       )}

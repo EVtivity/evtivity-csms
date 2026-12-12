@@ -10,7 +10,6 @@ import { RemoveButton } from '@/components/remove-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -19,6 +18,8 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
 import { useSavedToast } from '@/components/saved-message';
 import type { PricingGroup } from '@/lib/types';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FormField } from '@/components/ui/form-field';
 
 interface PricingGroupDetailsTabProps {
   group: PricingGroup;
@@ -108,26 +109,20 @@ export function PricingGroupDetailsTab({
       >
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField
+              id="edit-name"
+              label={t('common.name')}
+              error={hasSubmitted && validationErrors.name}
+            >
               <Input
                 id="edit-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && validationErrors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && validationErrors.name && (
-                <p className="text-sm text-destructive">{validationErrors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-description" className="leading-6">
-                {t('common.description')}
-              </Label>
+            </FormField>
+            <FormField id="edit-description" label={t('common.description')}>
               <Input
                 id="edit-description"
                 value={description}
@@ -135,7 +130,7 @@ export function PricingGroupDetailsTab({
                   setDescription(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -147,30 +142,21 @@ export function PricingGroupDetailsTab({
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('common.name')}</dt>
-              <dd className="font-medium">{group.name}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.description')}</dt>
-              <dd className="font-medium">{group.description ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.default')}</dt>
-              <dd>
-                {group.isDefault ? <Badge variant="default">{t('common.default')}</Badge> : 'n/a'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(group.createdAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-              <dd className="font-medium">{formatDateTime(group.updatedAt, timezone)}</dd>
-            </div>
-          </dl>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('common.name')}>{group.name}</DescriptionItem>
+            <DescriptionItem label={t('common.description')}>
+              {group.description ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.default')} valueClassName="font-normal">
+              {group.isDefault ? <Badge variant="default">{t('common.default')}</Badge> : 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(group.createdAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.lastUpdated')}>
+              {formatDateTime(group.updatedAt, timezone)}
+            </DescriptionItem>
+          </DescriptionList>
         )}
       </TabPanel>
 

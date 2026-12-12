@@ -10,7 +10,7 @@ import { getUserSiteIds } from '../lib/site-access.js';
 import { isFleetUser } from '../lib/fleet-scope.js';
 import { endSseClients, writeSseClient } from '../lib/sse-broadcast.js';
 import { operatorTokenRejection } from '../plugins/auth.js';
-import { getUserPermissions } from '../middleware/rbac.js';
+import { getUserPermissions, withinUserCeiling } from '../middleware/rbac.js';
 import { noteDashboardEvent } from '../plugins/response-cache.js';
 import { readSignedCookie } from '../lib/auth-cookies.js';
 
@@ -129,9 +129,9 @@ const EVENT_FAMILY_PERMISSION: Readonly<Record<string, string>> = {
   reservation: 'reservations:read',
   supportCase: 'support:read',
   driver: 'drivers:read',
-  token: 'drivers:read',
-  authorize: 'drivers:read',
-  invoice: 'payments:read',
+  token: 'tokens:read',
+  authorize: 'tokens:read',
+  invoice: 'invoices:read',
   station: 'stations:read',
   ocpp: 'stations:read',
   command: 'stations:read',
@@ -396,7 +396,9 @@ export function eventStreamRoutes(app: FastifyInstance): void {
           client.scopeStale = false;
           client.allowedSiteIds = await getUserSiteIds(userId);
           client.fleetUser = await isFleetUser(userId);
-          client.permissions = await getUserPermissions(userId);
+          // The role ceiling (fleet user list, finance allow-list) applies to
+          // the stream as to every route, even with stale stored rows.
+          client.permissions = await withinUserCeiling(userId, await getUserPermissions(userId));
           client.canSeePayments = hasPermission(client.permissions, 'payments:read');
         } while (scopeChangedDuringLookup(client));
       } catch (err) {

@@ -10,6 +10,7 @@ import { useHasPermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
 import { AiInsightsSuppressDialog } from './AiInsightsSuppressDialog';
 import type { AiInsightsSuppressTarget } from './AiInsightsSuppressDialog';
+import { DescriptionItem } from '@/components/ui/description-list';
 
 interface StationSuppression {
   siteId: string | null;
@@ -125,31 +126,32 @@ export function InsightSuppressShortcuts({
   if (items.length === 0) return null;
 
   return (
-    <>
-      <dt className="text-muted-foreground">{t('aiInsights.detail.suppressionLabel')}</dt>
-      <dd className="min-w-0 space-y-2" data-testid="insight-suppress-shortcuts">
-        <div className="flex flex-wrap items-center gap-2">{items}</div>
-        {stationId != null && (
-          <AiInsightsSuppressDialog
-            target="station"
-            id={stationId}
-            open={dialog === 'station'}
-            onOpenChange={(open) => {
-              setDialog(open ? 'station' : null);
-            }}
-          />
-        )}
-        {effectiveSiteId != null && (
-          <AiInsightsSuppressDialog
-            target="site"
-            id={effectiveSiteId}
-            open={dialog === 'site'}
-            onOpenChange={(open) => {
-              setDialog(open ? 'site' : null);
-            }}
-          />
-        )}
-      </dd>
-    </>
+    <DescriptionItem
+      label={t('aiInsights.detail.suppressionLabel')}
+      valueClassName="space-y-2"
+      valueTestId="insight-suppress-shortcuts"
+    >
+      <div className="flex flex-wrap items-center gap-2">{items}</div>
+      {stationId != null && (
+        <AiInsightsSuppressDialog
+          target="station"
+          id={stationId}
+          open={dialog === 'station'}
+          onOpenChange={(open) => {
+            setDialog(open ? 'station' : null);
+          }}
+        />
+      )}
+      {effectiveSiteId != null && (
+        <AiInsightsSuppressDialog
+          target="site"
+          id={effectiveSiteId}
+          open={dialog === 'site'}
+          onOpenChange={(open) => {
+            setDialog(open ? 'site' : null);
+          }}
+        />
+      )}
+    </DescriptionItem>
   );
 }

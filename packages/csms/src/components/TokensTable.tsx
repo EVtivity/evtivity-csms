@@ -196,6 +196,9 @@ export function TokensTable({
                       >
                         {token.driverFirstName} {token.driverLastName}
                       </Link>
+                    ) : token.driverId != null ? (
+                      // Without drivers:read the API sends no driver name.
+                      <span data-testid="token-driver-unnamed">{t('common.unnamedDriver')}</span>
                     ) : (
                       <span className="text-muted-foreground">{t('tokens.unassigned')}</span>
                     )}

@@ -3,8 +3,8 @@
 
 import { useTranslation } from 'react-i18next';
 import { REPORT_PERIODS, isReportPeriod, type ReportPeriod } from '@evtivity/lib/report-period';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { FormField } from '@/components/ui/form-field';
 
 interface ReportPeriodFieldProps {
   id: string;
@@ -19,10 +19,7 @@ export function ReportPeriodField({
 }: ReportPeriodFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id} className="leading-6">
-        {t('reports.reportPeriod')}
-      </Label>
+    <FormField id={id} label={t('reports.reportPeriod')} help={t('reports.reportPeriodHelper')}>
       <Select
         id={id}
         value={value}
@@ -36,7 +33,6 @@ export function ReportPeriodField({
           </option>
         ))}
       </Select>
-      <p className="text-xs text-muted-foreground">{t('reports.reportPeriodHelper')}</p>
-    </div>
+    </FormField>
   );
 }

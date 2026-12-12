@@ -4,13 +4,12 @@
 import { useMemo } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { useTranslation } from 'react-i18next';
 import { ChartBody, type QueryState } from './ChartBody';
 import { formatUtilizationPercent, relativeBarLengths } from './utilization-format';
 import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, getGridColor, escapeChartText } from '@/lib/chart-theme';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 interface UtilizationChartProps {
   data: { site: string; utilization: number }[];
@@ -98,19 +97,10 @@ export function UtilizationChart({
   );
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('charts.topUtilization')}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-        {actions}
-      </CardHeader>
-      <CardContent>
-        <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('charts.noData')}>
-          <ReactApexChart options={options} series={series} type="bar" height={300} />
-        </ChartBody>
-      </CardContent>
-    </Card>
+    <ChartCard title={t('charts.topUtilization')} info={info} actions={actions}>
+      <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('charts.noData')}>
+        <ReactApexChart options={options} series={series} type="bar" height={300} />
+      </ChartBody>
+    </ChartCard>
   );
 }

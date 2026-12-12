@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { auditActionLabel, auditActorLabel } from '@/lib/audit-labels';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
@@ -238,9 +239,9 @@ export function EntityHistoryTab({
                     {formatTimestamp(row.createdAt, timezone)}
                   </TableCell>
                   <TableCell>
-                    <Badge variant="secondary" title={row.action}>
-                      {auditActionLabel(t, row.action)}
-                    </Badge>
+                    <Tooltip content={row.action}>
+                      <Badge variant="secondary">{auditActionLabel(t, row.action)}</Badge>
+                    </Tooltip>
                   </TableCell>
                   <TableCell>
                     <AuditActorBadge actor={row.actor} />

@@ -11,8 +11,8 @@ import {
   type VehicleBodyType,
   type VehicleColor,
 } from '@evtivity/lib/vehicle-appearance';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { FormField } from '@/components/ui/form-field';
 
 export interface VehicleAppearance {
   color: VehicleColor | null;
@@ -32,10 +32,7 @@ export function VehicleAppearanceFields({
   const { t } = useTranslation();
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-color`} className="leading-6">
-          {t('vehicles.color')}
-        </Label>
+      <FormField id={`${idPrefix}-color`} label={t('vehicles.color')}>
         <Select
           id={`${idPrefix}-color`}
           value={value.color ?? ''}
@@ -51,11 +48,8 @@ export function VehicleAppearanceFields({
             </option>
           ))}
         </Select>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-body-type`} className="leading-6">
-          {t('vehicles.bodyType')}
-        </Label>
+      </FormField>
+      <FormField id={`${idPrefix}-body-type`} label={t('vehicles.bodyType')}>
         <Select
           id={`${idPrefix}-body-type`}
           value={value.bodyType ?? ''}
@@ -71,7 +65,7 @@ export function VehicleAppearanceFields({
             </option>
           ))}
         </Select>
-      </div>
+      </FormField>
     </>
   );
 }

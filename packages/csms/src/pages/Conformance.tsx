@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
@@ -9,7 +10,6 @@ import { AlertTriangle, Play } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { StartButton } from '@/components/start-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
@@ -27,6 +27,7 @@ import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { LoadingState, EmptyState } from '@/components/ui/content-state';
 
 interface OcttRun {
   id: number;
@@ -149,54 +150,57 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
     },
   });
 
+  const runControls = canRun ? (
+    <div className="grid grid-cols-2 gap-2 sm:ml-auto sm:flex sm:items-center">
+      <Select
+        aria-label={t('conformance.systemUnderTest')}
+        className="sm:w-[220px]"
+        value={selectedSut}
+        onChange={(e) => {
+          setSelectedSut(e.target.value === 'cs' ? 'cs' : 'csms');
+        }}
+      >
+        <option value="csms">{t('conformance.sutCsms')}</option>
+        <option value="cs">{t('conformance.sutCs')}</option>
+      </Select>
+      <Select
+        aria-label={t('conformance.ocppVersion')}
+        className="sm:w-[140px]"
+        value={selectedVersion}
+        onChange={(e) => {
+          setSelectedVersion(e.target.value);
+        }}
+      >
+        <option value="all">{t('conformance.runAll')}</option>
+        <option value="ocpp2.1">OCPP 2.1</option>
+        <option value="ocpp2.0.1">OCPP 2.0.1</option>
+        <option value="ocpp1.6">OCPP 1.6</option>
+      </Select>
+      <StartButton
+        label={t('conformance.runTests')}
+        disabled={hasRunningRun === true}
+        pending={triggerRun.isPending}
+        onClick={() => {
+          setConfirmOpen(true);
+        }}
+        className="col-span-2 sm:col-span-1"
+      />
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        {!embedded && (
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold">{t('conformance.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('conformance.subtitle')}</p>
-          </div>
-        )}
-
-        {canRun && (
-          <div className="grid grid-cols-2 gap-2 sm:ml-auto sm:flex sm:items-center">
-            <Select
-              aria-label={t('conformance.systemUnderTest')}
-              className="sm:w-[220px]"
-              value={selectedSut}
-              onChange={(e) => {
-                setSelectedSut(e.target.value === 'cs' ? 'cs' : 'csms');
-              }}
-            >
-              <option value="csms">{t('conformance.sutCsms')}</option>
-              <option value="cs">{t('conformance.sutCs')}</option>
-            </Select>
-            <Select
-              aria-label={t('conformance.ocppVersion')}
-              className="sm:w-[140px]"
-              value={selectedVersion}
-              onChange={(e) => {
-                setSelectedVersion(e.target.value);
-              }}
-            >
-              <option value="all">{t('conformance.runAll')}</option>
-              <option value="ocpp2.1">OCPP 2.1</option>
-              <option value="ocpp2.0.1">OCPP 2.0.1</option>
-              <option value="ocpp1.6">OCPP 1.6</option>
-            </Select>
-            <StartButton
-              label={t('conformance.runTests')}
-              disabled={hasRunningRun === true}
-              pending={triggerRun.isPending}
-              onClick={() => {
-                setConfirmOpen(true);
-              }}
-              className="col-span-2 sm:col-span-1"
-            />
-          </div>
-        )}
-      </div>
+      {embedded ? (
+        <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
+          {runControls}
+        </div>
+      ) : (
+        <ListPageHeader
+          title={t('conformance.title')}
+          subtitle={t('conformance.subtitle')}
+          actions={runControls}
+        />
+      )}
 
       <EnvironmentWarning />
 
@@ -222,13 +226,9 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
       <Card>
         <CardContent className="overflow-x-auto p-0">
           {isLoading ? (
-            <div className="flex justify-center py-8">
-              <Spinner className="h-6 w-6" />
-            </div>
+            <LoadingState />
           ) : (data?.data.length ?? 0) === 0 ? (
-            <p className="text-center text-sm text-muted-foreground py-8">
-              {t('conformance.noRuns')}
-            </p>
+            <EmptyState>{t('conformance.noRuns')}</EmptyState>
           ) : (
             <div className="overflow-x-auto">
               <Table>

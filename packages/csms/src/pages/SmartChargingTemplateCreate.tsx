@@ -7,14 +7,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { TimeSlotEditor, type SchedulePeriod } from '@/components/smart-charging/TimeSlotEditor';
 import { api, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
@@ -26,6 +26,12 @@ import {
 } from '@/lib/schedule-anchor';
 import { useCreatedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
+import { HelpTip } from '@/components/ui/help-tip';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type OcppVersion = '2.1' | '1.6';
 
@@ -108,6 +114,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
     if (!startSchedule) {
       errors.startSchedule = t('validation.required');
     }
+    if (endNotAfterStart(validFrom, validTo)) errors.validTo = t('validation.endAfterStart');
     return errors;
   }
 
@@ -160,27 +167,17 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="sc-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField id="sc-name" label={t('common.name')} error={hasSubmitted && errors.name}>
               <Input
                 id="sc-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="sc-description" className="leading-6">
-                {t('common.description')}
-              </Label>
+            <FormField id="sc-description" label={t('common.description')}>
               <Input
                 id="sc-description"
                 value={description}
@@ -188,33 +185,20 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   setDescription(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label className="leading-6">{t('smartCharging.ocppVersion')}</Label>
-              <div className="flex gap-1">
-                <Button
-                  type="button"
-                  variant={ocppVersion === '2.1' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    handleVersionChange('2.1');
-                  }}
-                >
-                  OCPP 2.1
-                </Button>
-                <Button
-                  type="button"
-                  variant={ocppVersion === '1.6' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    handleVersionChange('1.6');
-                  }}
-                >
-                  OCPP 1.6
-                </Button>
-              </div>
-            </div>
+            <FormField
+              id="field-smart-charging-ocpp-version"
+              label={t('smartCharging.ocppVersion')}
+              as="group"
+            >
+              <SegmentedControl
+                aria-label={t('smartCharging.ocppVersion')}
+                value={ocppVersion}
+                onValueChange={handleVersionChange}
+                options={OCPP_VERSION_OPTIONS}
+              />
+            </FormField>
 
             <div
               className={`grid grid-cols-1 items-start gap-4 ${profileKind === 'Recurring' ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
@@ -222,7 +206,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor="sc-purpose">{t('smartCharging.profilePurpose')}</Label>
-                  <InfoTooltip content={t('smartCharging.tooltips.profilePurpose')} />
+                  <HelpTip content={t('smartCharging.tooltips.profilePurpose')} />
                 </div>
                 <Select
                   id="sc-purpose"
@@ -245,7 +229,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor="sc-kind">{t('smartCharging.profileKind')}</Label>
-                  <InfoTooltip content={t('smartCharging.tooltips.profileKind')} />
+                  <HelpTip content={t('smartCharging.tooltips.profileKind')} />
                 </div>
                 <Select
                   id="sc-kind"
@@ -263,7 +247,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5">
                     <Label htmlFor="sc-recurrency">{t('smartCharging.recurrencyKind')}</Label>
-                    <InfoTooltip content={t('smartCharging.tooltips.recurrencyKind')} />
+                    <HelpTip content={t('smartCharging.tooltips.recurrencyKind')} />
                   </div>
                   <Select
                     id="sc-recurrency"
@@ -283,7 +267,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor="sc-profile-id">{t('smartCharging.profileId')}</Label>
-                  <InfoTooltip content={t('smartCharging.tooltips.profileId')} />
+                  <HelpTip content={t('smartCharging.tooltips.profileId')} />
                 </div>
                 <Input
                   id="sc-profile-id"
@@ -298,7 +282,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor="sc-stack-level">{t('smartCharging.stackLevel')}</Label>
-                  <InfoTooltip content={t('smartCharging.tooltips.stackLevel')} />
+                  <HelpTip content={t('smartCharging.tooltips.stackLevel')} />
                 </div>
                 <Input
                   id="sc-stack-level"
@@ -313,7 +297,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
                   <Label htmlFor="sc-evse-id">{t('smartCharging.evseId')}</Label>
-                  <InfoTooltip content={t('smartCharging.tooltips.evseId')} />
+                  <HelpTip content={t('smartCharging.tooltips.evseId')} />
                 </div>
                 <Input
                   id="sc-evse-id"
@@ -325,10 +309,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   }}
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="sc-rate-unit" className="leading-6">
-                  {t('smartCharging.chargingRateUnit')}
-                </Label>
+              <FormField id="sc-rate-unit" label={t('smartCharging.chargingRateUnit')}>
                 <Select
                   id="sc-rate-unit"
                   value={chargingRateUnit}
@@ -339,14 +320,15 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   <option value="W">W (Watts)</option>
                   <option value="A">A (Amperes)</option>
                 </Select>
-              </div>
+              </FormField>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="sc-start-schedule" className="leading-6">
-                  {t('smartCharging.startSchedule')}
-                </Label>
+              <FormField
+                id="sc-start-schedule"
+                label={t('smartCharging.startSchedule')}
+                error={hasSubmitted && errors.startSchedule}
+              >
                 <DateTimeInput
                   id="sc-start-schedule"
                   value={startSchedule}
@@ -355,38 +337,17 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   }}
                   invalid={hasSubmitted && errors.startSchedule != null}
                 />
-                {hasSubmitted && errors.startSchedule && (
-                  <p className="text-sm text-destructive">{errors.startSchedule}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="sc-valid-from" className="leading-6">
-                  {t('smartCharging.validFrom')}
-                </Label>
-                <DateTimeInput
-                  id="sc-valid-from"
-                  value={validFrom}
-                  onChange={(value) => {
-                    setValidFrom(value);
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="sc-valid-to" className="leading-6">
-                  {t('smartCharging.validTo')}
-                </Label>
-                <DateTimeInput
-                  id="sc-valid-to"
-                  value={validTo}
-                  onChange={(value) => {
-                    setValidTo(value);
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="sc-duration" className="leading-6">
-                  {t('smartCharging.durationSeconds')}
-                </Label>
+              </FormField>
+              <DateTimeRangeControl
+                id="sc-valid"
+                layout="fields"
+                from={validFrom}
+                to={validTo}
+                onFromChange={setValidFrom}
+                onToChange={setValidTo}
+                labels={{ from: t('smartCharging.validFrom'), to: t('smartCharging.validTo') }}
+              />
+              <FormField id="sc-duration" label={t('smartCharging.durationSeconds')}>
                 <Input
                   id="sc-duration"
                   type="number"
@@ -397,7 +358,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                     setDuration(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
 
             <TimeSlotEditor
@@ -412,21 +373,20 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               timezone={timezone}
             />
 
-            <div className="space-y-2 pt-2">
-              <h3 className="text-sm font-medium">{t('smartCharging.targetFilter')}</h3>
-              <p className="text-xs text-muted-foreground">
-                {t('configTemplates.targetFilterHelp')}
-              </p>
-            </div>
+            <SectionHeading
+              className="pt-2"
+              title={t('smartCharging.targetFilter')}
+              description={t('configTemplates.targetFilterHelp')}
+            />
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="sc-filter-site" className="leading-6">
-                  {t('configTemplates.site')}
-                </Label>
+              <FormField
+                id="sc-filter-site"
+                label={t('configTemplates.site')}
+                error={hasSubmitted && errors.filterSiteId}
+              >
                 <Select
                   id="sc-filter-site"
                   value={filterSiteId}
-                  className={hasSubmitted && errors.filterSiteId ? 'border-destructive' : ''}
                   onChange={(e) => {
                     setFilterSiteId(e.target.value);
                   }}
@@ -440,14 +400,8 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                     </option>
                   ))}
                 </Select>
-                {hasSubmitted && errors.filterSiteId && (
-                  <p className="text-sm text-destructive">{errors.filterSiteId}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="sc-filter-vendor" className="leading-6">
-                  {t('configTemplates.vendor')}
-                </Label>
+              </FormField>
+              <FormField id="sc-filter-vendor" label={t('configTemplates.vendor')}>
                 <Select
                   id="sc-filter-vendor"
                   value={filterVendorId}
@@ -462,11 +416,8 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                     </option>
                   ))}
                 </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="sc-filter-model" className="leading-6">
-                  {t('configTemplates.model')}
-                </Label>
+              </FormField>
+              <FormField id="sc-filter-model" label={t('configTemplates.model')}>
                 <Select
                   id="sc-filter-model"
                   value={filterModel}
@@ -481,16 +432,16 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
 
             <div className="flex items-center justify-end gap-3">
               {createMutation.isError && (
-                <p className="text-sm text-destructive">
+                <SaveError>
                   {getApiErrorCode(createMutation.error) === 'PROFILE_ID_IN_USE'
                     ? t('smartCharging.errors.profileIdInUse')
                     : getErrorMessage(createMutation.error, t)}
-                </p>
+                </SaveError>
               )}
               <CancelButton
                 onClick={() => {

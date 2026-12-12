@@ -3,6 +3,7 @@
 
 import { Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 
 interface SendButtonProps {
   /** Defaults to button, so the button never submits a form it sits in. */
@@ -12,6 +13,8 @@ interface SendButtonProps {
   /** `default` (the brand blue) when it is the main action of its area, else `outline`. */
   variant?: 'default' | 'outline';
   disabled?: boolean;
+  /** While true the button is disabled and shows the pending ring over its label. */
+  pending?: boolean;
 }
 
 export function SendButton({
@@ -19,12 +22,23 @@ export function SendButton({
   onClick,
   variant = 'default',
   disabled,
+  pending = false,
   type = 'button',
 }: SendButtonProps): React.JSX.Element {
   return (
-    <Button type={type} variant={variant} className="gap-1.5" disabled={disabled} onClick={onClick}>
-      <Send className="h-4 w-4" />
-      {label}
+    <Button
+      type={type}
+      variant={variant}
+      className="relative gap-1.5"
+      disabled={disabled === true || pending}
+      onClick={onClick}
+    >
+      <ButtonPendingLabel pending={pending}>
+        <span className="flex items-center gap-1.5">
+          <Send className="h-4 w-4" aria-hidden="true" />
+          {label}
+        </span>
+      </ButtonPendingLabel>
     </Button>
   );
 }

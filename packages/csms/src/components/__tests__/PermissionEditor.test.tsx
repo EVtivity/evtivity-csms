@@ -15,6 +15,8 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
 vi.mock('@/lib/auth', () => ({ useIsFleetUser: () => fleet.user }));
 
+import { FINANCE_ALLOWED, FLEET_USER_PERMISSIONS } from '@evtivity/lib/permissions';
+import { rolePermissionCeiling } from '@/lib/permission-ceiling';
 import { PermissionEditor, type PermissionGroup } from '../PermissionEditor';
 
 const GROUPS: PermissionGroup[] = [
@@ -98,5 +100,36 @@ describe('PermissionEditor', () => {
       screen.getByLabelText('t:users.permissionWrite', { selector: '#perm-fleetBilling\\:write' }),
     );
     expect(onChange).toHaveBeenCalledWith(['fleetBilling:write']);
+  });
+
+  it('never offers a Finance Manager a permission outside the finance allow-list', async () => {
+    const allowed = rolePermissionCeiling({ fleetUser: false, roleName: 'finance_manager' });
+    expect(allowed).toEqual(FINANCE_ALLOWED);
+    getMock.mockResolvedValue([
+      ...GROUPS,
+      {
+        resource: 'invoices',
+        kind: 'page',
+        labelKey: 'users.permissionGroups.invoices',
+        permissions: ['invoices:read', 'invoices:write'],
+      },
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionEditor value={[]} onChange={vi.fn()} allowed={allowed} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('t:users.permissionGroups.invoices')).toBeTruthy();
+    expect(screen.queryByText('t:users.permissionGroups.stations')).toBeNull();
+    expect(screen.queryByText('t:users.permissionGroups.settings.payment')).toBeNull();
+  });
+
+  it('picks the ceiling of the role: fleet user list, finance allow-list, else none', () => {
+    expect(rolePermissionCeiling({ fleetUser: true, roleName: 'fleet_manager' })).toEqual(
+      FLEET_USER_PERMISSIONS,
+    );
+    expect(rolePermissionCeiling({ fleetUser: false, roleName: 'operator' })).toBeUndefined();
+    expect(rolePermissionCeiling({ fleetUser: false, roleName: undefined })).toBeUndefined();
   });
 });

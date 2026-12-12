@@ -28,6 +28,7 @@ const PORTAL_SOURCES = import.meta.glob<string>(
 /** Lucide icons a shared labeled button draws, with the component to use. */
 const OWNED: Record<string, string> = {
   ArrowLeftRight: 'BillToButton',
+  Banknote: 'RecordPaymentButton',
   Ban: 'VoidButton, BlockButton or RejectButton',
   Calculator: 'RecalculateButton',
   Check: 'ConfirmButton',
@@ -66,6 +67,10 @@ const OWNED: Record<string, string> = {
  * Keep this list short: a new entry needs a reason a reviewer accepts.
  */
 const ALLOWED: Record<string, string> = {
+  'components/copyable-id.tsx|Check':
+    'the copied mark of the shared copy control (CSMS and portal), not a confirm action',
+  'components/layout/SiteLayout.tsx|Check': 'the Edit and Done toggle of the site layout edit mode',
+  'components/layout/LiveOcppCommands.tsx|Play': 'the Pause and Resume toggle of the live OCPP log',
   'components/SchemaForm.tsx|Trash2':
     'compact xs remove control on an array item row of the OCPP command form',
   'components/ServerDown.tsx|RefreshCw':
@@ -85,16 +90,6 @@ const ALLOWED: Record<string, string> = {
   'components/user/UserSecurityTab.tsx|RefreshCw':
     'Generate Password beside the password field, a one-off',
   'pages/Users.tsx|Send': 'Resend Invite, a ghost button in a table row',
-  'components/SessionVehicleCard.tsx|PlugZap':
-    'portal full-width Use This Vehicle card action (the portal has no UseVehicleButton)',
-  'components/account/AccountDataActions.tsx|Trash2':
-    'portal Delete Account, a one-off behind its confirmation',
-  'pages/GuestSession.tsx|StopCircle':
-    'portal large full-width Stop Charging call to action of the guest session',
-  'pages/SessionDetail.tsx|CircleStop':
-    'portal large full-width Stop Charging call to action of the session page',
-  'pages/PaymentMethods.tsx|Star': 'portal compact card action on a saved credit card',
-  'pages/PaymentMethods.tsx|Trash2': 'portal compact card action on a saved credit card',
   'pages/SupportCaseDetail.tsx|Download':
     'portal attachment file name chip inside a support message, not an action button',
 };
@@ -147,9 +142,29 @@ function labelChildren(node: ts.JsxElement): ts.JsxChild[] {
       out.push(...labelChildren(c));
     } else {
       out.push(c);
+      if (ts.isJsxExpression(c) && c.expression !== undefined) {
+        out.push(...conditionalIcons(c.expression));
+      }
     }
   }
   return out;
+}
+
+/**
+ * The self-closing elements a conditional child can render (`a ? <X /> : <Y />`,
+ * `cond && <X />`), so an icon chosen by a condition is seen too.
+ */
+function conditionalIcons(expr: ts.Expression): ts.JsxSelfClosingElement[] {
+  let e = expr;
+  while (ts.isParenthesizedExpression(e)) e = e.expression;
+  if (ts.isJsxSelfClosingElement(e)) return [e];
+  if (ts.isConditionalExpression(e)) {
+    return [...conditionalIcons(e.whenTrue), ...conditionalIcons(e.whenFalse)];
+  }
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return conditionalIcons(e.right);
+  }
+  return [];
 }
 
 /**
@@ -176,7 +191,9 @@ export function inlineIconButtons(file: string, source: string): string[] {
         const hasLabel = kids.some(
           (c) =>
             (ts.isJsxText(c) && c.text.trim() !== '') ||
-            (ts.isJsxExpression(c) && c.expression !== undefined),
+            (ts.isJsxExpression(c) &&
+              c.expression !== undefined &&
+              conditionalIcons(c.expression).length === 0),
         );
         const use = icon === undefined ? undefined : OWNED[icon];
         if (icon !== undefined && use !== undefined && hasLabel) {
@@ -251,6 +268,25 @@ describe('labeled action buttons', () => {
     }
     expect(Object.keys(ALLOWED).filter((key) => !found.has(key))).toEqual([]);
   }, 30_000);
+
+  it('flags an icon chosen by a condition next to a label, and skips a conditional icon alone', () => {
+    const head = "import { RefreshCw, Send } from 'lucide-react';\n";
+    expect(
+      inlineIconButtons(
+        'a.tsx',
+        `${head}const a = <Button>{busy ? <ButtonSpinner /> : <RefreshCw />}{t('x')}</Button>;`,
+      ),
+    ).toEqual(['a.tsx:2 RefreshCw (use RefreshButton)']);
+    expect(
+      inlineIconButtons('b.tsx', `${head}const b = <Button>{busy && <Send />}{t('x')}</Button>;`),
+    ).toEqual(['b.tsx:2 Send (use SendButton)']);
+    expect(
+      inlineIconButtons(
+        'c.tsx',
+        `${head}const c = <Button size="icon">{busy ? <ButtonSpinner /> : <Send />}</Button>;`,
+      ),
+    ).toEqual([]);
+  });
 
   it('flags a hand-drawn icon and label, also inside the pending label or any span, and skips icon-only and shared buttons', () => {
     const source = [

@@ -3,36 +3,22 @@
 
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
-import { SearchInput } from '@/components/search-input';
+import { CreateButton } from '@/components/create-button';
+import { DriverCombobox } from '@/components/driver-combobox';
+import { EntityPickForm } from '@/components/entity-pick-form';
 import { api } from '@/lib/api';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { getErrorMessage } from '@/lib/error-message';
-
-interface SearchableDriver {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string | null;
-}
 
 export function FleetAddDriver(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-
-  const [search, setSearch] = useState('');
-  const [mutatingId, setMutatingId] = useState<string | null>(null);
-
-  const { data: searchResults } = useQuery({
-    queryKey: ['drivers', 'search', search],
-    queryFn: () => api.get<{ data: SearchableDriver[] }>(`/v1/drivers?search=${search}&limit=10`),
-    enabled: search.length > 0,
-  });
+  const [driver, setDriver] = useState<{ id: string; name: string } | null>(null);
 
   const addDriverMutation = useMutation({
     mutationFn: (driverId: string) => api.post(`/v1/fleets/${id ?? ''}/drivers`, { driverId }),
@@ -41,63 +27,45 @@ export function FleetAddDriver(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'vehicles'] });
       void navigate(`/fleets/${id ?? ''}?tab=drivers`);
     },
-    onSettled: () => {
-      setMutatingId(null);
-    },
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/fleets/${id ?? ''}?tab=drivers`} />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('fleets.addDriver')}</h1>
-      </div>
-
+    <DetailPage backTo={`/fleets/${id ?? ''}?tab=drivers`} title={t('fleets.addDriver')}>
       <Card>
-        <CardContent className="pt-6 space-y-4">
-          <SearchInput
-            value={search}
-            onDebouncedChange={setSearch}
-            placeholder={t('fleets.searchDriversPlaceholder')}
-            className="w-full"
-          />
-
-          {addDriverMutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(addDriverMutation.error, t)}
-            </p>
-          )}
-
-          <div className="space-y-1">
-            {search.length > 0 && searchResults?.data != null && searchResults.data.length > 0
-              ? searchResults.data.map((driver) => (
-                  <button
-                    key={driver.id}
-                    type="button"
-                    className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    onClick={() => {
-                      setMutatingId(driver.id);
-                      addDriverMutation.mutate(driver.id);
-                    }}
-                    disabled={addDriverMutation.isPending}
-                  >
-                    {mutatingId === driver.id && addDriverMutation.isPending && <ButtonSpinner />}
-                    <span>
-                      {driver.firstName} {driver.lastName}
-                    </span>
-                    {driver.email != null && (
-                      <span className="text-muted-foreground">{driver.email}</span>
-                    )}
-                  </button>
-                ))
-              : search.length > 0 && (
-                  <p className="px-3 py-2 text-sm text-muted-foreground">
-                    {t('fleets.noDriverResults')}
-                  </p>
-                )}
-          </div>
+        <CardContent className="pt-6">
+          <EntityPickForm
+            id="fleet-add-driver"
+            label={t('sessions.driver')}
+            picked={driver != null}
+            onSubmit={() => {
+              if (driver != null) addDriverMutation.mutate(driver.id);
+            }}
+            action={
+              <CreateButton
+                type="submit"
+                label={t('fleets.addDriver')}
+                pending={addDriverMutation.isPending}
+              />
+            }
+            error={
+              addDriverMutation.isError ? getErrorMessage(addDriverMutation.error, t) : undefined
+            }
+          >
+            {(field) => (
+              <DriverCombobox
+                id={field.id}
+                invalid={field.invalid}
+                aria-describedby={field['aria-describedby']}
+                value={driver}
+                onSelect={(next) => {
+                  setDriver(next);
+                  addDriverMutation.reset();
+                }}
+              />
+            )}
+          </EntityPickForm>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

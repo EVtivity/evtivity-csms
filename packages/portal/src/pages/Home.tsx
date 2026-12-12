@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { LucideIcon } from 'lucide-react';
 import { Zap } from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { buttonVariants } from '@/components/ui/button';
 import { useAuth } from '@/lib/auth';
 import { api } from '@/lib/api';
@@ -60,25 +61,18 @@ function QuickActionCard({
   icon: LucideIcon;
   label: string;
 }): React.JSX.Element {
-  const navigate = useNavigate();
   return (
-    <Card
-      className="cursor-pointer hover:bg-accent/50 transition-colors"
-      onClick={() => {
-        void navigate(to);
-      }}
-    >
+    <LinkCard to={to}>
       <CardContent className="flex flex-col items-center gap-2 p-4">
         <Icon className="h-8 w-8 text-link" />
         <span className="text-sm font-medium">{label}</span>
       </CardContent>
-    </Card>
+    </LinkCard>
   );
 }
 
 export function Home(): React.JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const driver = useAuth((s) => s.driver);
   const timezone = useDriverTimezone();
 
@@ -120,12 +114,9 @@ export function Home(): React.JSX.Element {
       <FleetInvitationsNotice />
 
       {activeSessionsResponse != null && activeSessionsResponse.data.length > 0 && (
-        <Card
-          className="border-success bg-success/5 cursor-pointer animate-border-pulse"
-          onClick={() => {
-            const first = activeSessionsResponse.data[0];
-            if (first != null) void navigate(`/sessions/${first.id}`);
-          }}
+        <LinkCard
+          to={`/sessions/${activeSessionsResponse.data[0]?.id ?? ''}`}
+          className="border-success bg-success/5 animate-border-pulse"
         >
           <CardContent className="flex items-center gap-3 p-3">
             <Zap className="h-5 w-5 text-success animate-pulse" />
@@ -140,7 +131,7 @@ export function Home(): React.JSX.Element {
               </p>
             </div>
           </CardContent>
-        </Card>
+        </LinkCard>
       )}
 
       {/* Quick actions */}
@@ -178,13 +169,7 @@ export function Home(): React.JSX.Element {
           </div>
           <div className="space-y-2">
             {sessions.data.map((session) => (
-              <Card
-                key={session.id}
-                className="cursor-pointer hover:bg-accent/50 transition-colors"
-                onClick={() => {
-                  void navigate(`/sessions/${session.id}`);
-                }}
-              >
+              <LinkCard key={session.id} to={`/sessions/${session.id}`}>
                 <CardContent className="flex items-center justify-between p-3">
                   <div>
                     <p className="text-sm font-medium">
@@ -207,7 +192,7 @@ export function Home(): React.JSX.Element {
                     </p>
                   </div>
                 </CardContent>
-              </Card>
+              </LinkCard>
             ))}
           </div>
         </div>

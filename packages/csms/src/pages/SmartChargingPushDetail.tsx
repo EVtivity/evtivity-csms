@@ -23,6 +23,10 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { EmptyState } from '@/components/ui/content-state';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { Progress } from '@/components/ui/progress';
+import { FieldError } from '@/components/ui/field-error';
 
 /** The sort keys of `GET /v1/smart-charging/pushes/:pushId (stations)` (the API list sort definition in `lib/sorts/`). */
 const PUSH_STATION_SORT_KEYS = ['station', 'status', 'updatedAt'] as const;
@@ -96,7 +100,7 @@ export function SmartChargingPushDetail(): React.JSX.Element {
   }
 
   if (push == null) {
-    return <p className="text-destructive">{t('smartCharging.notFound')}</p>;
+    return <FieldError>{t('smartCharging.notFound')}</FieldError>;
   }
 
   const stations = push.stations;
@@ -121,44 +125,28 @@ export function SmartChargingPushDetail(): React.JSX.Element {
           <CardTitle>{t('smartCharging.pushProgress')}</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="flex gap-6 mb-4 text-sm">
-            <div>
-              <span className="text-muted-foreground">
-                {t('firmwareCampaigns.totalStations')}:{' '}
-              </span>
-              <span className="font-medium">{total}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground">{t('smartCharging.accepted')}: </span>
-              <span className="font-medium">{accepted}</span>
-            </div>
+          <DescriptionList layout="bar" className="mb-4">
+            <DescriptionItem label={t('firmwareCampaigns.totalStations')}>{total}</DescriptionItem>
+            <DescriptionItem label={t('smartCharging.accepted')}>{accepted}</DescriptionItem>
             {rejected > 0 && (
-              <div>
-                <span className="text-muted-foreground">{t('smartCharging.rejected')}: </span>
-                <span className="font-medium text-warning-text">{rejected}</span>
-              </div>
+              <DescriptionItem
+                label={t('smartCharging.rejected')}
+                valueClassName="text-warning-text"
+              >
+                {rejected}
+              </DescriptionItem>
             )}
             {failed > 0 && (
-              <div>
-                <span className="text-muted-foreground">{t('smartCharging.failed')}: </span>
-                <span className="font-medium text-destructive">{failed}</span>
-              </div>
+              <DescriptionItem label={t('smartCharging.failed')} valueClassName="text-destructive">
+                {failed}
+              </DescriptionItem>
             )}
-          </div>
+          </DescriptionList>
 
-          {total > 0 && (
-            <div className="w-full bg-muted rounded-full h-2 mb-4">
-              <div
-                className="bg-primary rounded-full h-2 transition-all"
-                style={{ width: `${String(pct)}%` }}
-              />
-            </div>
-          )}
+          {total > 0 && <Progress value={pct} className="mb-4" />}
 
           {stations.length === 0 ? (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('smartCharging.noPushes')}
-            </p>
+            <EmptyState>{t('smartCharging.noPushes')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">

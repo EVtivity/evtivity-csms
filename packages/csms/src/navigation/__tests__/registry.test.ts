@@ -191,3 +191,65 @@ describe('Payment Terminals entry', () => {
     expect(paymentTerminalsNavVisible(ALL_ON, false)).toBe(false);
   });
 });
+
+describe('Finance entries (discussion 80)', () => {
+  const FINANCE_MANAGER = [
+    'invoices:read',
+    'invoices:write',
+    'creditNotes:write',
+    'payments:write',
+    'reports:write',
+    'sessions:read',
+    'drivers:read',
+    'fleets:read',
+    'audit:read',
+  ];
+
+  it('shows the Dashboard with dashboard:read or invoices:read', () => {
+    expect(visibleNavEntries(['invoices:read'], ALL_ON, true).map((e) => e.to)).toContain('/');
+    expect(visibleNavEntries(['dashboard:read'], ALL_ON, true).map((e) => e.to)).toContain('/');
+    expect(visibleNavEntries(['sessions:read'], ALL_ON, true).map((e) => e.to)).not.toContain('/');
+  });
+
+  it('puts Invoices after Payment Terminals and before Reports, with invoices:read and all-site access', () => {
+    const order = NAV_ENTRIES.map((e) => e.to);
+    expect(order.indexOf('/invoices')).toBe(order.indexOf('/payment-terminals') + 1);
+    expect(order.indexOf('/reports')).toBeGreaterThan(order.indexOf('/invoices'));
+    const entry = NAV_ENTRIES.find((e) => e.to === '/invoices');
+    expect(entry?.requiredPermission).toBe('invoices:read');
+    expect(entry?.labelKey).toBe('nav.invoices');
+    expect(visibleNavEntries(['invoices:read'], ALL_ON, false).map((e) => e.to)).not.toContain(
+      '/invoices',
+    );
+  });
+
+  it('puts Payments right after Invoices, with payments:read and all-site access', () => {
+    const order = NAV_ENTRIES.map((e) => e.to);
+    expect(order.indexOf('/payments')).toBe(order.indexOf('/invoices') + 1);
+    const entry = NAV_ENTRIES.find((e) => e.to === '/payments');
+    expect(entry?.requiredPermission).toBe('payments:read');
+    expect(entry?.labelKey).toBe('nav.payments');
+    expect(visibleNavEntries(['payments:read'], ALL_ON, true).map((e) => e.to)).toContain(
+      '/payments',
+    );
+    expect(visibleNavEntries(['payments:read'], ALL_ON, false).map((e) => e.to)).not.toContain(
+      '/payments',
+    );
+    expect(visibleNavEntries(['invoices:read'], ALL_ON, true).map((e) => e.to)).not.toContain(
+      '/payments',
+    );
+  });
+
+  it('gives a Finance Manager the finance menu in sidebar order', () => {
+    expect(visibleNavEntries(FINANCE_MANAGER, ALL_ON, true).map((e) => e.to)).toEqual([
+      '/',
+      '/sessions',
+      '/drivers',
+      '/fleets',
+      '/invoices',
+      '/payments',
+      '/reports',
+      '/audit',
+    ]);
+  });
+});

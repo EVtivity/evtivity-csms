@@ -15,27 +15,19 @@ import type { AiInsightView } from '@/components/ai/insights/insight-api';
 import { insightHeadline } from '@/components/ai/insights/insight-display';
 import type { AiPanelContext } from '@/components/ai/use-ai-panel-store';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
-import { ScrollFade } from '@/components/ui/scroll-fade';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { insightStatusVariant } from '@/lib/status-variants';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FieldError } from '@/components/ui/field-error';
 
 /** "Ask a follow-up" opens the assistant about the insight itself ("Insight ain_..."). */
 function explainContext(insight: AiInsightView): AiPanelContext {
   return { kind: 'insight', id: insight.id, label: insight.id };
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 wrap-anywhere">{children}</dd>
-    </>
-  );
 }
 
 /**
@@ -59,38 +51,29 @@ export function AiInsightDetail(): React.JSX.Element {
   if (isLoading) return <LoadingLogo />;
   if (insight == null) {
     return (
-      <div className="space-y-6">
-        <BackButton to="/ai/insights" />
-        <p className="text-sm text-destructive">{aiRequestErrorText(error, t)}</p>
-      </div>
+      <DetailPage backTo="/ai/insights" title={t('aiInsights.list.title')}>
+        <FieldError>{aiRequestErrorText(error, t)}</FieldError>
+      </DetailPage>
     );
   }
   const context = explainContext(insight);
   const action = insight.action;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {/* Back and title share one line; a long title scrolls under the fade. */}
-        <div className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto sm:flex-1">
-          <BackButton to="/ai/insights" />
-          <ScrollFade surface="background" className="flex-1">
-            <h1
-              className="whitespace-nowrap text-2xl md:text-3xl font-bold"
-              data-testid="ai-insight-title"
-            >
-              {insightHeadline(t, insight)}
-            </h1>
-          </ScrollFade>
-        </div>
-        {isVisibleInsightStatus(insight.status) && (
+    <DetailPage
+      backTo="/ai/insights"
+      title={<span data-testid="ai-insight-title">{insightHeadline(t, insight)}</span>}
+      badges={
+        isVisibleInsightStatus(insight.status) && (
           <Badge variant={insightStatusVariant(insight.status)} data-testid="ai-insight-status">
             {t(`aiInsights.status.${insight.status}`)}
           </Badge>
-        )}
+        )
+      }
+      nav={
         <EntityNavButtons resource="ai/insights" basePath="/ai/insights" currentId={insight.id} />
-      </div>
-
+      }
+    >
       <div className="grid gap-6 lg:grid-cols-3">
         <InsightCard
           insight={insight}
@@ -110,28 +93,30 @@ export function AiInsightDetail(): React.JSX.Element {
             <CardTitle className="text-base">{t('aiInsights.detail.recordTitle')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr] sm:gap-y-2 [&>dt:not(:first-child)]:mt-2 sm:[&>dt:not(:first-child)]:mt-0">
-              <Row label={t('aiInsights.list.kind')}>{t(`aiInsights.kind.${insight.kind}`)}</Row>
+            <DescriptionList>
+              <DescriptionItem label={t('aiInsights.list.kind')}>
+                {t(`aiInsights.kind.${insight.kind}`)}
+              </DescriptionItem>
               {insight.stationId != null && (
-                <Row label={t('aiInsights.list.station')}>
+                <DescriptionItem label={t('aiInsights.list.station')}>
                   <InsightRecordLink
                     kind="station"
                     id={insight.stationId}
                     label={insight.stationName}
                   />
-                </Row>
+                </DescriptionItem>
               )}
               {insight.sessionId != null && (
-                <Row label={t('aiInsights.detail.session')}>
+                <DescriptionItem label={t('aiInsights.detail.session')}>
                   <InsightRecordLink
                     kind="session"
                     id={insight.sessionId}
                     label={insight.sessionId}
                   />
-                </Row>
+                </DescriptionItem>
               )}
               {insight.reservationId != null && (
-                <Row label={t('aiInsights.detail.reservation')}>
+                <DescriptionItem label={t('aiInsights.detail.reservation')}>
                   <InsightRecordLink
                     kind="reservation"
                     id={insight.reservationId}
@@ -141,84 +126,86 @@ export function AiInsightDetail(): React.JSX.Element {
                         : null
                     }
                   />
-                </Row>
+                </DescriptionItem>
               )}
               {insight.tokenId != null && (
-                <Row label={t('aiInsights.detail.token')}>
+                <DescriptionItem label={t('aiInsights.detail.token')}>
                   <InsightRecordLink kind="token" id={insight.tokenId} label={insight.tokenLabel} />
-                </Row>
+                </DescriptionItem>
               )}
               {insight.driverId != null && (
-                <Row label={t('aiInsights.detail.driver')}>
+                <DescriptionItem label={t('aiInsights.detail.driver')}>
                   <InsightRecordLink
                     kind="driver"
                     id={insight.driverId}
                     label={insight.driverName}
                   />
-                </Row>
+                </DescriptionItem>
               )}
               {insight.siteId != null && (
-                <Row label={t('aiInsights.list.site')}>
+                <DescriptionItem label={t('aiInsights.list.site')}>
                   <InsightRecordLink kind="site" id={insight.siteId} label={insight.siteName} />
-                </Row>
+                </DescriptionItem>
               )}
               {insight.parentInsightId != null && (
-                <Row label={t('aiInsights.detail.partOf')}>
+                <DescriptionItem label={t('aiInsights.detail.partOf')}>
                   <Link
                     to={`/ai/insights/${encodeURIComponent(insight.parentInsightId)}`}
                     className="text-link hover:underline"
                   >
                     {t('aiInsights.kind.site_incident')}
                   </Link>
-                </Row>
+                </DescriptionItem>
               )}
               <InsightSuppressShortcuts
                 stationId={insight.stationId ?? null}
                 siteId={insight.siteId ?? null}
                 timezone={timezone}
               />
-              <Row label={t('common.created')}>{formatDateTime(insight.createdAt, timezone)}</Row>
+              <DescriptionItem label={t('common.created')}>
+                {formatDateTime(insight.createdAt, timezone)}
+              </DescriptionItem>
               {insight.resolvedAt != null && (
-                <Row label={t('aiInsights.status.resolved')}>
+                <DescriptionItem label={t('aiInsights.status.resolved')}>
                   {formatDateTime(insight.resolvedAt, timezone)}
-                </Row>
+                </DescriptionItem>
               )}
               {insight.dismissedAt != null && (
-                <Row label={t('aiInsights.status.dismissed')}>
+                <DescriptionItem label={t('aiInsights.status.dismissed')}>
                   {formatDateTime(insight.dismissedAt, timezone)}
-                </Row>
+                </DescriptionItem>
               )}
               {insight.skipReason != null && (
-                <Row label={t('aiInsights.skipped')}>
+                <DescriptionItem label={t('aiInsights.skipped')}>
                   {t(`aiInsights.skipReason.${insight.skipReason}`)}
-                </Row>
+                </DescriptionItem>
               )}
               {action?.job != null && (
-                <Row label={t('aiInsights.action.jobLabel')}>
+                <DescriptionItem label={t('aiInsights.action.jobLabel')}>
                   {t(`aiInsights.action.job.${action.job}`)}
-                </Row>
+                </DescriptionItem>
               )}
               {action != null && (
-                <Row label={t('aiInsights.action.expires')}>
+                <DescriptionItem label={t('aiInsights.action.expires')}>
                   {formatDateTime(action.expiresAt, timezone)}
-                </Row>
+                </DescriptionItem>
               )}
               {action?.decidedAt != null && (
-                <Row label={t('aiInsights.action.decided')}>
+                <DescriptionItem label={t('aiInsights.action.decided')}>
                   {formatDateTime(action.decidedAt, timezone)}
                   {action.decidedByName != null && (
                     <span className="block text-xs text-muted-foreground">
                       {action.decidedByName}
                     </span>
                   )}
-                </Row>
+                </DescriptionItem>
               )}
               {action?.executedAt != null && (
-                <Row label={t('aiInsights.action.executedAt')}>
+                <DescriptionItem label={t('aiInsights.action.executedAt')}>
                   {formatDateTime(action.executedAt, timezone)}
-                </Row>
+                </DescriptionItem>
               )}
-            </dl>
+            </DescriptionList>
           </CardContent>
         </Card>
       </div>
@@ -229,6 +216,6 @@ export function AiInsightDetail(): React.JSX.Element {
       />
 
       <EntityHistoryTab entityType="ai_insight" entityId={insight.id} />
-    </div>
+    </DetailPage>
   );
 }

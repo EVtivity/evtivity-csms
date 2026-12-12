@@ -10,6 +10,7 @@ import { CreditCard } from 'lucide-react';
 import { statusIconColor } from '@/lib/chart-theme';
 import { useDarkTheme } from '@/hooks/use-dark-theme';
 import type { LayoutTerminal } from './layout-terminals';
+import { Tooltip } from '@/components/ui/tooltip';
 
 export type TerminalState = 'online' | 'offline' | 'unknown';
 
@@ -38,17 +39,18 @@ export function PaymentTerminalBadge({
     state: stateLabel,
   });
   return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      data-testid="payment-terminal-badge"
-      data-state={state}
-      className="inline-flex shrink-0 text-muted-foreground"
-      // Online: the charging green at 3:1 or more on the card in this theme.
-      style={state === 'online' ? { color: statusIconColor('charging', dark) } : undefined}
-    >
-      <CreditCard aria-hidden="true" className="h-3.5 w-3.5" />
-    </span>
+    <Tooltip content={label} triggerClassName="shrink-0">
+      <span
+        role="img"
+        aria-label={label}
+        data-testid="payment-terminal-badge"
+        data-state={state}
+        className="inline-flex shrink-0 text-muted-foreground"
+        // Online: the charging green at 3:1 or more on the card in this theme.
+        style={state === 'online' ? { color: statusIconColor('charging', dark) } : undefined}
+      >
+        <CreditCard aria-hidden="true" className="h-3.5 w-3.5" />
+      </span>
+    </Tooltip>
   );
 }

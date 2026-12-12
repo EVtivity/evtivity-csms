@@ -8,13 +8,11 @@ import { useTranslation } from 'react-i18next';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { TargetFilterFields, type TargetFilterValue } from '@/components/TargetFilterFields';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import {
   TemplateVariableRows,
@@ -24,6 +22,10 @@ import {
 } from '@/components/config-template/TemplateVariableRows';
 import { useCreatedToast } from '@/components/saved-message';
 import type { TemplateVariable } from '@/components/config-template/TemplateVariableRows';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface ConfigTemplate {
   id: string;
@@ -116,26 +118,20 @@ export function ConfigTemplateCreate(): React.JSX.Element {
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="template-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField
+              id="template-name"
+              label={t('common.name')}
+              error={hasSubmitted && errors.name}
+            >
               <Input
                 id="template-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="template-description" className="leading-6">
-                {t('common.description')}
-              </Label>
+            </FormField>
+            <FormField id="template-description" label={t('common.description')}>
               <Input
                 id="template-description"
                 value={description}
@@ -143,38 +139,25 @@ export function ConfigTemplateCreate(): React.JSX.Element {
                   setDescription(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label className="leading-6">{t('configTemplates.ocppVersion')}</Label>
-              <div className="flex gap-1">
-                <Button
-                  type="button"
-                  variant={ocppVersion === '2.1' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    handleVersionChange('2.1');
-                  }}
-                >
-                  OCPP 2.1
-                </Button>
-                <Button
-                  type="button"
-                  variant={ocppVersion === '1.6' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    handleVersionChange('1.6');
-                  }}
-                >
-                  OCPP 1.6
-                </Button>
-              </div>
+            <FormField
+              id="field-config-templates-ocpp-version"
+              label={t('configTemplates.ocppVersion')}
+              as="group"
+            >
+              <SegmentedControl
+                aria-label={t('configTemplates.ocppVersion')}
+                value={ocppVersion}
+                onValueChange={handleVersionChange}
+                options={OCPP_VERSION_OPTIONS}
+              />
               {variables.length > 0 && (
                 <p className="text-xs text-muted-foreground">
                   {t('configTemplates.versionSwitchWarning')}
                 </p>
               )}
-            </div>
+            </FormField>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -203,13 +186,9 @@ export function ConfigTemplateCreate(): React.JSX.Element {
               idPrefix="ct-create-filter"
               showDataPlan
             />
-            {hasSubmitted && errors.targetFilter && (
-              <p className="text-sm text-destructive">{errors.targetFilter}</p>
-            )}
+            {hasSubmitted && errors.targetFilter && <FieldError>{errors.targetFilter}</FieldError>}
 
-            {createMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            {createMutation.isError && <SaveError error={createMutation.error} />}
 
             <div className="flex justify-end gap-2">
               <CancelButton

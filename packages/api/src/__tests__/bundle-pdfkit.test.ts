@@ -30,7 +30,7 @@ async function bundleAndRun(external: string[], banner: string): Promise<string>
       stdin: { contents: ENTRY, resolveDir: path.join(repoRoot, 'packages/api'), loader: 'js' },
       bundle: true,
       platform: 'node',
-      target: 'node24',
+      target: 'node26',
       format: 'esm',
       outfile,
       external,

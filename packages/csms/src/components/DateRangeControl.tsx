@@ -8,6 +8,8 @@ import { DateInput } from '@/components/ui/date-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { presetRange } from '@/lib/date-range';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface BoundProps {
   /** Earliest selectable date (e.g. oldest snapshot). */
@@ -220,10 +222,11 @@ function DateRangeFields(props: PlainRangeProps): React.JSX.Element {
 
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor={fromId} className="leading-6">
-          {fromLabel}
-        </Label>
+      <FormField
+        id={fromId}
+        label={fromLabel}
+        error={props.errors?.from != null ? props.errors.from : undefined}
+      >
         <DateInput
           id={fromId}
           value={props.from}
@@ -233,10 +236,7 @@ function DateRangeFields(props: PlainRangeProps): React.JSX.Element {
           onChange={props.onFromChange}
           className={props.inputClassName}
         />
-        {props.errors?.from != null && (
-          <p className="text-sm text-destructive">{props.errors.from}</p>
-        )}
-      </div>
+      </FormField>
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <Label htmlFor={toId} className="leading-6">
@@ -257,7 +257,7 @@ function DateRangeFields(props: PlainRangeProps): React.JSX.Element {
           onChange={props.onToChange}
           className={props.inputClassName}
         />
-        {props.errors?.to != null && <p className="text-sm text-destructive">{props.errors.to}</p>}
+        {props.errors?.to != null && <FieldError>{props.errors.to}</FieldError>}
       </div>
     </>
   );

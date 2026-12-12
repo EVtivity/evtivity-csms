@@ -14,6 +14,9 @@ const LANGUAGES = [
 
 interface LanguageSelectProps {
   id?: string | undefined;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
   value: string;
   onChange: (value: string) => void;
   className?: string | undefined;
@@ -22,6 +25,8 @@ interface LanguageSelectProps {
 
 export function LanguageSelect({
   id,
+  invalid,
+  'aria-describedby': describedBy,
   value,
   onChange,
   className,
@@ -31,6 +36,8 @@ export function LanguageSelect({
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       aria-label={id == null ? t('nav.language') : undefined}
       value={value}
       disabled={disabled}

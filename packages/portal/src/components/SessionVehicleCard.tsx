@@ -7,15 +7,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Car, PlugZap } from 'lucide-react';
 import { formatVehicleId } from '@evtivity/lib/vehicle-id';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { UseVehicleButton } from '@/components/use-vehicle-button';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export interface SessionVehicleCapture {
   value: string;
@@ -127,16 +129,14 @@ export function SessionVehicleCard({
           <p className="text-xs text-muted-foreground">{t('vehicles.capturedFromCharger')}</p>
         </div>
         {canUse && (
-          <Button
-            className="w-full"
+          <UseVehicleButton
+            fullWidth
+            label={t('vehicles.useForPlugIn')}
             onClick={() => {
               setError(null);
               setOpen(true);
             }}
-          >
-            <PlugZap className="h-4 w-4" aria-hidden="true" />
-            {t('vehicles.useForPlugIn')}
-          </Button>
+          />
         )}
       </CardContent>
 
@@ -162,10 +162,7 @@ export function SessionVehicleCard({
         }}
       >
         <div className="space-y-4">
-          <div className="space-y-2">
-            <label htmlFor="claim-target" className="text-sm font-medium">
-              {t('vehicles.vehicle')}
-            </label>
+          <FormField id="claim-target" label={t('vehicles.vehicle')}>
             <Select
               id="claim-target"
               value={selected}
@@ -180,7 +177,7 @@ export function SessionVehicleCard({
               ))}
               <option value={NEW_VEHICLE}>{t('vehicles.newVehicle')}</option>
             </Select>
-          </div>
+          </FormField>
           {selected === NEW_VEHICLE && (
             <div className="grid grid-cols-2 gap-3">
               <Input
@@ -201,22 +198,13 @@ export function SessionVehicleCard({
               />
             </div>
           )}
-          <div className="flex items-center justify-between gap-3 rounded-md border p-3">
-            <div className="space-y-0.5">
-              <p className="text-sm font-medium">{t('vehicles.autocharge')}</p>
-              <p className="text-xs text-muted-foreground">{t('vehicles.autochargeHelp')}</p>
-            </div>
-            <Toggle
-              aria-label={t('vehicles.autocharge')}
-              checked={enableAutocharge}
-              onCheckedChange={setEnableAutocharge}
-            />
-          </div>
-          {error != null && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          <SettingToggleRow
+            label={t('vehicles.autocharge')}
+            description={t('vehicles.autochargeHelp')}
+            checked={enableAutocharge}
+            onCheckedChange={setEnableAutocharge}
+          />
+          {error != null && <SaveError>{error}</SaveError>}
         </div>
       </ConfirmDialog>
     </Card>

@@ -3,7 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { SESSIONS_AT_ONCE_MAX, isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
 
 interface Props {
@@ -36,10 +36,12 @@ export function TokenSessionsAtOnceField({
   const { t } = useTranslation();
   const helpId = `${id}-help`;
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id} className="leading-6">
-        {t('tokens.sessionsAtOnce')}
-      </Label>
+    <FormField
+      id={id}
+      label={t('tokens.sessionsAtOnce')}
+      as="custom"
+      error={error != null ? error : undefined}
+    >
       <Input
         id={id}
         type="number"
@@ -49,7 +51,7 @@ export function TokenSessionsAtOnceField({
         value={value}
         aria-invalid={error != null}
         aria-describedby={helpId}
-        className={error != null ? 'border-destructive' : ''}
+        invalid={error != null}
         onChange={(e) => {
           onChange(e.target.value);
         }}
@@ -59,7 +61,6 @@ export function TokenSessionsAtOnceField({
           ? t('tokens.sessionsAtOnceHintWithCompany', { count: companyValue })
           : t('tokens.sessionsAtOnceHint')}
       </p>
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
-    </div>
+    </FormField>
   );
 }

@@ -16,9 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { RemoveButton } from '@/components/remove-button';
@@ -33,6 +31,9 @@ import {
   continuousLoadValue,
   useSiteContinuousLoadDefault,
 } from './continuous-load';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const CURRENT_MIN_A = UNIT_BUDGET_MIN_AC_A;
 const CURRENT_MAX_A = 1000;
@@ -175,8 +176,7 @@ export function UnitBudgetDialog({
           }}
         >
           <DialogBody className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="unit-budget-kind">{t('loadManagement.unitBudgetKind')}</Label>
+            <FormField id="unit-budget-kind" label={t('loadManagement.unitBudgetKind')} compact>
               <Select
                 id="unit-budget-kind"
                 value={kind}
@@ -189,7 +189,7 @@ export function UnitBudgetDialog({
                 <option value="ac">{t('loadManagement.unitBudgetKindAc')}</option>
                 <option value="dc">{t('loadManagement.unitBudgetKindDc')}</option>
               </Select>
-            </div>
+            </FormField>
             {kind === 'ac' ? (
               <>
                 <div className="space-y-1.5">
@@ -209,8 +209,11 @@ export function UnitBudgetDialog({
                     {t('loadManagement.unitBudgetFuseHint')}
                   </p>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="unit-budget-phases">{t('loadManagement.unitBudgetPhases')}</Label>
+                <FormField
+                  id="unit-budget-phases"
+                  label={t('loadManagement.unitBudgetPhases')}
+                  compact
+                >
                   <Select
                     id="unit-budget-phases"
                     value={phases}
@@ -228,7 +231,7 @@ export function UnitBudgetDialog({
                     <option value="1">{t('loadManagement.unitBudgetPhasesOne')}</option>
                     <option value="3">{t('loadManagement.unitBudgetPhasesThree')}</option>
                   </Select>
-                </div>
+                </FormField>
               </>
             ) : (
               <div className="space-y-1.5">
@@ -260,9 +263,9 @@ export function UnitBudgetDialog({
               error={percentError}
             />
             {(fieldError != null || serverError != null) && (
-              <p role="alert" className="text-sm text-destructive">
+              <SaveError>
                 {fieldError ?? getErrorMessage(serverError, t, 'loadManagement.saveFailed')}
-              </p>
+              </SaveError>
             )}
           </DialogBody>
           <DialogFooter>
@@ -277,9 +280,7 @@ export function UnitBudgetDialog({
                 />
               </div>
             )}
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={save.isPending} disabled={save.isPending || remove.isPending} />
           </DialogFooter>
         </DialogForm>

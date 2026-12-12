@@ -4,13 +4,11 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Trash2 } from 'lucide-react';
 import { CancelButton } from '@/components/cancel-button';
 import { RefreshButton } from '@/components/refresh-button';
 import { SendButton } from '@/components/send-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
@@ -43,8 +41,12 @@ import {
   OCPP21_ONLY_MESSAGE_STATES,
 } from '@evtivity/lib/ocpp-version';
 import { Ocpp201Option } from '@/components/ocpp201-option';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { Textarea } from '@/components/ui/textarea';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FormField } from '@/components/ui/form-field';
 
 interface DisplayMessage {
   id: number;
@@ -226,6 +228,9 @@ export function StationDisplayMessages({
     } else if (is201 && content.length > OCPP201_MESSAGE_CONTENT_MAX_LENGTH) {
       errors.content = t('validation.maxLength', { max: OCPP201_MESSAGE_CONTENT_MAX_LENGTH });
     }
+    if (endNotAfterStart(startDateTime, endDateTime)) {
+      errors.endDateTime = t('validation.endAfterStart');
+    }
     return errors;
   }
 
@@ -263,9 +268,8 @@ export function StationDisplayMessages({
         actions={
           <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
             <RefreshButton
-              label={
-                refreshMutation.isPending ? t('stations.refreshing') : t('stations.refreshMessages')
-              }
+              label={t('stations.refreshMessages')}
+              pending={refreshMutation.isPending}
               disabled={!isOnline}
               isPending={refreshMutation.isPending}
               onClick={() => {
@@ -327,17 +331,13 @@ export function StationDisplayMessages({
                     {msg.status === 'accepted' && (
                       // Enabled offline too: the OCPP server queues the clear
                       // and sends it when the station reconnects.
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t('stations.clearMessage')}
+                      <RemoveIconButton
+                        title={t('stations.clearMessage')}
                         disabled={clearMutation.isPending}
                         onClick={() => {
                           setClearTarget(msg);
                         }}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      />
                     )}
                   </TableCell>
                 </TableRow>
@@ -358,10 +358,7 @@ export function StationDisplayMessages({
           </DialogHeader>
           <form onSubmit={handleCreate} noValidate className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="display-msg-priority" className="leading-6">
-                  {t('stations.messagePriority')}
-                </Label>
+              <FormField id="display-msg-priority" label={t('stations.messagePriority')}>
                 <Select
                   id="display-msg-priority"
                   value={priority}
@@ -375,11 +372,8 @@ export function StationDisplayMessages({
                     </option>
                   ))}
                 </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="display-msg-format" className="leading-6">
-                  {t('stations.messageFormat')}
-                </Label>
+              </FormField>
+              <FormField id="display-msg-format" label={t('stations.messageFormat')}>
                 <Select
                   id="display-msg-format"
                   value={format}
@@ -395,12 +389,13 @@ export function StationDisplayMessages({
                     />
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="msg-content" className="leading-6">
-                {t('stations.messageContent')}
-              </Label>
+            <FormField
+              id="msg-content"
+              label={t('stations.messageContent')}
+              error={hasSubmitted && errors.content}
+            >
               <Textarea
                 id="msg-content"
                 value={content}
@@ -409,17 +404,10 @@ export function StationDisplayMessages({
                 }}
                 maxLength={1024}
                 rows={3}
-                className={hasSubmitted && errors.content ? 'border-destructive' : undefined}
               />
-              {hasSubmitted && errors.content && (
-                <p className="text-sm text-destructive">{errors.content}</p>
-              )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="msg-language" className="leading-6">
-                  {t('stations.messageLanguage')}
-                </Label>
+              <FormField id="msg-language" label={t('stations.messageLanguage')}>
                 <Input
                   id="msg-language"
                   value={language}
@@ -429,11 +417,8 @@ export function StationDisplayMessages({
                   placeholder="en"
                   maxLength={8}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="display-msg-state" className="leading-6">
-                  {t('stations.messageState')}
-                </Label>
+              </FormField>
+              <FormField id="display-msg-state" label={t('stations.messageState')}>
                 <Select
                   id="display-msg-state"
                   value={state}
@@ -450,39 +435,18 @@ export function StationDisplayMessages({
                     />
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
+            <DateTimeRangeControl
+              id="msg-time"
+              from={startDateTime}
+              to={endDateTime}
+              onFromChange={setStartDateTime}
+              onToChange={setEndDateTime}
+              labels={{ from: t('stations.messageStartTime'), to: t('stations.messageEndTime') }}
+            />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="msg-start-time" className="leading-6">
-                  {t('stations.messageStartTime')}
-                </Label>
-                <DateTimeInput
-                  id="msg-start-time"
-                  value={startDateTime}
-                  onChange={(next) => {
-                    setStartDateTime(next);
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="msg-end-time" className="leading-6">
-                  {t('stations.messageEndTime')}
-                </Label>
-                <DateTimeInput
-                  id="msg-end-time"
-                  value={endDateTime}
-                  onChange={(next) => {
-                    setEndDateTime(next);
-                  }}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="msg-transaction-id" className="leading-6">
-                  {t('stations.messageTransactionId')}
-                </Label>
+              <FormField id="msg-transaction-id" label={t('stations.messageTransactionId')}>
                 <Input
                   id="msg-transaction-id"
                   value={transactionId}
@@ -491,11 +455,8 @@ export function StationDisplayMessages({
                   }}
                   maxLength={36}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="msg-evse-id" className="leading-6">
-                  {t('stations.messageEvseId')}
-                </Label>
+              </FormField>
+              <FormField id="msg-evse-id" label={t('stations.messageEvseId')}>
                 <Input
                   id="msg-evse-id"
                   type="number"
@@ -505,7 +466,7 @@ export function StationDisplayMessages({
                   }}
                   min={0}
                 />
-              </div>
+              </FormField>
             </div>
             <DialogFooter>
               <CancelButton
@@ -513,8 +474,14 @@ export function StationDisplayMessages({
                   setCreateOpen(false);
                 }}
               />
-              <Button type="submit" disabled={createMutation.isPending || content.trim() === ''}>
-                {createMutation.isPending ? t('common.creating') : t('common.send')}
+              <Button
+                className="relative"
+                type="submit"
+                disabled={createMutation.isPending || content.trim() === ''}
+              >
+                <ButtonPendingLabel pending={createMutation.isPending}>
+                  {t('common.send')}
+                </ButtonPendingLabel>
               </Button>
             </DialogFooter>
           </form>

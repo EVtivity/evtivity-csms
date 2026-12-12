@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ApiError } from '@/lib/api';
 import { OCPP_16_KEYS, OCPP_21_VARIABLES } from '@/lib/ocpp-variables';
+import { FieldError, FieldHint } from '@/components/ui/field-error';
 
 export interface TemplateVariable {
   component: string;
@@ -114,14 +115,13 @@ export function TemplateVariableRows({
       {variables.map((v, i) => {
         const bootOwned = isBootOwnedStationSetting(ocppVersion, v.component, v.variable);
         const marked = (bootOwned && bootOwnedRefused) || duplicates.has(i);
-        const border = marked ? 'border-destructive' : '';
         const valueAndRemove = (
           <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex">
             <Input
               placeholder={t('common.value')}
               aria-label={t('common.value')}
               value={v.value}
-              className={border}
+              invalid={marked}
               onChange={(e) => {
                 update(i, 'value', e.target.value);
               }}
@@ -141,7 +141,7 @@ export function TemplateVariableRows({
                 <Select
                   aria-label={t('configTemplates.selectKey')}
                   value={v.variable}
-                  className={border}
+                  invalid={marked}
                   onChange={(e) => {
                     update(i, 'variable', e.target.value);
                   }}
@@ -162,7 +162,7 @@ export function TemplateVariableRows({
                   placeholder={t('configTemplates.selectComponent')}
                   value={v.component}
                   options={componentNames}
-                  className={border}
+                  invalid={marked}
                   onChange={(value) => {
                     update(i, 'component', value);
                   }}
@@ -172,7 +172,7 @@ export function TemplateVariableRows({
                   placeholder={t('configTemplates.selectVariable')}
                   value={v.variable}
                   options={OCPP_21_VARIABLES[v.component] ?? []}
-                  className={border}
+                  invalid={marked}
                   onChange={(value) => {
                     update(i, 'variable', value);
                   }}
@@ -181,7 +181,7 @@ export function TemplateVariableRows({
                   aria-label={t('configTemplates.variableInstance')}
                   placeholder={t('configTemplates.variableInstance')}
                   value={v.variableInstance ?? ''}
-                  className={border}
+                  invalid={marked}
                   onChange={(e) => {
                     update(i, 'variableInstance', e.target.value);
                   }}
@@ -190,15 +190,11 @@ export function TemplateVariableRows({
               </div>
             )}
             {bootOwned && (
-              <p
-                className={`text-xs ${bootOwnedRefused ? 'text-destructive' : 'text-muted-foreground'}`}
-              >
+              <FieldHint invalid={bootOwnedRefused}>
                 {t('dataPlan.fromDataPlan')}: {t('dataPlan.fromDataPlanHint')}
-              </p>
+              </FieldHint>
             )}
-            {duplicates.has(i) && (
-              <p className="text-xs text-destructive">{t('configTemplates.duplicateVariable')}</p>
-            )}
+            {duplicates.has(i) && <FieldError>{t('configTemplates.duplicateVariable')}</FieldError>}
           </div>
         );
       })}

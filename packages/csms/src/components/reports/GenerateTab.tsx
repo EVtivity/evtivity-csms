@@ -7,17 +7,23 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { SiteCombobox } from '@/components/site-combobox';
 import { StationIdCombobox } from '@/components/station-id-combobox';
-import { getErrorMessage } from '@/lib/error-message';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { GenerateButton } from '@/components/generate-button';
 import { Input } from '@/components/ui/input';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { ReportPeriodField } from '@/components/reports/ReportPeriodField';
 import type { ReportPeriod } from '@evtivity/lib/report-period';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { reportTypeFormats, useReportTypes } from '@/hooks/use-report-types';
-import { ReportTypesLoadError } from '@/components/reports/ReportTypesLoadError';
+import { reportTypeFilters, reportTypeFormats, useReportTypes } from '@/hooks/use-report-types';
+import {
+  DASHBOARD_REPORT_FILTERS,
+  FinanceReportFilters,
+  reportFiltersFor,
+  type FinanceFilterValues,
+} from '@/components/reports/FinanceReportFilters';
+import { ErrorState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React.JSX.Element {
   const { t } = useTranslation();
@@ -30,6 +36,7 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('custom');
   const [siteId, setSiteId] = useState('');
   const [stationId, setStationId] = useState('');
+  const [financeFilters, setFinanceFilters] = useState<FinanceFilterValues>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const { offered, isError: reportTypesError, refetch: refetchReportTypes } = useReportTypes();
@@ -37,6 +44,9 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
   const selectedType = reportType !== '' ? reportType : (offered[0]?.type ?? '');
   const formats = reportTypeFormats(offered, selectedType);
   const selectedFormat = formats.includes(format) ? format : (formats[0] ?? '');
+  const typeFilters = reportTypeFilters(offered, selectedType);
+  const takesSite = typeFilters.includes('siteId');
+  const takesStation = typeFilters.includes('stationId');
 
   const generateMutation = useMutation({
     mutationFn: (body: {
@@ -52,6 +62,7 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
       setDateTo('');
       setSiteId('');
       setStationId('');
+      setFinanceFilters({});
       setHasSubmitted(false);
       // A generated report is listed in the page's History (report_schedule audit).
       void queryClient.invalidateQueries({ queryKey: ['audit', 'report_schedule'] });
@@ -73,13 +84,15 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(generateErrors).length > 0 || selectedType === '') return;
-    const filters: Record<string, string> = {};
+    const base: Record<string, string> = {};
     if (reportPeriod === 'custom') {
-      if (dateFrom) filters['dateFrom'] = dateFrom;
-      if (dateTo) filters['dateTo'] = dateTo;
+      if (dateFrom) base['dateFrom'] = dateFrom;
+      if (dateTo) base['dateTo'] = dateTo;
     }
-    if (siteId) filters['siteId'] = siteId;
-    if (stationId) filters['stationId'] = stationId;
+    if (siteId) base['siteId'] = siteId;
+    if (stationId) base['stationId'] = stationId;
+    // Only the filters the selected type takes are sent.
+    const filters = reportFiltersFor(base, typeFilters, financeFilters, DASHBOARD_REPORT_FILTERS);
     generateMutation.mutate({
       name,
       reportType: selectedType,
@@ -96,31 +109,25 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} noValidate className="space-y-4 max-w-2xl">
-          <div className="space-y-2">
-            <Label htmlFor="report-name" className="leading-6">
-              {t('reports.name')}
-            </Label>
+          <FormField
+            id="report-name"
+            label={t('reports.name')}
+            error={hasSubmitted && generateErrors.name}
+          >
             <Input
               id="report-name"
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
               }}
-              className={hasSubmitted && generateErrors.name ? 'border-destructive' : ''}
             />
-            {hasSubmitted && generateErrors.name && (
-              <p className="text-sm text-destructive">{generateErrors.name}</p>
-            )}
-          </div>
+          </FormField>
 
           {reportTypesError ? (
-            <ReportTypesLoadError onRetry={refetchReportTypes} />
+            <ErrorState onRetry={refetchReportTypes} />
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="report-type" className="leading-6">
-                  {t('reports.reportType')}
-                </Label>
+              <FormField id="report-type" label={t('reports.reportType')}>
                 <Select
                   id="report-type"
                   value={selectedType}
@@ -134,12 +141,9 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="report-format" className="leading-6">
-                  {t('reports.format')}
-                </Label>
+              <FormField id="report-format" label={t('reports.format')}>
                 <Select
                   id="report-format"
                   value={selectedFormat}
@@ -153,15 +157,14 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
           )}
 
           <ReportPeriodField id="generate-period" value={reportPeriod} onChange={setReportPeriod} />
 
           {reportPeriod === 'custom' && (
-            <div className="space-y-2">
-              <Label className="leading-6">{t('reports.dateRange')}</Label>
+            <FormField id="field-reports-date-range" label={t('reports.dateRange')} as="group">
               <DateRangeControl
                 fullWidth
                 linked={false}
@@ -170,48 +173,56 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
                 onFromChange={setDateFrom}
                 onToChange={setDateTo}
               />
+            </FormField>
+          )}
+
+          <FinanceReportFilters
+            idPrefix="generate"
+            typeFilters={typeFilters}
+            values={financeFilters}
+            onChange={setFinanceFilters}
+          />
+
+          {selectedType === 'invoicePdfs' && (
+            <p className="text-xs text-muted-foreground">
+              {t('reports.finance.invoicePdfsHelper')}
+            </p>
+          )}
+
+          {(takesSite || takesStation) && (
+            <div className="grid gap-4 sm:grid-cols-2 items-start">
+              <FormField id="report-site" label={t('reports.site')}>
+                <SiteCombobox
+                  id="report-site"
+                  value={siteId}
+                  placeholder={t('common.all')}
+                  onChange={(id) => {
+                    setSiteId(id);
+                    setStationId('');
+                  }}
+                />
+              </FormField>
+
+              <FormField id="report-station" label={t('reports.station')}>
+                <StationIdCombobox
+                  id="report-station"
+                  value={stationId}
+                  siteId={siteId}
+                  placeholder={t('common.all')}
+                  onChange={(id) => {
+                    setStationId(id);
+                  }}
+                />
+              </FormField>
             </div>
           )}
 
-          <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="report-site" className="leading-6">
-                {t('reports.site')}
-              </Label>
-              <SiteCombobox
-                id="report-site"
-                value={siteId}
-                placeholder={t('common.all')}
-                onChange={(id) => {
-                  setSiteId(id);
-                  setStationId('');
-                }}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="report-station" className="leading-6">
-                {t('reports.station')}
-              </Label>
-              <StationIdCombobox
-                id="report-station"
-                value={stationId}
-                siteId={siteId}
-                placeholder={t('common.all')}
-                onChange={(id) => {
-                  setStationId(id);
-                }}
-              />
-            </div>
-          </div>
-
-          {generateMutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(generateMutation.error, t)}</p>
-          )}
+          {generateMutation.isError && <SaveError error={generateMutation.error} />}
 
           <GenerateButton
             type="submit"
-            label={generateMutation.isPending ? t('reports.generating') : t('reports.generate')}
+            label={t('reports.generate')}
+            pending={generateMutation.isPending}
             disabled={generateMutation.isPending || selectedType === ''}
           />
         </form>

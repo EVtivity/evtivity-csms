@@ -3,9 +3,8 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Trash2 } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
@@ -13,6 +12,9 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { chargerUnitQuery } from '@/lib/station-units';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { StatusDot } from '@/components/ui/status-dot';
+import { LinkCard } from '@/components/ui/link-card';
 
 interface FavoriteStation {
   id: number;
@@ -31,7 +33,6 @@ interface FavoriteStation {
 
 export function Favorites(): React.JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [removeTarget, setRemoveTarget] = useState<FavoriteStation | null>(null);
@@ -80,20 +81,27 @@ export function Favorites(): React.JSX.Element {
 
       <div className="space-y-3">
         {favorites?.map((fav) => (
-          <div
+          <LinkCard
             key={fav.id}
-            className="flex items-center justify-between rounded-lg border p-4 cursor-pointer transition-colors hover:bg-accent/50"
-            onClick={() => {
-              void navigate(`/start/${fav.stationId}${chargerUnitQuery(fav.unitId)}`);
-            }}
+            to={`/start/${fav.stationId}${chargerUnitQuery(fav.unitId)}`}
+            className="justify-between p-4"
+            action={
+              <RemoveIconButton
+                title={t('favorites.removeFromFavorites')}
+                onClick={() => {
+                  setRemoveTarget(fav);
+                }}
+              />
+            }
           >
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold truncate" data-testid="charger-row-title">
                   {fav.unitName ?? fav.stationId}
                 </span>
-                <div
-                  className={`h-2 w-2 rounded-full shrink-0 ${fav.isOnline ? 'bg-success' : 'bg-destructive'}`}
+                <StatusDot
+                  tone={fav.isOnline ? 'success' : 'muted'}
+                  label={fav.isOnline ? t('charger.online') : t('charger.offline')}
                 />
               </div>
               {fav.unitName != null && (
@@ -124,17 +132,7 @@ export function Favorites(): React.JSX.Element {
                 })}
               </p>
             </div>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setRemoveTarget(fav);
-              }}
-              className="shrink-0 ml-3 h-12 w-12 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive transition-colors"
-              aria-label={t('favorites.removeFromFavorites')}
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
+          </LinkCard>
         ))}
       </div>
 

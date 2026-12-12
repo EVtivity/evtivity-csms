@@ -15,17 +15,13 @@ import tariff from '../TariffDetail.tsx?raw';
 import detailPage from '../../components/ui/detail-page.tsx?raw';
 import token from '../TokenDetail.tsx?raw';
 
-const PAGES: Record<string, string> = {
-  detailPage,
+// These draw their header through the shared DetailPage, checked first.
+const SHELL_PAGES: Record<string, string> = {
   conformanceRun,
   pricingGroup,
   roamingTariff,
   tariff,
   token,
-};
-
-// These draw their header through the shared DetailPage, checked above as detailPage.
-const SHELL_PAGES: Record<string, string> = {
   configTemplate,
   configTemplatePush,
   firmwareCampaign,
@@ -35,17 +31,12 @@ const SHELL_PAGES: Record<string, string> = {
 };
 
 describe('Detail page headers on phones', () => {
-  for (const [name, source] of Object.entries(PAGES)) {
-    it(`${name} wraps its title row instead of pushing Prev and Next off the screen`, () => {
-      expect(source).toMatch(/<div className="flex flex-wrap items-center gap-x-4 gap-y-2"[ >]/);
-      expect(source).not.toContain(
-        '<div className="flex items-center gap-4">\n        <BackButton',
-      );
-      // The title shrinks and a long name breaks.
-      expect(source).toMatch(/<h1 className="[^"]*\bwrap-anywhere\b[^"]*"/);
-      expect(source).toContain('min-w-0');
-    });
-  }
+  it('DetailPage wraps its title row instead of pushing Prev and Next off the screen', () => {
+    expect(detailPage).toMatch(/className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2"/);
+    // The title shrinks and a long name breaks.
+    expect(detailPage).toMatch(/<h1 className="[^"]*\bwrap-anywhere\b[^"]*"/);
+    expect(detailPage).toContain('<div className="min-w-0">');
+  });
   for (const [name, source] of Object.entries(SHELL_PAGES)) {
     it(`${name} draws its header through DetailPage`, () => {
       expect(source).toMatch(/<DetailPage\b/);

@@ -4,7 +4,6 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { INSIGHT_FEEDBACK_SUMMARY_DAYS } from '@evtivity/lib/ai-insights';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -18,6 +17,7 @@ import {
 import { useHasPermission } from '@/lib/auth';
 import { formatNumber, formatPercent } from '@/lib/formatting';
 import { useInsightFeedbackSummary } from './insight-api';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
 
 /**
  * Settings > AI > Automatic Insights: how often operators found insights
@@ -49,16 +49,11 @@ export function InsightQualityCard(): React.JSX.Element | null {
             <Skeleton className="h-4 w-4/5" />
           </div>
         ) : isError ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-destructive">{t('common.loadError')}</span>
-            <Button type="button" size="sm" variant="outline" onClick={refetch}>
-              {t('common.retry')}
-            </Button>
-          </div>
+          <ErrorState onRetry={refetch} />
         ) : rates.length === 0 ? (
-          <p className="text-sm text-muted-foreground" data-testid="ai-insight-quality-empty">
+          <EmptyState testId="ai-insight-quality-empty">
             {t('settings.aiInsightsSettings.quality.empty', { days: windowDays })}
-          </p>
+          </EmptyState>
         ) : (
           <div className="overflow-x-auto">
             <Table>

@@ -8,7 +8,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 const results: unknown[][] = [];
 function makeChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const m of ['select', 'from', 'where']) {
+  for (const m of ['select', 'from', 'leftJoin', 'where']) {
     chain[m] = vi.fn(() => chain);
   }
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) =>
@@ -22,7 +22,10 @@ vi.mock('@evtivity/database', () => ({
     id: 'users.id',
     hasAllSiteAccess: 'users.has_all_site_access',
     isActive: 'users.is_active',
+    accessScope: 'users.access_scope',
+    roleId: 'users.role_id',
   },
+  roles: { id: 'roles.id', name: 'roles.name' },
   userSiteAssignments: { userId: 'usa.user_id', siteId: 'usa.site_id' },
   userPermissions: { userId: 'up.user_id', permission: 'up.permission' },
 }));
@@ -156,6 +159,26 @@ describe('scheduleSkipReason', () => {
       [{ permission: 'reports:read' }, { permission: 'payments:write' }],
     );
     expect(await scheduleSkipReason('usr_1', ['payments:read'])).toBeNull();
+  });
+
+  it('skips a station data report whose creator is a Finance Manager', async () => {
+    const finance = { isActive: true, accessScope: 'sites', roleName: 'finance_manager' };
+    for (const type of ['revenue', 'sessions', 'nevi']) {
+      results.push([finance], [{ permission: 'reports:read' }, { permission: 'payments:read' }]);
+      expect(await scheduleSkipReason('usr_1', [], type)).toBe('creator_role_excludes_report');
+    }
+    results.push([finance], [{ permission: 'reports:read' }, { permission: 'invoices:read' }]);
+    expect(await scheduleSkipReason('usr_1', ['invoices:read'], 'invoices')).toBeNull();
+  });
+
+  it('runs a station data report for a creator of any other role, station permission or not', async () => {
+    for (const roleName of ['admin', 'operator', 'viewer', 'custom', null]) {
+      results.push(
+        [{ isActive: true, accessScope: 'sites', roleName }],
+        [{ permission: 'reports:read' }],
+      );
+      expect(await scheduleSkipReason('usr_1', [], 'utilization')).toBeNull();
+    }
   });
 
   it('runs for an active creator with reports:read or reports:write', async () => {

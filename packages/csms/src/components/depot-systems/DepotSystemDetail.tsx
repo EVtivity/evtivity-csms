@@ -14,10 +14,9 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
-import { IdText } from '@/components/ui/id-text';
-import { Label } from '@/components/ui/label';
+import { CopyableId } from '@/components/copyable-id';
+import { FormField } from '@/components/ui/form-field';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -59,6 +58,10 @@ import {
 } from './depot-system-types';
 import { SavedMessage } from '@/components/saved-message';
 import { proofBody, useProofStep } from './use-proof-step';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const DETAIL_TABS = ['details', 'refused', 'identifiers', 'history'] as const;
 
@@ -147,12 +150,9 @@ function TimeRow({ label, value }: { label: string; value: string | null }): Rea
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   return (
-    <div>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-medium">
-        {value != null ? formatDateTime(value, timezone) : t('depotSystems.never')}
-      </dd>
-    </div>
+    <DescriptionItem label={label}>
+      {value != null ? formatDateTime(value, timezone) : t('depotSystems.never')}
+    </DescriptionItem>
   );
 }
 
@@ -187,43 +187,37 @@ function ConnectionCard({
         <CardTitle>{t('depotSystems.connection')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('depotSystems.enabled')}</Label>
-            <p className="text-xs text-muted-foreground">{t('depotSystems.enabledHelp')}</p>
-          </div>
-          <ConfirmToggle
-            aria-label={t('depotSystems.enabled')}
-            label={t('depotSystems.enabled')}
-            offDescription={t('depotSystems.enabledOff')}
-            size="lg"
-            checked={system.isEnabled}
-            disabled={!canWrite || toggle.isPending}
-            onCheckedChange={() => {
-              if (system.isEnabled) {
-                toggle.mutate({ isEnabled: false });
-              } else {
-                // Turning it on takes the fresh proof.
-                toggle.reset();
-                proof.reset();
-                setEnableOpen(true);
-              }
-            }}
-          />
-        </div>
-        {system.locked && (
-          <p className="text-sm text-destructive">{t('depotSystems.lockedHelp')}</p>
-        )}
-        <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+        <SettingToggleRow
+          label={t('depotSystems.enabled')}
+          description={t('depotSystems.enabledHelp')}
+          offDescription={t('depotSystems.enabledOff')}
+          checked={system.isEnabled}
+          disabled={!canWrite || toggle.isPending}
+          onCheckedChange={() => {
+            if (system.isEnabled) {
+              toggle.mutate({ isEnabled: false });
+            } else {
+              // Turning it on takes the fresh proof.
+              toggle.reset();
+              proof.reset();
+              setEnableOpen(true);
+            }
+          }}
+        />
+        {system.locked && <FieldError>{t('depotSystems.lockedHelp')}</FieldError>}
+        <DescriptionList layout="grid" columns={3}>
           <TimeRow label={t('depotSystems.lastConnected')} value={system.lastConnectedAt} />
           <TimeRow label={t('depotSystems.lastBoot')} value={system.lastBootAt} />
           <TimeRow label={t('depotSystems.lastMessage')} value={system.lastMessageAt} />
-        </dl>
-        <div className="grid gap-2">
-          <Label className="leading-6">{t('depotSystems.systemId')}</Label>
-          <IdText value={system.presystemId} />
-          <p className="text-xs text-muted-foreground">{t('depotSystems.systemIdFixed')}</p>
-        </div>
+        </DescriptionList>
+        <FormField
+          id="field-depot-systems-system-id"
+          label={t('depotSystems.systemId')}
+          as="group"
+          help={t('depotSystems.systemIdFixed')}
+        >
+          <CopyableId id={system.presystemId} />
+        </FormField>
       </CardContent>
       <ConfirmDialog
         open={enableOpen}
@@ -331,11 +325,7 @@ function SettingsCard({
               <SaveButton isPending={save.isPending} disabled={!dirty || save.isPending} />
             </div>
           )}
-          {save.isError && (
-            <p className="text-sm text-destructive" role="alert">
-              {getErrorMessage(save.error, t)}
-            </p>
-          )}
+          {save.isError && <SaveError error={save.error} />}
         </form>
       </CardContent>
     </Card>
@@ -628,7 +618,7 @@ function Identifiers({ system }: { system: DepotSystem }): React.JSX.Element {
               </Table>
             </div>
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold">{t('depotSystems.buses')}</h3>
+              <SectionHeading title={t('depotSystems.buses')} />
               <p className="text-xs text-muted-foreground">{t('depotSystems.busesHelp')}</p>
               {data.buses == null ? (
                 <p className="text-sm text-muted-foreground" data-testid="depot-buses-hidden">

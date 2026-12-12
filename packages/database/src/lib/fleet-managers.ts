@@ -16,17 +16,21 @@ export interface FleetManagerRecipient {
   timezone: string | undefined;
 }
 
-/** The permission a fleet user needs for the fleet billing notices. */
+/** The permission a fleet user needs for the credit limit and usage notices. */
 export const FLEET_MANAGER_NOTICE_PERMISSION = 'payments:read';
+
+/** The permission a fleet user needs for the fleet invoice notices: the one that shows invoices. */
+export const FLEET_MANAGER_INVOICE_NOTICE_PERMISSION = 'invoices:read';
 
 /**
  * The active fleet users (access scope fleets) assigned to the fleet who hold
- * `payments:read`, the permission that shows them the fleet's invoices and
- * credit limit.
+ * `permission`: `payments:read` (credit limit and usage notices) by default,
+ * `invoices:read` for the fleet invoice notices.
  */
 export async function loadFleetManagerRecipients(
   sql: Sql,
   fleetId: string,
+  permission: string = FLEET_MANAGER_NOTICE_PERMISSION,
 ): Promise<FleetManagerRecipient[]> {
   const rows = await sql<
     Array<{
@@ -45,7 +49,7 @@ export async function loadFleetManagerRecipients(
       AND EXISTS (SELECT 1 FROM user_fleet_assignments a
         WHERE a.user_id = u.id AND a.fleet_id = ${fleetId})
       AND EXISTS (SELECT 1 FROM user_permissions p
-        WHERE p.user_id = u.id AND p.permission = ${FLEET_MANAGER_NOTICE_PERMISSION})
+        WHERE p.user_id = u.id AND p.permission = ${permission})
     ORDER BY u.id
   `;
   return rows.map((u) => ({

@@ -11,6 +11,9 @@ export function timezoneLabel(value: string): string {
 
 interface TimezoneSelectProps {
   id?: string | undefined;
+  /** Marks the control invalid (set by `FormField`). */
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean | undefined;
@@ -22,6 +25,8 @@ interface TimezoneSelectProps {
  */
 export function TimezoneSelect({
   id,
+  invalid,
+  'aria-describedby': describedBy,
   value,
   onChange,
   disabled,
@@ -30,6 +35,8 @@ export function TimezoneSelect({
   return (
     <Select
       id={id}
+      invalid={invalid}
+      aria-describedby={describedBy}
       value={value}
       disabled={disabled}
       onChange={(e) => {

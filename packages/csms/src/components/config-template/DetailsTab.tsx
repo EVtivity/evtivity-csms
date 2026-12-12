@@ -13,7 +13,6 @@ import { RemoveButton } from '@/components/remove-button';
 import { SaveButton } from '@/components/save-button';
 import { TargetFilterFields, type TargetFilterValue } from '@/components/TargetFilterFields';
 import { DuplicateButton } from '@/components/duplicate-button';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -29,7 +28,6 @@ import {
 } from '@/components/ui/table';
 import { isDataPlan } from '@evtivity/lib/station-data-plan';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import {
@@ -40,6 +38,13 @@ import {
 } from '@/components/config-template/TemplateVariableRows';
 import { useSavedToast } from '@/components/saved-message';
 import type { TemplateVariable } from '@/components/config-template/TemplateVariableRows';
+import { EmptyState } from '@/components/ui/content-state';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export interface TemplateDetail {
   id: string;
@@ -294,22 +299,20 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
               updateMutation.mutate(body);
             }}
           >
-            <div className="grid gap-2">
-              <Label htmlFor="ctd-edit-name">{t('common.name')}</Label>
+            <FormField
+              id="ctd-edit-name"
+              label={t('common.name')}
+              error={hasSubmitted && validationErrors.editName}
+            >
               <Input
                 id="ctd-edit-name"
                 value={editName}
                 onChange={(e) => {
                   setEditName(e.target.value);
                 }}
-                className={hasSubmitted && validationErrors.editName ? 'border-destructive' : ''}
               />
-              {hasSubmitted && validationErrors.editName && (
-                <p className="text-sm text-destructive">{validationErrors.editName}</p>
-              )}
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="ctd-edit-description">{t('common.description')}</Label>
+            </FormField>
+            <FormField id="ctd-edit-description" label={t('common.description')}>
               <Input
                 id="ctd-edit-description"
                 value={editDescription}
@@ -317,38 +320,25 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
                   setEditDescription(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="grid gap-2">
-              <Label>{t('configTemplates.ocppVersion')}</Label>
-              <div className="flex gap-1">
-                <Button
-                  type="button"
-                  variant={editOcppVersion === '2.1' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    handleEditVersionChange('2.1');
-                  }}
-                >
-                  OCPP 2.1
-                </Button>
-                <Button
-                  type="button"
-                  variant={editOcppVersion === '1.6' ? 'default' : 'outline'}
-                  size="sm"
-                  onClick={() => {
-                    handleEditVersionChange('1.6');
-                  }}
-                >
-                  OCPP 1.6
-                </Button>
-              </div>
+            <FormField
+              id="field-config-templates-ocpp-version"
+              label={t('configTemplates.ocppVersion')}
+              as="group"
+            >
+              <SegmentedControl
+                aria-label={t('configTemplates.ocppVersion')}
+                value={editOcppVersion}
+                onValueChange={handleEditVersionChange}
+                options={OCPP_VERSION_OPTIONS}
+              />
               {editVariables.length > 0 && (
                 <p className="text-xs text-muted-foreground">
                   {t('configTemplates.versionSwitchWarning')}
                 </p>
               )}
-            </div>
+            </FormField>
 
             <div className="grid gap-2">
               <div className="flex items-center justify-between gap-2">
@@ -380,9 +370,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
               />
             )}
 
-            {updateMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
-            )}
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
 
             <div className="flex justify-end gap-2">
               <CancelButton
@@ -396,69 +384,58 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
           </form>
         ) : (
           <div className="space-y-4">
-            <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt className="text-muted-foreground">{t('common.description')}</dt>
-                <dd className="font-medium">{template.description ?? 'n/a'}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('configTemplates.ocppVersion')}</dt>
-                <dd className="font-medium">OCPP {templateVersion}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('common.created')}</dt>
-                <dd className="font-medium">{formatDateTime(template.createdAt, timezone)}</dd>
-              </div>
+            <DescriptionList layout="grid">
+              <DescriptionItem label={t('common.description')}>
+                {template.description ?? 'n/a'}
+              </DescriptionItem>
+              <DescriptionItem label={t('configTemplates.ocppVersion')}>
+                OCPP {templateVersion}
+              </DescriptionItem>
+              <DescriptionItem label={t('common.created')}>
+                {formatDateTime(template.createdAt, timezone)}
+              </DescriptionItem>
               {hasFilter && (
                 <>
                   {template.targetFilter?.siteId != null && (
-                    <div>
-                      <dt className="text-muted-foreground">{t('configTemplates.site')}</dt>
-                      <dd className="font-medium">
-                        {resolveSiteName(template.targetFilter.siteId)}
-                      </dd>
-                    </div>
+                    <DescriptionItem label={t('configTemplates.site')}>
+                      {resolveSiteName(template.targetFilter.siteId)}
+                    </DescriptionItem>
                   )}
                   {template.targetFilter?.vendorId != null && (
-                    <div>
-                      <dt className="text-muted-foreground">{t('configTemplates.vendor')}</dt>
-                      <dd className="font-medium">
-                        {resolveVendorName(template.targetFilter.vendorId)}
-                      </dd>
-                    </div>
+                    <DescriptionItem label={t('configTemplates.vendor')}>
+                      {resolveVendorName(template.targetFilter.vendorId)}
+                    </DescriptionItem>
                   )}
                   {template.targetFilter?.model != null && (
-                    <div>
-                      <dt className="text-muted-foreground">{t('configTemplates.model')}</dt>
-                      <dd className="font-medium">{template.targetFilter.model}</dd>
-                    </div>
+                    <DescriptionItem label={t('configTemplates.model')}>
+                      {template.targetFilter.model}
+                    </DescriptionItem>
                   )}
                   {template.targetFilter?.stationId != null && (
-                    <div>
-                      <dt className="text-muted-foreground">{t('configTemplates.station')}</dt>
-                      <dd className="font-medium">
-                        {resolveStationName(template.targetFilter.stationId)}
-                      </dd>
-                    </div>
+                    <DescriptionItem label={t('configTemplates.station')}>
+                      {resolveStationName(template.targetFilter.stationId)}
+                    </DescriptionItem>
                   )}
                   {isDataPlan(template.targetFilter?.dataPlan) && (
-                    <div>
-                      <dt className="text-muted-foreground">{t('dataPlan.title')}</dt>
-                      <dd className="font-medium">
-                        {t(`dataPlan.plans.${template.targetFilter.dataPlan}`)}
-                      </dd>
-                    </div>
+                    <DescriptionItem label={t('dataPlan.title')}>
+                      {t(`dataPlan.plans.${template.targetFilter.dataPlan}`)}
+                    </DescriptionItem>
                   )}
                 </>
               )}
-            </dl>
+            </DescriptionList>
 
             <div>
-              <h3 className="text-sm font-medium mb-2">
-                {t('configTemplates.variables')} ({variables.length})
-              </h3>
+              <SectionHeading
+                className="mb-2"
+                title={
+                  <>
+                    {t('configTemplates.variables')} ({variables.length})
+                  </>
+                }
+              />
               {variables.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t('configTemplates.noVariables')}</p>
+                <EmptyState>{t('configTemplates.noVariables')}</EmptyState>
               ) : (
                 <div className="overflow-x-auto">
                   <Table>
@@ -527,9 +504,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
           return false;
         }}
       >
-        {pushMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(pushMutation.error, t)}</p>
-        )}
+        {pushMutation.isError && <SaveError error={pushMutation.error} />}
       </ConfirmDialog>
       <ConfirmDialog
         open={duplicateOpen}

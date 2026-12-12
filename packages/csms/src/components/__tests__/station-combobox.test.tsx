@@ -3,8 +3,9 @@
 
 // The station picker takes an id for its Label and marks a form error.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -18,7 +19,20 @@ import { Label } from '@/components/ui/label';
 // jsdom has no layout: the highlighted result scrolls into view through this stub.
 Element.prototype.scrollIntoView = vi.fn();
 
-afterEach(cleanup);
+// The pickers read through TanStack Query, so each render gets its own client.
+function render(node: React.ReactElement): ReturnType<typeof rtlRender> {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>);
+}
+
+beforeEach(() => {
+  get.mockResolvedValue({ data: [], total: 0 });
+});
+
+afterEach(() => {
+  cleanup();
+  get.mockReset();
+});
 
 describe('StationCombobox', () => {
   it('is named by a Label through its id', () => {
@@ -53,7 +67,6 @@ describe('StationCombobox', () => {
   });
 
   it('searches, then picks a result with the keyboard and skips excluded stations', async () => {
-    vi.useFakeTimers();
     get.mockResolvedValue({
       data: [
         { id: 'sta_1', stationId: 'CS-001', isOnline: true },
@@ -71,14 +84,15 @@ describe('StationCombobox', () => {
       />,
     );
     const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'CS' } });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledWith('/v1/stations?page=1&limit=10&search=CS&siteId=site_1');
     });
-    vi.useRealTimers();
-    expect(get).toHaveBeenCalledWith('/v1/stations?search=CS&limit=10&page=1&siteId=site_1');
+    await waitFor(() => {
+      expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['CS-002']);
+    });
     const options = screen.getAllByRole('option');
-    expect(options.map((o) => o.textContent)).toEqual(['CS-002']);
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id);
     fireEvent.keyDown(input, { key: 'Enter' });

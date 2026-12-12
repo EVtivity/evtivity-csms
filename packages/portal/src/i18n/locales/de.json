@@ -60,11 +60,9 @@
   },
   "auth": {
     "signIn": "Anmelden",
-    "signingIn": "Wird angemeldet...",
     "createAccount": "Konto erstellen",
     "registerCheckEmailTitle": "Prüfe deine E-Mails",
     "registerCheckEmail": "Wir haben eine E-Mail an {{email}} gesendet. Öffne den Link darin, um fortzufahren, und melde dich dann an.",
-    "creatingAccount": "Konto wird erstellt...",
     "email": "E-Mail",
     "password": "Passwort",
     "firstName": "Vorname",
@@ -82,7 +80,6 @@
     "mfaCodeLabel": "Bestätigungscode",
     "mfaVerify": "Bestätigen",
     "mfaResend": "Code erneut senden",
-    "mfaResending": "Wird gesendet...",
     "mfaResendFailed": "Code konnte nicht erneut gesendet werden. Versuche es noch einmal.",
     "mfaInvalidCode": "Ungültiger oder abgelaufener Code. Versuche es noch einmal.",
     "mfaMethodEmail": "E-Mail",
@@ -92,7 +89,6 @@
     "forgotPasswordTitle": "Passwort zurücksetzen",
     "forgotPasswordSubtitle": "Gib deine E-Mail-Adresse ein, um einen Link zum Zurücksetzen zu erhalten",
     "sendResetLink": "Link zum Zurücksetzen senden",
-    "sendingResetLink": "Wird gesendet...",
     "resetLinkSent": "Wenn ein Konto mit dieser E-Mail-Adresse existiert, wurde ein Link zum Zurücksetzen gesendet.",
     "backToLogin": "Zurück zur Anmeldung",
     "resetPasswordTitle": "Passwort zurücksetzen",
@@ -100,7 +96,6 @@
     "newPassword": "Neues Passwort",
     "confirmPassword": "Passwort bestätigen",
     "resetPassword": "Passwort zurücksetzen",
-    "resettingPassword": "Wird zurückgesetzt...",
     "passwordResetSuccess": "Dein Passwort wurde zurückgesetzt. Du kannst dich jetzt anmelden.",
     "passwordsMustMatch": "Passwörter müssen übereinstimmen",
     "invalidResetLink": "Dieser Link zum Zurücksetzen ist ungültig oder abgelaufen.",
@@ -164,7 +159,6 @@
     "title": "Ladevorgänge",
     "noSessions": "Noch keine Ladevorgänge.",
     "unknownStation": "Unbekannte Station",
-    "pageOf": "{{page}} / {{total}}",
     "co2Avoided": "Vermiedenes CO₂",
     "evseNumber": "EVSE {{id}}",
     "connectorNumber": "Anschluss {{id}}"
@@ -426,7 +420,6 @@
     "preAuthHold": "Auf deiner Karte wird ein Betrag von {{amount}} reserviert. Berechnet wird nur die tatsächlich verbrauchte Energie.",
     "orPayByCard": "oder mit Karte bezahlen",
     "walletHoldLabel": "Reservierung für den Ladevorgang",
-    "processing": "Wird verarbeitet...",
     "startCharging": "Ladevorgang starten",
     "paymentFailed": "Zahlung fehlgeschlagen",
     "failedPaymentMethod": "Zahlungsmethode konnte nicht erstellt werden",
@@ -1103,6 +1096,8 @@
     "FLEET_CARD_DRIVER_NOT_MEMBER": "Der Fahrer ist kein aktives Mitglied der Flotte, der diese RFID-Karte gehört",
     "FLEET_HAS_CARDS": "Dieser Flotte gehören noch RFID-Karten. Entfernen Sie sie zuerst aus der Flotte.",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "Ein Flottenbenutzer kann diese Berechtigung nicht haben",
+    "FINANCE_ROLE_ALL_SITES_REQUIRED": "Ein Finanzmanager hat Zugriff auf alle Standorte",
+    "FINANCE_ROLE_PERMISSION_NOT_ALLOWED": "Ein Finanzmanager kann diese Berechtigung nicht haben",
     "INVALID_FLEET_IDS": "Eine oder mehrere fleetIds existieren nicht",
     "TOKEN_MANAGED_BY_FLEET": "Diese RFID-Karte gehört Ihrer Flotte. Wenden Sie sich an Ihre Flotte, um sie zu ändern.",
     "LIMIT_CHECK_NOT_FOUND": "Ladegrenzen-Test nicht gefunden.",
@@ -1139,10 +1134,21 @@
     "LEGAL_DOCUMENT_VERSION_STALE": "Eine neuere Version des Dokuments wurde veröffentlicht. Lies sie und antworte erneut.",
     "LEGAL_DOCUMENT_LIMIT": "Höchstens 20 rechtliche Dokumente können aktiv sein. Archivieren Sie zuerst eines.",
     "LEGAL_DOCUMENT_NOT_FOUND": "Rechtliches Dokument nicht gefunden.",
-    "LEGAL_DOCUMENT_SYSTEM": "Die Nutzungsbedingungen und die Datenschutzerklärung können nicht archiviert oder umbenannt werden."
+    "LEGAL_DOCUMENT_SYSTEM": "Die Nutzungsbedingungen und die Datenschutzerklärung können nicht archiviert oder umbenannt werden.",
+    "INVOICE_PAYMENT_EXCEEDS_OUTSTANDING": "Die Zahlung ist höher als der offene Betrag der Rechnung",
+    "PAYMENT_ALLOCATION_EXCEEDS_REMAINDER": "Die Zuordnungen sind höher als der verbleibende Betrag der Zahlung",
+    "PAYMENT_REFUND_EXCEEDS_REMAINDER": "Die Erstattung ist höher als der verbleibende Betrag der Zahlung",
+    "INVOICE_NOT_PAYABLE": "Diese Rechnung kann keine Zahlung annehmen",
+    "PAYMENT_CURRENCY_MISMATCH": "Zahlung und Rechnung haben unterschiedliche Währungen",
+    "PAYMENT_ALREADY_REVERSED": "Die Zahlung wurde bereits storniert",
+    "PAYMENT_ALLOCATION_EXISTS": "Die Zahlung ist dieser Rechnung bereits zugeordnet",
+    "PROVIDER_PAYMENT_LOCKED": "Eine von einem Zahlungsanbieter eingezogene Zahlung kann nicht von Hand zugeordnet, freigegeben, storniert oder erstattet werden",
+    "PAYMENT_ALLOCATION_ALREADY_RELEASED": "Die Zuordnung wurde bereits aufgehoben",
+    "RECEIVED_PAYMENT_NOT_FOUND": "Zahlungseingang nicht gefunden"
   },
   "validation": {
     "required": "Dieses Feld ist erforderlich",
+    "endAfterStart": "Das Ende muss nach dem Beginn liegen",
     "email": "Gib eine gültige E-Mail-Adresse ein",
     "minLength": "Muss mindestens {{min}} Zeichen lang sein",
     "maxLength": "Darf höchstens {{max}} Zeichen lang sein",
@@ -1605,9 +1611,7 @@
     "passkeyVerified": "Passkey bestätigt.",
     "resend": "Neuen Code senden",
     "sendFailed": "Der Code konnte nicht gesendet werden. Versuche es erneut.",
-    "sending": "Wird gesendet...",
-    "totpLabel": "Code der Authenticator-App",
-    "verifying": "Wird überprüft..."
+    "totpLabel": "Code der Authenticator-App"
   },
   "passkeys": {
     "add": "Passkey oder Sicherheitsschlüssel hinzufügen",
@@ -1647,7 +1651,6 @@
     "typeDeviceBound": "Auf einem Gerät oder Schlüssel gespeichert",
     "typeNotBackedUp": "Passkey, nicht gesichert",
     "typeSynced": "Synchronisierter Passkey",
-    "waiting": "Warten...",
     "browserUnsupported": "Dieser Browser unterstützt keine Passkeys oder Sicherheitsschlüssel. Öffne diese Seite in einem Browser mit Passkey-Unterstützung, um einen hinzuzufügen."
   },
   "passkeyUnavailable": {

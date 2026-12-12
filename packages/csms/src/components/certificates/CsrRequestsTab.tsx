@@ -26,14 +26,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { certificateStatusVariant } from '@/lib/status-variants';
 import { Textarea } from '@/components/ui/textarea';
+import { EmptyState } from '@/components/ui/content-state';
+import { FormField } from '@/components/ui/form-field';
 
 /** The sort keys of `GET /v1/pnc/csr-requests` (the API list sort definition in `lib/sorts/`). */
 const CSR_SORT_KEYS = ['certificateType', 'status', 'createdAt', 'source'] as const;
@@ -98,45 +99,32 @@ export function CsrRequestsTab(): React.JSX.Element {
           <CardHeader>
             <div className="flex flex-row items-center justify-between gap-2">
               <CardTitle>{t('pnc.csrRequests')}</CardTitle>
-              <Select
-                aria-label={t('common.filterByStatus')}
-                value={csrStatusFilter}
-                onChange={(e) => {
-                  setCsrStatusFilter(e.target.value);
-                }}
-                className="hidden w-32 md:block"
-              >
-                <option value="">{t('common.all')}</option>
-                <option value="pending">{t('pnc.pending')}</option>
-                <option value="submitted">{t('pnc.submitted')}</option>
-                <option value="signed">{t('pnc.signed')}</option>
-                <option value="rejected">{t('pnc.rejected')}</option>
-                <option value="expired">{t('pnc.expired')}</option>
-              </Select>
-              <FilterPopover className="md:hidden" activeCount={csrStatusFilter ? 1 : 0}>
-                <Select
-                  aria-label={t('common.filterByStatus')}
-                  value={csrStatusFilter}
-                  onChange={(e) => {
-                    setCsrStatusFilter(e.target.value);
-                  }}
-                  className="w-32"
-                >
-                  <option value="">{t('common.all')}</option>
-                  <option value="pending">{t('pnc.pending')}</option>
-                  <option value="submitted">{t('pnc.submitted')}</option>
-                  <option value="signed">{t('pnc.signed')}</option>
-                  <option value="rejected">{t('pnc.rejected')}</option>
-                  <option value="expired">{t('pnc.expired')}</option>
-                </Select>
-              </FilterPopover>
+              <ListFilterBar
+                layout="inline"
+                filters={
+                  <Select
+                    aria-label={t('common.filterByStatus')}
+                    value={csrStatusFilter}
+                    onChange={(e) => {
+                      setCsrStatusFilter(e.target.value);
+                    }}
+                    className="w-32"
+                  >
+                    <option value="">{t('common.all')}</option>
+                    <option value="pending">{t('pnc.pending')}</option>
+                    <option value="submitted">{t('pnc.submitted')}</option>
+                    <option value="signed">{t('pnc.signed')}</option>
+                    <option value="rejected">{t('pnc.rejected')}</option>
+                    <option value="expired">{t('pnc.expired')}</option>
+                  </Select>
+                }
+                activeCount={csrStatusFilter ? 1 : 0}
+              />
             </div>
           </CardHeader>
           <CardContent>
             {csrRequests == null || csrRequests.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                {t('pnc.noCsrRequests')}
-              </p>
+              <EmptyState>{t('pnc.noCsrRequests')}</EmptyState>
             ) : (
               <>
                 <Table>
@@ -218,10 +206,7 @@ export function CsrRequestsTab(): React.JSX.Element {
           </DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('pnc.signCsrDescription')}</p>
-            <div className="space-y-2">
-              <Label htmlFor="signed-chain" className="leading-6">
-                {t('pnc.signedCertificateChain')}
-              </Label>
+            <FormField id="signed-chain" label={t('pnc.signedCertificateChain')}>
               <Textarea
                 id="signed-chain"
                 className="h-48 font-mono"
@@ -232,7 +217,7 @@ export function CsrRequestsTab(): React.JSX.Element {
                 placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
                 spellCheck={false}
               />
-            </div>
+            </FormField>
           </div>
           <DialogFooter>
             <Button

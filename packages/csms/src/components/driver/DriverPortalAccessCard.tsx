@@ -8,12 +8,12 @@ import { Badge } from '@/components/ui/badge';
 import { EmailButton } from '@/components/email-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 
 export interface PortalAccess {
   status: 'active' | 'invited' | 'none';
@@ -82,7 +82,7 @@ export function DriverPortalAccessCard({
       actions={
         canWrite && access.status !== 'active' ? (
           disabledReason != null ? (
-            <Tooltip content={disabledReason}>{inviteButton}</Tooltip>
+            <DisabledWithReason reason={disabledReason}>{inviteButton}</DisabledWithReason>
           ) : (
             inviteButton
           )

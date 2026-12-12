@@ -13,7 +13,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
@@ -43,6 +42,12 @@ import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { passkeyDefaultNameKey, passkeyErrorText, webauthnUnavailableReason } from '@/lib/webauthn';
 import { RecoveryCodesDisplay } from './RecoveryCodesDisplay';
 import { MFA_STATUS_KEY, PASSKEYS_KEY, useMfaStatus } from './mfa-status';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
+import { CardSection } from '@/components/ui/card-section';
+import { StatusMessage } from '@/components/saved-message';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** GET /v1/users/me/webauthn. */
 export interface PasskeyCredential {
@@ -151,7 +156,6 @@ function AddPasskeyPanel({
   return (
     <form
       noValidate
-      className="space-y-4 rounded-lg border p-4"
       onSubmit={(e) => {
         e.preventDefault();
         setHasSubmitted(true);
@@ -159,30 +163,28 @@ function AddPasskeyPanel({
         void register();
       }}
     >
-      <p className="text-sm text-muted-foreground">{t('passkeys.addHint')}</p>
-      {needsProof && (
-        <FactorProofField
-          idPrefix="passkey-proof"
-          kinds={proofKinds}
-          codeMethod={codeMethod}
-          description={t('factorProof.addFactorHint')}
-          onChange={setProof}
-          rejection={rejection}
-          showMissing={hasSubmitted}
-        />
-      )}
-      <LiveStatus message={notice} />
-      {error !== '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={pending}>
-          {pending ? t('passkeys.waiting') : t('passkeys.continue')}
-        </Button>
-        <CancelButton onClick={onCancel} />
-      </div>
+      <CardSection className="space-y-4">
+        <p className="text-sm text-muted-foreground">{t('passkeys.addHint')}</p>
+        {needsProof && (
+          <FactorProofField
+            idPrefix="passkey-proof"
+            kinds={proofKinds}
+            codeMethod={codeMethod}
+            description={t('factorProof.addFactorHint')}
+            onChange={setProof}
+            rejection={rejection}
+            showMissing={hasSubmitted}
+          />
+        )}
+        <LiveStatus message={notice} />
+        {error !== '' && <SaveError>{error}</SaveError>}
+        <div className="flex flex-wrap gap-2">
+          <Button className="relative" type="submit" disabled={pending}>
+            <ButtonPendingLabel pending={pending}>{t('passkeys.continue')}</ButtonPendingLabel>
+          </Button>
+          <CancelButton onClick={onCancel} />
+        </div>
+      </CardSection>
     </form>
   );
 }
@@ -217,7 +219,6 @@ function NamePasskeyForm({
   return (
     <form
       noValidate
-      className="space-y-4 rounded-lg border p-4"
       onSubmit={(e) => {
         e.preventDefault();
         setHasSubmitted(true);
@@ -230,40 +231,33 @@ function NamePasskeyForm({
         mutation.mutate(name.trim());
       }}
     >
-      <p className="text-sm text-success" role="status">
-        {t('passkeys.added')}
-      </p>
-      <div className="space-y-2">
-        <Label htmlFor="passkey-new-name" className="leading-6">
-          {t('passkeys.nameLabel')}
-        </Label>
-        <Input
+      <CardSection className="space-y-4">
+        <StatusMessage tone="success">{t('passkeys.added')}</StatusMessage>
+        <FormField
           id="passkey-new-name"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            mutation.reset();
-          }}
-          className={hasSubmitted && errorText != null ? 'border-destructive' : ''}
-        />
-        <p className="text-xs text-muted-foreground">{t('passkeys.nameHint')}</p>
-        {hasSubmitted && errorText != null && (
-          <p className="text-sm text-destructive" role="alert">
-            {errorText}
-          </p>
+          label={t('passkeys.nameLabel')}
+          help={t('passkeys.nameHint')}
+          error={hasSubmitted && errorText != null ? errorText : undefined}
+        >
+          <Input
+            id="passkey-new-name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              mutation.reset();
+            }}
+          />
+        </FormField>
+        {mutation.isError && (
+          <SaveError>{getErrorMessage(mutation.error, t, 'passkeys.renameFailed')}</SaveError>
         )}
-      </div>
-      {mutation.isError && (
-        <p className="text-sm text-destructive" role="alert">
-          {getErrorMessage(mutation.error, t, 'passkeys.renameFailed')}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <SaveButton isPending={mutation.isPending} />
-        <Button type="button" variant="outline" onClick={onDone}>
-          {t('passkeys.keepName')}
-        </Button>
-      </div>
+        <div className="flex flex-wrap gap-2">
+          <SaveButton isPending={mutation.isPending} />
+          <Button type="button" variant="outline" onClick={onDone}>
+            {t('passkeys.keepName')}
+          </Button>
+        </div>
+      </CardSection>
     </form>
   );
 }
@@ -378,20 +372,13 @@ export function ProfilePasskeys(): React.JSX.Element {
         {isLoading ? (
           <LoadingLogo size="inline" />
         ) : isError ? (
-          <div className="flex flex-col items-center gap-3">
-            <p className="text-center text-sm text-destructive">{t('common.loadError')}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void refetch();
-              }}
-            >
-              {t('common.retry')}
-            </Button>
-          </div>
+          <ErrorState
+            onRetry={() => {
+              void refetch();
+            }}
+          />
         ) : list.length === 0 ? (
-          <p className="text-center text-sm text-muted-foreground">{t('passkeys.empty')}</p>
+          <EmptyState>{t('passkeys.empty')}</EmptyState>
         ) : (
           <div className="overflow-x-auto">
             <Table>
@@ -514,10 +501,7 @@ export function ProfilePasskeys(): React.JSX.Element {
           return false;
         }}
       >
-        <div className="space-y-2">
-          <Label htmlFor="passkey-rename" className="leading-6">
-            {t('passkeys.nameLabel')}
-          </Label>
+        <FormField id="passkey-rename" label={t('passkeys.nameLabel')} as="custom">
           <Input
             id="passkey-rename"
             value={renameValue}
@@ -525,19 +509,15 @@ export function ProfilePasskeys(): React.JSX.Element {
               setRenameValue(e.target.value);
               renameMutation.reset();
             }}
-            className={renameSubmitted && renameErrorText != null ? 'border-destructive' : ''}
+            invalid={renameSubmitted && renameErrorText != null}
           />
-          {renameSubmitted && renameErrorText != null && (
-            <p className="text-sm text-destructive" role="alert">
-              {renameErrorText}
-            </p>
-          )}
+          {renameSubmitted && renameErrorText != null && <SaveError>{renameErrorText}</SaveError>}
           {renameMutation.isError && (
-            <p className="text-sm text-destructive" role="alert">
+            <SaveError>
               {getErrorMessage(renameMutation.error, t, 'passkeys.renameFailed')}
-            </p>
+            </SaveError>
           )}
-        </div>
+        </FormField>
       </ConfirmDialog>
       <ConfirmDialog
         open={removeTarget != null}
@@ -578,9 +558,7 @@ export function ProfilePasskeys(): React.JSX.Element {
           />
         </div>
         {removeMutation.isError && (
-          <p className="text-sm text-destructive" role="alert">
-            {getErrorMessage(removeMutation.error, t, 'passkeys.removeFailed')}
-          </p>
+          <SaveError>{getErrorMessage(removeMutation.error, t, 'passkeys.removeFailed')}</SaveError>
         )}
       </ConfirmDialog>
     </Card>

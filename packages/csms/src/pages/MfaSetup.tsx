@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Info } from 'lucide-react';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AuthLayout } from '@/components/AuthLayout';
 import { MfaSetupForm, type MfaSetupResponse } from '@/components/MfaSetupForm';
@@ -31,6 +32,8 @@ import {
 } from '@/lib/webauthn';
 import { takeReturnTo } from '@/lib/return-to';
 import type { UiTheme } from '@/lib/theme';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveError } from '@/components/ui/field-error';
 
 interface SignedInUser {
   id: string;
@@ -128,12 +131,10 @@ export function MfaSetup(): React.JSX.Element {
 
   return (
     <AuthLayout width="md">
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.mfaSetupTitle')}</h2>
-        {confirmed == null && (
-          <p className="mt-2 text-sm text-muted-foreground">{t('auth.mfaSetupDescription')}</p>
-        )}
-      </CardHeader>
+      <AuthCardHeader
+        title={t('auth.mfaSetupTitle')}
+        subtitle={confirmed == null ? t('auth.mfaSetupDescription') : null}
+      />
       <CardContent>
         {confirmed != null ? (
           <RecoveryCodesDisplay
@@ -203,21 +204,21 @@ export function MfaSetup(): React.JSX.Element {
                 <p className="text-sm text-muted-foreground">{t('auth.mfaSetupPasskeyHint')}</p>
                 <Button
                   type="button"
-                  className="w-full"
+                  className="relative w-full"
                   disabled={passkeyPending}
                   onClick={() => {
                     void enrollPasskey();
                   }}
                 >
-                  {passkeyPending ? t('passkeys.waiting') : t('auth.mfaSetupUsePasskey')}
+                  <ButtonPendingLabel pending={passkeyPending}>
+                    {t('auth.mfaSetupUsePasskey')}
+                  </ButtonPendingLabel>
                 </Button>
                 <LiveStatus
                   message={passkeyMessage?.quiet === true ? passkeyMessage.message : null}
                 />
                 {passkeyMessage != null && !passkeyMessage.quiet && (
-                  <p className="text-sm text-destructive" role="alert">
-                    {passkeyMessage.message}
-                  </p>
+                  <SaveError>{passkeyMessage.message}</SaveError>
                 )}
               </div>
             )}

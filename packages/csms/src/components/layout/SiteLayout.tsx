@@ -37,7 +37,6 @@ import { EmptyState } from '@/components/ui/content-state';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { webglAvailable } from '@/lib/webgl';
 import type { LayoutStation } from './StationCard';
 import { StationLayoutPopup } from './StationLayoutPopup';
@@ -89,6 +88,10 @@ import { StationCardContext, type StationCardExtras } from './station-card-conte
 import { stationThumbnailModel } from './site-layout-station-thumbnail';
 import { useSavedToast } from '@/components/saved-message';
 import { useChargerPlateColors } from './use-station-thumbnail';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { Card } from '@/components/ui/card';
+import { SaveError } from '@/components/ui/field-error';
 
 // three.js loads only when the 3D view shows.
 const SiteLayout3D = lazy(() => import('./SiteLayout3D'));
@@ -658,28 +661,15 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
       }}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label={t('sites.layoutView.viewLabel')} className="flex gap-2">
-            <Button
-              type="button"
-              variant={view === '3d' ? 'default' : 'outline'}
-              aria-pressed={view === '3d'}
-              onClick={() => {
-                chooseView('3d');
-              }}
-            >
-              {t('sites.layoutView.view3d')}
-            </Button>
-            <Button
-              type="button"
-              variant={view === '2d' ? 'default' : 'outline'}
-              aria-pressed={view === '2d'}
-              onClick={() => {
-                chooseView('2d');
-              }}
-            >
-              {t('sites.layoutView.view2d')}
-            </Button>
-          </div>
+          <SegmentedControl
+            aria-label={t('sites.layoutView.viewLabel')}
+            value={view}
+            onValueChange={chooseView}
+            options={[
+              { value: '3d', label: t('sites.layoutView.view3d') },
+              { value: '2d', label: t('sites.layoutView.view2d') },
+            ]}
+          />
           {resolvedStations.length > 0 && !editing && !replaying && (
             <Button
               type="button"
@@ -735,9 +725,7 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
         </div>
       }
     >
-      {saveMutation.isError && (
-        <p className="mb-3 text-sm text-destructive">{getErrorMessage(saveMutation.error, t)}</p>
-      )}
+      {saveMutation.isError && <SaveError error={saveMutation.error} className="mb-3" />}
       {!(stageFullScreen && show3d) && replayBar}
       {show3d && editing && canWrite && resolvedStations.length > 0 && (
         <LayoutSettingsPanel
@@ -803,37 +791,31 @@ export function SiteLayout({ siteId }: SiteLayoutProps): React.JSX.Element {
         // station card.
         <div className="relative">
           {loadManagement != null && loadManagement.stations.length > 0 && (
-            <div
+            <Card
               data-testid="site-layout-power-draw"
-              className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border bg-card px-3 py-2 text-xs shadow-xs"
+              className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-1 px-3 py-2 text-xs"
             >
               <div className="flex items-center gap-1.5 text-sm font-semibold">
                 <Zap className="h-3.5 w-3.5" />
                 {t('sites.powerDraw')}
               </div>
-              <div className="flex gap-2">
-                <span className="text-muted-foreground">{t('sites.layoutDraw')}</span>
-                <span className="font-medium">
+              <DescriptionList layout="bar" className="text-xs">
+                <DescriptionItem label={t('sites.layoutDraw')}>
                   {formatNumber(
                     loadManagement.stations.reduce((sum, s) => sum + s.currentDrawKw, 0),
                     1,
                   )}{' '}
                   kW
-                </span>
-              </div>
-              {loadManagement.config != null && loadManagement.config.isEnabled && (
-                <div className="flex gap-2">
-                  <span className="text-muted-foreground">
-                    {t('loadManagement.allocationStrategy')}
-                  </span>
-                  <span className="font-medium">
+                </DescriptionItem>
+                {loadManagement.config != null && loadManagement.config.isEnabled && (
+                  <DescriptionItem label={t('loadManagement.allocationStrategy')}>
                     {loadManagement.config.strategy === 'priority_based'
                       ? t('loadManagement.priorityBased')
                       : t('loadManagement.equalShare')}
-                  </span>
-                </div>
-              )}
-            </div>
+                  </DescriptionItem>
+                )}
+              </DescriptionList>
+            </Card>
           )}
           <StationCardContext value={cardExtras}>
             <StationCardBoard

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { PasswordInput } from '@/components/ui/password-input';
 import { isHiddenSecret, type StoredSecret } from './stored-secret';
+import { InfoNote } from '@/components/ui/info-note';
 
 interface StoredSecretInputProps {
   id: string;
@@ -18,6 +19,8 @@ interface StoredSecretInputProps {
   /** Shown when the value is not hidden (unset, or returned by the GET). */
   hint: string;
   className?: string;
+  invalid?: boolean | undefined;
+  'aria-describedby'?: string | undefined;
 }
 
 /**
@@ -36,6 +39,8 @@ export function StoredSecretInput({
   canWrite,
   hint,
   className,
+  invalid,
+  'aria-describedby': describedBy,
 }: StoredSecretInputProps): React.JSX.Element {
   const { t } = useTranslation();
   const hidden = isHiddenSecret(secret);
@@ -49,6 +54,8 @@ export function StoredSecretInput({
         autoComplete="off"
         placeholder={hidden && !removing ? t('settings.secretStoredPlaceholder') : undefined}
         className={className}
+        invalid={invalid}
+        aria-describedby={describedBy}
         onChange={(e) => {
           onChange(e.target.value);
         }}
@@ -57,7 +64,7 @@ export function StoredSecretInput({
         <p className="text-xs text-muted-foreground">{hint}</p>
       ) : removing ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-xs text-warning-text">{t('settings.secretRemovePending')}</p>
+          <InfoNote tone="warning">{t('settings.secretRemovePending')}</InfoNote>
           <Button
             type="button"
             variant="link"

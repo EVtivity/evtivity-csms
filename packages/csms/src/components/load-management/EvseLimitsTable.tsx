@@ -3,8 +3,6 @@
 
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
   Table,
   TableBody,
@@ -23,6 +21,7 @@ import {
 import { EvseLimitsSummary } from './EvseLimitsSummary';
 import { ChargingProfileDialog } from './ChargingProfileDialog';
 import { HelpTip } from '@/components/ui/help-tip';
+import { ViewIconButton } from '@/components/view-icon-button';
 
 /** Columns of the EVSE limit table: EVSE, Sent Limit, Reason, Last Sent, Profile. */
 const COLUMNS = 5;
@@ -73,9 +72,8 @@ export function EvseLimitsTable({
     return (
       <div className="flex items-center gap-1">
         <span className="text-muted-foreground">{profileId}</span>
-        <Button
-          variant="ghost"
-          size="icon"
+        <ViewIconButton
+          title={label}
           onClick={() => {
             setViewProfile({
               evseNumber: l.evseNumber,
@@ -83,11 +81,7 @@ export function EvseLimitsTable({
               profile,
             });
           }}
-          aria-label={label}
-          title={label}
-        >
-          <Eye className="h-4 w-4" />
-        </Button>
+        />
       </div>
     );
   };

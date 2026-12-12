@@ -5,13 +5,10 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { StationLimitIssue } from '@evtivity/lib/station-limit-status';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
-import { EmptyState } from '@/components/ui/content-state';
+import { EmptyState, ErrorState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
 import {
   Table,
@@ -27,7 +24,6 @@ import {
   type ScrollSnapState,
 } from '@/components/ui/scroll-snap-row';
 import { LoadingLogo } from '@/components/loading-logo';
-import { LoadErrorRetry } from '@/components/charts/ChartBody';
 import { PowerBar } from '@/components/load-management/PowerBar';
 import {
   stationLimitStatusLabel,
@@ -45,6 +41,8 @@ import { useClientPage } from '@/hooks/use-client-page';
 import { api } from '@/lib/api';
 import { formatNumber } from '@/lib/formatting';
 import { cn } from '@/lib/utils';
+import { ChartCard } from '@/components/charts/ChartCard';
+import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 
 type ToneCounts = Record<StationLimitTone, number>;
 
@@ -294,7 +292,7 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
         />
       </div>
       {site.at == null ? (
-        <p className="text-sm text-muted-foreground">{t('dashboard.loadManagement.noHealthYet')}</p>
+        <EmptyState>{t('dashboard.loadManagement.noHealthYet')}</EmptyState>
       ) : (
         <>
           <div
@@ -382,26 +380,14 @@ function SiteSlider({ sites }: { sites: DashboardLoadManagementSite[] }): React.
         <h3 id="dashboard-lm-sites-heading" className="text-sm font-semibold">
           {t('dashboard.loadManagement.sitesWorstFirst')}
         </h3>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={t('dashboard.loadManagement.previousSites')}
-            disabled={state.current <= 0}
-            onClick={() => control.current?.previous()}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={t('dashboard.loadManagement.nextSites')}
-            disabled={state.current >= state.positions - 1}
-            onClick={() => control.current?.next()}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
+        <PrevNextButtons
+          prevLabel={t('dashboard.loadManagement.previousSites')}
+          nextLabel={t('dashboard.loadManagement.nextSites')}
+          prevDisabled={state.current <= 0}
+          nextDisabled={state.current >= state.positions - 1}
+          onPrev={() => control.current?.previous()}
+          onNext={() => control.current?.next()}
+        />
       </div>
       <ScrollSnapRow
         testId="dashboard-lm-sites"
@@ -536,7 +522,7 @@ export function LoadManagementWidget(): React.JSX.Element {
   if (query.isLoading) {
     body = <LoadingLogo size="inline" />;
   } else if (query.isError || query.data == null) {
-    body = <LoadErrorRetry onRetry={() => void query.refetch()} />;
+    body = <ErrorState onRetry={() => void query.refetch()} />;
   } else if (query.data.sites.length === 0) {
     body = (
       <div className="space-y-2" data-testid="dashboard-lm-empty">
@@ -552,16 +538,12 @@ export function LoadManagementWidget(): React.JSX.Element {
     body = <HealthBody data={query.data} />;
   }
   return (
-    <Card data-testid="load-management-widget">
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('dashboard.loadManagement.title')}
-          <InfoTooltip
-            content={<div className="max-w-56">{t('dashboard.loadManagement.info')}</div>}
-          />
-        </CardTitle>
-      </CardHeader>
-      <CardContent>{body}</CardContent>
-    </Card>
+    <ChartCard
+      title={t('dashboard.loadManagement.title')}
+      info={t('dashboard.loadManagement.info')}
+      testId="load-management-widget"
+    >
+      {body}
+    </ChartCard>
   );
 }

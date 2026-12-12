@@ -6,9 +6,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArchiveRestore } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { LEGAL_DOCUMENTS_KEY, type LegalDocumentSummary } from '@/lib/legal-documents';
 import { LegalImpactNotice } from './LegalImpactNotice';
+import { SaveError } from '@/components/ui/field-error';
 
 /**
  * Brings an archived document back, last in the order. When drivers must
@@ -57,9 +57,7 @@ export function LegalDocumentUnarchiveDialog({
       {document != null && document.requirement !== 'none' && (
         <LegalImpactNotice documentKey={document.key} change={{ kind: 'unarchive' }} asksDrivers />
       )}
-      {mutation.isError && (
-        <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-      )}
+      {mutation.isError && <SaveError error={mutation.error} />}
     </ConfirmDialog>
   );
 }

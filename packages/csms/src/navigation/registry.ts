@@ -23,6 +23,8 @@ import {
   Lightbulb,
   Microchip,
   Nfc,
+  FileText,
+  Banknote,
   type LucideIcon,
 } from 'lucide-react';
 import type { ParseKeys } from 'i18next';
@@ -94,7 +96,8 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     labelKey: 'nav.dashboard',
     icon: LayoutDashboard,
     order: 10,
-    requiredPermission: 'dashboard:read',
+    // A Finance Manager (invoices:read, no dashboard:read) gets the finance cards there.
+    requiredPermission: ['dashboard:read', 'invoices:read'],
     // A fleet user's Dashboard shows its fleet cards and charts.
     fleetScope: true,
     fleetScopePermission: 'fleets:read',
@@ -162,7 +165,7 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     labelKey: 'nav.tokens',
     icon: Key,
     order: 80,
-    requiredPermission: 'drivers:read',
+    requiredPermission: 'tokens:read',
   },
   // Financial
   {
@@ -179,6 +182,24 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     order: 95,
     requiredPermission: 'paymentTerminals:read',
     isVisible: (flags) => paymentTerminalsNavVisible(flags),
+  },
+  {
+    to: '/invoices',
+    labelKey: 'nav.invoices',
+    icon: FileText,
+    order: 96,
+    requiredPermission: 'invoices:read',
+    // The invoice routes answer 404 to a user restricted to some sites.
+    requiresAllSiteAccess: true,
+  },
+  {
+    to: '/payments',
+    labelKey: 'nav.payments',
+    icon: Banknote,
+    order: 97,
+    requiredPermission: 'payments:read',
+    // The payment ledger routes answer 404 to a user restricted to some sites.
+    requiresAllSiteAccess: true,
   },
   {
     to: '/reports',

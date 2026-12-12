@@ -4,8 +4,6 @@
 import { useMemo } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
@@ -17,7 +15,8 @@ import {
 import { formatCents } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
 import { CHART_HEIGHT, ChartBody, ChartPlaceholder, type QueryState } from './ChartBody';
-import { Button } from '@/components/ui/button';
+import { ErrorState } from '@/components/ui/content-state';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 interface RevenueChartProps {
   data: { date: string; revenueCents: number; sessionCount: number }[];
@@ -90,36 +89,20 @@ export function RevenueChart({
   );
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {resolvedTitle}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-        {actions}
-      </CardHeader>
-      <CardContent>
-        <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('charts.noRevenueData')}>
-          {currency == null && currencyError ? (
-            <ChartPlaceholder>
-              <div className="flex flex-col items-center gap-2">
-                <p className="text-center text-sm text-destructive">{t('common.loadError')}</p>
-                {onRetry != null && (
-                  <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-                    {t('common.retry')}
-                  </Button>
-                )}
-              </div>
-            </ChartPlaceholder>
-          ) : currency == null ? (
-            <ChartPlaceholder>
-              <LoadingLogo size="inline" />
-            </ChartPlaceholder>
-          ) : (
-            <ReactApexChart options={options} series={series} type="line" height={CHART_HEIGHT} />
-          )}
-        </ChartBody>
-      </CardContent>
-    </Card>
+    <ChartCard title={resolvedTitle} info={info} actions={actions}>
+      <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('charts.noRevenueData')}>
+        {currency == null && currencyError ? (
+          <ChartPlaceholder>
+            <ErrorState onRetry={onRetry} />
+          </ChartPlaceholder>
+        ) : currency == null ? (
+          <ChartPlaceholder>
+            <LoadingLogo size="inline" />
+          </ChartPlaceholder>
+        ) : (
+          <ReactApexChart options={options} series={series} type="line" height={CHART_HEIGHT} />
+        )}
+      </ChartBody>
+    </ChartCard>
   );
 }

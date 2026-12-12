@@ -342,6 +342,8 @@ function idColumnFor(entityType: AuditEntityType): string {
   if (entityType === 'smart_charging_template') return 'template_id';
   if (entityType === 'config_template') return 'template_id';
   if (entityType === 'firmware_campaign') return 'campaign_id';
+  // The ledger audit table names its id column after the payment, not the entity type.
+  if (entityType === 'received_payment') return 'payment_id';
   return `${entityType}_id`;
 }
 

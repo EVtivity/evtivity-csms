@@ -18,7 +18,6 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { AiEffortSelect, AiProviderSelect } from '@/components/ai/AiConfigFields';
 import { AiModelField } from '@/components/ai/AiModelField';
 import { AiSystemPromptField } from '@/components/ai/AiSystemPromptField';
@@ -32,6 +31,10 @@ import { AiAdvancedOptions, AiPromptSummary } from '../AiAdvancedOptions';
 import { useSaveKeys } from '../ai-settings-save';
 import { SavedMessage } from '@/components/saved-message';
 import type { Values } from '../ai-settings-save';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { InfoNote } from '@/components/ui/info-note';
+import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const K = DRIVER_AI_SETTING_KEYS;
 const SURFACE_KEYS = [K.provider, K.model, K.effort, K.systemPrompt];
@@ -127,11 +130,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
 
   function status(m: { isSuccess: boolean; isError: boolean; error: unknown }): React.ReactNode {
     if (m.isError) {
-      return (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(m.error, t, 'settings.aiSaveFailed')}
-        </p>
-      );
+      return <SaveError>{getErrorMessage(m.error, t, 'settings.aiSaveFailed')}</SaveError>;
     }
     if (m.isSuccess) return <SavedMessage>{t('settings.aiSaved')}</SavedMessage>;
     return null;
@@ -147,31 +146,21 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
           </p>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-            <Label htmlFor="driverAi-enabled" className="leading-6">
-              {t('settings.aiSurface.driver.enabled')}
-            </Label>
-            <ConfirmToggle
-              id="driverAi-enabled"
-              label={t('settings.aiSurface.driver.enabled')}
-              checked={enabled}
-              disabled={!canWrite || toggle.isPending}
-              onCheckedChange={(checked) => {
-                setEnabled(checked);
-                toggle.mutate(checked);
-              }}
-            />
-          </div>
+          <SettingToggleRow
+            id="driverAi-enabled"
+            label={t('settings.aiSurface.driver.enabled')}
+            checked={enabled}
+            disabled={!canWrite || toggle.isPending}
+            onCheckedChange={(checked) => {
+              setEnabled(checked);
+              toggle.mutate(checked);
+            }}
+          />
           {toggle.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
           )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="driverAi-provider" className="leading-6">
-                {t('settings.aiProvider')}
-              </Label>
+            <FormField id="driverAi-provider" label={t('settings.aiProvider')} as="custom">
               <AiProviderSelect
                 id="driverAi-provider"
                 allowNone
@@ -186,13 +175,10 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
                 }}
               />
               {!providerHasKey && (
-                <p className="text-xs text-warning-text">{t('settings.aiProviderNoKey')}</p>
+                <InfoNote tone="warning">{t('settings.aiProviderNoKey')}</InfoNote>
               )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="driverAi-model" className="leading-6">
-                {t('settings.aiModel')}
-              </Label>
+            </FormField>
+            <FormField id="driverAi-model" label={t('settings.aiModel')}>
               <AiModelField
                 key={provider}
                 id="driverAi-model"
@@ -202,19 +188,19 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
                 value={values[K.model] ?? ''}
                 onChange={set(K.model)}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="driverAi-effort" className="leading-6">
-                {t('settings.aiEffort')}
-              </Label>
+            </FormField>
+            <FormField
+              id="driverAi-effort"
+              label={t('settings.aiEffort')}
+              help={t('settings.aiEffortHint')}
+            >
               <AiEffortSelect
                 id="driverAi-effort"
                 disabled={!canWrite}
                 value={values[K.effort] ?? DEFAULT_DRIVER_AI_EFFORT}
                 onChange={set(K.effort)}
               />
-              <p className="text-xs text-muted-foreground">{t('settings.aiEffortHint')}</p>
-            </div>
+            </FormField>
           </div>
           <AiAdvancedOptions
             summary={<AiPromptSummary custom={(values[K.systemPrompt] ?? '') !== ''} />}
@@ -234,9 +220,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
             />
           </AiAdvancedOptions>
           {resetPrompt.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(resetPrompt.error, t, 'settings.aiSaveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(resetPrompt.error, t, 'settings.aiSaveFailed')}</SaveError>
           )}
           {canWrite && (
             <div className="flex items-center justify-end gap-4">
@@ -279,17 +263,13 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
                     step={1}
                     disabled={!canWrite}
                     aria-invalid={invalid}
-                    className={invalid ? 'border-destructive' : undefined}
+                    invalid={invalid}
                     value={values[key] ?? ''}
                     onChange={(e) => {
                       set(key)(e.target.value);
                     }}
                   />
-                  <p
-                    className={
-                      invalid ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'
-                    }
-                  >
+                  <FieldHint invalid={invalid}>
                     {t('settings.aiLimitRange', {
                       min: formatNumber(min, 0),
                       max: formatNumber(max, 0),
@@ -297,7 +277,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
                     {key === K.driverDailyTokens && ` ${t('settings.aiLimitZeroNoLimit')}`}
                     {key === K.feedbackTimeoutHours &&
                       ` ${t('settings.aiDriverSettings.feedbackTimeoutHelp')}`}
-                  </p>
+                  </FieldHint>
                 </div>
               );
             })}

@@ -16,6 +16,12 @@ import { assertInvoiceRulesMet } from './invoice-rules-guard.js';
 import { decidedEInvoiceFormat, generateIssuedEInvoice } from './einvoice-store.js';
 import { ensureInvoiceSnapshot, writeCreditNoteSnapshot } from './invoice-snapshot.js';
 import { resolveTemplateRevision } from './invoice-template.service.js';
+import {
+  SYSTEM_LEDGER_ACTOR,
+  releaseInvoiceAllocations,
+  writeLedgerAudit,
+} from './invoice-payment.service.js';
+import type { LedgerActor, LedgerAuditEntry } from './invoice-payment.service.js';
 
 type Invoice = typeof invoices.$inferSelect;
 
@@ -63,7 +69,10 @@ function notCreditableError(status: Invoice['status']): AppError {
  * - inserts the credit note: kind 'credit_note', credited_invoice_id, its own
  *   gap-free number (credit note pattern of the template), every line of the
  *   invoice with negated amounts, and the reason;
- * - moves the invoice to 'credited' (its lines and amounts stay as issued);
+ * - releases the invoice's payment allocations through the payment ledger (the
+ *   money becomes unallocated credit on its payments; audited as `actor` after
+ *   the commit) and moves the invoice to 'credited' (its lines and amounts stay
+ *   as issued);
  * - releases the invoice's sessions (invoice_id back to null), so the next
  *   invoice bills them again, corrected. Reservation fee charges stay claimed
  *   by the credited invoice and are not billed again (plan, Corrections).
@@ -80,9 +89,11 @@ function notCreditableError(status: Invoice['status']): AppError {
 export async function creditInvoice(
   invoiceId: string,
   reason: string,
+  actor: LedgerActor = SYSTEM_LEDGER_ACTOR,
 ): Promise<CreditResult | null> {
   // Whether the credit note copied an e-invoice decision from its invoice.
   const decided = { einvoice: false };
+  let ledgerAudit: LedgerAuditEntry[] = [];
   const result = await db.transaction(async (tx) => {
     const [before] = await tx
       .select()
@@ -190,6 +201,11 @@ export async function creditInvoice(
       lines: lineItems,
     });
 
+    ({ audit: ledgerAudit } = await releaseInvoiceAllocations(
+      tx,
+      before,
+      `Credited by credit note ${invoiceNumber}`,
+    ));
     const [original] = await tx
       .update(invoices)
       .set({ status: 'credited', updatedAt: now })
@@ -211,6 +227,7 @@ export async function creditInvoice(
       releasedSessionIds: released.map((session) => session.id),
     };
   });
+  await writeLedgerAudit(ledgerAudit, actor);
   // After the commit: the credit note copies its invoice's e-invoice decision, and a
   // failed e-invoice never undoes the credit note.
   if (result != null && decided.einvoice) {

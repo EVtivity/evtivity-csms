@@ -14,12 +14,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { inviteRateLimitDetails } from './invite-rate-limit';
+import { CancelButton } from '@/components/cancel-button';
+import { FormField } from '@/components/ui/form-field';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -106,8 +107,11 @@ export function FleetInviteDriverDialog({
             submit();
           }}
         >
-          <div className="grid gap-2">
-            <Label htmlFor="fleet-invite-email">{t('common.email')}</Label>
+          <FormField
+            id="fleet-invite-email"
+            label={t('common.email')}
+            error={error != null ? error : undefined}
+          >
             <Input
               id="fleet-invite-email"
               type="email"
@@ -117,15 +121,11 @@ export function FleetInviteDriverDialog({
               onChange={(e) => {
                 setEmail(e.target.value);
               }}
-              aria-invalid={error != null}
               data-testid="fleet-invite-email"
             />
-            {error != null && <p className="text-sm text-destructive">{error}</p>}
-          </div>
+          </FormField>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={close}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={close} />
             <Button type="submit" disabled={mutation.isPending} data-testid="fleet-invite-submit">
               {t('fleets.invitations.send')}
             </Button>

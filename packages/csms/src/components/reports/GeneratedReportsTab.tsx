@@ -26,10 +26,11 @@ import {
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { reportStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useReportTypes } from '@/hooks/use-report-types';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/reports` (the API list sort definition in `lib/sorts/`). */
 const REPORT_SORT_KEYS = [
@@ -113,39 +114,28 @@ export function GeneratedReportsTab(): React.JSX.Element {
     <Card>
       <CardContent className="pt-6 space-y-4">
         <div className="flex justify-end">
-          <Select
-            aria-label={t('common.filterByReportType')}
-            className="hidden w-auto md:block"
-            value={typeFilter}
-            onChange={(e) => {
-              setTypeFilter(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">{t('common.all')}</option>
-            {reportTypes.map(({ type }) => (
-              <option key={type} value={type}>
-                {t(`reports.types.${type}`, type)}
-              </option>
-            ))}
-          </Select>
-          <FilterPopover className="md:hidden" activeCount={typeFilter ? 1 : 0}>
-            <Select
-              aria-label={t('common.filterByReportType')}
-              value={typeFilter}
-              onChange={(e) => {
-                setTypeFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t('common.all')}</option>
-              {reportTypes.map(({ type }) => (
-                <option key={type} value={type}>
-                  {t(`reports.types.${type}`, type)}
-                </option>
-              ))}
-            </Select>
-          </FilterPopover>
+          <ListFilterBar
+            layout="inline"
+            filters={
+              <Select
+                aria-label={t('common.filterByReportType')}
+                className="w-auto"
+                value={typeFilter}
+                onChange={(e) => {
+                  setTypeFilter(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">{t('common.all')}</option>
+                {reportTypes.map(({ type }) => (
+                  <option key={type} value={type}>
+                    {t(`reports.types.${type}`, type)}
+                  </option>
+                ))}
+              </Select>
+            }
+            activeCount={typeFilter ? 1 : 0}
+          />
         </div>
 
         <div className="overflow-x-auto">
@@ -229,11 +219,9 @@ export function GeneratedReportsTab(): React.JSX.Element {
                 </TableRow>
               ))}
               {reports?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    {t('reports.noReports')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={7}>
+                  <EmptyState>{t('reports.noReports')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>

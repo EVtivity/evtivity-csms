@@ -9,6 +9,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { api } from '@/lib/api';
+import { EmptyState } from '@/components/ui/content-state';
 
 interface Station {
   id: string;
@@ -48,9 +49,7 @@ function StationQrSection({
   });
 
   if (connectors == null || connectors.length === 0) {
-    return (
-      <p className="text-center text-sm text-muted-foreground">{t('charts.noEvsesConfigured')}</p>
-    );
+    return <EmptyState>{t('charts.noEvsesConfigured')}</EmptyState>;
   }
 
   return (

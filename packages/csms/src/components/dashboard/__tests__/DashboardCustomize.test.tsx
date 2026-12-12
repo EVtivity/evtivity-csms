@@ -114,8 +114,8 @@ describe('dashboard customize controls', () => {
     expect(customizeBarSource).toContain('<Tooltip content={label} side="left">');
   });
 
-  it('keeps the dashboard mode toggle at the 40 px control height', () => {
-    expect(dashboardSource).toContain('className={`h-10 px-3 text-sm font-medium');
+  it('keeps the dashboard mode toggle at the 40 px control height (SegmentedControl)', () => {
+    expect(dashboardSource).toContain('<SegmentedControl');
   });
 
   it('shows hidden widgets back and resets after a confirmation', async () => {

@@ -15,17 +15,17 @@ import { CancelButton } from '@/components/cancel-button';
 import { Badge } from '@/components/ui/badge';
 import { DuplicateButton } from '@/components/duplicate-button';
 import { PushButton } from '@/components/push-button';
-import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Pagination } from '@/components/ui/pagination';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { MatchingStationsCard } from '@/components/MatchingStationsCard';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { CopyableId } from '@/components/copyable-id';
@@ -47,6 +47,14 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { useSavedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
+import { EmptyState } from '@/components/ui/content-state';
+import { HelpTip } from '@/components/ui/help-tip';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** The sort keys of `GET /v1/smart-charging/templates/:id/pushes` (the API list sort definition in `lib/sorts/`). */
 const SMART_CHARGING_PUSH_SORT_KEYS = ['createdAt', 'operation', 'status'] as const;
@@ -294,6 +302,9 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     if (!editName.trim()) errors.editName = t('validation.required');
     // Absolute and Recurring profiles both need a start (OCPP 2.1 K01.FR.40).
     if (!editStartSchedule) errors.editStartSchedule = t('validation.required');
+    if (endNotAfterStart(editValidFrom, editValidTo)) {
+      errors.editValidTo = t('validation.endAfterStart');
+    }
     return errors;
   }
 
@@ -346,7 +357,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   }
 
   if (template == null) {
-    return <p className="text-destructive">{t('smartCharging.notFound')}</p>;
+    return <FieldError>{t('smartCharging.notFound')}</FieldError>;
   }
 
   const hasFilter =
@@ -375,41 +386,45 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
       }
     >
       <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle>{t('common.details')}</CardTitle>
-          {canManageTemplate && (
-            <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-              {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
-              {!editing && (
-                <DuplicateButton
-                  label={t('common.duplicate')}
-                  disabled={duplicateMutation.isPending}
+        <CardHeader
+          variant="actions"
+          title={t('common.details')}
+          actionsClassName="*:grow sm:*:grow-0"
+          actions={
+            canManageTemplate && (
+              <>
+                {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+                {!editing && (
+                  <DuplicateButton
+                    label={t('common.duplicate')}
+                    disabled={duplicateMutation.isPending}
+                    onClick={() => {
+                      setDuplicateOpen(true);
+                    }}
+                  />
+                )}
+                <PushButton
+                  label={t('smartCharging.push')}
                   onClick={() => {
-                    setDuplicateOpen(true);
+                    setPushOpen(true);
                   }}
                 />
-              )}
-              <PushButton
-                label={t('smartCharging.push')}
-                onClick={() => {
-                  setPushOpen(true);
-                }}
-              />
-              <RemoveButton
-                label={t('smartCharging.clearFromStations')}
-                onClick={() => {
-                  setClearOpen(true);
-                }}
-              />
-              <RemoveButton
-                label={t('common.delete')}
-                onClick={() => {
-                  setDeleteOpen(true);
-                }}
-              />
-            </div>
-          )}
-        </CardHeader>
+                <RemoveButton
+                  label={t('smartCharging.clearFromStations')}
+                  onClick={() => {
+                    setClearOpen(true);
+                  }}
+                />
+                <RemoveButton
+                  label={t('common.delete')}
+                  onClick={() => {
+                    setDeleteOpen(true);
+                  }}
+                />
+              </>
+            )
+          }
+        />
         <CardContent>
           {editing ? (
             <form
@@ -450,22 +465,20 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 updateMutation.mutate(body);
               }}
             >
-              <div className="grid gap-2">
-                <Label htmlFor="scd-edit-name">{t('common.name')}</Label>
+              <FormField
+                id="scd-edit-name"
+                label={t('common.name')}
+                error={hasSubmitted && validationErrors.editName}
+              >
                 <Input
                   id="scd-edit-name"
                   value={editName}
                   onChange={(e) => {
                     setEditName(e.target.value);
                   }}
-                  className={hasSubmitted && validationErrors.editName ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && validationErrors.editName && (
-                  <p className="text-sm text-destructive">{validationErrors.editName}</p>
-                )}
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="scd-edit-description">{t('common.description')}</Label>
+              </FormField>
+              <FormField id="scd-edit-description" label={t('common.description')}>
                 <Input
                   id="scd-edit-description"
                   value={editDescription}
@@ -473,39 +486,26 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     setEditDescription(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              <div className="grid gap-2">
-                <Label>{t('smartCharging.ocppVersion')}</Label>
-                <div className="flex gap-1">
-                  <Button
-                    type="button"
-                    variant={editOcppVersion === '2.1' ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => {
-                      setEditOcppVersion('2.1');
-                      if (!PURPOSES_21.includes(editPurpose)) {
-                        setEditPurpose(PURPOSES_21[0] ?? '');
-                      }
-                    }}
-                  >
-                    OCPP 2.1
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={editOcppVersion === '1.6' ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => {
-                      setEditOcppVersion('1.6');
-                      if (!PURPOSES_16.includes(editPurpose)) {
-                        setEditPurpose(PURPOSES_16[0] ?? '');
-                      }
-                    }}
-                  >
-                    OCPP 1.6
-                  </Button>
-                </div>
-              </div>
+              <FormField
+                id="field-smart-charging-ocpp-version"
+                label={t('smartCharging.ocppVersion')}
+                as="group"
+              >
+                <SegmentedControl
+                  aria-label={t('smartCharging.ocppVersion')}
+                  value={editOcppVersion}
+                  onValueChange={(version) => {
+                    setEditOcppVersion(version);
+                    const purposes = version === '1.6' ? PURPOSES_16 : PURPOSES_21;
+                    if (!purposes.includes(editPurpose)) {
+                      setEditPurpose(purposes[0] ?? '');
+                    }
+                  }}
+                  options={OCPP_VERSION_OPTIONS}
+                />
+              </FormField>
 
               <div
                 className={`grid grid-cols-1 items-start gap-4 ${editKind === 'Recurring' ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
@@ -513,7 +513,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 <div className="grid gap-2">
                   <div className="flex items-center gap-1.5">
                     <Label htmlFor="edit-purpose-select">{t('smartCharging.profilePurpose')}</Label>
-                    <InfoTooltip content={t('smartCharging.tooltips.profilePurpose')} />
+                    <HelpTip content={t('smartCharging.tooltips.profilePurpose')} />
                   </div>
                   <Select
                     id="edit-purpose-select"
@@ -535,7 +535,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 <div className="grid gap-2">
                   <div className="flex items-center gap-1.5">
                     <Label htmlFor="edit-kind-select">{t('smartCharging.profileKind')}</Label>
-                    <InfoTooltip content={t('smartCharging.tooltips.profileKind')} />
+                    <HelpTip content={t('smartCharging.tooltips.profileKind')} />
                   </div>
                   <Select
                     id="edit-kind-select"
@@ -554,7 +554,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       <Label htmlFor="edit-recurrency-select">
                         {t('smartCharging.recurrencyKind')}
                       </Label>
-                      <InfoTooltip content={t('smartCharging.tooltips.recurrencyKind')} />
+                      <HelpTip content={t('smartCharging.tooltips.recurrencyKind')} />
                     </div>
                     <Select
                       id="edit-recurrency-select"
@@ -574,7 +574,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 <div className="grid gap-2">
                   <div className="flex items-center gap-1.5">
                     <Label htmlFor="scd-edit-profile-id">{t('smartCharging.profileId')}</Label>
-                    <InfoTooltip content={t('smartCharging.tooltips.profileId')} />
+                    <HelpTip content={t('smartCharging.tooltips.profileId')} />
                   </div>
                   <Input
                     id="scd-edit-profile-id"
@@ -589,7 +589,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 <div className="grid gap-2">
                   <div className="flex items-center gap-1.5">
                     <Label htmlFor="scd-edit-stack-level">{t('smartCharging.stackLevel')}</Label>
-                    <InfoTooltip content={t('smartCharging.tooltips.stackLevel')} />
+                    <HelpTip content={t('smartCharging.tooltips.stackLevel')} />
                   </div>
                   <Input
                     id="scd-edit-stack-level"
@@ -604,7 +604,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 <div className="grid gap-2">
                   <div className="flex items-center gap-1.5">
                     <Label htmlFor="scd-edit-evse-id">{t('smartCharging.evseId')}</Label>
-                    <InfoTooltip content={t('smartCharging.tooltips.evseId')} />
+                    <HelpTip content={t('smartCharging.tooltips.evseId')} />
                   </div>
                   <Input
                     id="scd-edit-evse-id"
@@ -616,10 +616,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     }}
                   />
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-rate-unit-select">
-                    {t('smartCharging.chargingRateUnit')}
-                  </Label>
+                <FormField id="edit-rate-unit-select" label={t('smartCharging.chargingRateUnit')}>
                   <Select
                     id="edit-rate-unit-select"
                     value={editRateUnit}
@@ -630,14 +627,15 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     <option value="W">W (Watts)</option>
                     <option value="A">A (Amperes)</option>
                   </Select>
-                </div>
+                </FormField>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="scd-edit-start-schedule">
-                    {t('smartCharging.startSchedule')}
-                  </Label>
+                <FormField
+                  id="scd-edit-start-schedule"
+                  label={t('smartCharging.startSchedule')}
+                  error={hasSubmitted && validationErrors.editStartSchedule}
+                >
                   <DateTimeInput
                     id="scd-edit-start-schedule"
                     value={editStartSchedule}
@@ -646,32 +644,17 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     }}
                     invalid={hasSubmitted && validationErrors.editStartSchedule != null}
                   />
-                  {hasSubmitted && validationErrors.editStartSchedule && (
-                    <p className="text-sm text-destructive">{validationErrors.editStartSchedule}</p>
-                  )}
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="scd-edit-valid-from">{t('smartCharging.validFrom')}</Label>
-                  <DateTimeInput
-                    id="scd-edit-valid-from"
-                    value={editValidFrom}
-                    onChange={(value) => {
-                      setEditValidFrom(value);
-                    }}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="scd-edit-valid-to">{t('smartCharging.validTo')}</Label>
-                  <DateTimeInput
-                    id="scd-edit-valid-to"
-                    value={editValidTo}
-                    onChange={(value) => {
-                      setEditValidTo(value);
-                    }}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="scd-edit-duration">{t('smartCharging.durationSeconds')}</Label>
+                </FormField>
+                <DateTimeRangeControl
+                  id="scd-edit-valid"
+                  layout="fields"
+                  from={editValidFrom}
+                  to={editValidTo}
+                  onFromChange={setEditValidFrom}
+                  onToChange={setEditValidTo}
+                  labels={{ from: t('smartCharging.validFrom'), to: t('smartCharging.validTo') }}
+                />
+                <FormField id="scd-edit-duration" label={t('smartCharging.durationSeconds')}>
                   <Input
                     id="scd-edit-duration"
                     type="number"
@@ -682,7 +665,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       setEditDuration(e.target.value);
                     }}
                   />
-                </div>
+                </FormField>
               </div>
 
               <TimeSlotEditor
@@ -693,15 +676,13 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 timezone={timezone}
               />
 
-              <div className="space-y-2 pt-2">
-                <h3 className="text-sm font-medium">{t('smartCharging.targetFilter')}</h3>
-                <p className="text-xs text-muted-foreground">
-                  {t('configTemplates.targetFilterHelp')}
-                </p>
-              </div>
+              <SectionHeading
+                className="pt-2"
+                title={t('smartCharging.targetFilter')}
+                description={t('configTemplates.targetFilterHelp')}
+              />
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-filter-site-select">{t('configTemplates.site')}</Label>
+                <FormField id="edit-filter-site-select" label={t('configTemplates.site')}>
                   <Select
                     id="edit-filter-site-select"
                     value={editFilterSiteId}
@@ -716,9 +697,8 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       </option>
                     ))}
                   </Select>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-filter-vendor-select">{t('configTemplates.vendor')}</Label>
+                </FormField>
+                <FormField id="edit-filter-vendor-select" label={t('configTemplates.vendor')}>
                   <Select
                     id="edit-filter-vendor-select"
                     value={editFilterVendorId}
@@ -733,9 +713,8 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       </option>
                     ))}
                   </Select>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-filter-model-select">{t('configTemplates.model')}</Label>
+                </FormField>
+                <FormField id="edit-filter-model-select" label={t('configTemplates.model')}>
                   <Select
                     id="edit-filter-model-select"
                     value={editFilterModel}
@@ -750,7 +729,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                       </option>
                     ))}
                   </Select>
-                </div>
+                </FormField>
               </div>
 
               <div className="flex justify-end items-center gap-3">
@@ -762,136 +741,113 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 />
                 <SaveButton isPending={updateMutation.isPending} />
                 {updateMutation.isError && (
-                  <p className="text-sm text-destructive">
+                  <SaveError>
                     {getApiErrorCode(updateMutation.error) === 'PROFILE_ID_IN_USE'
                       ? t('smartCharging.errors.profileIdInUse')
                       : getErrorMessage(updateMutation.error, t)}
-                  </p>
+                  </SaveError>
                 )}
               </div>
             </form>
           ) : (
             <div className="space-y-4">
-              <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                <div>
-                  <dt className="text-muted-foreground">{t('common.description')}</dt>
-                  <dd className="font-medium">{template.description ?? 'n/a'}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.ocppVersion')}</dt>
-                  <dd className="font-medium">OCPP {template.ocppVersion}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.profilePurpose')}</dt>
-                  <dd className="font-medium">
-                    {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                      `smartCharging.purposes.${template.profilePurpose}`,
-                      { defaultValue: template.profilePurpose },
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.profileKind')}</dt>
-                  <dd className="font-medium">
-                    {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                      `smartCharging.kinds.${template.profileKind}`,
-                      { defaultValue: template.profileKind },
-                    )}
-                    {template.recurrencyKind != null && (
-                      <span className="text-muted-foreground">
-                        {' '}
-                        (
-                        {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                          `smartCharging.recurrence.${template.recurrencyKind}`,
-                          { defaultValue: template.recurrencyKind },
-                        )}
-                        )
-                      </span>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.profileId')}</dt>
-                  <dd className="font-medium">{template.profileId}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.stackLevel')}</dt>
-                  <dd className="font-medium">{template.stackLevel}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.evseId')}</dt>
-                  <dd className="font-medium">{template.evseId}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('smartCharging.chargingRateUnit')}</dt>
-                  <dd className="font-medium">{template.chargingRateUnit}</dd>
-                </div>
+              <DescriptionList layout="grid">
+                <DescriptionItem label={t('common.description')}>
+                  {template.description ?? 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.ocppVersion')}>
+                  OCPP {template.ocppVersion}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.profilePurpose')}>
+                  {(t as (key: string, opts?: Record<string, unknown>) => string)(
+                    `smartCharging.purposes.${template.profilePurpose}`,
+                    { defaultValue: template.profilePurpose },
+                  )}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.profileKind')}>
+                  {(t as (key: string, opts?: Record<string, unknown>) => string)(
+                    `smartCharging.kinds.${template.profileKind}`,
+                    { defaultValue: template.profileKind },
+                  )}
+                  {template.recurrencyKind != null && (
+                    <span className="text-muted-foreground">
+                      {' '}
+                      (
+                      {(t as (key: string, opts?: Record<string, unknown>) => string)(
+                        `smartCharging.recurrence.${template.recurrencyKind}`,
+                        { defaultValue: template.recurrencyKind },
+                      )}
+                      )
+                    </span>
+                  )}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.profileId')}>
+                  {template.profileId}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.stackLevel')}>
+                  {template.stackLevel}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.evseId')}>
+                  {template.evseId}
+                </DescriptionItem>
+                <DescriptionItem label={t('smartCharging.chargingRateUnit')}>
+                  {template.chargingRateUnit}
+                </DescriptionItem>
                 {template.startSchedule != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('smartCharging.startSchedule')}</dt>
-                    <dd className="font-medium">
-                      {formatDateTime(template.startSchedule, timezone)}
-                    </dd>
-                  </div>
+                  <DescriptionItem label={t('smartCharging.startSchedule')}>
+                    {formatDateTime(template.startSchedule, timezone)}
+                  </DescriptionItem>
                 )}
                 {template.duration != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('smartCharging.duration')}</dt>
-                    <dd className="font-medium">{template.duration}s</dd>
-                  </div>
+                  <DescriptionItem label={t('smartCharging.duration')}>
+                    {template.duration}s
+                  </DescriptionItem>
                 )}
                 {template.validFrom != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('smartCharging.validFrom')}</dt>
-                    <dd className="font-medium">{formatDateTime(template.validFrom, timezone)}</dd>
-                  </div>
+                  <DescriptionItem label={t('smartCharging.validFrom')}>
+                    {formatDateTime(template.validFrom, timezone)}
+                  </DescriptionItem>
                 )}
                 {template.validTo != null && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('smartCharging.validTo')}</dt>
-                    <dd className="font-medium">{formatDateTime(template.validTo, timezone)}</dd>
-                  </div>
+                  <DescriptionItem label={t('smartCharging.validTo')}>
+                    {formatDateTime(template.validTo, timezone)}
+                  </DescriptionItem>
                 )}
-                <div>
-                  <dt className="text-muted-foreground">{t('common.created')}</dt>
-                  <dd className="font-medium">{formatDateTime(template.createdAt, timezone)}</dd>
-                </div>
+                <DescriptionItem label={t('common.created')}>
+                  {formatDateTime(template.createdAt, timezone)}
+                </DescriptionItem>
                 {hasFilter && (
                   <>
                     {template.targetFilter?.siteId != null && (
-                      <div>
-                        <dt className="text-muted-foreground">{t('configTemplates.site')}</dt>
-                        <dd className="font-medium">
-                          {resolveSiteName(template.targetFilter.siteId)}
-                        </dd>
-                      </div>
+                      <DescriptionItem label={t('configTemplates.site')}>
+                        {resolveSiteName(template.targetFilter.siteId)}
+                      </DescriptionItem>
                     )}
                     {template.targetFilter?.vendorId != null && (
-                      <div>
-                        <dt className="text-muted-foreground">{t('configTemplates.vendor')}</dt>
-                        <dd className="font-medium">
-                          {resolveVendorName(template.targetFilter.vendorId)}
-                        </dd>
-                      </div>
+                      <DescriptionItem label={t('configTemplates.vendor')}>
+                        {resolveVendorName(template.targetFilter.vendorId)}
+                      </DescriptionItem>
                     )}
                     {template.targetFilter?.model != null && (
-                      <div>
-                        <dt className="text-muted-foreground">{t('configTemplates.model')}</dt>
-                        <dd className="font-medium">{template.targetFilter.model}</dd>
-                      </div>
+                      <DescriptionItem label={t('configTemplates.model')}>
+                        {template.targetFilter.model}
+                      </DescriptionItem>
                     )}
                   </>
                 )}
-              </dl>
+              </DescriptionList>
 
               <div>
-                <h3 className="text-sm font-medium mb-2">
-                  {t('smartCharging.schedulePeriods')} ({template.schedulePeriods.length})
-                </h3>
+                <SectionHeading
+                  className="mb-2"
+                  title={
+                    <>
+                      {t('smartCharging.schedulePeriods')} ({template.schedulePeriods.length})
+                    </>
+                  }
+                />
                 {template.schedulePeriods.length === 0 ? (
-                  <p className="text-center text-sm text-muted-foreground">
-                    {t('smartCharging.noTemplates')}
-                  </p>
+                  <EmptyState>{t('smartCharging.noTemplates')}</EmptyState>
                 ) : (
                   <div className="overflow-x-auto">
                     <Table>
@@ -932,13 +888,16 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
 
       {!editing && (
         <Card>
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <CardTitle>{t('smartCharging.rawProfile')}</CardTitle>
-            <CopyButton
-              value={JSON.stringify(buildSetChargingProfilePayload(template), null, 2)}
-              text={t('common.copy')}
-            />
-          </CardHeader>
+          <CardHeader
+            variant="actions"
+            title={t('smartCharging.rawProfile')}
+            actions={
+              <CopyButton
+                value={JSON.stringify(buildSetChargingProfilePayload(template), null, 2)}
+                text={t('common.copy')}
+              />
+            }
+          />
           <CardContent>
             <pre className="overflow-x-auto rounded-md bg-muted p-4 text-xs font-mono">
               {JSON.stringify(buildSetChargingProfilePayload(template), null, 2)}
@@ -953,9 +912,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
         </CardHeader>
         <CardContent>
           {(pushes?.total ?? 0) === 0 ? (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('smartCharging.noPushes')}
-            </p>
+            <EmptyState>{t('smartCharging.noPushes')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">

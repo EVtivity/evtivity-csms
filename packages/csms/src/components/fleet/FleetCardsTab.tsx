@@ -12,11 +12,8 @@ import {
 } from '@evtivity/lib/id-token-types';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Pagination } from '@/components/ui/pagination';
 import {
   Dialog,
@@ -55,7 +52,6 @@ import {
 } from '@/components/fleet/FleetMemberCombobox';
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import {
   FleetCardMonthSpend,
@@ -76,6 +72,11 @@ import {
   type CardUsageLimitField,
   type CardUsageLimitInputs,
 } from '@/components/fleet/FleetCardChargeFields';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export type FleetCardStatus = 'active' | 'suspended' | 'deactivated';
 
@@ -391,9 +392,7 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
           return false;
         }}
       >
-        {deactivate.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(deactivate.error, t)}</p>
-        )}
+        {deactivate.isError && <SaveError error={deactivate.error} />}
       </ConfirmDialog>
       {canWrite && (
         <FleetCardImportDialog fleetId={fleetId} open={importOpen} onOpenChange={setImportOpen} />
@@ -483,8 +482,11 @@ function FleetCardAddDialog({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit} noValidate>
           <DialogBody className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-card-value">{t('fleets.cards.value')}</Label>
+            <FormField
+              id="fleet-card-value"
+              label={t('fleets.cards.value')}
+              error={hasSubmitted && errors['idToken']}
+            >
               <Input
                 id="fleet-card-value"
                 value={idToken}
@@ -492,14 +494,9 @@ function FleetCardAddDialog({
                   setIdToken(e.target.value);
                   mutation.reset();
                 }}
-                className={hasSubmitted && errors['idToken'] ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors['idToken'] && (
-                <p className="text-sm text-destructive">{errors['idToken']}</p>
-              )}
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-card-type">{t('tokens.type')}</Label>
+            </FormField>
+            <FormField id="fleet-card-type" label={t('tokens.type')}>
               <Select
                 id="fleet-card-type"
                 value={tokenType}
@@ -519,31 +516,32 @@ function FleetCardAddDialog({
                       </option>
                     ))}
               </Select>
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-card-label">{t('tokens.label')}</Label>
+            </FormField>
+            <FormField
+              id="fleet-card-label"
+              label={t('tokens.label')}
+              help={t('fleets.cards.labelHint')}
+            >
               <Input
                 id="fleet-card-label"
                 value={label}
                 onChange={(e) => {
                   setLabel(e.target.value);
                 }}
-                aria-describedby="fleet-card-label-hint"
               />
-              <p id="fleet-card-label-hint" className="text-xs text-muted-foreground">
-                {t('fleets.cards.labelHint')}
-              </p>
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-card-member">{t('fleets.cards.member')}</Label>
+            </FormField>
+            <FormField
+              id="fleet-card-member"
+              label={t('fleets.cards.member')}
+              help={t('fleets.cards.memberHint')}
+            >
               <FleetMemberCombobox
                 id="fleet-card-member"
                 fleetId={fleetId}
                 value={member}
                 onSelect={setMember}
               />
-              <p className="text-xs text-muted-foreground">{t('fleets.cards.memberHint')}</p>
-            </div>
+            </FormField>
             <FleetCardMonthlyLimitField
               id="fleet-card-limit"
               value={limit}
@@ -579,13 +577,9 @@ function FleetCardAddDialog({
               invalid={hasSubmitted ? usageLimits.invalid : []}
             />
           </DialogBody>
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && <SaveError error={mutation.error} />}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <CreateButton
               type="submit"
               label={t('fleets.cards.addCard')}
@@ -680,18 +674,19 @@ function FleetCardEditDialog({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit} noValidate>
           <DialogBody className="grid gap-4">
-            <p className="text-sm">
-              <span className="text-muted-foreground">{t('fleets.cards.value')}: </span>
-              <span className="font-medium wrap-anywhere">{card.idToken}</span>
-            </p>
-            <p className="text-sm">
-              <span className="text-muted-foreground">{t('tokens.type')}: </span>
-              <span className="font-medium" data-testid="fleet-card-edit-type">
+            <DescriptionList layout="rows">
+              <DescriptionItem label={t('fleets.cards.value')} valueClassName="font-medium">
+                {card.idToken}
+              </DescriptionItem>
+              <DescriptionItem
+                label={t('tokens.type')}
+                valueClassName="font-medium"
+                valueTestId="fleet-card-edit-type"
+              >
                 {fleetCardTypeLabel(card.tokenType, isFleetUser, t)}
-              </span>
-            </p>
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-card-edit-label">{t('tokens.label')}</Label>
+              </DescriptionItem>
+            </DescriptionList>
+            <FormField id="fleet-card-edit-label" label={t('tokens.label')}>
               <Input
                 id="fleet-card-edit-label"
                 value={label}
@@ -700,9 +695,8 @@ function FleetCardEditDialog({
                   mutation.reset();
                 }}
               />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="fleet-card-edit-member">{t('fleets.cards.member')}</Label>
+            </FormField>
+            <FormField id="fleet-card-edit-member" label={t('fleets.cards.member')}>
               <FleetMemberCombobox
                 id="fleet-card-edit-member"
                 fleetId={fleetId}
@@ -712,28 +706,26 @@ function FleetCardEditDialog({
                   mutation.reset();
                 }}
               />
-            </div>
+            </FormField>
             <div className="grid gap-1">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="fleet-card-edit-active"
-                  checked={isActive}
-                  disabled={lock != null}
-                  aria-describedby="fleet-card-edit-active-hint"
-                  onChange={(e) => {
-                    setIsActive(e.target.checked);
-                    mutation.reset();
-                  }}
-                />
-                <Label htmlFor="fleet-card-edit-active">{t('fleets.cards.active')}</Label>
-              </div>
-              <p id="fleet-card-edit-active-hint" className="text-xs text-muted-foreground">
-                {lock === 'deactivated'
-                  ? t('fleets.cards.lockedDeactivated')
-                  : lock === 'blockedByOperator'
-                    ? t('fleets.cards.lockedByOperator')
-                    : t('fleets.cards.activeHint')}
-              </p>
+              <CheckboxField
+                id="fleet-card-edit-active"
+                label={t('fleets.cards.active')}
+                help={
+                  lock === 'deactivated'
+                    ? t('fleets.cards.lockedDeactivated')
+                    : lock === 'blockedByOperator'
+                      ? t('fleets.cards.lockedByOperator')
+                      : t('fleets.cards.activeHint')
+                }
+                helpId="fleet-card-edit-active-hint"
+                checked={isActive}
+                disabled={lock != null}
+                onChange={(e) => {
+                  setIsActive(e.target.checked);
+                  mutation.reset();
+                }}
+              />
             </div>
             <FleetCardMonthlyLimitField
               id="fleet-card-edit-limit"
@@ -780,13 +772,9 @@ function FleetCardEditDialog({
               invalid={hasSubmitted ? usageLimits.invalid : []}
             />
           </DialogBody>
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && <SaveError error={mutation.error} />}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

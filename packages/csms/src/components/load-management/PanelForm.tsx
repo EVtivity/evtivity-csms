@@ -13,10 +13,8 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
@@ -50,6 +48,9 @@ import {
   continuousLoadValue,
   useSiteContinuousLoadDefault,
 } from './continuous-load';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface PanelStatus {
   type?: 'panel' | 'circuit' | 'transformer';
@@ -278,8 +279,7 @@ export function PanelForm({
         </DialogHeader>
         <DialogForm onSubmit={handleSubmit}>
           <DialogBody className="grid grid-cols-1 gap-6">
-            <div className="grid gap-2">
-              <Label htmlFor="panel-name">{t('loadManagement.panelName')}</Label>
+            <FormField id="panel-name" label={t('loadManagement.panelName')}>
               <Input
                 id="panel-name"
                 value={name}
@@ -288,11 +288,10 @@ export function PanelForm({
                 }}
                 required
               />
-            </div>
+            </FormField>
 
             {availableParents.length > 0 && (
-              <div className="grid gap-2">
-                <Label htmlFor="parent-panel">{t('loadManagement.parentPanel')}</Label>
+              <FormField id="parent-panel" label={t('loadManagement.parentPanel')}>
                 <Select
                   id="parent-panel"
                   value={parentPanelId ?? ''}
@@ -307,12 +306,11 @@ export function PanelForm({
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="breaker-rating">{t('loadManagement.breakerRating')}</Label>
+              <FormField id="breaker-rating" label={t('loadManagement.breakerRating')}>
                 <Input
                   id="breaker-rating"
                   type="number"
@@ -323,7 +321,7 @@ export function PanelForm({
                   }}
                   required
                 />
-              </div>
+              </FormField>
               <div className="grid gap-2">
                 <FieldLabel
                   htmlFor="voltage"
@@ -344,7 +342,7 @@ export function PanelForm({
                   ))}
                 </Select>
                 {hasSubmitted && errors.voltageV != null && (
-                  <p className="text-sm text-destructive">{errors.voltageV}</p>
+                  <FieldError>{errors.voltageV}</FieldError>
                 )}
               </div>
             </div>
@@ -358,8 +356,7 @@ export function PanelForm({
             />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="phases">{t('loadManagement.phases')}</Label>
+              <FormField id="phases" label={t('loadManagement.phases')}>
                 <Select
                   id="phases"
                   value={phases}
@@ -370,7 +367,7 @@ export function PanelForm({
                   <option value={1}>1</option>
                   <option value={3}>3</option>
                 </Select>
-              </div>
+              </FormField>
               <div className="grid gap-2">
                 <FieldLabel
                   htmlFor="safety-margin"
@@ -387,10 +384,10 @@ export function PanelForm({
                   id="safety-margin"
                   value={safetyMarginKw}
                   onChange={setSafetyMarginKw}
-                  className={hasSubmitted && errors.safetyMarginKw ? 'border-destructive' : ''}
+                  invalid={hasSubmitted && errors.safetyMarginKw != null}
                 />
                 {hasSubmitted && errors.safetyMarginKw && (
-                  <p className="text-sm text-destructive">{errors.safetyMarginKw}</p>
+                  <FieldError>{errors.safetyMarginKw}</FieldError>
                 )}
               </div>
             </div>
@@ -435,9 +432,7 @@ export function PanelForm({
                 onChange={(e) => {
                   setTransformerId(e.target.value || null);
                 }}
-                className={
-                  refusedField(mutation.error) === 'transformerId' ? 'border-destructive' : ''
-                }
+                invalid={refusedField(mutation.error) === 'transformerId'}
               >
                 <option value="">{t('loadManagement.fedByTransformerNone')}</option>
                 {transformerOptions.map((tx) => (
@@ -458,10 +453,10 @@ export function PanelForm({
                 id="oversubscription-ratio"
                 value={oversubscriptionRatio}
                 onChange={setOversubscriptionRatio}
-                className={hasSubmitted && errors.oversubscriptionRatio ? 'border-destructive' : ''}
+                invalid={hasSubmitted && errors.oversubscriptionRatio != null}
               />
               {hasSubmitted && errors.oversubscriptionRatio && (
-                <p className="text-sm text-destructive">{errors.oversubscriptionRatio}</p>
+                <FieldError>{errors.oversubscriptionRatio}</FieldError>
               )}
             </div>
 
@@ -488,15 +483,11 @@ export function PanelForm({
           </DialogBody>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

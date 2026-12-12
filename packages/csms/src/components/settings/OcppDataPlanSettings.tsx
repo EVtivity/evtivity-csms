@@ -15,13 +15,14 @@ import type { DataPlan, DataPlanSettingKeys } from '@evtivity/lib/station-data-p
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useTab } from '@/hooks/use-tab';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type PlanField = keyof DataPlanSettingKeys;
 
@@ -117,22 +118,18 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
   ): React.JSX.Element {
     const error = hasSubmitted ? errors[name] : undefined;
     return (
-      <div className="grid gap-2">
-        <Label htmlFor={id(name)}>{label}</Label>
+      <FormField id={id(name)} label={label} help={help} error={error != null ? error : undefined}>
         <Input
           id={id(name)}
           type={type}
           {...(type === 'number' ? { min: 0, step: 1 } : {})}
           value={values[name]}
-          className={error != null ? 'border-destructive' : ''}
           onChange={(e) => {
             const next = e.target.value;
             setValues((prev) => ({ ...prev, [name]: next }));
           }}
         />
-        <p className="text-xs text-muted-foreground">{help}</p>
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
-      </div>
+      </FormField>
     );
   }
 
@@ -170,7 +167,7 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
           </p>
           <div className="grid gap-6 md:grid-cols-2">
             <div className="grid gap-4 content-start">
-              <h3 className="text-sm font-medium">{t('dataPlan.settings.acStations')}</h3>
+              <SectionHeading title={t('dataPlan.settings.acStations')} />
               {field(
                 'acMeterValueInterval',
                 t('settings.ocppMeterValueInterval'),
@@ -185,7 +182,7 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
               )}
             </div>
             <div className="grid gap-4 content-start">
-              <h3 className="text-sm font-medium">{t('dataPlan.settings.dcStations')}</h3>
+              <SectionHeading title={t('dataPlan.settings.dcStations')} />
               {field(
                 'dcMeterValueInterval',
                 t('settings.ocppMeterValueInterval'),
@@ -242,9 +239,7 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
           }}
         />
         {saveMutation.isSuccess && <SavedMessage />}
-        {saveMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(saveMutation.error, t)}</p>
-        )}
+        {saveMutation.isError && <SaveError error={saveMutation.error} />}
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ExpandedTableRow,
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { JsonDetailBlock, JsonPreviewToggle } from '@/components/ExpandableJson';
@@ -101,11 +102,9 @@ export function StationEventsTab({ stationId, timezone }: Props): React.JSX.Elem
                       </TableCell>
                     </TableRow>
                     {isExpanded && (
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
-                        <TableCell colSpan={3} className="p-3">
-                          <JsonDetailBlock id={detailId} value={event.eventData} />
-                        </TableCell>
-                      </TableRow>
+                      <ExpandedTableRow colSpan={3}>
+                        <JsonDetailBlock id={detailId} value={event.eventData} />
+                      </ExpandedTableRow>
                     )}
                   </Fragment>
                 );

@@ -37,3 +37,14 @@ describe('buttonVariants text color', () => {
     expect(buttonVariants({ variant }).split(' ')).toContain(color);
   });
 });
+
+describe('buttonVariants text link sizes', () => {
+  it.each([
+    ['inline', ['h-auto', 'p-0', 'text-xs']],
+    ['text', ['h-auto', 'p-0']],
+  ] as const)('%s has no box of its own and keeps the focus ring', (size, expected) => {
+    const classes = buttonVariants({ size }).split(' ');
+    for (const c of expected) expect(classes).toContain(c);
+    expect(classes).toContain('focus-visible:ring-2');
+  });
+});

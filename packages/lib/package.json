@@ -122,6 +122,9 @@
     "./invoice-discount": {
       "import": "./src/invoice-discount.ts"
     },
+    "./invoice-payment-state": {
+      "import": "./src/invoice-payment-state.ts"
+    },
     "./invoice-labels": {
       "import": "./src/invoice-labels.ts"
     },
@@ -388,7 +391,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/tsc.mjs -b",
     "test": "vitest run"
   },
   "dependencies": {
@@ -407,16 +410,13 @@
     "otpauth": "^9.5.0",
     "pino": "^9.6.0",
     "postgres": "^4.1.1",
-    "reflect-metadata": "^0.2.2",
-    "tsyringe": "^4.8.0",
     "undici": "^8.11.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/html-to-text": "^9.0.4",
-    "@types/node": "^25.2.3",
+    "@types/node": "^26.6.12",
     "fast-check": "^4.10.2",
-    "typescript": "^6.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

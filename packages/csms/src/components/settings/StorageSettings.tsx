@@ -11,12 +11,10 @@ import { SaveButton } from '@/components/save-button';
 import { SendButton } from '@/components/send-button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible } from '@/components/ui/collapsible';
@@ -59,6 +57,11 @@ import {
 } from '@/components/FactorProofField';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
+import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** The URL parameter of the provider tab inside Settings > Integrations & Features > Storage. */
 export const STORAGE_TAB_PARAM = 'storage';
@@ -452,10 +455,7 @@ function StorageProviderForm({
     // A stored region outside the list (one the provider added later) stays selectable.
     const known = regions.some((r) => r.code === values.region);
     return (
-      <div className="space-y-2">
-        <Label htmlFor={id('region')} className="leading-6">
-          {t('settings.storage.region')}
-        </Label>
+      <FormField id={id('region')} label={t('settings.storage.region')} help={hint}>
         <Select
           id={id('region')}
           value={values.region}
@@ -471,8 +471,7 @@ function StorageProviderForm({
             </option>
           ))}
         </Select>
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      </div>
+      </FormField>
     );
   };
 
@@ -498,10 +497,7 @@ function StorageProviderForm({
       <div className="grid gap-4 sm:grid-cols-2 items-start">
         {tab === 'r2' && (
           <>
-            <div className="space-y-2">
-              <Label htmlFor={id('account-id')} className="leading-6">
-                {t('settings.storage.r2AccountId')}
-              </Label>
+            <FormField id={id('account-id')} label={t('settings.storage.r2AccountId')} as="custom">
               <Input
                 id={id('account-id')}
                 value={values.accountId}
@@ -511,18 +507,17 @@ function StorageProviderForm({
                 autoComplete="off"
                 spellCheck={false}
               />
-              <p
-                className={`text-xs ${accountIdShown && !accountIdValid ? 'text-destructive' : 'text-muted-foreground'}`}
-              >
+              <FieldHint invalid={accountIdShown && !accountIdValid}>
                 {accountIdShown && !accountIdValid
                   ? t('settings.storage.r2AccountIdInvalid')
                   : t('settings.storage.r2AccountIdHint')}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor={id('jurisdiction')} className="leading-6">
-                {t('settings.storage.r2Jurisdiction')}
-              </Label>
+              </FieldHint>
+            </FormField>
+            <FormField
+              id={id('jurisdiction')}
+              label={t('settings.storage.r2Jurisdiction')}
+              help={t('settings.storage.r2JurisdictionHint')}
+            >
               <Select
                 id={id('jurisdiction')}
                 value={values.jurisdiction}
@@ -537,18 +532,17 @@ function StorageProviderForm({
                   </option>
                 ))}
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('settings.storage.r2JurisdictionHint')}
-              </p>
-            </div>
+            </FormField>
           </>
         )}
 
         {tab === 'compatible' && (
-          <div className="space-y-2 sm:col-span-2">
-            <Label htmlFor={id('endpoint')} className="leading-6">
-              {t('settings.storage.endpoint')}
-            </Label>
+          <FormField
+            id={id('endpoint')}
+            label={t('settings.storage.endpoint')}
+            help={t('settings.storage.endpointHint')}
+            className="sm:col-span-2"
+          >
             <Input
               id={id('endpoint')}
               value={values.endpoint}
@@ -557,14 +551,10 @@ function StorageProviderForm({
               }}
               placeholder="https://s3.example.com"
             />
-            <p className="text-xs text-muted-foreground">{t('settings.storage.endpointHint')}</p>
-          </div>
+          </FormField>
         )}
 
-        <div className="space-y-2">
-          <Label htmlFor={id('bucket')} className="leading-6">
-            {t('settings.storage.bucket')}
-          </Label>
+        <FormField id={id('bucket')} label={t('settings.storage.bucket')}>
           <Input
             id={id('bucket')}
             value={values.bucket}
@@ -572,7 +562,7 @@ function StorageProviderForm({
               setBucket(e.target.value);
             }}
           />
-        </div>
+        </FormField>
 
         {tab === 'aws' && regionSelect(AWS_S3_REGIONS, t('settings.storage.awsRegionHint'))}
         {tab === 'wasabi' &&
@@ -583,10 +573,13 @@ function StorageProviderForm({
               : t('settings.storage.wasabiServiceUrl', { url: endpoint }),
           )}
         {tab === 'compatible' && (
-          <div className="space-y-2">
-            <Label htmlFor={id('region')} className="leading-6">
-              {t('settings.storage.region')}
-            </Label>
+          <FormField
+            id={id('region')}
+            label={t('settings.storage.region')}
+            help={t('settings.storage.compatibleRegionHint', {
+              region: S3_COMPATIBLE_DEFAULT_REGION,
+            })}
+          >
             <Input
               id={id('region')}
               value={values.region}
@@ -595,18 +588,10 @@ function StorageProviderForm({
               }}
               placeholder={S3_COMPATIBLE_DEFAULT_REGION}
             />
-            <p className="text-xs text-muted-foreground">
-              {t('settings.storage.compatibleRegionHint', {
-                region: S3_COMPATIBLE_DEFAULT_REGION,
-              })}
-            </p>
-          </div>
+          </FormField>
         )}
 
-        <div className="space-y-2">
-          <Label htmlFor={id('access-key')} className="leading-6">
-            {t('settings.storage.accessKeyId')}
-          </Label>
+        <FormField id={id('access-key')} label={t('settings.storage.accessKeyId')}>
           <Input
             id={id('access-key')}
             value={values.accessKeyId}
@@ -615,11 +600,8 @@ function StorageProviderForm({
             }}
             autoComplete="off"
           />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor={id('secret-key')} className="leading-6">
-            {t('settings.storage.secretAccessKey')}
-          </Label>
+        </FormField>
+        <FormField id={id('secret-key')} label={t('settings.storage.secretAccessKey')}>
           <PasswordInput
             id={id('secret-key')}
             value={values.secretAccessKey}
@@ -628,7 +610,7 @@ function StorageProviderForm({
             }}
             placeholder={storedSecret ? '********' : ''}
           />
-        </div>
+        </FormField>
         <p className="text-xs text-muted-foreground sm:col-span-2">
           {t(`settings.storage.${tab}KeysHint` as const)}
         </p>
@@ -646,18 +628,15 @@ function StorageProviderForm({
       {tab === 'compatible' && (
         <>
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id={id('path-style')}
-                checked={values.forcePathStyle}
-                onChange={(e) => {
-                  setForcePathStyle(e.target.checked);
-                }}
-              />
-              <Label htmlFor={id('path-style')} className="font-normal">
-                {t('settings.storage.pathStyle')}
-              </Label>
-            </div>
+            <CheckboxField
+              id={id('path-style')}
+              label={t('settings.storage.pathStyle')}
+              labelClassName="font-normal"
+              checked={values.forcePathStyle}
+              onChange={(e) => {
+                setForcePathStyle(e.target.checked);
+              }}
+            />
             <p className="text-xs text-muted-foreground">{t('settings.storage.pathStyleHint')}</p>
           </div>
           <Collapsible
@@ -671,10 +650,11 @@ function StorageProviderForm({
             }
             data-testid="storage-advanced"
           >
-            <div className="space-y-2">
-              <Label htmlFor={id('allowed-hosts')} className="leading-6">
-                {t('settings.storage.allowedPrivateHosts')}
-              </Label>
+            <FormField
+              id={id('allowed-hosts')}
+              label={t('settings.storage.allowedPrivateHosts')}
+              help={t('settings.storage.allowedPrivateHostsHint')}
+            >
               <Textarea
                 id={id('allowed-hosts')}
                 rows={3}
@@ -683,10 +663,7 @@ function StorageProviderForm({
                   setAllowedHosts(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.storage.allowedPrivateHostsHint')}
-              </p>
-            </div>
+            </FormField>
           </Collapsible>
         </>
       )}
@@ -729,16 +706,18 @@ function StorageProviderForm({
         <p className="text-xs text-muted-foreground text-right">{t('settings.storage.testHint')}</p>
       )}
       {saveMutation.isSuccess && (
-        <p className="text-sm text-success text-right">{t('settings.storage.saved')}</p>
+        <SavedMessage className="text-right">{t('settings.storage.saved')}</SavedMessage>
       )}
       {saveMutation.isError && (
-        <p className="text-sm text-destructive text-right">{t(saveErrorKey(saveMutation.error))}</p>
+        <SaveError align="end">{t(saveErrorKey(saveMutation.error))}</SaveError>
       )}
       {testMutation.isSuccess && (
-        <p className="text-sm text-success text-right">{t('settings.storage.testSuccess')}</p>
+        <StatusMessage tone="success" className="text-right">
+          {t('settings.storage.testSuccess')}
+        </StatusMessage>
       )}
       {testMutation.isError && (
-        <p className="text-sm text-destructive text-right">{t('settings.storage.testFailed')}</p>
+        <SaveError align="end">{t('settings.storage.testFailed')}</SaveError>
       )}
 
       <StorageSetupGuide tab={tab} imageOrigin={imageOrigin} />
@@ -806,9 +785,9 @@ function StorageSetupGuide({ tab, imageOrigin }: StorageSetupGuideProps): React.
   if (tab === 'r2') {
     return (
       <div className="space-y-3 border-t pt-4" data-testid="storage-setup-r2">
-        <h3 className="text-sm font-medium">{t('settings.storage.r2TokenTitle')}</h3>
+        <SectionHeading title={t('settings.storage.r2TokenTitle')} />
         <p className="text-sm text-muted-foreground">{t('settings.storage.r2TokenDescription')}</p>
-        <h3 className="text-sm font-medium">{t('settings.storage.corsTitle')}</h3>
+        <SectionHeading title={t('settings.storage.corsTitle')} />
         <p className="text-sm text-muted-foreground">{t('settings.storage.r2CorsDescription')}</p>
         <pre
           className="overflow-x-auto rounded-md bg-muted p-4 text-xs"
@@ -833,7 +812,7 @@ function StorageSetupGuide({ tab, imageOrigin }: StorageSetupGuideProps): React.
   // Wasabi and S3-compatible services take presigned POST uploads.
   return (
     <div className="space-y-3 border-t pt-4" data-testid={`storage-setup-${tab}`}>
-      <h3 className="text-sm font-medium">{t('settings.storage.setupTitle')}</h3>
+      <SectionHeading title={t('settings.storage.setupTitle')} />
       <p className="text-sm text-muted-foreground">
         {t(`settings.storage.${tab}SetupPermissions` as const)}
       </p>

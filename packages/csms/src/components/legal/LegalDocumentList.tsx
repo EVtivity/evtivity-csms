@@ -13,7 +13,7 @@ import { MoveUpIconButton } from '@/components/move-up-icon-button';
 import { RestoreIconButton } from '@/components/restore-icon-button';
 import { RetireIconButton } from '@/components/retire-icon-button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Collapsible } from '@/components/ui/collapsible';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
@@ -25,7 +25,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentName,
@@ -35,6 +34,7 @@ import {
 } from '@/lib/legal-documents';
 import { LegalDocumentAddDialog } from './LegalDocumentAddDialog';
 import { LegalDocumentUnarchiveDialog } from './LegalDocumentUnarchiveDialog';
+import { SaveError } from '@/components/ui/field-error';
 
 /**
  * Every legal document: the active ones in the order drivers see them, with
@@ -98,23 +98,24 @@ export function LegalDocumentList({
   return (
     <div className="space-y-6">
       <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1.5">
-            <CardTitle>{t('legalDocuments.documents.title')}</CardTitle>
-            <CardDescription>{t('legalDocuments.description')}</CardDescription>
-          </div>
-          {canWrite && (
-            <CreateButton
-              label={t('legalDocuments.documents.add')}
-              disabled={atLimit}
-              title={atLimit ? t('legalDocuments.documents.limitReached') : undefined}
-              testId="legal-add-document"
-              onClick={() => {
-                setAdding(true);
-              }}
-            />
-          )}
-        </CardHeader>
+        <CardHeader
+          variant="actions"
+          title={t('legalDocuments.documents.title')}
+          description={t('legalDocuments.description')}
+          actions={
+            canWrite && (
+              <CreateButton
+                label={t('legalDocuments.documents.add')}
+                disabled={atLimit}
+                title={atLimit ? t('legalDocuments.documents.limitReached') : undefined}
+                testId="legal-add-document"
+                onClick={() => {
+                  setAdding(true);
+                }}
+              />
+            )
+          }
+        />
         <CardContent className="space-y-4">
           {canWrite && atLimit && (
             <p className="text-sm text-muted-foreground" data-testid="legal-limit-note">
@@ -198,9 +199,7 @@ export function LegalDocumentList({
               </TableBody>
             </Table>
           </div>
-          {reorder.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(reorder.error, t)}</p>
-          )}
+          {reorder.isError && <SaveError error={reorder.error} />}
         </CardContent>
       </Card>
 
@@ -282,9 +281,7 @@ export function LegalDocumentList({
               return false;
             }}
           >
-            {archive.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(archive.error, t)}</p>
-            )}
+            {archive.isError && <SaveError error={archive.error} />}
           </ConfirmDialog>
           <LegalDocumentUnarchiveDialog
             document={unarchiving}

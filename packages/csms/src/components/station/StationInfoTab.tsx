@@ -13,11 +13,8 @@ import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
-import { Checkbox } from '@/components/ui/checkbox';
 import { SiteCombobox } from '@/components/site-combobox';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { FileViewerDialog } from '@/components/FileViewerDialog';
@@ -34,6 +31,11 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import type { StationAiInsightsState } from './StationAiInsightsRow';
 import { useSavedToast } from '@/components/saved-message';
 import { stationSimKey } from '@/components/sim/sim-connectivity';
+import { HelpTip } from '@/components/ui/help-tip';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Station extends StationAiInsightsState {
   id: string;
@@ -264,22 +266,14 @@ export function StationInfoTab({
 
   const hardwareFields = (
     <>
-      <div>
-        <dt className="text-muted-foreground">{t('stations.vendor')}</dt>
-        <dd className="font-medium">{station.vendorName ?? '-'}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">{t('stations.model')}</dt>
-        <dd className="font-medium">{station.model ?? '-'}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">{t('stations.serialNumber')}</dt>
-        <dd className="font-medium">{station.serialNumber ?? '-'}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">{t('stations.firmware')}</dt>
-        <dd className="font-medium">{station.firmwareVersion ?? '-'}</dd>
-      </div>
+      <DescriptionItem label={t('stations.vendor')}>{station.vendorName ?? '-'}</DescriptionItem>
+      <DescriptionItem label={t('stations.model')}>{station.model ?? '-'}</DescriptionItem>
+      <DescriptionItem label={t('stations.serialNumber')}>
+        {station.serialNumber ?? '-'}
+      </DescriptionItem>
+      <DescriptionItem label={t('stations.firmware')}>
+        {station.firmwareVersion ?? '-'}
+      </DescriptionItem>
     </>
   );
 
@@ -302,10 +296,7 @@ export function StationInfoTab({
       >
         {editing ? (
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-model" className="leading-6">
-                {t('stations.model')}
-              </Label>
+            <FormField id="edit-model" label={t('stations.model')}>
               <Input
                 id="edit-model"
                 value={model}
@@ -315,11 +306,8 @@ export function StationInfoTab({
                   setModel(e.target.value);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-serial" className="leading-6">
-                {t('stations.serialNumber')}
-              </Label>
+            </FormField>
+            <FormField id="edit-serial" label={t('stations.serialNumber')} as="custom">
               <Input
                 id="edit-serial"
                 value={serialNumber}
@@ -338,11 +326,8 @@ export function StationInfoTab({
                   )}
                 </p>
               )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-site" className="leading-6">
-                {t('stations.site')}
-              </Label>
+            </FormField>
+            <FormField id="edit-site" label={t('stations.site')}>
               <SiteCombobox
                 id="edit-site"
                 value={siteId}
@@ -354,17 +339,15 @@ export function StationInfoTab({
                   setSiteId(id);
                 }}
               />
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="edit-simulator"
-                checked={isSimulator}
-                onChange={(e) => {
-                  setIsSimulator(e.target.checked);
-                }}
-              />
-              <Label htmlFor="edit-simulator">{t('stations.isSimulator')}</Label>
-            </div>
+            </FormField>
+            <CheckboxField
+              id="edit-simulator"
+              label={t('stations.isSimulator')}
+              checked={isSimulator}
+              onChange={(e) => {
+                setIsSimulator(e.target.checked);
+              }}
+            />
             {showUsesUnits && (
               <StationUsesUnitsField
                 id="edit-uses-units"
@@ -373,8 +356,7 @@ export function StationInfoTab({
               />
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="edit-latitude">{t('stations.latitude')}</Label>
+              <FormField id="edit-latitude" label={t('stations.latitude')}>
                 <DecimalInput
                   id="edit-latitude"
                   value={latitude}
@@ -382,9 +364,8 @@ export function StationInfoTab({
                   placeholder="43.338131"
                   allowNegative
                 />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="edit-longitude">{t('stations.longitude')}</Label>
+              </FormField>
+              <FormField id="edit-longitude" label={t('stations.longitude')}>
                 <DecimalInput
                   id="edit-longitude"
                   value={longitude}
@@ -392,44 +373,42 @@ export function StationInfoTab({
                   placeholder="-73.695849"
                   allowNegative
                 />
-              </div>
+              </FormField>
             </div>
             {canEditSim && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-iccid">{t('stations.iccid')}</Label>
+                <FormField
+                  id="edit-iccid"
+                  label={t('stations.iccid')}
+                  help={t('stations.sim.iccidHint')}
+                  error={hasSubmitted && simErrors.iccid != null ? simErrors.iccid : undefined}
+                >
                   <Input
                     id="edit-iccid"
                     value={iccid}
                     inputMode="numeric"
                     autoComplete="off"
-                    className={hasSubmitted && simErrors.iccid != null ? 'border-destructive' : ''}
                     onChange={(e) => {
                       setIccid(e.target.value);
                     }}
                   />
-                  {hasSubmitted && simErrors.iccid != null && (
-                    <p className="text-sm text-destructive">{simErrors.iccid}</p>
-                  )}
-                  <p className="text-xs text-muted-foreground">{t('stations.sim.iccidHint')}</p>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="edit-imsi">{t('stations.imsi')}</Label>
+                </FormField>
+                <FormField
+                  id="edit-imsi"
+                  label={t('stations.imsi')}
+                  help={t('stations.sim.imsiHint')}
+                  error={hasSubmitted && simErrors.imsi != null ? simErrors.imsi : undefined}
+                >
                   <Input
                     id="edit-imsi"
                     value={imsi}
                     inputMode="numeric"
                     autoComplete="off"
-                    className={hasSubmitted && simErrors.imsi != null ? 'border-destructive' : ''}
                     onChange={(e) => {
                       setImsi(e.target.value);
                     }}
                   />
-                  {hasSubmitted && simErrors.imsi != null && (
-                    <p className="text-sm text-destructive">{simErrors.imsi}</p>
-                  )}
-                  <p className="text-xs text-muted-foreground">{t('stations.sim.imsiHint')}</p>
-                </div>
+                </FormField>
               </div>
             )}
             <GoogleMapPicker
@@ -440,9 +419,7 @@ export function StationInfoTab({
                 setLongitude(lng);
               }}
             />
-            {updateMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
-            )}
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -454,119 +431,106 @@ export function StationInfoTab({
           </form>
         ) : (
           <div className="space-y-6">
-            <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <DescriptionList layout="grid">
               {mainImage != null && mainImageUrl != null && (
                 <div className="hidden md:block md:col-start-2 md:row-span-3 md:row-start-1">
-                  <img
-                    src={mainImageUrl}
-                    alt={station.stationId}
-                    className="h-[150px] w-[200px] rounded-lg object-cover cursor-pointer"
+                  <button
+                    type="button"
+                    className="rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     onClick={() => {
                       setHeaderViewerOpen(true);
                     }}
-                  />
+                  >
+                    <img
+                      src={mainImageUrl}
+                      alt={station.stationId}
+                      className="h-[150px] w-[200px] rounded-lg object-cover"
+                    />
+                  </button>
                 </div>
               )}
-              <div>
-                <dt className="text-muted-foreground">{t('stations.site')}</dt>
-                <dd className="font-medium">
-                  {station.siteId != null ? (
-                    <Link to={`/sites/${station.siteId}`} className="text-link hover:underline">
-                      {station.siteName ?? t('common.unnamedSite')}
-                    </Link>
-                  ) : (
-                    '-'
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('common.status')}</dt>
-                <dd className="font-medium">
-                  {t(`status.${station.status}`, station.status)}
-                  {station.statusReason != null &&
-                    (station.status === 'unavailable' || station.status === 'faulted') && (
-                      <span className="block text-sm font-normal text-muted-foreground">
-                        {t(`stations.statusReason.${station.statusReason}`, station.statusReason)}
-                      </span>
-                    )}
-                </dd>
-              </div>
-              {hardwareFields}
-              <div>
-                <dt className="text-muted-foreground">{t('stations.ocppProtocol')}</dt>
-                <dd className="font-medium">{station.ocppProtocol ?? '-'}</dd>
-              </div>
-              {simEnabled && (
-                <>
-                  <div>
-                    <dt className="text-muted-foreground">{t('stations.iccid')}</dt>
-                    <dd className="font-medium break-all">{station.iccid ?? t('common.na')}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">{t('stations.imsi')}</dt>
-                    <dd className="font-medium break-all">{station.imsi ?? t('common.na')}</dd>
-                  </div>
-                </>
-              )}
-              <div>
-                <dt className="text-muted-foreground">{t('stations.simulator')}</dt>
-                <dd className="font-medium">
-                  {station.isSimulator ? t('common.yes') : t('common.no')}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('stations.latitude')}</dt>
-                <dd className="font-medium">{station.latitude ?? '-'}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('stations.longitude')}</dt>
-                <dd className="font-medium">{station.longitude ?? '-'}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('stations.lastHeartbeat')}</dt>
-                <dd className="font-medium">
-                  {station.lastHeartbeat != null
-                    ? formatDateTime(station.lastHeartbeat, siteTimezone)
-                    : '-'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('common.created')}</dt>
-                <dd className="font-medium">{formatDateTime(station.createdAt, siteTimezone)}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-                <dd className="font-medium">{formatDateTime(station.updatedAt, siteTimezone)}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">{t('stations.hoursOfOperation')}</dt>
-                <dd className="font-medium whitespace-pre-line">
-                  {station.siteHoursOfOperation ?? '-'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground flex items-center gap-1">
-                  {t('stations.ocppUrl')}
-                  <InfoTooltip
-                    content={<div className="max-w-64">{t('stations.ocppUrlHelp')}</div>}
-                  />
-                </dt>
-                <dd className="font-medium">
-                  {OCPP_BASE_URL !== '' ? (
-                    <CopyableId id={`${OCPP_BASE_URL}/${station.stationId}`} variant="detail" />
-                  ) : (
-                    <span className="text-muted-foreground">
-                      {t('stations.ocppUrlNotConfigured')}
+              <DescriptionItem label={t('stations.site')}>
+                {station.siteId != null ? (
+                  <Link to={`/sites/${station.siteId}`} className="text-link hover:underline">
+                    {station.siteName ?? t('common.unnamedSite')}
+                  </Link>
+                ) : (
+                  '-'
+                )}
+              </DescriptionItem>
+              <DescriptionItem label={t('common.status')}>
+                {t(`status.${station.status}`, station.status)}
+                {station.statusReason != null &&
+                  (station.status === 'unavailable' || station.status === 'faulted') && (
+                    <span className="block text-sm font-normal text-muted-foreground">
+                      {t(`stations.statusReason.${station.statusReason}`, station.statusReason)}
                     </span>
                   )}
-                </dd>
-              </div>
+              </DescriptionItem>
+              {hardwareFields}
+              <DescriptionItem label={t('stations.ocppProtocol')}>
+                {station.ocppProtocol ?? '-'}
+              </DescriptionItem>
+              {simEnabled && (
+                <>
+                  <DescriptionItem label={t('stations.iccid')}>
+                    {station.iccid ?? t('common.na')}
+                  </DescriptionItem>
+                  <DescriptionItem label={t('stations.imsi')}>
+                    {station.imsi ?? t('common.na')}
+                  </DescriptionItem>
+                </>
+              )}
+              <DescriptionItem label={t('stations.simulator')}>
+                {station.isSimulator ? t('common.yes') : t('common.no')}
+              </DescriptionItem>
+              <DescriptionItem label={t('stations.latitude')}>
+                {station.latitude ?? '-'}
+              </DescriptionItem>
+              <DescriptionItem label={t('stations.longitude')}>
+                {station.longitude ?? '-'}
+              </DescriptionItem>
+              <DescriptionItem label={t('stations.lastHeartbeat')}>
+                {station.lastHeartbeat != null
+                  ? formatDateTime(station.lastHeartbeat, siteTimezone)
+                  : '-'}
+              </DescriptionItem>
+              <DescriptionItem label={t('common.created')}>
+                {formatDateTime(station.createdAt, siteTimezone)}
+              </DescriptionItem>
+              <DescriptionItem label={t('common.lastUpdated')}>
+                {formatDateTime(station.updatedAt, siteTimezone)}
+              </DescriptionItem>
+              <DescriptionItem
+                label={t('stations.hoursOfOperation')}
+                valueClassName="whitespace-pre-line"
+              >
+                {station.siteHoursOfOperation ?? '-'}
+              </DescriptionItem>
+              <DescriptionItem
+                label={
+                  <span className="flex items-center gap-1">
+                    {t('stations.ocppUrl')}
+                    <HelpTip
+                      content={<div className="max-w-64">{t('stations.ocppUrlHelp')}</div>}
+                    />
+                  </span>
+                }
+              >
+                {OCPP_BASE_URL !== '' ? (
+                  <CopyableId id={`${OCPP_BASE_URL}/${station.stationId}`} />
+                ) : (
+                  <span className="text-muted-foreground">
+                    {t('stations.ocppUrlNotConfigured')}
+                  </span>
+                )}
+              </DescriptionItem>
               <StationAiInsightsRow
                 stationId={station.id}
                 station={station}
                 timezone={siteTimezone}
               />
-            </dl>
+            </DescriptionList>
           </div>
         )}
       </TabPanel>

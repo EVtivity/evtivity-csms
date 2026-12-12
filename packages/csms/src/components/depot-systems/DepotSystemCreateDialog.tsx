@@ -4,7 +4,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import {
   Dialog,
@@ -15,7 +14,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import {
   DepotSystemFields,
   depotSystemFormErrors,
@@ -25,6 +23,8 @@ import {
 } from './DepotSystemFields';
 import { DEPOT_SYSTEMS_KEY, type DepotSystemWithPassword } from './depot-system-types';
 import { proofBody, useProofStep } from './use-proof-step';
+import { CancelButton } from '@/components/cancel-button';
+import { SaveError } from '@/components/ui/field-error';
 
 /**
  * Creates a bus depot system (turned off; it is turned on from its page) and
@@ -113,15 +113,9 @@ function CreateForm({
         creating
       />
       {proof.field('depot-create-proof', t('depotSystems.proofHint'))}
-      {mutation.isError && (
-        <p className="text-sm text-destructive" role="alert">
-          {getErrorMessage(mutation.error, t)}
-        </p>
-      )}
+      {mutation.isError && <SaveError error={mutation.error} />}
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onCancel}>
-          {t('common.cancel')}
-        </Button>
+        <CancelButton onClick={onCancel} />
         <CreateButton
           type="submit"
           label={t('depotSystems.create')}

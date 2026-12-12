@@ -7,7 +7,8 @@ import {
   TARIFF_LOAD_PRIORITY_RANGE,
 } from '@evtivity/lib/load-allocation';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
+import { FieldError } from '@/components/ui/field-error';
 
 /** The field's starting value: a tariff's stored priority, else the default. */
 export function tariffLoadPriorityInput(value: number | null | undefined): string {
@@ -45,10 +46,7 @@ export function TariffLoadPriorityField({
   const error = showError ? tariffLoadPriorityError(value) : null;
   const hintId = `${idPrefix}-load-priority-hint`;
   return (
-    <div className="space-y-2">
-      <Label htmlFor={`${idPrefix}-load-priority`} className="leading-6">
-        {t('pricing.loadPriority')}
-      </Label>
+    <FormField id={`${idPrefix}-load-priority`} label={t('pricing.loadPriority')} as="custom">
       <Input
         id={`${idPrefix}-load-priority`}
         type="number"
@@ -60,12 +58,12 @@ export function TariffLoadPriorityField({
         }}
         aria-describedby={hintId}
         aria-invalid={error != null}
-        className={error != null ? 'border-destructive' : ''}
+        invalid={error != null}
       />
-      {error != null && <p className="text-sm text-destructive">{t(error)}</p>}
+      {error != null && <FieldError>{t(error)}</FieldError>}
       <p id={hintId} className="text-xs text-muted-foreground">
         {t('pricing.loadPriorityHint')}
       </p>
-    </div>
+    </FormField>
   );
 }

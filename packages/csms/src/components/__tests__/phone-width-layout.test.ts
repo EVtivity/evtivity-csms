@@ -20,6 +20,7 @@ import sessionDetails from '../session/SessionDetailsTab.tsx?raw';
 import smartChargingTemplate from '../../pages/SmartChargingTemplateDetail.tsx?raw';
 import supportCase from '../../pages/SupportCaseDetail.tsx?raw';
 import aiInsight from '../../pages/AiInsightDetail.tsx?raw';
+import descriptionList from '../ui/description-list.tsx?raw';
 
 describe('Phone-width layouts', () => {
   it('stacks the site Electricity Rates and Maintenance headers over their actions until sm', () => {
@@ -62,9 +63,9 @@ describe('Phone-width layouts', () => {
   });
 
   it('fits the seven Popular Times days in one row', () => {
-    expect(popularTimes).toContain('<div className="grid grid-cols-7 gap-1 sm:flex">');
-    expect(popularTimes).toContain('min-w-0 rounded-md py-1');
-    expect(popularTimes).not.toContain('px-2 py-1 text-xs');
+    // The shared segmented control, compact (no side padding on phones), full width on phones.
+    expect(popularTimes).toMatch(/<SegmentedControl[\s\S]*?size="compact"/);
+    expect(popularTimes).toContain('className="w-full sm:w-auto"');
   });
 
   it('lets the report date range inputs share the row', () => {
@@ -86,7 +87,9 @@ describe('Phone-width layouts', () => {
     expect(panelTree).toContain(
       'className={`flex w-full min-w-0 items-center gap-1 rounded-sm px-2 py-1',
     );
-    expect(panelTree).toContain('className="shrink-0 text-xs"');
+    expect(panelTree).toContain(
+      '<StationOnlineBadge isOnline={station.isOnline} className="shrink-0" />',
+    );
   });
 
   it('lets a value and its note break onto the next line in detail rows', () => {
@@ -107,10 +110,14 @@ describe('Phone-width layouts', () => {
   });
 
   it('stacks the insight detail labels over their values until sm', () => {
-    expect(aiInsight).toContain('grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]');
+    // The shared DescriptionList inline layout: one column on phones, a label column from sm.
+    expect(aiInsight).toContain('<DescriptionList>');
+    expect(descriptionList).toContain(
+      "inline: 'grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]",
+    );
   });
 
   it('wraps the smart charging template actions', () => {
-    expect(smartChargingTemplate).toContain('className="flex flex-wrap gap-2 *:grow sm:*:grow-0"');
+    expect(smartChargingTemplate).toContain('actionsClassName="*:grow sm:*:grow-0"');
   });
 });

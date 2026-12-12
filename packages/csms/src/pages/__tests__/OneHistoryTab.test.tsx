@@ -19,6 +19,9 @@ vi.mock('@/components/EntityHistoryTab', () => ({
     <div data-testid="entity-history">{`${entityType}:${entityId ?? '*'}`}</div>
   ),
 }));
+vi.mock('@/hooks/use-report-types', () => ({
+  useReportTypes: () => ({ all: [], offered: [], schedulable: [], isError: false }),
+}));
 vi.mock('@/components/reports/GenerateTab', () => ({ GenerateTab: () => null }));
 vi.mock('@/components/reports/GeneratedReportsTab', () => ({
   GeneratedReportsTab: () => <div data-testid="generated-reports" />,

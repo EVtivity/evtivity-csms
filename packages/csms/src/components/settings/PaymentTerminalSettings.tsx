@@ -30,9 +30,11 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { defaultWebhookUrl } from './PaymentWebhookSetup';
 import { StoredSecretInput } from './StoredSecretInput';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
-import { SavedMessage } from '@/components/saved-message';
+import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { secretChange, type StoredSecret } from './stored-secret';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export const PAYMENT_TERMINAL_SETTINGS_KEY = ['payment-terminal-settings'] as const;
 
@@ -251,10 +253,7 @@ function IdtechCard({
       | 'paymentTerminals.settings.apiSecretHint'
       | 'paymentTerminals.settings.webhookSecretHint',
   ): React.JSX.Element => (
-    <div className="space-y-2">
-      <Label htmlFor={`idtech-${field}`} className="leading-6">
-        {t(labelKey)}
-      </Label>
+    <FormField id={`idtech-${field}`} label={t(labelKey)}>
       <StoredSecretInput
         id={`idtech-${field}`}
         value={form[field]}
@@ -271,7 +270,7 @@ function IdtechCard({
         canWrite={canWrite}
         hint={t(hintKey)}
       />
-    </div>
+    </FormField>
   );
 
   return (
@@ -305,10 +304,11 @@ function IdtechCard({
             <Label htmlFor="idtech-enabled">{t('paymentTerminals.settings.idtechEnabled')}</Label>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="idtech-environment" className="leading-6">
-                {t('paymentTerminals.settings.environment')}
-              </Label>
+            <FormField
+              id="idtech-environment"
+              label={t('paymentTerminals.settings.environment')}
+              help={t('paymentTerminals.settings.environmentHint')}
+            >
               <Select
                 id="idtech-environment"
                 value={form.environment}
@@ -325,28 +325,22 @@ function IdtechCard({
                   {t('paymentTerminals.settings.environments.production')}
                 </option>
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('paymentTerminals.settings.environmentHint')}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="idtech-merchant" className="leading-6">
-                {t('paymentTerminals.settings.merchantId')}
-              </Label>
+            </FormField>
+            <FormField
+              id="idtech-merchant"
+              label={t('paymentTerminals.settings.merchantId')}
+              error={shown.merchantId != null ? shown.merchantId : undefined}
+            >
               <Input
                 id="idtech-merchant"
                 value={form.merchantId}
                 autoComplete="off"
                 disabled={!canWrite}
-                className={shown.merchantId != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   update({ merchantId: e.target.value });
                 }}
               />
-              {shown.merchantId != null && (
-                <p className="text-sm text-destructive">{shown.merchantId}</p>
-              )}
-            </div>
+            </FormField>
             {secretInput(
               'apiKey',
               'paymentTerminals.settings.apiKey',
@@ -363,13 +357,14 @@ function IdtechCard({
               'paymentTerminals.settings.webhookSecretHint',
             )}
           </div>
-          <div className="space-y-2">
-            <Label className="leading-6">{t('paymentTerminals.settings.webhookUrl')}</Label>
+          <FormField
+            id="payment-terminal-webhook-url"
+            label={t('paymentTerminals.settings.webhookUrl')}
+            as="group"
+            help={t('paymentTerminals.settings.webhookUrlHint')}
+          >
             <IdText value={defaultWebhookUrl(data.webhookPath)} />
-            <p className="text-xs text-muted-foreground">
-              {t('paymentTerminals.settings.webhookUrlHint')}
-            </p>
-          </div>
+          </FormField>
 
           {canWrite && needsProof && (
             <FactorProofField
@@ -400,21 +395,16 @@ function IdtechCard({
                   test.mutate();
                 }}
               >
-                {test.isPending && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </div>
-                )}
-                <span className={test.isPending ? 'invisible' : ''}>
+                <ButtonPendingLabel pending={test.isPending}>
                   {t('paymentTerminals.settings.testConnection')}
-                </span>
+                </ButtonPendingLabel>
               </Button>
             </div>
           )}
           {save.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(save.error, t, 'paymentTerminals.settings.saveFailed')}
-            </p>
+            </SaveError>
           )}
           {canWrite && dirty && (
             <p className="text-xs text-muted-foreground">
@@ -427,17 +417,19 @@ function IdtechCard({
             </p>
           )}
           {test.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(test.error, t, 'paymentTerminals.settings.testFailed')}
-            </p>
+            </SaveError>
           )}
           {test.data != null &&
             (test.data.ok ? (
-              <p className="text-sm text-success">{t('paymentTerminals.settings.testSuccess')}</p>
+              <StatusMessage tone="success">
+                {t('paymentTerminals.settings.testSuccess')}
+              </StatusMessage>
             ) : (
-              <p className="text-sm text-destructive">
+              <StatusMessage tone="error">
                 {t('paymentTerminals.settings.testRefused', { reason: test.data.reason ?? '' })}
-              </p>
+              </StatusMessage>
             ))}
         </form>
       </CardContent>

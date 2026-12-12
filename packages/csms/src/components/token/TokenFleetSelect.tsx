@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { FleetCombobox, type FleetSelection } from '@/components/fleet-combobox';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
@@ -48,10 +48,7 @@ export function TokenFleetSelect({
           : { id: value, name: t('tokens.fleet') };
 
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id} className="leading-6">
-        {t('tokens.fleet')}
-      </Label>
+    <FormField id={id} label={t('tokens.fleet')} as="custom">
       <FleetCombobox
         id={id}
         value={selection}
@@ -61,6 +58,6 @@ export function TokenFleetSelect({
         }}
       />
       <p className="text-sm text-muted-foreground">{t('tokens.fleetHint')}</p>
-    </div>
+    </FormField>
   );
 }

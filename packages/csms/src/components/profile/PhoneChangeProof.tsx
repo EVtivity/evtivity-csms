@@ -14,8 +14,10 @@ import {
 } from '@/components/FactorProofField';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import type { MfaStatus } from './mfa-status';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { CardSection } from '@/components/ui/card-section';
+import { SaveError } from '@/components/ui/field-error';
 
 /** What a phone change sends next to the number. */
 export interface PhoneChangeExtras {
@@ -100,7 +102,7 @@ export function PhoneChangeProof({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border p-4" data-testid="phone-change-proof">
+    <CardSection className="space-y-3" data-testid="phone-change-proof">
       <p className="text-sm text-muted-foreground">
         {t(sms ? 'profile.phoneChangeSmsHint' : 'profile.phoneChangeProofHint')}
       </p>
@@ -122,12 +124,7 @@ export function PhoneChangeProof({
           disabled={sending || number === ''}
           onClick={() => void sendCode()}
         >
-          {sending && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </span>
-          )}
-          <span className={sending ? 'invisible' : ''}>{t('profile.phoneSendCode')}</span>
+          <ButtonPendingLabel pending={sending}>{t('profile.phoneSendCode')}</ButtonPendingLabel>
         </Button>
       )}
       {sms && codeSent && (
@@ -148,15 +145,9 @@ export function PhoneChangeProof({
         </div>
       )}
       {sms && showMissing && !codeSent && error === '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {t('profile.phoneCodeRequired')}
-        </p>
+        <SaveError>{t('profile.phoneCodeRequired')}</SaveError>
       )}
-      {error !== '' && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-    </div>
+      {error !== '' && <SaveError>{error}</SaveError>}
+    </CardSection>
   );
 }

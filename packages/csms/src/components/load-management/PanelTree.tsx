@@ -5,12 +5,13 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { TreeNodeIcon } from './TreeNodeIcon';
-import { Badge } from '@/components/ui/badge';
 import { SearchInput } from '@/components/search-input';
-import { Button } from '@/components/ui/button';
 import { CircuitStationTable, type CircuitStationStatus } from './CircuitStationTable';
 import type { InfrastructureSelection } from './load-management-types';
 import { isTransformerNode, type TransformerItem } from './load-management-types';
+import { EmptyState } from '@/components/ui/content-state';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 
 interface UnmanagedLoad {
   id: number;
@@ -153,28 +154,15 @@ export function PanelTree({
         ariaLabel={t('loadManagement.searchComponents')}
         className="max-w-none"
       />
-      <div className="flex gap-2" role="group" aria-label={t('loadManagement.stationViews')}>
-        <Button
-          type="button"
-          variant={view === 'onCircuit' ? 'secondary' : 'ghost'}
-          aria-pressed={view === 'onCircuit'}
-          onClick={() => {
-            setView('onCircuit');
-          }}
-        >
-          {t('loadManagement.managedStations')}
-        </Button>
-        <Button
-          type="button"
-          variant={view === 'notOnCircuit' ? 'secondary' : 'ghost'}
-          aria-pressed={view === 'notOnCircuit'}
-          onClick={() => {
-            setView('notOnCircuit');
-          }}
-        >
-          {t('loadManagement.unmanagedStations')}
-        </Button>
-      </div>
+      <SegmentedControl
+        aria-label={t('loadManagement.stationViews')}
+        value={view}
+        onValueChange={setView}
+        options={[
+          { value: 'onCircuit', label: t('loadManagement.managedStations') },
+          { value: 'notOnCircuit', label: t('loadManagement.unmanagedStations') },
+        ]}
+      />
       {view === 'notOnCircuit' && (
         <div className="min-w-0" data-testid="stations-not-on-circuit">
           {stationsNotOnCircuit.length === 0 ? (
@@ -203,12 +191,7 @@ export function PanelTree({
                 >
                   <TreeNodeIcon kind="station" />
                   <span className="min-w-0 truncate">{station.stationId}</span>
-                  <Badge
-                    variant={station.isOnline ? 'success' : 'outline'}
-                    className="shrink-0 text-xs"
-                  >
-                    {station.isOnline ? t('status.online') : t('status.offline')}
-                  </Badge>
+                  <StationOnlineBadge isOnline={station.isOnline} className="shrink-0" />
                 </button>
               ))}
             </div>
@@ -225,9 +208,7 @@ export function PanelTree({
       )}
 
       {view === 'onCircuit' && hierarchy.length === 0 && (
-        <p className="py-4 text-center text-sm text-muted-foreground">
-          {t('loadManagement.noPanels')}
-        </p>
+        <EmptyState>{t('loadManagement.noPanels')}</EmptyState>
       )}
 
       {view === 'onCircuit' && unlinkedTransformers.length > 0 && (

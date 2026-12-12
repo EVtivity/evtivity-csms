@@ -1,20 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
-import { api } from '@/lib/api';
+import { EntityCombobox } from '@/components/entity-combobox';
+import { StatusDot } from '@/components/ui/status-dot';
 
 interface Station {
   id: string;
   stationId: string;
   isOnline: boolean;
-}
-
-interface StationListResponse {
-  data: Station[];
-  total: number;
 }
 
 export interface StationSelection {
@@ -23,6 +17,8 @@ export interface StationSelection {
 }
 
 interface StationComboboxProps {
+  /** Ids of the help and error lines that describe the field (`FormField` passes them). */
+  'aria-describedby'?: string | undefined;
   /** The input id, so a `Label htmlFor` names the field. */
   id?: string | undefined;
   /** Draws the field border in the error color (a form error after a submit). */
@@ -35,7 +31,9 @@ interface StationComboboxProps {
   excludeIds?: ReadonlySet<string> | undefined;
 }
 
+/** Search the stations by OCPP id and pick one, optionally within one site. */
 export function StationCombobox({
+  'aria-describedby': describedBy,
   id,
   invalid,
   value,
@@ -44,68 +42,27 @@ export function StationCombobox({
   excludeIds,
 }: StationComboboxProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [input, setInput] = useState('');
-  const [results, setResults] = useState<Station[]>([]);
-
-  useEffect(() => {
-    if (input.length === 0) {
-      setResults([]);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      const params = new URLSearchParams({ search: input, limit: '10', page: '1' });
-      if (siteId != null && siteId !== '') params.set('siteId', siteId);
-      void api.get<StationListResponse>(`/v1/stations?${params.toString()}`).then((res) => {
-        setResults(res.data);
-      });
-    }, 300);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [input, siteId]);
-
-  const filteredResults =
-    input.length === 0
-      ? []
-      : excludeIds == null
-        ? results
-        : results.filter((s) => !excludeIds.has(s.id));
-
-  if (value) {
-    return (
-      <SearchComboboxSelection
-        id={id}
-        value={value.stationId}
-        invalid={invalid}
-        clearLabel={t('common.clear')}
-        onClear={() => {
-          onSelect(null);
-        }}
-      />
-    );
-  }
-
   return (
-    <SearchCombobox
+    <EntityCombobox<Station>
+      aria-describedby={describedBy}
       id={id}
       invalid={invalid}
-      query={input}
-      onQueryChange={setInput}
-      items={filteredResults}
-      getKey={(station) => station.id}
-      placeholder={t('stations.searchPlaceholder')}
-      onSelect={(station) => {
-        onSelect({ id: station.id, stationId: station.stationId });
-        setInput('');
+      value={value?.id ?? ''}
+      valueLabel={value?.stationId ?? null}
+      onChange={(_stationId, station) => {
+        onSelect(station == null ? null : { id: station.id, stationId: station.stationId });
       }}
+      placeholder={t('stations.searchPlaceholder')}
+      excludeIds={excludeIds}
+      queryKey="stations"
+      listPath="/v1/stations"
+      listParams={siteId != null && siteId !== '' ? { siteId } : undefined}
+      itemPath={(stationId) => `/v1/stations/${encodeURIComponent(stationId)}`}
+      getLabel={(station) => station.stationId}
       renderItem={(station) => (
         <>
           <span className="font-medium">{station.stationId}</span>
-          <span
-            className={`ml-2 inline-block h-2 w-2 rounded-full ${station.isOnline ? 'bg-success' : 'bg-muted-foreground'}`}
-          />
+          <StatusDot tone={station.isOnline ? 'success' : 'muted'} className="ml-2" />
         </>
       )}
     />

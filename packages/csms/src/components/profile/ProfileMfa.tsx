@@ -23,6 +23,8 @@ import {
   type ProofRejection,
 } from '@/components/FactorProofField';
 import { MFA_STATUS_KEY, PASSKEYS_KEY, useMfaStatus } from './mfa-status';
+import { ErrorState } from '@/components/ui/content-state';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 interface MfaConfirmResponse {
   success: true;
@@ -151,18 +153,11 @@ export function ProfileMfa(): React.JSX.Element {
           <LoadingLogo size="inline" />
         ) : mfaStatus == null ? (
           mfaLoadFailed ? (
-            <div className="flex flex-col items-center gap-3">
-              <p className="text-center text-sm text-destructive">{t('common.loadError')}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void refetchMfa();
-                }}
-              >
-                {t('common.retry')}
-              </Button>
-            </div>
+            <ErrorState
+              onRetry={() => {
+                void refetchMfa();
+              }}
+            />
           ) : null
         ) : mfaStatus.mfaEnabled ? (
           <div className="space-y-4 max-w-md">
@@ -177,7 +172,7 @@ export function ProfileMfa(): React.JSX.Element {
                 )}
               </span>
             </div>
-            {mfaError !== '' && <p className="text-sm text-destructive">{mfaError}</p>}
+            {mfaError !== '' && <FieldError>{mfaError}</FieldError>}
             {mfaStatus.requiredByPolicy === true ? (
               <Alert variant="info">
                 <Info className="h-4 w-4" />
@@ -222,9 +217,9 @@ export function ProfileMfa(): React.JSX.Element {
                     showMissing={disableSubmitted}
                   />
                   {mfaDisableMutation.isError && (
-                    <p className="text-sm text-destructive" role="alert">
+                    <SaveError>
                       {getErrorMessage(mfaDisableMutation.error, t, 'profile.mfaDisableFailed')}
-                    </p>
+                    </SaveError>
                   )}
                 </ConfirmDialog>
               </>

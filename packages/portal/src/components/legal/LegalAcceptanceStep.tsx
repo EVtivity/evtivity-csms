@@ -15,6 +15,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import { DRIVER_LEGAL_KEY, type DriverLegal } from '@/lib/legal';
 import { AccountDataActions } from '@/components/account/AccountDataActions';
 import { safeLegalHtml } from '@/lib/legal-html';
+import { Label } from '@/components/ui/label';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 /**
  * The blocking step after sign-in while the driver owes a legal document:
@@ -106,24 +108,24 @@ export function LegalAcceptanceStep({ legal }: { legal: DriverLegal }): React.JS
                       }}
                     />
                   </span>
-                  <label htmlFor={id} className="text-sm leading-5">
+                  <Label htmlFor={id} className="font-normal leading-5">
                     {doc.requirement === 'accept'
                       ? t('legal.acceptDocument', { document: doc.name })
                       : t('legal.acknowledgeDocument', { document: doc.name })}
-                  </label>
+                  </Label>
                 </div>
                 {missing && (
-                  <p className="text-xs text-destructive">
+                  <FieldError>
                     {doc.requirement === 'accept'
                       ? t('legal.acceptRequired')
                       : t('legal.acknowledgeRequired')}
-                  </p>
+                  </FieldError>
                 )}
               </CardContent>
             </Card>
           );
         })}
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
+        {error != null && <SaveError>{error}</SaveError>}
         <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
           <Button variant="outline" onClick={signOut}>
             <LogOut className="mr-2 h-4 w-4" />

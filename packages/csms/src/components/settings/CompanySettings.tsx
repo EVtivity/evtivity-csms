@@ -38,7 +38,6 @@ import { UploadButton } from '@/components/upload-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
@@ -46,6 +45,8 @@ import { getErrorMessage } from '@/lib/error-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SavedMessage } from '@/components/saved-message';
 import { ChargerPlateColorFields, chargerPlateColorErrors } from './ChargerPlateColorFields';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const CURRENCY_NAMES: Record<SupportedCurrency, string> = {
   USD: 'US Dollar',
@@ -377,8 +378,12 @@ export function CompanySettings({
         <p className="text-sm text-muted-foreground">{t('settings.companyInfoDescription')}</p>
 
         <div className="grid gap-6 sm:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label className="leading-6">{t('settings.companyLogo')}</Label>
+          <FormField
+            id="company-logo"
+            label={t('settings.companyLogo')}
+            as="group"
+            help={t('settings.uploadReplacesHint')}
+          >
             <input
               ref={logoInputRef}
               type="file"
@@ -406,12 +411,14 @@ export function CompanySettings({
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label className="leading-6">{t('settings.qrCodeIcon')}</Label>
-            <p className="text-xs text-muted-foreground">{t('settings.qrCodeIconDescription')}</p>
+          <FormField
+            id="company-qr-icon"
+            label={t('settings.qrCodeIcon')}
+            as="group"
+            help={`${t('settings.qrCodeIconDescription')} ${t('settings.uploadReplacesHint')}`}
+          >
             <input
               ref={fileInputRef}
               type="file"
@@ -459,14 +466,16 @@ export function CompanySettings({
                 disabled={uploadMutation.isPending}
               />
             </div>
-            <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
-          </div>
+          </FormField>
         </div>
 
         <div className="grid gap-6 sm:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label className="leading-6">{t('settings.favicon')}</Label>
-            <p className="text-xs text-muted-foreground">{t('settings.faviconDescription')}</p>
+          <FormField
+            id="company-favicon"
+            label={t('settings.favicon')}
+            as="group"
+            help={`${t('settings.faviconDescription')} ${t('settings.uploadReplacesHint')}`}
+          >
             <input
               ref={faviconInputRef}
               type="file"
@@ -496,12 +505,14 @@ export function CompanySettings({
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label className="leading-6">{t('settings.ogImage')}</Label>
-            <p className="text-xs text-muted-foreground">{t('settings.ogImageDescription')}</p>
+          <FormField
+            id="company-og-image"
+            label={t('settings.ogImage')}
+            as="group"
+            help={`${t('settings.ogImageDescription')} ${t('settings.uploadReplacesHint')}`}
+          >
             <input
               ref={ogImageInputRef}
               type="file"
@@ -531,17 +542,17 @@ export function CompanySettings({
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">{t('settings.uploadReplacesHint')}</p>
-          </div>
+          </FormField>
         </div>
 
         <div className="space-y-4">
           <h3 className="text-lg font-semibold">{t('settings.seoSettings')}</h3>
           <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="meta-description" className="leading-6">
-                {t('settings.metaDescription')}
-              </Label>
+            <FormField
+              id="meta-description"
+              label={t('settings.metaDescription')}
+              help={t('settings.metaDescriptionHelper')}
+            >
               <Input
                 id="meta-description"
                 value={metaDescription}
@@ -549,12 +560,12 @@ export function CompanySettings({
                   setMetaDescription(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">{t('settings.metaDescriptionHelper')}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="meta-keywords" className="leading-6">
-                {t('settings.metaKeywords')}
-              </Label>
+            </FormField>
+            <FormField
+              id="meta-keywords"
+              label={t('settings.metaKeywords')}
+              help={t('settings.metaKeywordsHelper')}
+            >
               <Input
                 id="meta-keywords"
                 value={metaKeywords}
@@ -562,13 +573,16 @@ export function CompanySettings({
                   setMetaKeywords(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">{t('settings.metaKeywordsHelper')}</p>
-            </div>
+            </FormField>
           </div>
         </div>
 
-        <div className="space-y-2">
-          <Label className="leading-6">{t('settings.themeColor')}</Label>
+        <FormField
+          id="company-theme-color"
+          label={t('settings.themeColor')}
+          as="custom"
+          help={t('settings.themeColorDescription')}
+        >
           <div className="flex items-center gap-3">
             <input
               type="color"
@@ -589,8 +603,7 @@ export function CompanySettings({
               placeholder="#2563eb"
             />
           </div>
-          <p className="text-xs text-muted-foreground">{t('settings.themeColorDescription')}</p>
-        </div>
+        </FormField>
 
         <ChargerPlateColorFields
           chargerColorAc={chargerColorAc}
@@ -638,10 +651,7 @@ export function CompanySettings({
           className="space-y-4"
         >
           <div className="grid gap-4 sm:grid-cols-2 items-start">
-            <div className="space-y-2">
-              <Label htmlFor="company-name" className="leading-6">
-                {t('settings.companyName')}
-              </Label>
+            <FormField id="company-name" label={t('settings.companyName')}>
               <Input
                 id="company-name"
                 value={companyName}
@@ -649,12 +659,17 @@ export function CompanySettings({
                   setCompanyName(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-currency" className="leading-6">
-                {t('settings.companyCurrency')}
-              </Label>
+            <FormField
+              id="company-currency"
+              label={t('settings.companyCurrency')}
+              error={
+                savedCurrencyUnsupported
+                  ? t('settings.companyCurrencyUnsupported', { currency: savedCurrency })
+                  : undefined
+              }
+            >
               <Select
                 id="company-currency"
                 value={companyCurrency}
@@ -673,17 +688,13 @@ export function CompanySettings({
                   </option>
                 ))}
               </Select>
-              {savedCurrencyUnsupported && (
-                <p className="text-sm text-destructive">
-                  {t('settings.companyCurrencyUnsupported', { currency: savedCurrency })}
-                </p>
-              )}
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-price-display" className="leading-6">
-                {t('settings.companyPriceDisplay')}
-              </Label>
+            <FormField
+              id="company-price-display"
+              label={t('settings.companyPriceDisplay')}
+              help={t('settings.companyPriceDisplayHelper')}
+            >
               <Select
                 id="company-price-display"
                 value={companyPriceDisplay}
@@ -694,15 +705,13 @@ export function CompanySettings({
                 <option value="gross">{t('settings.companyPriceDisplayGross')}</option>
                 <option value="net">{t('settings.companyPriceDisplayNet')}</option>
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('settings.companyPriceDisplayHelper')}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-tax-basis" className="leading-6">
-                {t('settings.companyTaxBasis')}
-              </Label>
+            <FormField
+              id="company-tax-basis"
+              label={t('settings.companyTaxBasis')}
+              help={t('settings.companyTaxBasisHelper')}
+            >
               <Select
                 id="company-tax-basis"
                 value={companyTaxBasis}
@@ -713,25 +722,25 @@ export function CompanySettings({
                 <option value="net">{t('settings.companyTaxBasisNet')}</option>
                 <option value="gross">{t('settings.companyTaxBasisGross')}</option>
               </Select>
-              <p className="text-xs text-muted-foreground">{t('settings.companyTaxBasisHelper')}</p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-timezone" className="leading-6">
-                {t('settings.companyTimezone')}
-              </Label>
+            <FormField
+              id="company-timezone"
+              label={t('settings.companyTimezone')}
+              help={t('settings.companyTimezoneHelper')}
+            >
               <TimezoneSelect
                 id="company-timezone"
                 value={companyTimezone}
                 onChange={setCompanyTimezone}
               />
-              <p className="text-xs text-muted-foreground">{t('settings.companyTimezoneHelper')}</p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-week-start" className="leading-6">
-                {t('settings.companyWeekStart')}
-              </Label>
+            <FormField
+              id="company-week-start"
+              label={t('settings.companyWeekStart')}
+              help={t('settings.companyWeekStartHelper')}
+            >
               <Select
                 id="company-week-start"
                 value={companyWeekStart}
@@ -742,41 +751,33 @@ export function CompanySettings({
                 <option value="monday">{t('reports.days.monday')}</option>
                 <option value="sunday">{t('reports.days.sunday')}</option>
               </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('settings.companyWeekStartHelper')}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-driver-language" className="leading-6">
-                {t('settings.driverLanguage')}
-              </Label>
+            <FormField
+              id="company-driver-language"
+              label={t('settings.driverLanguage')}
+              help={t('settings.driverLanguageHelper')}
+            >
               <LanguageSelect
                 id="company-driver-language"
                 value={driverLanguage}
                 onChange={setDriverLanguage}
               />
-              <p className="text-xs text-muted-foreground">{t('settings.driverLanguageHelper')}</p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-driver-distance-unit" className="leading-6">
-                {t('settings.driverDistanceUnit')}
-              </Label>
+            <FormField
+              id="company-driver-distance-unit"
+              label={t('settings.driverDistanceUnit')}
+              help={t('settings.driverDistanceUnitHelper')}
+            >
               <DistanceUnitSelect
                 id="company-driver-distance-unit"
                 value={driverDistanceUnit}
                 onChange={setDriverDistanceUnit}
               />
-              <p className="text-xs text-muted-foreground">
-                {t('settings.driverDistanceUnitHelper')}
-              </p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-contact-email" className="leading-6">
-                {t('settings.companyContactEmail')}
-              </Label>
+            <FormField id="company-contact-email" label={t('settings.companyContactEmail')}>
               <Input
                 id="company-contact-email"
                 type="email"
@@ -785,12 +786,9 @@ export function CompanySettings({
                   setCompanyContactEmail(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-support-email" className="leading-6">
-                {t('settings.companySupportEmail')}
-              </Label>
+            <FormField id="company-support-email" label={t('settings.companySupportEmail')}>
               <Input
                 id="company-support-email"
                 type="email"
@@ -799,12 +797,9 @@ export function CompanySettings({
                   setCompanySupportEmail(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-support-phone" className="leading-6">
-                {t('settings.companySupportPhone')}
-              </Label>
+            <FormField id="company-support-phone" label={t('settings.companySupportPhone')}>
               <Input
                 id="company-support-phone"
                 type="tel"
@@ -813,12 +808,9 @@ export function CompanySettings({
                   setCompanySupportPhone(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-street" className="leading-6">
-                {t('settings.companyStreet')}
-              </Label>
+            <FormField id="company-street" label={t('settings.companyStreet')}>
               <Input
                 id="company-street"
                 value={companyStreet}
@@ -826,12 +818,9 @@ export function CompanySettings({
                   setCompanyStreet(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-city" className="leading-6">
-                {t('settings.companyCity')}
-              </Label>
+            <FormField id="company-city" label={t('settings.companyCity')}>
               <Input
                 id="company-city"
                 value={companyCity}
@@ -839,12 +828,9 @@ export function CompanySettings({
                   setCompanyCity(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-state" className="leading-6">
-                {t('settings.companyState')}
-              </Label>
+            <FormField id="company-state" label={t('settings.companyState')}>
               <Input
                 id="company-state"
                 value={companyState}
@@ -852,12 +838,9 @@ export function CompanySettings({
                   setCompanyState(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-zip" className="leading-6">
-                {t('settings.companyZip')}
-              </Label>
+            <FormField id="company-zip" label={t('settings.companyZip')}>
               <Input
                 id="company-zip"
                 value={companyZip}
@@ -865,24 +848,22 @@ export function CompanySettings({
                   setCompanyZip(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="company-country" className="leading-6">
-                {t('settings.companyCountry')}
-              </Label>
+            <FormField id="company-country" label={t('settings.companyCountry')}>
               <CountrySelect
                 id="company-country"
                 value={companyCountry}
                 onChange={setCompanyCountry}
               />
-            </div>
+            </FormField>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="company-portal-url" className="leading-6">
-              {t('settings.companyPortalUrl')}
-            </Label>
+          <FormField
+            id="company-portal-url"
+            label={t('settings.companyPortalUrl')}
+            help={t('settings.companyPortalUrlHint')}
+          >
             <Input
               id="company-portal-url"
               type="url"
@@ -892,15 +873,14 @@ export function CompanySettings({
                 setCompanyPortalUrl(e.target.value);
               }}
             />
-            <p className="text-xs text-muted-foreground">{t('settings.companyPortalUrlHint')}</p>
-          </div>
+          </FormField>
 
           <SaveButton isPending={companyMutation.isPending} />
           {companyMutation.isSuccess && <SavedMessage>{t('settings.companySaved')}</SavedMessage>}
           {companyMutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(companyMutation.error, t, 'settings.companySaveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </CardContent>

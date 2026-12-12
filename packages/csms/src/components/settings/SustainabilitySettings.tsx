@@ -7,10 +7,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
+import { FormField } from '@/components/ui/form-field';
 
 interface SustainabilitySettingsProps {
   settings: Record<string, unknown> | undefined;
@@ -80,44 +80,38 @@ export function SustainabilitySettings({
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">{t('settings.sustainabilityDescription')}</p>
         <div className="grid gap-4 sm:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="grid-emission-factor" className="leading-6">
-              {t('settings.gridEmissionFactor')}
-            </Label>
+          <FormField
+            id="grid-emission-factor"
+            label={t('settings.gridEmissionFactor')}
+            help={t('settings.gridEmissionFactorHint')}
+          >
             <DecimalInput
               id="grid-emission-factor"
               value={gridEmissionFactor}
               onChange={setGridEmissionFactor}
             />
-            <p className="text-xs text-muted-foreground">{t('settings.gridEmissionFactorHint')}</p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="ev-efficiency" className="leading-6">
-              {t('settings.evEfficiency')}
-            </Label>
+          </FormField>
+          <FormField
+            id="ev-efficiency"
+            label={t('settings.evEfficiency')}
+            help={t('settings.evEfficiencyHint')}
+          >
             <DecimalInput id="ev-efficiency" value={evEfficiency} onChange={setEvEfficiency} />
-            <p className="text-xs text-muted-foreground">{t('settings.evEfficiencyHint')}</p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="gasoline-emission-factor" className="leading-6">
-              {t('settings.gasolineEmissionFactor')}
-            </Label>
+          </FormField>
+          <FormField
+            id="gasoline-emission-factor"
+            label={t('settings.gasolineEmissionFactor')}
+            help={t('settings.gasolineEmissionFactorHint')}
+          >
             <DecimalInput
               id="gasoline-emission-factor"
               value={gasolineEmissionFactor}
               onChange={setGasolineEmissionFactor}
             />
-            <p className="text-xs text-muted-foreground">
-              {t('settings.gasolineEmissionFactorHint')}
-            </p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="avg-mpg" className="leading-6">
-              {t('settings.avgMpg')}
-            </Label>
+          </FormField>
+          <FormField id="avg-mpg" label={t('settings.avgMpg')} help={t('settings.avgMpgHint')}>
             <DecimalInput id="avg-mpg" value={avgMpg} onChange={setAvgMpg} />
-            <p className="text-xs text-muted-foreground">{t('settings.avgMpgHint')}</p>
-          </div>
+          </FormField>
         </div>
         <SaveButton
           isPending={sustainabilityMutation.isPending}

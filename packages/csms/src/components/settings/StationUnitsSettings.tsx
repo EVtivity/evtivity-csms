@@ -4,12 +4,11 @@
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 
 const KEY = 'stationUnits.enabled';
 
@@ -52,26 +51,17 @@ export function StationUnitsSettings({ settings }: Props): React.JSX.Element {
         <CardDescription>{t('settings.station.description')}</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center justify-between rounded-lg border p-4">
-          <div className="space-y-0.5">
-            <Label className="leading-6">{t('settings.station.unitsEnabled')}</Label>
-            <p className="text-xs text-muted-foreground">
-              {t('settings.station.unitsEnabledDesc')}
-            </p>
-          </div>
-          <ConfirmToggle
-            aria-label={t('settings.station.unitsEnabled')}
-            label={t('settings.station.unitsEnabled')}
-            offDescription={t('settings.station.unitsOffEffect')}
-            size="lg"
-            checked={enabled}
-            disabled={mutation.isPending}
-            onCheckedChange={(checked) => {
-              setValues({ enabled: checked });
-              mutation.mutate(checked);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          label={t('settings.station.unitsEnabled')}
+          description={t('settings.station.unitsEnabledDesc')}
+          offDescription={t('settings.station.unitsOffEffect')}
+          checked={enabled}
+          disabled={mutation.isPending}
+          onCheckedChange={(checked) => {
+            setValues({ enabled: checked });
+            mutation.mutate(checked);
+          }}
+        />
       </CardContent>
     </Card>
   );

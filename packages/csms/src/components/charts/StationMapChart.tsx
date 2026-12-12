@@ -4,13 +4,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { LoadErrorRetry } from './ChartBody';
+import { ErrorState } from '@/components/ui/content-state';
 import { setOptions, importLibrary } from '@googlemaps/js-api-loader';
 import { MapPin } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { api } from '@/lib/api';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 interface SiteLocation {
   siteId: string;
@@ -109,45 +108,37 @@ export function StationMapChart({ info }: { info?: string }): React.JSX.Element 
   }, [siteLocations, mapInstance, t]);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('dashboard.siteMap')}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {mapsSettings == null || mapsSettings.apiKey === '' ? (
-          <div
-            data-testid="station-map-placeholder"
-            className="flex h-96 items-center justify-center gap-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground"
-          >
-            <MapPin className="h-4 w-4" />
-            {t('dashboard.siteMapNotConfigured')}
-          </div>
-        ) : mapError != null ? (
-          <div
-            data-testid="station-map-placeholder"
-            className="flex h-96 items-center justify-center gap-2 rounded-md border border-dashed p-4 text-sm text-destructive"
-          >
-            <MapPin className="h-4 w-4" />
-            {mapError}
-          </div>
-        ) : siteLocationsQuery.isError ? (
-          <div
-            data-testid="station-map-placeholder"
-            className="flex h-96 items-center justify-center"
-          >
-            <LoadErrorRetry
-              onRetry={() => {
-                void siteLocationsQuery.refetch();
-              }}
-            />
-          </div>
-        ) : (
-          <div ref={mapRef} className="h-96 w-full rounded-md border" />
-        )}
-      </CardContent>
-    </Card>
+    <ChartCard title={t('dashboard.siteMap')} info={info}>
+      {mapsSettings == null || mapsSettings.apiKey === '' ? (
+        <div
+          data-testid="station-map-placeholder"
+          className="flex h-96 items-center justify-center gap-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground"
+        >
+          <MapPin className="h-4 w-4" />
+          {t('dashboard.siteMapNotConfigured')}
+        </div>
+      ) : mapError != null ? (
+        <div
+          data-testid="station-map-placeholder"
+          className="flex h-96 items-center justify-center gap-2 rounded-md border border-dashed p-4 text-sm text-destructive"
+        >
+          <MapPin className="h-4 w-4" />
+          {mapError}
+        </div>
+      ) : siteLocationsQuery.isError ? (
+        <div
+          data-testid="station-map-placeholder"
+          className="flex h-96 items-center justify-center"
+        >
+          <ErrorState
+            onRetry={() => {
+              void siteLocationsQuery.refetch();
+            }}
+          />
+        </div>
+      ) : (
+        <div ref={mapRef} className="h-96 w-full rounded-md border" />
+      )}
+    </ChartCard>
   );
 }

@@ -28,6 +28,7 @@ interface RefreshButtonProps {
   compact?: boolean;
   /** Layout classes only (width, placement), never size or colors. */
   className?: string;
+  testId?: string | undefined;
 }
 
 /**
@@ -44,6 +45,7 @@ export function RefreshButton({
   size,
   compact = false,
   className,
+  testId,
   type = 'button',
 }: RefreshButtonProps): React.JSX.Element {
   return (
@@ -55,6 +57,7 @@ export function RefreshButton({
       disabled={disabled === true || isPending === true || pending}
       onClick={onClick}
       title={title ?? (compact ? label : undefined)}
+      data-testid={testId}
     >
       <ButtonPendingLabel pending={pending}>
         <span className="flex items-center gap-1.5">

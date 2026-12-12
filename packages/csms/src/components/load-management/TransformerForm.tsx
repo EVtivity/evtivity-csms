@@ -13,10 +13,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SaveButton } from '@/components/save-button';
 import { api } from '@/lib/api';
@@ -45,6 +43,9 @@ import {
 } from './load-management-types';
 import { FormulaLabel } from './FormulaLabel';
 import { safetyMarginHint, transformerCapacityFormula } from './infrastructure-formulas';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const CUSTOM = 'custom';
 const UNRATED = '';
@@ -208,8 +209,8 @@ export function TransformerForm({
     return null;
   }
 
-  function invalidClass(field: string): string {
-    return fieldError(field) != null || serverField === field ? 'border-destructive' : '';
+  function isInvalid(field: string): boolean {
+    return fieldError(field) != null || serverField === field;
   }
 
   function handleSubmit(e: React.SyntheticEvent): void {
@@ -256,7 +257,7 @@ export function TransformerForm({
                   onChange={(e) => {
                     changeKind(e.target.value as TransformerKind);
                   }}
-                  className={invalidClass('kind')}
+                  invalid={isInvalid('kind')}
                 >
                   <option value="service">{t('loadManagement.kindService')}</option>
                   <option value="step_down">{t('loadManagement.kindStepDown')}</option>
@@ -274,7 +275,7 @@ export function TransformerForm({
                   onChange={(e) => {
                     setKvaChoice(e.target.value);
                   }}
-                  className={invalidClass('ratedKva')}
+                  invalid={isInvalid('ratedKva')}
                 >
                   <option value={UNRATED}>{t('loadManagement.ratedKvaUnknown')}</option>
                   {standardKvaRatings(kind).map((kva) => (
@@ -289,17 +290,20 @@ export function TransformerForm({
                     id="transformer-custom-kva"
                     value={customKva}
                     onChange={setCustomKva}
-                    className={invalidClass('ratedKva')}
+                    invalid={isInvalid('ratedKva')}
                   />
                 )}
                 {fieldError('ratedKva') != null && (
-                  <p className="text-sm text-destructive">{fieldError('ratedKva')}</p>
+                  <FieldError>{fieldError('ratedKva')}</FieldError>
                 )}
               </div>
             </div>
 
-            <div className="grid gap-2">
-              <Label htmlFor="transformer-name">{t('loadManagement.transformerName')}</Label>
+            <FormField
+              id="transformer-name"
+              label={t('loadManagement.transformerName')}
+              error={fieldError('name') != null ? fieldError('name') : undefined}
+            >
               <Input
                 id="transformer-name"
                 value={name}
@@ -307,16 +311,12 @@ export function TransformerForm({
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={invalidClass('name')}
+                invalid={isInvalid('name')}
               />
-              {fieldError('name') != null && (
-                <p className="text-sm text-destructive">{fieldError('name')}</p>
-              )}
-            </div>
+            </FormField>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <Label htmlFor="transformer-phases">{t('loadManagement.phases')}</Label>
+              <FormField id="transformer-phases" label={t('loadManagement.phases')}>
                 <Select
                   id="transformer-phases"
                   value={phases}
@@ -330,7 +330,7 @@ export function TransformerForm({
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
               <div className="grid gap-2">
                 <FieldLabel
                   htmlFor="transformer-voltage"
@@ -343,7 +343,7 @@ export function TransformerForm({
                   onChange={(e) => {
                     setVoltage(e.target.value);
                   }}
-                  className={invalidClass('secondaryVoltageV')}
+                  invalid={isInvalid('secondaryVoltageV')}
                 >
                   <option value="">{t('loadManagement.voltageUnknown')}</option>
                   {PANEL_VOLTAGES.map((v) => (
@@ -353,7 +353,7 @@ export function TransformerForm({
                   ))}
                 </Select>
                 {fieldError('secondaryVoltageV') != null && (
-                  <p className="text-sm text-destructive">{fieldError('secondaryVoltageV')}</p>
+                  <FieldError>{fieldError('secondaryVoltageV')}</FieldError>
                 )}
               </div>
             </div>
@@ -370,10 +370,10 @@ export function TransformerForm({
                   value={powerFactor}
                   onChange={setPowerFactor}
                   decimalScale={2}
-                  className={invalidClass('powerFactor')}
+                  invalid={isInvalid('powerFactor')}
                 />
                 {fieldError('powerFactor') != null && (
-                  <p className="text-sm text-destructive">{fieldError('powerFactor')}</p>
+                  <FieldError>{fieldError('powerFactor')}</FieldError>
                 )}
               </div>
               <div className="grid gap-2">
@@ -390,10 +390,10 @@ export function TransformerForm({
                   onChange={(e) => {
                     setLoadingLimit(e.target.value);
                   }}
-                  className={invalidClass('loadingLimitPercent')}
+                  invalid={isInvalid('loadingLimitPercent')}
                 />
                 {fieldError('loadingLimitPercent') != null && (
-                  <p className="text-sm text-destructive">{fieldError('loadingLimitPercent')}</p>
+                  <FieldError>{fieldError('loadingLimitPercent')}</FieldError>
                 )}
               </div>
             </div>
@@ -412,10 +412,10 @@ export function TransformerForm({
                 id="transformer-safety-margin"
                 value={safetyMargin}
                 onChange={setSafetyMargin}
-                className={invalidClass('safetyMarginKw')}
+                invalid={isInvalid('safetyMarginKw')}
               />
               {fieldError('safetyMarginKw') != null && (
-                <p className="text-sm text-destructive">{fieldError('safetyMarginKw')}</p>
+                <FieldError>{fieldError('safetyMarginKw')}</FieldError>
               )}
             </div>
 
@@ -432,7 +432,7 @@ export function TransformerForm({
                   onChange={(e) => {
                     setFedFromPanelId(e.target.value);
                   }}
-                  className={invalidClass('fedFromPanelId')}
+                  invalid={isInvalid('fedFromPanelId')}
                 >
                   <option value="">{t('loadManagement.selectPanel')}</option>
                   {panelOptions.map((p) => (
@@ -442,7 +442,7 @@ export function TransformerForm({
                   ))}
                 </Select>
                 {fieldError('fedFromPanelId') != null && (
-                  <p className="text-sm text-destructive">{fieldError('fedFromPanelId')}</p>
+                  <FieldError>{fieldError('fedFromPanelId')}</FieldError>
                 )}
               </div>
             )}
@@ -476,15 +476,11 @@ export function TransformerForm({
           </DialogBody>
 
           {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}
-            </p>
+            <SaveError>{getErrorMessage(mutation.error, t, 'loadManagement.saveFailed')}</SaveError>
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
+            <CancelButton onClick={onClose} />
             <SaveButton isPending={mutation.isPending} />
           </DialogFooter>
         </DialogForm>

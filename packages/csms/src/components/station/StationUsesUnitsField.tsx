@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Label } from '@/components/ui/label';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 
 /**
  * The Uses Station Units checkbox of the New Station page and the station edit
@@ -22,20 +21,16 @@ export function StationUsesUnitsField({
   const { t } = useTranslation();
   return (
     <div className="space-y-1">
-      <div className="flex items-center gap-2">
-        <Checkbox
-          id={id}
-          checked={checked}
-          onChange={(e) => {
-            onCheckedChange(e.target.checked);
-          }}
-          aria-describedby={`${id}-help`}
-        />
-        <Label htmlFor={id}>{t('stations.usesUnits')}</Label>
-      </div>
-      <p id={`${id}-help`} className="text-xs text-muted-foreground">
-        {t('stations.usesUnitsHelp')}
-      </p>
+      <CheckboxField
+        id={id}
+        label={t('stations.usesUnits')}
+        help={t('stations.usesUnitsHelp')}
+        helpId={`${id}-help`}
+        checked={checked}
+        onChange={(e) => {
+          onCheckedChange(e.target.checked);
+        }}
+      />
     </div>
   );
 }

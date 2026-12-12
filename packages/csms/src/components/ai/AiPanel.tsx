@@ -4,12 +4,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { History, Plus, Send, Sparkles, Square, Upload, X } from 'lucide-react';
+import { Send, Sparkles, Square, Upload } from 'lucide-react';
 import type { AiStreamEvent } from '@evtivity/lib/ai-stream';
 import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { Button } from '@/components/ui/button';
 import { useEscapeLayer } from '@/components/ui/escape-layer';
-import { Spinner } from '@/components/ui/spinner';
 import { api, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -39,6 +38,11 @@ import { AiUsageNotices } from './usage/AiUsageNotices';
 import { AI_MY_USAGE_KEY } from './usage/usage-api';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { Textarea } from '@/components/ui/textarea';
+import { AddIconButton } from '@/components/add-icon-button';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { HistoryIconButton } from '@/components/history-icon-button';
+import { LoadingState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
 
 const conversationPath = (id: string): string =>
   `/v1/assistant/conversations/${encodeURIComponent(id)}`;
@@ -408,41 +412,20 @@ export function AiPanel({ onClose }: AiPanelProps): React.JSX.Element {
         <h2 id="ai-panel-title" className="flex-1 text-base font-semibold">
           {t('ai.title')}
         </h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={historyToggleLabel}
-          aria-pressed={view === 'history'}
+        <HistoryIconButton
+          title={historyToggleLabel}
+          pressed={view === 'history'}
           onClick={() => {
             setView((v) => (v === 'history' ? 'chat' : 'history'));
           }}
-        >
-          <History className="h-4 w-4" />
-        </Button>
-        {canWrite && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t('ai.newChat')}
-            disabled={busy}
-            onClick={newChat}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t('common.close')}
+        />
+        {canWrite && <AddIconButton title={t('ai.newChat')} disabled={busy} onClick={newChat} />}
+        <CloseIconButton
+          title={t('common.close')}
           onClick={() => {
             onClose();
           }}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        />
       </div>
 
       {view === 'history' ? (
@@ -468,11 +451,7 @@ export function AiPanel({ onClose }: AiPanelProps): React.JSX.Element {
             aria-label={t('ai.messages')}
             className="relative min-h-0 flex-1 overflow-y-auto p-4"
           >
-            {loadingConversation && (
-              <div className="flex justify-center p-6">
-                <Spinner className="h-5 w-5" />
-              </div>
-            )}
+            {loadingConversation && <LoadingState />}
             <AiUsageNotices className="mb-3" />
             {context != null && !loadingConversation && <ExplainContextCard context={context} />}
             {showEmpty && context == null && (
@@ -501,9 +480,9 @@ export function AiPanel({ onClose }: AiPanelProps): React.JSX.Element {
               }}
             />
             {panelError != null && (
-              <p role="alert" className="mt-3 text-sm text-destructive">
+              <SaveError className="mt-3">
                 {getErrorMessage(panelError, t, 'ai.errors.generic')}
-              </p>
+              </SaveError>
             )}
             <div ref={endRef} />
           </div>

@@ -10,7 +10,8 @@ interface RefundButtonProps {
   label: string;
   onClick: () => void;
   disabled?: boolean;
-  size?: 'default' | 'sm' | 'lg' | 'icon';
+  /** `header` in a detail page header, next to the Prev and Next buttons. */
+  size?: 'default' | 'sm' | 'lg' | 'icon' | 'header';
 }
 
 export function RefundButton({

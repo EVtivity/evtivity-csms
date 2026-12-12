@@ -29,4 +29,31 @@ const Radio = React.forwardRef<HTMLInputElement, RadioProps>(
 );
 Radio.displayName = 'Radio';
 
-export { Radio };
+export interface RadioCardProps extends Omit<RadioProps, 'children'> {
+  /** The choice text and any icon or badge beside it. */
+  children: React.ReactNode;
+  /** Classes for the bordered row (spacing only). */
+  cardClassName?: string | undefined;
+}
+
+/**
+ * One choice of a list of cards (a payment method, a vehicle): a bordered row that
+ * is the label of its radio button, highlighted while checked.
+ */
+const RadioCard = React.forwardRef<HTMLInputElement, RadioCardProps>(
+  ({ children, cardClassName, checked, ...props }, ref) => (
+    <label
+      className={cn(
+        'flex cursor-pointer items-center gap-3 rounded-md border p-3 transition-colors',
+        checked === true ? 'border-primary bg-primary/5' : 'border-border hover:bg-accent/50',
+        cardClassName,
+      )}
+    >
+      <Radio ref={ref} checked={checked} {...props} />
+      {children}
+    </label>
+  ),
+);
+RadioCard.displayName = 'RadioCard';
+
+export { Radio, RadioCard };

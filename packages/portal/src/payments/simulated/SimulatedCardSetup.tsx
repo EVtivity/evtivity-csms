@@ -10,6 +10,8 @@ import { challengeMethodId, readTestCards, refusedMessage } from './cards';
 import { SimulatedChallenge, type ChallengeOutcome } from './SimulatedChallenge';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { TestCardSelect, TestModeNotice } from './TestCardSelect';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 /** Card setup of the test provider: pick a test card, answer its challenge if it has one. */
 export function SimulatedCardSetup({
@@ -70,13 +72,13 @@ export function SimulatedCardSetup({
   }
 
   if (cards.length === 0) {
-    return <p className="text-sm text-destructive">{t('payments.cardSetupFailed')}</p>;
+    return <FieldError>{t('payments.cardSetupFailed')}</FieldError>;
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <TestModeNotice />
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+      {error !== '' && <SaveError>{error}</SaveError>}
       {challenge != null ? (
         <SimulatedChallenge busy={loading} onResolve={handleChallenge} />
       ) : (
@@ -94,15 +96,11 @@ export function SimulatedCardSetup({
             <ButtonPendingLabel pending={loading}>{t('payments.saveCard')}</ButtonPendingLabel>
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          className={challenge == null ? undefined : 'flex-1'}
+        <CancelButton
+          {...(challenge == null ? {} : { className: 'flex-1' })}
           onClick={onCancel}
           disabled={loading}
-        >
-          {t('common.cancel')}
-        </Button>
+        />
       </div>
     </form>
   );

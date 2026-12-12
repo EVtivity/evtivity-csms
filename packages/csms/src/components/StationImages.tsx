@@ -4,12 +4,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Trash2, ImageIcon, X, Star } from 'lucide-react';
+import { ImageIcon, Star } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { UploadButton } from '@/components/upload-button';
 import { MakeDefaultButton } from '@/components/make-default-button';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Toggle } from '@/components/ui/toggle';
@@ -21,6 +20,12 @@ import { FileViewerDialog, type ViewerFile } from '@/components/FileViewerDialog
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { ProgressLine } from '@/components/ui/progress-line';
+import { EmptyState } from '@/components/ui/content-state';
+import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
+import { RemovableChip } from '@/components/ui/removable-chip';
+import { FormField } from '@/components/ui/form-field';
 
 interface StationImage {
   id: number;
@@ -303,24 +308,22 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   if (images.length === 0 && !uploading) {
     return (
       <TabPanel title={t('stations.images')}>
-        <div className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-border py-12 gap-4">
-          <ImageIcon className="h-12 w-12 text-muted-foreground" />
-          <div className="text-center">
-            <p className="text-sm font-medium">{t('stations.noImages')}</p>
-            <p className="text-xs text-muted-foreground mt-1">
-              {t('stations.noImagesDescription')}
-            </p>
-          </div>
-          <UploadButton
-            variant="default"
-            label={t('stations.uploadImages')}
-            onClick={() => {
-              storage.guard(() => {
-                fileInputRef.current?.click();
-              });
-            }}
-          />
-        </div>
+        <EmptyState
+          icon={ImageIcon}
+          title={t('stations.noImages')}
+          description={t('stations.noImagesDescription')}
+          action={
+            <UploadButton
+              variant="default"
+              label={t('stations.uploadImages')}
+              onClick={() => {
+                storage.guard(() => {
+                  fileInputRef.current?.click();
+                });
+              }}
+            />
+          }
+        />
         <input
           ref={fileInputRef}
           type="file"
@@ -345,13 +348,12 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
       actions={
         <div className="flex items-center gap-2">
           {uploading && uploadProgress != null && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Spinner className="h-4 w-4" />
+            <ProgressLine>
               {t('stations.uploading', {
                 current: uploadProgress.current,
                 total: uploadProgress.total,
               })}
-            </div>
+            </ProgressLine>
           )}
           <UploadButton
             variant="default"
@@ -393,30 +395,19 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
           {/* Navigation arrows */}
           {images.length > 1 && (
             <>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="absolute left-2 top-1/2 -translate-y-1/2 bg-background/80 hover:bg-background"
-                disabled={selectedIndex === 0}
-                onClick={() => {
+              <PrevNextButtons
+                variant="overlay"
+                prevLabel={t('common.prev')}
+                nextLabel={t('common.next')}
+                prevDisabled={selectedIndex === 0}
+                nextDisabled={selectedIndex === images.length - 1}
+                onPrev={() => {
                   setSelectedIndex((i) => i - 1);
                 }}
-                aria-label={t('common.prev')}
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="absolute right-2 top-1/2 -translate-y-1/2 bg-background/80 hover:bg-background"
-                disabled={selectedIndex === images.length - 1}
-                onClick={() => {
+                onNext={() => {
                   setSelectedIndex((i) => i + 1);
                 }}
-                aria-label={t('common.next')}
-              >
-                <ChevronRight className="h-5 w-5" />
-              </Button>
+              />
             </>
           )}
         </div>
@@ -458,8 +449,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
       {selectedImage != null && (
         <div className="grid gap-4">
           {/* Caption */}
-          <div className="grid gap-2">
-            <Label htmlFor="img-caption">{t('stations.caption')}</Label>
+          <FormField id="img-caption" label={t('stations.caption')}>
             <Input
               id="img-caption"
               value={captionValue}
@@ -469,26 +459,21 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
               onBlur={handleCaptionBlur}
               placeholder={t('stations.captionPlaceholder')}
             />
-          </div>
+          </FormField>
 
           {/* Tags */}
-          <div className="grid gap-2">
-            <Label htmlFor="img-tags">{t('stations.tags')}</Label>
+          <FormField id="img-tags" label={t('stations.tags')} as="custom">
             <div className="flex flex-wrap gap-1.5">
               {selectedImage.tags.map((tag) => (
-                <Badge key={tag} variant="secondary" className="gap-1">
+                <RemovableChip
+                  key={tag}
+                  removeLabel={t('stations.removeTag', { tag })}
+                  onRemove={() => {
+                    handleRemoveTag(tag);
+                  }}
+                >
                   {tag}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleRemoveTag(tag);
-                    }}
-                    className="ml-0.5 hover:text-destructive"
-                    aria-label={t('stations.removeTag', { tag })}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </Badge>
+                </RemovableChip>
               ))}
             </div>
             <Input
@@ -505,7 +490,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
               }}
               placeholder={t('stations.tagPlaceholder')}
             />
-          </div>
+          </FormField>
 
           {/* Driver visible toggle */}
           <div className="flex items-center gap-3">
@@ -526,17 +511,13 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
             ) : (
               <MakeDefaultButton label={t('stations.setAsMain')} onClick={handleSetMain} />
             )}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="ml-auto text-destructive hover:text-destructive"
+            <RemoveIconButton
+              title={t('stations.deleteImage')}
+              className="ml-auto"
               onClick={() => {
                 setDeleteTarget(selectedImage);
               }}
-              aria-label={t('stations.deleteImage')}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
+            />
           </div>
         </div>
       )}

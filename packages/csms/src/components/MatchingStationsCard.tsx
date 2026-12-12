@@ -4,7 +4,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
@@ -12,6 +11,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSortOrder } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 
 interface MatchingStation {
   id: string;
@@ -170,9 +170,7 @@ export function MatchingStationsCard({
                     <TableCell className="text-xs">{station.firmwareVersion ?? 'n/a'}</TableCell>
                   )}
                   <TableCell>
-                    <Badge variant={station.isOnline ? 'success' : 'destructive'}>
-                      {station.isOnline ? t('status.online') : t('status.offline')}
-                    </Badge>
+                    <StationOnlineBadge isOnline={station.isOnline === true} />
                   </TableCell>
                 </TableRow>
               ))}

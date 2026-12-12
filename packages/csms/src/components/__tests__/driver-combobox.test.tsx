@@ -4,8 +4,9 @@
 // The driver picker shows its pick like the station picker: a read-only field
 // with an X that clears it, named by its Label.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -17,7 +18,20 @@ import { DriverCombobox } from '@/components/driver-combobox';
 import { StationCombobox } from '@/components/station-combobox';
 import { Label } from '@/components/ui/label';
 
-afterEach(cleanup);
+// The pickers read through TanStack Query, so each render gets its own client.
+function render(node: React.ReactElement): ReturnType<typeof rtlRender> {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>);
+}
+
+beforeEach(() => {
+  get.mockResolvedValue({ data: [], total: 0 });
+});
+
+afterEach(() => {
+  cleanup();
+  get.mockReset();
+});
 
 describe('DriverCombobox', () => {
   it('shows the picked driver in a read-only field named by its Label', () => {

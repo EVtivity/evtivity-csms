@@ -51,11 +51,11 @@ const TOKENS: Token[] = [
   },
 ];
 
-function renderTable(): void {
+function renderTable(tokens: Token[] = TOKENS): void {
   render(
     <MemoryRouter>
       <TokensTable
-        tokens={TOKENS}
+        tokens={tokens}
         page={1}
         totalPages={1}
         onPageChange={() => undefined}
@@ -107,5 +107,19 @@ describe('TokensTable', () => {
     const link = within(fleetCard).getByRole('link', { name: 'Acme Vans' });
     expect(link.getAttribute('href')).toBe('/fleets/flt_internal_1');
     expect(document.body.textContent).not.toContain('flt_internal_1');
+  });
+
+  // Without drivers:read the API sends the driver id with null names.
+  it('shows an assigned driver without a name as an unnamed driver, not as unassigned', () => {
+    const [assigned, fleetCard] = TOKENS;
+    if (assigned == null || fleetCard == null) throw new Error('fixture missing');
+    renderTable([{ ...assigned, driverFirstName: null, driverLastName: null }, fleetCard]);
+    const first = screen.getByTestId('token-row-tok_internal_1');
+    expect(within(first).getByTestId('token-driver-unnamed').textContent).toBe(
+      'common.unnamedDriver',
+    );
+    expect(within(first).queryByText('tokens.unassigned')).toBeNull();
+    expect(within(first).queryByRole('link', { name: /drv_1/ })).toBeNull();
+    expect(document.body.textContent).not.toContain('drv_1');
   });
 });

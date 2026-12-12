@@ -8,9 +8,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { EditButton } from '@/components/edit-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { api } from '@/lib/api';
@@ -29,6 +28,9 @@ import {
   phoneChangeNeedsProof,
   type PhoneChangeExtras,
 } from './PhoneChangeProof';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** A phone number as the API compares it: trimmed, empty is none. */
 function comparablePhone(phone: string | null | undefined): string | null {
@@ -146,10 +148,11 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>{t('profile.personalInfo')}</CardTitle>
-        {!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        title={t('profile.personalInfo')}
+        actions={!editing && <EditButton label={t('common.edit')} onClick={startEdit} />}
+      />
       <CardContent className="space-y-4">
         <AvatarField
           avatar={user.avatar}
@@ -160,10 +163,7 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
         {editing ? (
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-firstName" className="leading-6">
-                  {t('users.firstName')}
-                </Label>
+              <FormField id="edit-firstName" label={t('users.firstName')}>
                 <Input
                   id="edit-firstName"
                   value={firstName}
@@ -171,11 +171,8 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
                     setFirstName(e.target.value);
                   }}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-lastName" className="leading-6">
-                  {t('users.lastName')}
-                </Label>
+              </FormField>
+              <FormField id="edit-lastName" label={t('users.lastName')}>
                 <Input
                   id="edit-lastName"
                   value={lastName}
@@ -183,12 +180,9 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
                     setLastName(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-phone" className="leading-6">
-                {t('users.phone')}
-              </Label>
+            <FormField id="edit-phone" label={t('users.phone')} as="custom">
               <Input
                 id="edit-phone"
                 type="tel"
@@ -207,22 +201,16 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
                   showMissing={hasSubmitted}
                 />
               )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-language" className="leading-6">
-                  {t('profile.language')}
-                </Label>
+              <FormField id="edit-language" label={t('profile.language')}>
                 <LanguageSelect
                   id="edit-language"
                   value={editLanguage}
                   onChange={setEditLanguage}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-timezone" className="leading-6">
-                  {t('profile.timezone')}
-                </Label>
+              </FormField>
+              <FormField id="edit-timezone" label={t('profile.timezone')}>
                 <Select
                   id="edit-timezone"
                   value={editTimezone}
@@ -236,12 +224,12 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
                     </option>
                   ))}
                 </Select>
-              </div>
+              </FormField>
             </div>
             {updateMutation.isError && (
-              <p className="text-sm text-destructive" role="alert">
+              <SaveError>
                 {getErrorMessage(updateMutation.error, t, 'profile.profileUpdateFailed')}
-              </p>
+              </SaveError>
             )}
             <div className="flex justify-end gap-2">
               <CancelButton
@@ -253,58 +241,33 @@ export function ProfilePersonalInfo({ user }: ProfilePersonalInfoProps): React.J
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('common.name')}</dt>
-              <dd className="font-medium">{displayName}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.email')}</dt>
-              <dd className="font-medium">{user.email}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('users.phone')}</dt>
-              <dd className="font-medium">{user.phone ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('users.role')}</dt>
-              <dd>
-                <Badge variant="outline">
-                  {user.role?.name != null ? roleLabel(user.role.name, t) : '-'}
-                </Badge>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.status')}</dt>
-              <dd>
-                <Badge variant={user.isActive ? 'default' : 'secondary'}>
-                  {user.isActive ? t('common.active') : t('common.inactive')}
-                </Badge>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('profile.language')}</dt>
-              <dd className="font-medium">
-                {LANGUAGES.find((o) => o.code === user.language)?.label ?? user.language}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('profile.timezone')}</dt>
-              <dd className="font-medium">
-                {TIMEZONE_OPTIONS.find((o) => o.value === user.timezone)?.label ?? user.timezone}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('users.lastLogin')}</dt>
-              <dd className="font-medium">
-                {user.lastLoginAt != null ? formatDateTime(user.lastLoginAt, LOCAL_TZ) : '-'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(user.createdAt, LOCAL_TZ)}</dd>
-            </div>
-          </dl>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('common.name')}>{displayName}</DescriptionItem>
+            <DescriptionItem label={t('common.email')}>{user.email}</DescriptionItem>
+            <DescriptionItem label={t('users.phone')}>{user.phone ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('users.role')} valueClassName="font-normal">
+              <Badge variant="outline">
+                {user.role?.name != null ? roleLabel(user.role.name, t) : '-'}
+              </Badge>
+            </DescriptionItem>
+            <DescriptionItem label={t('common.status')} valueClassName="font-normal">
+              <Badge variant={user.isActive ? 'default' : 'secondary'}>
+                {user.isActive ? t('common.active') : t('common.inactive')}
+              </Badge>
+            </DescriptionItem>
+            <DescriptionItem label={t('profile.language')}>
+              {LANGUAGES.find((o) => o.code === user.language)?.label ?? user.language}
+            </DescriptionItem>
+            <DescriptionItem label={t('profile.timezone')}>
+              {TIMEZONE_OPTIONS.find((o) => o.value === user.timezone)?.label ?? user.timezone}
+            </DescriptionItem>
+            <DescriptionItem label={t('users.lastLogin')}>
+              {user.lastLoginAt != null ? formatDateTime(user.lastLoginAt, LOCAL_TZ) : '-'}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(user.createdAt, LOCAL_TZ)}
+            </DescriptionItem>
+          </DescriptionList>
         )}
       </CardContent>
     </Card>

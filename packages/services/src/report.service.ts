@@ -13,8 +13,18 @@ import {
 } from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
 import { isUiLanguage, type UiLanguage } from '@evtivity/lib/languages';
-import { ReportGeneratorRegistry, REPORT_FORMATS } from './report-registry.js';
-import type { ReportColumnAccess, ReportFormat, ReportGeneratorResult } from './report-registry.js';
+import {
+  ReportGeneratorRegistry,
+  STATION_REPORT_UI_FILTERS,
+  TABLE_REPORT_FORMATS,
+} from './report-registry.js';
+import type {
+  ReportColumnAccess,
+  ReportFormat,
+  ReportGeneratorContext,
+  ReportGeneratorResult,
+  ReportUiFilter,
+} from './report-registry.js';
 import type { ReportSiteScope } from './report-scope.js';
 import type { ReportAuditActor } from './report-audit.js';
 import { generateNeviReport, neviFiltersError } from './report-generators/nevi-report.js';
@@ -27,6 +37,22 @@ import { generateStationHealthReport } from './report-generators/station-health-
 import { generateSustainabilityReport } from './report-generators/sustainability-report.js';
 import { generateDriverActivityReport } from './report-generators/driver-activity-report.js';
 import { generateTariffUsageReport } from './report-generators/tariff-usage-report.js';
+import {
+  generateInvoicesReport,
+  generateOutstandingInvoicesReport,
+} from './report-generators/invoices-report.js';
+import {
+  generateInvoiceRevenueReport,
+  revenueFiltersError,
+} from './report-generators/invoice-revenue-report.js';
+import { generateInvoiceTaxReport } from './report-generators/invoice-tax-report.js';
+import {
+  generateInvoicePdfsReport,
+  invoicePdfsVolumeError,
+} from './report-generators/invoice-pdfs-report.js';
+import { generateReceivedPaymentsReport } from './report-generators/received-payments-report.js';
+import { generateRefundsReport } from './report-generators/refunds-report.js';
+import { financeFiltersError } from './report-generators/finance-filters.js';
 
 const log = createLogger('reports');
 
@@ -103,6 +129,13 @@ export const REPORT_TYPES = [
   'sustainability',
   'driverActivity',
   'tariffUsage',
+  'invoices',
+  'outstandingInvoices',
+  'invoiceRevenue',
+  'invoiceTax',
+  'invoicePdfs',
+  'receivedPayments',
+  'refunds',
 ] as const;
 
 export type ReportType = (typeof REPORT_TYPES)[number];
@@ -115,6 +148,8 @@ export const reportGenerators = new ReportGeneratorRegistry();
 // Registration order is the order the CSMS lists the types in.
 // Revenue needs payments:read, driver activity (names, emails, spend)
 // drivers:read and tariff usage (the pricing setup) pricing:read on top of reports:*.
+// A role whose ceiling holds no station data (the Finance Manager) gets none of these
+// (STATION_DATA_REPORT_TYPES, reportTypeWithinCeilings in @evtivity/lib).
 for (const [type, generate, requiredPermissions] of [
   ['revenue', generateRevenueReport, ['payments:read']],
   ['utilization', generateUtilizationReport, []],
@@ -128,11 +163,62 @@ for (const [type, generate, requiredPermissions] of [
   reportGenerators.register({
     type,
     generate,
-    formats: REPORT_FORMATS,
+    formats: TABLE_REPORT_FORMATS,
     generateFromUi: true,
     requiredPermissions,
+    uiFilters: STATION_REPORT_UI_FILTERS,
   });
 }
+
+// The finance exports (GitHub discussion 80): company-wide money, so all-site requesters
+// only. Invoice content needs invoices:read, ledger and refund data payments:read.
+const FINANCE_LIST_FORMATS = ['csv', 'xlsx'] as const satisfies readonly ReportFormat[];
+const INVOICE_LIST_FILTERS = [
+  'periodBasis',
+  'status',
+  'recipientType',
+  'paymentMethod',
+] as const satisfies readonly ReportUiFilter[];
+for (const [type, generate, requiredPermissions, uiFilters] of [
+  ['invoices', generateInvoicesReport, ['invoices:read'], INVOICE_LIST_FILTERS],
+  [
+    'outstandingInvoices',
+    generateOutstandingInvoicesReport,
+    ['invoices:read'],
+    ['periodBasis', 'recipientType', 'paymentMethod'],
+  ],
+  ['invoiceRevenue', generateInvoiceRevenueReport, ['invoices:read'], ['groupBy']],
+  ['invoiceTax', generateInvoiceTaxReport, ['invoices:read'], ['periodBasis', 'recipientType']],
+  ['receivedPayments', generateReceivedPaymentsReport, ['payments:read'], ['paymentMethod']],
+  ['refunds', generateRefundsReport, ['payments:read'], ['refundSource']],
+] as const) {
+  const accepted: readonly ReportUiFilter[] = uiFilters;
+  reportGenerators.register({
+    type,
+    generate,
+    formats: FINANCE_LIST_FORMATS,
+    generateFromUi: true,
+    requiredPermissions,
+    allSites: true,
+    uiFilters: accepted,
+    validateFilters: (filters) =>
+      financeFiltersError(filters, accepted) ??
+      (type === 'invoiceRevenue' ? revenueFiltersError(filters) : null),
+  });
+}
+reportGenerators.register({
+  type: 'invoicePdfs',
+  generate: generateInvoicePdfsReport,
+  formats: ['zip'],
+  generateFromUi: true,
+  requiredPermissions: ['invoices:read'],
+  allSites: true,
+  // A ZIP of up to 2000 PDFs is too large for an email attachment: on demand only.
+  schedulable: false,
+  uiFilters: INVOICE_LIST_FILTERS,
+  validateFilters: (filters) => financeFiltersError(filters, INVOICE_LIST_FILTERS),
+  volumeError: invoicePdfsVolumeError,
+});
 
 /** The permissions a report type needs on top of reports:* (none for an unknown type). */
 export function reportRequiredPermissions(reportType: string): readonly string[] {
@@ -149,21 +235,47 @@ reportGenerators.register({
   // The EV-ChART template is fixed (no column can be left out) and holds the
   // payment method and the station cost tabs: payments:read.
   requiredPermissions: ['payments:read'],
+  uiFilters: STATION_REPORT_UI_FILTERS,
 });
+
+/** Whether a report type holds company-wide money, so only all-site requesters may run it. */
+export function reportCoversAllSites(reportType: string): boolean {
+  return reportGenerators.get(reportType)?.allSites === true;
+}
+
+/** Whether a schedule may run the report type (false for an unknown type). */
+export function reportSchedulable(reportType: string): boolean {
+  const descriptor = reportGenerators.get(reportType);
+  return descriptor != null && descriptor.schedulable !== false;
+}
+
+/** Why the report would be too large for one file, or null when it fits. */
+export async function reportVolumeError(
+  reportType: string,
+  filters: Record<string, unknown>,
+): Promise<string | null> {
+  return (await reportGenerators.get(reportType)?.volumeError?.(filters)) ?? null;
+}
 
 export interface ReportTypeInfo {
   type: string;
   formats: readonly ReportFormat[];
   generateFromUi: boolean;
+  schedulable: boolean;
+  filters: readonly ReportUiFilter[];
 }
 
 /** The registered report types, for the CSMS report pages. */
 export function listReportTypes(): ReportTypeInfo[] {
-  return reportGenerators.list().map(({ type, formats, generateFromUi }) => ({
-    type,
-    formats,
-    generateFromUi,
-  }));
+  return reportGenerators
+    .list()
+    .map(({ type, formats, generateFromUi, schedulable, uiFilters }) => ({
+      type,
+      formats,
+      generateFromUi,
+      schedulable: schedulable !== false,
+      filters: uiFilters ?? STATION_REPORT_UI_FILTERS,
+    }));
 }
 
 /** Why the filters cannot produce this report type, or null when they can. */
@@ -277,12 +389,13 @@ export async function renderReport(
   language: UiLanguage,
   siteIds: ReportSiteScope,
   access: ReportColumnAccess,
+  context: ReportGeneratorContext = {},
 ): Promise<ReportGeneratorResult> {
   const descriptor = reportGenerators.get(reportType);
   if (descriptor == null) {
     throw new Error(`No generator registered for report type: ${reportType}`);
   }
-  return descriptor.generate(filters, format, language, siteIds, access);
+  return descriptor.generate(filters, format, language, siteIds, access, context);
 }
 
 /**
@@ -366,7 +479,10 @@ export async function queueReport(
  * The final status is written only while the report is still generating, so a
  * report the sweep timed out stays failed.
  */
-export async function generateReport(reportId: string): Promise<void> {
+export async function generateReport(
+  reportId: string,
+  context: ReportGeneratorContext = {},
+): Promise<void> {
   const [report] = await db
     .update(reports)
     .set({ status: 'generating' })
@@ -410,10 +526,14 @@ export async function generateReport(reportId: string): Promise<void> {
     // The report covers the sites stored with it (null: all sites), with the
     // columns stored with it: those the generating request (an API key's
     // scope included, the schedule owner for a scheduled run) may see.
-    const result = await generator(filters, report.format, language, report.siteScope, {
-      driverData: report.includesDriverData,
-      money: report.includesMoney,
-    });
+    const result = await generator(
+      filters,
+      report.format,
+      language,
+      report.siteScope,
+      { driverData: report.includesDriverData, money: report.includesMoney },
+      context,
+    );
 
     await db
       .update(reports)

@@ -7,12 +7,13 @@ import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { CreateButton } from '@/components/create-button';
 import { CancelButton } from '@/components/cancel-button';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { getErrorMessage } from '@/lib/error-message';
 import type { CardSetupProps, SetupStepResult } from '../types';
 import { challengeMethodId, readTestCards, refusedMessage, testCardLabel } from './cards';
 import { SimulatedChallenge, type ChallengeOutcome } from './SimulatedChallenge';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * Card setup of the test provider: pick one of the allowlisted test cards (no free
@@ -78,7 +79,7 @@ export function SimulatedCardSetup({
   if (cards.length === 0) {
     return (
       <div className="space-y-4">
-        <p className="text-sm text-destructive">{t('payments.setupFailed')}</p>
+        <FieldError>{t('payments.setupFailed')}</FieldError>
         <div className="flex justify-end">
           <CancelButton onClick={onCancel} />
         </div>
@@ -95,8 +96,7 @@ export function SimulatedCardSetup({
       {challenge != null ? (
         <SimulatedChallenge busy={loading} onResolve={handleChallenge} />
       ) : (
-        <div className="space-y-2">
-          <Label htmlFor="simulated-test-card">{t('paymentProviders.simulated.testCard')}</Label>
+        <FormField id="simulated-test-card" label={t('paymentProviders.simulated.testCard')}>
           <Select
             id="simulated-test-card"
             value={testCard}
@@ -111,9 +111,9 @@ export function SimulatedCardSetup({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       )}
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
+      {error != null && <FieldError>{error}</FieldError>}
       <div className="flex justify-end gap-2">
         {challenge == null && (
           <CreateButton

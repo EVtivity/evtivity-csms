@@ -1,7 +1,6 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Checkbox } from '@/components/ui/checkbox';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +13,6 @@ import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { CopyableId } from '@/components/copyable-id';
 import { TokenStatusBadge } from '@/components/token/TokenStatusBadge';
@@ -37,6 +35,10 @@ import {
   parseSessionsAtOnceInput,
 } from '@/components/token/TokenSessionsAtOnceField';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface TokenData {
   id: string;
@@ -79,7 +81,10 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
   // A fleet card changes only with fleetCards:write and access to every site.
   const canWriteFleetCards = useHasPermission('fleetCards:write');
   const allSites = useHasAllSiteAccess();
-  const cardWritable = token.fleetId == null || (canWriteFleetCards && allSites);
+  // Every card change needs tokens:write, as the token routes.
+  const canWriteTokens = useHasPermission('tokens:write');
+  const cardWritable =
+    canWriteTokens && (token.fleetId == null || (canWriteFleetCards && allSites));
 
   const [editing, setEditing] = useState(false);
   const [idToken, setIdToken] = useState('');
@@ -148,11 +153,16 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     setPrepaidBalance(
       token.prepaidBalanceCents != null ? centsToMajorInput(token.prepaidBalanceCents) : '',
     );
+    // Without drivers:read the API sends no driver name: keep the driver by id,
+    // so saving the form never unassigns it.
     setSelectedDriver(
-      token.driverId && token.driverFirstName
+      token.driverId
         ? {
             id: token.driverId,
-            name: `${token.driverFirstName} ${token.driverLastName ?? ''}`.trim(),
+            name:
+              token.driverFirstName != null
+                ? `${token.driverFirstName} ${token.driverLastName ?? ''}`.trim()
+                : t('common.unnamedDriver'),
           }
         : null,
     );
@@ -225,26 +235,20 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
       >
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-idToken" className="leading-6">
-                {t('tokens.token')}
-              </Label>
+            <FormField
+              id="edit-idToken"
+              label={t('tokens.token')}
+              error={hasSubmitted && validationErrors.idToken}
+            >
               <Input
                 id="edit-idToken"
                 value={idToken}
                 onChange={(e) => {
                   setIdToken(e.target.value);
                 }}
-                className={hasSubmitted && validationErrors.idToken ? 'border-destructive' : ''}
               />
-              {hasSubmitted && validationErrors.idToken && (
-                <p className="text-sm text-destructive">{validationErrors.idToken}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-label" className="leading-6">
-                {t('tokens.label')}
-              </Label>
+            </FormField>
+            <FormField id="edit-label" label={t('tokens.label')} as="custom">
               <Input
                 id="edit-label"
                 value={label}
@@ -254,11 +258,8 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                 }}
               />
               <p className="text-sm text-muted-foreground">{t('tokens.labelHint')}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-tokenType" className="leading-6">
-                {t('tokens.type')}
-              </Label>
+            </FormField>
+            <FormField id="edit-tokenType" label={t('tokens.type')}>
               <Select
                 id="edit-tokenType"
                 value={tokenType}
@@ -272,11 +273,14 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                   </option>
                 ))}
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('tokens.driver')}</Label>
-              <DriverCombobox value={selectedDriver} onSelect={setSelectedDriver} />
-            </div>
+            </FormField>
+            <FormField id="tokens-driver" label={t('tokens.driver')}>
+              <DriverCombobox
+                id="tokens-driver"
+                value={selectedDriver}
+                onSelect={setSelectedDriver}
+              />
+            </FormField>
             <TokenFleetSelect
               id="edit-fleet"
               value={fleetId}
@@ -285,20 +289,22 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                 token.fleetId != null ? { id: token.fleetId, name: token.fleetName ?? null } : null
               }
             />
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="edit-active"
-                checked={isActive}
-                onChange={(e) => {
-                  setIsActive(e.target.checked);
-                }}
-              />
-              <Label htmlFor="edit-active">{t('common.active')}</Label>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-expiresAt" className="leading-6">
-                {t('tokens.expiresAt')}
-              </Label>
+            <CheckboxField
+              id="edit-active"
+              label={t('common.active')}
+              checked={isActive}
+              onChange={(e) => {
+                setIsActive(e.target.checked);
+              }}
+            />
+            <FormField
+              id="edit-expiresAt"
+              label={t('tokens.expiresAt')}
+              as="custom"
+              error={
+                hasSubmitted && validationErrors.expiresAt ? validationErrors.expiresAt : undefined
+              }
+            >
               <DateTimeInput
                 id="edit-expiresAt"
                 value={expiresAt}
@@ -308,43 +314,37 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                 invalid={hasSubmitted && validationErrors.expiresAt != null}
               />
               <p className="text-sm text-muted-foreground">{t('tokens.expiresAtHint')}</p>
-              {hasSubmitted && validationErrors.expiresAt && (
-                <p className="text-sm text-destructive">{validationErrors.expiresAt}</p>
-              )}
-            </div>
+            </FormField>
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="edit-prepaid"
-                  checked={isPrepaid}
-                  onChange={(e) => {
-                    setIsPrepaid(e.target.checked);
-                  }}
-                />
-                <Label htmlFor="edit-prepaid">{t('tokens.prepaid')}</Label>
-              </div>
+              <CheckboxField
+                id="edit-prepaid"
+                label={t('tokens.prepaid')}
+                checked={isPrepaid}
+                onChange={(e) => {
+                  setIsPrepaid(e.target.checked);
+                }}
+              />
               <p className="text-sm text-muted-foreground">{t('tokens.prepaidHint')}</p>
             </div>
             {isPrepaid && (
-              <div className="space-y-2">
-                <Label htmlFor="edit-prepaidBalance" className="leading-6">
-                  {t('tokens.prepaidBalance')}
-                  {currency != null ? ` (${currency})` : ''}
-                </Label>
+              <FormField
+                id="edit-prepaidBalance"
+                label={
+                  <>
+                    {t('tokens.prepaidBalance')}
+                    {currency != null ? ` (${currency})` : ''}
+                  </>
+                }
+                error={hasSubmitted && validationErrors.prepaidBalance}
+              >
                 <DecimalInput
                   id="edit-prepaidBalance"
                   value={prepaidBalance}
                   onChange={setPrepaidBalance}
                   allowNegative
                   decimalScale={2}
-                  className={
-                    hasSubmitted && validationErrors.prepaidBalance ? 'border-destructive' : ''
-                  }
                 />
-                {hasSubmitted && validationErrors.prepaidBalance && (
-                  <p className="text-sm text-destructive">{validationErrors.prepaidBalance}</p>
-                )}
-              </div>
+              </FormField>
             )}
             <TokenSessionsAtOnceField
               id="edit-sessionsAtOnce"
@@ -353,9 +353,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
               companyValue={token.companySessionsAtOnce}
               error={hasSubmitted ? validationErrors.sessionsAtOnce : undefined}
             />
-            {updateMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
-            )}
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -367,113 +365,86 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('tokens.token')}</dt>
-              <dd className="font-medium">
-                <CopyableId id={token.idToken} />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('tokens.type')}</dt>
-              <dd className="font-medium">{token.tokenType}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('tokens.driver')}</dt>
-              <dd className="font-medium">
-                {token.driverId && token.driverFirstName ? (
-                  <Link to={`/drivers/${token.driverId}`} className="hover:underline">
-                    {token.driverFirstName} {token.driverLastName}
-                  </Link>
-                ) : (
-                  <span className="text-muted-foreground">{t('tokens.unassigned')}</span>
-                )}
-              </dd>
-            </div>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('tokens.token')}>
+              <CopyableId id={token.idToken} />
+            </DescriptionItem>
+            <DescriptionItem label={t('tokens.type')}>{token.tokenType}</DescriptionItem>
+            <DescriptionItem label={t('tokens.driver')}>
+              {token.driverId && token.driverFirstName ? (
+                <Link to={`/drivers/${token.driverId}`} className="hover:underline">
+                  {token.driverFirstName} {token.driverLastName}
+                </Link>
+              ) : token.driverId ? (
+                // Without drivers:read the API sends no driver name.
+                <span data-testid="token-driver-unnamed">{t('common.unnamedDriver')}</span>
+              ) : (
+                <span className="text-muted-foreground">{t('tokens.unassigned')}</span>
+              )}
+            </DescriptionItem>
             {token.fleetId != null && (
-              <div>
-                <dt className="text-muted-foreground">{t('tokens.fleet')}</dt>
-                <dd className="font-medium">
-                  <Link to={`/fleets/${token.fleetId}`} className="hover:underline">
-                    {token.fleetName ?? t('tokens.fleet')}
-                  </Link>
-                </dd>
-              </div>
+              <DescriptionItem label={t('tokens.fleet')}>
+                <Link to={`/fleets/${token.fleetId}`} className="hover:underline">
+                  {token.fleetName ?? t('tokens.fleet')}
+                </Link>
+              </DescriptionItem>
             )}
-            <div>
-              <dt className="text-muted-foreground">{t('common.status')}</dt>
-              <dd className="font-medium">
-                <TokenStatusBadge token={token} />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('tokens.expiresAt')}</dt>
-              <dd className="font-medium">
-                {token.expiresAt != null ? (
-                  formatDateTime(token.expiresAt, timezone)
-                ) : (
-                  <span className="text-muted-foreground">{t('tokens.noExpiry')}</span>
-                )}
-              </dd>
-            </div>
+            <DescriptionItem label={t('common.status')}>
+              <TokenStatusBadge token={token} />
+            </DescriptionItem>
+            <DescriptionItem label={t('tokens.expiresAt')}>
+              {token.expiresAt != null ? (
+                formatDateTime(token.expiresAt, timezone)
+              ) : (
+                <span className="text-muted-foreground">{t('tokens.noExpiry')}</span>
+              )}
+            </DescriptionItem>
             {!token.isActive && (
               <>
-                <div>
-                  <dt className="text-muted-foreground">{t('tokens.deactivatedAt')}</dt>
-                  <dd className="font-medium">
-                    {token.revokedAt != null ? formatDateTime(token.revokedAt, timezone) : 'n/a'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('tokens.deactivatedBy')}</dt>
-                  <dd className="font-medium">
-                    {token.deactivatedBy != null
-                      ? t(`tokens.deactivatedByValue.${token.deactivatedBy}`)
-                      : 'n/a'}
-                  </dd>
-                </div>
+                <DescriptionItem label={t('tokens.deactivatedAt')}>
+                  {token.revokedAt != null ? formatDateTime(token.revokedAt, timezone) : 'n/a'}
+                </DescriptionItem>
+                <DescriptionItem label={t('tokens.deactivatedBy')}>
+                  {token.deactivatedBy != null
+                    ? t(`tokens.deactivatedByValue.${token.deactivatedBy}`)
+                    : 'n/a'}
+                </DescriptionItem>
                 {token.revokedReason != null && token.revokedReason !== '' && (
-                  <div>
-                    <dt className="text-muted-foreground">{t('tokens.deactivationReason')}</dt>
-                    <dd className="font-medium">{token.revokedReason}</dd>
-                  </div>
+                  <DescriptionItem label={t('tokens.deactivationReason')}>
+                    {token.revokedReason}
+                  </DescriptionItem>
                 )}
               </>
             )}
-            <div>
-              <dt className="text-muted-foreground">{t('tokens.prepaidBalance')}</dt>
-              <dd className="font-medium">
-                {token.prepaidBalanceCents == null ? (
-                  <span className="text-muted-foreground">{t('tokens.notPrepaid')}</span>
-                ) : currency != null ? (
-                  formatCents(token.prepaidBalanceCents, currency)
-                ) : (
-                  // Never an amount without its currency.
-                  <span className="text-muted-foreground">{t('common.loading')}</span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('tokens.sessionsAtOnce')}</dt>
-              <dd className="font-medium" data-testid="token-sessions-at-once">
-                {token.prepaidBalanceCents != null
-                  ? t('tokens.sessionsAtOncePrepaid')
-                  : token.concurrentSessionLimit != null
-                    ? token.concurrentSessionLimit
-                    : t('tokens.sessionsAtOnceCompany', {
-                        count: token.companySessionsAtOnce ?? 1,
-                      })}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(token.createdAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-              <dd className="font-medium">{formatDateTime(token.updatedAt, timezone)}</dd>
-            </div>
-          </dl>
+            <DescriptionItem label={t('tokens.prepaidBalance')}>
+              {token.prepaidBalanceCents == null ? (
+                <span className="text-muted-foreground">{t('tokens.notPrepaid')}</span>
+              ) : currency != null ? (
+                formatCents(token.prepaidBalanceCents, currency)
+              ) : (
+                // Never an amount without its currency.
+                <span className="text-muted-foreground">{t('common.loading')}</span>
+              )}
+            </DescriptionItem>
+            <DescriptionItem
+              label={t('tokens.sessionsAtOnce')}
+              valueTestId="token-sessions-at-once"
+            >
+              {token.prepaidBalanceCents != null
+                ? t('tokens.sessionsAtOncePrepaid')
+                : token.concurrentSessionLimit != null
+                  ? token.concurrentSessionLimit
+                  : t('tokens.sessionsAtOnceCompany', {
+                      count: token.companySessionsAtOnce ?? 1,
+                    })}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(token.createdAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.lastUpdated')}>
+              {formatDateTime(token.updatedAt, timezone)}
+            </DescriptionItem>
+          </DescriptionList>
         )}
       </TabPanel>
 

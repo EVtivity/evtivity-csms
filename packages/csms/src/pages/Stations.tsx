@@ -4,17 +4,18 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { SearchInput } from '@/components/search-input';
 import { Pagination } from '@/components/ui/pagination';
 import { StationsTable, STATIONS_COLUMNS, STATION_SORT_KEYS } from '@/components/StationsTable';
 import type { Station } from '@/components/StationsTable';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -69,18 +70,18 @@ export function Stations(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('stations.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('stations.subtitle')}</p>
-        </div>
-        <CreateButton
-          label={t('stations.addStation')}
-          onClick={() => {
-            void navigate('/stations/new');
-          }}
-        />
-      </div>
+      <ListPageHeader
+        title={t('stations.title')}
+        subtitle={t('stations.subtitle')}
+        actions={
+          <CreateButton
+            label={t('stations.addStation')}
+            onClick={() => {
+              void navigate('/stations/new');
+            }}
+          />
+        }
+      />
 
       {(() => {
         const searchInput = (
@@ -93,8 +94,7 @@ export function Stations(): React.JSX.Element {
         );
         const filters = (
           <>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sites.title')}</Label>
+            <FormField id="field-sites-title" label={t('sites.title')} as="custom">
               <SiteCombobox
                 aria-label={t('sites.title')}
                 value={filterSiteId}
@@ -103,9 +103,8 @@ export function Stations(): React.JSX.Element {
                   setFilterSiteId(id);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('common.status')}</Label>
+            </FormField>
+            <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
                 value={filterStatus}
@@ -120,9 +119,12 @@ export function Stations(): React.JSX.Element {
                 <option value="faulted">{t('status.faulted')}</option>
                 <option value="unavailable">{t('status.unavailable')}</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('stations.connectivity')}</Label>
+            </FormField>
+            <FormField
+              id="field-stations-connectivity"
+              label={t('stations.connectivity')}
+              as="custom"
+            >
               <Select
                 aria-label={t('stations.connectivity')}
                 value={filterOnline}
@@ -134,9 +136,12 @@ export function Stations(): React.JSX.Element {
                 <option value="true">{t('status.online')}</option>
                 <option value="false">{t('status.offline')}</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('stations.onboardingStatus')}</Label>
+            </FormField>
+            <FormField
+              id="field-stations-onboarding-status"
+              label={t('stations.onboardingStatus')}
+              as="custom"
+            >
               <Select
                 aria-label={t('stations.onboardingStatus')}
                 value={filterOnboardingStatus}
@@ -149,9 +154,8 @@ export function Stations(): React.JSX.Element {
                 <option value="accepted">{t('status.accepted')}</option>
                 <option value="blocked">{t('status.blocked')}</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('stations.type')}</Label>
+            </FormField>
+            <FormField id="field-stations-type" label={t('stations.type')} as="custom">
               <Select
                 aria-label={t('stations.type')}
                 value={filterSimulator}
@@ -163,9 +167,12 @@ export function Stations(): React.JSX.Element {
                 <option value="true">{t('stations.simulatorOnly')}</option>
                 <option value="false">{t('stations.realOnly')}</option>
               </Select>
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('stations.aiInsights.label')}</Label>
+            </FormField>
+            <FormField
+              id="field-stations-ai-insights-label"
+              label={t('stations.aiInsights.label')}
+              as="custom"
+            >
               <Select
                 aria-label={t('stations.aiInsights.label')}
                 value={filterAiInsights}
@@ -177,7 +184,7 @@ export function Stations(): React.JSX.Element {
                 <option value="in_scope">{t('stations.aiInsights.inScope')}</option>
                 <option value="suppressed">{t('stations.aiInsights.suppressed')}</option>
               </Select>
-            </div>
+            </FormField>
           </>
         );
         const activeFilterCount =
@@ -198,33 +205,22 @@ export function Stations(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 lg:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setFilterSiteId('');
-                    setFilterStatus('');
-                    setFilterOnline('');
-                    setFilterOnboardingStatus('');
-                    setFilterSimulator('');
-                    setFilterAiInsights('');
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-                {columnsToggle}
-              </div>
-              <div className="hidden items-end gap-4 lg:flex">
-                <div className="grid flex-1 grid-cols-7 gap-4">
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('stations.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-                {columnsToggle}
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('stations.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setFilterSiteId('');
+                  setFilterStatus('');
+                  setFilterOnline('');
+                  setFilterOnboardingStatus('');
+                  setFilterSimulator('');
+                  setFilterAiInsights('');
+                }}
+                columns={columnsToggle}
+                gridClassName="md:grid-cols-4 lg:grid-cols-7"
+              />
             </CardContent>
           </Card>
         );

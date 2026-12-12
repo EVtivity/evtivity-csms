@@ -36,7 +36,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LanguageSelect } from '@/components/ui/language-select';
 import { Textarea } from '@/components/ui/textarea';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { api } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
@@ -46,6 +45,11 @@ import { AiAdvancedOptions, AiPromptSummary } from './AiAdvancedOptions';
 import { DataRetentionLink } from './DataRetentionSettings';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { CardSection } from '@/components/ui/card-section';
+import { InfoNote } from '@/components/ui/info-note';
+import { FieldHint, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * Settings > AI panels: the system-initiated surface (`opsAi.*`), automatic insights (`aiInsights.*`),
@@ -203,27 +207,19 @@ function AiKeysCard({
             const showError = hasSubmitted && invalid.has(f.key);
             if (f.kind === 'flag') {
               return (
-                <div
+                <SettingToggleRow
                   key={f.key}
-                  className="flex items-start justify-between gap-4 rounded-lg border p-4 md:col-span-2"
-                >
-                  <div className="space-y-1">
-                    <Label htmlFor={id} className="leading-6">
-                      {t(f.label)}
-                    </Label>
-                    {f.help != null && <p className="text-xs text-muted-foreground">{t(f.help)}</p>}
-                  </div>
-                  <ConfirmToggle
-                    id={id}
-                    label={t(f.label)}
-                    {...(f.offDescription != null ? { offDescription: t(f.offDescription) } : {})}
-                    checked={values[f.key] === true}
-                    disabled={fieldDisabled(f)}
-                    onCheckedChange={(checked) => {
-                      set(f.key, checked);
-                    }}
-                  />
-                </div>
+                  id={id}
+                  rowClassName="md:col-span-2"
+                  label={t(f.label)}
+                  description={f.help != null ? t(f.help) : undefined}
+                  offDescription={f.offDescription != null ? t(f.offDescription) : undefined}
+                  checked={values[f.key] === true}
+                  disabled={fieldDisabled(f)}
+                  onCheckedChange={(checked) => {
+                    set(f.key, checked);
+                  }}
+                />
               );
             }
             if (f.kind === 'language') {
@@ -258,22 +254,18 @@ function AiKeysCard({
                   step={1}
                   disabled={fieldDisabled(f)}
                   aria-invalid={showError}
-                  className={showError ? 'border-destructive' : undefined}
+                  invalid={showError}
                   value={String(values[f.key] ?? '')}
                   onChange={(e) => {
                     set(f.key, e.target.value);
                   }}
                 />
-                <p
-                  className={
-                    showError ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'
-                  }
-                >
+                <FieldHint invalid={showError}>
                   {t('settings.aiLimitRange', {
                     min: formatNumber(min, 0),
                     max: formatNumber(max, 0),
                   })}
-                </p>
+                </FieldHint>
               </div>
             );
           })}
@@ -304,19 +296,16 @@ function AiKeysCard({
                       rows={3}
                       disabled={!canWrite}
                       aria-invalid={showError}
-                      className={showError ? 'border-destructive font-mono' : 'font-mono'}
+                      className="font-mono"
+                      invalid={showError}
                       value={String(values[f.key] ?? '')}
                       onChange={(e) => {
                         set(f.key, e.target.value);
                       }}
                     />
-                    <p
-                      className={
-                        showError ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'
-                      }
-                    >
+                    <FieldHint invalid={showError}>
                       {showError ? t('settings.aiMcp.allowedOriginsInvalid') : t(f.help)}
-                    </p>
+                    </FieldHint>
                   </div>
                 );
               })}
@@ -324,9 +313,7 @@ function AiKeysCard({
           </AiAdvancedOptions>
         )}
         {save.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(save.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(save.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         {canWrite && (
           <div className="flex items-center justify-end gap-4">
@@ -569,32 +556,22 @@ function AiOpsSurfaceCard({
         <p className="text-sm text-muted-foreground">{t('settings.aiSurface.ops.description')}</p>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-          <Label htmlFor="opsAi-enabled" className="leading-6">
-            {t('settings.aiSurface.ops.enabled')}
-          </Label>
-          <ConfirmToggle
-            id="opsAi-enabled"
-            label={t('settings.aiSurface.ops.enabled')}
-            offDescription={t('settings.aiSurface.ops.offConfirm')}
-            checked={enabled}
-            disabled={!canWrite || toggle.isPending}
-            onCheckedChange={(checked) => {
-              setEnabled(checked);
-              toggle.mutate(checked);
-            }}
-          />
-        </div>
+        <SettingToggleRow
+          id="opsAi-enabled"
+          label={t('settings.aiSurface.ops.enabled')}
+          offDescription={t('settings.aiSurface.ops.offConfirm')}
+          checked={enabled}
+          disabled={!canWrite || toggle.isPending}
+          onCheckedChange={(checked) => {
+            setEnabled(checked);
+            toggle.mutate(checked);
+          }}
+        />
         {toggle.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(toggle.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="opsAi-provider" className="leading-6">
-              {t('settings.aiProvider')}
-            </Label>
+          <FormField id="opsAi-provider" label={t('settings.aiProvider')} as="custom">
             <AiProviderSelect
               id="opsAi-provider"
               disabled={!canWrite}
@@ -605,14 +582,9 @@ function AiOpsSurfaceCard({
                 set(OPS_AI_SETTING_KEYS.provider)(next);
               }}
             />
-            {!providerHasKey && (
-              <p className="text-xs text-warning-text">{t('settings.aiProviderNoKey')}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="opsAi-model" className="leading-6">
-              {t('settings.aiModel')}
-            </Label>
+            {!providerHasKey && <InfoNote tone="warning">{t('settings.aiProviderNoKey')}</InfoNote>}
+          </FormField>
+          <FormField id="opsAi-model" label={t('settings.aiModel')}>
             <AiModelField
               key={provider}
               id="opsAi-model"
@@ -622,18 +594,15 @@ function AiOpsSurfaceCard({
               value={values[OPS_AI_SETTING_KEYS.model] ?? ''}
               onChange={set(OPS_AI_SETTING_KEYS.model)}
             />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="opsAi-effort" className="leading-6">
-              {t('settings.aiEffort')}
-            </Label>
+          </FormField>
+          <FormField id="opsAi-effort" label={t('settings.aiEffort')}>
             <AiEffortSelect
               id="opsAi-effort"
               disabled={!canWrite}
               value={values[OPS_AI_SETTING_KEYS.effort] ?? DEFAULT_OPS_AI_EFFORT}
               onChange={set(OPS_AI_SETTING_KEYS.effort)}
             />
-          </div>
+          </FormField>
         </div>
         <AiAdvancedOptions
           summary={
@@ -655,14 +624,10 @@ function AiOpsSurfaceCard({
           />
         </AiAdvancedOptions>
         {resetPrompt.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(resetPrompt.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(resetPrompt.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         {save.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(save.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(save.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         {canWrite && (
           <div className="flex items-center justify-end gap-4">
@@ -694,14 +659,15 @@ function McpConnectionInfo(): React.JSX.Element {
   const { t } = useTranslation();
   const endpoint = mcpEndpointUrl(API_BASE_URL, window.location.origin);
   return (
-    <div className="space-y-3 rounded-lg border p-4 text-sm" data-testid="ai-mcp-info">
-      <div className="space-y-1">
-        <Label htmlFor="ai-mcp-endpoint" className="leading-6">
-          {t('settings.aiMcp.endpoint')}
-        </Label>
+    <CardSection className="space-y-3 text-sm" data-testid="ai-mcp-info">
+      <FormField
+        id="ai-mcp-endpoint"
+        label={t('settings.aiMcp.endpoint')}
+        help={t('settings.aiMcp.endpointHint')}
+        compact
+      >
         <Input id="ai-mcp-endpoint" readOnly className="font-mono" value={endpoint} />
-        <p className="text-xs text-muted-foreground">{t('settings.aiMcp.endpointHint')}</p>
-      </div>
+      </FormField>
       <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
         <li>{t('settings.aiMcp.writeScopeHint')}</li>
         <li>{t('settings.aiMcp.writesHint')}</li>
@@ -711,7 +677,7 @@ function McpConnectionInfo(): React.JSX.Element {
         </li>
         <li>{t('settings.aiMcp.protocolNote')}</li>
       </ul>
-    </div>
+    </CardSection>
   );
 }
 

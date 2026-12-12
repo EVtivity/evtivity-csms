@@ -17,6 +17,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import type { ListSort } from '@/hooks/use-list-sort';
 import { formatDateTime } from '@/lib/timezone';
 import { terminalName, terminalProviderName, type PaymentTerminal } from './payment-terminal-types';
+import { StatusDot } from '@/components/ui/status-dot';
 
 /** The device status: a green dot while online, a gray one while offline, a dash when unknown. */
 export function TerminalOnlineStatus({
@@ -33,14 +34,7 @@ export function TerminalOnlineStatus({
   return (
     <span className="flex flex-col gap-0.5">
       <span className="flex items-center gap-2">
-        {terminal.online ? (
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
-            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-success" />
-          </span>
-        ) : (
-          <span className="inline-flex h-2.5 w-2.5 rounded-full bg-muted-foreground" />
-        )}
+        <StatusDot tone={terminal.online ? 'success' : 'muted'} ping={terminal.online} size="md" />
         {terminal.online ? t('paymentTerminals.online') : t('paymentTerminals.offline')}
       </span>
       {terminal.lastSeenAt != null && (

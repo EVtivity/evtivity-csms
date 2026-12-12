@@ -190,6 +190,7 @@ vi.mock('../lib/ocpi-token-push.js', () => ({
 
 import {
   listTokens,
+  redactTokenDriver,
   getToken,
   createToken,
   updateToken,
@@ -239,12 +240,15 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const FULL = { canReadDrivers: true };
+const NO_DRIVERS = { canReadDrivers: false };
+
 describe('listTokens', () => {
   it('returns data and total without search', async () => {
     const tokenRows = [{ id: 't1', idToken: 'TOKEN1', tokenType: 'ISO14443', isActive: true }];
     setupDbResults(tokenRows, [{ count: 1 }]);
 
-    const result = await listTokens({ page: 1, limit: 10 });
+    const result = await listTokens({ page: 1, limit: 10 }, FULL);
 
     expect(result.data).toEqual(tokenRows);
     expect(result.total).toBe(1);
@@ -253,7 +257,7 @@ describe('listTokens', () => {
   it('selects whether each token has an active charging session', async () => {
     const { db } = await import('@evtivity/database');
     setupDbResults([], [{ count: 0 }]);
-    await listTokens({ page: 1, limit: 10 });
+    await listTokens({ page: 1, limit: 10 }, FULL);
     const fields = vi.mocked(db.select).mock.calls[0]?.[0] as Record<string, unknown>;
     expect(fields).toHaveProperty('hasActiveSession');
     expect(fields).toHaveProperty('idToken');
@@ -263,7 +267,7 @@ describe('listTokens', () => {
     const tokenRows = [{ id: 't2', idToken: 'SEARCH_HIT', tokenType: 'ISO14443', isActive: true }];
     setupDbResults(tokenRows, [{ count: 1 }]);
 
-    const result = await listTokens({ page: 1, limit: 10, search: 'SEARCH' });
+    const result = await listTokens({ page: 1, limit: 10, search: 'SEARCH' }, FULL);
 
     expect(result.data).toEqual(tokenRows);
     expect(result.total).toBe(1);
@@ -273,7 +277,7 @@ describe('listTokens', () => {
     const { ilike } = await import('drizzle-orm');
     vi.mocked(ilike).mockClear();
     setupDbResults([], [{ count: 0 }]);
-    await listTokens({ page: 1, limit: 10, search: '50%_off\\' });
+    await listTokens({ page: 1, limit: 10, search: '50%_off\\' }, FULL);
     const patterns = vi.mocked(ilike).mock.calls.map((c) => c[1]);
     // idToken, label, first name, last name, email: each escaped.
     expect(patterns.length).toBeGreaterThanOrEqual(5);
@@ -284,12 +288,15 @@ describe('listTokens', () => {
     const tokenRows = [{ id: 't3', idToken: 'TYPED', tokenType: 'KeyCode', isActive: true }];
     setupDbResults(tokenRows, [{ count: 1 }]);
 
-    const result = await listTokens({
-      page: 1,
-      limit: 10,
-      tokenType: 'KeyCode',
-      status: 'active',
-    });
+    const result = await listTokens(
+      {
+        page: 1,
+        limit: 10,
+        tokenType: 'KeyCode',
+        status: 'active',
+      },
+      FULL,
+    );
 
     expect(result.data).toEqual(tokenRows);
     expect(result.total).toBe(1);
@@ -298,7 +305,7 @@ describe('listTokens', () => {
   it('filters by inactive status', async () => {
     setupDbResults([], [{ count: 0 }]);
 
-    const result = await listTokens({ page: 1, limit: 10, status: 'inactive' });
+    const result = await listTokens({ page: 1, limit: 10, status: 'inactive' }, FULL);
 
     expect(result.data).toEqual([]);
     expect(result.total).toBe(0);
@@ -1120,7 +1127,7 @@ describe('exportTokensCsv', () => {
     ];
     setupDbResults(rows);
 
-    const csv = await exportTokensCsv();
+    const csv = await exportTokensCsv({}, FULL);
 
     const lines = csv.split('\n');
     expect(lines[0]).toBe('idToken,tokenType,driverEmail,isActive,expiresAt,label');
@@ -1140,10 +1147,46 @@ describe('exportTokensCsv', () => {
       },
     ]);
 
-    const csv = await exportTokensCsv({ search: 'TOK3', tokenType: 'ISO14443', status: 'active' });
+    const csv = await exportTokensCsv(
+      { search: 'TOK3', tokenType: 'ISO14443', status: 'active' },
+      FULL,
+    );
 
     const lines = csv.split('\n');
     expect(lines[1]).toBe('TOK3,ISO14443,c@d.com,true,2027-01-01T00:00:00.000Z,');
+  });
+});
+
+describe('driver fields without drivers:read', () => {
+  it('nulls the driver names and email of listed tokens', async () => {
+    setupDbResults(
+      [{ id: 't1', driverFirstName: 'Ada', driverLastName: 'L', driverEmail: 'a@b.com' }],
+      [{ count: 1 }],
+    );
+    const result = await listTokens({ page: 1, limit: 10 }, NO_DRIVERS);
+    expect(result.data[0]).toMatchObject({
+      driverFirstName: null,
+      driverLastName: null,
+      driverEmail: null,
+    });
+  });
+
+  it('leaves the driver email out of the CSV export', async () => {
+    setupDbResults([
+      { idToken: 'TOK1', tokenType: 'ISO14443', driverEmail: 'a@b.com', isActive: true },
+    ]);
+    const csv = await exportTokensCsv({}, NO_DRIVERS);
+    expect(csv.split('\n')[1]).toBe('TOK1,ISO14443,,true,,');
+  });
+
+  it('keeps the fields for a caller with drivers:read', () => {
+    const row = { driverFirstName: 'Ada', driverLastName: 'L', driverEmail: 'a@b.com' };
+    expect(redactTokenDriver(row, FULL)).toBe(row);
+    expect(redactTokenDriver(row, NO_DRIVERS)).toEqual({
+      driverFirstName: null,
+      driverLastName: null,
+      driverEmail: null,
+    });
   });
 });
 
@@ -1438,6 +1481,25 @@ describe('token label', () => {
 });
 
 describe('importTokensCsv', () => {
+  const READ_DRIVERS = { canBindDrivers: true };
+
+  it('refuses every row with a driver email without drivers:write, before any driver lookup', async () => {
+    const insertedRows = [{ id: 't3', idToken: 'T3', tokenType: 'ISO14443', driverId: null }];
+    setupDbResults([], [], insertedRows, []);
+
+    const result = await importTokensCsv([
+      { idToken: 'T1', tokenType: 'ISO14443', driverEmail: 'known@example.com' },
+      { idToken: 'T2', tokenType: 'ISO14443', driverEmail: 'not-an-email' },
+      { idToken: 'T3', tokenType: 'ISO14443' },
+    ]);
+
+    expect(result.errors).toEqual([
+      'Row 1: linking a card to a driver needs the drivers:write permission',
+      'Row 2: linking a card to a driver needs the drivers:write permission',
+    ]);
+    expect(result.imported).toBe(1);
+  });
+
   it('imports valid rows and returns count', async () => {
     // Inside the transaction:
     //  1. tx.select drivers by email (one row with email 'a@b.com')
@@ -1451,10 +1513,14 @@ describe('importTokensCsv', () => {
     ];
     setupDbResults([driverRow], [], [], insertedRows, []);
 
-    const result = await importTokensCsv([
-      { idToken: 'T1', tokenType: 'ISO14443', driverEmail: 'a@b.com' },
-      { idToken: 'T2', tokenType: 'ISO15693' },
-    ]);
+    const result = await importTokensCsv(
+      [
+        { idToken: 'T1', tokenType: 'ISO14443', driverEmail: 'a@b.com' },
+        { idToken: 'T2', tokenType: 'ISO15693' },
+      ],
+      { type: 'system' },
+      READ_DRIVERS,
+    );
 
     expect(result.imported).toBe(2);
     expect(result.errors).toEqual([]);
@@ -1480,9 +1546,11 @@ describe('importTokensCsv', () => {
     //  No rows are prepared (driver email unresolved), so existing check + inserts skipped
     setupDbResults([]);
 
-    const result = await importTokensCsv([
-      { idToken: 'T1', tokenType: 'ISO14443', driverEmail: 'unknown@example.com' },
-    ]);
+    const result = await importTokensCsv(
+      [{ idToken: 'T1', tokenType: 'ISO14443', driverEmail: 'unknown@example.com' }],
+      { type: 'system' },
+      READ_DRIVERS,
+    );
 
     expect(result.imported).toBe(0);
     expect(result.errors).toHaveLength(1);
@@ -1541,11 +1609,15 @@ describe('importTokensCsv', () => {
   it('skips a blank line and reports an unknown token type or a bad email per row', async () => {
     setupDbResults();
 
-    const result = await importTokensCsv([
-      { idToken: '', tokenType: '' },
-      { idToken: 'A1', tokenType: 'Bogus' },
-      { idToken: 'A2', tokenType: 'ISO14443', driverEmail: 'not-an-email' },
-    ]);
+    const result = await importTokensCsv(
+      [
+        { idToken: '', tokenType: '' },
+        { idToken: 'A1', tokenType: 'Bogus' },
+        { idToken: 'A2', tokenType: 'ISO14443', driverEmail: 'not-an-email' },
+      ],
+      { type: 'system' },
+      READ_DRIVERS,
+    );
 
     expect(result.imported).toBe(0);
     expect(result.errors).toEqual(['Row 2: unknown tokenType Bogus', 'Row 3: invalid driverEmail']);

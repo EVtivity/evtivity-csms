@@ -41,6 +41,8 @@ export interface FleetSummaryOptions {
   money: boolean;
   /** The credit limit and the fleet invoices span every site: all-site operators and fleet users. */
   billing: boolean;
+  /** The fleet invoices also need invoices:read. */
+  invoices: boolean;
 }
 
 export interface FleetSummaryDay {
@@ -159,7 +161,7 @@ export async function getFleetDashboardSummary(reader: FleetReader, options: Fle
   if (!options.billing) return summary;
   const ids = await summaryFleetIds(options.fleetIds, reader);
   summary.creditLimit = await creditLimitUsed(ids);
-  summary.invoices = await latestFleetInvoices(ids);
+  if (options.invoices) summary.invoices = await latestFleetInvoices(ids);
   return summary;
 }
 

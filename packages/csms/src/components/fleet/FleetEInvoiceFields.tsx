@@ -3,9 +3,11 @@
 
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem } from '@/components/ui/description-list';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export const EINVOICE_BUYER_REFERENCE_MAX = 100;
 export const EINVOICE_ENDPOINT_ID_MAX = 100;
@@ -39,27 +41,24 @@ export function FleetEInvoiceFields({
     <fieldset className="space-y-4" data-testid="fleet-einvoice-fields">
       <legend className="text-sm font-medium">{t('fleets.billingProfile.einvoice.title')}</legend>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-        <div className="space-y-2">
-          <Label htmlFor="billing-einvoice-reference">
-            {t('fleets.billingProfile.einvoice.buyerReference')}
-          </Label>
+        <FormField
+          id="billing-einvoice-reference"
+          label={t('fleets.billingProfile.einvoice.buyerReference')}
+          help={t('fleets.billingProfile.einvoice.buyerReferenceHelp')}
+        >
           <Input
             id="billing-einvoice-reference"
             value={value.buyerReference}
             maxLength={EINVOICE_BUYER_REFERENCE_MAX}
-            aria-describedby="billing-einvoice-reference-help"
             onChange={(e) => {
               onChange({ ...value, buyerReference: e.target.value });
             }}
           />
-          <p id="billing-einvoice-reference-help" className="text-xs text-muted-foreground">
-            {t('fleets.billingProfile.einvoice.buyerReferenceHelp')}
-          </p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="billing-einvoice-endpoint-scheme">
-            {t('fleets.billingProfile.einvoice.endpointScheme')}
-          </Label>
+        </FormField>
+        <FormField
+          id="billing-einvoice-endpoint-scheme"
+          label={t('fleets.billingProfile.einvoice.endpointScheme')}
+        >
           <Input
             id="billing-einvoice-endpoint-scheme"
             value={value.endpointScheme}
@@ -70,11 +69,11 @@ export function FleetEInvoiceFields({
               onChange({ ...value, endpointScheme: e.target.value });
             }}
           />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="billing-einvoice-endpoint-id">
-            {t('fleets.billingProfile.einvoice.endpointId')}
-          </Label>
+        </FormField>
+        <FormField
+          id="billing-einvoice-endpoint-id"
+          label={t('fleets.billingProfile.einvoice.endpointId')}
+        >
           <Input
             id="billing-einvoice-endpoint-id"
             value={value.endpointId}
@@ -84,7 +83,7 @@ export function FleetEInvoiceFields({
               onChange({ ...value, endpointId: e.target.value });
             }}
           />
-        </div>
+        </FormField>
         <p
           id="billing-einvoice-endpoint-help"
           className="text-xs text-muted-foreground md:col-span-2"
@@ -94,25 +93,17 @@ export function FleetEInvoiceFields({
       </div>
       {showReverseCharge && (
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="billing-reverse-charge"
-              checked={value.reverseCharge}
-              aria-describedby="billing-reverse-charge-help"
-              onChange={(e) => {
-                onChange({ ...value, reverseCharge: e.target.checked });
-              }}
-            />
-            <Label htmlFor="billing-reverse-charge">
-              {t('fleets.billingProfile.einvoice.reverseCharge')}
-            </Label>
-          </div>
-          <p id="billing-reverse-charge-help" className="text-xs text-muted-foreground">
-            {t('fleets.billingProfile.einvoice.reverseChargeHelp')}
-          </p>
-          {reverseChargeError != null && (
-            <p className="text-sm text-destructive">{reverseChargeError}</p>
-          )}
+          <CheckboxField
+            id="billing-reverse-charge"
+            label={t('fleets.billingProfile.einvoice.reverseCharge')}
+            help={t('fleets.billingProfile.einvoice.reverseChargeHelp')}
+            helpId="billing-reverse-charge-help"
+            checked={value.reverseCharge}
+            onChange={(e) => {
+              onChange({ ...value, reverseCharge: e.target.checked });
+            }}
+          />
+          {reverseChargeError != null && <FieldError>{reverseChargeError}</FieldError>}
         </div>
       )}
       <p className="text-xs text-muted-foreground">
@@ -138,29 +129,24 @@ export function FleetEInvoiceSummary({
   const { t } = useTranslation();
   return (
     <>
-      <div>
-        <dt className="text-muted-foreground">
-          {t('fleets.billingProfile.einvoice.buyerReference')}
-        </dt>
-        <dd className="font-medium break-all">{buyerReference ?? '-'}</dd>
-      </div>
-      <div>
-        <dt className="text-muted-foreground">{t('fleets.billingProfile.einvoice.endpoint')}</dt>
-        <dd className="font-medium break-all" data-testid="fleet-einvoice-endpoint">
-          {endpoint ?? '-'}
-        </dd>
-      </div>
+      <DescriptionItem label={t('fleets.billingProfile.einvoice.buyerReference')}>
+        {buyerReference ?? '-'}
+      </DescriptionItem>
+      <DescriptionItem
+        label={t('fleets.billingProfile.einvoice.endpoint')}
+        valueTestId="fleet-einvoice-endpoint"
+      >
+        {endpoint ?? '-'}
+      </DescriptionItem>
       {reverseCharge != null && (
-        <div>
-          <dt className="text-muted-foreground">
-            {t('fleets.billingProfile.einvoice.reverseCharge')}
-          </dt>
-          <dd>
-            <Badge variant={reverseCharge ? 'success' : 'outline'}>
-              {reverseCharge ? t('fleets.billing.on') : t('fleets.billing.off')}
-            </Badge>
-          </dd>
-        </div>
+        <DescriptionItem
+          label={t('fleets.billingProfile.einvoice.reverseCharge')}
+          valueClassName="font-normal"
+        >
+          <Badge variant={reverseCharge ? 'success' : 'outline'}>
+            {reverseCharge ? t('fleets.billing.on') : t('fleets.billing.off')}
+          </Badge>
+        </DescriptionItem>
       )}
     </>
   );

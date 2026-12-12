@@ -7,10 +7,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { SavedMessage } from '@/components/saved-message';
 import { api } from '@/lib/api';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface MarketingSettingsProps {
   settings: Record<string, unknown> | undefined;
@@ -57,10 +58,11 @@ export function MarketingSettings({ settings }: MarketingSettingsProps): React.J
         <p className="text-sm text-muted-foreground">{t('settings.marketingDescription')}</p>
 
         <div className="grid gap-4 sm:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="gtag-portal" className="leading-6">
-              {t('settings.gtagPortal')}
-            </Label>
+          <FormField
+            id="gtag-portal"
+            label={t('settings.gtagPortal')}
+            help={t('settings.gtagHint')}
+          >
             <Input
               id="gtag-portal"
               value={gtagPortal}
@@ -69,13 +71,9 @@ export function MarketingSettings({ settings }: MarketingSettingsProps): React.J
               }}
               placeholder="G-XXXXXXXXXX"
             />
-            <p className="text-xs text-muted-foreground">{t('settings.gtagHint')}</p>
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label htmlFor="gtag-csms" className="leading-6">
-              {t('settings.gtagCsms')}
-            </Label>
+          <FormField id="gtag-csms" label={t('settings.gtagCsms')} help={t('settings.gtagHint')}>
             <Input
               id="gtag-csms"
               value={gtagCsms}
@@ -84,8 +82,7 @@ export function MarketingSettings({ settings }: MarketingSettingsProps): React.J
               }}
               placeholder="G-XXXXXXXXXX"
             />
-            <p className="text-xs text-muted-foreground">{t('settings.gtagHint')}</p>
-          </div>
+          </FormField>
         </div>
 
         <SaveButton
@@ -101,9 +98,7 @@ export function MarketingSettings({ settings }: MarketingSettingsProps): React.J
           }}
         />
         {marketingMutation.isSuccess && <SavedMessage>{t('settings.marketingSaved')}</SavedMessage>}
-        {marketingMutation.isError && (
-          <p className="text-sm text-destructive">{t('settings.marketingSaveFailed')}</p>
-        )}
+        {marketingMutation.isError && <SaveError>{t('settings.marketingSaveFailed')}</SaveError>}
       </CardContent>
     </Card>
   );

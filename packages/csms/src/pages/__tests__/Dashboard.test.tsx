@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
@@ -169,14 +169,15 @@ vi.stubGlobal(
   },
 );
 
+import { Dashboard } from '../Dashboard';
 import {
-  Dashboard,
   statCardCount,
   statGridClass,
   statGridColumns,
   statGridLastSpans,
-} from '../Dashboard';
+} from '@/components/dashboard/StatCard';
 import { useAuth } from '@/lib/auth';
+import { FINANCE_DEFAULTS, createPermissionCatalog } from '@evtivity/lib/permissions';
 import {
   defaultDashboardLayout,
   resolveDashboardLayout,
@@ -711,7 +712,7 @@ describe('Dashboard layout customizing', () => {
   it('offers Customize in the Live view only', async () => {
     await renderDashboard('admin');
     expect(screen.getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'dashboard.trend' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'dashboard.trend' }));
     expect(screen.queryByRole('button', { name: 'dashboard.customize' })).toBeNull();
   });
 });
@@ -1018,5 +1019,629 @@ describe('Dashboard fleet items', () => {
     await renderDashboard('admin', ['dashboard:read', 'payments:read', 'fleets:read']);
     expect(screen.queryByTestId('dashboard-fleet-cards')).toBeNull();
     expect(requested.some((p) => p.startsWith(SUMMARY_PATH))).toBe(false);
+  });
+});
+
+describe('Dashboard finance items (discussion 80, D11)', () => {
+  /** Renders the dashboard and waits for the finance section. */
+  async function renderFinance(
+    permissions: readonly string[],
+    hasAllSiteAccess = true,
+  ): Promise<void> {
+    useAuth.setState({ role: 'finance_manager', permissions: [...permissions], hasAllSiteAccess });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Dashboard />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('dashboard-finance');
+  }
+
+  /** Charging data a Finance Manager must never request. */
+  const CHARGING_PATH = /^\/v1\/(dashboard|sessions|stations|sites|fleets|ai|load-management)/;
+
+  it('gives a Finance Manager the finance cards only, with no charging request', async () => {
+    await renderFinance(FINANCE_DEFAULTS);
+    await waitFor(() => {
+      expect(requested).toContain('/v1/finance/outstanding-by-age');
+    });
+    expect(screen.queryByTestId('dashboard-charts')).toBeNull();
+    expect(screen.queryByText('dashboard.totalStations')).toBeNull();
+    expect(screen.queryByText('dashboard.totalRevenue')).toBeNull();
+    expect(screen.queryByText('dashboard.live')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'dashboard.customize' })).toBeNull();
+    expect(screen.queryByTestId('active-insights')).toBeNull();
+    expect(requested.filter((p) => CHARGING_PATH.test(p))).toEqual([]);
+    // The finance figures, the overdue invoices and the payments to assign.
+    expect(requested.some((p) => p.startsWith('/v1/finance/summary'))).toBe(true);
+    expect(requested.some((p) => p.startsWith('/v1/invoices?paymentState=overdue'))).toBe(true);
+    expect(requested.some((p) => p.startsWith('/v1/finance/payments-to-assign'))).toBe(true);
+  });
+
+  it('offers a Finance Manager the fleet charts of its fleets:read while Fleets is on, all hidden', async () => {
+    // As before the finance cards: fleet charts need fleets:read only, hidden by default.
+    featureFlagsState.fleetEnabled = true;
+    await renderFinance(FINANCE_DEFAULTS);
+    await waitFor(() => {
+      expect(requested).toContain('/v1/finance/outstanding-by-age');
+    });
+    expect(screen.getByTestId('dashboard-charts')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
+    expect(screen.queryByText('dashboard.totalStations')).toBeNull();
+    expect(requested.filter((p) => CHARGING_PATH.test(p))).toEqual([]);
+  });
+
+  it('reads only the fleet summary for a Finance Manager whose saved layout shows fleet charts', async () => {
+    // A user moved from an operator role keeps the layout saved back then.
+    featureFlagsState.fleetEnabled = true;
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({
+        layout: {
+          version: 1,
+          charts: [
+            { id: 'chart.fleetEnergy', hidden: false },
+            { id: 'chart.fleetCost', hidden: false },
+          ],
+        },
+        customized: true,
+      }),
+    );
+    await renderFinance(FINANCE_DEFAULTS);
+    await waitFor(() => {
+      expect(requested.some((p) => p.startsWith('/v1/fleets/metrics-summary'))).toBe(true);
+    });
+    const charging = requested.filter((p) => CHARGING_PATH.test(p));
+    expect(charging.every((p) => p.startsWith('/v1/fleets/metrics-summary'))).toBe(true);
+  });
+
+  it('keeps every charging card of an operator and adds the finance section below them', async () => {
+    await renderDashboard('operator', ['dashboard:read', 'payments:read', 'invoices:read']);
+    const finance = screen.getByTestId('dashboard-finance');
+    expect(screen.getAllByText('dashboard.totalStations').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('dashboard.totalRevenue').length).toBeGreaterThan(0);
+    expect(before(screen.getByTestId('dashboard-charts'), finance)).toBe(true);
+    expect(requested).toContain('/v1/dashboard/stats');
+  });
+
+  it('shows no finance section and asks no finance route without invoices:read', async () => {
+    await renderDashboard('operator', ['dashboard:read', 'payments:read']);
+    expect(screen.queryByTestId('dashboard-finance')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
+    expect(requested.filter((p) => p.startsWith('/v1/invoices'))).toEqual([]);
+  });
+
+  it('shows no finance section to a user restricted to some sites', async () => {
+    await renderDashboard('operator', ['dashboard:read', 'invoices:read'], false);
+    expect(screen.queryByTestId('dashboard-finance')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
+  });
+
+  it('leaves out Payments to Assign without payments:read', async () => {
+    await renderDashboard('viewer', ['dashboard:read', 'invoices:read']);
+    expect(screen.getByTestId('dashboard-finance')).toBeTruthy();
+    expect(screen.queryByText('dashboard.finance.paymentsToAssign')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance/payments-to-assign'))).toEqual([]);
+  });
+
+  it('shows the finance section in the Live view only', async () => {
+    await renderDashboard('operator', ['dashboard:read', 'invoices:read']);
+    expect(screen.getByTestId('dashboard-finance')).toBeTruthy();
+    fireEvent.click(screen.getByText('dashboard.trend'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('dashboard-finance')).toBeNull();
+    });
+  });
+});
+
+describe('Dashboard views unchanged for existing users (discussion 80)', () => {
+  const catalog = createPermissionCatalog();
+  const SUMMARY_PATH = '/v1/fleets/metrics-summary';
+
+  /** A saved operator layout that shows two fleet charts. */
+  function fleetChartsLayout(): DashboardLayout {
+    const layout = defaultDashboardLayout({});
+    return {
+      ...layout,
+      charts: layout.charts.map((c) =>
+        c.id === 'chart.fleetEnergy' || c.id === 'chart.fleetInvoices'
+          ? { ...c, hidden: false }
+          : c,
+      ),
+    };
+  }
+
+  /**
+   * What the user sees and asks for, without the finance additions of discussion 80:
+   * every dashboard text on screen, the Customize button and every path requested.
+   */
+  async function view(): Promise<{ texts: string[]; paths: string[]; customize: boolean }> {
+    await waitFor(() => {
+      expect(requested).toContain(LAYOUT_PATH);
+    });
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    const texts = new Set<string>();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node != null; node = walker.nextNode()) {
+      const text = node.textContent?.trim() ?? '';
+      const inFinance = node.parentElement?.closest('[data-testid="dashboard-finance"]') != null;
+      if (text.startsWith('dashboard.') && !inFinance) texts.add(text);
+    }
+    const paths = new Set(
+      requested
+        .map((p) => p.split('?')[0] ?? p)
+        .filter((p) => !p.startsWith('/v1/finance') && !p.startsWith('/v1/invoices')),
+    );
+    return {
+      texts: [...texts].sort(),
+      paths: [...paths].sort(),
+      customize: screen.queryByRole('button', { name: 'dashboard.customize' }) != null,
+    };
+  }
+
+  const CASES: Array<{
+    name: string;
+    role: string;
+    permissions: string[];
+    allSites?: boolean;
+    scope?: 'sites' | 'fleets';
+    fleets?: boolean;
+    layout?: () => DashboardLayout;
+  }> = [
+    { name: 'admin defaults', role: 'admin', permissions: catalog.defaultsFor('admin') },
+    { name: 'operator defaults', role: 'operator', permissions: catalog.defaultsFor('operator') },
+    { name: 'viewer defaults', role: 'viewer', permissions: catalog.defaultsFor('viewer') },
+    {
+      name: 'operator defaults on some sites',
+      role: 'operator',
+      permissions: catalog.defaultsFor('operator'),
+      allSites: false,
+    },
+    { name: 'dashboard:read only', role: 'operator', permissions: ['dashboard:read'] },
+    {
+      name: 'dashboard:read with invoices, payments and sessions',
+      role: 'operator',
+      permissions: ['dashboard:read', 'payments:read', 'invoices:read', 'sessions:read'],
+    },
+    {
+      name: 'operator defaults with Fleets on and fleet charts shown',
+      role: 'operator',
+      permissions: catalog.defaultsFor('operator'),
+      fleets: true,
+      layout: fleetChartsLayout,
+    },
+    {
+      name: 'no dashboard:read, fleets:read with Fleets on and fleet charts shown',
+      role: 'operator',
+      permissions: ['fleets:read', 'payments:read', 'sessions:read'],
+      fleets: true,
+      layout: fleetChartsLayout,
+    },
+    {
+      name: 'fleet manager defaults',
+      role: 'fleet_manager',
+      permissions: catalog.defaultsFor('fleet_manager'),
+      allSites: false,
+      scope: 'fleets',
+      fleets: true,
+      layout: () => defaultDashboardLayout({ fleetUser: true }),
+    },
+  ];
+
+  // Recorded from the Dashboard of origin/main (before the finance cards) with the same
+  // renders: every card, chart, Customize button and request a user had stays.
+  const BEFORE: Record<string, { texts: string[]; paths: string[]; customize: boolean }> = {
+    'admin defaults': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.netRevenue',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.pingLatency',
+        'dashboard.pingSuccessRate',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalPorts',
+        'dashboard.totalRevenue',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.totalTransactions',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/financial-stats',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/payment-breakdown',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/revenue-history',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/portal/branding',
+        '/v1/sessions',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'operator defaults': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.netRevenue',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.pingLatency',
+        'dashboard.pingSuccessRate',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalPorts',
+        'dashboard.totalRevenue',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.totalTransactions',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/financial-stats',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/payment-breakdown',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/revenue-history',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/portal/branding',
+        '/v1/sessions',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'viewer defaults': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.netRevenue',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.pingLatency',
+        'dashboard.pingSuccessRate',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalPorts',
+        'dashboard.totalRevenue',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.totalTransactions',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/financial-stats',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/payment-breakdown',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/revenue-history',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/portal/branding',
+        '/v1/sessions',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'operator defaults on some sites': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.netRevenue',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalPorts',
+        'dashboard.totalRevenue',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.totalTransactions',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/financial-stats',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/payment-breakdown',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/revenue-history',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/portal/branding',
+        '/v1/sessions',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'dashboard:read only': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dnd.instructions',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.pingLatency',
+        'dashboard.pingSuccessRate',
+        'dashboard.title',
+        'dashboard.totalPorts',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/portal/branding',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'dashboard:read with invoices, payments and sessions': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.netRevenue',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.pingLatency',
+        'dashboard.pingSuccessRate',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalPorts',
+        'dashboard.totalRevenue',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.totalTransactions',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/financial-stats',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/payment-breakdown',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/revenue-history',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/portal/branding',
+        '/v1/sessions',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'operator defaults with Fleets on and fleet charts shown': {
+      texts: [
+        'dashboard.activeSessions',
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.co2Avoided',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.energyDelivered',
+        'dashboard.faults',
+        'dashboard.fleet.invoicesChart',
+        'dashboard.historical',
+        'dashboard.live',
+        'dashboard.netRevenue',
+        'dashboard.ocppConnections',
+        'dashboard.online',
+        'dashboard.pingLatency',
+        'dashboard.pingSuccessRate',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalPorts',
+        'dashboard.totalRevenue',
+        'dashboard.totalSessions',
+        'dashboard.totalStations',
+        'dashboard.totalTransactions',
+        'dashboard.trend',
+        'dashboard.uptime',
+      ],
+      paths: [
+        '/v1/dashboard/carbon-stats',
+        '/v1/dashboard/energy-history',
+        '/v1/dashboard/financial-stats',
+        '/v1/dashboard/ocpp-health',
+        '/v1/dashboard/payment-breakdown',
+        '/v1/dashboard/peak-usage',
+        '/v1/dashboard/revenue-history',
+        '/v1/dashboard/session-history',
+        '/v1/dashboard/snapshots/day-over-day',
+        '/v1/dashboard/station-status',
+        '/v1/dashboard/stats',
+        '/v1/dashboard/uptime',
+        '/v1/dashboard/utilization',
+        '/v1/fleets/metrics-summary',
+        '/v1/portal/branding',
+        '/v1/sessions',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+    'no dashboard:read, fleets:read with Fleets on and fleet charts shown': {
+      texts: ['dashboard.dnd.instructions', 'dashboard.fleet.invoicesChart', 'dashboard.title'],
+      paths: ['/v1/fleets/metrics-summary', '/v1/portal/branding', '/v1/users/me/dashboard-layout'],
+      customize: true,
+    },
+    'fleet manager defaults': {
+      texts: [
+        'dashboard.dateRange',
+        'dashboard.dnd.instructions',
+        'dashboard.fleet.chargingSessions',
+        'dashboard.fleet.cost',
+        'dashboard.fleet.creditUsed',
+        'dashboard.fleet.energy',
+        'dashboard.fleet.invoicesChart',
+        'dashboard.fleet.picker',
+        'dashboard.fleet.sessions',
+        'dashboard.fleet.title',
+        'dashboard.last14d',
+        'dashboard.last21d',
+        'dashboard.last30d',
+        'dashboard.last60d',
+        'dashboard.last7d',
+        'dashboard.title',
+        'dashboard.to',
+      ],
+      // The fleet picker loads its list on open since the UI consolidation (main's
+      // shared EntityCombobox), not a finance change.
+      paths: [
+        '/v1/fleets',
+        '/v1/fleets/dashboard-sessions',
+        '/v1/fleets/metrics-summary',
+        '/v1/portal/branding',
+        '/v1/users/me/dashboard-layout',
+      ],
+      customize: true,
+    },
+  };
+
+  it.each(CASES)('$name sees what it saw before', async (c) => {
+    featureFlagsState.fleetEnabled = c.fleets === true;
+    answers.set(SUMMARY_PATH, () => new Promise(() => {}));
+    if (c.layout != null) {
+      const layout = c.layout();
+      answers.set(LAYOUT_PATH, () => Promise.resolve({ layout, customized: true }));
+    }
+    await renderDashboard(c.role, c.permissions, c.allSites ?? true, c.scope ?? 'sites');
+    const seen = await view();
+    expect(seen).toEqual(BEFORE[c.name]);
   });
 });

@@ -4,9 +4,8 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { CreditCard, Trash2, Star } from 'lucide-react';
+import { CreditCard } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +20,9 @@ import { startSetup } from '@/payments/api';
 import { createCardSetupSteps, type CardSetupSteps } from '@/payments/setup-attempt';
 import type { PaymentMethodItem, SetupSession } from '@/payments/types';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
+import { MakeDefaultButton } from '@/components/make-default-button';
+import { RemoveButton } from '@/components/remove-button';
+import { FieldError } from '@/components/ui/field-error';
 
 function formatBrand(brand: string | null): string {
   if (brand == null || brand.length === 0) return '';
@@ -101,7 +103,7 @@ export function PaymentMethods(): React.JSX.Element {
         </InfoNote>
       )}
 
-      {setupError !== '' && <p className="text-sm text-destructive">{setupError}</p>}
+      {setupError !== '' && <FieldError>{setupError}</FieldError>}
 
       {/* Add entry point sits at the top, matching the mobile app. While the
           card form is open it replaces the button to avoid two entry points. */}
@@ -170,29 +172,24 @@ export function PaymentMethods(): React.JSX.Element {
               </div>
               <div className="flex gap-2">
                 {!pm.isDefault && (
-                  <Button
-                    variant="outline"
+                  <MakeDefaultButton
                     size="sm"
                     className="flex-1"
+                    label={t('payments.setAsDefault')}
                     onClick={() => {
                       setDefaultMutation.mutate(pm.id);
                     }}
-                  >
-                    <Star className="mr-1.5 h-4 w-4" />
-                    {t('payments.setAsDefault')}
-                  </Button>
+                  />
                 )}
-                <Button
+                <RemoveButton
                   variant="outline"
                   size="sm"
                   className="flex-1"
+                  label={t('payments.remove')}
                   onClick={() => {
                     setPendingDeleteId(pm.id);
                   }}
-                >
-                  <Trash2 className="mr-1.5 h-4 w-4 text-destructive" />
-                  {t('payments.remove')}
-                </Button>
+                />
               </div>
             </CardContent>
           </Card>

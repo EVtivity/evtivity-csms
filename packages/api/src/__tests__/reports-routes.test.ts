@@ -93,7 +93,13 @@ vi.mock('drizzle-orm', () => ({
   lte: vi.fn(),
 }));
 
+const mockVolumeError = vi.hoisted(() =>
+  vi.fn((_type: string, _filters: Record<string, unknown>) => Promise.resolve<string | null>(null)),
+);
 vi.mock('@evtivity/services/report.service', () => ({
+  reportCoversAllSites: vi.fn((type: string) => type === 'invoices' || type === 'invoicePdfs'),
+  reportSchedulable: vi.fn((type: string) => type !== 'invoicePdfs'),
+  reportVolumeError: mockVolumeError,
   queueReport: vi.fn(() => Promise.resolve('report-123')),
   computeNextRunAtInTz: vi.fn(() => Promise.resolve(new Date('2026-01-02T06:00:00Z'))),
   REPORT_GENERATE_CHANNEL: 'report_generate',
@@ -106,8 +112,21 @@ vi.mock('@evtivity/services/report.service', () => ({
     type === 'revenue' ? ['payments:read'] : type === 'driverActivity' ? ['drivers:read'] : [],
   ),
   listReportTypes: vi.fn(() => [
-    { type: 'nevi', formats: ['xlsx'], generateFromUi: false },
-    { type: 'revenue', formats: ['csv', 'pdf', 'xlsx'], generateFromUi: true },
+    { type: 'nevi', formats: ['xlsx'], generateFromUi: false, schedulable: true, filters: [] },
+    {
+      type: 'revenue',
+      formats: ['csv', 'pdf', 'xlsx'],
+      generateFromUi: true,
+      schedulable: true,
+      filters: ['siteId', 'stationId'],
+    },
+    {
+      type: 'invoices',
+      formats: ['csv', 'xlsx'],
+      generateFromUi: true,
+      schedulable: true,
+      filters: ['periodBasis', 'status', 'recipientType', 'paymentMethod'],
+    },
   ]),
   REPORT_TYPES: [
     'nevi',
@@ -118,6 +137,8 @@ vi.mock('@evtivity/services/report.service', () => ({
     'stationHealth',
     'sustainability',
     'driverActivity',
+    'invoices',
+    'invoicePdfs',
   ],
 }));
 
@@ -143,6 +164,10 @@ const mockPublish = vi.hoisted(() => vi.fn());
 const mockHasPermission = vi.hoisted(() =>
   vi.fn((_request: unknown, _permission: string) => Promise.resolve(true)),
 );
+// Whether the caller's role ceiling reaches the report type (every type by default).
+const mockMayUseReportType = vi.hoisted(() =>
+  vi.fn((_request: unknown, _reportType: string) => Promise.resolve(true)),
+);
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: mockPublish }),
 }));
@@ -166,6 +191,8 @@ vi.mock('../middleware/rbac.js', () => ({
       }
     },
   requestHasPermission: mockHasPermission,
+  requestMayUseReportType: mockMayUseReportType,
+  requestReachesStationData: () => Promise.resolve(true),
 }));
 
 // The generate/schedule routes call getUserSiteIds() to validate that
@@ -298,8 +325,21 @@ describe('Report routes', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['x-required-permission']).toBe('reports:read');
     expect(JSON.parse(response.body)).toEqual([
-      { type: 'nevi', formats: ['xlsx'], generateFromUi: false },
-      { type: 'revenue', formats: ['csv', 'pdf', 'xlsx'], generateFromUi: true },
+      { type: 'nevi', formats: ['xlsx'], generateFromUi: false, schedulable: true, filters: [] },
+      {
+        type: 'revenue',
+        formats: ['csv', 'pdf', 'xlsx'],
+        generateFromUi: true,
+        schedulable: true,
+        filters: ['siteId', 'stationId'],
+      },
+      {
+        type: 'invoices',
+        formats: ['csv', 'xlsx'],
+        generateFromUi: true,
+        schedulable: true,
+        filters: ['periodBasis', 'status', 'recipientType', 'paymentMethod'],
+      },
     ]);
   });
 
@@ -374,6 +414,18 @@ describe('Report routes', () => {
     expect(response.headers['content-disposition']).toContain('report.csv');
   });
 
+  it('GET /v1/reports/:id/download serves a ZIP report as application/zip', async () => {
+    setupDbResults([{ fileData: Buffer.from('PK'), fileName: 'invoice-pdfs.zip', format: 'zip' }]);
+    const response = await app.inject({
+      method: 'GET',
+      url: `/reports/${VALID_REPORT_ID}/download`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('application/zip');
+    expect(response.headers['content-disposition']).toContain('invoice-pdfs.zip');
+  });
+
   it('GET /v1/reports/:id/download records one downloaded row per request', async () => {
     setupDbResults([
       {
@@ -428,6 +480,31 @@ describe('Report routes', () => {
   describe('report type permissions', () => {
     afterEach(() => {
       mockHasPermission.mockImplementation(() => Promise.resolve(true));
+      mockMayUseReportType.mockImplementation(() => Promise.resolve(true));
+    });
+
+    it('leaves out and refuses a type the caller role ceiling excludes', async () => {
+      mockMayUseReportType.mockImplementation((_request, reportType) =>
+        Promise.resolve(reportType !== 'energy'),
+      );
+      const types = await app.inject({
+        method: 'GET',
+        url: '/reports/types',
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const listed = types.json<Array<{ type: string }>>().map((t) => t.type);
+      expect(listed).not.toContain('energy');
+      expect(listed).toContain('revenue');
+      vi.mocked(queueReport).mockClear();
+      const res = await app.inject({
+        method: 'POST',
+        url: '/reports/generate',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: 'R', reportType: 'energy', format: 'csv' },
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+      expect(queueReport).not.toHaveBeenCalled();
     });
 
     it('refuses a revenue report without payments:read and a driver activity report without drivers:read', async () => {
@@ -462,7 +539,79 @@ describe('Report routes', () => {
         url: '/reports/types',
         headers: { authorization: `Bearer ${token}` },
       });
-      expect(res.json<Array<{ type: string }>>().map((t) => t.type)).toEqual(['nevi']);
+      expect(res.json<Array<{ type: string }>>().map((t) => t.type)).toEqual(['nevi', 'invoices']);
+    });
+
+    it('leaves the finance types out for a site-restricted caller and refuses them with 403', async () => {
+      const { getUserSiteIds } = await import('../lib/site-access.js');
+      vi.mocked(getUserSiteIds).mockResolvedValue(['site_1']);
+      try {
+        const types = await app.inject({
+          method: 'GET',
+          url: '/reports/types',
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(types.json<Array<{ type: string }>>().map((t) => t.type)).toEqual([
+          'nevi',
+          'revenue',
+        ]);
+        vi.mocked(queueReport).mockClear();
+        const res = await app.inject({
+          method: 'POST',
+          url: '/reports/generate',
+          headers: { authorization: `Bearer ${token}` },
+          payload: { name: 'R', reportType: 'invoices', format: 'csv' },
+        });
+        expect(res.statusCode).toBe(403);
+        expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+        expect(queueReport).not.toHaveBeenCalled();
+      } finally {
+        vi.mocked(getUserSiteIds).mockResolvedValue(null);
+      }
+    });
+
+    it('refuses an invoice PDF ZIP the filters make too large, with the resolved filters', async () => {
+      mockVolumeError.mockResolvedValueOnce('The invoice PDF report holds at most 2000 invoices');
+      vi.mocked(queueReport).mockClear();
+      const res = await app.inject({
+        method: 'POST',
+        url: '/reports/generate',
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          name: 'PDFs',
+          reportType: 'invoicePdfs',
+          format: 'zip',
+          reportPeriod: 'previousMonth',
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      // The message reaches the caller through the app error handler (integration 219).
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+      expect(mockVolumeError).toHaveBeenCalledWith('invoicePdfs', {
+        dateFrom: '2026-10-01',
+        dateTo: '2026-10-31',
+      });
+      expect(queueReport).not.toHaveBeenCalled();
+    });
+
+    it('refuses to schedule the invoice PDF ZIP, on create and on a change of type', async () => {
+      const create = await app.inject({
+        method: 'POST',
+        url: '/report-schedules',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { name: 'PDFs', reportType: 'invoicePdfs', format: 'zip', frequency: 'monthly' },
+      });
+      expect(create.statusCode).toBe(400);
+      expect(create.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+      setupDbResults([{ id: 1, reportType: 'revenue', filters: null, reportPeriod: 'custom' }]);
+      const patch = await app.inject({
+        method: 'PATCH',
+        url: '/report-schedules/1',
+        headers: { authorization: `Bearer ${token}` },
+        payload: { reportType: 'invoicePdfs' },
+      });
+      expect(patch.statusCode).toBe(400);
+      expect(patch.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
     });
 
     it('refuses a report for a user with no site (its scope would be empty)', async () => {

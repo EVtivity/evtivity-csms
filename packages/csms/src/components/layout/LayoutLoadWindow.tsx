@@ -4,8 +4,8 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Gauge, X } from 'lucide-react';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Gauge } from 'lucide-react';
+import { buttonVariants } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/content-state';
 import { PowerBar } from '@/components/load-management/PowerBar';
 import { cn } from '@/lib/utils';
@@ -16,6 +16,8 @@ import {
 } from './layout-chip';
 import type { HierarchyLinkNode } from './site-layout-links';
 import type { LoadManagementStation } from './site-layout-data';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { Tooltip } from '@/components/ui/tooltip';
 
 /** The chip that opens the load management window, styled like the Live OCPP button. */
 export function LayoutLoadButton({
@@ -28,22 +30,23 @@ export function LayoutLoadButton({
   const { t } = useTranslation();
   const label = t('sites.layoutView.loadView.button');
   return (
-    <button
-      type="button"
-      className={cn(
-        LAYOUT_CHIP_FRAME_CLASS,
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-      )}
-      aria-pressed={open}
-      title={label}
-      data-testid="layout-load-toggle"
-      onClick={onToggle}
-    >
-      <span className={cn(LAYOUT_CHIP_ITEM_CLASS, open && 'bg-accent')}>
-        <Gauge className={LAYOUT_CHIP_ICON_CLASS} aria-hidden="true" />
-        <span className="max-sm:sr-only">{label}</span>
-      </span>
-    </button>
+    <Tooltip content={label}>
+      <button
+        type="button"
+        className={cn(
+          LAYOUT_CHIP_FRAME_CLASS,
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        )}
+        aria-pressed={open}
+        data-testid="layout-load-toggle"
+        onClick={onToggle}
+      >
+        <span className={cn(LAYOUT_CHIP_ITEM_CLASS, open && 'bg-accent')}>
+          <Gauge className={LAYOUT_CHIP_ICON_CLASS} aria-hidden="true" />
+          <span className="max-sm:sr-only">{label}</span>
+        </span>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -95,16 +98,7 @@ export function LayoutLoadWindow({
           <Gauge className="h-4 w-4" aria-hidden="true" />
           {t('sites.layoutView.loadView.title')}
         </h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t('sites.layoutView.loadView.close')}
-          title={t('sites.layoutView.loadView.close')}
-          onClick={onClose}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        <CloseIconButton title={t('sites.layoutView.loadView.close')} size="sm" onClick={onClose} />
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3">
         {!focused &&

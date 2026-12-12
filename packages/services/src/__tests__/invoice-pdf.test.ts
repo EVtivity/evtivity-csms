@@ -86,6 +86,7 @@ function detail(language: string): InvoiceDetail {
       creditReason: null,
       paidAt: null,
       paymentReference: null,
+      amountPaidCents: 0,
       fleetId: null,
       periodStart: null,
       periodEnd: null,

@@ -138,7 +138,7 @@ describe('AvatarField and AvatarEditor', () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderField(onSave);
     await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: /avatar\.upload/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /avatar\.upload/ }));
     const svg = new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' });
     fireEvent.change(fileInput(), { target: { files: [svg] } });
     expect((await screen.findByRole('alert')).textContent).toBe('avatar.wrongType');
@@ -159,7 +159,7 @@ describe('AvatarField and AvatarEditor', () => {
     const clickSpy = vi.spyOn(HTMLInputElement.prototype, 'click');
     renderField(onSave);
     await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: /avatar\.upload/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /avatar\.upload/ }));
     fireEvent.click(screen.getByTestId('avatar-file'));
     expect(screen.getByRole('dialog', { name: 'storageUnavailable.title' })).toBeTruthy();
     expect(clickSpy).not.toHaveBeenCalled();
@@ -172,7 +172,7 @@ describe('AvatarField and AvatarEditor', () => {
       .mockRejectedValue(new ApiError(400, { error: 'x', code: 'STORAGE_NOT_CONFIGURED' }));
     renderField(onSave);
     await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: /avatar\.upload/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /avatar\.upload/ }));
     const photo = new File([new Uint8Array(10)], 'a.jpg', { type: 'image/jpeg' });
     fireEvent.change(fileInput(), { target: { files: [photo] } });
     expect(await screen.findByRole('dialog', { name: 'storageUnavailable.title' })).toBeTruthy();

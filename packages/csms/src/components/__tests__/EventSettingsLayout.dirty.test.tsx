@@ -140,7 +140,7 @@ describe('EventSettingsLayout unsaved changes', () => {
   it('warns after an SMS body edit', async () => {
     renderLayout();
     await openEvent('event.A');
-    fireEvent.click(screen.getByRole('button', { name: 'SMS' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'SMS' }));
     await waitFor(() => {
       expect(document.getElementById('tpl-body')).not.toBeNull();
     });

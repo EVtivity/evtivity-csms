@@ -11,9 +11,7 @@ import { SaveButton } from '@/components/save-button';
 import { ResetButton } from '@/components/reset-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
@@ -21,6 +19,10 @@ import { LANGUAGES, LanguageSelect } from '@/components/ui/language-select';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { SideList } from '@/components/ui/side-list';
+import { VariableChip } from '@/components/ui/variable-chip';
+import { FormField } from '@/components/ui/form-field';
 
 type StationMessageState =
   | 'available'
@@ -509,29 +511,22 @@ export function StationMessageSettings({
             }}
             noValidate
           >
-            <div className="flex items-center justify-between rounded-lg border p-4">
-              <div className="space-y-0.5">
-                <Label htmlFor="station-message-enabled" className="leading-6">
-                  {t('messages.enabled')}
-                </Label>
-                <p className="text-xs text-muted-foreground">{t('messages.enabledDesc')}</p>
-              </div>
-              <ConfirmToggle
-                id="station-message-enabled"
-                label={t('messages.enabled')}
-                size="lg"
-                checked={enabled}
-                onCheckedChange={(v) => {
-                  setEnabled(v);
-                }}
-              />
-            </div>
+            <SettingToggleRow
+              label={t('messages.enabled')}
+              description={t('messages.enabledDesc')}
+              id="station-message-enabled"
+              checked={enabled}
+              onCheckedChange={(v) => {
+                setEnabled(v);
+              }}
+            />
 
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="station-message-pricing-format" className="leading-6">
-                  {t('messages.pricingFormat')}
-                </Label>
+              <FormField
+                id="station-message-pricing-format"
+                label={t('messages.pricingFormat')}
+                help={t('messages.pricingFormatDesc')}
+              >
                 <Select
                   id="station-message-pricing-format"
                   value={pricingFormat}
@@ -542,13 +537,13 @@ export function StationMessageSettings({
                   <option value="compact">{t('settings.displayFormatCompact')}</option>
                   <option value="standard">{t('settings.displayFormatStandard')}</option>
                 </Select>
-                <p className="text-xs text-muted-foreground">{t('messages.pricingFormatDesc')}</p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="station-message-refresh-seconds" className="leading-6">
-                  {t('messages.refreshSeconds')}
-                </Label>
+              <FormField
+                id="station-message-refresh-seconds"
+                label={t('messages.refreshSeconds')}
+                help={t('messages.refreshSecondsDesc')}
+              >
                 <Input
                   id="station-message-refresh-seconds"
                   type="number"
@@ -558,13 +553,13 @@ export function StationMessageSettings({
                     setRefreshSeconds(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">{t('messages.refreshSecondsDesc')}</p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="station-message-event-ttl-seconds" className="leading-6">
-                  {t('messages.eventMessageTtlSeconds')}
-                </Label>
+              <FormField
+                id="station-message-event-ttl-seconds"
+                label={t('messages.eventMessageTtlSeconds')}
+                help={t('messages.eventMessageTtlSecondsDesc')}
+              >
                 <Input
                   id="station-message-event-ttl-seconds"
                   type="number"
@@ -574,16 +569,14 @@ export function StationMessageSettings({
                     setEventMessageTtlSeconds(e.target.value);
                   }}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('messages.eventMessageTtlSecondsDesc')}
-                </p>
-              </div>
+              </FormField>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="station-message-display-language" className="leading-6">
-                {t('messages.displayLanguage')}
-              </Label>
+            <FormField
+              id="station-message-display-language"
+              label={t('messages.displayLanguage')}
+              help={t('messages.displayLanguageDesc')}
+            >
               <LanguageSelect
                 id="station-message-display-language"
                 value={displayLanguage}
@@ -591,13 +584,13 @@ export function StationMessageSettings({
                   if (isStationMessageLanguage(value)) setDisplayLanguage(value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">{t('messages.displayLanguageDesc')}</p>
-            </div>
+            </FormField>
 
-            <div className="space-y-2">
-              <Label htmlFor="station-message-brand-line" className="leading-6">
-                {t('messages.brandLine')}
-              </Label>
+            <FormField
+              id="station-message-brand-line"
+              label={t('messages.brandLine')}
+              help={t('messages.brandLineDesc')}
+            >
               <Input
                 id="station-message-brand-line"
                 value={brandLine}
@@ -605,8 +598,7 @@ export function StationMessageSettings({
                   setBrandLine(e.target.value);
                 }}
               />
-              <p className="text-xs text-muted-foreground">{t('messages.brandLineDesc')}</p>
-            </div>
+            </FormField>
 
             <SaveButton isPending={settingsMutation.isPending} />
           </form>
@@ -616,28 +608,18 @@ export function StationMessageSettings({
       <Card>
         <CardContent className="p-0">
           <div className="grid grid-cols-1 md:grid-cols-[220px_1fr]">
-            <div className="border-b md:border-b-0 md:border-r" role="tablist">
-              {STATES.map((state) => {
-                const active = state === selectedState;
-                return (
-                  <button
-                    key={state}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setSelectedState(state);
-                    }}
-                    className={`block w-full px-4 py-3 text-left text-sm transition-colors ${
-                      active
-                        ? 'bg-primary/10 font-medium text-link'
-                        : 'hover:bg-muted text-foreground'
-                    }`}
-                  >
-                    {t(STATE_LABEL_KEY[state] as never)}
-                  </button>
-                );
-              })}
+            <div className="border-b p-2 md:border-b-0 md:border-r">
+              <SideList
+                aria-label={t('messages.title')}
+                value={selectedState}
+                onChange={(state) => {
+                  setSelectedState(state as StationMessageState);
+                }}
+                items={STATES.map((state) => ({
+                  value: state,
+                  label: t(STATE_LABEL_KEY[state] as never),
+                }))}
+              />
             </div>
             <div className="space-y-4 p-6">
               <Alert variant="info">
@@ -645,10 +627,11 @@ export function StationMessageSettings({
                 <AlertDescription>{t('messages.description')}</AlertDescription>
               </Alert>
 
-              <div className="space-y-2">
-                <Label htmlFor="station-message-template-language" className="leading-6">
-                  {t('messages.templateLanguage')}
-                </Label>
+              <FormField
+                id="station-message-template-language"
+                label={t('messages.templateLanguage')}
+                help={t('messages.templateLanguageDesc')}
+              >
                 <LanguageSelect
                   id="station-message-template-language"
                   value={templateLanguage}
@@ -657,15 +640,9 @@ export function StationMessageSettings({
                   }}
                   className="sm:w-60"
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('messages.templateLanguageDesc')}
-                </p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="station-message-body" className="leading-6">
-                  {t('messages.bodyLabel')}
-                </Label>
+              <FormField id="station-message-body" label={t('messages.bodyLabel')}>
                 <Textarea
                   id="station-message-body"
                   ref={textareaRef}
@@ -676,39 +653,38 @@ export function StationMessageSettings({
                   placeholder={t('messages.bodyPlaceholder')}
                   className="min-h-[160px] font-mono"
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground leading-6">
-                  {t('messages.variablesLabel')}
-                </Label>
+              <FormField
+                id="station-message-variables"
+                label={t('messages.variablesLabel')}
+                as="group"
+                labelClassName="text-xs text-muted-foreground"
+                help={t('messages.variableHint')}
+              >
                 <div className="flex flex-wrap gap-2">
                   {visibleVariables.map((v) => (
-                    <button
+                    <VariableChip
                       key={v.name}
-                      type="button"
-                      onClick={() => {
-                        insertVariableAtCursor(v.name);
-                      }}
-                      title={t(v.descriptionKey as never)}
-                      className="cursor-pointer rounded-sm bg-muted px-2 py-1 text-sm transition-colors hover:bg-muted/80"
-                    >
-                      {`{{${v.name}}}`}
-                    </button>
+                      name={v.name}
+                      description={t(v.descriptionKey as never)}
+                      onInsert={insertVariableAtCursor}
+                    />
                   ))}
                 </div>
-                <p className="text-xs text-muted-foreground">{t('messages.variableHint')}</p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground leading-6">
-                  {t('messages.preview')}
-                </Label>
+              <FormField
+                id="station-message-preview"
+                label={t('messages.preview')}
+                as="group"
+                labelClassName="text-xs text-muted-foreground"
+                help={t('messages.previewHint')}
+              >
                 <pre className="min-h-24 whitespace-pre-wrap wrap-break-word rounded-md border bg-muted/30 px-3 py-2 font-mono text-sm">
                   {preview}
                 </pre>
-                <p className="text-xs text-muted-foreground">{t('messages.previewHint')}</p>
-              </div>
+              </FormField>
 
               {canWriteTemplates && (
                 <div className="flex justify-end flex-wrap items-center gap-3">

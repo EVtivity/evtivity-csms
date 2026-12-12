@@ -13,7 +13,7 @@ import { Collapsible } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { LoadingState } from '@/components/ui/content-state';
+import { LoadingState, EmptyState } from '@/components/ui/content-state';
 import { api } from '@/lib/api';
 import {
   DEPOT_TIMING_FIELDS,
@@ -23,6 +23,8 @@ import {
   type DepotSystemType,
   type DepotTimingKey,
 } from './depot-system-types';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** The form values as typed. */
 export interface DepotSystemFormValues {
@@ -162,13 +164,12 @@ export function DepotSystemFields({
       .map((id) => ({ id, name: id })),
   ];
   const error = (key: string): React.JSX.Element | null =>
-    errors[key] != null ? <p className="text-sm text-destructive">{errors[key]}</p> : null;
+    errors[key] != null ? <FieldError>{errors[key]}</FieldError> : null;
 
   return (
     <div className="grid gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-name`}>{t('depotSystems.name')}</Label>
+        <FormField id={`${idPrefix}-name`} label={t('depotSystems.name')} as="custom">
           <Input
             id={`${idPrefix}-name`}
             value={values.name}
@@ -177,12 +178,15 @@ export function DepotSystemFields({
             onChange={(e) => {
               onChange({ ...values, name: e.target.value });
             }}
-            className={errors['name'] != null ? 'border-destructive' : ''}
+            invalid={errors['name'] != null}
           />
           {error('name')}
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-type`}>{t('depotSystems.type')}</Label>
+        </FormField>
+        <FormField
+          id={`${idPrefix}-type`}
+          label={t('depotSystems.type')}
+          help={t('depotSystems.typeHelp')}
+        >
           <Select
             id={`${idPrefix}-type`}
             value={values.systemType}
@@ -197,12 +201,10 @@ export function DepotSystemFields({
               </option>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">{t('depotSystems.typeHelp')}</p>
-        </div>
+        </FormField>
       </div>
       {creating && (
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-presystem-id`}>{t('depotSystems.systemId')}</Label>
+        <FormField id={`${idPrefix}-presystem-id`} label={t('depotSystems.systemId')} as="custom">
           <Input
             id={`${idPrefix}-presystem-id`}
             value={values.presystemId}
@@ -211,18 +213,18 @@ export function DepotSystemFields({
             onChange={(e) => {
               onChange({ ...values, presystemId: e.target.value });
             }}
-            className={errors['presystemId'] != null ? 'border-destructive' : ''}
+            invalid={errors['presystemId'] != null}
           />
           <p className="text-xs text-muted-foreground">{t('depotSystems.systemIdHelp')}</p>
           {error('presystemId')}
-        </div>
+        </FormField>
       )}
       <fieldset className="grid gap-2">
         <legend className="mb-2 text-sm font-medium leading-6">{t('depotSystems.depots')}</legend>
         {isLoading ? (
           <LoadingState />
         ) : shownSites.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('depotSystems.noDepotSites')}</p>
+          <EmptyState>{t('depotSystems.noDepotSites')}</EmptyState>
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 items-start">
             {shownSites.map((site) => (
@@ -268,7 +270,7 @@ export function DepotSystemFields({
                 onChange={(e) => {
                   onChange({ ...values, timings: { ...values.timings, [f.key]: e.target.value } });
                 }}
-                className={errors[f.key] != null ? 'border-destructive' : ''}
+                invalid={errors[f.key] != null}
               />
               <p className="text-xs text-muted-foreground">
                 {t(`depotSystems.timingsHelp.${f.key}`, {

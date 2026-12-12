@@ -145,6 +145,12 @@ export interface MatrixWorld {
   simUnattached: string;
   /** A vehicle of `driver`, a member of `fleet`: the vehicle of the departure fixtures. */
   vehicle: string;
+  /** A received payment of 1000 cents with one allocation of 400 to `paymentInvoice`. */
+  receivedPayment: string;
+  /** That allocation. */
+  paymentAllocation: number;
+  /** An issued company-wide invoice of `driver` that `receivedPayment` partly pays. */
+  paymentInvoice: string;
   /**
    * What the fleet actors read (a fleet user assigned `fleet`, and one with no
    * fleet). The matrix integration test seeds it after the site cases, since
@@ -486,7 +492,7 @@ export const SITE_ISOLATION_DATA_PLAN_VARIANTS: MatrixEntry[] = [
  * with the matrix by the isolation integration test.
  */
 export const SITE_ISOLATION_TOKEN_FLEET_VARIANTS: MatrixEntry[] = [
-  c('POST', '/tokens?fleetId', 'drivers:write', () => '/tokens', 'FORBIDDEN', {
+  c('POST', '/tokens?fleetId', 'tokens:write', () => '/tokens', 'FORBIDDEN', {
     status: 403,
     body: (_f, w) => ({
       idToken: 'MATRIX-FLEET-CARD-REFUSED',
@@ -494,7 +500,7 @@ export const SITE_ISOLATION_TOKEN_FLEET_VARIANTS: MatrixEntry[] = [
       fleetId: w.fleet,
     }),
   }),
-  c('PATCH', '/tokens/:id?fleetId', 'drivers:write', (_f, w) => `/tokens/${w.token}`, 'FORBIDDEN', {
+  c('PATCH', '/tokens/:id?fleetId', 'tokens:write', (_f, w) => `/tokens/${w.token}`, 'FORBIDDEN', {
     status: 403,
     body: (_f, w) => ({ fleetId: w.fleet }),
   }),
@@ -502,7 +508,7 @@ export const SITE_ISOLATION_TOKEN_FLEET_VARIANTS: MatrixEntry[] = [
   c(
     'PATCH',
     '/tokens/:id?fleetCard',
-    'drivers:write',
+    'tokens:write',
     (_f, w) => `/tokens/${w.fleetCard}`,
     'FORBIDDEN',
     {
@@ -513,7 +519,7 @@ export const SITE_ISOLATION_TOKEN_FLEET_VARIANTS: MatrixEntry[] = [
   c(
     'DELETE',
     '/tokens/:id?fleetCard',
-    'drivers:write',
+    'tokens:write',
     (_f, w) => `/tokens/${w.fleetCard}`,
     'FORBIDDEN',
     {
@@ -523,7 +529,7 @@ export const SITE_ISOLATION_TOKEN_FLEET_VARIANTS: MatrixEntry[] = [
   c(
     'POST',
     '/tokens/bulk-active?fleetCard',
-    'drivers:write',
+    'tokens:write',
     () => '/tokens/bulk-active',
     'FORBIDDEN',
     {
@@ -794,7 +800,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   // audit
   l('/audit/:entityType/:entityId', 'audit:read', (f) => `/audit/station/${f.station}`, {}),
   l('/audit', 'audit:read', undefined, { unsited: true }),
-  l('/authorize-attempts', 'drivers:read', undefined, { unsited: true }),
+  l('/authorize-attempts', 'tokens:read', undefined, { unsited: true }),
 
   // carbon
   l('/carbon/report', 'sessions:read'),
@@ -1343,14 +1349,14 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'GET',
     '/fleets/:id/billing/unbilled',
-    'payments:read',
+    'invoices:read',
     (_f, w) => `/fleets/${w.fleet}/billing/unbilled`,
     'FLEET_NOT_FOUND',
   ),
   c(
     'POST',
     '/fleets/:id/invoices',
-    'payments:write',
+    'invoices:write',
     (_f, w) => `/fleets/${w.fleet}/invoices`,
     'FLEET_NOT_FOUND',
     {
@@ -1365,7 +1371,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'POST',
     '/fleets/:id/member-invoices',
-    'payments:write',
+    'invoices:write',
     (_f, w) => `/fleets/${w.fleet}/member-invoices`,
     'FLEET_NOT_FOUND',
     {
@@ -1402,7 +1408,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'POST',
     '/fleets/:id/member-invoices/batch',
-    'payments:write',
+    'invoices:write',
     (_f, w) => `/fleets/${w.fleet}/member-invoices/batch`,
     'FLEET_NOT_FOUND',
     {
@@ -1417,7 +1423,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'GET',
     '/fleets/:id/invoices',
-    'payments:read',
+    'invoices:read',
     (_f, w) => `/fleets/${w.fleet}/invoices`,
     'FLEET_NOT_FOUND',
   ),
@@ -1676,15 +1682,15 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
 
   // invoices (company-wide, except the session invoice)
-  c('GET', '/invoices', 'payments:read', () => '/invoices', 'INVOICE_NOT_FOUND'),
-  c('GET', '/invoices/:id', 'payments:read', (f) => `/invoices/${f.invoice}`, 'INVOICE_NOT_FOUND'),
+  c('GET', '/invoices', 'invoices:read', () => '/invoices', 'INVOICE_NOT_FOUND'),
+  c('GET', '/invoices/:id', 'invoices:read', (f) => `/invoices/${f.invoice}`, 'INVOICE_NOT_FOUND'),
   // Invoices are all-site data, so a site-restricted user cannot read the
   // invoice it would create: the create is refused for every such user,
   // before the session is looked up.
   c(
     'POST',
     '/invoices/session/:sessionId',
-    'payments:write',
+    'invoices:write',
     (f) => `/invoices/session/${f.session}`,
     'INVOICE_NOT_FOUND',
     { body: () => ({}) },
@@ -1692,7 +1698,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'POST',
     '/invoices/aggregated',
-    'payments:write',
+    'invoices:write',
     () => '/invoices/aggregated',
     'INVOICE_NOT_FOUND',
     {
@@ -1703,7 +1709,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'PATCH',
     '/invoices/:id/void',
-    'payments:write',
+    'invoices:write',
     (f) => `/invoices/${f.invoice}/void`,
     'INVOICE_NOT_FOUND',
     {
@@ -1714,7 +1720,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'PATCH',
     '/invoices/:id/paid',
-    'payments:write',
+    'invoices:read,payments:write',
     (f) => `/invoices/${f.invoice}/paid`,
     'INVOICE_NOT_FOUND',
     {
@@ -1724,7 +1730,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'POST',
     '/invoices/:id/credit-note',
-    'payments:write',
+    'invoices:read,creditNotes:write',
     (f) => `/invoices/${f.invoice}/credit-note`,
     'INVOICE_NOT_FOUND',
     { body: () => ({ reason: 'Refund' }) },
@@ -1732,7 +1738,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'POST',
     '/invoices/:id/send',
-    'payments:write',
+    'invoices:write',
     (f) => `/invoices/${f.invoice}/send`,
     'INVOICE_NOT_FOUND',
     {
@@ -1742,14 +1748,14 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'GET',
     '/invoices/:id/pdf',
-    'payments:read',
+    'invoices:read',
     (f) => `/invoices/${f.invoice}/pdf`,
     'INVOICE_NOT_FOUND',
   ),
   c(
     'GET',
     '/invoices/:id/einvoice',
-    'payments:read',
+    'invoices:read',
     (f) => `/invoices/${f.invoice}/einvoice`,
     'INVOICE_NOT_FOUND',
     // The matrix invoice has no e-invoice decided at issue: the admin gets EINVOICE_NOT_AVAILABLE.
@@ -1758,15 +1764,137 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   c(
     'GET',
     '/invoices/:id/download',
-    'payments:read',
+    'invoices:read',
     (f) => `/invoices/${f.invoice}/download`,
     'INVOICE_NOT_FOUND',
   ),
   c(
     'GET',
     '/invoices/:id/neighbors',
-    'payments:read',
+    'invoices:read',
     (f) => `/invoices/${f.invoice}/neighbors`,
+    'INVOICE_NOT_FOUND',
+  ),
+
+  // finance figures (company-wide money of discussion 80, the Dashboard finance cards)
+  c('GET', '/finance/summary', 'invoices:read', () => '/finance/summary', 'NOT_FOUND'),
+  c('GET', '/finance/revenue', 'invoices:read', () => '/finance/revenue', 'NOT_FOUND'),
+  c(
+    'GET',
+    '/finance/outstanding-by-age',
+    'invoices:read',
+    () => '/finance/outstanding-by-age',
+    'NOT_FOUND',
+  ),
+  c(
+    'GET',
+    '/finance/payments-to-assign',
+    'payments:read',
+    () => '/finance/payments-to-assign',
+    'NOT_FOUND',
+  ),
+  c('GET', '/finance/refunds', 'payments:read', () => '/finance/refunds', 'NOT_FOUND'),
+  c('GET', '/finance/payments', 'payments:read', () => '/finance/payments', 'NOT_FOUND'),
+
+  // received payments (company-wide money: the ledger of discussion 80)
+  c(
+    'GET',
+    '/received-payments',
+    'payments:read',
+    () => '/received-payments',
+    'RECEIVED_PAYMENT_NOT_FOUND',
+  ),
+  c(
+    'GET',
+    '/received-payments/:id/neighbors',
+    'payments:read',
+    (_f, w) => `/received-payments/${w.receivedPayment}/neighbors`,
+    'RECEIVED_PAYMENT_NOT_FOUND',
+  ),
+  c(
+    'GET',
+    '/received-payments/:id',
+    'payments:read',
+    (_f, w) => `/received-payments/${w.receivedPayment}`,
+    'RECEIVED_PAYMENT_NOT_FOUND',
+  ),
+  c(
+    'POST',
+    '/received-payments',
+    'payments:write',
+    () => '/received-payments',
+    'RECEIVED_PAYMENT_NOT_FOUND',
+    {
+      body: () => ({
+        requestId: '6f9e2a4c-1b3d-4e5f-8a7b-9c0d1e2f3a4b',
+        amountCents: 500,
+        currency: 'USD',
+        receivedAt: iso(-1),
+        method: 'bank_transfer',
+        reference: 'Matrix transfer',
+      }),
+    },
+  ),
+  c(
+    'POST',
+    '/received-payments/:id/allocations',
+    'payments:write,invoices:read',
+    (_f, w) => `/received-payments/${w.receivedPayment}/allocations`,
+    'RECEIVED_PAYMENT_NOT_FOUND',
+    {
+      body: () => ({
+        requestId: '7a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d',
+        allocations: [{ invoiceId: 'inv_zzzzzzzzzzzz', amountCents: 100 }],
+      }),
+      control: ctl(404, 'INVOICE_NOT_FOUND', 'the allocation names an invoice that does not exist'),
+    },
+  ),
+  c(
+    'POST',
+    '/received-payments/:id/allocations/:allocationId/release',
+    'payments:write,invoices:read',
+    (_f, w) =>
+      `/received-payments/${w.receivedPayment}/allocations/${String(w.paymentAllocation)}/release`,
+    'RECEIVED_PAYMENT_NOT_FOUND',
+    {
+      body: () => ({ requestId: '8b2c3d4e-5f6a-4b7c-9d8e-1f2a3b4c5d6e', reason: 'Matrix release' }),
+      control: { order: 1 },
+    },
+  ),
+  c(
+    'POST',
+    '/received-payments/:id/refund',
+    'payments:write',
+    (_f, w) => `/received-payments/${w.receivedPayment}/refund`,
+    'RECEIVED_PAYMENT_NOT_FOUND',
+    {
+      body: () => ({
+        requestId: '9c3d4e5f-6a7b-4c8d-ae9f-2a3b4c5d6e7f',
+        amountCents: 100,
+        refundedAt: iso(0),
+      }),
+      control: { order: 2 },
+    },
+  ),
+  c(
+    'POST',
+    '/received-payments/:id/reverse',
+    'payments:write',
+    (_f, w) => `/received-payments/${w.receivedPayment}/reverse`,
+    'RECEIVED_PAYMENT_NOT_FOUND',
+    {
+      body: () => ({
+        requestId: 'ad4e5f6a-7b8c-4d9e-8f0a-3b4c5d6e7f8a',
+        reason: 'Matrix reversal',
+      }),
+      control: { order: 3 },
+    },
+  ),
+  c(
+    'GET',
+    '/invoices/:id/payments',
+    'invoices:read,payments:read',
+    (_f, w) => `/invoices/${w.paymentInvoice}/payments`,
     'INVOICE_NOT_FOUND',
   ),
 
@@ -5261,7 +5389,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
 
   // tokens: the token is company-wide, its sessions are per site
-  l('/tokens/:id/sessions', 'drivers:read', (_f, w) => `/tokens/${w.token}/sessions`, {
+  l('/tokens/:id/sessions', 'tokens:read', (_f, w) => `/tokens/${w.token}/sessions`, {
     unsited: true,
   }),
 
@@ -6482,7 +6610,7 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   {
     method: 'GET',
     path: '/fleets/:id/billing/unbilled',
-    perm: 'payments:read',
+    perm: 'invoices:read',
     url: (w) => `${fl(w)}/billing/unbilled`,
     other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/billing/unbilled`)],
     // The preview totals per driver: the member of last month's fleet session.
@@ -6492,7 +6620,7 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   {
     method: 'GET',
     path: '/fleets/:id/invoices',
-    perm: 'payments:read',
+    perm: 'invoices:read',
     url: (w) => `${fl(w)}/invoices?limit=100`,
     other: [fleetNotFound((w, fx) => `${otherFleetUrl(w, fx)}/invoices`)],
     shows: (_w, fx) => [fx.invoice],
@@ -6522,7 +6650,7 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   {
     method: 'GET',
     path: '/invoices/:id',
-    perm: 'payments:read',
+    perm: 'invoices:read',
     url: (_w, fx) => `/invoices/${fx.invoice}`,
     other: unreadableInvoices(''),
     shows: (_w, fx) => [fx.invoice],
@@ -6530,7 +6658,7 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   {
     method: 'GET',
     path: '/invoices/:id/pdf',
-    perm: 'payments:read',
+    perm: 'invoices:read',
     url: (_w, fx) => `/invoices/${fx.invoice}/pdf`,
     other: unreadableInvoices('/pdf'),
     pdf: true,
@@ -6538,7 +6666,7 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   {
     method: 'GET',
     path: '/invoices/:id/einvoice',
-    perm: 'payments:read',
+    perm: 'invoices:read',
     url: (_w, fx) => `/invoices/${fx.invoice}/einvoice`,
     // The fixture invoice has no e-invoice decided at issue: the own-fleet answer says so.
     status: 404,
@@ -6548,7 +6676,7 @@ export const FLEET_SCOPE_ROUTES: FleetScopeEntry[] = [
   {
     method: 'GET',
     path: '/invoices/:id/download',
-    perm: 'payments:read',
+    perm: 'invoices:read',
     url: (_w, fx) => `/invoices/${fx.invoice}/download`,
     other: unreadableInvoices('/download'),
     shows: (_w, fx) => [fx.invoice],

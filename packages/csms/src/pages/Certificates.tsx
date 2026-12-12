@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
@@ -26,8 +27,7 @@ export function Certificates(): React.JSX.Element {
 
   const header = (
     <div className="mb-6">
-      <h1 className="text-2xl md:text-3xl font-bold">{t('pnc.certificates')}</h1>
-      <p className="text-sm text-muted-foreground">{t('pnc.certificatesSubtitle')}</p>
+      <ListPageHeader title={t('pnc.certificates')} subtitle={t('pnc.certificatesSubtitle')} />
     </div>
   );
 

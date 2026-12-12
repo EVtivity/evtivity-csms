@@ -4,16 +4,7 @@
 import { useParams, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import {
-  Zap,
-  Clock,
-  DollarSign,
-  StopCircle,
-  AlertCircle,
-  Check,
-  Pause,
-  ArrowLeft,
-} from 'lucide-react';
+import { Zap, Clock, DollarSign, AlertCircle, Check, Pause, ArrowLeft } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,6 +17,9 @@ import { SessionCharts } from '@/components/SessionCharts';
 import { api } from '@/lib/api';
 import { costContainsTax } from '@evtivity/lib/price-display';
 import { formatCents, formatEnergy, formatDate } from '@/lib/utils';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { StopButton } from '@/components/stop-button';
+import { FieldError } from '@/components/ui/field-error';
 
 interface GuestSessionStatus {
   status: string;
@@ -239,7 +233,7 @@ export function GuestSession(): React.JSX.Element {
         <AuthBranding companyName={companyName} companyLogo={companyLogo} />
         <Card className="w-full max-w-sm text-center">
           <CardContent className="p-6">
-            <p className="text-destructive">{t('guestSession.notFound')}</p>
+            <FieldError>{t('guestSession.notFound')}</FieldError>
           </CardContent>
         </Card>
         <AuthFooter companyName={companyName} branding={branding} />
@@ -366,37 +360,34 @@ export function GuestSession(): React.JSX.Element {
         {/* Session details (only show once charging has started) */}
         {(isCharging || isDone || isFailed) && (
           <Card>
-            <CardContent className="p-4 space-y-3">
-              {session.startedAt != null && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">{t('guestSession.started')}</span>
-                  <span className="font-medium">{formatDate(session.startedAt)}</span>
-                </div>
-              )}
-              {session.endedAt != null && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-muted-foreground">{t('guestSession.ended')}</span>
-                  <span className="font-medium">{formatDate(session.endedAt)}</span>
-                </div>
-              )}
+            <CardContent className="p-4">
+              <DescriptionList>
+                {session.startedAt != null && (
+                  <DescriptionItem label={t('guestSession.started')}>
+                    {formatDate(session.startedAt)}
+                  </DescriptionItem>
+                )}
+                {session.endedAt != null && (
+                  <DescriptionItem label={t('guestSession.ended')}>
+                    {formatDate(session.endedAt)}
+                  </DescriptionItem>
+                )}
+              </DescriptionList>
             </CardContent>
           </Card>
         )}
 
         {/* Stop button */}
         {isCharging && (
-          <Button
-            variant="destructive"
-            className="w-full"
+          <StopButton
             size="lg"
+            fullWidth
+            label={t('guestSession.stopCharging')}
+            pending={stopping}
             onClick={() => {
               setShowStopConfirm(true);
             }}
-            disabled={stopping}
-          >
-            <StopCircle className="mr-2 h-5 w-5" />
-            {stopping ? t('guestSession.stopping') : t('guestSession.stopCharging')}
-          </Button>
+          />
         )}
 
         {/* Back button (terminal states only) */}

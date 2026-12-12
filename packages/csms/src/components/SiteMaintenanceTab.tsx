@@ -16,9 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Pagination } from '@/components/ui/pagination';
-import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import {
   Table,
@@ -32,12 +30,20 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { useHasPermission } from '@/lib/auth';
-import { stationStatusVariant, stationStatusClassName } from '@/lib/status-variants';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Radio } from '@/components/ui/radio';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { ProgressLine } from '@/components/ui/progress-line';
+import { HelpTip } from '@/components/ui/help-tip';
+import { StationOnlineBadge } from '@/components/StationOnlineBadge';
+import { StationStatusBadge } from '@/components/StationStatusBadge';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { RadioField } from '@/components/ui/radio-field';
 
 /** The sort keys of `GET /v1/sites/:siteId/maintenance/events` (the API list sort definition in `lib/sorts/`). */
 const MAINTENANCE_EVENT_SORT_KEYS = [
@@ -402,10 +408,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                     <div className="space-y-1">
                       <AlertTitle>{t('maintenance.activeNow')}</AlertTitle>
                       {cur.rollout?.offline == null && (
-                        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Spinner />
-                          {t('maintenance.rollingOut')}
-                        </p>
+                        <ProgressLine>{t('maintenance.rollingOut')}</ProgressLine>
                       )}
                       <p className="text-sm">
                         {t('maintenance.endsAt', {
@@ -538,15 +541,12 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                           >
                             {t('common.edit')}
                           </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
+                          <CancelButton
                             onClick={() => {
                               setConfirmCancelId(u.id);
                             }}
-                          >
-                            {t('common.cancel')}
-                          </Button>
+                            size="sm"
+                          />
                         </div>
                       )}
                     </div>
@@ -593,78 +593,47 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
         <TabPanel title={t('maintenance.schedule')}>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="space-y-4">
-              <div className="space-y-2">
-                <Label className="leading-6">{t('maintenance.mode')}</Label>
+              <FormField id="field-maintenance-mode" label={t('maintenance.mode')} as="group">
                 <div className="flex items-center gap-4 text-sm">
-                  <label className="flex items-center gap-2">
-                    <Radio
-                      name="m-mode"
-                      checked={mode === 'immediate'}
-                      onChange={() => {
-                        setMode('immediate');
-                      }}
-                    />
-                    {t('maintenance.modeNow')}
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <Radio
-                      name="m-mode"
-                      checked={mode === 'one_off'}
-                      onChange={() => {
-                        setMode('one_off');
-                      }}
-                    />
-                    {t('maintenance.modeScheduled')}
-                  </label>
-                </div>
-              </div>
-
-              {mode === 'one_off' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="m-starts" className="leading-6">
-                      {t('maintenance.start')}
-                    </Label>
-                    <DateTimeInput
-                      id="m-starts"
-                      value={startsAt}
-                      onChange={(next) => {
-                        setStartsAt(next);
-                      }}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="m-ends" className="leading-6">
-                      {t('maintenance.end')}
-                    </Label>
-                    <DateTimeInput
-                      id="m-ends"
-                      value={endsAt}
-                      onChange={(next) => {
-                        setEndsAt(next);
-                      }}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Label htmlFor="m-ends" className="leading-6">
-                    {t('maintenance.end')}
-                  </Label>
-                  <DateTimeInput
-                    id="m-ends"
-                    value={endsAt}
-                    onChange={(next) => {
-                      setEndsAt(next);
+                  <RadioField
+                    id="maintenance-mode-now"
+                    label={t('maintenance.modeNow')}
+                    labelClassName="font-normal leading-5"
+                    name="m-mode"
+                    checked={mode === 'immediate'}
+                    onChange={() => {
+                      setMode('immediate');
+                    }}
+                  />
+                  <RadioField
+                    id="maintenance-mode-scheduled"
+                    label={t('maintenance.modeScheduled')}
+                    labelClassName="font-normal leading-5"
+                    name="m-mode"
+                    checked={mode === 'one_off'}
+                    onChange={() => {
+                      setMode('one_off');
                     }}
                   />
                 </div>
-              )}
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="m-policy" className="leading-6">
-                  {t('maintenance.sessionPolicy')}
-                </Label>
+              <DateTimeRangeControl
+                id="m-window"
+                className="sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3"
+                startHidden={mode !== 'one_off'}
+                from={startsAt}
+                to={endsAt}
+                onFromChange={setStartsAt}
+                onToChange={setEndsAt}
+                labels={{ from: t('maintenance.start'), to: t('maintenance.end') }}
+              />
+
+              <FormField
+                id="m-policy"
+                label={t('maintenance.sessionPolicy')}
+                help={t('maintenance.reservationsAlwaysCancelled')}
+              >
                 <Select
                   id="m-policy"
                   value={policy}
@@ -675,15 +644,9 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                   <option value="ignore">{t('maintenance.policyIgnore')}</option>
                   <option value="stop_graceful">{t('maintenance.policyStop')}</option>
                 </Select>
-                <p className="text-xs text-muted-foreground">
-                  {t('maintenance.reservationsAlwaysCancelled')}
-                </p>
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="m-message" className="leading-6">
-                  {t('maintenance.customMessage')}
-                </Label>
+              <FormField id="m-message" label={t('maintenance.customMessage')}>
                 <Textarea
                   id="m-message"
                   value={customMessage}
@@ -692,12 +655,9 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                   }}
                   placeholder={t('maintenance.customMessagePlaceholder')}
                 />
-              </div>
+              </FormField>
 
-              <div className="space-y-2">
-                <Label htmlFor="m-reason" className="leading-6">
-                  {t('maintenance.reason')}
-                </Label>
+              <FormField id="m-reason" label={t('maintenance.reason')}>
                 <Input
                   id="m-reason"
                   value={reason}
@@ -705,7 +665,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                     setReason(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
 
             <MaintenanceStationSelector
@@ -733,22 +693,22 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
           </div>
 
           <div className="flex justify-end gap-2 pt-4 mt-4 border-t">
-            <Button
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 setCreateOpen(false);
                 resetForm();
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <Button
+              className="relative"
               onClick={() => {
                 createMutation.mutate();
               }}
               disabled={saveDisabled}
             >
-              {createMutation.isPending ? t('common.loading') : t('common.save')}
+              <ButtonPendingLabel pending={createMutation.isPending}>
+                {t('common.save')}
+              </ButtonPendingLabel>
             </Button>
           </div>
         </TabPanel>
@@ -774,19 +734,19 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                 <TableHead>
                   <span className="inline-flex items-center gap-1">
                     {t('maintenance.colTakenOffline')}
-                    <InfoTooltip content={t('maintenance.takenOfflineHint')} />
+                    <HelpTip content={t('maintenance.takenOfflineHint')} />
                   </span>
                 </TableHead>
                 <TableHead>
                   <span className="inline-flex items-center gap-1">
                     {t('maintenance.colReasserted')}
-                    <InfoTooltip content={t('maintenance.reassertedHint')} />
+                    <HelpTip content={t('maintenance.reassertedHint')} />
                   </span>
                 </TableHead>
                 <TableHead>
                   <span className="inline-flex items-center gap-1">
                     {t('maintenance.colRestored')}
-                    <InfoTooltip content={t('maintenance.restoredHint')} />
+                    <HelpTip content={t('maintenance.restoredHint')} />
                   </span>
                 </TableHead>
                 <SortableTableHead sortKey="reason" sort={historySort}>
@@ -958,9 +918,10 @@ function EventStationList({ stations }: EventStationListProps): React.JSX.Elemen
   if (stations.length === 0) return null;
   return (
     <div className="space-y-1">
-      <button
+      <Button
         type="button"
-        className="text-sm font-medium text-link hover:underline"
+        variant="link"
+        size="text"
         onClick={() => {
           setExpanded((v) => !v);
         }}
@@ -968,7 +929,7 @@ function EventStationList({ stations }: EventStationListProps): React.JSX.Elemen
         {expanded
           ? t('maintenance.hideStations')
           : t('maintenance.showStations', { count: stations.length })}
-      </button>
+      </Button>
       {expanded && (
         <ul className="max-h-40 overflow-y-auto rounded-sm border bg-muted/30 text-sm divide-y">
           {stations.map((s) => (
@@ -1132,52 +1093,22 @@ function EditEventForm({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-4">
-          {isActive ? (
-            <div className="space-y-2">
-              <Label htmlFor="edit-end" className="leading-6">
-                {t('maintenance.endsAtLabel')}
-              </Label>
-              <DateTimeInput
-                id="edit-end"
-                value={endsAt}
-                onChange={(next) => {
-                  setEndsAt(next);
-                }}
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-start" className="leading-6">
-                  {t('maintenance.start')}
-                </Label>
-                <DateTimeInput
-                  id="edit-start"
-                  value={startsAt}
-                  onChange={(next) => {
-                    setStartsAt(next);
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-end" className="leading-6">
-                  {t('maintenance.endsAtLabel')}
-                </Label>
-                <DateTimeInput
-                  id="edit-end"
-                  value={endsAt}
-                  onChange={(next) => {
-                    setEndsAt(next);
-                  }}
-                />
-              </div>
-            </div>
-          )}
+          <DateTimeRangeControl
+            id="edit-window"
+            className="sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3"
+            startHidden={isActive}
+            from={startsAt}
+            to={endsAt}
+            onFromChange={setStartsAt}
+            onToChange={setEndsAt}
+            labels={{ from: t('maintenance.start'), to: t('maintenance.endsAtLabel') }}
+          />
 
-          <div className="space-y-2">
-            <Label htmlFor="edit-policy" className="leading-6">
-              {t('maintenance.sessionPolicy')}
-            </Label>
+          <FormField
+            id="edit-policy"
+            label={t('maintenance.sessionPolicy')}
+            help={t('maintenance.reservationsAlwaysCancelled')}
+          >
             <Select
               id="edit-policy"
               value={event.activeSessionPolicy}
@@ -1189,15 +1120,9 @@ function EditEventForm({
               <option value="ignore">{t('maintenance.policyIgnore')}</option>
               <option value="stop_graceful">{t('maintenance.policyStop')}</option>
             </Select>
-            <p className="text-xs text-muted-foreground">
-              {t('maintenance.reservationsAlwaysCancelled')}
-            </p>
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label htmlFor="edit-message" className="leading-6">
-              {t('maintenance.customMessage')}
-            </Label>
+          <FormField id="edit-message" label={t('maintenance.customMessage')}>
             <Textarea
               id="edit-message"
               value={customMessage}
@@ -1206,12 +1131,9 @@ function EditEventForm({
               }}
               placeholder={t('maintenance.customMessagePlaceholder')}
             />
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label htmlFor="edit-reason" className="leading-6">
-              {t('maintenance.reason')}
-            </Label>
+          <FormField id="edit-reason" label={t('maintenance.reason')}>
             <Input
               id="edit-reason"
               value={reason}
@@ -1220,7 +1142,7 @@ function EditEventForm({
               }}
               placeholder={t('maintenance.reasonPlaceholder')}
             />
-          </div>
+          </FormField>
         </div>
 
         <MaintenanceStationSelector
@@ -1247,15 +1169,12 @@ function EditEventForm({
         />
       </div>
 
-      {removesAllStations && (
-        <p className="text-xs text-destructive">{t('maintenance.removesAllStationsHint')}</p>
-      )}
+      {removesAllStations && <FieldError>{t('maintenance.removesAllStationsHint')}</FieldError>}
 
       <div className="flex justify-end gap-2 pt-2 border-t">
-        <Button variant="outline" onClick={onCancel}>
-          {t('common.cancel')}
-        </Button>
+        <CancelButton onClick={onCancel} />
         <Button
+          className="relative"
           disabled={saveDisabled}
           onClick={() => {
             const payload = buildPayload();
@@ -1270,7 +1189,7 @@ function EditEventForm({
             onSave(payload);
           }}
         >
-          {isPending ? t('common.loading') : t('common.save')}
+          <ButtonPendingLabel pending={isPending}>{t('common.save')}</ButtonPendingLabel>
         </Button>
       </div>
     </div>
@@ -1336,11 +1255,8 @@ function MaintenanceStationStatusBadges({
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap justify-end gap-1">
-      {isOnline === true && <Badge variant="success">{t('status.online')}</Badge>}
-      {isOnline === false && <Badge variant="destructive">{t('status.offline')}</Badge>}
-      <Badge variant={stationStatusVariant(status)} className={stationStatusClassName(status)}>
-        {t(`status.${status}`, status)}
-      </Badge>
+      {isOnline != null && <StationOnlineBadge isOnline={isOnline} />}
+      <StationStatusBadge status={status} />
       {upcomingReservationCount != null && upcomingReservationCount > 0 && (
         <Badge variant="outline">
           {t('maintenance.reservationsBadge', { count: upcomingReservationCount })}
@@ -1376,20 +1292,22 @@ function MaintenanceStationRow({
 }: MaintenanceStationRowProps): React.JSX.Element {
   return (
     <div className="flex items-center justify-between gap-2 px-3 py-2">
-      <label htmlFor={inputId} className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
-        <Checkbox
-          id={inputId}
-          checked={checked}
-          disabled={disabled}
-          onChange={(e) => {
-            onToggle(e.target.checked);
-          }}
-        />
-        <div className="min-w-0">
-          <div className="font-medium truncate">{stationId}</div>
-          {model != null && <div className="text-xs text-muted-foreground truncate">{model}</div>}
-        </div>
-      </label>
+      <CheckboxField
+        id={inputId}
+        label={
+          <div className="min-w-0">
+            <div className="font-medium truncate">{stationId}</div>
+            {model != null && <div className="text-xs text-muted-foreground truncate">{model}</div>}
+          </div>
+        }
+        labelClassName="font-normal leading-5 cursor-pointer"
+        rowClassName="flex-1 min-w-0"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => {
+          onToggle(e.target.checked);
+        }}
+      />
       <MaintenanceStationStatusBadges
         status={status}
         isOnline={isOnline}
@@ -1500,16 +1418,16 @@ function MaintenanceStationSelector({
         </span>
       </div>
 
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={selectAllStations}
-          onChange={(e) => {
-            onSelectAllChange(e.target.checked);
-            if (e.target.checked) onSelectedChange(new Set());
-          }}
-        />
-        <span className="font-medium">{t('maintenance.allStations')}</span>
-      </label>
+      <CheckboxField
+        id="maintenance-all-stations"
+        label={<span className="font-medium">{t('maintenance.allStations')}</span>}
+        labelClassName="font-normal leading-5"
+        checked={selectAllStations}
+        onChange={(e) => {
+          onSelectAllChange(e.target.checked);
+          if (e.target.checked) onSelectedChange(new Set());
+        }}
+      />
 
       <MaintenanceStationFilterToolbar
         search={stationSearch}
@@ -1580,15 +1498,15 @@ function MaintenanceStationSelector({
                 reservations: impactPreview.totalReservations,
               })}
             </p>
-            <label className="flex items-center gap-2 text-foreground">
-              <Checkbox
-                checked={impactPreview.acknowledged}
-                onChange={(e) => {
-                  impactPreview.onAcknowledgeChange(e.target.checked);
-                }}
-              />
-              {t('maintenance.acknowledge')}
-            </label>
+            <CheckboxField
+              id="maintenance-acknowledge"
+              label={t('maintenance.acknowledge')}
+              labelClassName="font-normal leading-5 text-foreground"
+              checked={impactPreview.acknowledged}
+              onChange={(e) => {
+                impactPreview.onAcknowledgeChange(e.target.checked);
+              }}
+            />
           </AlertDescription>
         </Alert>
       )}

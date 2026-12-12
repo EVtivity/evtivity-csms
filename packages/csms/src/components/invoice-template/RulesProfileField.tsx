@@ -6,9 +6,9 @@ import { toIso3166Alpha2 } from '@evtivity/lib/country';
 import { INVOICE_RULES_CHOICES } from '@evtivity/lib/invoice-rules';
 import type { InvoiceRulesChoice } from '@evtivity/lib/invoice-rules';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { uiLocale } from '@/lib/formatting';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   document: InvoiceTemplateDocument;
@@ -34,8 +34,7 @@ export function RulesProfileField({
   const { t } = useTranslation();
   const country = countryName(companyCountry);
   return (
-    <div className="space-y-2">
-      <Label htmlFor="invoice-rules-profile">{t('invoiceTemplates.rules.profile')}</Label>
+    <FormField id="invoice-rules-profile" label={t('invoiceTemplates.rules.profile')}>
       <Select
         id="invoice-rules-profile"
         value={document.rulesProfile}
@@ -54,6 +53,6 @@ export function RulesProfileField({
           </option>
         ))}
       </Select>
-    </div>
+    </FormField>
   );
 }

@@ -1,10 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
-import { api } from '@/lib/api';
+import { EntityCombobox } from '@/components/entity-combobox';
 
 export interface FleetMemberSelection {
   id: string;
@@ -18,6 +16,8 @@ interface FleetMember {
 }
 
 interface FleetMemberComboboxProps {
+  /** Ids of the help and error lines that describe the field (`FormField` passes them). */
+  'aria-describedby'?: string | undefined;
   id: string;
   fleetId: string;
   /** The member the card goes to, null for no member. */
@@ -36,6 +36,7 @@ export function fleetMemberName(member: {
 
 /** Search the active members of a fleet by name and pick one, or clear the pick for no member. */
 export function FleetMemberCombobox({
+  'aria-describedby': describedBy,
   id,
   fleetId,
   value,
@@ -43,67 +44,22 @@ export function FleetMemberCombobox({
   activeOnly = true,
 }: FleetMemberComboboxProps): React.JSX.Element {
   const { t } = useTranslation();
-  const [input, setInput] = useState('');
-  const [results, setResults] = useState<FleetMember[]>([]);
-
-  useEffect(() => {
-    if (input.trim().length === 0) {
-      setResults([]);
-      return;
-    }
-    let current = true;
-    const timer = setTimeout(() => {
-      const params = new URLSearchParams({
-        search: input.trim(),
-        limit: '10',
-        page: '1',
-      });
-      if (activeOnly) params.set('active', 'true');
-      api
-        .get<{ data: FleetMember[]; total: number }>(
-          `/v1/fleets/${fleetId}/drivers?${params.toString()}`,
-        )
-        .then((res) => {
-          if (current) setResults(res.data);
-        })
-        .catch((err: unknown) => {
-          console.warn('Fleet member search failed', err);
-          if (current) setResults([]);
-        });
-    }, 300);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [input, fleetId, activeOnly]);
-
-  if (value != null) {
-    return (
-      <SearchComboboxSelection
-        id={id}
-        value={value.name}
-        clearLabel={t('common.clear')}
-        onClear={() => {
-          onSelect(null);
-        }}
-      />
-    );
-  }
-
   return (
-    <SearchCombobox
+    <EntityCombobox<FleetMember>
+      aria-describedby={describedBy}
       id={id}
-      query={input}
-      onQueryChange={setInput}
-      items={input.trim().length === 0 ? [] : results}
-      getKey={(member) => member.id}
+      value={value?.id ?? ''}
+      valueLabel={value?.name ?? null}
+      onChange={(_memberId, member) => {
+        onSelect(member == null ? null : { id: member.id, name: fleetMemberName(member) });
+      }}
       placeholder={t('fleets.cards.searchMembers')}
       aria-label={t('fleets.cards.searchMembers')}
-      onSelect={(member) => {
-        onSelect({ id: member.id, name: fleetMemberName(member) });
-        setInput('');
-      }}
-      renderItem={(member) => <span className="font-medium">{fleetMemberName(member)}</span>}
+      pickedAriaLabel={null}
+      queryKey="fleets"
+      listPath={`/v1/fleets/${encodeURIComponent(fleetId)}/drivers`}
+      listParams={activeOnly ? { active: 'true' } : undefined}
+      getLabel={fleetMemberName}
     />
   );
 }

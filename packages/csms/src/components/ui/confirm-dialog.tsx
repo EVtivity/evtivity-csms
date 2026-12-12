@@ -14,7 +14,7 @@ import {
   DialogForm,
 } from './dialog';
 import { Button } from './button';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -80,15 +80,12 @@ export function ConfirmDialog({
           className="relative gap-1.5 w-full md:w-auto"
           {...(asForm ? {} : { onClick: confirm })}
         >
-          {isPending && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </div>
-          )}
-          <span className={`inline-flex items-center gap-1.5 ${isPending ? 'invisible' : ''}`}>
-            {confirmIcon}
-            {confirmLabel}
-          </span>
+          <ButtonPendingLabel pending={isPending}>
+            <span className="inline-flex items-center gap-1.5">
+              {confirmIcon}
+              {confirmLabel}
+            </span>
+          </ButtonPendingLabel>
         </Button>
       </DialogFooter>
     </>

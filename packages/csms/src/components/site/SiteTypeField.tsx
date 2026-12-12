@@ -11,9 +11,9 @@ import {
   type ChargerPlacement,
   type SiteType,
 } from '@evtivity/lib/site-layout';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { CHARGER_PLACEMENT_LABEL, SITE_TYPE_LABEL } from './site-type';
+import { FormField } from '@/components/ui/form-field';
 
 interface SiteTypeFieldProps {
   id: string;
@@ -34,10 +34,11 @@ export function SiteTypeField({
   const { t } = useTranslation();
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor={id} className="leading-6">
-          {t('sites.layoutSettings.siteType')}
-        </Label>
+      <FormField
+        id={id}
+        label={t('sites.layoutSettings.siteType')}
+        help={t('sites.layoutSettings.siteTypeHint')}
+      >
         <Select
           id={id}
           value={value}
@@ -51,13 +52,13 @@ export function SiteTypeField({
             </option>
           ))}
         </Select>
-        <p className="text-xs text-muted-foreground">{t('sites.layoutSettings.siteTypeHint')}</p>
-      </div>
+      </FormField>
       {value === 'parking_lot' && (
-        <div className="space-y-2">
-          <Label htmlFor={`${id}-placement`} className="leading-6">
-            {t('sites.layoutSettings.chargerPlacement')}
-          </Label>
+        <FormField
+          id={`${id}-placement`}
+          label={t('sites.layoutSettings.chargerPlacement')}
+          help={t('sites.layoutSettings.chargerPlacementHint')}
+        >
           <Select
             id={`${id}-placement`}
             value={placement}
@@ -71,10 +72,7 @@ export function SiteTypeField({
               </option>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">
-            {t('sites.layoutSettings.chargerPlacementHint')}
-          </p>
-        </div>
+        </FormField>
       )}
     </>
   );

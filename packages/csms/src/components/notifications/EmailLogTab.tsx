@@ -5,7 +5,7 @@ import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
@@ -29,6 +29,7 @@ import { StatusCell } from './StatusCell';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useUserTimezone } from '@/lib/timezone';
 import { emailPreviewDocument } from '@/lib/email-preview';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 const EVENT_CATEGORIES: Record<string, readonly string[]> = {
   driver: DRIVER_EVENT_TYPES,
@@ -67,102 +68,65 @@ export function EmailLogTab(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <SearchInput
-          className="flex-1 md:max-w-xs"
-          value={search}
-          onDebouncedChange={setSearch}
-          placeholder={t('logs.searchPlaceholder')}
-        />
-        <Select
-          aria-label={t('common.filterByEventCategory')}
-          value={eventCategory}
-          onChange={(e) => {
-            setEventCategory(e.target.value);
-            setEventType('');
-          }}
-          className="hidden w-auto md:block"
-        >
-          <option value="">{t('notifications.allCategories')}</option>
-          <option value="driver">{t('notifications.driverEvents')}</option>
-          <option value="system">{t('notifications.systemEvents')}</option>
-          <option value="ocpp">{t('notifications.ocppEvents')}</option>
-        </Select>
-        {eventCategory && (
-          <Select
-            aria-label={t('common.filterByEventType')}
-            value={eventType}
-            onChange={(e) => {
-              setEventType(e.target.value);
-            }}
-            className="hidden w-auto md:block"
-          >
-            <option value="">{t('notifications.allEvents')}</option>
-            {eventNames.map((et) => (
-              <option key={et} value={et}>
-                {et}
-              </option>
-            ))}
-          </Select>
-        )}
-        <Select
-          aria-label={t('common.filterByStatus')}
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value);
-          }}
-          className="hidden w-auto md:block"
-        >
-          <option value="">{t('notifications.allStatuses')}</option>
-          <option value="sent">Sent</option>
-          <option value="failed">Failed</option>
-        </Select>
-        <FilterPopover className="md:hidden" activeCount={activeFilterCount}>
-          <Select
-            aria-label={t('common.filterByEventCategory')}
-            value={eventCategory}
-            onChange={(e) => {
-              setEventCategory(e.target.value);
-              setEventType('');
-            }}
-            className="w-auto"
-          >
-            <option value="">{t('notifications.allCategories')}</option>
-            <option value="driver">{t('notifications.driverEvents')}</option>
-            <option value="system">{t('notifications.systemEvents')}</option>
-            <option value="ocpp">{t('notifications.ocppEvents')}</option>
-          </Select>
-          {eventCategory && (
+      <ListFilterBar
+        search={
+          <SearchInput
+            className="flex-1 md:max-w-xs"
+            value={search}
+            onDebouncedChange={setSearch}
+            placeholder={t('logs.searchPlaceholder')}
+          />
+        }
+        layout="inline"
+        filters={
+          <>
             <Select
-              aria-label={t('common.filterByEventType')}
-              value={eventType}
+              aria-label={t('common.filterByEventCategory')}
+              value={eventCategory}
               onChange={(e) => {
-                setEventType(e.target.value);
+                setEventCategory(e.target.value);
+                setEventType('');
               }}
               className="w-auto"
             >
-              <option value="">{t('notifications.allEvents')}</option>
-              {eventNames.map((et) => (
-                <option key={et} value={et}>
-                  {et}
-                </option>
-              ))}
+              <option value="">{t('notifications.allCategories')}</option>
+              <option value="driver">{t('notifications.driverEvents')}</option>
+              <option value="system">{t('notifications.systemEvents')}</option>
+              <option value="ocpp">{t('notifications.ocppEvents')}</option>
             </Select>
-          )}
-          <Select
-            aria-label={t('common.filterByStatus')}
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-            }}
-            className="w-auto"
-          >
-            <option value="">{t('notifications.allStatuses')}</option>
-            <option value="sent">Sent</option>
-            <option value="failed">Failed</option>
-          </Select>
-        </FilterPopover>
-      </div>
+            {eventCategory && (
+              <Select
+                aria-label={t('common.filterByEventType')}
+                value={eventType}
+                onChange={(e) => {
+                  setEventType(e.target.value);
+                }}
+                className="w-auto"
+              >
+                <option value="">{t('notifications.allEvents')}</option>
+                {eventNames.map((et) => (
+                  <option key={et} value={et}>
+                    {et}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Select
+              aria-label={t('common.filterByStatus')}
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+              }}
+              className="w-auto"
+            >
+              <option value="">{t('notifications.allStatuses')}</option>
+              <option value="sent">Sent</option>
+              <option value="failed">Failed</option>
+            </Select>
+          </>
+        }
+        activeCount={activeFilterCount}
+      />
 
       <div className="overflow-x-auto">
         <Table>
@@ -214,11 +178,9 @@ export function EmailLogTab(): React.JSX.Element {
               </TableRow>
             ))}
             {emails?.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground">
-                  {t('logs.noEmails')}
-                </TableCell>
-              </TableRow>
+              <TableStateRow colSpan={5}>
+                <EmptyState>{t('logs.noEmails')}</EmptyState>
+              </TableStateRow>
             )}
           </TableBody>
         </Table>

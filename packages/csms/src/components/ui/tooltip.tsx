@@ -10,9 +10,17 @@ export interface TooltipProps {
   side?: 'top' | 'bottom' | 'left' | 'right';
   children: React.ReactNode;
   className?: string;
+  /** Layout classes for the trigger wrapper (margin, position), never colors or size. */
+  triggerClassName?: string | undefined;
 }
 
-function Tooltip({ content, side = 'top', children, className }: TooltipProps): React.JSX.Element {
+function Tooltip({
+  content,
+  side = 'top',
+  children,
+  className,
+  triggerClassName,
+}: TooltipProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [coords, setCoords] = React.useState({ top: 0, left: 0 });
   const triggerRef = React.useRef<HTMLSpanElement>(null);
@@ -56,7 +64,7 @@ function Tooltip({ content, side = 'top', children, className }: TooltipProps): 
     <>
       <span
         ref={triggerRef}
-        className="inline-flex"
+        className={cn('inline-flex', triggerClassName)}
         onMouseEnter={() => {
           setOpen(true);
         }}

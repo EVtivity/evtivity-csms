@@ -4,13 +4,13 @@
 import { useMemo, useState } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, getGridColor } from '@/lib/chart-theme';
 import { Users } from 'lucide-react';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 interface PopularTimesData {
   dow: number;
@@ -131,49 +131,35 @@ export function PopularTimesChart({ data, weeks = 4 }: PopularTimesChartProps): 
   const series = useMemo(() => [{ name: t('charts.avgSessions'), data: dayData }], [t, dayData]);
 
   return (
-    <Card>
-      <CardHeader className="space-y-4">
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('charts.popularTimes')}
-          <InfoTooltip
-            content={
-              <div className="max-w-56">
-                {t('charts.popularTimesInfo', { weeks: String(weeks) })}
-              </div>
-            }
+    <ChartCard
+      title={t('charts.popularTimes')}
+      info={t('charts.popularTimesInfo', { weeks: String(weeks) })}
+      actions={
+        <>
+          <SegmentedControl
+            aria-label={t('charts.popularTimes')}
+            size="compact"
+            className="w-full sm:w-auto"
+            value={String(selectedDow)}
+            onValueChange={(day) => {
+              setSelectedDow(Number(day));
+            }}
+            options={DOW_KEYS.map((key, i) => ({ value: String(i), label: t(`charts.${key}`) }))}
           />
-        </CardTitle>
-        <div className="grid grid-cols-7 gap-1 sm:flex">
-          {DOW_KEYS.map((key, i) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => {
-                setSelectedDow(i);
-              }}
-              className={`min-w-0 rounded-md py-1 text-xs font-medium uppercase transition-colors sm:px-2 ${
-                selectedDow === i
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-              }`}
-            >
-              {t(`charts.${key}`)}
-            </button>
-          ))}
-        </div>
-        {busynessRatio != null && (
-          <div className="flex items-center gap-1.5 text-sm">
-            <Users className="h-4 w-4 text-muted-foreground" />
-            <span className="font-medium">{formatHour(currentHour).toUpperCase()}:</span>
-            <span className="text-muted-foreground">
-              {t(getBusynessKey(busynessRatio) as never)}
-            </span>
-          </div>
-        )}
-      </CardHeader>
-      <CardContent>
-        <ReactApexChart options={options} series={series} type="bar" height={280} />
-      </CardContent>
-    </Card>
+          {busynessRatio != null && (
+            <div className="flex items-center gap-1.5 text-sm">
+              <Users className="h-4 w-4 text-muted-foreground" />
+              <span className="font-medium">{formatHour(currentHour).toUpperCase()}:</span>
+              <span className="text-muted-foreground">
+                {t(getBusynessKey(busynessRatio) as never)}
+              </span>
+            </div>
+          )}
+        </>
+      }
+      headerLayout="below"
+    >
+      <ReactApexChart options={options} series={series} type="bar" height={280} />
+    </ChartCard>
   );
 }

@@ -17,6 +17,7 @@ import { useTab } from '@/hooks/use-tab';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
+import { FieldError } from '@/components/ui/field-error';
 
 export function ConfigTemplateDetail(): React.JSX.Element {
   const { t } = useTranslation();
@@ -48,7 +49,7 @@ export function ConfigTemplateDetail(): React.JSX.Element {
   }
 
   if (template == null) {
-    return <p className="text-destructive">{t('configTemplates.notFound')}</p>;
+    return <FieldError>{t('configTemplates.notFound')}</FieldError>;
   }
 
   return (

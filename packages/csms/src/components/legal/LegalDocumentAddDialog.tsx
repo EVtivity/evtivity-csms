@@ -12,7 +12,6 @@ import {
   type LegalDocumentNames,
 } from '@evtivity/lib/legal-documents';
 import { CreateButton } from '@/components/create-button';
-import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogBody,
@@ -23,15 +22,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { LANGUAGES } from '@/components/ui/language-select';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import {
   LEGAL_DOCUMENTS_KEY,
   legalDocumentProblemMessages,
   suggestLegalKey,
 } from '@/lib/legal-documents';
+import { CancelButton } from '@/components/cancel-button';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /**
  * Adds a document with exactly two required fields: its name in the user's UI
@@ -116,70 +116,53 @@ export function LegalDocumentAddDialog({
           }}
         >
           <DialogBody className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="legal-add-name">
-                {t('legalDocuments.documents.nameIn', { language: languageLabel })}
-              </Label>
+            <FormField
+              id="legal-add-name"
+              label={t('legalDocuments.documents.nameIn', { language: languageLabel })}
+              error={hasSubmitted && nameError != null ? nameError : undefined}
+            >
               <Input
                 id="legal-add-name"
                 value={name}
-                aria-invalid={hasSubmitted && nameError != null}
-                className={hasSubmitted && nameError != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   setName(e.target.value);
                   if (!keyEdited) setKey(suggestLegalKey(e.target.value, takenKeys));
                   mutation.reset();
                 }}
               />
-              {hasSubmitted && nameError != null && (
-                <p className="text-sm text-destructive">{nameError}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="legal-add-key">{t('legalDocuments.documents.key')}</Label>
+            </FormField>
+            <FormField
+              id="legal-add-key"
+              label={t('legalDocuments.documents.key')}
+              help={t('legalDocuments.documents.keyHelp', { path: `/legal/${key || '<key>'}` })}
+              error={hasSubmitted && keyError != null ? keyError : undefined}
+            >
               <Input
                 id="legal-add-key"
                 value={key}
-                aria-invalid={hasSubmitted && keyError != null}
-                aria-describedby="legal-add-key-help"
-                className={hasSubmitted && keyError != null ? 'border-destructive' : ''}
                 onChange={(e) => {
                   setKey(e.target.value);
                   setKeyEdited(true);
                   mutation.reset();
                 }}
               />
-              {hasSubmitted && keyError != null && (
-                <p className="text-sm text-destructive">{keyError}</p>
-              )}
-              <p id="legal-add-key-help" className="text-xs text-muted-foreground">
-                {t('legalDocuments.documents.keyHelp', { path: `/legal/${key || '<key>'}` })}
-              </p>
-            </div>
+            </FormField>
             {mutation.isError && (
               <div className="space-y-1" role="alert" data-testid="legal-add-error">
                 {problems.length > 0 ? (
-                  problems.map((message) => (
-                    <p key={message} className="text-sm text-destructive">
-                      {message}
-                    </p>
-                  ))
+                  problems.map((message) => <FieldError key={message}>{message}</FieldError>)
                 ) : (
-                  <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
+                  <SaveError error={mutation.error} />
                 )}
               </div>
             )}
           </DialogBody>
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
+            <CancelButton
               onClick={() => {
                 changeOpen(false);
               }}
-            >
-              {t('common.cancel')}
-            </Button>
+            />
             <CreateButton
               type="submit"
               pending={mutation.isPending}

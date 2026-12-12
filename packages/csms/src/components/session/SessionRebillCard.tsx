@@ -10,12 +10,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/ui/toast';
 import { ApiError, api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 
 /** The stopped reason of a session the CSMS gave up ending (`EndRequestFailed`). */
 export const END_REQUEST_FAILED = 'EndRequestFailed';
@@ -197,7 +197,7 @@ export function SessionRebillCard({ session }: SessionRebillCardProps): React.JS
         actions={
           canBill ? (
             disabledReason != null ? (
-              <Tooltip content={disabledReason}>{billButton}</Tooltip>
+              <DisabledWithReason reason={disabledReason}>{billButton}</DisabledWithReason>
             ) : (
               billButton
             )

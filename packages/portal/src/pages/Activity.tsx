@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueries } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, FileText, Leaf } from 'lucide-react';
+import { ChevronRight, FileText, Leaf } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { api } from '@/lib/api';
 import { costContainsTax } from '@evtivity/lib/price-display';
@@ -21,6 +21,8 @@ import {
 import { useAuth } from '@/lib/auth';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
+import { StatusDot, type StatusDotTone } from '@/components/ui/status-dot';
+import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
 interface Session {
   id: string;
   status: string;
@@ -50,16 +52,16 @@ interface MonthlySummary {
 
 type Metric = 'cost' | 'energy' | 'distance';
 
-function statusDotColor(status: string): string {
+function statusDotTone(status: string): StatusDotTone {
   switch (status) {
     case 'active':
-      return 'bg-success';
+      return 'success';
     case 'completed':
-      return 'bg-muted-foreground';
+      return 'muted';
     case 'failed':
-      return 'bg-destructive';
+      return 'destructive';
     default:
-      return 'bg-warning';
+      return 'warning';
   }
 }
 
@@ -88,7 +90,6 @@ function monthAbbrev(param: string, locale: string): string {
 
 export function Activity(): React.JSX.Element {
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
   const distanceUnit = useAuth((s) => s.driver?.distanceUnit ?? 'miles');
   const [selectedMonth, setSelectedMonth] = useState(() => new Date());
   const [selectedMetric, setSelectedMetric] = useState<Metric>('cost');
@@ -181,23 +182,14 @@ export function Activity(): React.JSX.Element {
   return (
     <div className="space-y-4 pb-20">
       {/* Month selector */}
-      <div className="flex items-center justify-center gap-4">
-        <button
-          onClick={prevMonth}
-          className="rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground"
-          aria-label={t('activity.previousMonth')}
-        >
-          <ChevronLeft className="h-5 w-5" />
-        </button>
+      <PrevNextButtons
+        prevLabel={t('activity.previousMonth')}
+        nextLabel={t('activity.nextMonth')}
+        onPrev={prevMonth}
+        onNext={nextMonth}
+      >
         <span className="text-sm font-semibold">{formatMonthYear(selectedMonth)}</span>
-        <button
-          onClick={nextMonth}
-          className="rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground"
-          aria-label={t('activity.nextMonth')}
-        >
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
+      </PrevNextButtons>
 
       <SegmentedControl
         aria-label={t('activity.metricLabel')}
@@ -282,18 +274,13 @@ export function Activity(): React.JSX.Element {
       )}
 
       {/* Monthly statement banner */}
-      <Card
-        className="cursor-pointer hover:shadow-md transition-shadow"
-        onClick={() => {
-          void navigate(`/activity/statement?month=${monthParam}`);
-        }}
-      >
+      <LinkCard hover="shadow" to={`/activity/statement?month=${monthParam}`}>
         <CardContent className="flex items-center gap-3 p-3">
           <FileText className="h-5 w-5 text-link" />
           <span className="flex-1 text-sm font-medium">{t('activity.monthlyStatement')}</span>
           <ChevronRight className="h-4 w-4 text-muted-foreground" />
         </CardContent>
-      </Card>
+      </LinkCard>
 
       {/* Session list */}
       {sessionsLoading && <LoadingState />}
@@ -312,21 +299,12 @@ export function Activity(): React.JSX.Element {
 
       <div className="space-y-2">
         {sessionList.map((session) => (
-          <Card
-            key={session.id}
-            className="cursor-pointer hover:bg-accent/50 transition-colors"
-            onClick={() => {
-              void navigate(`/sessions/${session.id}`);
-            }}
-          >
+          <LinkCard key={session.id} to={`/sessions/${session.id}`}>
             <CardContent className="flex items-center gap-3 p-3">
-              <span
-                className={`h-2 w-2 rounded-full ${statusDotColor(session.status)}`}
-                aria-hidden="true"
+              <StatusDot
+                tone={statusDotTone(session.status)}
+                label={t(`sessionStatus.${session.status}`, { defaultValue: session.status })}
               />
-              <span className="sr-only">
-                {t(`sessionStatus.${session.status}`, { defaultValue: session.status })}
-              </span>
               <div className="flex-1 min-w-0">
                 <p className="truncate text-sm font-medium">
                   {session.siteName ?? session.stationName ?? t('activity.unknownStation')}
@@ -349,7 +327,7 @@ export function Activity(): React.JSX.Element {
                 </p>
               </div>
             </CardContent>
-          </Card>
+          </LinkCard>
         ))}
       </div>
 

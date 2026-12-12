@@ -6,11 +6,13 @@ import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { StatusMessage } from '@/components/saved-message';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { PasswordInput } from '@/components/ui/password-input';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { api, getApiErrorCode } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { generateRandomPassword } from '@/lib/generate-password';
 import { passwordRulesMessage } from '@/lib/password-rules';
 import { usePasswordPolicy, useWeakPasswordReply } from '@/hooks/use-password-policy';
@@ -22,7 +24,6 @@ import {
   type FactorProof,
   type ProofRejection,
 } from '@/components/FactorProofField';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { useMfaStatus } from '@/components/profile/mfa-status';
 
 export interface UserSecurityTabProps {
@@ -93,15 +94,12 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
   return (
     <TabPanel title={t('users.securityTab')} description={t('users.resetPasswordDescription')}>
       <form onSubmit={handleResetPassword} noValidate className="grid gap-6">
-        <div className="space-y-2">
-          <Label htmlFor="new-password" className="leading-6">
-            {t('users.newPassword')}
-          </Label>
+        <FormField id="new-password" label={t('users.newPassword')} as="custom">
           <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex">
             <PasswordInput
               id="new-password"
               value={newPassword}
-              aria-invalid={hasSubmittedPassword && passwordErrors.newPassword ? true : undefined}
+              invalid={hasSubmittedPassword && Boolean(passwordErrors.newPassword)}
               aria-describedby={
                 hasSubmittedPassword && passwordErrors.newPassword
                   ? 'new-password-error new-password-requirements'
@@ -112,9 +110,6 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
                 setServerMissing(null);
                 resetPasswordMutation.reset();
               }}
-              className={
-                hasSubmittedPassword && passwordErrors.newPassword ? 'border-destructive' : ''
-              }
             />
             <Button
               type="button"
@@ -130,9 +125,7 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
             </Button>
           </div>
           {hasSubmittedPassword && passwordErrors.newPassword && (
-            <p id="new-password-error" className="text-sm text-destructive">
-              {passwordErrors.newPassword}
-            </p>
+            <FieldError id="new-password-error">{passwordErrors.newPassword}</FieldError>
           )}
           <PasswordRequirements
             policy={passwordPolicy}
@@ -141,7 +134,7 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
             password={newPassword}
             showUnmet={hasSubmittedPassword}
           />
-        </div>
+        </FormField>
         {proofKinds.length > 0 && (
           <FactorProofField
             key={`reset-${String(proofRound)}`}
@@ -155,23 +148,16 @@ export function UserSecurityTab({ userId }: UserSecurityTabProps): React.JSX.Ele
           />
         )}
         <Button type="submit" className="relative w-fit" disabled={resetPasswordMutation.isPending}>
-          {resetPasswordMutation.isPending && (
-            <span className="absolute inset-0 flex items-center justify-center">
-              <ButtonSpinner />
-            </span>
-          )}
-          <span className={resetPasswordMutation.isPending ? 'invisible' : ''}>
+          <ButtonPendingLabel pending={resetPasswordMutation.isPending}>
             {t('users.resetPassword')}
-          </span>
+          </ButtonPendingLabel>
         </Button>
         {resetPasswordMutation.isError &&
           getApiErrorCode(resetPasswordMutation.error) !== 'WEAK_PASSWORD' && (
-            <p className="text-sm text-destructive" role="alert">
-              {getErrorMessage(resetPasswordMutation.error, t)}
-            </p>
+            <SaveError error={resetPasswordMutation.error} />
           )}
         {resetPasswordMutation.isSuccess && (
-          <p className="text-sm text-success">{t('users.passwordResetSuccess')}</p>
+          <StatusMessage tone="success">{t('users.passwordResetSuccess')}</StatusMessage>
         )}
       </form>
     </TabPanel>

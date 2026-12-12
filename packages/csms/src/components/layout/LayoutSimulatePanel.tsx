@@ -8,15 +8,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, ChevronLeft } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ClearableInput } from '@/components/ui/clearable-input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { getValidActions, type SimulateAction } from '@/lib/simulate-actions';
 import { TOKEN_ACTIONS, useSimulateAction } from '@/hooks/use-simulate-action';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import type { LayoutStation } from './StationCard';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FormField } from '@/components/ui/form-field';
 
 /** The actions the popup offers, in this order; each shows only when it applies. */
 export const LAYOUT_SIMULATE_ACTIONS: readonly SimulateAction[] = [
@@ -89,8 +89,7 @@ export function LayoutSimulatePanel({
       </div>
       <div className="mt-3 grid gap-3">
         {evses.length > 1 && (
-          <div className="grid gap-1.5">
-            <Label htmlFor={evseSelectId}>{t('simulate.evseId')}</Label>
+          <FormField id={evseSelectId} label={t('simulate.evseId')} compact>
             <Select
               id={evseSelectId}
               value={String(evseId)}
@@ -107,11 +106,15 @@ export function LayoutSimulatePanel({
                 </option>
               ))}
             </Select>
-          </div>
+          </FormField>
         )}
         {needsToken && (
-          <div className="grid gap-1.5">
-            <Label htmlFor={tokenInputId}>{t('simulate.idToken')}</Label>
+          <FormField
+            id={tokenInputId}
+            label={t('simulate.idToken')}
+            error={simulate.tokenError != null ? simulate.tokenError : undefined}
+            compact
+          >
             <ClearableInput
               id={tokenInputId}
               value={idToken}
@@ -123,13 +126,7 @@ export function LayoutSimulatePanel({
               invalid={simulate.tokenError != null}
               clearLabel={t('common.clear')}
             />
-            {simulate.tokenError != null && (
-              <p className="flex items-center gap-1 text-xs text-destructive">
-                <AlertCircle className="h-3 w-3" aria-hidden="true" />
-                {simulate.tokenError}
-              </p>
-            )}
-          </div>
+          </FormField>
         )}
         <div className="grid grid-cols-2 gap-2" data-testid="layout-simulate-actions">
           {actions.map((action) => {
@@ -150,12 +147,7 @@ export function LayoutSimulatePanel({
                   });
                 }}
               >
-                {loading && (
-                  <span className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </span>
-                )}
-                <span className={loading ? 'invisible' : ''}>{t(`simulate.${action}`)}</span>
+                <ButtonPendingLabel pending={loading}>{t(`simulate.${action}`)}</ButtonPendingLabel>
               </Button>
             );
           })}

@@ -324,5 +324,9 @@
   "v0.1.52": {
     "0490_release_0_1_52": "9aa4ba6f9b3ed02a32b3fda6916c77ca50ef0fcfe6740ed30c96ce8432d842ae",
     "0491_release_0_1_52_validate": "65a3a799d7716cf265e81aa6fe77f4b2737b6d900c87ff5aff6a21e8fda18484"
+  },
+  "v0.1.53": {
+    "0492_release_0_1_53": "e56bf93ab43c5ddc91b451ffef8bd0443cb4c97232a781e1b5a919bed3aa6135",
+    "0493_release_0_1_53_validate": "8a6d46181978041e220f70f8259d4cfe180ed2b0e4a48d66e2005cd6c0d20a79"
   }
 }

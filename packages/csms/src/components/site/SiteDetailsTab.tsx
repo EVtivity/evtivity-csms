@@ -11,11 +11,9 @@ import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
 import { LANGUAGES } from '@/components/ui/language-select';
 import { GoogleMapPicker } from '@/components/GoogleMapPicker';
 import { HoursOfOperationField } from '@/components/site/HoursOfOperationField';
@@ -44,9 +42,12 @@ import type { SiteAiInsightsState } from '@/components/site/SiteAiInsightsRow';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
 import { TIMEZONE_OPTIONS, formatDateTime } from '@/lib/timezone';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Site extends SiteAiInsightsState {
   id: string;
@@ -246,26 +247,20 @@ export function SiteDetailsTab({
       >
         {editing ? (
           <form onSubmit={handleSave} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField
+              id="edit-name"
+              label={t('common.name')}
+              error={hasSubmitted && validationErrors.name}
+            >
               <Input
                 id="edit-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && validationErrors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && validationErrors.name && (
-                <p className="text-sm text-destructive">{validationErrors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-address" className="leading-6">
-                {t('sites.address')}
-              </Label>
+            </FormField>
+            <FormField id="edit-address" label={t('sites.address')}>
               <Input
                 id="edit-address"
                 value={address}
@@ -273,12 +268,9 @@ export function SiteDetailsTab({
                   setAddress(e.target.value);
                 }}
               />
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-city" className="leading-6">
-                  {t('sites.city')}
-                </Label>
+              <FormField id="edit-city" label={t('sites.city')}>
                 <Input
                   id="edit-city"
                   value={city}
@@ -286,11 +278,8 @@ export function SiteDetailsTab({
                     setCity(e.target.value);
                   }}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-state" className="leading-6">
-                  {t('sites.state')}
-                </Label>
+              </FormField>
+              <FormField id="edit-state" label={t('sites.state')}>
                 <Input
                   id="edit-state"
                   value={state}
@@ -298,13 +287,10 @@ export function SiteDetailsTab({
                     setState(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-postal" className="leading-6">
-                  {t('sites.postalCode')}
-                </Label>
+              <FormField id="edit-postal" label={t('sites.postalCode')}>
                 <Input
                   id="edit-postal"
                   value={postalCode}
@@ -312,11 +298,8 @@ export function SiteDetailsTab({
                     setPostalCode(e.target.value);
                   }}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-country" className="leading-6">
-                  {t('sites.country')}
-                </Label>
+              </FormField>
+              <FormField id="edit-country" label={t('sites.country')}>
                 <Input
                   id="edit-country"
                   value={country}
@@ -324,13 +307,10 @@ export function SiteDetailsTab({
                     setCountry(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-latitude" className="leading-6">
-                  {t('sites.latitude')}
-                </Label>
+              <FormField id="edit-latitude" label={t('sites.latitude')}>
                 <DecimalInput
                   id="edit-latitude"
                   placeholder="e.g. 40.7128"
@@ -338,11 +318,8 @@ export function SiteDetailsTab({
                   onChange={setLatitude}
                   allowNegative
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-longitude" className="leading-6">
-                  {t('sites.longitude')}
-                </Label>
+              </FormField>
+              <FormField id="edit-longitude" label={t('sites.longitude')}>
                 <DecimalInput
                   id="edit-longitude"
                   placeholder="e.g. -74.0060"
@@ -350,7 +327,7 @@ export function SiteDetailsTab({
                   onChange={setLongitude}
                   allowNegative
                 />
-              </div>
+              </FormField>
             </div>
             <GoogleMapPicker
               latitude={latitude}
@@ -360,10 +337,7 @@ export function SiteDetailsTab({
                 setLongitude(lng);
               }}
             />
-            <div className="space-y-2">
-              <Label htmlFor="edit-timezone" className="leading-6">
-                {t('sites.timezone')}
-              </Label>
+            <FormField id="edit-timezone" label={t('sites.timezone')}>
               <Select
                 id="edit-timezone"
                 value={editTimezone}
@@ -377,7 +351,7 @@ export function SiteDetailsTab({
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
             <HoursOfOperationField
               id="edit-hours"
               value={hoursOfOperation}
@@ -395,10 +369,7 @@ export function SiteDetailsTab({
                 <p className="text-sm font-medium">{t('sites.contact')}</p>
                 <p className="text-xs text-muted-foreground">{t('sites.contactPublicNote')}</p>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-contact-name" className="leading-6">
-                  {t('sites.contactName')}
-                </Label>
+              <FormField id="edit-contact-name" label={t('sites.contactName')}>
                 <Input
                   id="edit-contact-name"
                   value={contactName}
@@ -406,12 +377,9 @@ export function SiteDetailsTab({
                     setContactName(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <div className="space-y-2">
-                  <Label htmlFor="edit-contact-email" className="leading-6">
-                    {t('sites.contactEmail')}
-                  </Label>
+                <FormField id="edit-contact-email" label={t('sites.contactEmail')}>
                   <Input
                     id="edit-contact-email"
                     type="email"
@@ -420,11 +388,8 @@ export function SiteDetailsTab({
                       setContactEmail(e.target.value);
                     }}
                   />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="edit-contact-phone" className="leading-6">
-                    {t('sites.contactPhone')}
-                  </Label>
+                </FormField>
+                <FormField id="edit-contact-phone" label={t('sites.contactPhone')}>
                   <Input
                     id="edit-contact-phone"
                     type="tel"
@@ -433,24 +398,19 @@ export function SiteDetailsTab({
                       setContactPhone(e.target.value);
                     }}
                   />
-                </div>
+                </FormField>
               </div>
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="edit-contact-public"
-                  checked={contactIsPublic}
-                  onChange={(e) => {
-                    setContactIsPublic(e.target.checked);
-                  }}
-                />
-                <Label htmlFor="edit-contact-public" className="cursor-pointer">
-                  {t('sites.contactIsPublic')}
-                </Label>
-              </div>
+              <CheckboxField
+                id="edit-contact-public"
+                label={t('sites.contactIsPublic')}
+                labelClassName="cursor-pointer"
+                checked={contactIsPublic}
+                onChange={(e) => {
+                  setContactIsPublic(e.target.checked);
+                }}
+              />
             </div>
-            {updateMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
-            )}
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -462,105 +422,72 @@ export function SiteDetailsTab({
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('sites.address')}</dt>
-              <dd className="font-medium">{site.address ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.city')}</dt>
-              <dd className="font-medium">{site.city ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.state')}</dt>
-              <dd className="font-medium">{site.state ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.postalCode')}</dt>
-              <dd className="font-medium">{site.postalCode ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.country')}</dt>
-              <dd className="font-medium">{site.country ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.latitude')}</dt>
-              <dd className="font-medium">{site.latitude ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.longitude')}</dt>
-              <dd className="font-medium">{site.longitude ?? '-'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.timezone')}</dt>
-              <dd className="font-medium">{site.timezone}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.hoursOfOperation')}</dt>
-              <dd className="font-medium whitespace-pre-line">{site.hoursOfOperation ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.layoutSettings.siteType')}</dt>
-              <dd className="font-medium" data-testid="site-type-value">
-                {t(SITE_TYPE_LABEL[siteTypeOf(layout)])}
-              </dd>
-            </div>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('sites.address')}>{site.address ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('sites.city')}>{site.city ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('sites.state')}>{site.state ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('sites.postalCode')}>
+              {site.postalCode ?? '-'}
+            </DescriptionItem>
+            <DescriptionItem label={t('sites.country')}>{site.country ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('sites.latitude')}>{site.latitude ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('sites.longitude')}>{site.longitude ?? '-'}</DescriptionItem>
+            <DescriptionItem label={t('sites.timezone')}>{site.timezone}</DescriptionItem>
+            <DescriptionItem
+              label={t('sites.hoursOfOperation')}
+              valueClassName="whitespace-pre-line"
+            >
+              {site.hoursOfOperation ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem
+              label={t('sites.layoutSettings.siteType')}
+              valueTestId="site-type-value"
+            >
+              {t(SITE_TYPE_LABEL[siteTypeOf(layout)])}
+            </DescriptionItem>
             {siteTypeOf(layout) === 'parking_lot' && (
-              <div>
-                <dt className="text-muted-foreground">
-                  {t('sites.layoutSettings.chargerPlacement')}
-                </dt>
-                <dd className="font-medium" data-testid="charger-placement-value">
-                  {t(CHARGER_PLACEMENT_LABEL[chargerPlacementOf(layout)])}
-                </dd>
-              </div>
+              <DescriptionItem
+                label={t('sites.layoutSettings.chargerPlacement')}
+                valueTestId="charger-placement-value"
+              >
+                {t(CHARGER_PLACEMENT_LABEL[chargerPlacementOf(layout)])}
+              </DescriptionItem>
             )}
-            <div>
-              <dt className="text-muted-foreground">{t('sites.layout')}</dt>
-              <dd className="font-medium">
-                <Link
-                  to={`/sites/${siteId}?tab=layout`}
-                  className="text-link underline-offset-4 hover:underline"
-                  data-testid="site-layout-summary"
-                >
-                  {layoutSummary(t, layout)}
-                </Link>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(site.createdAt, site.timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-              <dd className="font-medium">{formatDateTime(site.updatedAt, site.timezone)}</dd>
-            </div>
+            <DescriptionItem label={t('sites.layout')}>
+              <Link
+                to={`/sites/${siteId}?tab=layout`}
+                className="text-link underline-offset-4 hover:underline"
+                data-testid="site-layout-summary"
+              >
+                {layoutSummary(t, layout)}
+              </Link>
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(site.createdAt, site.timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.lastUpdated')}>
+              {formatDateTime(site.updatedAt, site.timezone)}
+            </DescriptionItem>
             <SiteAiInsightsRow siteId={site.id} site={site} timezone={site.timezone} />
-          </dl>
+          </DescriptionList>
         )}
       </TabPanel>
       {!editing && (
         <TabPanel title={t('sites.contact')} description={t('sites.contactPublicNote')}>
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('sites.contactName')}</dt>
-              <dd className="font-medium">{site.contactName ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.contactEmail')}</dt>
-              <dd className="font-medium">{site.contactEmail ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.contactPhone')}</dt>
-              <dd className="font-medium">{site.contactPhone ?? 'n/a'}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('sites.contactIsPublic')}</dt>
-              <dd className="font-medium">
-                {site.contactIsPublic ? t('common.yes') : t('common.no')}
-              </dd>
-            </div>
-          </dl>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('sites.contactName')}>
+              {site.contactName ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('sites.contactEmail')}>
+              {site.contactEmail ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('sites.contactPhone')}>
+              {site.contactPhone ?? 'n/a'}
+            </DescriptionItem>
+            <DescriptionItem label={t('sites.contactIsPublic')}>
+              {site.contactIsPublic ? t('common.yes') : t('common.no')}
+            </DescriptionItem>
+          </DescriptionList>
         </TabPanel>
       )}
       {!editing && (
@@ -586,9 +513,7 @@ export function SiteDetailsTab({
             ))}
           </Select>
           {stationMessageLanguageMutation.isError && (
-            <p className="mt-2 text-sm text-destructive">
-              {getErrorMessage(stationMessageLanguageMutation.error, t)}
-            </p>
+            <SaveError error={stationMessageLanguageMutation.error} className="mt-2" />
           )}
         </TabPanel>
       )}
@@ -619,9 +544,7 @@ export function SiteDetailsTab({
           return false;
         }}
       >
-        {deleteError != null && (
-          <p className="text-sm text-destructive">{getErrorMessage(deleteError, t)}</p>
-        )}
+        {deleteError != null && <SaveError error={deleteError} />}
       </ConfirmDialog>
     </TabsContent>
   );

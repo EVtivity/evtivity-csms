@@ -11,11 +11,12 @@ import {
 } from '@evtivity/lib/invoice-rich-text';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';
 import { INVOICE_TEXT_VARIABLES } from '@evtivity/lib/invoice-template-rules';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { WysiwygEditor } from '@/components/wysiwyg-editor';
 import type { WysiwygEditorHandle } from '@/components/wysiwyg-editor';
+import { FieldError } from '@/components/ui/field-error';
 
 const RICH_FIELDS = ['intro', 'closing', 'footer'] as const;
 type RichField = (typeof RICH_FIELDS)[number];
@@ -93,11 +94,11 @@ function RichTextField({
         <p className="text-xs text-muted-foreground">{t('invoiceTemplates.footerHelp')}</p>
       )}
       {refused && (
-        <p className="text-sm text-destructive">
+        <FieldError>
           {t('invoiceTemplates.codes.template_not_allowed', {
             subject: t(`invoiceTemplates.textFields.${field}`),
           })}
-        </p>
+        </FieldError>
       )}
     </div>
   );
@@ -125,8 +126,7 @@ export function TextsFields({
           disabled={disabled}
         />
       ))}
-      <div className="space-y-2">
-        <Label htmlFor={noteId}>{t('invoiceTemplates.zeroRateNote')}</Label>
+      <FormField id={noteId} label={t('invoiceTemplates.zeroRateNote')} as="custom">
         <Textarea
           id={noteId}
           rows={2}
@@ -146,7 +146,7 @@ export function TextsFields({
         <p id={`${noteId}-help`} className="text-xs text-muted-foreground">
           {t('invoiceTemplates.zeroRateNoteHelp')}
         </p>
-      </div>
+      </FormField>
     </div>
   );
 }

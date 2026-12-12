@@ -63,8 +63,8 @@ const PORTAL_SCALE: Scale = {
 
 /** Shared text buttons: the default size unless a `size` prop says otherwise. */
 const SHARED_TEXT_BUTTON =
-  /^(Edit|Remove|Cancel|Save|Abort|Create|Export|Import|Generate|Push|Reset|Start|Template|Refund|Recalculate|Enable|Disable|Confirm|Reject|Send|Refresh|Stop|Block|Print|Download|Email|MarkPaid|CreditNote|Void|Duplicate|Attach|Detach|MakeDefault|Upload|Verify)Button$/;
-/** Shared icon buttons: always the Button `icon` size (h-10). */
+  /^(Edit|Remove|Cancel|Save|Abort|Create|Export|Import|Generate|Push|Reset|Start|Template|Refund|Recalculate|Enable|Disable|Confirm|Reject|Send|Refresh|Stop|Block|Print|Download|Email|MarkPaid|RecordPayment|CreditNote|Void|Duplicate|Attach|Detach|MakeDefault|Upload|Verify|UseVehicle)Button$/;
+/** Shared icon buttons: the Button `icon` size (h-10), or `icon-sm` and `icon-xs` for their `size`. */
 const SHARED_ICON_BUTTON = /IconButton$/;
 /** Inputs, selects, search fields and the filter and column toggles: one height, no size. */
 const CONTROLS = new Set([
@@ -164,7 +164,11 @@ function controlHeight(
       ? scale.button[size]
       : scale.button.default;
   }
-  if (SHARED_ICON_BUTTON.test(tag)) return scale.button.icon;
+  if (SHARED_ICON_BUTTON.test(tag)) {
+    if (size === undefined || size === 'default') return scale.button.icon;
+    const iconSize = typeof size === 'string' ? `icon-${size}` : '';
+    return iconSize in scale.button ? scale.button[iconSize] : `dynamic size ${String(size)}`;
+  }
   if (WRAPPERS.has(tag) && ts.isJsxElement(node)) {
     const inner = jsxChildren(node, vars);
     if (inner.length === 1 && inner[0] != null) return controlHeight(inner[0], scale, vars);

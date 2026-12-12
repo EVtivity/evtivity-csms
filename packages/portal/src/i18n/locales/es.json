@@ -60,11 +60,9 @@
   },
   "auth": {
     "signIn": "Iniciar sesión",
-    "signingIn": "Iniciando sesión...",
     "createAccount": "Crear cuenta",
     "registerCheckEmailTitle": "Revisa tu correo",
     "registerCheckEmail": "Enviamos un correo a {{email}}. Abre el enlace que contiene para continuar y luego inicia sesión.",
-    "creatingAccount": "Creando cuenta...",
     "email": "Correo electrónico",
     "password": "Contraseña",
     "firstName": "Nombre",
@@ -82,7 +80,6 @@
     "mfaCodeLabel": "Código de verificación",
     "mfaVerify": "Verificar",
     "mfaResend": "Reenviar código",
-    "mfaResending": "Enviando...",
     "mfaResendFailed": "Error al reenviar código. Intente de nuevo.",
     "mfaInvalidCode": "Código inválido o expirado. Intente de nuevo.",
     "mfaMethodEmail": "correo electrónico",
@@ -92,7 +89,6 @@
     "forgotPasswordTitle": "Restablecer contraseña",
     "forgotPasswordSubtitle": "Ingrese su correo para recibir un enlace de restablecimiento",
     "sendResetLink": "Enviar enlace",
-    "sendingResetLink": "Enviando...",
     "resetLinkSent": "Si existe una cuenta con ese correo, se ha enviado un enlace de restablecimiento.",
     "backToLogin": "Volver a iniciar sesión",
     "resetPasswordTitle": "Restablecer contraseña",
@@ -100,7 +96,6 @@
     "newPassword": "Nueva contraseña",
     "confirmPassword": "Confirmar contraseña",
     "resetPassword": "Restablecer contraseña",
-    "resettingPassword": "Restableciendo...",
     "passwordResetSuccess": "Su contraseña ha sido restablecida. Ya puede iniciar sesión.",
     "passwordsMustMatch": "Las contraseñas deben coincidir",
     "invalidResetLink": "Este enlace es inválido o ha expirado.",
@@ -164,7 +159,6 @@
     "title": "Sesiones de carga",
     "noSessions": "No hay sesiones aún.",
     "unknownStation": "Estación desconocida",
-    "pageOf": "{{page}} / {{total}}",
     "co2Avoided": "CO₂ evitado",
     "evseNumber": "EVSE {{id}}",
     "connectorNumber": "Conector {{id}}"
@@ -426,7 +420,6 @@
     "preAuthHold": "Se realizará una retención de {{amount}} en su tarjeta. Solo se le cobrará por la energía utilizada.",
     "orPayByCard": "o pague con tarjeta",
     "walletHoldLabel": "Retención para la carga",
-    "processing": "Procesando...",
     "startCharging": "Iniciar carga",
     "paymentFailed": "Pago fallido",
     "failedPaymentMethod": "Error al crear el método de pago",
@@ -1103,6 +1096,8 @@
     "FLEET_CARD_DRIVER_NOT_MEMBER": "El conductor no es un miembro activo de la flota a la que pertenece esta tarjeta RFID",
     "FLEET_HAS_CARDS": "Esta flota todavía tiene tarjetas RFID. Quítelas de la flota primero.",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "Un usuario de flota no puede tener este permiso",
+    "FINANCE_ROLE_ALL_SITES_REQUIRED": "Un gestor financiero tiene acceso a todos los sitios",
+    "FINANCE_ROLE_PERMISSION_NOT_ALLOWED": "Un gestor financiero no puede tener este permiso",
     "INVALID_FLEET_IDS": "Uno o más fleetIds no existen",
     "TOKEN_MANAGED_BY_FLEET": "Esta tarjeta RFID pertenece a su flota. Contacte a su flota para cambiarla.",
     "LIMIT_CHECK_NOT_FOUND": "Prueba de límites de carga no encontrada.",
@@ -1139,10 +1134,21 @@
     "LEGAL_DOCUMENT_VERSION_STALE": "Se publicó una versión más reciente del documento. Léala y responda de nuevo.",
     "LEGAL_DOCUMENT_LIMIT": "Puede haber como máximo 20 documentos legales activos. Archive uno primero.",
     "LEGAL_DOCUMENT_NOT_FOUND": "No se encontró el documento legal.",
-    "LEGAL_DOCUMENT_SYSTEM": "Los Términos del servicio y la Política de privacidad no se pueden archivar ni cambiar de nombre."
+    "LEGAL_DOCUMENT_SYSTEM": "Los Términos del servicio y la Política de privacidad no se pueden archivar ni cambiar de nombre.",
+    "INVOICE_PAYMENT_EXCEEDS_OUTSTANDING": "El pago supera lo que la factura aún debe",
+    "PAYMENT_ALLOCATION_EXCEEDS_REMAINDER": "Las asignaciones superan lo que le queda al pago",
+    "PAYMENT_REFUND_EXCEEDS_REMAINDER": "El reembolso supera lo que le queda al pago",
+    "INVOICE_NOT_PAYABLE": "Esta factura no puede recibir un pago",
+    "PAYMENT_CURRENCY_MISMATCH": "El pago y la factura están en monedas diferentes",
+    "PAYMENT_ALREADY_REVERSED": "El pago ya fue anulado",
+    "PAYMENT_ALLOCATION_EXISTS": "El pago ya está asignado a esta factura",
+    "PROVIDER_PAYMENT_LOCKED": "Un pago cobrado por un proveedor de pagos no se puede asignar, liberar, revertir ni reembolsar manualmente",
+    "PAYMENT_ALLOCATION_ALREADY_RELEASED": "La asignación ya fue liberada",
+    "RECEIVED_PAYMENT_NOT_FOUND": "Pago recibido no encontrado"
   },
   "validation": {
     "required": "Este campo es obligatorio",
+    "endAfterStart": "El final debe ser posterior al inicio",
     "email": "Ingrese una dirección de correo electrónico válida",
     "minLength": "Debe tener al menos {{min}} caracteres",
     "maxLength": "Debe tener como máximo {{max}} caracteres",
@@ -1605,9 +1611,7 @@
     "passkeyVerified": "Llave de acceso verificada.",
     "resend": "Enviar un Código Nuevo",
     "sendFailed": "No se pudo enviar el código. Inténtelo de nuevo.",
-    "sending": "Enviando...",
-    "totpLabel": "Código de la Aplicación de Autenticación",
-    "verifying": "Verificando..."
+    "totpLabel": "Código de la Aplicación de Autenticación"
   },
   "passkeys": {
     "add": "Añadir una Llave de Acceso o de Seguridad",
@@ -1647,7 +1651,6 @@
     "typeDeviceBound": "Guardada en un dispositivo o llave",
     "typeNotBackedUp": "Llave de acceso sin copia de seguridad",
     "typeSynced": "Llave de acceso sincronizada",
-    "waiting": "Esperando...",
     "browserUnsupported": "Este navegador no admite llaves de acceso ni llaves de seguridad. Abra esta página en un navegador compatible para añadir una."
   },
   "passkeyUnavailable": {

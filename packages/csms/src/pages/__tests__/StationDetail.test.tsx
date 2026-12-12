@@ -120,7 +120,7 @@ afterEach(() => {
 describe('station header actions (ISSUES items 10 and 17)', () => {
   it('give Explain, Disable Station, Prev and Next one height and align their tops', async () => {
     renderPage();
-    const row = await screen.findByTestId('station-header-actions');
+    const row = await screen.findByTestId('detail-page-actions');
     expect(row.className).toContain('items-start');
     const explain = within(row).getByTestId('ai-explain');
     const disable = within(row).getByRole('button', { name: 'stations.disableStation' });
@@ -134,7 +134,7 @@ describe('station header actions (ISSUES items 10 and 17)', () => {
 
   it('gives Disable Station the destructive style and Explain the AI accent', async () => {
     renderPage();
-    const row = await screen.findByTestId('station-header-actions');
+    const row = await screen.findByTestId('detail-page-actions');
     const disable = within(row).getByRole('button', { name: 'stations.disableStation' });
     expect(disable.className).toContain('bg-destructive');
     // The shared Disable button carries its power-off icon.
@@ -151,7 +151,7 @@ describe('station tabs by OCPP version', () => {
     ['ocpp1.6', false],
   ])('a %s station shows the 2.x tabs: %s', async (ocppProtocol, shown) => {
     renderPage({ ...STATION, ocppProtocol });
-    await screen.findByTestId('station-header-actions');
+    await screen.findByTestId('detail-page-actions');
     for (const tab of ['pnc.certificates', 'stations.displayMessages', 'stations.events']) {
       expect(screen.queryByRole('tab', { name: tab }) != null).toBe(shown);
     }
@@ -161,7 +161,7 @@ describe('station tabs by OCPP version', () => {
 describe('station Connectivity tab (SIM features)', () => {
   it('sends no SIM request and shows no SIM field while both SIM switches are off', async () => {
     renderPage();
-    await screen.findByTestId('station-header-actions');
+    await screen.findByTestId('detail-page-actions');
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenCalledWith('/v1/portal/features');
     });

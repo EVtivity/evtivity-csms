@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { formatDateTime } from '@/lib/timezone';
 import { SIM_KIND_KEYS } from './SimTimelineCard';
@@ -17,6 +17,7 @@ import {
   type SimCapabilities,
   type SimStoredStatus,
 } from './sim-connectivity';
+import { SectionHeading } from '@/components/ui/section-heading';
 
 /** Labels of the normalized provider states. */
 export const SIM_STATE_KEYS = {
@@ -95,10 +96,7 @@ export function SimProviderStatusCard({
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>{t('stations.sim.fromProviderTitle')}</CardTitle>
-        {actions != null && <div className="flex flex-wrap gap-2">{actions}</div>}
-      </CardHeader>
+      <CardHeader variant="actions" title={t('stations.sim.fromProviderTitle')} actions={actions} />
       <CardContent className="space-y-4">
         {notice}
         {status?.usage != null && usageNearLimit(status.usage) && (
@@ -192,7 +190,7 @@ export function SimProviderStatusCard({
         )}
         {showRecentAlerts && capabilities?.alerts === true && (
           <div className="space-y-2" data-testid="sim-recent-alerts">
-            <h4 className="text-sm font-medium">{t('stations.sim.recentAlertsTitle')}</h4>
+            <SectionHeading as="h4" title={t('stations.sim.recentAlertsTitle')} />
             {(recentAlerts ?? []).length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 {noRecentAlertsLabel ?? t('stations.sim.noRecentAlerts')}

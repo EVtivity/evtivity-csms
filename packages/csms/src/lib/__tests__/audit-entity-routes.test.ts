@@ -44,4 +44,9 @@ describe('AUDIT_ENTITY_ROUTES', () => {
     expect(auditEntityRoute('station')?.path('a/b')).toBe('/stations/a%2Fb');
     expect(auditEntityRoute('nope')).toBeNull();
   });
+
+  it('opens a received payment on its Payments detail page with payments:read', () => {
+    expect(AUDIT_ENTITY_ROUTES.received_payment).toMatchObject({ permission: 'payments:read' });
+    expect(AUDIT_ENTITY_ROUTES.received_payment?.path('rpy_1')).toBe('/payments/received/rpy_1');
+  });
 });

@@ -29,11 +29,11 @@ const PORTAL_SOURCES = import.meta.glob<string>(
   { query: '?raw', import: 'default', eager: true },
 );
 
-/** Files allowed a `role="tablist"` outside `components/ui`, with the reason. */
-const TABLIST_ALLOWED: Record<string, string> = {
-  'components/settings/StationMessageSettings.tsx':
-    'a vertical side list beside an editor (frontend/ui.md, "A side list beside an editor"), replaced by a Select on phones; the shared Tabs strip is horizontal only',
-};
+/**
+ * Files allowed a `role="tablist"` outside `components/ui`, with the reason. A
+ * vertical list beside an editor is `SideList`, not a tab list.
+ */
+const TABLIST_ALLOWED: Record<string, string> = {};
 
 type JsxNode = ts.JsxElement | ts.JsxSelfClosingElement;
 

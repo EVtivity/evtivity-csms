@@ -25,10 +25,13 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
 }));
 
 import {
+  authorizeStationData,
   clearPermissionCacheLocal,
   requestHasPermission,
+  requestMayUseReportType,
   selfService,
 } from '../middleware/rbac.js';
+import { resetFleetScopeMock, setMockFinanceUser } from './helpers/fleet-scope-mock.js';
 
 let userSeq = 0;
 
@@ -192,5 +195,103 @@ describe('selfService', () => {
     const reply = replyMock();
     await selfService({ allowApiKey: true })(requestWith({ driverId: 'drv_1' }), reply as never);
     expect(reply.statusCode).toBe(401);
+  });
+});
+
+describe('station data under the role ceiling', () => {
+  function replyMock(): {
+    sent: boolean;
+    statusCode: number;
+    body: unknown;
+    status: (n: number) => { send: (b: unknown) => Promise<void> };
+  } {
+    const reply = {
+      sent: false,
+      statusCode: 200,
+      body: undefined as unknown,
+      status(n: number) {
+        reply.statusCode = n;
+        return {
+          send: (b: unknown) => {
+            reply.body = b;
+            reply.sent = true;
+            return Promise.resolve();
+          },
+        };
+      },
+    };
+    return reply;
+  }
+
+  function requestWith(user: Record<string, unknown>): FastifyRequest {
+    return {
+      user,
+      server: { authenticate: () => Promise.resolve() },
+    } as unknown as FastifyRequest;
+  }
+
+  beforeEach(() => {
+    resetFleetScopeMock();
+    permissionRows.rows = [{ permission: 'reports:read' }, { permission: 'payments:read' }];
+  });
+
+  it('allows the station data report types to a user of any other role, station permission or not', async () => {
+    const request = requestWith({ userId: freshUserId(), roleId: 'rol_1' });
+    expect(await requestMayUseReportType(request, 'utilization')).toBe(true);
+    expect(await requestMayUseReportType(request, 'nevi')).toBe(true);
+    expect(await requestMayUseReportType(request, 'invoices')).toBe(true);
+  });
+
+  it('refuses the station data report types to a Finance Manager user and its API keys', async () => {
+    const userId = freshUserId();
+    setMockFinanceUser(userId);
+    for (const user of [
+      { userId, roleId: 'rol_000000000005' },
+      { userId, roleId: 'rol_000000000005', isApiKey: true, apiKeyPermissions: ['reports:read'] },
+    ]) {
+      const request = requestWith(user);
+      expect(await requestMayUseReportType(request, 'utilization')).toBe(false);
+      expect(await requestMayUseReportType(request, 'nevi')).toBe(false);
+      expect(await requestMayUseReportType(request, 'invoices')).toBe(true);
+    }
+  });
+
+  it('is false for a token without a user id', async () => {
+    expect(await requestMayUseReportType(requestWith({ driverId: 'drv_1' }), 'invoices')).toBe(
+      false,
+    );
+  });
+
+  it('lets a user with reports:read and no station permission through the NEVI guard', async () => {
+    const reply = replyMock();
+    await authorizeStationData('reports:read')(
+      requestWith({ userId: freshUserId(), roleId: 'rol_1' }),
+      reply as never,
+    );
+    expect(reply.sent).toBe(false);
+  });
+
+  it('refuses a Finance Manager user and its API key with 403 INSUFFICIENT_PERMISSIONS', async () => {
+    const userId = freshUserId();
+    setMockFinanceUser(userId);
+    for (const user of [
+      { userId, roleId: 'rol_000000000005' },
+      { userId, roleId: 'rol_000000000005', isApiKey: true, apiKeyPermissions: ['reports:read'] },
+    ]) {
+      const reply = replyMock();
+      await authorizeStationData('reports:read')(requestWith(user), reply as never);
+      expect(reply.statusCode).toBe(403);
+      expect(reply.body).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+    }
+  });
+
+  it('still refuses a caller without the route permission', async () => {
+    permissionRows.rows = [{ permission: 'payments:read' }];
+    const reply = replyMock();
+    await authorizeStationData('reports:read')(
+      requestWith({ userId: freshUserId(), roleId: 'rol_1' }),
+      reply as never,
+    );
+    expect(reply.statusCode).toBe(403);
   });
 });

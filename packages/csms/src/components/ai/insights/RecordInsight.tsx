@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { InsightFilter } from './insight-api';
 import { isLiveInsight, pickShownInsight, useInsights } from './insight-api';
+import { CountBadge } from '@/components/ui/count-badge';
 
 interface RecordInsightProps {
   filter: InsightFilter;
@@ -55,13 +56,14 @@ export function RecordInsight({ filter, onOpen }: RecordInsightProps): React.JSX
         />
       )}
       {live.length > 1 && (
-        <span
-          aria-hidden="true"
-          data-testid="record-insight-count"
-          className="pointer-events-none absolute -right-1 -top-1 min-w-5 rounded-full bg-warning px-1 text-center text-xs font-semibold text-warning-foreground"
-        >
-          {live.length}
-        </span>
+        <CountBadge
+          count={live.length}
+          tone="attention"
+          placement="corner"
+          decorative
+          testId="record-insight-count"
+          className="pointer-events-none"
+        />
       )}
     </div>
   );

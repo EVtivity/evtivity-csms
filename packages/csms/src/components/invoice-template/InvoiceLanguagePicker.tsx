@@ -6,8 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import type { TemplateCodesByLanguage } from '@evtivity/lib/invoice-template-rules';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
+import { FormField } from '@/components/ui/form-field';
 
 /** The save problems and warnings of one invoice language. */
 export interface LanguageIssues {
@@ -93,8 +93,7 @@ export function InvoiceLanguagePicker({
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{t('invoiceTemplates.language')}</Label>
+    <FormField id={id} label={t('invoiceTemplates.language')}>
       <Select
         id={id}
         value={value}
@@ -111,6 +110,6 @@ export function InvoiceLanguagePicker({
           </option>
         ))}
       </Select>
-    </div>
+    </FormField>
   );
 }

@@ -242,5 +242,104 @@
     },
     "noPricingGroup": "Keine Preisgruppe",
     "noTariff": "Kein Tarif"
+  },
+  "finance": {
+    "sheets": {
+      "invoices": "Rechnungen",
+      "outstandingInvoices": "Offene Rechnungen",
+      "invoiceRevenue": "Rechnungsumsatz",
+      "invoiceTax": "Rechnungssteuer",
+      "receivedPayments": "Zahlungseingänge",
+      "refunds": "Erstattungen"
+    },
+    "columns": {
+      "invoiceNumber": "Nummer",
+      "kind": "Art",
+      "status": "Status",
+      "paymentState": "Zahlungsstatus",
+      "issued": "Ausgestellt",
+      "due": "Fällig",
+      "daysPastDue": "Tage überfällig",
+      "recipientType": "Empfängertyp",
+      "recipient": "Empfänger",
+      "driver": "Fahrer",
+      "fleet": "Flotte",
+      "periodStart": "Abrechnungszeitraum Beginn",
+      "periodEnd": "Abrechnungszeitraum Ende",
+      "net": "Netto",
+      "tax": "Steuer",
+      "gross": "Brutto",
+      "paid": "Bezahlt",
+      "outstanding": "Offen",
+      "currency": "Währung",
+      "paymentMethod": "Zahlungsart",
+      "creditsInvoice": "Gutschrift zu Rechnung",
+      "month": "Monat",
+      "billingPeriod": "Abrechnungszeitraum",
+      "credited": "Gutgeschrieben",
+      "received": "Eingegangen",
+      "taxRate": "Steuersatz (%)",
+      "invoiceCount": "Rechnungen",
+      "receivedOn": "Eingegangen am",
+      "amount": "Betrag",
+      "allocated": "Zugeordnet",
+      "unallocated": "Nicht zugeordnet",
+      "refunded": "Erstattet",
+      "method": "Zahlungsart",
+      "reference": "Referenz",
+      "payer": "Zahler",
+      "allocatedInvoices": "Zugeordnete Rechnungen",
+      "reversed": "Storniert am",
+      "reversalReason": "Stornogrund",
+      "note": "Notiz",
+      "date": "Datum",
+      "source": "Quelle",
+      "state": "Status",
+      "provider": "Anbieter",
+      "session": "Ladevorgang",
+      "receivedPayment": "Zahlungseingang",
+      "invoice": "Rechnung"
+    },
+    "kinds": {
+      "invoice": "Rechnung",
+      "credit_note": "Gutschrift"
+    },
+    "statuses": {
+      "draft": "Entwurf",
+      "issued": "Ausgestellt",
+      "paid": "Bezahlt",
+      "void": "Storniert",
+      "credited": "Storniert (Stornorechnung)"
+    },
+    "paymentStates": {
+      "unpaid": "Unbezahlt",
+      "partially_paid": "Teilweise bezahlt",
+      "paid": "Bezahlt",
+      "overdue": "Überfällig"
+    },
+    "recipientTypes": {
+      "driver": "Fahrer",
+      "fleet": "Flotte",
+      "member": "Flottenmitglied"
+    },
+    "methods": {
+      "bank_transfer": "Banküberweisung",
+      "cash": "Bar",
+      "direct_debit": "Lastschrift",
+      "card_external": "Kreditkarte (außerhalb von EVtivity)",
+      "provider": "Zahlungsanbieter",
+      "other": "Sonstige",
+      "mixed": "Gemischt"
+    },
+    "refundSources": {
+      "provider": "Zahlungsanbieter",
+      "recorded": "Erfasst"
+    },
+    "refundStates": {
+      "pending": "Ausstehend",
+      "succeeded": "Erfolgreich",
+      "failed": "Fehlgeschlagen"
+    },
+    "total": "Summe"
   }
 }

@@ -6,9 +6,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
@@ -16,6 +15,9 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FormField } from '@/components/ui/form-field';
 
 export type WebPaymentSupportStatus = 'supported' | 'not_supported' | 'unknown';
 
@@ -155,12 +157,16 @@ export function StationWebPaymentsCard({
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2">
-        <CardTitle>{t('stations.dynamicQr')}</CardTitle>
-        <Badge variant={data?.enabled === true ? 'default' : 'outline'}>
-          {data?.enabled === true ? t('stations.dynamicQrOn') : t('stations.dynamicQrOff')}
-        </Badge>
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        actionsPosition="inline"
+        title={t('stations.dynamicQr')}
+        actions={
+          <Badge variant={data?.enabled === true ? 'default' : 'outline'}>
+            {data?.enabled === true ? t('stations.dynamicQrOn') : t('stations.dynamicQrOff')}
+          </Badge>
+        }
+      />
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">{t('stations.dynamicQrDescription')}</p>
         <p className="text-sm text-muted-foreground">{t('stations.dynamicQrRequirement')}</p>
@@ -195,40 +201,47 @@ export function StationWebPaymentsCard({
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="relative"
                   disabled={!isOnline || checkMutation.isPending}
                   onClick={() => {
                     checkMutation.mutate();
                   }}
                 >
-                  {checkMutation.isPending
-                    ? t('stations.dynamicQrChecking')
-                    : t('stations.dynamicQrCheckSupport')}
+                  <ButtonPendingLabel pending={checkMutation.isPending}>
+                    {t('stations.dynamicQrCheckSupport')}
+                  </ButtonPendingLabel>
                 </Button>
               )}
             </div>
             {data?.enabled === true && (
-              <dl className="grid grid-cols-1 gap-4 text-sm md:grid-cols-2">
-                <div>
-                  <dt className="text-muted-foreground">{t('stations.dynamicQrValidity')}</dt>
-                  <dd className="font-medium">{data.validitySeconds}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">{t('stations.dynamicQrLength')}</dt>
-                  <dd className="font-medium">{data.totpLength}</dd>
-                </div>
-                <div className="md:col-span-2">
-                  <dt className="text-muted-foreground">{t('stations.dynamicQrUrlTemplate')}</dt>
-                  <dd className="break-all font-mono text-xs">{data.urlTemplate}</dd>
-                </div>
-              </dl>
+              <DescriptionList layout="grid">
+                <DescriptionItem label={t('stations.dynamicQrValidity')}>
+                  {data.validitySeconds}
+                </DescriptionItem>
+                <DescriptionItem label={t('stations.dynamicQrLength')}>
+                  {data.totpLength}
+                </DescriptionItem>
+                <DescriptionItem
+                  label={t('stations.dynamicQrUrlTemplate')}
+                  span={2}
+                  valueClassName="font-mono text-xs"
+                >
+                  {data.urlTemplate}
+                </DescriptionItem>
+              </DescriptionList>
             )}
             {canWrite && (
               <form onSubmit={handleEnable} noValidate className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 items-start">
-                  <div className="space-y-2">
-                    <Label htmlFor="dynamic-qr-validity" className="leading-6">
-                      {t('stations.dynamicQrValidity')}
-                    </Label>
+                  <FormField
+                    id="dynamic-qr-validity"
+                    label={t('stations.dynamicQrValidity')}
+                    error={
+                      hasSubmitted && validitySeconds == null
+                        ? t('stations.dynamicQrValidityRange')
+                        : undefined
+                    }
+                  >
                     <Input
                       id="dynamic-qr-validity"
                       inputMode="numeric"
@@ -236,20 +249,17 @@ export function StationWebPaymentsCard({
                       onChange={(e) => {
                         setValidity(e.target.value);
                       }}
-                      className={
-                        hasSubmitted && validitySeconds == null ? 'border-destructive' : ''
-                      }
                     />
-                    {hasSubmitted && validitySeconds == null && (
-                      <p className="text-sm text-destructive">
-                        {t('stations.dynamicQrValidityRange')}
-                      </p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="dynamic-qr-length" className="leading-6">
-                      {t('stations.dynamicQrLength')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id="dynamic-qr-length"
+                    label={t('stations.dynamicQrLength')}
+                    error={
+                      hasSubmitted && totpLength == null
+                        ? t('stations.dynamicQrLengthRange')
+                        : undefined
+                    }
+                  >
                     <Input
                       id="dynamic-qr-length"
                       inputMode="numeric"
@@ -257,14 +267,8 @@ export function StationWebPaymentsCard({
                       onChange={(e) => {
                         setLength(e.target.value);
                       }}
-                      className={hasSubmitted && totpLength == null ? 'border-destructive' : ''}
                     />
-                    {hasSubmitted && totpLength == null && (
-                      <p className="text-sm text-destructive">
-                        {t('stations.dynamicQrLengthRange')}
-                      </p>
-                    )}
-                  </div>
+                  </FormField>
                 </div>
                 <div className="flex flex-wrap justify-end gap-2">
                   {data?.enabled === true && (

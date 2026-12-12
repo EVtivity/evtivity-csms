@@ -9,6 +9,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { isAiAnalyzing } from './driver-ai';
 import type { PortalCaseAi } from './driver-ai';
+import { Card } from '@/components/ui/card';
+import { SaveError } from '@/components/ui/field-error';
 
 interface AiCaseStatusProps {
   caseId: string;
@@ -70,11 +72,7 @@ export function AiCaseStatus({ caseId, ai }: AiCaseStatusProps): React.JSX.Eleme
   }
 
   return (
-    <div
-      data-testid="ai-case-status"
-      data-ai-state={ai.state}
-      className="mb-3 space-y-2 rounded-lg border bg-card p-3"
-    >
+    <Card data-testid="ai-case-status" data-ai-state={ai.state} className="mb-3 space-y-2 p-3">
       <div
         role="status"
         aria-live="polite"
@@ -111,11 +109,9 @@ export function AiCaseStatus({ caseId, ai }: AiCaseStatusProps): React.JSX.Eleme
           {ai.needsOperator === true && (
             <p className="text-xs text-muted-foreground">{t('supportCases.ai.feedbackNoHint')}</p>
           )}
-          {feedback.isError && (
-            <p className="text-sm text-destructive">{t('supportCases.ai.feedbackFailed')}</p>
-          )}
+          {feedback.isError && <SaveError>{t('supportCases.ai.feedbackFailed')}</SaveError>}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

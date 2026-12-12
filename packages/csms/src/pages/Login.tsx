@@ -8,8 +8,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthLayout } from '@/components/AuthLayout';
 import { useAuthBranding } from '@/components/AuthBranding';
 import { LiveStatus } from '@/components/LiveStatus';
@@ -37,6 +37,8 @@ import { readSsoMfaFragment } from '@/lib/sso-mfa';
 import { hasSsoMfaFragment, ssoFragmentFromThisTab, ssoLoginUrl } from '@/lib/sso-signin';
 import { readSsoEnrollmentFragment } from '@/lib/mfa-enrollment';
 import { rememberReturnTo, takeReturnTo } from '@/lib/return-to';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const DEV_AUTO_LOGIN = import.meta.env.VITE_CSMS_AUTO_LOGIN;
 
@@ -393,23 +395,16 @@ export function Login(): React.JSX.Element {
         )
       }
     >
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.signIn')}</h2>
-        {error != null && (
-          <p className="mt-2 text-sm text-destructive" role="alert">
-            {t(error)}
-          </p>
-        )}
+      <AuthCardHeader title={t('auth.signIn')}>
+        {error != null && <SaveError className="mt-2">{t(error)}</SaveError>}
         {passkeyMessage != null && !passkeyMessage.quiet && (
-          <p className="mt-2 text-sm text-destructive" role="alert">
-            {passkeyMessage.message}
-          </p>
+          <SaveError className="mt-2">{passkeyMessage.message}</SaveError>
         )}
         <LiveStatus
           message={passkeyMessage?.quiet === true ? passkeyMessage.message : null}
           className="mt-2"
         />
-      </CardHeader>
+      </AuthCardHeader>
       <CardContent>
         <form
           onSubmit={(e) => {
@@ -418,10 +413,11 @@ export function Login(): React.JSX.Element {
           noValidate
           className="space-y-4"
         >
-          <div className="space-y-2">
-            <Label htmlFor="email" className="leading-6">
-              {t('auth.emailLabel')}
-            </Label>
+          <FormField
+            id="email"
+            label={t('auth.emailLabel')}
+            error={hasSubmitted && validationErrors.email}
+          >
             <Input
               id="email"
               type="email"
@@ -437,35 +433,28 @@ export function Login(): React.JSX.Element {
               onChange={(e) => {
                 setEmail(e.target.value);
               }}
-              className={hasSubmitted && validationErrors.email ? 'border-destructive' : ''}
             />
-            {hasSubmitted && validationErrors.email && (
-              <p className="text-sm text-destructive">{validationErrors.email}</p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="password" className="leading-6">
-              {t('auth.passwordLabel')}
-            </Label>
+          </FormField>
+          <FormField
+            id="password"
+            label={t('auth.passwordLabel')}
+            error={hasSubmitted && validationErrors.password}
+          >
             <PasswordInput
               id="password"
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
               }}
-              className={hasSubmitted && validationErrors.password ? 'border-destructive' : ''}
             />
-            {hasSubmitted && validationErrors.password && (
-              <p className="text-sm text-destructive">{validationErrors.password}</p>
-            )}
-          </div>
+          </FormField>
           <Button
             type="submit"
             className="relative w-full"
             disabled={recaptchaConfigPending || loading}
           >
-            <ButtonPendingLabel pending={recaptchaConfigPending}>
-              {loading ? t('auth.signingIn') : t('auth.signIn')}
+            <ButtonPendingLabel pending={recaptchaConfigPending || loading}>
+              {t('auth.signIn')}
             </ButtonPendingLabel>
           </Button>
           <div className="text-center">
@@ -487,7 +476,7 @@ export function Login(): React.JSX.Element {
             <Button
               type="button"
               variant="outline"
-              className="w-full"
+              className="relative w-full"
               disabled={passkeyPending}
               onClick={() => {
                 setError(null);
@@ -495,7 +484,9 @@ export function Login(): React.JSX.Element {
                 void signInWithPasskeyButton();
               }}
             >
-              {passkeyPending ? t('auth.signingIn') : t('auth.signInWithPasskey')}
+              <ButtonPendingLabel pending={passkeyPending}>
+                {t('auth.signInWithPasskey')}
+              </ButtonPendingLabel>
             </Button>
           )}
           {securityPublic?.ssoEnabled && (

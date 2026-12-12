@@ -17,11 +17,12 @@ import { formatInvoiceAmount } from '@evtivity/lib/invoice-number-format';
 import { INVOICE_LANGUAGES } from '@evtivity/lib/invoice-labels';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
 import { accentHidesText } from '@evtivity/lib/invoice-template-rules';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { LetterheadField } from './LetterheadField';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   document: InvoiceTemplateDocument;
@@ -65,15 +66,18 @@ function MarginField({
     parsed >= 0 &&
     parsed <= INVOICE_LETTERHEAD_MARGIN_MAX_MM;
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
+    <FormField
+      id={id}
+      label={label}
+      error={!valid ? t('invoiceTemplates.letterheadMarginInvalid') : undefined}
+    >
       <Input
         id={id}
         type="number"
         inputMode="numeric"
         value={text}
         disabled={disabled}
-        className={valid ? '' : 'border-destructive'}
+        invalid={!valid}
         onChange={(e) => {
           setText(e.target.value);
           const next = Number(e.target.value);
@@ -87,10 +91,7 @@ function MarginField({
           }
         }}
       />
-      {!valid && (
-        <p className="text-sm text-destructive">{t('invoiceTemplates.letterheadMarginInvalid')}</p>
-      )}
-    </div>
+    </FormField>
   );
 }
 
@@ -124,8 +125,7 @@ export function StyleFields({
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="invoice-style">{t('invoiceTemplates.style')}</Label>
+        <FormField id="invoice-style" label={t('invoiceTemplates.style')}>
           <Select
             id="invoice-style"
             value={document.style}
@@ -140,9 +140,8 @@ export function StyleFields({
               </option>
             ))}
           </Select>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="invoice-accent">{t('invoiceTemplates.accentColor')}</Label>
+        </FormField>
+        <FormField id="invoice-accent" label={t('invoiceTemplates.accentColor')} as="custom">
           <div className="flex items-center gap-2">
             <input
               id="invoice-accent"
@@ -161,13 +160,16 @@ export function StyleFields({
             {t('invoiceTemplates.accentColorHelp')}
           </p>
           {lowContrast && (
-            <p className="text-sm text-destructive" data-testid="accent-contrast-error">
+            <FieldError data-testid="accent-contrast-error">
               {t('invoiceTemplates.codes.accent_low_contrast')}
-            </p>
+            </FieldError>
           )}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="invoice-font">{t('invoiceTemplates.font')}</Label>
+        </FormField>
+        <FormField
+          id="invoice-font"
+          label={t('invoiceTemplates.font')}
+          help={t('invoiceTemplates.fontHelp')}
+        >
           <Select
             id="invoice-font"
             value={document.font}
@@ -186,10 +188,12 @@ export function StyleFields({
               </optgroup>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">{t('invoiceTemplates.fontHelp')}</p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="invoice-number-format">{t('invoiceTemplates.numberFormat')}</Label>
+        </FormField>
+        <FormField
+          id="invoice-number-format"
+          label={t('invoiceTemplates.numberFormat')}
+          as="custom"
+        >
           <Select
             id="invoice-number-format"
             value={document.numberFormat}
@@ -214,9 +218,12 @@ export function StyleFields({
               ),
             })}
           </p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="invoice-logo-position">{t('invoiceTemplates.logoPosition')}</Label>
+        </FormField>
+        <FormField
+          id="invoice-logo-position"
+          label={t('invoiceTemplates.logoPosition')}
+          help={t('invoiceTemplates.logoPositionHelp')}
+        >
           <Select
             id="invoice-logo-position"
             value={document.logoPosition}
@@ -231,10 +238,8 @@ export function StyleFields({
               </option>
             ))}
           </Select>
-          <p className="text-xs text-muted-foreground">{t('invoiceTemplates.logoPositionHelp')}</p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="invoice-address-preset">{t('invoiceTemplates.addressPreset')}</Label>
+        </FormField>
+        <FormField id="invoice-address-preset" label={t('invoiceTemplates.addressPreset')}>
           <Select
             id="invoice-address-preset"
             value={document.addressPreset}
@@ -249,45 +254,37 @@ export function StyleFields({
               </option>
             ))}
           </Select>
-        </div>
+        </FormField>
       </div>
 
       {document.addressPreset !== 'standard' && (
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="invoice-fold-marks"
-              checked={document.printFoldMarks}
-              disabled={disabled}
-              aria-describedby="invoice-fold-marks-help"
-              onChange={(e) => {
-                set('printFoldMarks', e.target.checked);
-              }}
-            />
-            <Label htmlFor="invoice-fold-marks">{t('invoiceTemplates.printFoldMarks')}</Label>
-          </div>
-          <p id="invoice-fold-marks-help" className="text-xs text-muted-foreground">
-            {t('invoiceTemplates.printFoldMarksHelp')}
-          </p>
+          <CheckboxField
+            id="invoice-fold-marks"
+            label={t('invoiceTemplates.printFoldMarks')}
+            help={t('invoiceTemplates.printFoldMarksHelp')}
+            helpId="invoice-fold-marks-help"
+            checked={document.printFoldMarks}
+            disabled={disabled}
+            onChange={(e) => {
+              set('printFoldMarks', e.target.checked);
+            }}
+          />
         </div>
       )}
 
       <div className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="invoice-small-profile"
-            checked={document.smallInvoiceProfile}
-            disabled={disabled}
-            aria-describedby="invoice-small-profile-help"
-            onChange={(e) => {
-              set('smallInvoiceProfile', e.target.checked);
-            }}
-          />
-          <Label htmlFor="invoice-small-profile">{t('invoiceTemplates.smallInvoiceProfile')}</Label>
-        </div>
-        <p id="invoice-small-profile-help" className="text-xs text-muted-foreground">
-          {t('invoiceTemplates.smallInvoiceProfileHelp')}
-        </p>
+        <CheckboxField
+          id="invoice-small-profile"
+          label={t('invoiceTemplates.smallInvoiceProfile')}
+          help={t('invoiceTemplates.smallInvoiceProfileHelp')}
+          helpId="invoice-small-profile-help"
+          checked={document.smallInvoiceProfile}
+          disabled={disabled}
+          onChange={(e) => {
+            set('smallInvoiceProfile', e.target.checked);
+          }}
+        />
       </div>
 
       <LetterheadField
@@ -328,23 +325,17 @@ export function StyleFields({
       )}
 
       <div className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="invoice-seller-on-letterhead"
-            checked={document.letterheadCarriesSellerDetails}
-            disabled={disabled || !hasLetterhead}
-            aria-describedby="invoice-seller-on-letterhead-help"
-            onChange={(e) => {
-              set('letterheadCarriesSellerDetails', e.target.checked);
-            }}
-          />
-          <Label htmlFor="invoice-seller-on-letterhead">
-            {t('invoiceTemplates.sellerOnLetterhead')}
-          </Label>
-        </div>
-        <p id="invoice-seller-on-letterhead-help" className="text-xs text-muted-foreground">
-          {t('invoiceTemplates.sellerOnLetterheadHelp')}
-        </p>
+        <CheckboxField
+          id="invoice-seller-on-letterhead"
+          label={t('invoiceTemplates.sellerOnLetterhead')}
+          help={t('invoiceTemplates.sellerOnLetterheadHelp')}
+          helpId="invoice-seller-on-letterhead-help"
+          checked={document.letterheadCarriesSellerDetails}
+          disabled={disabled || !hasLetterhead}
+          onChange={(e) => {
+            set('letterheadCarriesSellerDetails', e.target.checked);
+          }}
+        />
       </div>
     </div>
   );

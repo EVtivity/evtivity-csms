@@ -8,16 +8,13 @@ import { EditButton } from '@/components/edit-button';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { LANGUAGES, LanguageSelect } from '@/components/ui/language-select';
 import { DistanceUnitSelect, useDistanceUnitLabel } from '@/components/ui/distance-unit-select';
 import { TimezoneSelect, timezoneLabel } from '@/components/ui/timezone-select';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
 import { DriverPortalAccessCard, type PortalAccess } from './DriverPortalAccessCard';
 import { DriverPncContractsCard } from './DriverPncContractsCard';
@@ -30,6 +27,10 @@ import type { AvatarData } from '@/components/AccountAvatar';
 import { useToast } from '@/components/ui/toast';
 import { useHasPermission } from '@/lib/auth';
 import { applyAvatarChoice, driverAvatarPath, type AvatarChoice } from '@/lib/avatar';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Driver {
   id: string;
@@ -185,43 +186,38 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
               {...(canWrite ? { onSave: saveAvatar } : {})}
             />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="edit-first" className="leading-6">
-                  {t('drivers.firstName')}
-                </Label>
+              <FormField
+                id="edit-first"
+                label={t('drivers.firstName')}
+                error={hasSubmittedEdit && editErrors.firstName}
+              >
                 <Input
                   id="edit-first"
                   value={firstName}
                   onChange={(e) => {
                     setFirstName(e.target.value);
                   }}
-                  className={hasSubmittedEdit && editErrors.firstName ? 'border-destructive' : ''}
                 />
-                {hasSubmittedEdit && editErrors.firstName && (
-                  <p className="text-sm text-destructive">{editErrors.firstName}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-last" className="leading-6">
-                  {t('drivers.lastName')}
-                </Label>
+              </FormField>
+              <FormField
+                id="edit-last"
+                label={t('drivers.lastName')}
+                error={hasSubmittedEdit && editErrors.lastName}
+              >
                 <Input
                   id="edit-last"
                   value={lastName}
                   onChange={(e) => {
                     setLastName(e.target.value);
                   }}
-                  className={hasSubmittedEdit && editErrors.lastName ? 'border-destructive' : ''}
                 />
-                {hasSubmittedEdit && editErrors.lastName && (
-                  <p className="text-sm text-destructive">{editErrors.lastName}</p>
-                )}
-              </div>
+              </FormField>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-email" className="leading-6">
-                {t('common.email')}
-              </Label>
+            <FormField
+              id="edit-email"
+              label={t('common.email')}
+              error={hasSubmittedEdit && editErrors.email}
+            >
               <Input
                 id="edit-email"
                 type="email"
@@ -229,16 +225,9 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
                 onChange={(e) => {
                   setEmail(e.target.value);
                 }}
-                className={hasSubmittedEdit && editErrors.email ? 'border-destructive' : ''}
               />
-              {hasSubmittedEdit && editErrors.email && (
-                <p className="text-sm text-destructive">{editErrors.email}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-phone" className="leading-6">
-                {t('drivers.phone')}
-              </Label>
+            </FormField>
+            <FormField id="edit-phone" label={t('drivers.phone')}>
               <Input
                 id="edit-phone"
                 value={phone}
@@ -246,52 +235,39 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
                   setPhone(e.target.value);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-language" className="leading-6">
-                {t('drivers.language')}
-              </Label>
+            </FormField>
+            <FormField id="edit-language" label={t('drivers.language')} as="custom">
               <LanguageSelect id="edit-language" value={language} onChange={setLanguage} />
               <p className="text-sm text-muted-foreground">{t('drivers.languageHelp')}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-distance-unit" className="leading-6">
-                {t('drivers.distanceUnit')}
-              </Label>
+            </FormField>
+            <FormField id="edit-distance-unit" label={t('drivers.distanceUnit')} as="custom">
               <DistanceUnitSelect
                 id="edit-distance-unit"
                 value={distanceUnit}
                 onChange={setDistanceUnit}
               />
               <p className="text-sm text-muted-foreground">{t('drivers.distanceUnitHelp')}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-timezone" className="leading-6">
-                {t('drivers.timezone')}
-              </Label>
+            </FormField>
+            <FormField id="edit-timezone" label={t('drivers.timezone')} as="custom">
               <TimezoneSelect
                 id="edit-timezone"
                 value={driverTimezone}
                 onChange={setDriverTimezone}
               />
               <p className="text-sm text-muted-foreground">{t('drivers.timezoneHelp')}</p>
-            </div>
+            </FormField>
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id="edit-active"
-                  checked={isActive}
-                  onChange={(e) => {
-                    setIsActive(e.target.checked);
-                  }}
-                />
-                <Label htmlFor="edit-active">{t('common.active')}</Label>
-              </div>
+              <CheckboxField
+                id="edit-active"
+                label={t('common.active')}
+                checked={isActive}
+                onChange={(e) => {
+                  setIsActive(e.target.checked);
+                }}
+              />
               <p className="text-sm text-muted-foreground">{t('drivers.activeHelp')}</p>
             </div>
-            {updateMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(updateMutation.error, t)}</p>
-            )}
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -303,58 +279,40 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
             </div>
           </form>
         ) : (
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-            <div>
-              <dt className="text-muted-foreground">{t('drivers.firstName')}</dt>
-              <dd className="font-medium">{driver.firstName}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('drivers.lastName')}</dt>
-              <dd className="font-medium">{driver.lastName}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.email')}</dt>
-              <dd className="font-medium">{driver.email ?? t('common.na')}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('drivers.phone')}</dt>
-              <dd className="font-medium">{driver.phone ?? t('common.na')}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('drivers.language')}</dt>
-              <dd className="font-medium">
-                {LANGUAGES.find((lang) => lang.code === driver.language)?.label ?? driver.language}
-              </dd>
-            </div>
+          <DescriptionList layout="grid">
+            <DescriptionItem label={t('drivers.firstName')}>{driver.firstName}</DescriptionItem>
+            <DescriptionItem label={t('drivers.lastName')}>{driver.lastName}</DescriptionItem>
+            <DescriptionItem label={t('common.email')}>
+              {driver.email ?? t('common.na')}
+            </DescriptionItem>
+            <DescriptionItem label={t('drivers.phone')}>
+              {driver.phone ?? t('common.na')}
+            </DescriptionItem>
+            <DescriptionItem label={t('drivers.language')}>
+              {LANGUAGES.find((lang) => lang.code === driver.language)?.label ?? driver.language}
+            </DescriptionItem>
             {driver.timezone != null && (
-              <div>
-                <dt className="text-muted-foreground">{t('drivers.timezone')}</dt>
-                <dd className="font-medium">{timezoneLabel(driver.timezone)}</dd>
-              </div>
+              <DescriptionItem label={t('drivers.timezone')}>
+                {timezoneLabel(driver.timezone)}
+              </DescriptionItem>
             )}
             {driver.distanceUnit != null && (
-              <div>
-                <dt className="text-muted-foreground">{t('drivers.distanceUnit')}</dt>
-                <dd className="font-medium">{distanceUnitLabel(driver.distanceUnit)}</dd>
-              </div>
+              <DescriptionItem label={t('drivers.distanceUnit')}>
+                {distanceUnitLabel(driver.distanceUnit)}
+              </DescriptionItem>
             )}
-            <div>
-              <dt className="text-muted-foreground">{t('common.status')}</dt>
-              <dd className="font-medium">
-                <Badge variant={driver.isActive ? 'default' : 'outline'}>
-                  {driver.isActive ? t('common.active') : t('common.inactive')}
-                </Badge>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.created')}</dt>
-              <dd className="font-medium">{formatDateTime(driver.createdAt, timezone)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{t('common.lastUpdated')}</dt>
-              <dd className="font-medium">{formatDateTime(driver.updatedAt, timezone)}</dd>
-            </div>
-          </dl>
+            <DescriptionItem label={t('common.status')}>
+              <Badge variant={driver.isActive ? 'default' : 'outline'}>
+                {driver.isActive ? t('common.active') : t('common.inactive')}
+              </Badge>
+            </DescriptionItem>
+            <DescriptionItem label={t('common.created')}>
+              {formatDateTime(driver.createdAt, timezone)}
+            </DescriptionItem>
+            <DescriptionItem label={t('common.lastUpdated')}>
+              {formatDateTime(driver.updatedAt, timezone)}
+            </DescriptionItem>
+          </DescriptionList>
         )}
       </TabPanel>
       <DriverBillingCard billing={driver.billing} />

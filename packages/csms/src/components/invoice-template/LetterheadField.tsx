@@ -4,11 +4,12 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { UploadButton } from '@/components/upload-button';
 import { RemoveButton } from '@/components/remove-button';
 import { ApiError, api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { InfoNote } from '@/components/ui/info-note';
 
 const LETTERHEAD_MAX_BYTES = 2 * 1024 * 1024;
 const REASONS = [
@@ -101,8 +102,13 @@ export function LetterheadField({
   }
 
   return (
-    <div className="space-y-2">
-      <Label htmlFor="invoice-letterhead-file">{t('invoiceTemplates.letterhead')}</Label>
+    <FormField
+      id="invoice-letterhead-file"
+      label={t('invoiceTemplates.letterhead')}
+      as="custom"
+      help={t('invoiceTemplates.letterheadHelp')}
+      error={error != null ? error : undefined}
+    >
       <p className="text-sm">
         {letterheadSha256 != null
           ? t('invoiceTemplates.letterheadSet')
@@ -138,12 +144,8 @@ export function LetterheadField({
         )}
       </div>
       {noStorage && (
-        <p className="text-sm text-warning-text">
-          {t('invoiceTemplates.letterheadStorageMissing')}
-        </p>
+        <InfoNote tone="warning">{t('invoiceTemplates.letterheadStorageMissing')}</InfoNote>
       )}
-      {error != null && <p className="text-sm text-destructive">{error}</p>}
-      <p className="text-xs text-muted-foreground">{t('invoiceTemplates.letterheadHelp')}</p>
-    </div>
+    </FormField>
   );
 }

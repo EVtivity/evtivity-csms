@@ -3,35 +3,22 @@
 
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { Card, CardContent } from '@/components/ui/card';
-import { SearchInput } from '@/components/search-input';
+import { CreateButton } from '@/components/create-button';
+import { EntityPickForm } from '@/components/entity-pick-form';
+import { StationCombobox, type StationSelection } from '@/components/station-combobox';
 import { api } from '@/lib/api';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { getErrorMessage } from '@/lib/error-message';
-
-interface SearchableStation {
-  id: string;
-  stationId: string;
-  model: string | null;
-}
 
 export function FleetAddStation(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
-
-  const [search, setSearch] = useState('');
-  const [mutatingId, setMutatingId] = useState<string | null>(null);
-
-  const { data: searchResults } = useQuery({
-    queryKey: ['stations', 'search', search],
-    queryFn: () => api.get<{ data: SearchableStation[] }>(`/v1/stations?search=${search}&limit=10`),
-    enabled: search.length > 0,
-  });
+  const [station, setStation] = useState<StationSelection | null>(null);
 
   const addStationMutation = useMutation({
     mutationFn: (stationId: string) => api.post(`/v1/fleets/${id ?? ''}/stations`, { stationId }),
@@ -39,61 +26,45 @@ export function FleetAddStation(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['fleets', id, 'stations'] });
       void navigate(`/fleets/${id ?? ''}?tab=stations`);
     },
-    onSettled: () => {
-      setMutatingId(null);
-    },
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to={`/fleets/${id ?? ''}?tab=stations`} />
-        <h1 className="text-2xl md:text-3xl font-bold">{t('fleets.addStation')}</h1>
-      </div>
-
+    <DetailPage backTo={`/fleets/${id ?? ''}?tab=stations`} title={t('fleets.addStation')}>
       <Card>
-        <CardContent className="pt-6 space-y-4">
-          <SearchInput
-            value={search}
-            onDebouncedChange={setSearch}
-            placeholder={t('fleets.searchStationsPlaceholder')}
-            className="w-full"
-          />
-
-          {addStationMutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(addStationMutation.error, t)}
-            </p>
-          )}
-
-          <div className="space-y-1">
-            {search.length > 0 && searchResults?.data != null && searchResults.data.length > 0
-              ? searchResults.data.map((station) => (
-                  <button
-                    key={station.id}
-                    type="button"
-                    className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    onClick={() => {
-                      setMutatingId(station.id);
-                      addStationMutation.mutate(station.id);
-                    }}
-                    disabled={addStationMutation.isPending}
-                  >
-                    {mutatingId === station.id && addStationMutation.isPending && <ButtonSpinner />}
-                    <span>{station.stationId}</span>
-                    {station.model != null && (
-                      <span className="text-muted-foreground">{station.model}</span>
-                    )}
-                  </button>
-                ))
-              : search.length > 0 && (
-                  <p className="px-3 py-2 text-sm text-muted-foreground">
-                    {t('fleets.noStationResults')}
-                  </p>
-                )}
-          </div>
+        <CardContent className="pt-6">
+          <EntityPickForm
+            id="fleet-add-station"
+            label={t('sessions.station')}
+            picked={station != null}
+            onSubmit={() => {
+              if (station != null) addStationMutation.mutate(station.id);
+            }}
+            action={
+              <CreateButton
+                type="submit"
+                label={t('fleets.addStation')}
+                pending={addStationMutation.isPending}
+              />
+            }
+            error={
+              addStationMutation.isError ? getErrorMessage(addStationMutation.error, t) : undefined
+            }
+          >
+            {(field) => (
+              <StationCombobox
+                id={field.id}
+                invalid={field.invalid}
+                aria-describedby={field['aria-describedby']}
+                value={station}
+                onSelect={(next) => {
+                  setStation(next);
+                  addStationMutation.reset();
+                }}
+              />
+            )}
+          </EntityPickForm>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

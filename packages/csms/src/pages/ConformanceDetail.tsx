@@ -7,17 +7,9 @@ import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import {
-  CheckCircle,
-  XCircle,
-  MinusCircle,
-  ChevronDown,
-  ChevronRight,
-  ChevronLeft,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { CheckCircle, XCircle, MinusCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import { LoadingLogo } from '@/components/loading-logo';
-import { Card, CardContent } from '@/components/ui/card';
+import { StatTile } from '@/components/ui/stat-tile';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
 import { Badge } from '@/components/ui/badge';
@@ -31,11 +23,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { FilterPopover } from '@/components/FilterBar';
-import { BackButton } from '@/components/back-button';
+import { ListFilterBar } from '@/components/FilterBar';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { api } from '@/lib/api';
 import { formatNumber } from '@/lib/formatting';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { Pagination } from '@/components/ui/pagination';
+import { FieldError } from '@/components/ui/field-error';
 
 const OCPP_VERSION_LABELS: Record<string, string> = {
   'ocpp1.6': 'OCPP 1.6',
@@ -177,67 +172,27 @@ export function ConformanceDetail(): React.JSX.Element {
   const modules = [...new Set(detail?.results.map((r) => r.module) ?? [])].sort();
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/conformance" />
-        <h1 className="text-2xl md:text-3xl font-bold min-w-0 wrap-anywhere">
+    <DetailPage
+      backTo="/conformance"
+      title={
+        <>
           {t('conformance.runDetail')} #{run.id}
-        </h1>
-        <EntityNavButtons resource="octt/runs" basePath="/conformance" currentId={runId} />
-      </div>
-
-      {/* Summary cards */}
+        </>
+      }
+      nav={<EntityNavButtons resource="octt/runs" basePath="/conformance" currentId={runId} />}
+    >
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.total')}</p>
-            <p className="text-2xl font-bold">{run.totalTests}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.passed')}</p>
-            <p className="text-2xl font-bold text-success">{run.passed}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.failed')}</p>
-            <p className="text-2xl font-bold text-destructive">{run.failed}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.skipped')}</p>
-            <p className="text-2xl font-bold">{run.skipped}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.errors')}</p>
-            <p className="text-2xl font-bold text-warning-text">{run.errors}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.notApplicable')}</p>
-            <p className="text-2xl font-bold text-muted-foreground">{run.notApplicable}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.passRate')}</p>
-            <p className="text-2xl font-bold">{rate}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground">{t('conformance.duration')}</p>
-            <p className="text-2xl font-bold">
-              {run.durationMs != null ? `${formatNumber(run.durationMs / 1000, 1)}s` : 'n/a'}
-            </p>
-          </CardContent>
-        </Card>
+        <StatTile label={t('conformance.total')} value={run.totalTests} />
+        <StatTile label={t('conformance.passed')} value={run.passed} tone="success" />
+        <StatTile label={t('conformance.failed')} value={run.failed} tone="destructive" />
+        <StatTile label={t('conformance.skipped')} value={run.skipped} />
+        <StatTile label={t('conformance.errors')} value={run.errors} tone="warning" />
+        <StatTile label={t('conformance.notApplicable')} value={run.notApplicable} tone="muted" />
+        <StatTile label={t('conformance.passRate')} value={rate} />
+        <StatTile
+          label={t('conformance.duration')}
+          value={run.durationMs != null ? `${formatNumber(run.durationMs / 1000, 1)}s` : 'n/a'}
+        />
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
@@ -262,9 +217,10 @@ export function ConformanceDetail(): React.JSX.Element {
               const versionModules = (moduleSummary ?? []).filter((m) => m.ocppVersion === version);
               return (
                 <div key={version}>
-                  <h3 className="text-sm font-semibold text-muted-foreground mb-2">
-                    {OCPP_VERSION_LABELS[version] ?? version}
-                  </h3>
+                  <SectionHeading
+                    className="text-muted-foreground mb-2"
+                    title={OCPP_VERSION_LABELS[version] ?? version}
+                  />
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -306,78 +262,49 @@ export function ConformanceDetail(): React.JSX.Element {
             title={t('conformance.testResults')}
             actions={
               <>
-                <div className="hidden md:flex md:flex-wrap md:items-center md:gap-2">
-                  <Select
-                    aria-label={t('common.filterByModule')}
-                    className="w-[180px]"
-                    value={moduleFilter}
-                    onChange={(e) => {
-                      setModuleFilter(e.target.value);
-                    }}
-                  >
-                    <option value="all">{t('conformance.allModules')}</option>
-                    {modules.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select
-                    aria-label={t('common.filterByStatus')}
-                    className="w-[140px]"
-                    value={statusFilter}
-                    onChange={(e) => {
-                      setStatusFilter(e.target.value);
-                    }}
-                  >
-                    <option value="all">{t('conformance.allStatuses')}</option>
-                    <option value="passed">{t('conformance.passed')}</option>
-                    <option value="failed">{t('conformance.failed')}</option>
-                    <option value="skipped">{t('conformance.skipped')}</option>
-                    <option value="error">{t('conformance.errors')}</option>
-                    <option value="notApplicable">{t('conformance.notApplicable')}</option>
-                  </Select>
-                </div>
-                <FilterPopover
-                  className="md:hidden"
+                <ListFilterBar
+                  layout="inline"
+                  filters={
+                    <>
+                      <Select
+                        aria-label={t('common.filterByModule')}
+                        className="w-[180px]"
+                        value={moduleFilter}
+                        onChange={(e) => {
+                          setModuleFilter(e.target.value);
+                        }}
+                      >
+                        <option value="all">{t('conformance.allModules')}</option>
+                        {modules.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </Select>
+                      <Select
+                        aria-label={t('common.filterByStatus')}
+                        className="w-[140px]"
+                        value={statusFilter}
+                        onChange={(e) => {
+                          setStatusFilter(e.target.value);
+                        }}
+                      >
+                        <option value="all">{t('conformance.allStatuses')}</option>
+                        <option value="passed">{t('conformance.passed')}</option>
+                        <option value="failed">{t('conformance.failed')}</option>
+                        <option value="skipped">{t('conformance.skipped')}</option>
+                        <option value="error">{t('conformance.errors')}</option>
+                        <option value="notApplicable">{t('conformance.notApplicable')}</option>
+                      </Select>
+                    </>
+                  }
                   activeCount={
                     [
                       moduleFilter !== 'all' ? moduleFilter : '',
                       statusFilter !== 'all' ? statusFilter : '',
                     ].filter(Boolean).length
                   }
-                >
-                  <Select
-                    aria-label={t('common.filterByModule')}
-                    className="w-[180px]"
-                    value={moduleFilter}
-                    onChange={(e) => {
-                      setModuleFilter(e.target.value);
-                    }}
-                  >
-                    <option value="all">{t('conformance.allModules')}</option>
-                    {modules.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </Select>
-                  <Select
-                    aria-label={t('common.filterByStatus')}
-                    className="w-[140px]"
-                    value={statusFilter}
-                    onChange={(e) => {
-                      setStatusFilter(e.target.value);
-                    }}
-                  >
-                    <option value="all">{t('conformance.allStatuses')}</option>
-                    <option value="passed">{t('conformance.passed')}</option>
-                    <option value="failed">{t('conformance.failed')}</option>
-                    <option value="skipped">{t('conformance.skipped')}</option>
-                    <option value="error">{t('conformance.errors')}</option>
-                    <option value="notApplicable">{t('conformance.notApplicable')}</option>
-                  </Select>
-                </FilterPopover>
+                />
               </>
             }
           >
@@ -410,43 +337,15 @@ export function ConformanceDetail(): React.JSX.Element {
             {(detail?.results.length ?? 0) === 0 && (
               <EmptyState>{t('common.noResults')}</EmptyState>
             )}
-            {(detail?.results.length ?? 0) > pageSize && (
-              <div className="flex items-center justify-between border-t pt-4 mt-4">
-                <p className="text-sm text-muted-foreground">
-                  {t('conformance.showing')} {(page - 1) * pageSize + 1}-
-                  {Math.min(page * pageSize, detail?.results.length ?? 0)} {t('conformance.of')}{' '}
-                  {detail?.results.length ?? 0}
-                </p>
-                <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page <= 1}
-                    onClick={() => {
-                      setPage((p) => p - 1);
-                    }}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                    {t('conformance.prev')}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page * pageSize >= (detail?.results.length ?? 0)}
-                    onClick={() => {
-                      setPage((p) => p + 1);
-                    }}
-                  >
-                    {t('conformance.next')}
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
+            <Pagination
+              page={page}
+              totalPages={Math.ceil((detail?.results.length ?? 0) / pageSize)}
+              onPageChange={setPage}
+            />
           </TabPanel>
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }
 
@@ -497,9 +396,7 @@ function ResultRow({
       {expanded && (
         <TableRow>
           <TableCell colSpan={6} className="bg-muted/30 p-4">
-            {result.error != null && (
-              <p className="text-sm text-destructive mb-2">{result.error}</p>
-            )}
+            {result.error != null && <FieldError className="mb-2">{result.error}</FieldError>}
             {result.status === 'notApplicable' ? (
               <div className="space-y-1 text-sm" data-testid="conformance-not-applicable-reason">
                 {result.notApplicableItem != null && (
@@ -541,9 +438,7 @@ function ResultRow({
                 </TableBody>
               </Table>
             ) : (
-              <p className="text-center text-sm text-muted-foreground">
-                {t('conformance.noSteps')}
-              </p>
+              <EmptyState>{t('conformance.noSteps')}</EmptyState>
             )}
           </TableCell>
         </TableRow>

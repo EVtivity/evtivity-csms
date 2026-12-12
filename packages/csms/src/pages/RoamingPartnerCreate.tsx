@@ -5,17 +5,17 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
-import { getErrorMessage } from '@/lib/error-message';
+import { CheckboxField } from '@/components/ui/checkbox-field';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Partner {
   id: string;
@@ -103,12 +103,7 @@ export function RoamingPartnerCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/roaming/partners" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('roaming.partners.createPartner')}</h1>
-      </div>
-
+    <DetailPage backTo="/roaming/partners" title={t('roaming.partners.createPartner')}>
       <Card>
         <CardContent className="pt-6">
           {createdToken != null ? (
@@ -130,10 +125,11 @@ export function RoamingPartnerCreate(): React.JSX.Element {
             </div>
           ) : (
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="partner-name" className="leading-6">
-                  {t('common.name')}
-                </Label>
+              <FormField
+                id="partner-name"
+                label={t('common.name')}
+                error={hasSubmitted && errors.name}
+              >
                 <Input
                   id="partner-name"
                   value={name}
@@ -141,17 +137,15 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                     setName(e.target.value);
                   }}
                   placeholder="Partner Name"
-                  className={hasSubmitted && errors.name ? 'border-destructive' : ''}
+                  invalid={hasSubmitted && errors.name != null}
                 />
-                {hasSubmitted && errors.name && (
-                  <p className="text-xs text-destructive">{errors.name}</p>
-                )}
-              </div>
+              </FormField>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <div className="space-y-2">
-                  <Label htmlFor="partner-country" className="leading-6">
-                    {t('roaming.partners.countryCode')}
-                  </Label>
+                <FormField
+                  id="partner-country"
+                  label={t('roaming.partners.countryCode')}
+                  error={hasSubmitted && errors.countryCode}
+                >
                   <Input
                     id="partner-country"
                     value={countryCode}
@@ -160,16 +154,14 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                     }}
                     placeholder="US"
                     maxLength={2}
-                    className={hasSubmitted && errors.countryCode ? 'border-destructive' : ''}
+                    invalid={hasSubmitted && errors.countryCode != null}
                   />
-                  {hasSubmitted && errors.countryCode && (
-                    <p className="text-xs text-destructive">{errors.countryCode}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="partner-party" className="leading-6">
-                    {t('roaming.partners.partyIdLabel')}
-                  </Label>
+                </FormField>
+                <FormField
+                  id="partner-party"
+                  label={t('roaming.partners.partyIdLabel')}
+                  error={hasSubmitted && errors.partyId}
+                >
                   <Input
                     id="partner-party"
                     value={partyId}
@@ -178,17 +170,11 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                     }}
                     placeholder="ABC"
                     maxLength={3}
-                    className={hasSubmitted && errors.partyId ? 'border-destructive' : ''}
+                    invalid={hasSubmitted && errors.partyId != null}
                   />
-                  {hasSubmitted && errors.partyId && (
-                    <p className="text-xs text-destructive">{errors.partyId}</p>
-                  )}
-                </div>
+                </FormField>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="partner-version-url" className="leading-6">
-                  {t('roaming.partners.versionsUrl')}
-                </Label>
+              <FormField id="partner-version-url" label={t('roaming.partners.versionsUrl')}>
                 <Input
                   id="partner-version-url"
                   value={versionUrl}
@@ -197,11 +183,12 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                   }}
                   placeholder="https://partner.example.com/ocpi/versions"
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="partner-registration-token" className="leading-6">
-                  {t('roaming.partners.partnerRegistrationToken')}
-                </Label>
+              </FormField>
+              <FormField
+                id="partner-registration-token"
+                label={t('roaming.partners.partnerRegistrationToken')}
+                help={t('roaming.partners.partnerRegistrationTokenHint')}
+              >
                 <Input
                   id="partner-registration-token"
                   type="password"
@@ -212,49 +199,34 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                   }}
                   placeholder={t('roaming.partners.partnerRegistrationTokenPlaceholder')}
                 />
-                <p className="text-xs text-muted-foreground">
-                  {t('roaming.partners.partnerRegistrationTokenHint')}
-                </p>
-              </div>
+              </FormField>
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="partner-allow-private-network"
-                    checked={allowPrivateNetwork}
-                    onChange={(e) => {
-                      setAllowPrivateNetwork(e.target.checked);
-                    }}
-                  />
-                  <Label htmlFor="partner-allow-private-network">
-                    {t('roaming.partners.allowPrivateNetwork')}
-                  </Label>
-                </div>
+                <CheckboxField
+                  id="partner-allow-private-network"
+                  label={t('roaming.partners.allowPrivateNetwork')}
+                  checked={allowPrivateNetwork}
+                  onChange={(e) => {
+                    setAllowPrivateNetwork(e.target.checked);
+                  }}
+                />
                 <p className="text-xs text-muted-foreground">
                   {t('roaming.partners.allowPrivateNetworkHint')}
                 </p>
               </div>
               <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="partner-allow-raw-token"
-                    checked={allowRawToken}
-                    onChange={(e) => {
-                      setAllowRawToken(e.target.checked);
-                    }}
-                  />
-                  <Label htmlFor="partner-allow-raw-token">
-                    {t('roaming.partners.allowRawToken')}
-                  </Label>
-                </div>
+                <CheckboxField
+                  id="partner-allow-raw-token"
+                  label={t('roaming.partners.allowRawToken')}
+                  checked={allowRawToken}
+                  onChange={(e) => {
+                    setAllowRawToken(e.target.checked);
+                  }}
+                />
                 <p className="text-xs text-muted-foreground">
                   {t('roaming.partners.allowRawTokenHint')}
                 </p>
               </div>
-              {createMutation.isError && (
-                <p className="text-sm text-destructive">
-                  {getErrorMessage(createMutation.error, t)}
-                </p>
-              )}
+              {createMutation.isError && <SaveError error={createMutation.error} />}
               <div className="flex justify-end gap-2">
                 <CancelButton
                   onClick={() => {
@@ -271,6 +243,6 @@ export function RoamingPartnerCreate(): React.JSX.Element {
           )}
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

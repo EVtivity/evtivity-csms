@@ -47,7 +47,7 @@ export function SessionNoPaymentReason({
   const { t } = useTranslation();
   const canOpenPaymentSettings = useHasPermission('settings.payment:read');
   // Invoices are a company-wide route.
-  const canOpenInvoice = useHasCompanyWidePermission('payments:read');
+  const canOpenInvoice = useHasCompanyWidePermission('invoices:read');
 
   const text =
     reason === 'account_billed'

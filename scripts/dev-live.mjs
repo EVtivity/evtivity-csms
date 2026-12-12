@@ -11,7 +11,14 @@ import { spawn } from 'node:child_process';
 import { watch, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createBuildScheduler, isBuildInput, tscBuildArgs, tsxWatchArgs } from './lib/dev-live.mjs';
+import {
+  createBuildScheduler,
+  isBuildInput,
+  tscBuildArgs,
+  tscBuildEnv,
+  tsxWatchArgs,
+} from './lib/dev-live.mjs';
+import { nativeTsc } from './lib/typescript-native.mjs';
 
 const [entry, ...distPackages] = process.argv.slice(2);
 if (!entry) {
@@ -29,7 +36,10 @@ function touchStamp() {
 
 function runTsc() {
   return new Promise((resolve) => {
-    const child = spawn('npx', ['tsc', ...tscBuildArgs(distPackages)], { stdio: 'inherit' });
+    const child = spawn(process.execPath, [nativeTsc().path, ...tscBuildArgs(distPackages)], {
+      stdio: 'inherit',
+      env: tscBuildEnv(process.env),
+    });
     child.on('error', (err) => {
       console.error(`[dev-live] tsc did not start: ${err.message}`);
       resolve(false);

@@ -22,7 +22,7 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useState } from 'react';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { reservationStatusVariant } from '@/lib/status-variants';
 
 /** The sort keys of `GET /v1/reservations` (`reservationListSort` in the API). */
@@ -113,42 +113,29 @@ export function ReservationsTable({
       body="flush"
       actions={
         <>
-          <Select
-            aria-label={t('common.filterByStatus')}
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            className="hidden sm:w-44 md:block"
-          >
-            <option value="">{t('reservations.allStatuses')}</option>
-            <option value="scheduled">{t('reservations.scheduled')}</option>
-            <option value="active">{t('reservations.active')}</option>
-            <option value="in_use">{t('reservations.in_use')}</option>
-            <option value="used">{t('reservations.used')}</option>
-            <option value="cancelled">{t('reservations.cancelled')}</option>
-            <option value="expired">{t('reservations.expired')}</option>
-          </Select>
-          <FilterPopover className="md:hidden" activeCount={statusFilter ? 1 : 0}>
-            <Select
-              aria-label={t('common.filterByStatus')}
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
-              }}
-              className="sm:w-44"
-            >
-              <option value="">{t('reservations.allStatuses')}</option>
-              <option value="scheduled">{t('reservations.scheduled')}</option>
-              <option value="active">{t('reservations.active')}</option>
-              <option value="in_use">{t('reservations.in_use')}</option>
-              <option value="used">{t('reservations.used')}</option>
-              <option value="cancelled">{t('reservations.cancelled')}</option>
-              <option value="expired">{t('reservations.expired')}</option>
-            </Select>
-          </FilterPopover>
+          <ListFilterBar
+            layout="inline"
+            filters={
+              <Select
+                aria-label={t('common.filterByStatus')}
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="sm:w-44"
+              >
+                <option value="">{t('reservations.allStatuses')}</option>
+                <option value="scheduled">{t('reservations.scheduled')}</option>
+                <option value="active">{t('reservations.active')}</option>
+                <option value="in_use">{t('reservations.in_use')}</option>
+                <option value="used">{t('reservations.used')}</option>
+                <option value="cancelled">{t('reservations.cancelled')}</option>
+                <option value="expired">{t('reservations.expired')}</option>
+              </Select>
+            }
+            activeCount={statusFilter ? 1 : 0}
+          />
         </>
       }
     >

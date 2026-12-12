@@ -1,6 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -75,8 +76,7 @@ export function RoamingLayout(): React.JSX.Element {
     return (
       <div>
         <div className="mb-6">
-          <h1 className="text-2xl md:text-3xl font-bold">{t('nav.roaming')}</h1>
-          <p className="text-sm text-muted-foreground">{t('roaming.subtitle')}</p>
+          <ListPageHeader title={t('nav.roaming')} subtitle={t('roaming.subtitle')} />
         </div>
         <Card>
           <CardContent className="p-6">
@@ -93,8 +93,7 @@ export function RoamingLayout(): React.JSX.Element {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl md:text-3xl font-bold">{t('nav.roaming')}</h1>
-        <p className="text-sm text-muted-foreground">{t('roaming.subtitle')}</p>
+        <ListPageHeader title={t('nav.roaming')} subtitle={t('roaming.subtitle')} />
       </div>
       <Tabs
         value={activeTab}

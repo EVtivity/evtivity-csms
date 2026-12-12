@@ -8,12 +8,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SESSIONS_AT_ONCE_MAX, isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
+import { CardSection } from '@/components/ui/card-section';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const KEY = 'rfid.sessionsAtOncePerCard';
 
@@ -76,39 +78,38 @@ export function SessionsAtOnceSettings({ settings }: Props): React.JSX.Element {
             handleSave();
           }}
           noValidate
-          className="space-y-4 rounded-lg border p-4"
         >
-          <div className="space-y-2 sm:max-w-sm">
-            <Label htmlFor="sessions-at-once" className="leading-6">
-              {t('settings.sessionsAtOncePerCard')}
-            </Label>
-            <Input
+          <CardSection className="space-y-4">
+            <FormField
               id="sessions-at-once"
-              type="number"
-              min={1}
-              max={SESSIONS_AT_ONCE_MAX}
-              step={1}
-              value={count}
-              disabled={!canWrite}
-              aria-invalid={error != null}
-              onChange={(e) => {
-                setValues({ count: e.target.value });
-              }}
-            />
-            {error != null && <p className="text-sm text-destructive">{error}</p>}
-            <p className="text-xs text-muted-foreground">
-              {t('settings.sessionsAtOnceHelp', { max: SESSIONS_AT_ONCE_MAX })}
-            </p>
-          </div>
+              label={t('settings.sessionsAtOncePerCard')}
+              help={t('settings.sessionsAtOnceHelp', { max: SESSIONS_AT_ONCE_MAX })}
+              error={error != null ? error : undefined}
+              className="sm:max-w-sm"
+            >
+              <Input
+                id="sessions-at-once"
+                type="number"
+                min={1}
+                max={SESSIONS_AT_ONCE_MAX}
+                step={1}
+                value={count}
+                disabled={!canWrite}
+                onChange={(e) => {
+                  setValues({ count: e.target.value });
+                }}
+              />
+            </FormField>
 
-          {canWrite && <SaveButton isPending={mutation.isPending} />}
+            {canWrite && <SaveButton isPending={mutation.isPending} />}
 
-          {mutation.isSuccess && <SavedMessage>{t('common.saved')}</SavedMessage>}
-          {mutation.isError && (
-            <p className="text-sm text-destructive">
-              {getErrorMessage(mutation.error, t, 'settings.sessionsAtOnceSaveFailed')}
-            </p>
-          )}
+            {mutation.isSuccess && <SavedMessage>{t('common.saved')}</SavedMessage>}
+            {mutation.isError && (
+              <SaveError>
+                {getErrorMessage(mutation.error, t, 'settings.sessionsAtOnceSaveFailed')}
+              </SaveError>
+            )}
+          </CardSection>
         </form>
       </CardContent>
     </Card>

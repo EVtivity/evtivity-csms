@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 interface FleetRef {
   id: string;
@@ -48,46 +49,34 @@ export function DriverBillingCard({ billing }: DriverBillingCardProps): React.JS
       title={t('drivers.billing.title')}
       bodyClassName="space-y-3 text-sm"
     >
-      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div>
-          <dt className="text-muted-foreground">{t('drivers.billing.mode')}</dt>
-          <dd>
-            <Badge variant={onAccount ? 'info' : 'outline'}>
-              {onAccount ? t('drivers.billing.modeAccount') : t('drivers.billing.modeCard')}
-            </Badge>
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">{t('drivers.billing.billingFleet')}</dt>
-          <dd className="font-medium">
-            <FleetLink fleet={billing.billingFleet} none={t('drivers.billing.none')} />
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">{t('drivers.billing.pricingFleet')}</dt>
-          <dd className="font-medium">
-            {billing.pricingSource === 'driver' ? (
-              <span data-testid="driver-pricing-override">
-                {t('drivers.billing.pricingDriverGroup', {
-                  group: billing.pricingGroup?.name ?? '',
-                })}
-              </span>
-            ) : (
-              <FleetLink fleet={billing.pricingFleet} none={t('drivers.billing.none')} />
-            )}
-          </dd>
-        </div>
+      <DescriptionList layout="grid" columns={3}>
+        <DescriptionItem label={t('drivers.billing.mode')} valueClassName="font-normal">
+          <Badge variant={onAccount ? 'info' : 'outline'}>
+            {onAccount ? t('drivers.billing.modeAccount') : t('drivers.billing.modeCard')}
+          </Badge>
+        </DescriptionItem>
+        <DescriptionItem label={t('drivers.billing.billingFleet')}>
+          <FleetLink fleet={billing.billingFleet} none={t('drivers.billing.none')} />
+        </DescriptionItem>
+        <DescriptionItem label={t('drivers.billing.pricingFleet')}>
+          {billing.pricingSource === 'driver' ? (
+            <span data-testid="driver-pricing-override">
+              {t('drivers.billing.pricingDriverGroup', {
+                group: billing.pricingGroup?.name ?? '',
+              })}
+            </span>
+          ) : (
+            <FleetLink fleet={billing.pricingFleet} none={t('drivers.billing.none')} />
+          )}
+        </DescriptionItem>
         {onAccount && (
-          <div>
-            <dt className="text-muted-foreground">{t('drivers.billing.invoicedTo')}</dt>
-            <dd className="font-medium" data-testid="driver-invoiced-to">
-              {invoicedToMember
-                ? t('drivers.billing.invoicedToMember')
-                : t('drivers.billing.invoicedToFleet')}
-            </dd>
-          </div>
+          <DescriptionItem label={t('drivers.billing.invoicedTo')} valueTestId="driver-invoiced-to">
+            {invoicedToMember
+              ? t('drivers.billing.invoicedToMember')
+              : t('drivers.billing.invoicedToFleet')}
+          </DescriptionItem>
         )}
-      </dl>
+      </DescriptionList>
       <p className="text-muted-foreground">
         {invoicedToMember
           ? t('drivers.billing.helpAccountMember')

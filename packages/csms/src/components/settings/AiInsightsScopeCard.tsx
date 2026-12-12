@@ -18,6 +18,8 @@ import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
 
 export interface ScopeSite {
   id: string;
@@ -87,9 +89,7 @@ function ScopeStations({
     );
   }
   if (data.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">{t('settings.aiInsightsScope.noStations')}</p>
-    );
+    return <EmptyState>{t('settings.aiInsightsScope.noStations')}</EmptyState>;
   }
   return (
     <ul className="divide-y rounded-lg border" data-testid={`ai-scope-stations-${siteId}`}>
@@ -218,25 +218,19 @@ export function AiInsightsScopeCard({
         )}
         {isLoading && <Spinner />}
         {isError && (
-          <div className="flex items-center gap-2 text-sm text-destructive">
-            {t('settings.aiInsightsScope.loadFailed')}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void refetch();
-              }}
-            >
-              {t('common.retry')}
-            </Button>
-          </div>
+          <ErrorState
+            message={t('settings.aiInsightsScope.loadFailed')}
+            onRetry={() => {
+              void refetch();
+            }}
+          />
         )}
         {data != null && (
           <>
             <fieldset className="space-y-2" disabled={disabled}>
               <legend className="sr-only">{t('settings.aiInsightsScope.title')}</legend>
               {(['all', 'selected'] as const).map((m) => (
-                <label key={m} className="flex items-start gap-2 text-sm">
+                <Label key={m} className="font-normal leading-5 flex items-start gap-2">
                   <span className="mt-0.5 inline-flex">
                     <Radio
                       name="ai-insights-scope-mode"
@@ -256,7 +250,7 @@ export function AiInsightsScopeCard({
                       {t(`settings.aiInsightsScope.modeHint.${m}`)}
                     </span>
                   </span>
-                </label>
+                </Label>
               ))}
             </fieldset>
             {mode === 'selected' && (
@@ -278,9 +272,7 @@ export function AiInsightsScopeCard({
                   </p>
                 )}
                 {shown.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t('settings.aiInsightsScope.noSites')}
-                  </p>
+                  <EmptyState>{t('settings.aiInsightsScope.noSites')}</EmptyState>
                 ) : (
                   // A fixed height with its own scroll: expanding a site's stations never grows the card.
                   <div
@@ -355,9 +347,7 @@ export function AiInsightsScopeCard({
           </>
         )}
         {save.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(save.error, t, 'settings.aiSaveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(save.error, t, 'settings.aiSaveFailed')}</SaveError>
         )}
         {canWrite && data != null && (
           <div className="flex items-center justify-end gap-4">

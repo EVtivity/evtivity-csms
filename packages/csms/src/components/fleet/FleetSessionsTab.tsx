@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Label } from '@/components/ui/label';
 import { useToast } from '@/components/ui/toast';
 import { ExportButton } from '@/components/export-button';
 import { API_BASE_URL } from '@/lib/config';
@@ -26,6 +25,7 @@ import { useUserTimezone } from '@/lib/timezone';
 import { FleetSessionDialog } from './FleetSessionDialog';
 import { FleetMemberCombobox, type FleetMemberSelection } from './FleetMemberCombobox';
 import { FleetCardCombobox, type FleetCardSelection } from './FleetCardCombobox';
+import { FormField } from '@/components/ui/form-field';
 
 interface SessionRow {
   id: string;
@@ -124,10 +124,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
         }
       >
         <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <div className="space-y-2">
-            <Label htmlFor="fleet-sessions-member" className="leading-6">
-              {t('fleets.sessionFilters.member')}
-            </Label>
+          <FormField id="fleet-sessions-member" label={t('fleets.sessionFilters.member')}>
             <FleetMemberCombobox
               id="fleet-sessions-member"
               fleetId={fleetId}
@@ -138,12 +135,9 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
                 setPage(1);
               }}
             />
-          </div>
+          </FormField>
           {canReadCards && (
-            <div className="space-y-2">
-              <Label htmlFor="fleet-sessions-card" className="leading-6">
-                {t('fleets.sessionFilters.rfidCard')}
-              </Label>
+            <FormField id="fleet-sessions-card" label={t('fleets.sessionFilters.rfidCard')}>
               <FleetCardCombobox
                 id="fleet-sessions-card"
                 fleetId={fleetId}
@@ -153,7 +147,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
                   setPage(1);
                 }}
               />
-            </div>
+            </FormField>
           )}
           <DateRangeControl
             layout="fields"

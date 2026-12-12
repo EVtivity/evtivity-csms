@@ -14,7 +14,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
@@ -22,6 +21,8 @@ import { useSavedToast } from '@/components/saved-message';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import type { SimDetailData } from './sim-detail';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const LABEL_MAX = 100;
 const NOTES_MAX = 2000;
@@ -108,32 +109,36 @@ function SimEditFields({
     save.mutate({ label: orNull(form.label), notes: orNull(form.notes), imsi: orNull(form.imsi) });
   }
 
-  const fieldClass = (field: keyof typeof form): string =>
-    hasSubmitted && errors[field] != null ? 'border-destructive' : '';
+  const fieldMessage = (field: keyof typeof form): string | undefined =>
+    hasSubmitted ? errors[field] : undefined;
 
   return (
     <DialogForm onSubmit={handleSubmit} noValidate>
       <DialogBody className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="sim-label">{t('sims.detail.label')}</Label>
+        <FormField
+          id="sim-label"
+          label={t('sims.detail.label')}
+          error={fieldMessage('label')}
+          help={
+            fieldMessage('label') == null
+              ? t('sims.detail.labelHint', { max: LABEL_MAX })
+              : undefined
+          }
+        >
           <Input
             id="sim-label"
             value={form.label}
             onChange={(e) => {
               update({ label: e.target.value });
             }}
-            className={fieldClass('label')}
           />
-          {hasSubmitted && errors.label != null ? (
-            <p className="text-sm text-destructive">{errors.label}</p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {t('sims.detail.labelHint', { max: LABEL_MAX })}
-            </p>
-          )}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="sim-imsi">{t('sims.detail.imsi')}</Label>
+        </FormField>
+        <FormField
+          id="sim-imsi"
+          label={t('sims.detail.imsi')}
+          error={fieldMessage('imsi')}
+          help={fieldMessage('imsi') == null ? t('sims.detail.imsiHint') : undefined}
+        >
           <Input
             id="sim-imsi"
             inputMode="numeric"
@@ -141,36 +146,28 @@ function SimEditFields({
             onChange={(e) => {
               update({ imsi: e.target.value });
             }}
-            className={fieldClass('imsi')}
           />
-          {hasSubmitted && errors.imsi != null ? (
-            <p className="text-sm text-destructive">{errors.imsi}</p>
-          ) : (
-            <p className="text-xs text-muted-foreground">{t('sims.detail.imsiHint')}</p>
-          )}
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="sim-notes">{t('sims.detail.notes')}</Label>
+        </FormField>
+        <FormField
+          id="sim-notes"
+          label={t('sims.detail.notes')}
+          error={fieldMessage('notes')}
+          help={
+            fieldMessage('notes') == null
+              ? t('sims.detail.notesHint', { max: NOTES_MAX })
+              : undefined
+          }
+        >
           <Textarea
             id="sim-notes"
             value={form.notes}
             onChange={(e) => {
               update({ notes: e.target.value });
             }}
-            className={fieldClass('notes')}
           />
-          {hasSubmitted && errors.notes != null ? (
-            <p className="text-sm text-destructive">{errors.notes}</p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {t('sims.detail.notesHint', { max: NOTES_MAX })}
-            </p>
-          )}
-        </div>
+        </FormField>
         {save.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(save.error, t, 'sims.detail.saveFailed')}
-          </p>
+          <SaveError>{getErrorMessage(save.error, t, 'sims.detail.saveFailed')}</SaveError>
         )}
       </DialogBody>
       <DialogFooter>

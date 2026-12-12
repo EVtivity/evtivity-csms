@@ -21,6 +21,7 @@ import { allocatedFormula, maxPowerFormula } from './station-formulas';
 import { useStationUnits } from './use-station-units';
 import { useLimitSendWait } from './use-limit-send-wait';
 import { formatNumber } from '@/lib/formatting';
+import { SaveError } from '@/components/ui/field-error';
 
 const PRIORITIES = Array.from({ length: 10 }, (_, i) => i + 1);
 
@@ -139,9 +140,7 @@ export function StationBody({
         </div>
       )}
       {writeError != null && (
-        <p className="text-sm text-destructive">
-          {getErrorMessage(writeError, t, 'loadManagement.saveFailed')}
-        </p>
+        <SaveError>{getErrorMessage(writeError, t, 'loadManagement.saveFailed')}</SaveError>
       )}
       <StationLimitSettingsForm
         siteId={siteId}

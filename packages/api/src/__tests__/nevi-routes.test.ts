@@ -102,7 +102,7 @@ vi.mock('../lib/site-access.js', () => ({
 }));
 
 vi.mock('../middleware/rbac.js', () => ({
-  authorize:
+  authorizeStationData:
     () =>
     async (
       request: { jwtVerify: () => Promise<void> },

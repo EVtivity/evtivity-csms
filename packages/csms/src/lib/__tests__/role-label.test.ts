@@ -28,6 +28,11 @@ describe('roleLabel', () => {
     expect(roleLabel('viewer', t)).toBe('Viewer');
   });
 
+  it('names the Finance Manager role', () => {
+    expect(BUILT_IN_ROLE_NAMES).toContain('finance_manager');
+    expect(roleLabel('finance_manager', t)).toBe('Finance Manager');
+  });
+
   it('keeps the name an admin gave a custom role', () => {
     expect(roleLabel('night_shift', t)).toBe('night_shift');
     expect(roleLabel('constructor', t)).toBe('constructor');

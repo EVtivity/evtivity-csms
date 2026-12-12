@@ -3,12 +3,12 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pagination } from '@/components/ui/pagination';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useInsightWrongVotes, WRONG_VOTES_PAGE_SIZE } from './insight-api';
+import { ErrorState } from '@/components/ui/content-state';
 
 /**
  * Marked Wrong on the insight page (owner decision 2026-10-14): the wrong
@@ -46,12 +46,7 @@ export function InsightWrongVotesCard({
             <Skeleton className="h-4 w-4/5" />
           </div>
         ) : isError ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-destructive">{t('common.loadError')}</span>
-            <Button type="button" size="sm" variant="outline" onClick={refetch}>
-              {t('common.retry')}
-            </Button>
-          </div>
+          <ErrorState onRetry={refetch} />
         ) : (
           <ul className="divide-y">
             {votes.map((vote, index) => (

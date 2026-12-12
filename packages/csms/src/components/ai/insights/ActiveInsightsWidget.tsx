@@ -7,7 +7,7 @@ import { isVisibleInsightStatus } from '@evtivity/lib/ai-insights';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
 import { IconBadge } from '@/components/ui/icon-badge';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { ScrollSnapRow } from '@/components/ui/scroll-snap-row';
@@ -26,6 +26,7 @@ import {
   insightSize,
   shownCategory,
 } from './insight-display';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
 
 /** Insight cards the row holds: three in view on wide screens, the rest scroll. */
 const WIDGET_ROWS = 12;
@@ -170,17 +171,12 @@ export function ActiveInsightsWidget(): React.JSX.Element | null {
           <LoadingLogo size="inline" />
         </CardContent>
       ) : isError ? (
-        <CardContent className="flex flex-wrap items-center gap-2">
-          <p className="text-sm text-destructive">{t('common.loadError')}</p>
-          <Button type="button" variant="outline" size="sm" onClick={refetch}>
-            {t('common.retry')}
-          </Button>
+        <CardContent>
+          <ErrorState onRetry={refetch} />
         </CardContent>
       ) : rows.length === 0 ? (
         <CardContent>
-          <p className="text-center text-sm text-muted-foreground">
-            {t('aiInsights.widget.empty')}
-          </p>
+          <EmptyState>{t('aiInsights.widget.empty')}</EmptyState>
         </CardContent>
       ) : (
         <CardContent>

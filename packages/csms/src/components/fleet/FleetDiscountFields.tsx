@@ -3,7 +3,6 @@
 
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { formatCents } from '@/lib/formatting';
 import {
@@ -12,6 +11,7 @@ import {
   percentDiscountCents,
 } from '@/lib/invoice-discount';
 import type { DiscountErrors, DiscountForm, DiscountKind } from '@/lib/invoice-discount';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   value: DiscountForm;
@@ -54,8 +54,7 @@ export function FleetDiscountFields({
       <legend className="text-sm font-medium">{t('fleets.billing.discount.title')}</legend>
       <p className="text-xs text-muted-foreground">{t('fleets.billing.discount.help')}</p>
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor="billing-discount-kind">{t('fleets.billing.discount.kind')}</Label>
+        <FormField id="billing-discount-kind" label={t('fleets.billing.discount.kind')}>
           <Select
             id="billing-discount-kind"
             value={value.kind}
@@ -67,72 +66,72 @@ export function FleetDiscountFields({
             <option value="percent">{t('fleets.billing.discount.percent')}</option>
             <option value="fixed">{t('fleets.billing.discount.fixed')}</option>
           </Select>
-        </div>
+        </FormField>
         {value.kind === 'percent' && (
-          <div className="space-y-2">
-            <Label htmlFor="billing-discount-percent">
-              {t('fleets.billing.discount.percentLabel')}
-            </Label>
+          <FormField
+            id="billing-discount-percent"
+            label={t('fleets.billing.discount.percentLabel')}
+            error={
+              showErrors && errors.percent === true
+                ? t('fleets.billing.discount.percentInvalid')
+                : undefined
+            }
+          >
             <Input
               id="billing-discount-percent"
               inputMode="decimal"
               value={value.percent}
-              className={showErrors && errors.percent === true ? 'border-destructive' : ''}
               onChange={(e) => {
                 set({ percent: e.target.value });
               }}
             />
-            {showErrors && errors.percent === true && (
-              <p className="text-sm text-destructive">
-                {t('fleets.billing.discount.percentInvalid')}
-              </p>
-            )}
-          </div>
+          </FormField>
         )}
         {value.kind === 'fixed' && (
-          <div className="space-y-2">
-            <Label htmlFor="billing-discount-amount">
-              {t('fleets.billing.discount.amountLabel')} ({currency})
-            </Label>
+          <FormField
+            id="billing-discount-amount"
+            label={
+              <>
+                {t('fleets.billing.discount.amountLabel')}({currency})
+              </>
+            }
+            error={
+              showErrors && errors.amount === true
+                ? t('fleets.billing.discount.amountInvalid')
+                : undefined
+            }
+          >
             <Input
               id="billing-discount-amount"
               inputMode="decimal"
               value={value.amount}
-              className={showErrors && errors.amount === true ? 'border-destructive' : ''}
               onChange={(e) => {
                 set({ amount: e.target.value });
               }}
             />
-            {showErrors && errors.amount === true && (
-              <p className="text-sm text-destructive">
-                {t('fleets.billing.discount.amountInvalid')}
-              </p>
-            )}
-          </div>
+          </FormField>
         )}
         {value.kind !== '' && (
-          <div className="space-y-2 md:col-span-2">
-            <Label htmlFor="billing-discount-label">
-              {t('fleets.billing.discount.labelLabel')}
-            </Label>
+          <FormField
+            id="billing-discount-label"
+            label={t('fleets.billing.discount.labelLabel')}
+            help={t('fleets.billing.discount.labelHelp')}
+            error={
+              showErrors && errors.label === true
+                ? t('fleets.billing.discount.labelInvalid')
+                : undefined
+            }
+            className="md:col-span-2"
+          >
             <Input
               id="billing-discount-label"
               value={value.label}
-              aria-describedby="billing-discount-label-help"
-              className={showErrors && errors.label === true ? 'border-destructive' : ''}
+              invalid={showErrors && errors.label === true}
               onChange={(e) => {
                 set({ label: e.target.value });
               }}
             />
-            <p id="billing-discount-label-help" className="text-xs text-muted-foreground">
-              {t('fleets.billing.discount.labelHelp')}
-            </p>
-            {showErrors && errors.label === true && (
-              <p className="text-sm text-destructive">
-                {t('fleets.billing.discount.labelInvalid')}
-              </p>
-            )}
-          </div>
+          </FormField>
         )}
       </div>
       {example != null && (

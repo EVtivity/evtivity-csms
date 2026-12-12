@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { FormField } from '@/components/ui/form-field';
 
 interface HoursOfOperationFieldProps {
   id: string;
@@ -18,10 +18,7 @@ export function HoursOfOperationField({
 }: HoursOfOperationFieldProps): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id} className="leading-6">
-        {t('sites.hoursOfOperation')}
-      </Label>
+    <FormField id={id} label={t('sites.hoursOfOperation')}>
       <Textarea
         id={id}
         value={value}
@@ -31,6 +28,6 @@ export function HoursOfOperationField({
         placeholder={t('sites.hoursOfOperationPlaceholder')}
         rows={3}
       />
-    </div>
+    </FormField>
   );
 }

@@ -10,6 +10,13 @@ import { describe, it, expect } from 'vitest';
  * portal uses the shared component). This guard scans both apps and fails on a
  * file outside the shared component that renders `DateInput` twice or more,
  * unless the file is listed in `ALLOWED` with a reason.
+ *
+ * The same holds for date-time windows: every start and end pair of
+ * `DateTimeInput` fields renders through the shared `DateTimeRangeControl`
+ * (`components/ui/date-time-range-control.tsx` in each app, owner decision
+ * 2026-12-12), so the end-after-start check is the same everywhere. A file
+ * outside it that renders `DateTimeInput` twice or more fails, unless listed in
+ * `ALLOWED_DATE_TIME`.
  */
 
 const CSMS_SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'], {
@@ -33,6 +40,17 @@ const ALLOWED: Record<string, string> = {
     'departure and arrival moments, each a day with its own time of day in the depot time zone',
 };
 
+const DATE_TIME_SHARED = new Set([
+  'csms/components/ui/date-time-range-control.tsx',
+  'portal/components/ui/date-time-range-control.tsx',
+]);
+
+/** Files with two `DateTimeInput` fields that are not a start and end window, with the reason. */
+const ALLOWED_DATE_TIME: Record<string, string> = {
+  'csms/components/StationCommands.tsx':
+    'the Update Firmware retrieve time of the OCPP 2.x and the OCPP 1.6 command forms, each one moment',
+};
+
 function relative(path: string): string {
   const portal = path.indexOf('/portal/src/');
   if (portal !== -1) return `portal/${path.slice(portal + '/portal/src/'.length)}`;
@@ -43,6 +61,22 @@ function relative(path: string): string {
 export function dateInputCount(source: string): number {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   return (code.match(/<DateInput\b/g) ?? []).length;
+}
+
+/** Counts `<DateTimeInput` elements, skipping comments. */
+export function dateTimeInputCount(source: string): number {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  return (code.match(/<DateTimeInput\b/g) ?? []).length;
+}
+
+function dateTimeOffenders(): string[] {
+  const found: string[] = [];
+  for (const [path, source] of Object.entries({ ...CSMS_SOURCES, ...PORTAL_SOURCES })) {
+    const file = relative(path);
+    if (DATE_TIME_SHARED.has(file) || ALLOWED_DATE_TIME[file] != null) continue;
+    if (dateTimeInputCount(source) >= 2) found.push(file);
+  }
+  return found.sort();
 }
 
 function offenders(): string[] {
@@ -79,6 +113,32 @@ describe('date range guard', () => {
       expect(dateInputCount(entry?.[1] ?? ''), `${file} no longer has two DateInput fields`).toBe(
         2,
       );
+    }
+  });
+
+  it('renders every start and end pair of date-times through DateTimeRangeControl', () => {
+    expect(dateTimeOffenders()).toEqual([]);
+  });
+
+  it('counts DateTimeInput elements, not DateInput or comments', () => {
+    expect(dateTimeInputCount('<DateTimeInput a />\n<DateInput b />')).toBe(1);
+    expect(dateTimeInputCount('// <DateTimeInput />\n<DateTimeInput />\n<DateTimeInput />')).toBe(
+      2,
+    );
+  });
+
+  it('keeps each allowed date-time file in use', () => {
+    const all = { ...CSMS_SOURCES, ...PORTAL_SOURCES };
+    for (const file of [...Object.keys(ALLOWED_DATE_TIME), ...DATE_TIME_SHARED]) {
+      const entry = Object.entries(all).find(([path]) => relative(path) === file);
+      expect(entry, `${file} no longer exists`).toBeDefined();
+    }
+    for (const file of Object.keys(ALLOWED_DATE_TIME)) {
+      const entry = Object.entries(all).find(([path]) => relative(path) === file);
+      expect(
+        dateTimeInputCount(entry?.[1] ?? ''),
+        `${file} no longer has two DateTimeInput fields`,
+      ).toBe(2);
     }
   });
 });

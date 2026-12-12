@@ -25,8 +25,11 @@ import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { CancelButton } from '@/components/cancel-button';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
+import type { InvoicePaymentState } from '@/components/invoices/payment-labels';
 
 /** The sort keys of `GET /v1/invoices` (`invoiceListSort` in the API). */
 const INVOICE_SORT_KEYS = [
@@ -36,6 +39,8 @@ const INVOICE_SORT_KEYS = [
   'issuedAt',
   'dueAt',
   'total',
+  'outstanding',
+  'paymentState',
 ] as const;
 type InvoiceSortKey = (typeof INVOICE_SORT_KEYS)[number];
 
@@ -70,6 +75,12 @@ export const INVOICE_STATUS_VARIANT: Record<
   credited: 'secondary',
 };
 
+/** A row of `GET /v1/invoices`, which adds the payment state and the outstanding amount. */
+interface DriverInvoiceRow extends DriverInvoice {
+  outstandingCents?: number;
+  paymentState?: InvoicePaymentState | null;
+}
+
 interface Props {
   driverId: string;
   timezone: string;
@@ -80,7 +91,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const canWrite = useHasPermission('payments:write');
+  const canWrite = useHasPermission('invoices:write');
   const [page, setPage] = useState(1);
   const limit = 25;
   const urlSort = useListSort(INVOICE_SORT_KEYS);
@@ -102,7 +113,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['drivers', driverId, 'invoices', page, urlSort.params],
     queryFn: () =>
-      api.get<{ data: DriverInvoice[]; total: number }>(
+      api.get<{ data: DriverInvoiceRow[]; total: number }>(
         `/v1/invoices?driverId=${driverId}&page=${String(page)}&limit=${String(limit)}${
           sortQuery === '' ? '' : `&${sortQuery}`
         }`,
@@ -205,6 +216,12 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                 <SortableTableHead sortKey="total" sort={listSort} className="text-right">
                   {t('invoices.total')}
                 </SortableTableHead>
+                <SortableTableHead sortKey="outstanding" sort={listSort} className="text-right">
+                  {t('invoices.columns.outstanding')}
+                </SortableTableHead>
+                <SortableTableHead sortKey="paymentState" sort={listSort}>
+                  {t('invoices.columns.paymentState')}
+                </SortableTableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -253,6 +270,12 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
                   <TableCell className="text-right">
                     {formatCents(inv.totalCents, inv.currency)}
                   </TableCell>
+                  <TableCell className="text-right">
+                    {formatCents(inv.outstandingCents ?? 0, inv.currency)}
+                  </TableCell>
+                  <TableCell>
+                    <PaymentStateBadge state={inv.paymentState ?? null} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -292,23 +315,11 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
               }
             />
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={resetGenerate}
-                disabled={generateMutation.isPending}
-              >
-                {t('common.cancel')}
-              </Button>
+              <CancelButton onClick={resetGenerate} disabled={generateMutation.isPending} />
               <Button type="submit" disabled={generateMutation.isPending} className="relative">
-                {generateMutation.isPending && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <ButtonSpinner />
-                  </div>
-                )}
-                <span className={generateMutation.isPending ? 'invisible' : ''}>
+                <ButtonPendingLabel pending={generateMutation.isPending}>
                   {t('invoices.generateInvoice')}
-                </span>
+                </ButtonPendingLabel>
               </Button>
             </DialogFooter>
           </form>

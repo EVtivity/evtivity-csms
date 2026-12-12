@@ -1,13 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useNavigate } from 'react-router';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -23,6 +24,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
+import { EmptyState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/smart-charging/templates` (the API list sort definition in `lib/sorts/`). */
 const SMART_CHARGING_TEMPLATE_SORT_KEYS = [
@@ -88,29 +90,25 @@ export function SmartChargingTemplates({
   const content = (
     <>
       {!embedded && (
-        <div className="flex items-center justify-between mb-4">
-          <h1 className="text-2xl md:text-3xl font-bold">{t('smartCharging.title')}</h1>
-          {createBtn}
+        <div className="mb-4">
+          <ListPageHeader title={t('smartCharging.title')} actions={createBtn} />
         </div>
       )}
 
       <Card>
         {embedded && (
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1.5">
-              <CardTitle>{t('smartCharging.title')}</CardTitle>
-              <CardDescription>{t('smartCharging.subtitle')}</CardDescription>
-            </div>
-            {createBtn}
-          </CardHeader>
+          <CardHeader
+            variant="actions"
+            title={t('smartCharging.title')}
+            description={t('smartCharging.subtitle')}
+            actions={createBtn}
+          />
         )}
         <CardContent className={embedded ? '' : 'pt-6'}>
           {isLoading ? (
             <LoadingLogo size="inline" />
           ) : data == null || data.data.length === 0 ? (
-            <p className="text-center text-sm text-muted-foreground">
-              {t('smartCharging.noTemplates')}
-            </p>
+            <EmptyState>{t('smartCharging.noTemplates')}</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto">

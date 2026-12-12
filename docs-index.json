@@ -130,6 +130,11 @@
     "description": "Structured EN 16931 e-invoices (ZUGFeRD, Factur-X, XRechnung, Peppol BIS, PINT) in one default format, made from issued invoices, sent by email and offered for download."
   },
   {
+    "path": "/docs/csms/finance",
+    "title": "Finance",
+    "description": "Track invoices and payments in the CSMS, see the financial position on the Dashboard, and give accounting staff the Finance Manager role."
+  },
+  {
     "path": "/docs/csms/firmware-updates",
     "title": "Firmware Updates",
     "description": "Create firmware update campaigns to roll out new firmware versions to groups of charging stations, and send signed firmware updates."
@@ -163,6 +168,11 @@
     "path": "/docs/csms/invoice-templates",
     "title": "Invoice Templates",
     "description": "Shape the invoice and credit note PDFs with templates, assign them to fleets and drivers, and check each change in a live preview."
+  },
+  {
+    "path": "/docs/csms/invoices",
+    "title": "Invoices",
+    "description": "Find every invoice and credit note, see what each still owes, record payments, and correct invoices with credit notes."
   },
   {
     "path": "/docs/csms/legal-documents",
@@ -210,6 +220,11 @@
     "description": "Configure notification templates, channels, and delivery settings for OCPP, driver, and system events."
   },
   {
+    "path": "/docs/csms/payments",
+    "title": "Payments",
+    "description": "See every payment in one list, record money that arrived outside EVtivity, assign it to invoices, and handle partial payments, overpayments, refunds and reversals."
+  },
+  {
     "path": "/docs/csms/pricing",
     "title": "Pricing",
     "description": "Configure tariffs with time-of-day restrictions, split billing, holidays, and multi-level assignment."
@@ -222,7 +237,7 @@
   {
     "path": "/docs/csms/reports",
     "title": "Reports",
-    "description": "Generate financial, energy, and sustainability reports, with carbon footprint tracking and revenue split by tax."
+    "description": "Generate financial, energy, and sustainability reports and finance exports of invoices and payments, with carbon footprint tracking and revenue split by tax."
   },
   {
     "path": "/docs/csms/reservations",

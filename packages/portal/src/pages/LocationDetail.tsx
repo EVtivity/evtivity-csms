@@ -1,11 +1,11 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PageHeader } from '@/components/PageHeader';
 import { useParams, useSearchParams, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Clock, Mail, MapPin, Phone, User } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Clock, Mail, MapPin, Phone, User } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { ImageCarousel } from '@/components/ImageCarousel';
@@ -21,6 +21,7 @@ import {
   type LocationConnectorRow,
 } from '@/components/LocationChargerRow';
 import { chargerRowKey } from '@/lib/station-units';
+import { FieldError } from '@/components/ui/field-error';
 
 interface LocationInfo {
   siteId: string;
@@ -93,7 +94,7 @@ export function LocationDetail(): React.JSX.Element {
         <AuthBranding companyName={companyName} companyLogo={companyLogo} />
         <Card className="w-full max-w-sm text-center">
           <CardContent className="p-6">
-            <p className="text-destructive">{t('charger.notFound')}</p>
+            <FieldError>{t('charger.notFound')}</FieldError>
           </CardContent>
         </Card>
         <AuthFooter companyName={companyName} branding={branding} />
@@ -118,19 +119,10 @@ export function LocationDetail(): React.JSX.Element {
     <div className="flex min-h-screen flex-col items-center p-4">
       <AuthBranding companyName={companyName} companyLogo={companyLogo} />
       <div className="w-full max-w-sm space-y-4">
-        {/* Header with back button */}
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" className="gap-1 px-0" onClick={handleBack}>
-            <ArrowLeft className="h-4 w-4" />
-            {t('common.back')}
-          </Button>
-        </div>
+        <PageHeader title={location.name ?? t('location.title')} onBack={handleBack} />
 
         <Card>
-          <CardHeader>
-            <CardTitle className="text-2xl">{location.name ?? t('location.title')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-4 pt-6">
             {/* Address */}
             {fullAddress !== '' && (
               <div className="flex items-start gap-2 text-sm text-muted-foreground">

@@ -4,15 +4,14 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Pagination } from '@/components/ui/pagination';
 import { SessionsTable, type Session } from '@/components/SessionsTable';
-import { LoadErrorRetry } from '@/components/charts/ChartBody';
+import { ErrorState } from '@/components/ui/content-state';
 import { FleetSessionDialog } from '@/components/fleet/FleetSessionDialog';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 /** Rows per page of the Dashboard Charging Sessions item. */
 export const FLEET_CHARGING_SESSIONS_PAGE_SIZE = 20;
@@ -66,18 +65,14 @@ export function FleetChargingSessionsWidget({
   }, [page, totalPages]);
 
   return (
-    <Card data-testid="fleet-charging-sessions">
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('dashboard.fleet.chargingSessions')}
-          <InfoTooltip
-            content={<div className="max-w-56">{t('dashboard.fleet.chargingSessionsInfo')}</div>}
-          />
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
+    <>
+      <ChartCard
+        title={t('dashboard.fleet.chargingSessions')}
+        info={t('dashboard.fleet.chargingSessionsInfo')}
+        testId="fleet-charging-sessions"
+      >
         {query.isError ? (
-          <LoadErrorRetry
+          <ErrorState
             onRetry={() => {
               void query.refetch();
             }}
@@ -108,7 +103,7 @@ export function FleetChargingSessionsWidget({
             <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
           </div>
         )}
-      </CardContent>
+      </ChartCard>
       {open != null && (
         <FleetSessionDialog
           fleetId={open.fleetId}
@@ -118,6 +113,6 @@ export function FleetChargingSessionsWidget({
           }}
         />
       )}
-    </Card>
+    </>
   );
 }

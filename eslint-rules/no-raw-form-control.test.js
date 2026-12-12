@@ -34,10 +34,16 @@ ruleTester.run('no-raw-form-control', noRawFormControl, {
     '<button type="button" role="tab" />',
     '<div role="radiogroup" />',
     '<Combobox value={v} onChange={set} options={o} />',
+    '<Label htmlFor="name">Name</Label>',
   ],
   invalid: [
     { code: '<select value={v} />', errors: [{ messageId: 'rawSelect' }] },
     { code: '<textarea rows={3} />', errors: [{ messageId: 'rawTextarea' }] },
+    { code: '<label htmlFor="name">Name</label>', errors: [{ messageId: 'rawLabel' }] },
+    {
+      code: '<label className="flex items-center gap-2"><Checkbox /></label>',
+      errors: [{ messageId: 'rawLabel' }],
+    },
     { code: '<input type="checkbox" checked={on} />', errors: [{ messageId: 'rawInput' }] },
     { code: '<input type="radio" name="m" />', errors: [{ messageId: 'rawInput' }] },
     { code: '<input value={v} />', errors: [{ messageId: 'rawInput' }] },

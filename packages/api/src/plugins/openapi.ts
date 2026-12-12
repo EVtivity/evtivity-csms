@@ -64,6 +64,15 @@ export async function registerOpenApi(app: FastifyInstance): Promise<void> {
         { name: 'Fleets', description: 'Fleet management' },
         { name: 'Notifications', description: 'Notification settings and history' },
         { name: 'Invoices', description: 'Invoice management' },
+        {
+          name: 'Received Payments',
+          description:
+            'Payments received outside a payment provider and their allocation to invoices',
+        },
+        {
+          name: 'Finance',
+          description: 'Finance figures: invoiced, received, outstanding, revenue and refunds',
+        },
         { name: 'Reservations', description: 'Charging reservation management' },
         { name: 'Support Cases', description: 'Support case management' },
         { name: 'Transactions', description: 'Transaction history' },

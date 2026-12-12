@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -16,6 +15,9 @@ import {
   formatCurrencyAmount,
   parseMajorInputToCents,
 } from '@evtivity/lib/currency';
+import { CardSection } from '@/components/ui/card-section';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const RESERVATION_KEY = 'fleet.creditReservationCents';
 // DEFAULT_FLEET_CREDIT_RESERVATION_CENTS in @evtivity/database.
@@ -96,36 +98,37 @@ export function FleetCreditReservationSettings({ settings }: Props): React.JSX.E
         handleSave();
       }}
       noValidate
-      className="space-y-4 rounded-lg border p-4"
     >
-      <div className="space-y-2 sm:max-w-sm">
-        <Label htmlFor="fleet-credit-reservation" className="leading-6">
-          {t('settings.fleetCreditReservation', { currency: currency ?? '...' })}
-        </Label>
-        <Input
+      <CardSection className="space-y-4">
+        <FormField
           id="fleet-credit-reservation"
-          type="number"
-          min={0.01}
-          max={MAX_RESERVATION_CENTS / 100}
-          step="0.01"
-          value={amount}
-          aria-invalid={error != null}
-          onChange={(e) => {
-            setAmount(e.target.value);
-          }}
-        />
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
-        <p className="text-xs text-muted-foreground">{t('settings.fleetCreditReservationHelp')}</p>
-      </div>
+          label={t('settings.fleetCreditReservation', { currency: currency ?? '...' })}
+          help={t('settings.fleetCreditReservationHelp')}
+          error={error != null ? error : undefined}
+          className="sm:max-w-sm"
+        >
+          <Input
+            id="fleet-credit-reservation"
+            type="number"
+            min={0.01}
+            max={MAX_RESERVATION_CENTS / 100}
+            step="0.01"
+            value={amount}
+            onChange={(e) => {
+              setAmount(e.target.value);
+            }}
+          />
+        </FormField>
 
-      <SaveButton isPending={mutation.isPending} />
+        <SaveButton isPending={mutation.isPending} />
 
-      {mutation.isSuccess && (
-        <SavedMessage>{t('settings.fleetCreditReservationSaved')}</SavedMessage>
-      )}
-      {mutation.isError && (
-        <p className="text-sm text-destructive">{t('settings.fleetCreditReservationSaveFailed')}</p>
-      )}
+        {mutation.isSuccess && (
+          <SavedMessage>{t('settings.fleetCreditReservationSaved')}</SavedMessage>
+        )}
+        {mutation.isError && (
+          <SaveError>{t('settings.fleetCreditReservationSaveFailed')}</SaveError>
+        )}
+      </CardSection>
     </form>
   );
 }

@@ -213,7 +213,7 @@ const previewBody = z.object({
     .min(1)
     .max(64)
     .optional()
-    .describe('A real issued invoice to render instead of sample data; needs payments:read'),
+    .describe('A real issued invoice to render instead of sample data; needs invoices:read'),
   letterheadSha256: z
     .string()
     .regex(SHA256)
@@ -586,7 +586,7 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
             },
           },
           400: problemsBadRequest,
-          403: errorWith('Needs access to every site, or payments:read for a real invoice', [
+          403: errorWith('Needs access to every site, or invoices:read for a real invoice', [
             ERROR_CODES.INSUFFICIENT_PERMISSIONS,
           ]),
           404: errorWith('Invoice not found', [ERROR_CODES.INVOICE_NOT_FOUND]),
@@ -649,9 +649,9 @@ export function invoiceTemplateRoutes(app: FastifyInstance): void {
       const started = Date.now();
       let pdf: Buffer;
       if (body.invoiceId != null) {
-        if (!(await requestHasPermission(request, 'payments:read'))) {
+        if (!(await requestHasPermission(request, 'invoices:read'))) {
           await reply.status(403).send({
-            error: 'Previewing a real invoice needs payments:read',
+            error: 'Previewing a real invoice needs invoices:read',
             code: 'INSUFFICIENT_PERMISSIONS',
           });
           return;

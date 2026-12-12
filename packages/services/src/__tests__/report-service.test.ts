@@ -3,6 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FULL_REPORT_COLUMN_ACCESS } from '../report-registry.js';
+import { STATION_DATA_REPORT_TYPES } from '@evtivity/lib';
 
 let dbResults: unknown[][] = [];
 let dbCallIndex = 0;
@@ -75,6 +76,9 @@ vi.mock('@evtivity/database', () => ({
   reportSchedules: {},
   users: {},
   cronjobs: {},
+  invoices: {},
+  invoiceStatusEnum: { enumValues: ['draft', 'issued', 'paid', 'void', 'credited'] },
+  INVOICE_RECIPIENT_TYPES: ['driver', 'fleet', 'member'],
   getSystemTimezone: mockGetSystemTimezone,
 }));
 
@@ -91,7 +95,7 @@ vi.mock('drizzle-orm', () => ({
   gte: vi.fn(),
 }));
 
-const { generatorMocks, mockLogError, mockLogWarn } = vi.hoisted(() => ({
+const { generatorMocks, mockVolumeError, mockLogError, mockLogWarn } = vi.hoisted(() => ({
   generatorMocks: {
     nevi: vi.fn(),
     revenue: vi.fn(),
@@ -102,12 +106,21 @@ const { generatorMocks, mockLogError, mockLogWarn } = vi.hoisted(() => ({
     sustainability: vi.fn(),
     driverActivity: vi.fn(),
     tariffUsage: vi.fn(),
+    invoices: vi.fn(),
+    outstandingInvoices: vi.fn(),
+    invoiceRevenue: vi.fn(),
+    invoiceTax: vi.fn(),
+    invoicePdfs: vi.fn(),
+    receivedPayments: vi.fn(),
+    refunds: vi.fn(),
   },
+  mockVolumeError: vi.fn(),
   mockLogError: vi.fn(),
   mockLogWarn: vi.fn(),
 }));
 
-vi.mock('@evtivity/lib', () => ({
+vi.mock('@evtivity/lib', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/lib')>()),
   createLogger: () => ({ error: mockLogError, warn: mockLogWarn, info: vi.fn(), debug: vi.fn() }),
 }));
 // The reader's column access: every column here;
@@ -144,6 +157,27 @@ vi.mock('../report-generators/driver-activity-report.js', () => ({
 vi.mock('../report-generators/tariff-usage-report.js', () => ({
   generateTariffUsageReport: generatorMocks.tariffUsage,
 }));
+vi.mock('../report-generators/invoices-report.js', () => ({
+  generateInvoicesReport: generatorMocks.invoices,
+  generateOutstandingInvoicesReport: generatorMocks.outstandingInvoices,
+}));
+vi.mock('../report-generators/invoice-revenue-report.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../report-generators/invoice-revenue-report.js')>()),
+  generateInvoiceRevenueReport: generatorMocks.invoiceRevenue,
+}));
+vi.mock('../report-generators/invoice-tax-report.js', () => ({
+  generateInvoiceTaxReport: generatorMocks.invoiceTax,
+}));
+vi.mock('../report-generators/invoice-pdfs-report.js', () => ({
+  generateInvoicePdfsReport: generatorMocks.invoicePdfs,
+  invoicePdfsVolumeError: mockVolumeError,
+}));
+vi.mock('../report-generators/received-payments-report.js', () => ({
+  generateReceivedPaymentsReport: generatorMocks.receivedPayments,
+}));
+vi.mock('../report-generators/refunds-report.js', () => ({
+  generateRefundsReport: generatorMocks.refunds,
+}));
 
 import {
   queueReport,
@@ -162,7 +196,10 @@ import {
   REPORT_TIMED_OUT_ERROR,
   REPORT_TYPES,
   listReportTypes,
+  reportCoversAllSites,
   reportGenerators,
+  reportSchedulable,
+  reportVolumeError,
 } from '../report.service.js';
 
 describe('built-in report generators', () => {
@@ -175,27 +212,141 @@ describe('built-in report generators', () => {
     ).toEqual([...REPORT_TYPES].sort());
   });
 
-  it('lists every type with its formats and whether the Generate tab offers it', () => {
+  it('lists every type with its formats, filters and whether the Generate and Schedules tabs offer it', () => {
     const all = ['csv', 'pdf', 'xlsx'];
+    const station = { generateFromUi: true, schedulable: true, filters: ['siteId', 'stationId'] };
+    const list = ['csv', 'xlsx'];
+    const invoiceFilters = ['periodBasis', 'status', 'recipientType', 'paymentMethod'];
+    const finance = { formats: list, generateFromUi: true, schedulable: true };
     expect(listReportTypes()).toEqual([
-      { type: 'revenue', formats: all, generateFromUi: true },
-      { type: 'utilization', formats: all, generateFromUi: true },
-      { type: 'energy', formats: all, generateFromUi: true },
-      { type: 'stationHealth', formats: all, generateFromUi: true },
-      { type: 'sessions', formats: all, generateFromUi: true },
-      { type: 'sustainability', formats: all, generateFromUi: true },
-      { type: 'driverActivity', formats: all, generateFromUi: true },
-      { type: 'tariffUsage', formats: all, generateFromUi: true },
-      { type: 'nevi', formats: ['xlsx'], generateFromUi: false },
+      { type: 'revenue', formats: all, ...station },
+      { type: 'utilization', formats: all, ...station },
+      { type: 'energy', formats: all, ...station },
+      { type: 'stationHealth', formats: all, ...station },
+      { type: 'sessions', formats: all, ...station },
+      { type: 'sustainability', formats: all, ...station },
+      { type: 'driverActivity', formats: all, ...station },
+      { type: 'tariffUsage', formats: all, ...station },
+      { type: 'invoices', ...finance, filters: invoiceFilters },
+      {
+        type: 'outstandingInvoices',
+        ...finance,
+        filters: ['periodBasis', 'recipientType', 'paymentMethod'],
+      },
+      { type: 'invoiceRevenue', ...finance, filters: ['groupBy'] },
+      { type: 'invoiceTax', ...finance, filters: ['periodBasis', 'recipientType'] },
+      { type: 'receivedPayments', ...finance, filters: ['paymentMethod'] },
+      { type: 'refunds', ...finance, filters: ['refundSource'] },
+      {
+        type: 'invoicePdfs',
+        formats: ['zip'],
+        generateFromUi: true,
+        schedulable: false,
+        filters: invoiceFilters,
+      },
+      { type: 'nevi', formats: ['xlsx'], ...station, generateFromUi: false },
     ]);
   });
 
-  it('gives only NEVI a filter rule', () => {
+  it('gives NEVI and the finance types a filter rule', () => {
     const withRule = reportGenerators
       .list()
       .filter((d) => d.validateFilters != null)
       .map((d) => d.type);
-    expect(withRule).toEqual(['nevi']);
+    expect(withRule).toEqual([
+      'invoices',
+      'outstandingInvoices',
+      'invoiceRevenue',
+      'invoiceTax',
+      'receivedPayments',
+      'refunds',
+      'invoicePdfs',
+      'nevi',
+    ]);
+  });
+
+  it('runs only the finance types for all-site requesters', () => {
+    const allSites = REPORT_TYPES.filter((t) => reportCoversAllSites(t));
+    expect(allSites).toEqual([
+      'invoices',
+      'outstandingInvoices',
+      'invoiceRevenue',
+      'invoiceTax',
+      'invoicePdfs',
+      'receivedPayments',
+      'refunds',
+    ]);
+    expect(reportCoversAllSites('bogus')).toBe(false);
+  });
+
+  it('lets a schedule run every type but the invoice PDF ZIP', () => {
+    expect(REPORT_TYPES.filter((t) => !reportSchedulable(t))).toEqual(['invoicePdfs']);
+    expect(reportSchedulable('bogus')).toBe(false);
+  });
+});
+
+describe('reportVolumeError', () => {
+  it('asks only the invoice PDF ZIP for its size, with the resolved filters', async () => {
+    mockVolumeError.mockResolvedValue('too many');
+    await expect(reportVolumeError('invoicePdfs', { dateFrom: '2026-01-01' })).resolves.toBe(
+      'too many',
+    );
+    expect(mockVolumeError).toHaveBeenCalledWith({ dateFrom: '2026-01-01' });
+    mockVolumeError.mockClear();
+    await expect(reportVolumeError('invoices', {})).resolves.toBeNull();
+    await expect(reportVolumeError('bogus', {})).resolves.toBeNull();
+    expect(mockVolumeError).not.toHaveBeenCalled();
+  });
+});
+
+describe('finance report filters', () => {
+  it('accepts the filters each finance type takes', () => {
+    expect(
+      reportFiltersError('invoices', {
+        dateFrom: '2026-01-01',
+        dateTo: '2026-01-31',
+        periodBasis: 'billing',
+        status: 'issued',
+        recipientType: 'fleet',
+        paymentMethod: 'bank_transfer',
+      }),
+    ).toBeNull();
+    expect(reportFiltersError('invoiceRevenue', { groupBy: 'period' })).toBeNull();
+    expect(reportFiltersError('refunds', { refundSource: 'recorded' })).toBeNull();
+    expect(reportFiltersError('invoicePdfs', { status: 'paid', periodBasis: '' })).toBeNull();
+  });
+
+  it('refuses a value outside its list', () => {
+    expect(reportFiltersError('invoices', { status: 'lost' })).toBe(
+      'status must be one of draft, issued, paid, void, credited',
+    );
+    expect(reportFiltersError('receivedPayments', { paymentMethod: 'barter' })).toMatch(
+      /^paymentMethod must be one of /,
+    );
+    expect(reportFiltersError('invoicePdfs', { periodBasis: 'due' })).toBe(
+      'periodBasis must be one of issued, billing',
+    );
+  });
+
+  it('refuses a filter the type does not take, a site or station included', () => {
+    expect(reportFiltersError('invoices', { siteId: 's1' })).toBe(
+      'siteId does not apply to this report',
+    );
+    expect(reportFiltersError('invoiceTax', { status: 'paid' })).toBe(
+      'status does not apply to this report',
+    );
+    expect(reportFiltersError('refunds', { paymentMethod: 'cash' })).toBe(
+      'paymentMethod does not apply to this report',
+    );
+  });
+
+  it('refuses a revenue report over 60 months', () => {
+    expect(
+      reportFiltersError('invoiceRevenue', { dateFrom: '2021-01-01', dateTo: '2025-12-31' }),
+    ).toBeNull();
+    expect(
+      reportFiltersError('invoiceRevenue', { dateFrom: '2020-12-31', dateTo: '2025-12-31' }),
+    ).toBe('The revenue report covers at most 60 months');
   });
 });
 
@@ -247,8 +398,23 @@ describe('reportFiltersError', () => {
     expect(reportRequiredPermissions('driverActivity')).toEqual(['drivers:read']);
     expect(reportRequiredPermissions('nevi')).toEqual(['payments:read']);
     expect(reportRequiredPermissions('tariffUsage')).toEqual(['pricing:read']);
-    expect(reportRequiredPermissions('energy')).toEqual([]);
+    for (const type of ['energy', 'utilization', 'stationHealth', 'sessions', 'sustainability']) {
+      expect(reportRequiredPermissions(type)).toEqual([]);
+    }
+    for (const type of ['invoices', 'outstandingInvoices', 'invoiceRevenue', 'invoiceTax']) {
+      expect(reportRequiredPermissions(type)).toEqual(['invoices:read']);
+    }
+    expect(reportRequiredPermissions('invoicePdfs')).toEqual(['invoices:read']);
+    expect(reportRequiredPermissions('receivedPayments')).toEqual(['payments:read']);
+    expect(reportRequiredPermissions('refunds')).toEqual(['payments:read']);
     expect(reportRequiredPermissions('bogus')).toEqual([]);
+  });
+
+  it('lists every station data type, and only those, in STATION_DATA_REPORT_TYPES', () => {
+    const stationTypes = listReportTypes()
+      .map(({ type }) => type)
+      .filter((type) => !reportCoversAllSites(type));
+    expect([...STATION_DATA_REPORT_TYPES].sort()).toEqual(stationTypes.sort());
   });
 
   it('has no required filters for the other report types', () => {
@@ -440,6 +606,34 @@ describe('generateReport', () => {
       'en',
       null,
       FULL_REPORT_COLUMN_ACCESS,
+      {},
+    );
+  });
+
+  it('passes the worker context (its object storage) to the generator', async () => {
+    generatorMocks.invoicePdfs.mockResolvedValue({ data: Buffer.from('z'), fileName: 'p.zip' });
+    setupDbResults(
+      [
+        {
+          reportType: 'invoicePdfs',
+          format: 'zip',
+          filters: {},
+          siteScope: null,
+          includesDriverData: true,
+          includesMoney: true,
+        },
+      ],
+      [],
+    );
+    const loadStorage = vi.fn(() => Promise.resolve(null));
+    await generateReport('report-zip', { loadStorage });
+    expect(generatorMocks.invoicePdfs).toHaveBeenCalledWith(
+      {},
+      'zip',
+      'en',
+      null,
+      FULL_REPORT_COLUMN_ACCESS,
+      { loadStorage },
     );
   });
 
@@ -467,6 +661,7 @@ describe('generateReport', () => {
       'en',
       ['site-a', 'site-b'],
       FULL_REPORT_COLUMN_ACCESS,
+      {},
     );
   });
 
@@ -494,6 +689,7 @@ describe('generateReport', () => {
       'en',
       [],
       FULL_REPORT_COLUMN_ACCESS,
+      {},
     );
   });
 
@@ -515,10 +711,14 @@ describe('generateReport', () => {
 
     await generateReport('report-columns');
 
-    expect(generatorMocks.sessions).toHaveBeenCalledWith({}, 'csv', 'en', null, {
-      driverData: false,
-      money: true,
-    });
+    expect(generatorMocks.sessions).toHaveBeenCalledWith(
+      {},
+      'csv',
+      'en',
+      null,
+      { driverData: false, money: true },
+      {},
+    );
   });
 
   it('does nothing when the report is no longer pending (a job delivered twice)', async () => {
@@ -557,6 +757,7 @@ describe('generateReport', () => {
       'zh',
       null,
       FULL_REPORT_COLUMN_ACCESS,
+      {},
     );
   });
 
@@ -586,6 +787,7 @@ describe('generateReport', () => {
       'en',
       null,
       FULL_REPORT_COLUMN_ACCESS,
+      {},
     );
   });
 
@@ -619,6 +821,7 @@ describe('generateReport', () => {
         'en',
         null,
         FULL_REPORT_COLUMN_ACCESS,
+        {},
       );
     }
     expect(mockLogError).not.toHaveBeenCalled();
@@ -686,6 +889,7 @@ describe('renderReport', () => {
       'de',
       ['s1', 's2'],
       FULL_REPORT_COLUMN_ACCESS,
+      {},
     );
   });
 

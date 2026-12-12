@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
+import { Check, MessageSquare } from 'lucide-react';
 import type { AiContextKind } from '@evtivity/lib/ai-insights';
 import { SearchInput } from '@/components/search-input';
 import { Button } from '@/components/ui/button';
@@ -12,12 +12,15 @@ import { CreateButton } from '@/components/create-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Pagination } from '@/components/ui/pagination';
-import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
+import { CloseIconButton } from '@/components/close-icon-button';
+import { EditIconButton } from '@/components/edit-icon-button';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { LoadingState } from '@/components/ui/content-state';
+import { SaveError } from '@/components/ui/field-error';
 
 export interface AiConversationItem {
   id: string;
@@ -122,20 +125,12 @@ export function ConversationList({
         {canWrite && <CreateButton label={t('ai.newChat')} onClick={onNew} />}
       </div>
       {rename.isError && (
-        <p className="text-xs text-destructive">
-          {getErrorMessage(rename.error, t, 'ai.renameFailed')}
-        </p>
+        <SaveError>{getErrorMessage(rename.error, t, 'ai.renameFailed')}</SaveError>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {list.isLoading && (
-          <div className="flex justify-center p-4">
-            <Spinner className="h-5 w-5" />
-          </div>
-        )}
+        {list.isLoading && <LoadingState />}
         {list.isError && (
-          <p className="p-2 text-sm text-destructive">
-            {getErrorMessage(list.error, t, 'ai.loadFailed')}
-          </p>
+          <SaveError className="p-2">{getErrorMessage(list.error, t, 'ai.loadFailed')}</SaveError>
         )}
         {list.isSuccess && items.length === 0 && (
           <p className="p-2 text-sm text-muted-foreground">
@@ -183,17 +178,12 @@ export function ConversationList({
                   >
                     <Check className="h-4 w-4" />
                   </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t('common.cancel')}
+                  <CloseIconButton
+                    title={t('common.cancel')}
                     onClick={() => {
                       setRenamingId(null);
                     }}
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
+                  />
                 </form>
               ) : (
                 <>
@@ -222,33 +212,25 @@ export function ConversationList({
                   </Button>
                   {canWrite && (
                     <div className="flex shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t('ai.renameConversation', {
+                      <EditIconButton
+                        title={t('ai.renameConversation', {
                           title: c.title !== '' ? c.title : t('ai.untitled'),
                         })}
+                        size="sm"
                         onClick={() => {
                           setRenamingId(c.id);
                           setRenameValue(c.title);
                         }}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t('ai.deleteConversation', {
+                      />
+                      <RemoveIconButton
+                        title={t('ai.deleteConversation', {
                           title: c.title !== '' ? c.title : t('ai.untitled'),
                         })}
+                        size="sm"
                         onClick={() => {
                           setDeleting(c);
                         }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      />
                     </div>
                   )}
                 </>
@@ -275,9 +257,7 @@ export function ConversationList({
         }}
       >
         {remove.isError && (
-          <p className="text-sm text-destructive">
-            {getErrorMessage(remove.error, t, 'ai.deleteFailed')}
-          </p>
+          <SaveError>{getErrorMessage(remove.error, t, 'ai.deleteFailed')}</SaveError>
         )}
       </ConfirmDialog>
     </div>

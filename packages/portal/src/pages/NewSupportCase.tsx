@@ -12,7 +12,7 @@ import { Select } from '@/components/ui/select';
 import { PageHeader } from '@/components/PageHeader';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { cn, formatDate } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
 import { useDriverTimezone } from '@/lib/timezone';
 import { api } from '@/lib/api';
 import { PORTAL_FEATURES_QUERY_KEY } from '@/hooks/use-portal-features';
@@ -22,6 +22,8 @@ import { LoadingLogo } from '@/components/loading-logo';
 import type { DriverAiConsentDecision } from '@evtivity/lib/driver-ai';
 import { AiConsentStep } from '@/components/support/AiConsentStep';
 import { consentLanguage, useDriverAiFeature } from '@/components/support/driver-ai';
+import { Label } from '@/components/ui/label';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const CATEGORY_OPTIONS = [
   'billing_dispute',
@@ -164,9 +166,7 @@ export function NewSupportCase(): React.JSX.Element {
         )}
 
         <div>
-          <label htmlFor="portal-case-category" className="text-sm font-medium">
-            {t('supportCases.selectCategory')}
-          </label>
+          <Label htmlFor="portal-case-category">{t('supportCases.selectCategory')}</Label>
           <Select
             id="portal-case-category"
             value={category}
@@ -184,9 +184,7 @@ export function NewSupportCase(): React.JSX.Element {
         </div>
 
         <div>
-          <label htmlFor="portal-case-subject" className="text-sm font-medium">
-            {t('supportCases.subject')}
-          </label>
+          <Label htmlFor="portal-case-subject">{t('supportCases.subject')}</Label>
           <Input
             id="portal-case-subject"
             // After the AI choice the step unmounts: keep focus in the form.
@@ -195,17 +193,16 @@ export function NewSupportCase(): React.JSX.Element {
             onChange={(e) => {
               setSubject(e.target.value);
             }}
-            className={`mt-1 ${hasSubmitted && errors.subject ? 'border-destructive' : ''}`}
+            className="mt-1"
+            invalid={hasSubmitted && Boolean(errors.subject)}
           />
           {hasSubmitted && errors.subject && (
-            <p className="text-sm text-destructive mt-1">{errors.subject}</p>
+            <FieldError className="mt-1">{errors.subject}</FieldError>
           )}
         </div>
 
         <div>
-          <label htmlFor="portal-case-description" className="text-sm font-medium">
-            {t('supportCases.description')}
-          </label>
+          <Label htmlFor="portal-case-description">{t('supportCases.description')}</Label>
           <Textarea
             id="portal-case-description"
             value={description}
@@ -214,10 +211,11 @@ export function NewSupportCase(): React.JSX.Element {
             }}
             rows={5}
             aria-invalid={hasSubmitted && errors.description ? true : undefined}
-            className={cn('mt-1', hasSubmitted && errors.description && 'border-destructive')}
+            className="mt-1"
+            invalid={hasSubmitted && errors.description != null}
           />
           {hasSubmitted && errors.description && (
-            <p className="text-sm text-destructive mt-1">{errors.description}</p>
+            <FieldError className="mt-1">{errors.description}</FieldError>
           )}
         </div>
 
@@ -235,9 +233,9 @@ export function NewSupportCase(): React.JSX.Element {
         )}
 
         {createMutation.isError && (
-          <p className="text-sm text-destructive">
+          <SaveError>
             {getErrorMessage(createMutation.error, t, 'supportCases.createFailed')}
-          </p>
+          </SaveError>
         )}
 
         <Button type="submit" className="relative w-full" disabled={createMutation.isPending}>

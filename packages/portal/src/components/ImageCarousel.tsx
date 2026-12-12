@@ -109,6 +109,7 @@ function ImageOverlay({
 
   return (
     <div
+      role="presentation"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/90"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();

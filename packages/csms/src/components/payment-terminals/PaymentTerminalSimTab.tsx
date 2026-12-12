@@ -16,6 +16,7 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { PAYMENT_TERMINALS_KEY, type PaymentTerminal } from './payment-terminal-types';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 /**
  * The SIM tab: a terminal with its own SIM (the VP6825 LTE variants) gets the
@@ -126,7 +127,8 @@ export function PaymentTerminalSimTab({
                   value={iccid}
                   inputMode="numeric"
                   autoComplete="off"
-                  className={shownError != null ? 'border-destructive sm:max-w-sm' : 'sm:max-w-sm'}
+                  className="sm:max-w-sm"
+                  invalid={shownError != null}
                   onChange={(e) => {
                     setIccid(e.target.value);
                     attach.reset();
@@ -136,10 +138,8 @@ export function PaymentTerminalSimTab({
                   {t('paymentTerminals.sim.attach')}
                 </Button>
               </div>
-              {shownError != null && <p className="text-sm text-destructive">{shownError}</p>}
-              {attach.isError && (
-                <p className="text-sm text-destructive">{getErrorMessage(attach.error, t)}</p>
-              )}
+              {shownError != null && <FieldError>{shownError}</FieldError>}
+              {attach.isError && <SaveError error={attach.error} />}
               <p className="text-xs text-muted-foreground">{t('paymentTerminals.sim.iccidHint')}</p>
             </form>
           )}

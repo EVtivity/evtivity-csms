@@ -9,6 +9,8 @@ export interface DetailPageProps {
   backTo?: string;
   /** Back target that always wins over the browser history (`BackButton` `forceTo`). */
   backForceTo?: string;
+  /** Before the title, after Back: an avatar or an entity image. */
+  leading?: React.ReactNode;
   /** The page title, drawn as the page `h1`. */
   title: React.ReactNode;
   /** Under the title: the copyable id, a key or a short line of text. */
@@ -30,6 +32,7 @@ export interface DetailPageProps {
 export function DetailPage({
   backTo,
   backForceTo,
+  leading,
   title,
   subtitle,
   badges,
@@ -38,11 +41,15 @@ export function DetailPage({
   children,
 }: DetailPageProps): React.JSX.Element {
   const titleRow = (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="detail-page-header">
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2"
+      data-testid="detail-page-header"
+    >
       <BackButton
         {...(backTo != null ? { to: backTo } : {})}
         {...(backForceTo != null ? { forceTo: backForceTo } : {})}
       />
+      {leading}
       <div className="min-w-0">
         <h1 className="text-2xl font-bold wrap-anywhere md:text-3xl">{title}</h1>
         {subtitle}

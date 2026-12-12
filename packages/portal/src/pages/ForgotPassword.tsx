@@ -6,12 +6,16 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthLayout } from '@/components/AuthLayout';
 import { api } from '@/lib/api';
 import { rateLimitedMessage } from '@/lib/error-message';
 import { useRecaptchaToken } from '@/hooks/use-recaptcha-token';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 export function ForgotPassword(): React.JSX.Element {
   const { t } = useTranslation();
@@ -56,12 +60,13 @@ export function ForgotPassword(): React.JSX.Element {
 
   return (
     <AuthLayout>
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.forgotPasswordTitle')}</h2>
-        <p className="text-sm text-muted-foreground">{t('auth.forgotPasswordSubtitle')}</p>
-        {sent && <p className="text-sm text-success">{t('auth.resetLinkSent')}</p>}
-        {error != null && <p className="text-sm text-destructive">{error}</p>}
-      </CardHeader>
+      <AuthCardHeader
+        title={t('auth.forgotPasswordTitle')}
+        subtitle={t('auth.forgotPasswordSubtitle')}
+      >
+        {sent && <StatusMessage tone="success">{t('auth.resetLinkSent')}</StatusMessage>}
+        {error != null && <FieldError>{error}</FieldError>}
+      </AuthCardHeader>
       <CardContent>
         <form
           onSubmit={(e) => {
@@ -70,10 +75,11 @@ export function ForgotPassword(): React.JSX.Element {
           noValidate
           className="space-y-4"
         >
-          <div className="space-y-2">
-            <label htmlFor="email" className="block text-sm font-medium leading-6">
-              {t('auth.email')}
-            </label>
+          <FormField
+            id="email"
+            label={t('auth.email')}
+            error={hasSubmitted && validationErrors.email}
+          >
             <Input
               id="email"
               type="email"
@@ -83,20 +89,16 @@ export function ForgotPassword(): React.JSX.Element {
               onChange={(e) => {
                 setEmail(e.target.value);
               }}
-              className={hasSubmitted && validationErrors.email ? 'border-destructive' : ''}
             />
-            {hasSubmitted && validationErrors.email && (
-              <p className="text-sm text-destructive">{validationErrors.email}</p>
-            )}
-          </div>
+          </FormField>
           <Button
             type="submit"
             className="relative w-full"
             size="lg"
             disabled={recaptchaConfigPending || loading || sent}
           >
-            <ButtonPendingLabel pending={recaptchaConfigPending}>
-              {loading ? t('auth.sendingResetLink') : t('auth.sendResetLink')}
+            <ButtonPendingLabel pending={recaptchaConfigPending || loading}>
+              {t('auth.sendResetLink')}
             </ButtonPendingLabel>
           </Button>
           <Link

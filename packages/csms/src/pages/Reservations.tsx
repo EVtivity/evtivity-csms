@@ -4,10 +4,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { SearchInput } from '@/components/search-input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { StationIdCombobox } from '@/components/station-id-combobox';
@@ -21,16 +22,16 @@ import {
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { RESERVATION_SORT_KEYS } from '@/components/ReservationsTable';
 import { Link } from 'react-router';
-import { TableSkeleton } from '@/components/TableSkeleton';
 import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { reservationStatusVariant } from '@/lib/status-variants';
+import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
 
 interface Reservation {
   id: string;
@@ -95,18 +96,18 @@ export function Reservations(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('reservations.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('reservations.subtitle')}</p>
-        </div>
-        <CreateButton
-          label={t('reservations.create')}
-          onClick={() => {
-            void navigate('/reservations/new');
-          }}
-        />
-      </div>
+      <ListPageHeader
+        title={t('reservations.title')}
+        subtitle={t('reservations.subtitle')}
+        actions={
+          <CreateButton
+            label={t('reservations.create')}
+            onClick={() => {
+              void navigate('/reservations/new');
+            }}
+          />
+        }
+      />
 
       {(() => {
         const searchInput = (
@@ -119,8 +120,7 @@ export function Reservations(): React.JSX.Element {
         );
         const filters = (
           <>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('sites.title')}</Label>
+            <FormField id="field-sites-title" label={t('sites.title')} as="custom">
               <SiteCombobox
                 aria-label={t('sites.title')}
                 value={siteFilter}
@@ -131,9 +131,8 @@ export function Reservations(): React.JSX.Element {
                   setPage(1);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('stations.title')}</Label>
+            </FormField>
+            <FormField id="field-stations-title" label={t('stations.title')} as="custom">
               <StationIdCombobox
                 aria-label={t('stations.title')}
                 value={stationFilter}
@@ -144,9 +143,8 @@ export function Reservations(): React.JSX.Element {
                   setPage(1);
                 }}
               />
-            </div>
-            <div className="space-y-2">
-              <Label className="leading-6">{t('common.status')}</Label>
+            </FormField>
+            <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
                 value={statusFilter}
@@ -163,7 +161,7 @@ export function Reservations(): React.JSX.Element {
                 <option value="cancelled">{t('reservations.cancelled')}</option>
                 <option value="expired">{t('reservations.expired')}</option>
               </Select>
-            </div>
+            </FormField>
           </>
         );
         const activeFilterCount =
@@ -173,29 +171,19 @@ export function Reservations(): React.JSX.Element {
         return (
           <Card>
             <CardContent className="p-4">
-              <div className="flex items-center gap-2 md:hidden">
-                <div className="flex-1">{searchInput}</div>
-                <FilterPopover
-                  activeCount={activeFilterCount}
-                  onClearAll={() => {
-                    setSiteFilter('');
-                    setStationFilter('');
-                    setStatusFilter('');
-                    setPage(1);
-                  }}
-                >
-                  {filters}
-                </FilterPopover>
-              </div>
-              <div className="hidden items-end gap-4 md:flex">
-                <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-                  <div className="space-y-2">
-                    <Label className="leading-6">{t('reservations.search')}</Label>
-                    {searchInput}
-                  </div>
-                  {filters}
-                </div>
-              </div>
+              <ListFilterBar
+                search={searchInput}
+                searchLabel={t('reservations.search')}
+                filters={filters}
+                activeCount={activeFilterCount}
+                onClearAll={() => {
+                  setSiteFilter('');
+                  setStationFilter('');
+                  setStatusFilter('');
+                  setPage(1);
+                }}
+                gridClassName="md:grid-cols-2 lg:grid-cols-4"
+              />
             </CardContent>
           </Card>
         );
@@ -232,11 +220,9 @@ export function Reservations(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={8}>
-                    <TableSkeleton columns={8} rows={5} />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <LoadingState />
+                </TableStateRow>
               )}
               {reservations?.map((r) => (
                 <TableRow
@@ -312,11 +298,9 @@ export function Reservations(): React.JSX.Element {
                 </TableRow>
               ))}
               {reservations?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    {t('reservations.noReservations')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <EmptyState>{t('reservations.noReservations')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>

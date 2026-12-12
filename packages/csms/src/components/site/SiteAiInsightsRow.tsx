@@ -21,6 +21,7 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
+import { DescriptionItem } from '@/components/ui/description-list';
 
 export interface SiteAiInsightsState {
   aiInsightsSuppressed?: boolean;
@@ -78,69 +79,70 @@ export function SiteAiInsightsRow({
   });
 
   return (
-    <div data-testid="site-ai-insights">
-      <dt className="text-muted-foreground">{t('sites.aiInsights.label')}</dt>
-      <dd className="space-y-1 font-medium">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant={off ? 'secondary' : suppressed ? 'warning' : 'success'}
-            data-testid="site-ai-insights-badge"
+    <DescriptionItem
+      label={t('sites.aiInsights.label')}
+      testId="site-ai-insights"
+      valueClassName="space-y-1"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge
+          variant={off ? 'secondary' : suppressed ? 'warning' : 'success'}
+          data-testid="site-ai-insights-badge"
+        >
+          {off
+            ? t('aiInsights.scopeStatus.off')
+            : suppressed
+              ? t('sites.aiInsights.suppressed')
+              : t('sites.aiInsights.inScope')}
+        </Badge>
+        {canWrite && !operatorSuppressed && !off && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setSuppressOpen(true);
+            }}
           >
-            {off
-              ? t('aiInsights.scopeStatus.off')
-              : suppressed
-                ? t('sites.aiInsights.suppressed')
-                : t('sites.aiInsights.inScope')}
-          </Badge>
-          {canWrite && !operatorSuppressed && !off && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSuppressOpen(true);
-              }}
-            >
-              {t('sites.aiInsights.suppress')}
-            </Button>
-          )}
-          {canWrite && operatorSuppressed && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setResumeOpen(true);
-              }}
-            >
-              {t('sites.aiInsights.resume')}
-            </Button>
-          )}
-        </div>
-        {off && site.aiInsightsScope != null && (
-          <AiInsightsScopeNote scope={site.aiInsightsScope} data-testid="site-ai-insights-scope" />
+            {t('sites.aiInsights.suppress')}
+          </Button>
         )}
-        {operatorSuppressed && (
-          <p
-            className="text-sm font-normal text-muted-foreground"
-            data-testid="site-ai-insights-detail"
+        {canWrite && operatorSuppressed && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setResumeOpen(true);
+            }}
           >
-            {site.aiInsightsSuppressedUntil != null
-              ? t('sites.aiInsights.until', {
-                  date: formatDateTime(site.aiInsightsSuppressedUntil, timezone),
-                })
-              : t('sites.aiInsights.untilResumed')}
-            {' · '}
-            {t('sites.aiInsights.by', {
-              name: site.aiInsightsSuppressedByName ?? t('common.na'),
-              reason: site.aiInsightsSuppressedReason ?? '',
-            })}
-          </p>
+            {t('sites.aiInsights.resume')}
+          </Button>
         )}
-        {byMaintenance && (
-          <p className="text-sm font-normal text-muted-foreground">
-            {t('sites.aiInsights.maintenance')}
-          </p>
-        )}
-      </dd>
+      </div>
+      {off && site.aiInsightsScope != null && (
+        <AiInsightsScopeNote scope={site.aiInsightsScope} data-testid="site-ai-insights-scope" />
+      )}
+      {operatorSuppressed && (
+        <p
+          className="text-sm font-normal text-muted-foreground"
+          data-testid="site-ai-insights-detail"
+        >
+          {site.aiInsightsSuppressedUntil != null
+            ? t('sites.aiInsights.until', {
+                date: formatDateTime(site.aiInsightsSuppressedUntil, timezone),
+              })
+            : t('sites.aiInsights.untilResumed')}
+          {' · '}
+          {t('sites.aiInsights.by', {
+            name: site.aiInsightsSuppressedByName ?? t('common.na'),
+            reason: site.aiInsightsSuppressedReason ?? '',
+          })}
+        </p>
+      )}
+      {byMaintenance && (
+        <p className="text-sm font-normal text-muted-foreground">
+          {t('sites.aiInsights.maintenance')}
+        </p>
+      )}
 
       <AiInsightsSuppressDialog
         target="site"
@@ -162,6 +164,6 @@ export function SiteAiInsightsRow({
           return false;
         }}
       />
-    </div>
+    </DescriptionItem>
   );
 }

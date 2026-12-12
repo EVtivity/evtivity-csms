@@ -9,7 +9,9 @@ import {
   computeNextRunAtInTz,
   operatorReportLanguage,
   renderReport,
+  reportCoversAllSites,
   reportRequiredPermissions,
+  reportSchedulable,
   sweepStaleReports,
 } from '@evtivity/services/report.service';
 import {
@@ -47,14 +49,26 @@ async function runOneSchedule(
   log: Logger,
 ): Promise<void> {
   try {
+    // An on-demand type (the invoice PDF ZIP) never runs on a schedule, even from a row
+    // written past the create and edit checks.
+    if (!reportSchedulable(schedule.reportType)) {
+      log.warn(
+        { scheduleId: schedule.id, reportType: schedule.reportType },
+        'Scheduled report skipped, its type runs on demand only',
+      );
+      await advanceSchedule(schedule, null);
+      return;
+    }
     // A schedule runs with its creator's access: no run (and no email) for a
     // missing or deactivated creator, or one without reports:read or the
     // report type's own permissions (payments:read for revenue, drivers:read
-    // for driver activity). The next run moves on, so the schedule resumes once
+    // for driver activity), or whose role excludes the type (a Finance Manager and a
+    // station data report). The next run moves on, so the schedule resumes once
     // the creator has access again.
     const skipReason = await scheduleSkipReason(
       schedule.createdById,
       reportRequiredPermissions(schedule.reportType),
+      schedule.reportType,
     );
     if (skipReason != null || schedule.createdById == null) {
       log.warn(
@@ -78,6 +92,15 @@ async function runOneSchedule(
     // The run covers the schedule's sites narrowed to its creator's current
     // sites; the report row stores that scope.
     const siteScope = await scheduleRunScope(schedule.siteScope, schedule.createdById);
+    // A finance report holds company-wide money: its creator must still reach every site.
+    if (reportCoversAllSites(schedule.reportType) && siteScope != null) {
+      log.warn(
+        { scheduleId: schedule.id, createdById: schedule.createdById },
+        'Scheduled finance report skipped, its creator no longer has access to every site',
+      );
+      await advanceSchedule(schedule, null);
+      return;
+    }
     const reportId = await queueReport(
       {
         name: schedule.name,

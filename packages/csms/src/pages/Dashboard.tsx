@@ -1,12 +1,18 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Children, Fragment, isValidElement, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { ArrowUp, ArrowDown, ArrowRight, ChevronDown } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
+import { Card } from '@/components/ui/card';
+import { ErrorState } from '@/components/ui/content-state';
+import { DisclosureButton } from '@/components/ui/disclosure-button';
+import { ListPageHeader } from '@/components/ui/list-page-header';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { StatTile } from '@/components/ui/stat-tile';
+import { StatusDot } from '@/components/ui/status-dot';
+import { Tooltip } from '@/components/ui/tooltip';
+import { ChartCard } from '@/components/charts/ChartCard';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api } from '@/lib/api';
 import { useAuth, useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
@@ -25,7 +31,7 @@ import { ScrollSnapRow } from '@/components/ui/scroll-snap-row';
 import type { Session, SessionSortKey } from '@/components/SessionsTable';
 import { useUserTimezone } from '@/lib/timezone';
 import { PaymentBreakdownChart } from '@/components/charts/PaymentBreakdownChart';
-import { LoadErrorRetry, queryState, type QueryState } from '@/components/charts/ChartBody';
+import { queryState, type QueryState } from '@/components/charts/ChartBody';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useDateRange } from '@/hooks/useDateRange';
 import { localDateString } from '@/lib/date-range';
@@ -40,8 +46,8 @@ import { SiteLayoutWidget } from '@/components/dashboard/SiteLayoutWidget';
 import { LoadManagementWidget } from '@/components/dashboard/LoadManagementWidget';
 import { FleetInvoicesWidget } from '@/components/dashboard/FleetInvoicesWidget';
 import { FleetChargingSessionsWidget } from '@/components/dashboard/FleetChargingSessionsWidget';
+import { FinanceSection } from '@/components/dashboard/FinanceSection';
 import { FleetCombobox, type FleetSelection } from '@/components/fleet-combobox';
-import { Label } from '@/components/ui/label';
 import { useFleetDashboard } from '@/hooks/use-fleet-dashboard';
 import {
   DashboardCustomizeBar,
@@ -74,7 +80,8 @@ import {
   uiLocale,
 } from '@/lib/formatting';
 import { formatUnitPrice } from '@evtivity/lib/currency';
-import { parseValue, formatParsedValue } from '@/lib/animated-value';
+import { StatCard, StatGrid, useAnimatedValue } from '@/components/dashboard/StatCard';
+import { FormField } from '@/components/ui/form-field';
 
 interface DashboardStats {
   totalStations: number;
@@ -94,124 +101,6 @@ interface DashboardStats {
 
 interface TrendDay extends SnapshotData {
   date: string;
-}
-
-/**
- * A stat value stays on one line (value and unit are joined by a no-break space), so its size
- * follows the card, not the viewport: the card content is a size container. Six cards per row
- * (xl) leave about 99 px of content at 1280 px and 114 px at 1366 px, where "359.6 MWh" needs
- * 91 px at text-base, 102 px at text-lg and 136 px at text-2xl.
- */
-const STAT_VALUE_CLASS =
-  'text-base @min-[6.5rem]:text-lg @min-[9rem]:text-2xl font-bold whitespace-nowrap';
-
-/** The most columns a stat row may use from each breakpoint up: values need room. */
-const STAT_GRID_MAX_COLUMNS = [
-  ['', 2],
-  ['md:', 3],
-  ['lg:', 4],
-  ['xl:', 6],
-] as const;
-
-/** Full class names, so Tailwind finds every one in the source. */
-const GRID_COLS: Record<string, Record<number, string>> = {
-  '': { 1: 'grid-cols-1', 2: 'grid-cols-2' },
-  'md:': { 1: 'md:grid-cols-1', 2: 'md:grid-cols-2', 3: 'md:grid-cols-3' },
-  'lg:': { 1: 'lg:grid-cols-1', 2: 'lg:grid-cols-2', 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4' },
-  'xl:': {
-    1: 'xl:grid-cols-1',
-    2: 'xl:grid-cols-2',
-    3: 'xl:grid-cols-3',
-    4: 'xl:grid-cols-4',
-    5: 'xl:grid-cols-5',
-    6: 'xl:grid-cols-6',
-  },
-};
-
-/** Full class names of the last card's span, so Tailwind finds every one in the source. */
-const LAST_SPAN: Record<string, Record<number, string>> = {
-  '': { 1: '[&>*:last-child]:col-span-1', 2: '[&>*:last-child]:col-span-2' },
-  'md:': {
-    1: 'md:[&>*:last-child]:col-span-1',
-    2: 'md:[&>*:last-child]:col-span-2',
-    3: 'md:[&>*:last-child]:col-span-3',
-  },
-  'lg:': {
-    1: 'lg:[&>*:last-child]:col-span-1',
-    2: 'lg:[&>*:last-child]:col-span-2',
-    3: 'lg:[&>*:last-child]:col-span-3',
-    4: 'lg:[&>*:last-child]:col-span-4',
-  },
-  'xl:': {
-    1: 'xl:[&>*:last-child]:col-span-1',
-    2: 'xl:[&>*:last-child]:col-span-2',
-    3: 'xl:[&>*:last-child]:col-span-3',
-    4: 'xl:[&>*:last-child]:col-span-4',
-    5: 'xl:[&>*:last-child]:col-span-5',
-    6: 'xl:[&>*:last-child]:col-span-6',
-  },
-};
-
-/**
- * The columns of a stat row at each breakpoint. From md up: the most that
- * divide the card count, so every row is full. On phones: two columns side by
- * side, 50/50 (one for a single card). A count with no divisor that fits (5 or
- * 7 cards from md) takes the most columns that fit instead, and the last card
- * spans the rest of its row (`statGridLastSpans`, as an odd last card does on
- * phones), so no row ends with an empty cell and the cards never fall back to
- * one full-width column (owner decision 2026-11-13).
- */
-export function statGridColumns(count: number): number[] {
-  const n = Math.max(1, count);
-  return STAT_GRID_MAX_COLUMNS.map(([prefix, max]) => {
-    const fit = Math.min(max, n);
-    if (prefix === '') return fit;
-    let cols = fit;
-    while (n % cols !== 0) cols -= 1;
-    return cols > 1 ? cols : fit;
-  });
-}
-
-/** The columns the last card of a stat row spans at each breakpoint (1: its own cell). */
-export function statGridLastSpans(count: number): number[] {
-  const n = Math.max(1, count);
-  return statGridColumns(n).map((cols) => {
-    const rest = n % cols;
-    return rest === 0 ? 1 : cols - rest + 1;
-  });
-}
-
-/** Grid classes of a stat row by its card count (`statGridColumns`, `statGridLastSpans`). */
-export function statGridClass(count: number): string {
-  const classes = ['grid', 'gap-4'];
-  let previous = 0;
-  statGridColumns(count).forEach((cols, i) => {
-    const prefix = STAT_GRID_MAX_COLUMNS[i]?.[0] ?? '';
-    if (cols !== previous) classes.push(GRID_COLS[prefix]?.[cols] ?? '');
-    previous = cols;
-  });
-  let previousSpan = 1;
-  statGridLastSpans(count).forEach((span, i) => {
-    const prefix = STAT_GRID_MAX_COLUMNS[i]?.[0] ?? '';
-    if (span !== previousSpan) classes.push(LAST_SPAN[prefix]?.[span] ?? '');
-    previousSpan = span;
-  });
-  return classes.join(' ');
-}
-
-/** The cards a row renders: a fragment around some of them counts each card, not one. */
-export function statCardCount(children: React.ReactNode): number {
-  return Children.toArray(children).reduce<number>((count, child) => {
-    if (isValidElement<{ children?: React.ReactNode }>(child) && child.type === Fragment) {
-      return count + statCardCount(child.props.children);
-    }
-    return count + 1;
-  }, 0);
-}
-
-/** A row of stat cards laid out by `statGridClass` (every dashboard stat row). */
-function StatGrid({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className={statGridClass(statCardCount(children))}>{children}</div>;
 }
 
 type DashboardMode = 'live' | 'historical' | 'trend';
@@ -315,139 +204,6 @@ interface CarbonStats {
 /** The uptime card covers the last 30 days, as its label says. */
 const UPTIME_DAYS = 30;
 
-function useAnimatedValue(value: string | number): string {
-  const { i18n } = useTranslation();
-  const parsed = parseValue(value, i18n.language);
-  const { num } = parsed;
-  const [display, setDisplay] = useState(num);
-  const prevRef = useRef(num);
-  const rafRef = useRef<number>(0);
-
-  useEffect(() => {
-    const from = prevRef.current;
-    const to = num;
-    prevRef.current = to;
-
-    if (from === to) return;
-
-    const duration = 400;
-    const start = performance.now();
-
-    function tick(now: number): void {
-      const elapsed = now - start;
-      const progress = Math.min(elapsed / duration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setDisplay(from + (to - from) * eased);
-      if (progress < 1) {
-        rafRef.current = requestAnimationFrame(tick);
-      }
-    }
-
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafRef.current);
-    };
-  }, [num]);
-
-  return formatParsedValue(parsed, display, i18n.language);
-}
-
-function StatCard({
-  title,
-  value,
-  info,
-  dayDelta,
-  deltaLabel,
-  positiveIsGood = true,
-  extra,
-  state,
-  valueClassName,
-}: {
-  title: string;
-  value: string | number;
-  info?: string;
-  dayDelta?: number | null | undefined;
-  deltaLabel?: string | undefined;
-  positiveIsGood?: boolean | undefined;
-  extra?: React.ReactNode;
-  /** The query behind the value: its loading mark or load error replace the value. */
-  state?: QueryState | undefined;
-  valueClassName?: string | undefined;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  const animated = useAnimatedValue(value);
-
-  const delta = dayDelta ?? null;
-  const isPositive = delta != null && delta > 0;
-  const isNegative = delta != null && delta < 0;
-  const isZero = delta != null && delta === 0;
-  const isGood = positiveIsGood ? isPositive : isNegative;
-  const isBad = positiveIsGood ? isNegative : isPositive;
-
-  const range = deltaLabel ?? '';
-  const tooltipText =
-    delta != null
-      ? isZero
-        ? t('dashboard.deltaNoChange', { range })
-        : t('dashboard.deltaChange', {
-            value: `${isPositive ? '+' : ''}${formatNumberUpTo(delta, 1)}`,
-            range,
-          })
-      : null;
-
-  return (
-    <Card>
-      <CardHeader variant="stat">
-        <CardTitle variant="stat">
-          {title}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="@container">
-        {state?.isLoading === true ? (
-          <LoadingLogo size="inline" />
-        ) : state?.isError === true ? (
-          <LoadErrorRetry onRetry={state.onRetry} />
-        ) : (
-          <>
-            {/* The trend arrow wraps below the value when the card is too narrow. */}
-            <div className={`${STAT_VALUE_CLASS} flex flex-wrap items-center gap-x-2`}>
-              <span className={valueClassName}>{animated}</span>
-              {delta != null && tooltipText != null && (
-                <InfoTooltip
-                  content={<div className="whitespace-nowrap">{tooltipText}</div>}
-                  showOnMobile
-                >
-                  <span
-                    className={`inline-flex items-center cursor-default ${
-                      isZero
-                        ? 'text-muted-foreground'
-                        : isGood
-                          ? 'text-success'
-                          : isBad
-                            ? 'text-destructive'
-                            : 'text-muted-foreground'
-                    }`}
-                  >
-                    {isPositive ? (
-                      <ArrowUp className="h-4 w-4" />
-                    ) : isNegative ? (
-                      <ArrowDown className="h-4 w-4" />
-                    ) : (
-                      <ArrowRight className="h-4 w-4" />
-                    )}
-                  </span>
-                </InfoTooltip>
-              )}
-            </div>
-            {extra != null && <div className="mt-1.5">{extra}</div>}
-          </>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
 function TrendStatCard({
   title,
   value,
@@ -475,44 +231,31 @@ function TrendStatCard({
   const isBad = positiveIsGood ? isNegative : isPositive;
 
   return (
-    <Card>
-      <CardHeader variant="stat">
-        <CardTitle variant="stat">
-          {title}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="@container space-y-2">
-        <div className={STAT_VALUE_CLASS}>{animated}</div>
-        <Sparkline
-          data={[...data].reverse()}
-          strokeColor={
-            isGood
-              ? 'hsl(var(--success))'
-              : isBad
-                ? 'hsl(var(--destructive))'
-                : 'hsl(var(--primary))'
-          }
-          fillColor={
-            isGood
-              ? 'hsl(var(--success) / 0.1)'
-              : isBad
-                ? 'hsl(var(--destructive) / 0.1)'
-                : 'hsl(var(--primary) / 0.1)'
-          }
-        />
-        {data.length >= 2 && (
-          <div
-            className={`text-xs font-medium ${
-              isGood ? 'text-success' : isBad ? 'text-destructive' : 'text-muted-foreground'
-            }`}
-          >
-            {delta > 0 ? '+' : ''}
-            {formatNumberUpTo(delta, 1)}%
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <StatTile label={title} value={animated} info={info}>
+      <Sparkline
+        data={[...data].reverse()}
+        strokeColor={
+          isGood ? 'hsl(var(--success))' : isBad ? 'hsl(var(--destructive))' : 'hsl(var(--primary))'
+        }
+        fillColor={
+          isGood
+            ? 'hsl(var(--success) / 0.1)'
+            : isBad
+              ? 'hsl(var(--destructive) / 0.1)'
+              : 'hsl(var(--primary) / 0.1)'
+        }
+      />
+      {data.length >= 2 && (
+        <div
+          className={`text-xs font-medium ${
+            isGood ? 'text-success' : isBad ? 'text-destructive' : 'text-muted-foreground'
+          }`}
+        >
+          {delta > 0 ? '+' : ''}
+          {formatNumberUpTo(delta, 1)}%
+        </div>
+      )}
+    </StatTile>
   );
 }
 
@@ -527,9 +270,7 @@ function NoDataOverlay({
     <div className="relative">
       <div className="pointer-events-none select-none blur-xs opacity-50">{children}</div>
       <div className="absolute inset-0 flex items-center justify-center">
-        <div className="rounded-lg bg-card border border-border px-6 py-3 shadow-xs text-sm text-muted-foreground">
-          {message}
-        </div>
+        <Card className="px-6 py-3 text-sm text-muted-foreground">{message}</Card>
       </div>
     </div>
   );
@@ -575,48 +316,46 @@ function ModeToggle({
   }, [pickerOpen]);
 
   return (
-    <div ref={containerRef} className="relative inline-flex">
-      <div className="inline-flex rounded-md border border-border">
-        {(['live', 'trend', 'historical'] as const).map((m) => (
-          <button
-            key={m}
-            onClick={() => {
-              onModeChange(m);
-              // Entering historical opens the picker; clicking it again toggles.
-              if (m === 'historical') {
-                setPickerOpen((open) => (mode === 'historical' ? !open : true));
-              } else {
-                setPickerOpen(false);
-              }
-            }}
-            className={`h-10 px-3 text-sm font-medium transition-colors first:rounded-l-md last:rounded-r-md ${
-              mode === m
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-background text-muted-foreground hover:bg-muted'
-            }`}
-          >
-            {m === 'live' && (
+    <div ref={containerRef} className="relative inline-flex flex-wrap items-center gap-2">
+      <SegmentedControl
+        aria-label={t('dashboard.title')}
+        value={mode}
+        onValueChange={(m) => {
+          onModeChange(m);
+          // Entering historical opens the date range picker.
+          setPickerOpen(m === 'historical');
+        }}
+        options={[
+          {
+            value: 'live',
+            label: (
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-success animate-pulse" />
+                <StatusDot tone="success" ping />
                 {t('dashboard.live')}
               </span>
-            )}
-            {m === 'historical' && (
-              <span className="inline-flex items-center gap-1.5">
-                {t('dashboard.historical')}
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${
-                    mode === 'historical' && pickerOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </span>
-            )}
-            {m === 'trend' && t('dashboard.trend')}
-          </button>
-        ))}
-      </div>
+            ),
+          },
+          { value: 'trend', label: t('dashboard.trend') },
+          { value: 'historical', label: t('dashboard.historical') },
+        ]}
+      />
+      {mode === 'historical' && (
+        <DisclosureButton
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          controls="dashboard-historical-range"
+          chevron="end"
+          variant="outline"
+          size="default"
+        >
+          {t('dashboard.dateRange')}
+        </DisclosureButton>
+      )}
       {mode === 'historical' && pickerOpen && (
-        <div className="absolute right-0 top-full z-20 mt-2 w-[calc(100vw-2rem)] max-w-sm rounded-md border border-border bg-popover p-3 shadow-md animate-slide-in-from-top sm:w-auto sm:max-w-none">
+        <div
+          id="dashboard-historical-range"
+          className="absolute right-0 top-full z-20 mt-2 w-[calc(100vw-2rem)] max-w-sm rounded-md border border-border bg-popover p-3 shadow-md animate-slide-in-from-top sm:w-auto sm:max-w-none"
+        >
           <DateRangeControl
             days={range.days}
             from={range.customFrom}
@@ -692,7 +431,10 @@ function DashboardBody({
   const isChartShown = (id: string): boolean =>
     mode === 'live' &&
     dashboardLayout.layout?.charts.some((c) => c.id === id && !c.hidden) === true;
+  // The fleet charts need fleets:read only, as their summary route does.
   const operatorFleetCharts = fleetView && !isFleetUser;
+  const showFinance = useShowFinance();
+  const chartsAvailable = useChartsAvailable();
   const fleetEnergyRange = useDateRange();
   const fleetSessionsRange = useDateRange();
   const fleetCostRange = useDateRange();
@@ -962,11 +704,9 @@ function DashboardBody({
     blocked: stats?.onboardingStatusCounts['blocked'] ?? 0,
   };
   const stationsNote =
-    notAccepted.pending + notAccepted.blocked > 0 ? (
-      <p className="text-xs text-muted-foreground">
-        {t('dashboard.stationsNotAccepted', notAccepted)}
-      </p>
-    ) : undefined;
+    notAccepted.pending + notAccepted.blocked > 0
+      ? t('dashboard.stationsNotAccepted', notAccepted)
+      : undefined;
 
   /** The fleet picker the fleet cards and charts share. */
   function fleetControls(): React.JSX.Element {
@@ -974,10 +714,13 @@ function DashboardBody({
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <h2 className="text-lg font-semibold">{t('dashboard.fleet.title')}</h2>
         <div className="flex flex-col items-start gap-3 sm:flex-row">
-          <div className="grid w-full gap-2 sm:w-72">
-            <Label htmlFor="dashboard-fleet">{t('dashboard.fleet.picker')}</Label>
+          <FormField
+            id="dashboard-fleet"
+            label={t('dashboard.fleet.picker')}
+            className="w-full sm:w-72"
+          >
             <FleetCombobox id="dashboard-fleet" value={fleetPick} onSelect={setFleetPick} />
-          </div>
+          </FormField>
           <div className="grid gap-2">
             <span className="text-sm font-medium leading-none">{t('dashboard.dateRange')}</span>
             {dateControl(fleetRange)}
@@ -994,9 +737,9 @@ function DashboardBody({
     const energyWh = summary?.energyWh ?? 0;
     // One line under every card, so the row ends level whichever card carries the credit line.
     const cardNote = (text: string): React.JSX.Element => (
-      <p className="truncate text-xs text-muted-foreground" title={text}>
+      <span className="block truncate" title={text}>
         {text}
-      </p>
+      </span>
     );
     const period = t('dashboard.fleet.period', {
       from: formatCalendarDate(fleetRange.effectiveFrom),
@@ -1260,7 +1003,7 @@ function DashboardBody({
         value={formatCo2(carbonStats.data?.totalCo2AvoidedKg ?? 0)}
         info={t('dashboard.co2AvoidedTooltip')}
         state={carbonState}
-        valueClassName="text-success"
+        tone="success"
       />
     );
     const energyCard = (
@@ -1293,14 +1036,17 @@ function DashboardBody({
         state={ocppState}
         extra={
           (ocppHealth.data?.instanceCount ?? 0) > 1 ? (
-            <p
-              className="text-xs text-muted-foreground"
-              title={ocppHealth.data?.instances
-                ?.map((i) => `${i.instanceId}: ${String(i.connectedStations)}`)
-                .join('\n')}
+            <Tooltip
+              content={
+                <span className="whitespace-pre-line">
+                  {ocppHealth.data?.instances
+                    ?.map((i) => `${i.instanceId}: ${String(i.connectedStations)}`)
+                    .join('\n')}
+                </span>
+              }
             >
               {t('dashboard.ocppServers', { count: ocppHealth.data?.instanceCount ?? 0 })}
-            </p>
+            </Tooltip>
           ) : undefined
         }
       />
@@ -1502,7 +1248,7 @@ function DashboardBody({
     empty: string,
   ) {
     if (isLoading) return <LoadingLogo size="inline" />;
-    if (isError) return <LoadErrorRetry onRetry={onRetry} />;
+    if (isError) return <ErrorState onRetry={onRetry} />;
     return empty;
   }
 
@@ -1808,45 +1554,38 @@ function DashboardBody({
       name: t('charts.activeSessions'),
       visible: operatorView && canSeeSessions,
       render: () => (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-1.5">
-              {t('charts.activeSessions')}
-              <InfoTooltip
-                content={<div className="max-w-56">{t('dashboard.info.activeSessionsTable')}</div>}
+        <ChartCard
+          title={t('charts.activeSessions')}
+          info={t('dashboard.info.activeSessionsTable')}
+        >
+          {activeSessions.isError ? (
+            <ErrorState
+              onRetry={() => {
+                void activeSessions.refetch();
+              }}
+            />
+          ) : (
+            <div className="space-y-4">
+              <SessionsTable
+                sessions={activeSessions.data?.data}
+                page={activeSessionsPage}
+                totalPages={activeSessionsTotalPages}
+                onPageChange={setActiveSessionsPage}
+                timezone={timezone}
+                isLoading={activeSessions.isLoading}
+                emptyMessage={t('charts.noActiveSessions')}
+                sort={activeSessionsTableSort}
+                sortKeys={ALL_SESSIONS_SORT_KEYS}
               />
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {activeSessions.isError ? (
-              <LoadErrorRetry
-                onRetry={() => {
-                  void activeSessions.refetch();
-                }}
+              {/* SessionsTable renders no page controls: every caller adds them. */}
+              <Pagination
+                page={activeSessionsPage}
+                totalPages={activeSessionsTotalPages}
+                onPageChange={setActiveSessionsPage}
               />
-            ) : (
-              <div className="space-y-4">
-                <SessionsTable
-                  sessions={activeSessions.data?.data}
-                  page={activeSessionsPage}
-                  totalPages={activeSessionsTotalPages}
-                  onPageChange={setActiveSessionsPage}
-                  timezone={timezone}
-                  isLoading={activeSessions.isLoading}
-                  emptyMessage={t('charts.noActiveSessions')}
-                  sort={activeSessionsTableSort}
-                  sortKeys={ALL_SESSIONS_SORT_KEYS}
-                />
-                {/* SessionsTable renders no page controls: every caller adds them. */}
-                <Pagination
-                  page={activeSessionsPage}
-                  totalPages={activeSessionsTotalPages}
-                  onPageChange={setActiveSessionsPage}
-                />
-              </div>
-            )}
-          </CardContent>
-        </Card>
+            </div>
+          )}
+        </ChartCard>
       ),
     },
     'chart.loadManagement': {
@@ -2006,7 +1745,7 @@ function DashboardBody({
 
   return (
     <>
-      {canSeeMoney && company.isError && <LoadErrorRetry onRetry={company.refetch} />}
+      {canSeeMoney && company.isError && <ErrorState onRetry={company.refetch} />}
       {editing && dashboardLayout.layout != null && (
         <DashboardCustomizeBar
           hidden={hiddenWidgets}
@@ -2019,32 +1758,57 @@ function DashboardBody({
       )}
       {/* Historical and Trend keep the Live cards' height so the charts do not
           jump between modes; both share one grid cell, so the taller one sets it. */}
-      <div className="grid">
-        {mode !== 'live' && (
-          <div
-            className="invisible col-start-1 row-start-1 hidden space-y-4 lg:block"
-            aria-hidden="true"
-          >
-            {renderLiveStatCards()}
+      {chartsAvailable && (
+        <div className="grid">
+          {mode !== 'live' && (
+            <div
+              className="invisible col-start-1 row-start-1 hidden space-y-4 lg:block"
+              aria-hidden="true"
+            >
+              {renderLiveStatCards()}
+            </div>
+          )}
+          <div className="col-start-1 row-start-1 space-y-4">
+            {mode === 'live' && renderLiveStatCards()}
+            {mode === 'historical' && renderHistoricalStatCards()}
+            {mode === 'trend' && renderTrendStatCards()}
           </div>
-        )}
-        <div className="col-start-1 row-start-1 space-y-4">
-          {mode === 'live' && renderLiveStatCards()}
-          {mode === 'historical' && renderHistoricalStatCards()}
-          {mode === 'trend' && renderTrendStatCards()}
         </div>
-      </div>
+      )}
 
       {/* The feature flags decide whether Active insights shows above the
           charts: render the charts once they answered, so the grid never
           shifts under a chart being moved. */}
-      {layout == null || featureFlags.isLoading ? (
-        <LoadingLogo size="inline" />
-      ) : (
-        renderCharts(layout.charts, chartWidgets, editing)
-      )}
+      {chartsAvailable &&
+        (layout == null || featureFlags.isLoading ? (
+          <LoadingLogo size="inline" />
+        ) : (
+          renderCharts(layout.charts, chartWidgets, editing)
+        ))}
+
+      {mode === 'live' && showFinance && <FinanceSection canReadPayments={canSeeMoney} />}
     </>
   );
+}
+
+/**
+ * Whether the user has charging content (stat cards and layout charts): the
+ * site and company data need dashboard:read, the fleet items fleets:read while
+ * Fleets is on. A user with neither sees the finance cards only.
+ */
+function useChartsAvailable(): boolean {
+  const operatorView = useHasPermission('dashboard:read');
+  const canReadFleets = useHasPermission('fleets:read');
+  const featureFlags = useFeatureFlags();
+  return operatorView || (canReadFleets && featureFlags.flags.fleetEnabled);
+}
+
+/** The finance cards: invoices:read, and every site, as the finance routes need. */
+function useShowFinance(): boolean {
+  const canReadInvoices = useHasPermission('invoices:read');
+  const hasAllSiteAccess = useHasAllSiteAccess();
+  const isFleetUser = useIsFleetUser();
+  return canReadInvoices && hasAllSiteAccess && !isFleetUser;
 }
 
 export function Dashboard(): React.JSX.Element {
@@ -2052,31 +1816,34 @@ export function Dashboard(): React.JSX.Element {
   useUpdateCheck();
   // Historical and Trend read the site snapshots: dashboard:read only.
   const operatorView = useHasPermission('dashboard:read');
+  const chartsAvailable = useChartsAvailable();
   const [mode, setMode] = useState<DashboardMode>('live');
   const [editing, setEditing] = useState(false);
   const historical = useDateRange();
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <h1 className="text-2xl md:text-3xl font-bold">{t('dashboard.title')}</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === 'live' && (
-            <DashboardCustomizeButton editing={editing} onEditingChange={setEditing} />
-          )}
-          {operatorView && (
-            <ModeToggle
-              mode={mode}
-              onModeChange={(next) => {
-                setMode(next);
-                // Customizing applies to the Live view only.
-                if (next !== 'live') setEditing(false);
-              }}
-              range={historical}
-            />
-          )}
-        </div>
-      </div>
+      <ListPageHeader
+        title={t('dashboard.title')}
+        actions={
+          <>
+            {mode === 'live' && chartsAvailable && (
+              <DashboardCustomizeButton editing={editing} onEditingChange={setEditing} />
+            )}
+            {operatorView && (
+              <ModeToggle
+                mode={mode}
+                onModeChange={(next) => {
+                  setMode(next);
+                  // Customizing applies to the Live view only.
+                  if (next !== 'live') setEditing(false);
+                }}
+                range={historical}
+              />
+            )}
+          </>
+        }
+      />
       <DashboardBody
         mode={mode}
         editing={mode === 'live' && editing}

@@ -5,14 +5,15 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { DetailPage } from '@/components/ui/detail-page';
+import { FormField } from '@/components/ui/form-field';
+import { SaveError } from '@/components/ui/field-error';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { FLEET_USER_PERMISSIONS, permissionCatalog } from '@evtivity/lib/permissions';
+import { permissionCatalog } from '@evtivity/lib/permissions';
 import { accessScopeForRole } from '@evtivity/lib/user-access-scope';
 import {
   UserAccessField,
@@ -24,6 +25,7 @@ import {
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { roleLabel } from '@/lib/role-label';
 import { PermissionEditor } from '@/components/PermissionEditor';
+import { rolePermissionCeiling } from '@/lib/permission-ceiling';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
@@ -197,10 +199,7 @@ export function UserCreate(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/users" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('users.createUser')}</h1>
-      </div>
+      <DetailPage backTo="/users" title={t('users.createUser')} />
 
       <Card>
         <CardContent className="pt-6">
@@ -213,10 +212,11 @@ export function UserCreate(): React.JSX.Element {
               description={t('avatar.editDescriptionUser')}
               hint={t('avatar.savedWithNewAccount')}
             />
-            <div className="space-y-2">
-              <Label htmlFor="user-email" className="leading-6">
-                {t('common.email')}
-              </Label>
+            <FormField
+              id="user-email"
+              label={t('common.email')}
+              error={hasSubmitted && errors.email}
+            >
               <Input
                 id="user-email"
                 type="email"
@@ -224,50 +224,37 @@ export function UserCreate(): React.JSX.Element {
                 onChange={(e) => {
                   setEmail(e.target.value);
                 }}
-                className={hasSubmitted && errors.email ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.email && (
-                <p className="text-sm text-destructive">{errors.email}</p>
-              )}
-            </div>
+            </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="user-first" className="leading-6">
-                  {t('users.firstName')}
-                </Label>
+              <FormField
+                id="user-first"
+                label={t('users.firstName')}
+                error={hasSubmitted && errors.firstName}
+              >
                 <Input
                   id="user-first"
                   value={firstName}
                   onChange={(e) => {
                     setFirstName(e.target.value);
                   }}
-                  className={hasSubmitted && errors.firstName ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.firstName && (
-                  <p className="text-sm text-destructive">{errors.firstName}</p>
-                )}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="user-last" className="leading-6">
-                  {t('users.lastName')}
-                </Label>
+              </FormField>
+              <FormField
+                id="user-last"
+                label={t('users.lastName')}
+                error={hasSubmitted && errors.lastName}
+              >
                 <Input
                   id="user-last"
                   value={lastName}
                   onChange={(e) => {
                     setLastName(e.target.value);
                   }}
-                  className={hasSubmitted && errors.lastName ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && errors.lastName && (
-                  <p className="text-sm text-destructive">{errors.lastName}</p>
-                )}
-              </div>
+              </FormField>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="user-phone" className="leading-6">
-                {t('users.phone')}
-              </Label>
+            <FormField id="user-phone" label={t('users.phone')}>
               <Input
                 id="user-phone"
                 type="tel"
@@ -277,30 +264,28 @@ export function UserCreate(): React.JSX.Element {
                 }}
                 placeholder={t('users.phonePlaceholder')}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="user-role" className="leading-6">
-                {t('users.role')}
-              </Label>
+            </FormField>
+            <FormField id="user-role" label={t('users.role')} error={hasSubmitted && errors.roleId}>
               <Select
                 id="user-role"
                 value={roleId}
                 onChange={(e) => {
                   setRoleId(e.target.value);
                 }}
-                className={hasSubmitted && errors.roleId ? 'border-destructive' : ''}
               >
                 <option value="">{t('users.selectRole')}</option>
-                {offeredRoles(roles ?? [], canGrantAllSites && fleetEnabled).map((role) => (
+                {offeredRoles(
+                  roles ?? [],
+                  canGrantAllSites && fleetEnabled,
+                  undefined,
+                  canGrantAllSites,
+                ).map((role) => (
                   <option key={role.id} value={role.id}>
                     {roleLabel(role.name, t)}
                   </option>
                 ))}
               </Select>
-              {hasSubmitted && errors.roleId && (
-                <p className="text-sm text-destructive">{errors.roleId}</p>
-              )}
-            </div>
+            </FormField>
             {roleId !== '' && (
               <Card>
                 <CardHeader>
@@ -313,7 +298,10 @@ export function UserCreate(): React.JSX.Element {
                   <PermissionEditor
                     value={selectedPermissions}
                     onChange={setSelectedPermissions}
-                    allowed={fleetManagerRole ? FLEET_USER_PERMISSIONS : undefined}
+                    allowed={rolePermissionCeiling({
+                      fleetUser: fleetManagerRole,
+                      roleName: selectedRoleName,
+                    })}
                   />
                 </CardContent>
               </Card>
@@ -341,11 +329,7 @@ export function UserCreate(): React.JSX.Element {
                 showMissing={hasSubmitted}
               />
             )}
-            {createMutation.isError && (
-              <p className="text-sm text-destructive" role="alert">
-                {getErrorMessage(createMutation.error, t)}
-              </p>
-            )}
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

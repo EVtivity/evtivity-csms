@@ -18,7 +18,7 @@ import { DescriptionItem, DescriptionList } from '@/components/ui/description-li
 import { Pagination } from '@/components/ui/pagination';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
-import { DisabledWithReason } from '@/components/sim/DisabledWithReason';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { simErrorMessage, simKey } from '@/components/sim/sim-connectivity';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';

@@ -5,12 +5,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Columns3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   buildDefaultVisibility,
   type ColumnMeta,
   type ColumnVisibility,
 } from '@/lib/column-visibility';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 
 interface ColumnVisibilityToggleProps {
   tableKey: string;
@@ -81,31 +81,23 @@ export function ColumnVisibilityToggle({
               const id = `colvis-${col.key}`;
               const checked = visibility[col.key] !== false;
               return (
-                <label
+                <CheckboxField
                   key={col.key}
-                  htmlFor={id}
-                  className="flex cursor-pointer items-center gap-2 text-sm"
-                >
-                  <Checkbox
-                    id={id}
-                    checked={checked}
-                    onChange={(e) => {
-                      toggleColumn(col.key, e.target.checked);
-                    }}
-                  />
-                  <span>{t(col.label as never)}</span>
-                </label>
+                  id={id}
+                  label={t(col.label as never)}
+                  labelClassName="font-normal leading-5 cursor-pointer"
+                  checked={checked}
+                  onChange={(e) => {
+                    toggleColumn(col.key, e.target.checked);
+                  }}
+                />
               );
             })}
           </div>
           <div className="mt-3 border-t pt-2">
-            <button
-              type="button"
-              className="text-xs text-link hover:underline"
-              onClick={resetToDefaults}
-            >
+            <Button type="button" variant="link" size="inline" onClick={resetToDefaults}>
               {t('common.reset')}
-            </button>
+            </Button>
           </div>
         </div>
       )}

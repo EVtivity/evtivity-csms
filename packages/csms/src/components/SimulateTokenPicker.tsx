@@ -14,11 +14,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { FormField } from '@/components/ui/form-field';
 
 interface DriverToken {
   id: string;
@@ -50,7 +50,7 @@ export function tokenUsable(token: DriverToken, nowMs: number = Date.now()): boo
  * The driver search beside the Simulate tab ID Token field: pick a driver, then
  * one of its RFID cards to fill the field. The simulator test driver is picked
  * when the dialog opens, until the operator picks or clears another. Shown only
- * to users who may read drivers.
+ * to users who may read drivers and RFID cards.
  */
 export function SimulateTokenPicker({
   onPick,
@@ -59,6 +59,8 @@ export function SimulateTokenPicker({
 }): React.JSX.Element | null {
   const { t } = useTranslation();
   const canReadDrivers = useHasPermission('drivers:read');
+  // The driver's RFID cards come from a token route (tokens:read).
+  const canReadTokens = useHasPermission('tokens:read');
   const [open, setOpen] = useState(false);
   // Undefined until the operator picks or clears a driver: the test driver applies.
   const [picked, setPicked] = useState<PickedDriver | undefined>(undefined);
@@ -81,7 +83,7 @@ export function SimulateTokenPicker({
     enabled: open && driver != null,
   });
 
-  if (!canReadDrivers) return null;
+  if (!canReadDrivers || !canReadTokens) return null;
   return (
     <>
       <Button
@@ -101,10 +103,9 @@ export function SimulateTokenPicker({
           <DialogHeader>
             <DialogTitle>{t('simulate.pickDriverCard')}</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-2">
-            <Label htmlFor="simulate-driver">{t('simulate.driver')}</Label>
+          <FormField id="simulate-driver" label={t('simulate.driver')}>
             <DriverCombobox id="simulate-driver" value={driver} onSelect={setPicked} />
-          </div>
+          </FormField>
           {driver != null && (
             // Only the card list scrolls: the title and the driver search stay in view.
             <DialogBody className="space-y-2" data-testid="simulate-driver-cards">

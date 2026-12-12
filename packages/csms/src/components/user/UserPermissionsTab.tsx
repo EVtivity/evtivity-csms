@@ -10,9 +10,9 @@ import { SaveButton } from '@/components/save-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
 import { PermissionEditor } from '@/components/PermissionEditor';
-import { FLEET_USER_PERMISSIONS } from '@evtivity/lib/permissions';
+import { rolePermissionCeiling } from '@/lib/permission-ceiling';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 import {
   FactorProofField,
   proofRejection,
@@ -28,12 +28,15 @@ export interface UserPermissionsTabProps {
   canEdit: boolean;
   /** A fleet user: only the fleet user permissions are offered. */
   fleetUser?: boolean;
+  /** The user's role: a Finance Manager is offered only the finance allow-list. */
+  roleName?: string | undefined;
 }
 
 export function UserPermissionsTab({
   userId,
   canEdit,
   fleetUser = false,
+  roleName,
 }: UserPermissionsTabProps): React.JSX.Element {
   const { t } = useTranslation();
   const savedToast = useSavedToast();
@@ -118,7 +121,7 @@ export function UserPermissionsTab({
             value={editingPermissions ? editPermissions : userPermissions}
             onChange={setEditPermissions}
             disabled={!editingPermissions}
-            allowed={fleetUser ? FLEET_USER_PERMISSIONS : undefined}
+            allowed={rolePermissionCeiling({ fleetUser, roleName })}
           />
           {needsProof && (
             <FactorProofField
@@ -132,11 +135,7 @@ export function UserPermissionsTab({
               showMissing={proofAsked}
             />
           )}
-          {permissionsMutation.isError && (
-            <p className="text-sm text-destructive" role="alert">
-              {getErrorMessage(permissionsMutation.error, t)}
-            </p>
-          )}
+          {permissionsMutation.isError && <SaveError error={permissionsMutation.error} />}
           {editingPermissions && (
             <div className="flex justify-end gap-2">
               <CancelButton

@@ -1,12 +1,13 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PageHeader } from '@/components/PageHeader';
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { useBackToParent } from '@/hooks/use-back-to-parent';
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bot, Download } from 'lucide-react';
+import { Bot, Download } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -23,6 +24,7 @@ import { AiCaseStatus } from '@/components/support/AiCaseStatus';
 import { isAiAnalyzing } from '@/components/support/driver-ai';
 import type { PortalCaseAi } from '@/components/support/driver-ai';
 import { Pagination } from '@/components/ui/pagination';
+import { FieldError } from '@/components/ui/field-error';
 
 interface Attachment {
   id: number;
@@ -165,7 +167,7 @@ export function SupportCaseDetail(): React.JSX.Element {
   }
 
   if (caseDetail == null) {
-    return <p className="text-sm text-destructive">{t('supportCases.notFound')}</p>;
+    return <FieldError>{t('supportCases.notFound')}</FieldError>;
   }
 
   const ai = caseDetail.ai ?? null;
@@ -177,28 +179,28 @@ export function SupportCaseDetail(): React.JSX.Element {
 
   return (
     <div className="flex flex-col h-[calc(100dvh-8rem)]">
-      {/* Header */}
-      <div className="flex items-center gap-2 pb-3">
-        <Button variant="ghost" size="icon" aria-label={t('common.back')} onClick={backToList}>
-          <ArrowLeft className="h-5 w-5" />
-        </Button>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">{caseDetail.caseNumber}</span>
-            <Badge>{t(`supportCases.statuses.${caseDetail.status}`)}</Badge>
-          </div>
-          <h1 className="text-lg font-bold truncate">{caseDetail.subject}</h1>
-        </div>
-        {!isEnded && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setCloseOpen(true);
-            }}
-          >
-            {t('supportCases.closeCase')}
-          </Button>
-        )}
+      <div className="pb-3">
+        <PageHeader
+          title={caseDetail.subject}
+          subtitle={
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">{caseDetail.caseNumber}</span>
+              <Badge>{t(`supportCases.statuses.${caseDetail.status}`)}</Badge>
+            </div>
+          }
+          onBack={backToList}
+        >
+          {!isEnded && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setCloseOpen(true);
+              }}
+            >
+              {t('supportCases.closeCase')}
+            </Button>
+          )}
+        </PageHeader>
       </div>
       <ConfirmDialog
         open={closeOpen}

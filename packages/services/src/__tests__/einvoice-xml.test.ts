@@ -19,6 +19,16 @@ describe('xml writer', () => {
     expect(escapeXml(`a<b>&"c'\u0001`)).toBe('a&lt;b&gt;&amp;&quot;c&apos;');
   });
 
+  it('keeps every character XML 1.0 allows at the edges of its ranges', () => {
+    const kept = '\t\n\r \uD7FF\uE000\uFFFD\u{10000}\u{1F600}\u{10FFFF}';
+    expect(escapeXml(kept)).toBe(kept);
+  });
+
+  it('drops the control, surrogate and non-character code points XML 1.0 forbids', () => {
+    const lone = String.fromCharCode(0xd800);
+    expect(escapeXml(`a\u0000\u0001\u0008\u000B\u000C\u001F${lone}\uFFFE\uFFFFb`)).toBe('ab');
+  });
+
   it('drops empty optional elements', () => {
     expect(el('a', text('b', null), text('c', '  '))).toBeNull();
     const doc = xmlDocument(el('a', { x: '1&2' }, text('b', 'v'), el('c', text('d', null))));

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { authorize } from '../middleware/rbac.js';
+import { authorizeStationData } from '../middleware/rbac.js';
 import type { JwtPayload } from '../plugins/auth.js';
 import { startAdHocPayment } from '@evtivity/services/ad-hoc-payment.service';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -74,7 +74,7 @@ export function adHocPaymentRoutes(app: FastifyInstance): void {
   app.post(
     '/ad-hoc-payments',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeStationData('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Start a transaction for an authorized ad hoc payment',

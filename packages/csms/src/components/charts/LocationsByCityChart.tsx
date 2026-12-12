@@ -5,12 +5,11 @@ import { useMemo } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { useAuth } from '@/lib/auth';
 import { CHART_COLORS, getGridColor, escapeChartText } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
 import { ChartBody, type QueryState } from './ChartBody';
+import { ChartCard } from '@/components/charts/ChartCard';
 
 interface CityCounts {
   siteCount: number;
@@ -92,18 +91,10 @@ export function LocationsByCityChart({
   );
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-1.5">
-          {t('dashboard.locationsByCity')}
-          {info != null && <InfoTooltip content={<div className="max-w-56">{info}</div>} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ChartBody state={state} isEmpty={rows.length === 0} emptyText={t('dashboard.noLocations')}>
-          <ReactApexChart options={options} series={series} type="bar" height={300} />
-        </ChartBody>
-      </CardContent>
-    </Card>
+    <ChartCard title={t('dashboard.locationsByCity')} info={info}>
+      <ChartBody state={state} isEmpty={rows.length === 0} emptyText={t('dashboard.noLocations')}>
+        <ReactApexChart options={options} series={series} type="bar" height={300} />
+      </ChartBody>
+    </ChartCard>
   );
 }

@@ -6,7 +6,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useToast } from '@/components/ui/toast';
@@ -16,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { submitGuestPaymentDetails, submitSetupDetails } from '@/payments/api';
 import { adyenRefusedMessage } from '@/payments/adyen/config';
 import { refusedMessage } from '@/payments/simulated/cards';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 // `/payments/return`: where the card issuer sends the shopper back after a 3D Secure
 // redirect (plan P10 Part B builds the URL). Card saves come back with
@@ -130,9 +132,7 @@ export function PaymentReturn(): React.JSX.Element {
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4">
       <AuthBranding companyName={companyName} companyLogo={companyLogo} />
       <Card className="w-full max-w-sm">
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">{t('paymentProviders.adyen.return.title')}</h2>
-        </CardHeader>
+        <AuthCardHeader title={t('paymentProviders.adyen.return.title')} />
         <CardContent className="space-y-4">
           {view.kind === 'working' && (
             <>
@@ -143,12 +143,10 @@ export function PaymentReturn(): React.JSX.Element {
             </>
           )}
           {view.kind === 'invalid' && (
-            <p className="text-sm text-destructive">{t('paymentProviders.adyen.return.invalid')}</p>
+            <FieldError>{t('paymentProviders.adyen.return.invalid')}</FieldError>
           )}
           {(view.kind === 'refused' || view.kind === 'failed') && (
-            <p className="text-sm text-destructive" role="alert">
-              {view.message}
-            </p>
+            <SaveError>{view.message}</SaveError>
           )}
           {view.kind === 'failed' && (
             <Button className="w-full" onClick={() => void complete()}>

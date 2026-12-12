@@ -17,6 +17,7 @@ import {
   checkAttachment,
 } from './ai-attachments';
 import type { AttachmentRejection } from './ai-attachments';
+import { FieldError } from '@/components/ui/field-error';
 
 export interface PendingAttachment {
   localId: string;
@@ -215,13 +216,13 @@ export function AttachmentPreviews({
               {att.file.name}
             </p>
             {att.error != null ? (
-              <p className="text-destructive">
+              <FieldError>
                 {att.errorCode != null
                   ? t(`errors.${att.errorCode}`, {
                       defaultValue: t(att.error),
                     })
                   : t(att.error)}
-              </p>
+              </FieldError>
             ) : (
               <p className="text-muted-foreground">{formatFileSize(att.file.size)}</p>
             )}

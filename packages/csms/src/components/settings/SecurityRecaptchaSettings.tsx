@@ -7,16 +7,17 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { SaveButton } from '@/components/save-button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -105,25 +106,15 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
         >
           <p className="text-sm text-muted-foreground">{t('settings.recaptchaDescription')}</p>
 
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label className="leading-6">{t('settings.recaptchaEnabled')}</Label>
-            </div>
-            <ConfirmToggle
-              aria-label={t('settings.recaptchaEnabled')}
-              label={t('settings.recaptchaEnabled')}
-              size="lg"
-              checked={enabled}
-              onCheckedChange={() => {
-                setValues((v) => ({ ...v, enabled: !v.enabled }));
-              }}
-            />
-          </div>
+          <SettingToggleRow
+            label={t('settings.recaptchaEnabled')}
+            checked={enabled}
+            onCheckedChange={() => {
+              setValues((v) => ({ ...v, enabled: !v.enabled }));
+            }}
+          />
 
-          <div className="space-y-2">
-            <Label htmlFor="recaptcha-site-key" className="leading-6">
-              {t('settings.recaptchaSiteKey')}
-            </Label>
+          <FormField id="recaptcha-site-key" label={t('settings.recaptchaSiteKey')}>
             <Input
               id="recaptcha-site-key"
               value={siteKey}
@@ -131,12 +122,13 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
                 setSiteKey(e.target.value);
               }}
             />
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label htmlFor="recaptcha-secret-key" className="leading-6">
-              {t('settings.recaptchaSecretKey')}
-            </Label>
+          <FormField
+            id="recaptcha-secret-key"
+            label={t('settings.recaptchaSecretKey')}
+            help={t('settings.recaptchaSecretHint')}
+          >
             <PasswordInput
               id="recaptcha-secret-key"
               value={secretKey}
@@ -145,24 +137,23 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
               }}
               placeholder={hasSavedSecret ? '••••••••' : undefined}
             />
-            <p className="text-xs text-muted-foreground">{t('settings.recaptchaSecretHint')}</p>
-          </div>
+          </FormField>
 
-          <div className="space-y-2">
-            <Label htmlFor="recaptcha-threshold" className="leading-6">
-              {t('settings.recaptchaThreshold')}
-            </Label>
+          <FormField
+            id="recaptcha-threshold"
+            label={t('settings.recaptchaThreshold')}
+            help={t('settings.recaptchaThresholdHint')}
+          >
             <DecimalInput id="recaptcha-threshold" value={threshold} onChange={setThreshold} />
-            <p className="text-xs text-muted-foreground">{t('settings.recaptchaThresholdHint')}</p>
-          </div>
+          </FormField>
 
           <SaveButton isPending={mutation.isPending} />
 
           {mutation.isSuccess && <SavedMessage>{t('settings.recaptchaSaved')}</SavedMessage>}
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'settings.recaptchaSaveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </CardContent>

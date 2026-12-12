@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/component
 import { Pagination } from '@/components/ui/pagination';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
+import { SectionHeading } from '@/components/ui/section-heading';
 
 /** One part of a session: from its start or a tariff switch to the next one. */
 export interface TimelinePart {
@@ -63,7 +64,7 @@ export function AllocationTimeline({
       .join(' / ');
   return (
     <div className="space-y-2" data-testid="allocation-timeline">
-      <h3 className="text-sm font-semibold">{t('loadManagement.chart.sessionsTitle')}</h3>
+      <SectionHeading title={t('loadManagement.chart.sessionsTitle')} />
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>

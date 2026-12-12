@@ -16,6 +16,7 @@ import {
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { IdText } from '@/components/ui/id-text';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import {
   Table,
   TableBody,
@@ -31,6 +32,7 @@ import { auditEntityRoute } from '@/lib/audit-entity-routes';
 import { auditFieldChanges, auditFieldLabel, isRedactedValue } from '@/lib/audit-diff';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { SectionHeading } from '@/components/ui/section-heading';
 
 interface AuditEntryDialogProps {
   entry: AuditEntry | null;
@@ -112,15 +114,15 @@ function AuditEntryDialogBody({
 
         <DescriptionList>
           <DescriptionItem label={t('audit.action')}>
-            <Badge variant="outline" title={entry.action}>
-              {auditActionLabel(t, entry.action)}
-            </Badge>
+            <Tooltip content={entry.action}>
+              <Badge variant="outline">{auditActionLabel(t, entry.action)}</Badge>
+            </Tooltip>
           </DescriptionItem>
           <DescriptionItem label={t('audit.entityType')}>
             <span className="flex min-w-0 flex-wrap items-center gap-2">
-              <Badge variant="secondary" title={entry.entityType}>
-                {auditEntityLabel(t, entry.entityType)}
-              </Badge>
+              <Tooltip content={entry.entityType}>
+                <Badge variant="secondary">{auditEntityLabel(t, entry.entityType)}</Badge>
+              </Tooltip>
               {deleted && (
                 <span className="text-xs text-muted-foreground" data-testid="audit-entity-deleted">
                   {t('audit.entityDeleted')}
@@ -153,21 +155,23 @@ function AuditEntryDialogBody({
         </DescriptionList>
 
         <div className="min-w-0 space-y-2" data-testid="audit-changes">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">{t('audit.changes')}</h3>
-            {hasBefore && hasAfter && unchangedCount > 0 && (
-              <Button
-                type="button"
-                variant="link"
-                size="inline"
-                onClick={() => {
-                  setShowUnchanged((v) => !v);
-                }}
-              >
-                {showUnchanged ? t('audit.hideUnchanged') : t('audit.showUnchanged')}
-              </Button>
-            )}
-          </div>
+          <SectionHeading
+            title={t('audit.changes')}
+            actions={
+              hasBefore && hasAfter && unchangedCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="inline"
+                  onClick={() => {
+                    setShowUnchanged((v) => !v);
+                  }}
+                >
+                  {showUnchanged ? t('audit.hideUnchanged') : t('audit.showUnchanged')}
+                </Button>
+              ) : undefined
+            }
+          />
           {visible.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="audit-no-changes">
               {t('audit.noChanges')}

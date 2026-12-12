@@ -9,6 +9,7 @@ import type { ApexOptions } from 'apexcharts';
 import { Leaf, Zap, Activity, TreePine } from 'lucide-react';
 import { ExportButton } from '@/components/export-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { StatTile } from '@/components/ui/stat-tile';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import {
   Table,
@@ -18,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { FilterPopover } from '@/components/FilterBar';
+import { ListFilterBar } from '@/components/FilterBar';
 import { api } from '@/lib/api';
 import { SiteCombobox } from '@/components/site-combobox';
 import { API_BASE_URL } from '@/lib/config';
@@ -26,6 +27,7 @@ import { useAuth } from '@/lib/auth';
 import { formatCo2, formatEnergy, formatNumber, uiLocale } from '@/lib/formatting';
 import { CHART_COLORS, getGridColor, phoneAxisResponsive } from '@/lib/chart-theme';
 import { LoadingLogo } from '@/components/loading-logo';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 interface SustainabilityReportData {
   cumulativeTotal: {
@@ -169,26 +171,32 @@ export function SustainabilityTab(): React.JSX.Element {
           <div className="ml-auto">
             <ExportButton label={t('sustainability.exportCsv')} onClick={handleExportCsv} />
           </div>
-          <SiteCombobox
-            aria-label={t('common.filterBySite')}
-            value={siteId}
-            placeholder={t('sessions.allSites')}
-            onChange={(id) => {
-              setSiteId(id);
-            }}
-            className="hidden w-64 md:block"
+          <ListFilterBar
+            layout="inline"
+            filters={
+              <SiteCombobox
+                aria-label={t('common.filterBySite')}
+                value={siteId}
+                placeholder={t('sessions.allSites')}
+                onChange={(id) => {
+                  setSiteId(id);
+                }}
+                className="w-64"
+              />
+            }
+            phoneFilters={
+              <SiteCombobox
+                aria-label={t('common.filterBySite')}
+                value={siteId}
+                placeholder={t('sessions.allSites')}
+                onChange={(id) => {
+                  setSiteId(id);
+                }}
+                className="w-full"
+              />
+            }
+            activeCount={siteId ? 1 : 0}
           />
-          <FilterPopover className="md:hidden" activeCount={siteId ? 1 : 0}>
-            <SiteCombobox
-              aria-label={t('common.filterBySite')}
-              value={siteId}
-              placeholder={t('sessions.allSites')}
-              onChange={(id) => {
-                setSiteId(id);
-              }}
-              className="w-full"
-            />
-          </FilterPopover>
         </CardContent>
       </Card>
 
@@ -197,58 +205,28 @@ export function SustainabilityTab(): React.JSX.Element {
       {report?.cumulativeTotal != null && (
         <>
           <div className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  {t('sustainability.totalCo2Avoided')}
-                </CardTitle>
-                <Leaf className="h-4 w-4 text-success" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-lg sm:text-2xl font-bold text-success">
-                  {formatCo2(report.cumulativeTotal.co2AvoidedKg)}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  {t('dashboard.energyDelivered')}
-                </CardTitle>
-                <Zap className="h-4 w-4 text-link" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-lg sm:text-2xl font-bold">
-                  {formatEnergy(report.cumulativeTotal.energyWh)}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  {t('dashboard.totalSessions')}
-                </CardTitle>
-                <Activity className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-lg sm:text-2xl font-bold">
-                  {formatNumber(report.cumulativeTotal.sessionCount, 0)}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">
-                  {t('sustainability.treesEquivalent')}
-                </CardTitle>
-                <TreePine className="h-4 w-4 text-success" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-lg sm:text-2xl font-bold text-success">
-                  {formatNumber(report.cumulativeTotal.treesEquivalent, 1)}
-                </div>
-              </CardContent>
-            </Card>
+            <StatTile
+              label={t('sustainability.totalCo2Avoided')}
+              icon={<Leaf className="h-4 w-4 text-success" />}
+              value={formatCo2(report.cumulativeTotal.co2AvoidedKg)}
+              tone="success"
+            />
+            <StatTile
+              label={t('dashboard.energyDelivered')}
+              icon={<Zap className="h-4 w-4 text-link" />}
+              value={formatEnergy(report.cumulativeTotal.energyWh)}
+            />
+            <StatTile
+              label={t('dashboard.totalSessions')}
+              icon={<Activity className="h-4 w-4 text-muted-foreground" />}
+              value={formatNumber(report.cumulativeTotal.sessionCount, 0)}
+            />
+            <StatTile
+              label={t('sustainability.treesEquivalent')}
+              icon={<TreePine className="h-4 w-4 text-success" />}
+              value={formatNumber(report.cumulativeTotal.treesEquivalent, 1)}
+              tone="success"
+            />
           </div>
 
           <Card>
@@ -264,9 +242,7 @@ export function SustainabilityTab(): React.JSX.Element {
                   height={300}
                 />
               ) : (
-                <p className="text-sm text-muted-foreground py-8 text-center">
-                  No data for selected period
-                </p>
+                <EmptyState className="py-8">{t('sustainability.noData')}</EmptyState>
               )}
             </CardContent>
           </Card>
@@ -300,11 +276,9 @@ export function SustainabilityTab(): React.JSX.Element {
                       </TableRow>
                     ))}
                     {report.siteBreakdown.length === 0 && (
-                      <TableRow>
-                        <TableCell colSpan={4} className="text-center text-muted-foreground">
-                          No data for selected period
-                        </TableCell>
-                      </TableRow>
+                      <TableStateRow colSpan={4}>
+                        <EmptyState>{t('sustainability.noData')}</EmptyState>
+                      </TableStateRow>
                     )}
                   </TableBody>
                 </Table>

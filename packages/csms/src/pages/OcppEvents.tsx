@@ -4,7 +4,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { EventSettingsLayout } from '@/components/EventSettingsLayout';
 import { api } from '@/lib/api';
@@ -14,6 +13,7 @@ import {
   OCPP_2X_EVENTS,
   OCPP_21_EVENTS,
 } from '@/lib/template-variables';
+import { FormField } from '@/components/ui/form-field';
 
 const CHANNELS = ['email', 'webhook'] as const;
 
@@ -80,12 +80,14 @@ export function OcppEvents(): React.JSX.Element {
         }
 
         return (
-          <div className="space-y-2">
-            <Label htmlFor="ocpp-event-recipient" className="leading-6">
-              {channel === 'webhook'
+          <FormField
+            id="ocpp-event-recipient"
+            label={
+              channel === 'webhook'
                 ? t('notifications.webhookUrlLabel')
-                : t('notifications.recipientLabel')}
-            </Label>
+                : t('notifications.recipientLabel')
+            }
+          >
             <Input
               id="ocpp-event-recipient"
               value={recipient}
@@ -98,7 +100,7 @@ export function OcppEvents(): React.JSX.Element {
                   : t('notifications.recipientPlaceholder')
               }
             />
-          </div>
+          </FormField>
         );
       }}
       isSettingsExtraDirty={({ selectedEvent, channel }) => {

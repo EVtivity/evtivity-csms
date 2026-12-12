@@ -1,14 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Ban, Check, ChevronDown, CircleAlert, Clock, Wrench } from 'lucide-react';
+import { Ban, Check, CircleAlert, Clock, Wrench } from 'lucide-react';
 import type { AiToolStepStatus } from '@evtivity/lib/ai-stream';
-import { Button } from '@/components/ui/button';
+import { Collapsible } from '@/components/ui/collapsible';
 import { Spinner } from '@/components/ui/spinner';
 import { formatNumber } from '@/lib/formatting';
-import { cn } from '@/lib/utils';
 import type { AiToolStepView } from './ai-turn';
 
 function StatusIcon({ status }: { status: AiToolStepStatus }): React.JSX.Element {
@@ -42,71 +40,55 @@ export function ToolSteps({
   defaultOpen = false,
 }: ToolStepsProps): React.JSX.Element | null {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(defaultOpen);
-  const listId = useId();
   if (steps.length === 0) return null;
   const running = steps.some((s) => s.status === 'running');
 
   return (
-    <div
+    <Collapsible
+      size="row-sm"
       className="rounded-md border border-border bg-background/60 text-xs"
+      contentClassName="border-t border-border px-2 py-1.5"
       data-testid="ai-tool-steps"
-    >
-      <Button
-        type="button"
-        variant="ghost"
-        size="row-sm"
-        aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => {
-          setOpen((v) => !v);
-        }}
-      >
-        {running ? (
+      defaultOpen={defaultOpen}
+      icon={
+        running ? (
           <Spinner className="h-3 w-3 text-muted-foreground" />
         ) : (
           <Wrench className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-        )}
-        <span className="flex-1 text-muted-foreground">
-          {t(label)} ({formatNumber(steps.length, 0)})
-        </span>
-        <ChevronDown
-          className={cn('h-3 w-3 text-muted-foreground transition-transform', open && 'rotate-180')}
-          aria-hidden="true"
-        />
-      </Button>
-      {open && (
-        <ol id={listId} className="space-y-1 border-t border-border px-2 py-1.5">
-          {steps.map((step) => (
-            <li key={step.toolCallId} className="flex items-start gap-2">
-              <span className="mt-0.5">
-                <StatusIcon status={step.status} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-mono break-all">{step.name}</span>
-                  <span className="text-muted-foreground">{t(`ai.stepStatus.${step.status}`)}</span>
-                  {step.durationMs != null && (
-                    <span className="text-muted-foreground">
-                      {t('ai.durationMs', { ms: formatNumber(step.durationMs, 0) })}
-                    </span>
-                  )}
-                </div>
-                {step.status === 'refused' ? (
-                  <p className="break-words text-muted-foreground">
-                    {t(`ai.refusedReason.${step.reason ?? 'unavailable'}`)}
-                  </p>
-                ) : (
-                  step.summary != null &&
-                  step.summary !== '' && (
-                    <p className="break-words text-muted-foreground">{step.summary}</p>
-                  )
+        )
+      }
+      title={`${t(label)} (${formatNumber(steps.length, 0)})`}
+    >
+      <ol className="space-y-1">
+        {steps.map((step) => (
+          <li key={step.toolCallId} className="flex items-start gap-2">
+            <span className="mt-0.5">
+              <StatusIcon status={step.status} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-mono break-all">{step.name}</span>
+                <span className="text-muted-foreground">{t(`ai.stepStatus.${step.status}`)}</span>
+                {step.durationMs != null && (
+                  <span className="text-muted-foreground">
+                    {t('ai.durationMs', { ms: formatNumber(step.durationMs, 0) })}
+                  </span>
                 )}
               </div>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
+              {step.status === 'refused' ? (
+                <p className="break-words text-muted-foreground">
+                  {t(`ai.refusedReason.${step.reason ?? 'unavailable'}`)}
+                </p>
+              ) : (
+                step.summary != null &&
+                step.summary !== '' && (
+                  <p className="break-words text-muted-foreground">{step.summary}</p>
+                )
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </Collapsible>
   );
 }

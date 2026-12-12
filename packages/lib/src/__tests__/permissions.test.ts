@@ -14,10 +14,20 @@ import {
   withinFleetUserPermissions,
   fleetUserPermissionsOutside,
   AI_MCP_USE_PERMISSION,
+  FINANCE_DEFAULTS,
+  FINANCE_ALLOWED,
+  financeRolePermissionsOutside,
+  withinFinanceRolePermissions,
+  STATION_DATA_REPORT_TYPES,
+  roleCeilings,
+  ceilingsReachSiteSettings,
+  ceilingsReachStationData,
+  reportTypeWithinCeilings,
 } from '../permissions.js';
 import {
   USER_ACCESS_SCOPES,
   FLEET_MANAGER_ROLE_NAME,
+  FINANCE_ROLE_NAME,
   isUserAccessScope,
 } from '../user-access-scope.js';
 
@@ -102,9 +112,9 @@ describe('hasAnySettingsPermission', () => {
 describe('built-in permission catalog', () => {
   const all = permissionCatalog.all();
 
-  it('holds 45 resources with read and write each', () => {
-    expect(permissionCatalog.groups()).toHaveLength(45);
-    expect(all).toHaveLength(90);
+  it('holds 48 resources with read and write each', () => {
+    expect(permissionCatalog.groups()).toHaveLength(48);
+    expect(all).toHaveLength(96);
     expect(new Set(all).size).toBe(all.length);
   });
 
@@ -141,7 +151,14 @@ describe('built-in permission catalog', () => {
 
   it('gives operator operational access without settings or users:write', () => {
     const operator = permissionCatalog.defaultsFor('operator');
-    expect(operator).toHaveLength(53);
+    expect(operator).toHaveLength(59);
+    // Discussion 80 (D1): operators keep every invoice and credit note capability.
+    for (const p of ['invoices:read', 'invoices:write', 'creditNotes:read', 'creditNotes:write']) {
+      expect(operator).toContain(p);
+    }
+    // D12: the RFID card page moved off drivers:*; operators keep it.
+    expect(operator).toContain('tokens:read');
+    expect(operator).toContain('tokens:write');
     expect(operator).toContain('legalDocuments:read');
     expect(operator).not.toContain('legalDocuments:write');
     expect(operator).toContain('fleetCards:read');
@@ -162,7 +179,7 @@ describe('built-in permission catalog', () => {
     for (const p of operator) expect(permissionCatalog.isKnown(p)).toBe(true);
   });
 
-  it('gives viewer read-only access to every page but AI usage, MCP, security events and the fleet billing and member permissions', () => {
+  it('gives viewer read-only access to every page but AI usage, MCP, security events, credit notes and the fleet billing and member permissions', () => {
     const viewer = permissionCatalog.defaultsFor('viewer');
     const pageReads = permissionCatalog
       .groups()
@@ -174,7 +191,8 @@ describe('built-in permission catalog', () => {
           p !== 'aiMcp:read' &&
           p !== 'securityEvents:read' &&
           p !== 'fleetBilling:read' &&
-          p !== 'fleetMembers:read',
+          p !== 'fleetMembers:read' &&
+          p !== 'creditNotes:read',
       );
     expect([...viewer].sort()).toEqual([...pageReads].sort());
     // A viewer can read AI conversations but not chat (aiAssistant:write).
@@ -189,6 +207,11 @@ describe('built-in permission catalog', () => {
     // Owner decision OD-6: viewers read the legal documents and a driver's acceptances.
     expect(viewer).toContain('legalDocuments:read');
     expect(viewer).not.toContain('legalDocuments:write');
+    // Discussion 80: viewers read invoices and the RFID card page, write nothing.
+    expect(viewer).toContain('invoices:read');
+    expect(viewer).toContain('tokens:read');
+    expect(viewer).not.toContain('creditNotes:read');
+    expect(viewer.some((p) => p.endsWith(':write'))).toBe(false);
   });
 
   it('gives any other role the operator defaults', () => {
@@ -205,10 +228,12 @@ describe('built-in permission catalog', () => {
     permissionCatalog.defaultsFor('operator').push('x:read');
     const [first] = permissionCatalog.groups();
     if (first != null) first.resource = 'changed';
-    expect(permissionCatalog.all()).toHaveLength(90);
-    expect(permissionCatalog.defaultsFor('operator')).toHaveLength(53);
+    expect(permissionCatalog.all()).toHaveLength(96);
+    expect(permissionCatalog.defaultsFor('operator')).toHaveLength(59);
     permissionCatalog.defaultsFor('fleet_manager').push('x:read');
-    expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(9);
+    expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(10);
+    permissionCatalog.defaultsFor('finance_manager').push('x:read');
+    expect(permissionCatalog.defaultsFor('finance_manager')).toHaveLength(13);
     expect(permissionCatalog.groups()[0]?.resource).toBe('dashboard');
   });
 });
@@ -297,11 +322,12 @@ describe('AI roadmap permissions (TC-AI-C-12)', () => {
 });
 
 describe('fleet user permissions', () => {
-  it('lists the ten fleet user permissions, all in the catalog', () => {
+  it('lists the eleven fleet user permissions, all in the catalog', () => {
     expect([...FLEET_USER_PERMISSIONS]).toEqual([
       'fleets:read',
       'sessions:read',
       'payments:read',
+      'invoices:read',
       'fleetCards:read',
       'fleetCards:write',
       'fleetBilling:write',
@@ -343,6 +369,9 @@ describe('fleet user permissions', () => {
       'fleetBilling:read',
       'stations:read',
       'drivers:read',
+      'tokens:read',
+      'invoices:write',
+      'creditNotes:write',
       'settings.system:read',
       'settings.security:write',
       'users:read',
@@ -353,6 +382,100 @@ describe('fleet user permissions', () => {
   });
 });
 
+describe('finance manager role (discussion 80)', () => {
+  const expected = [
+    'invoices:read',
+    'invoices:write',
+    'creditNotes:read',
+    'creditNotes:write',
+    'payments:read',
+    'payments:write',
+    'reports:read',
+    'reports:write',
+    'sessions:read',
+    'drivers:read',
+    'fleets:read',
+    'fleetBilling:read',
+    'audit:read',
+  ];
+
+  it('gives the finance_manager role the finance defaults, as a copy', () => {
+    expect(FINANCE_ROLE_NAME).toBe('finance_manager');
+    expect([...FINANCE_DEFAULTS].sort()).toEqual([...expected].sort());
+    const defaults = permissionCatalog.defaultsFor(FINANCE_ROLE_NAME);
+    expect(defaults).toEqual([...FINANCE_DEFAULTS]);
+    for (const p of defaults) expect(permissionCatalog.isKnown(p)).toBe(true);
+  });
+
+  it('I8: allows exactly the finance permissions and nothing else', () => {
+    expect([...FINANCE_ALLOWED].sort()).toEqual([...expected].sort());
+    expect(financeRolePermissionsOutside([...expected])).toEqual([]);
+    expect(financeRolePermissionsOutside([])).toEqual([]);
+    const outside = permissionCatalog.all().filter((p) => !expected.includes(p));
+    expect(financeRolePermissionsOutside(outside)).toEqual(outside);
+    expect(financeRolePermissionsOutside(['invoices:read', 'unknown:read'])).toEqual([
+      'unknown:read',
+    ]);
+  });
+
+  it('I8: cuts stored permissions to the finance allow-list', () => {
+    expect(
+      withinFinanceRolePermissions([
+        'invoices:read',
+        'stations:write',
+        'tokens:read',
+        'audit:read',
+      ]),
+    ).toEqual(['invoices:read', 'audit:read']);
+    expect(withinFinanceRolePermissions([...expected])).toEqual([...expected]);
+  });
+
+  it('I8: refuses every exclusion the discussion names', () => {
+    const named = [
+      // Stations and Station Units
+      'stations:read',
+      'stations:write',
+      // Starting and stopping sessions
+      'sessions:write',
+      'loadManagement:read',
+      'loadManagement:write',
+      'smartCharging:read',
+      'smartCharging:write',
+      // Tariffs
+      'pricing:read',
+      'pricing:write',
+      // RFID cards and driver accounts (D12)
+      'drivers:write',
+      'tokens:read',
+      'tokens:write',
+      // Memberships
+      'fleetCards:read',
+      'fleetCards:write',
+      'fleetMembers:read',
+      'fleetMembers:write',
+      'fleets:write',
+      // Operator accounts and permissions
+      'users:read',
+      'users:write',
+    ];
+    const settings = permissionCatalog.all().filter((p) => p.startsWith('settings.'));
+    expect(settings.length).toBeGreaterThan(0);
+    for (const p of [...named, ...settings]) {
+      expect(FINANCE_ALLOWED).not.toContain(p);
+      expect(permissionCatalog.defaultsFor(FINANCE_ROLE_NAME)).not.toContain(p);
+      expect(financeRolePermissionsOutside([p])).toEqual([p]);
+    }
+  });
+
+  it('gives the fleet manager invoice reads and no other finance permission', () => {
+    const defaults = permissionCatalog.defaultsFor(FLEET_MANAGER_ROLE_NAME);
+    expect(defaults).toContain('invoices:read');
+    expect(defaults).not.toContain('invoices:write');
+    expect(defaults.some((p) => p.startsWith('creditNotes:'))).toBe(false);
+    expect(defaults.some((p) => p.startsWith('tokens:'))).toBe(false);
+  });
+});
+
 describe('user access scopes', () => {
   it('knows sites and fleets only', () => {
     expect([...USER_ACCESS_SCOPES]).toEqual(['sites', 'fleets']);
@@ -360,5 +483,65 @@ describe('user access scopes', () => {
     expect(isUserAccessScope('fleets')).toBe(true);
     expect(isUserAccessScope('all')).toBe(false);
     expect(isUserAccessScope(null)).toBe(false);
+  });
+});
+
+describe('station data reports and the role ceiling', () => {
+  const stationTypes = [
+    'revenue',
+    'utilization',
+    'energy',
+    'stationHealth',
+    'sessions',
+    'sustainability',
+    'driverActivity',
+    'tariffUsage',
+    'nevi',
+  ];
+
+  it('lists every station and session report type and NEVI', () => {
+    expect([...STATION_DATA_REPORT_TYPES].sort()).toEqual([...stationTypes].sort());
+  });
+
+  it('maps the role to its ceilings', () => {
+    expect(roleCeilings({ fleetUser: false, financeRole: false })).toEqual([]);
+    expect(roleCeilings({ fleetUser: false, financeRole: true })).toEqual([FINANCE_ALLOWED]);
+    expect(roleCeilings({ fleetUser: true, financeRole: false })).toEqual([FLEET_USER_PERMISSIONS]);
+    expect(roleCeilings({ fleetUser: true, financeRole: true })).toEqual([
+      FLEET_USER_PERMISSIONS,
+      FINANCE_ALLOWED,
+    ]);
+  });
+
+  it('reaches station data without a ceiling or under a ceiling with a station permission', () => {
+    expect(ceilingsReachStationData([])).toBe(true);
+    expect(ceilingsReachStationData([['stations:read', 'reports:read']])).toBe(true);
+    expect(ceilingsReachStationData([['stations:write']])).toBe(true);
+  });
+
+  it('never reaches station data under the Finance Manager or fleet user ceiling', () => {
+    expect(ceilingsReachStationData([FINANCE_ALLOWED])).toBe(false);
+    expect(ceilingsReachStationData([FLEET_USER_PERMISSIONS])).toBe(false);
+    expect(ceilingsReachStationData([['stations:read'], FINANCE_ALLOWED])).toBe(false);
+  });
+
+  it('reaches site payment settings only without a ceiling or under one with a site permission', () => {
+    expect(ceilingsReachSiteSettings([])).toBe(true);
+    expect(ceilingsReachSiteSettings([['sites:write']])).toBe(true);
+    expect(ceilingsReachSiteSettings([FINANCE_ALLOWED])).toBe(false);
+    expect(ceilingsReachSiteSettings([FLEET_USER_PERMISSIONS])).toBe(false);
+  });
+
+  it('refuses a station data report type only under a ceiling without station data', () => {
+    const finance = roleCeilings({ fleetUser: false, financeRole: true });
+    const none = roleCeilings({ fleetUser: false, financeRole: false });
+    for (const type of stationTypes) {
+      expect(reportTypeWithinCeilings(type, finance)).toBe(false);
+      expect(reportTypeWithinCeilings(type, none)).toBe(true);
+    }
+    for (const type of ['invoices', 'receivedPayments', 'refunds', 'unknown']) {
+      expect(reportTypeWithinCeilings(type, finance)).toBe(true);
+      expect(reportTypeWithinCeilings(type, none)).toBe(true);
+    }
   });
 });

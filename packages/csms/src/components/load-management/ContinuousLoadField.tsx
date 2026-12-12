@@ -3,7 +3,8 @@
 
 import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
+import { FieldError } from '@/components/ui/field-error';
 
 interface ContinuousLoadFieldProps {
   id: string;
@@ -29,8 +30,7 @@ export function ContinuousLoadField({
   const helpId = `${id}-help`;
   const errorId = `${id}-error`;
   return (
-    <div className="grid gap-2">
-      <Label htmlFor={id}>{t('loadManagement.continuousLoad')}</Label>
+    <FormField id={id} label={t('loadManagement.continuousLoad')} as="custom">
       <Input
         id={id}
         type="number"
@@ -44,16 +44,12 @@ export function ContinuousLoadField({
         }}
         aria-invalid={error != null}
         aria-describedby={error != null ? `${errorId} ${helpId}` : helpId}
-        className={error != null ? 'border-destructive' : ''}
+        invalid={error != null}
       />
-      {error != null && (
-        <p id={errorId} className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error != null && <FieldError id={errorId}>{error}</FieldError>}
       <p id={helpId} className="text-xs text-muted-foreground">
         {t('loadManagement.continuousLoadHelp')}
       </p>
-    </div>
+    </FormField>
   );
 }

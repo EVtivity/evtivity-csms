@@ -18,6 +18,9 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { describeTemplateCode } from '@/lib/invoice-templates';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** The tokens a pattern takes, in the order of the insert buttons. */
 export const NUMBER_PATTERN_TOKENS = ['{YYYY}', '{YY}', '{MM}', '{DD}', '{SEQ:4}'] as const;
@@ -104,7 +107,7 @@ export function NumberingFields({
               disabled={disabled}
               aria-invalid={own.length > 0}
               aria-describedby={own.length > 0 ? `${errorId} ${helpId}` : helpId}
-              className={own.length > 0 ? 'border-destructive' : ''}
+              invalid={own.length > 0}
               onChange={(e) => {
                 set({ [field]: e.target.value });
               }}
@@ -133,26 +136,26 @@ export function NumberingFields({
               {t('invoiceTemplates.numbering.patternHelp')}
             </p>
             {own.length > 0 && (
-              <p id={errorId} className="text-sm text-destructive">
+              <FieldError id={errorId}>
                 {own.map((code) => describeTemplateCode(code, t)).join(' ')}
-              </p>
+              </FieldError>
             )}
           </div>
         );
       })}
       {overlapBetween && (
-        <p className="text-sm text-destructive">
-          {describeTemplateCode('numbering_patterns_overlap', t)}
-        </p>
+        <FieldError>{describeTemplateCode('numbering_patterns_overlap', t)}</FieldError>
       )}
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-        <div className="grid gap-2">
-          <Label htmlFor="invoice-number-reset">{t('invoiceTemplates.numbering.reset')}</Label>
+        <FormField
+          id="invoice-number-reset"
+          label={t('invoiceTemplates.numbering.reset')}
+          help={t('invoiceTemplates.numbering.resetHelp')}
+        >
           <Select
             id="invoice-number-reset"
             value={numbering.reset}
             disabled={disabled}
-            aria-describedby="invoice-number-reset-help"
             onChange={(e) => {
               set({ reset: e.target.value as InvoiceNumbering['reset'] });
             }}
@@ -163,57 +166,51 @@ export function NumberingFields({
               </option>
             ))}
           </Select>
-          <p id="invoice-number-reset-help" className="text-xs text-muted-foreground">
-            {t('invoiceTemplates.numbering.resetHelp')}
-          </p>
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="invoice-number-start">{t('invoiceTemplates.numbering.startAt')}</Label>
+        </FormField>
+        <FormField
+          id="invoice-number-start"
+          label={t('invoiceTemplates.numbering.startAt')}
+          help={t('invoiceTemplates.numbering.startAtHelp')}
+          error={
+            startInvalid ? describeTemplateCode('numbering_start_invalid:startAt', t) : undefined
+          }
+        >
           <Input
             id="invoice-number-start"
             type="number"
             value={Number.isNaN(numbering.startAt) ? '' : String(numbering.startAt)}
             disabled={disabled}
-            aria-invalid={startInvalid}
-            aria-describedby="invoice-number-start-help"
-            className={startInvalid ? 'border-destructive' : ''}
             onChange={(e) => {
               set({ startAt: e.target.value === '' ? Number.NaN : Number(e.target.value) });
             }}
           />
-          <p id="invoice-number-start-help" className="text-xs text-muted-foreground">
-            {t('invoiceTemplates.numbering.startAtHelp')}
-          </p>
-          {startInvalid && (
-            <p className="text-sm text-destructive">
-              {describeTemplateCode('numbering_start_invalid:startAt', t)}
-            </p>
-          )}
-        </div>
+        </FormField>
       </div>
       {checkable && check.data?.overlap != null && (
-        <p className="text-sm text-destructive" role="alert" data-testid="numbering-overlap">
+        <SaveError data-testid="numbering-overlap">
           {t('invoiceTemplates.numbering.overlap', { ...check.data.overlap })}
-        </p>
+        </SaveError>
       )}
       {checkable && check.data?.next != null && (
-        <dl className="grid gap-1 text-sm" data-testid="numbering-next">
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">{t('invoiceTemplates.numbering.nextInvoice')}</dt>
-            <dd className="font-medium wrap-anywhere">{check.data.next.invoice}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt className="text-muted-foreground">
-              {t('invoiceTemplates.numbering.nextCreditNote')}
-            </dt>
-            <dd className="font-medium wrap-anywhere">{check.data.next.creditNote}</dd>
-          </div>
-        </dl>
+        <DescriptionList layout="rows" data-testid="numbering-next">
+          <DescriptionItem
+            label={t('invoiceTemplates.numbering.nextInvoice')}
+            valueClassName="font-medium"
+          >
+            {check.data.next.invoice}
+          </DescriptionItem>
+          <DescriptionItem
+            label={t('invoiceTemplates.numbering.nextCreditNote')}
+            valueClassName="font-medium"
+          >
+            {check.data.next.creditNote}
+          </DescriptionItem>
+        </DescriptionList>
       )}
       {checkable && check.isError && (
-        <p className="text-sm text-destructive">
+        <SaveError>
           {getErrorMessage(check.error, t, 'invoiceTemplates.numbering.checkFailed')}
-        </p>
+        </SaveError>
       )}
     </div>
   );

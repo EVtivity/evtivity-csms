@@ -7,9 +7,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CopyButton } from '@/components/ui/copy-button';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
 
 const PATH = '/v1/settings/notifications/webhook-signing-secret';
 const QUERY_KEY = ['settings', 'webhook-signing-secret'];
@@ -49,9 +50,12 @@ export function WebhookSigningSecret(): React.JSX.Element {
   });
 
   return (
-    <div className="space-y-2">
-      <Label className="leading-6">{t('settings.webhookSigningSecret')}</Label>
-      <p className="text-xs text-muted-foreground">{t('settings.webhookSigningSecretHint')}</p>
+    <FormField
+      id="webhook-signing-secret"
+      label={t('settings.webhookSigningSecret')}
+      as="group"
+      help={t('settings.webhookSigningSecretHint')}
+    >
       <p className="text-sm">
         {configured
           ? t('settings.webhookSigningSecretConfigured')
@@ -96,10 +100,10 @@ export function WebhookSigningSecret(): React.JSX.Element {
         </Button>
       </div>
       {(generate.isError || remove.isError) && (
-        <p className="text-sm text-destructive">
+        <SaveError>
           {t('settings.webhookSigningSecretFailed')}{' '}
           {getErrorMessage(generate.error ?? remove.error, t)}
-        </p>
+        </SaveError>
       )}
       <ConfirmDialog
         open={confirm === 'regenerate'}
@@ -127,6 +131,6 @@ export function WebhookSigningSecret(): React.JSX.Element {
           remove.mutate();
         }}
       />
-    </div>
+    </FormField>
   );
 }

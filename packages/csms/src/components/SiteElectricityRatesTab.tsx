@@ -4,12 +4,10 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { Pagination } from '@/components/ui/pagination';
@@ -40,6 +38,9 @@ import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { RecalculateElectricityCostAction } from '@/components/ElectricityCostNotices';
 import { TimeInput } from '@/components/ui/time-input';
+import { EditIconButton } from '@/components/edit-icon-button';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { FormField } from '@/components/ui/form-field';
 
 interface RateRestrictions {
   timeRange?: { startTime: string; endTime: string };
@@ -292,26 +293,18 @@ export function SiteElectricityRatesTab({
                 <TableCell>{describeRestrictions(rate.restrictions)}</TableCell>
                 {canWrite && (
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t('common.edit')}
+                    <EditIconButton
+                      title={t('common.edit')}
                       onClick={() => {
                         openEdit(rate);
                       }}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t('sites.deleteElectricityRate')}
+                    />
+                    <RemoveIconButton
+                      title={t('sites.deleteElectricityRate')}
                       onClick={() => {
                         setDeleteTarget(rate);
                       }}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    />
                   </TableCell>
                 )}
               </TableRow>
@@ -329,8 +322,7 @@ export function SiteElectricityRatesTab({
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} noValidate className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="rate-name">{t('sites.electricityRateName')}</Label>
+            <FormField id="rate-name" label={t('sites.electricityRateName')}>
               <Input
                 id="rate-name"
                 value={form.name}
@@ -339,9 +331,8 @@ export function SiteElectricityRatesTab({
                 }}
                 required
               />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="rate-value">{t('sites.ratePerKwh')}</Label>
+            </FormField>
+            <FormField id="rate-value" label={t('sites.ratePerKwh')}>
               <DecimalInput
                 id="rate-value"
                 value={form.ratePerKwh}
@@ -350,9 +341,8 @@ export function SiteElectricityRatesTab({
                 }}
                 required
               />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="rate-type">{t('sites.electricityRateRestrictions')}</Label>
+            </FormField>
+            <FormField id="rate-type" label={t('sites.electricityRateRestrictions')}>
               <Select
                 id="rate-type"
                 value={form.type}
@@ -365,12 +355,11 @@ export function SiteElectricityRatesTab({
                 <option value="timeDays">{t('sites.electricityRateDayAndTime')}</option>
                 <option value="date">{t('sites.electricityRateSeasonal')}</option>
               </Select>
-            </div>
+            </FormField>
 
             {(form.type === 'time' || form.type === 'timeDays') && (
               <div className="grid grid-cols-2 gap-4 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="rate-start-time">{t('pricing.startTime')}</Label>
+                <FormField id="rate-start-time" label={t('pricing.startTime')}>
                   <TimeInput
                     id="rate-start-time"
                     value={form.startTime}
@@ -378,9 +367,8 @@ export function SiteElectricityRatesTab({
                       setForm((f) => ({ ...f, startTime: next }));
                     }}
                   />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="rate-end-time">{t('pricing.endTime')}</Label>
+                </FormField>
+                <FormField id="rate-end-time" label={t('pricing.endTime')}>
                   <TimeInput
                     id="rate-end-time"
                     value={form.endTime}
@@ -388,13 +376,16 @@ export function SiteElectricityRatesTab({
                       setForm((f) => ({ ...f, endTime: next }));
                     }}
                   />
-                </div>
+                </FormField>
               </div>
             )}
 
             {form.type === 'timeDays' && (
-              <div className="grid gap-2">
-                <Label>{t('sites.electricityRateDaysOfWeek')}</Label>
+              <FormField
+                id="field-sites-electricity-rate-days-of-week"
+                label={t('sites.electricityRateDaysOfWeek')}
+                as="group"
+              >
                 <div className="flex flex-wrap gap-2">
                   {DAY_LABELS.map((label, day) => (
                     <Button
@@ -410,13 +401,12 @@ export function SiteElectricityRatesTab({
                     </Button>
                   ))}
                 </div>
-              </div>
+              </FormField>
             )}
 
             {form.type === 'date' && (
               <div className="grid grid-cols-2 gap-4 items-start">
-                <div className="grid gap-2">
-                  <Label htmlFor="rate-start-date">{t('pricing.startDate')}</Label>
+                <FormField id="rate-start-date" label={t('pricing.startDate')}>
                   <Input
                     id="rate-start-date"
                     placeholder="MM-DD"
@@ -425,9 +415,8 @@ export function SiteElectricityRatesTab({
                       setForm((f) => ({ ...f, startDate: e.target.value }));
                     }}
                   />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="rate-end-date">{t('pricing.endDate')}</Label>
+                </FormField>
+                <FormField id="rate-end-date" label={t('pricing.endDate')}>
                   <Input
                     id="rate-end-date"
                     placeholder="MM-DD"
@@ -436,7 +425,7 @@ export function SiteElectricityRatesTab({
                       setForm((f) => ({ ...f, endDate: e.target.value }));
                     }}
                   />
-                </div>
+                </FormField>
               </div>
             )}
 

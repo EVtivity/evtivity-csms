@@ -5,11 +5,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { StatusMessage } from '@/components/saved-message';
+import { FieldError } from '@/components/ui/field-error';
 
 // Public pages of a site host's Stripe payout onboarding (plan P3.5 O4). The
 // site host has no login: the operator's 7-day link carries the token, which
@@ -49,9 +52,7 @@ function PayoutOnboardingShell({ children }: { children: React.ReactNode }): Rea
     <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4">
       <AuthBranding companyName={companyName} companyLogo={companyLogo} />
       <Card className="w-full max-w-sm">
-        <CardHeader className="text-center">
-          <h2 className="text-2xl font-semibold">{t('payoutOnboarding.title')}</h2>
-        </CardHeader>
+        <AuthCardHeader title={t('payoutOnboarding.title')} />
         <CardContent className="space-y-4">{children}</CardContent>
       </Card>
       <AuthFooter companyName={companyName} branding={branding} />
@@ -59,7 +60,7 @@ function PayoutOnboardingShell({ children }: { children: React.ReactNode }): Rea
   );
 }
 
-function StatusMessage({
+function OnboardingStatus({
   view,
   token,
   onRetry,
@@ -84,16 +85,16 @@ function StatusMessage({
     case 'invalid':
       return (
         <>
-          <p className="text-sm text-destructive">{t('payoutOnboarding.invalidLink')}</p>
+          <FieldError>{t('payoutOnboarding.invalidLink')}</FieldError>
           <p className="text-sm text-muted-foreground">{t('payoutOnboarding.askOperator')}</p>
         </>
       );
     case 'unavailable':
-      return <p className="text-sm text-destructive">{t('payoutOnboarding.notAvailable')}</p>;
+      return <FieldError>{t('payoutOnboarding.notAvailable')}</FieldError>;
     case 'failed':
       return (
         <>
-          <p className="text-sm text-destructive">{t('payoutOnboarding.failed')}</p>
+          <FieldError>{t('payoutOnboarding.failed')}</FieldError>
           <Button variant="outline" className="w-full" onClick={onRetry}>
             {t('errors.retry')}
           </Button>
@@ -101,13 +102,13 @@ function StatusMessage({
       );
     case 'status':
       if (view.status === 'active') {
-        return <p className="text-sm text-success">{t('payoutOnboarding.ready')}</p>;
+        return <StatusMessage tone="success">{t('payoutOnboarding.ready')}</StatusMessage>;
       }
       if (view.status === 'pending') {
         return <p className="text-sm text-muted-foreground">{t('payoutOnboarding.pending')}</p>;
       }
       if (view.status === 'disabled') {
-        return <p className="text-sm text-destructive">{t('payoutOnboarding.disabled')}</p>;
+        return <FieldError>{t('payoutOnboarding.disabled')}</FieldError>;
       }
       return (
         <>
@@ -182,7 +183,7 @@ export function PayoutOnboarding(): React.JSX.Element {
   const { view, retry } = usePayoutRequest(token, requestLink);
   return (
     <PayoutOnboardingShell>
-      <StatusMessage view={view} token={token ?? ''} onRetry={retry} />
+      <OnboardingStatus view={view} token={token ?? ''} onRetry={retry} />
     </PayoutOnboardingShell>
   );
 }
@@ -194,7 +195,7 @@ export function PayoutOnboardingReturn(): React.JSX.Element {
   const { view, retry } = usePayoutRequest(token, requestStatus);
   return (
     <PayoutOnboardingShell>
-      <StatusMessage view={view} token={token ?? ''} onRetry={retry} />
+      <OnboardingStatus view={view} token={token ?? ''} onRetry={retry} />
     </PayoutOnboardingShell>
   );
 }

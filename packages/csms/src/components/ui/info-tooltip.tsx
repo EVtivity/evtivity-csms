@@ -1,10 +1,14 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
+import { Tooltip } from '@/components/ui/tooltip';
 
+/**
+ * The info icon of a chart or dashboard widget title, on the shared `Tooltip`.
+ * It is hidden below `lg` (no hover on touch screens) unless `showOnMobile`.
+ * Field, column and value help uses `HelpTip`, which takes keyboard focus.
+ */
 export function InfoTooltip({
   content,
   children,
@@ -19,36 +23,12 @@ export function InfoTooltip({
    * inaccessible. */
   showOnMobile?: boolean;
 }): React.JSX.Element {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-
-  const wrapperClass = showOnMobile
-    ? 'inline-flex cursor-help'
-    : 'hidden lg:inline-flex cursor-help';
-
   return (
-    <span
-      ref={ref}
-      className={wrapperClass}
-      onMouseEnter={() => {
-        const rect = ref.current?.getBoundingClientRect();
-        if (rect != null) setPos({ x: rect.left + rect.width / 2, y: rect.top });
-      }}
-      onMouseLeave={() => {
-        setPos(null);
-      }}
+    <Tooltip
+      content={content}
+      triggerClassName={showOnMobile ? 'cursor-help' : 'hidden cursor-help lg:inline-flex'}
     >
       {children ?? <Info className="h-3.5 w-3.5 text-muted-foreground" />}
-      {pos != null &&
-        createPortal(
-          <div
-            className="pointer-events-none fixed rounded-lg bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg border z-9999"
-            style={{ left: pos.x, top: pos.y - 6, transform: 'translate(-50%, -100%)' }}
-          >
-            {content}
-          </div>,
-          document.body,
-        )}
-    </span>
+    </Tooltip>
   );
 }

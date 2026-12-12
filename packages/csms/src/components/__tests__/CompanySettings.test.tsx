@@ -115,7 +115,7 @@ describe('CompanySettings images', () => {
     expect(screen.getByText('settings.uploadFavicon')).toBeTruthy();
     expect(screen.getByText('settings.uploadOgImage')).toBeTruthy();
     expect(screen.getByText('settings.uploadSvg')).toBeTruthy();
-    expect(screen.getAllByText('settings.uploadReplacesHint')).toHaveLength(4);
+    expect(screen.getAllByText(/settings\.uploadReplacesHint/)).toHaveLength(4);
     expect(screen.queryByText(/settings\.remove/)).toBeNull();
   });
 });

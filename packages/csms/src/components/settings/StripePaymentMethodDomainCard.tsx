@@ -11,6 +11,7 @@ import { useToast } from '@/components/ui/toast';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorCode } from '@/lib/api';
 import { providerErrorMessage } from './payment-provider-errors';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 const PATH = '/v1/settings/stripe/payment-method-domain';
 const QUERY_KEY = ['stripe-payment-method-domain'];
@@ -109,9 +110,10 @@ export function StripePaymentMethodDomainCard({
             {t('settings.stripeWalletDomainNotConfigured')}
           </p>
         ) : status.isError ? (
-          <p className="text-sm text-destructive">
-            {t('settings.stripeWalletDomainLoadFailed')} {providerErrorMessage(status.error, t)}
-          </p>
+          <FieldError>
+            {t('settings.stripeWalletDomainLoadFailed')}
+            {providerErrorMessage(status.error, t)}
+          </FieldError>
         ) : data == null ? null : data.domain == null ? (
           <p className="text-sm text-muted-foreground">
             {t('settings.stripeWalletDomainUnusable', { portalUrl: data.portalUrl })}
@@ -148,9 +150,7 @@ export function StripePaymentMethodDomainCard({
                   }}
                 />
               ))}
-            {register.isError && (
-              <p className="text-sm text-destructive">{providerErrorMessage(register.error, t)}</p>
-            )}
+            {register.isError && <SaveError>{providerErrorMessage(register.error, t)}</SaveError>}
           </>
         )}
       </CardContent>

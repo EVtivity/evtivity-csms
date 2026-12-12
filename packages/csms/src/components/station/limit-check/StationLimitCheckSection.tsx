@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import { passedMethod, shapeStepIds } from '@evtivity/lib/charging-limit-check';
 import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
 import { Button } from '@/components/ui/button';
@@ -38,6 +38,7 @@ import {
   type LimitCheckView,
   type LimitMethodStatusView,
 } from './limit-check-types';
+import { ProgressLine } from '@/components/ui/progress-line';
 
 interface Props {
   stationId: string;
@@ -268,16 +269,9 @@ export function StationLimitCheckSection({
               title={t('limitCheck.runTitle', { time: formatDateTime(run.startedAt, timezone) })}
               description={
                 start.isPending || send.isPending ? (
-                  <span
-                    className="inline-flex items-center gap-2"
-                    data-testid="limit-check-starting"
-                  >
-                    <Loader2
-                      className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
-                      aria-hidden="true"
-                    />
+                  <ProgressLine as="inline" testId="limit-check-starting">
                     {t('limitCheck.starting')}
-                  </span>
+                  </ProgressLine>
                 ) : undefined
               }
               actions={

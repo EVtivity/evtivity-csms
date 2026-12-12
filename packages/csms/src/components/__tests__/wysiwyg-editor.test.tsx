@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WysiwygEditor } from '../wysiwyg-editor';
 
 vi.mock('react-i18next', () => ({
@@ -48,5 +48,22 @@ describe('WysiwygEditor', () => {
       'editor.undo',
       'editor.redo',
     ]);
+  });
+
+  it('asks for the link address in a dialog instead of the browser prompt', () => {
+    const prompt = vi.spyOn(window, 'prompt');
+    const { container } = render(<WysiwygEditor value="<p>Hi</p>" onChange={() => {}} />);
+    fireEvent.click(container.querySelector('button[title="editor.insertLink"]') as HTMLElement);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    const field = screen.getByLabelText('editor.linkUrl');
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'editor.insertLink' }).at(-1) as HTMLElement,
+    );
+    expect(screen.getByText('validation.required')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(field, { target: { value: 'https://example.com' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

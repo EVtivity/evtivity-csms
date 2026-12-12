@@ -27,38 +27,34 @@ const groups = [
   { id: 'pg_b', name: 'Fleet Rate', description: 'For fleets', isDefault: false },
 ] as unknown as PricingGroup[];
 
-function isDisabled(element: HTMLElement): boolean {
-  return element instanceof HTMLButtonElement && element.disabled;
-}
-
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-function mockGroups(list: PricingGroup[], total = list.length): void {
+function mockGroups(list: PricingGroup[]): void {
   getMock.mockImplementation((url: string) =>
     Promise.resolve(
       url.startsWith('/v1/pricing-groups?')
-        ? { data: url.includes('page=2') ? [] : list, total }
-        : groups[1],
+        ? { data: list, total: list.length }
+        : url.startsWith('/v1/stations/')
+          ? groups[1]
+          : null,
     ),
   );
 }
 
 function renderList(
-  currentGroupId: string | null,
+  currentGroup: { id: string; name: string } | null,
   onSelect = vi.fn(),
-  emptyLabel = 'empty',
 ): typeof onSelect {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <PricingGroupPickList
-        currentGroupId={currentGroupId}
-        pendingGroupId={null}
+        currentGroup={currentGroup}
         isPending={false}
-        emptyLabel={emptyLabel}
+        actionLabel="Assign"
         onSelect={onSelect}
       />
     </QueryClientProvider>,
@@ -73,77 +69,47 @@ function listCalls(): string[] {
 }
 
 describe('PricingGroupPickList', () => {
-  it('highlights the current group with a badge and makes it not selectable', async () => {
+  it('names the current group and leaves it out of the results', async () => {
     mockGroups(groups);
-    const onSelect = renderList('pg_a');
-    const current = await screen.findByTestId('pricing-group-option-pg_a');
-    expect(isDisabled(current)).toBe(true);
-    expect(current.getAttribute('aria-disabled')).toBe('true');
-    expect(current.getAttribute('aria-current')).toBe('true');
-    expect(current.getAttribute('title')).toBe('pricing.currentGroupNotSelectable');
-    expect(current.className).toContain('bg-accent');
-    expect(current.textContent).toContain('pricing.currentGroup');
-    fireEvent.click(current);
-    expect(onSelect).not.toHaveBeenCalled();
+    renderList({ id: 'pg_b', name: 'Fleet Rate' });
+    expect(screen.getByTestId('pricing-group-current').textContent).toContain('Fleet Rate');
+    fireEvent.focus(screen.getByLabelText('pricing.pricingGroup'));
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Standard']);
   });
 
-  it('keeps the other groups selectable', async () => {
+  it('assigns the picked group with the button', async () => {
     mockGroups(groups);
-    const onSelect = renderList('pg_a');
-    const other = await screen.findByTestId('pricing-group-option-pg_b');
-    expect(isDisabled(other)).toBe(false);
-    expect(other.hasAttribute('aria-current')).toBe(false);
-    expect(other.textContent).not.toContain('pricing.currentGroup');
-    fireEvent.click(other);
+    const onSelect = renderList(null);
+    expect(screen.queryByTestId('pricing-group-current')).toBeNull();
+    fireEvent.focus(screen.getByLabelText('pricing.pricingGroup'));
+    fireEvent.click(await screen.findByRole('option', { name: /^Fleet Rate/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
     expect(onSelect).toHaveBeenCalledWith(groups[1]);
   });
 
-  it('changes nothing without a current group', async () => {
+  it('asks for a pick when Assign is pressed without one', () => {
     mockGroups(groups);
     const onSelect = renderList(null);
-    await screen.findByTestId('pricing-group-option-pg_a');
-    for (const group of groups) {
-      const option = screen.getByTestId(`pricing-group-option-${group.id}`);
-      expect(isDisabled(option)).toBe(false);
-      expect(option.hasAttribute('title')).toBe(false);
-    }
-    expect(screen.queryByText('pricing.currentGroup')).toBeNull();
-    fireEvent.click(screen.getByTestId('pricing-group-option-pg_a'));
-    expect(onSelect).toHaveBeenCalledWith(groups[0]);
-  });
-
-  it('shows the empty label when there are no groups', async () => {
-    mockGroups([]);
-    renderList('pg_a', vi.fn(), 'no groups');
-    expect(await screen.findByText('no groups')).toBeTruthy();
-  });
-
-  it('pages the groups on the server: Next asks for page 2', async () => {
-    mockGroups(groups, 25);
-    renderList(null);
-    await screen.findByTestId('pricing-group-option-pg_a');
-    expect(listCalls()[0]).toBe('/v1/pricing-groups?page=1&limit=10');
-    fireEvent.click(screen.getByRole('button', { name: /common\.next/ }));
-    await waitFor(() => {
-      expect(listCalls()).toContain('/v1/pricing-groups?page=2&limit=10');
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    expect(screen.getByText('validation.selectRequired')).toBeTruthy();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('searches the groups on the server', async () => {
     mockGroups(groups);
     renderList(null);
-    await screen.findByTestId('pricing-group-option-pg_a');
-    fireEvent.change(screen.getByPlaceholderText('common.search'), {
-      target: { value: 'fleet' },
-    });
+    const field = screen.getByLabelText('pricing.pricingGroup');
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: 'Fleet' } });
     await waitFor(() => {
-      expect(listCalls()).toContain('/v1/pricing-groups?page=1&limit=10&search=fleet');
+      expect(listCalls().some((url) => url.includes('search=Fleet'))).toBe(true);
     });
   });
 });
 
 describe('StationAssignPricing', () => {
-  it('marks the station pricing group as current and asks to confirm another one', async () => {
+  it('names the station pricing group and asks to confirm another one', async () => {
     mockGroups(groups);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -155,13 +121,13 @@ describe('StationAssignPricing', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => {
-      expect(isDisabled(screen.getByTestId('pricing-group-option-pg_b'))).toBe(true);
-    });
+    expect((await screen.findByTestId('pricing-group-current')).textContent).toContain(
+      'Fleet Rate',
+    );
     expect(getMock).toHaveBeenCalledWith('/v1/stations/st_1/pricing-groups');
-    const other = screen.getByTestId('pricing-group-option-pg_a');
-    expect(isDisabled(other)).toBe(false);
-    fireEvent.click(other);
+    fireEvent.focus(screen.getByLabelText('pricing.pricingGroup'));
+    fireEvent.click(await screen.findByRole('option', { name: /^Standard/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'stations.assignPricingGroup' }));
     expect(await screen.findByText('stations.confirmAssignPricing')).toBeTruthy();
   });
 });

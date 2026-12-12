@@ -46,20 +46,20 @@
     "test:einvoice": "EINVOICE_VALIDATION=1 vitest run --config vitest.workspace.ts --project @evtivity/einvoice-validation",
     "test:release": "bash scripts/release-version.test.sh && bash scripts/release-build.test.sh",
     "lint": "node scripts/lint.mjs",
-    "typecheck": "tsc -b && node scripts/typecheck-e2e.mjs",
+    "typecheck": "node scripts/tsc.mjs -b && node scripts/typecheck-e2e.mjs",
     "build:prod": "node scripts/build.mjs all",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "license:fix": "node scripts/add-license-headers.mjs",
     "license:check": "node scripts/add-license-headers.mjs --check",
     "test:e2e": "npx playwright test",
-    "prepare": "husky && tsc -b",
+    "prepare": "husky && node scripts/tsc.mjs -b",
     "check:openapi": "./scripts/check-openapi-schemas.sh",
     "check:migrations": "node scripts/check-migrations.mjs"
   },
   "license": "BUSL-1.1",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0"
   },
   "lint-staged": {
     "*.{ts,tsx}": [
@@ -75,8 +75,9 @@
     "@commitlint/cli": "^20.4.2",
     "@commitlint/config-conventional": "^20.4.2",
     "@eslint/js": "^9.39.2",
-    "@playwright/test": "^1.58.2",
-    "@vitest/coverage-v8": "^5.0.5",
+    "@playwright/test": "^1.66.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-headers": "^1.3.4",
@@ -84,8 +85,8 @@
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
     "prettier": "^3.8.1",
-    "tsx": "^4.21.0",
-    "typescript": "^6.0.3",
+    "tsx": "^4.23.15",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.55.0",
     "yaml": "^2.9.0"
   },
@@ -95,7 +96,7 @@
     "nodemailer": "^10.0.11"
   },
   "allowScripts": {
-    "argon2@0.44.0": true,
+    "argon2@0.45.3": true,
     "cbor-extract@2.2.2": true,
     "esbuild@0.28.1": true,
     "fsevents@2.3.2": true,

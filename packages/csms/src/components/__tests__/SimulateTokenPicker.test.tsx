@@ -15,7 +15,9 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
 });
-const { permissions } = vi.hoisted(() => ({ permissions: new Set<string>(['drivers:read']) }));
+const { permissions } = vi.hoisted(() => ({
+  permissions: new Set<string>(['drivers:read', 'tokens:read']),
+}));
 vi.mock('@/lib/auth', () => ({ useHasPermission: (perm: string) => permissions.has(perm) }));
 vi.mock('@/components/driver-combobox', () => ({
   DriverCombobox: ({
@@ -94,6 +96,14 @@ describe('SimulateTokenPicker', () => {
     expect(screen.queryByRole('button', { name: 'simulate.pickDriverCard' })).toBeNull();
     expect(apiMock.get).not.toHaveBeenCalled();
     permissions.add('drivers:read');
+  });
+
+  it('is hidden without tokens:read: the cards come from a token route', () => {
+    permissions.delete('tokens:read');
+    renderPicker();
+    expect(screen.queryByRole('button', { name: 'simulate.pickDriverCard' })).toBeNull();
+    expect(apiMock.get).not.toHaveBeenCalled();
+    permissions.add('tokens:read');
   });
 
   it('opens on the simulator test driver and fills the field with a picked card', async () => {

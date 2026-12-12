@@ -5,14 +5,14 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const ISO15118_KEY = 'smartCharging.iso15118Enabled';
 const MAX_POWER_KEY = 'smartCharging.defaultMaxPowerW';
@@ -99,28 +99,29 @@ export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.El
             });
           }}
         >
-          <div className="flex items-center justify-between rounded-lg border p-4">
-            <div className="space-y-0.5">
-              <Label className="leading-6">{t('settings.smartChargingDefaults.iso15118')}</Label>
-              <p className="text-xs text-muted-foreground">
-                {t('settings.smartChargingDefaults.iso15118Help')}
-              </p>
-            </div>
-            <ConfirmToggle
-              aria-label={t('settings.smartChargingDefaults.iso15118')}
-              label={t('settings.smartChargingDefaults.iso15118')}
-              offDescription={t('settings.smartChargingDefaults.iso15118OffEffect')}
-              size="lg"
-              checked={values.iso15118Enabled}
-              onCheckedChange={(checked) => {
-                update({ iso15118Enabled: checked });
-              }}
-            />
-          </div>
-          <div className="grid max-w-lg gap-2">
-            <Label htmlFor="smart-charging-default-max-power">
-              {t('settings.smartChargingDefaults.defaultMaxPower')}
-            </Label>
+          <SettingToggleRow
+            label={t('settings.smartChargingDefaults.iso15118')}
+            description={t('settings.smartChargingDefaults.iso15118Help')}
+            offDescription={t('settings.smartChargingDefaults.iso15118OffEffect')}
+            checked={values.iso15118Enabled}
+            onCheckedChange={(checked) => {
+              update({ iso15118Enabled: checked });
+            }}
+          />
+          <FormField
+            id="smart-charging-default-max-power"
+            label={t('settings.smartChargingDefaults.defaultMaxPower')}
+            help={t('settings.smartChargingDefaults.defaultMaxPowerHelp')}
+            error={
+              maxPowerInvalid
+                ? t('settings.smartChargingDefaults.defaultMaxPowerRange', {
+                    min: DEFAULT_MAX_POWER_W_MIN,
+                    max: DEFAULT_MAX_POWER_W_MAX,
+                  })
+                : undefined
+            }
+            className="max-w-lg"
+          >
             <Input
               id="smart-charging-default-max-power"
               type="number"
@@ -128,24 +129,12 @@ export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.El
               max={DEFAULT_MAX_POWER_W_MAX}
               step={1}
               value={values.defaultMaxPowerW}
-              aria-describedby="smart-charging-default-max-power-help"
-              className={maxPowerInvalid ? 'border-destructive' : ''}
+              invalid={maxPowerInvalid}
               onChange={(e) => {
                 update({ defaultMaxPowerW: e.target.value });
               }}
             />
-            <p id="smart-charging-default-max-power-help" className="text-xs text-muted-foreground">
-              {t('settings.smartChargingDefaults.defaultMaxPowerHelp')}
-            </p>
-            {maxPowerInvalid && (
-              <p className="text-sm text-destructive">
-                {t('settings.smartChargingDefaults.defaultMaxPowerRange', {
-                  min: DEFAULT_MAX_POWER_W_MIN,
-                  max: DEFAULT_MAX_POWER_W_MAX,
-                })}
-              </p>
-            )}
-          </div>
+          </FormField>
           <div className="flex items-center gap-3">
             <SaveButton isPending={mutation.isPending} disabled={!hasUnsavedChanges} />
             {hasUnsavedChanges && (
@@ -153,9 +142,7 @@ export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.El
             )}
             {mutation.isSuccess && !hasUnsavedChanges && <SavedMessage />}
           </div>
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{getErrorMessage(mutation.error, t)}</p>
-          )}
+          {mutation.isError && <SaveError error={mutation.error} />}
         </form>
       </CardContent>
     </Card>

@@ -8,13 +8,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { StartButton } from '@/components/start-button';
 import { preAuthAmountError } from '@/components/settings/payment-amount-validation';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import {
   PRE_AUTH_AMOUNT_MAX_CENTS,
@@ -28,6 +26,9 @@ import {
   type PaymentTerminal,
   type TerminalTransaction,
 } from './payment-terminal-types';
+import { StatusMessage } from '@/components/saved-message';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 /** `POST /v1/payment-terminals/:id/payments`. */
 interface StartPaymentReply {
@@ -115,50 +116,42 @@ export function TerminalTestPaymentPanel({
         data-testid="terminal-test-payment"
       >
         <div className="grid gap-4 sm:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="terminal-test-amount" className="leading-6">
-              {t('paymentTerminals.testPayment.amount', { currency })}
-            </Label>
+          <FormField
+            id="terminal-test-amount"
+            label={t('paymentTerminals.testPayment.amount', { currency })}
+            help={t('paymentTerminals.testPayment.amountHint')}
+            error={shown.amount != null ? shown.amount : undefined}
+          >
             <DecimalInput
               id="terminal-test-amount"
               value={amount}
               decimalScale={2}
-              className={shown.amount != null ? 'border-destructive' : ''}
               onChange={(value) => {
                 setAmount(value);
                 start.reset();
               }}
             />
-            {shown.amount != null && <p className="text-sm text-destructive">{shown.amount}</p>}
-            <p className="text-xs text-muted-foreground">
-              {t('paymentTerminals.testPayment.amountHint')}
-            </p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="terminal-test-email" className="leading-6">
-              {t('paymentTerminals.testPayment.receiptEmail')}
-            </Label>
+          </FormField>
+          <FormField
+            id="terminal-test-email"
+            label={t('paymentTerminals.testPayment.receiptEmail')}
+            help={t('paymentTerminals.testPayment.receiptEmailHint')}
+            error={shown.email != null ? shown.email : undefined}
+          >
             <Input
               id="terminal-test-email"
               type="email"
               value={email}
               autoComplete="off"
-              className={shown.email != null ? 'border-destructive' : ''}
               onChange={(e) => {
                 setEmail(e.target.value);
                 start.reset();
               }}
             />
-            {shown.email != null && <p className="text-sm text-destructive">{shown.email}</p>}
-            <p className="text-xs text-muted-foreground">
-              {t('paymentTerminals.testPayment.receiptEmailHint')}
-            </p>
-          </div>
+          </FormField>
         </div>
         {blocked != null && <p className="text-sm text-muted-foreground">{blocked}</p>}
-        {start.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(start.error, t)}</p>
-        )}
+        {start.isError && <SaveError error={start.error} />}
         {reply != null && (
           <div className="space-y-1 text-sm" data-testid="terminal-test-payment-result">
             <p className="flex flex-wrap items-center gap-2">
@@ -173,13 +166,15 @@ export function TerminalTestPaymentPanel({
               </span>
             </p>
             {reply.chargingStarted ? (
-              <p className="text-success">{t('paymentTerminals.testPayment.chargingStarted')}</p>
+              <StatusMessage tone="success">
+                {t('paymentTerminals.testPayment.chargingStarted')}
+              </StatusMessage>
             ) : reply.startError != null ? (
-              <p className="text-destructive">
+              <StatusMessage tone="error">
                 {t('paymentTerminals.testPayment.chargingNotStarted', {
                   reason: errorCodeText(t, reply.startError),
                 })}
-              </p>
+              </StatusMessage>
             ) : (
               <p className="text-muted-foreground">{t('paymentTerminals.testPayment.waiting')}</p>
             )}

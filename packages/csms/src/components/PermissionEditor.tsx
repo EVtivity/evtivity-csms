@@ -8,9 +8,8 @@ import {
   permissionCatalog,
   type PermissionKind,
 } from '@evtivity/lib/permissions';
-import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
-import { Checkbox } from '@/components/ui/checkbox';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useIsFleetUser } from '@/lib/auth';
 
 /** A group of `GET /v1/permissions`. */
@@ -29,7 +28,11 @@ interface PermissionEditorProps {
   disabled?: boolean;
   columns?: 1 | 2;
   maxHeight?: string;
-  /** Only these permissions are offered (a fleet user's list); every one when unset. */
+  /**
+   * Only these permissions are offered (`rolePermissionCeiling` of
+   * `lib/permission-ceiling`: a fleet user's list, the finance allow-list);
+   * every one when unset.
+   */
   allowed?: readonly string[] | undefined;
 }
 
@@ -159,34 +162,30 @@ function PermissionGroupRow({
       <span className="text-sm font-medium min-w-28">{t(group.labelKey, group.resource)}</span>
       <div className="flex items-center gap-4 ml-auto">
         {readPerm != null && (
-          <div className="flex items-center gap-1.5">
-            <Checkbox
-              id={`perm-${readPerm}`}
-              checked={valueSet.has(readPerm)}
-              onChange={(e) => {
-                onToggle(readPerm, e.target.checked);
-              }}
-              disabled={disabled || (writePerm != null && valueSet.has(writePerm))}
-            />
-            <Label htmlFor={`perm-${readPerm}`} className="text-xs">
-              {t('users.permissionRead')}
-            </Label>
-          </div>
+          <CheckboxField
+            id={`perm-${readPerm}`}
+            label={t('users.permissionRead')}
+            labelClassName="text-xs"
+            rowClassName="gap-1.5"
+            checked={valueSet.has(readPerm)}
+            onChange={(e) => {
+              onToggle(readPerm, e.target.checked);
+            }}
+            disabled={disabled || (writePerm != null && valueSet.has(writePerm))}
+          />
         )}
         {writePerm != null && (
-          <div className="flex items-center gap-1.5">
-            <Checkbox
-              id={`perm-${writePerm}`}
-              checked={valueSet.has(writePerm)}
-              onChange={(e) => {
-                onToggle(writePerm, e.target.checked);
-              }}
-              disabled={disabled}
-            />
-            <Label htmlFor={`perm-${writePerm}`} className="text-xs">
-              {t('users.permissionWrite')}
-            </Label>
-          </div>
+          <CheckboxField
+            id={`perm-${writePerm}`}
+            label={t('users.permissionWrite')}
+            labelClassName="text-xs"
+            rowClassName="gap-1.5"
+            checked={valueSet.has(writePerm)}
+            onChange={(e) => {
+              onToggle(writePerm, e.target.checked);
+            }}
+            disabled={disabled}
+          />
         )}
       </div>
     </div>

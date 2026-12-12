@@ -32,6 +32,10 @@ import {
   Redo,
 } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Input } from '@/components/ui/input';
+import { FormField } from '@/components/ui/form-field';
+import { FieldError } from '@/components/ui/field-error';
 
 const BLOCK_TAGS = new Set([
   'table',
@@ -310,12 +314,22 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
       }
     }, [showSource, sourceValue, editor, onChange, value]);
 
+    const [linkOpen, setLinkOpen] = useState(false);
+    const [linkUrl, setLinkUrl] = useState('');
+    const [linkSubmitted, setLinkSubmitted] = useState(false);
     const addLink = useCallback(() => {
-      const url = window.prompt('URL');
-      if (url != null && url !== '') {
-        editor.chain().focus().setLink({ href: url }).run();
-      }
-    }, [editor]);
+      setLinkUrl('');
+      setLinkSubmitted(false);
+      setLinkOpen(true);
+    }, []);
+    const insertLink = (): boolean => {
+      setLinkSubmitted(true);
+      const url = linkUrl.trim();
+      if (url === '') return false;
+      editor.chain().focus().setLink({ href: url }).run();
+      return true;
+    };
+    const linkMissing = linkSubmitted && linkUrl.trim() === '';
 
     return (
       <div className="border rounded-md">
@@ -508,6 +522,37 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
         ) : (
           <EditorContent editor={editor} className="wysiwyg-email-editor" />
         )}
+        <ConfirmDialog
+          open={linkOpen}
+          onOpenChange={setLinkOpen}
+          variant="default"
+          title={t('editor.insertLink')}
+          description={t('editor.linkUrlHelp')}
+          confirmLabel={t('editor.insertLink')}
+          onConfirm={insertLink}
+        >
+          <FormField id="wysiwyg-link-url" label={t('editor.linkUrl')} as="custom">
+            <Input
+              id="wysiwyg-link-url"
+              value={linkUrl}
+              aria-invalid={linkMissing || undefined}
+              invalid={linkMissing}
+              aria-describedby={linkMissing ? 'wysiwyg-link-url-error' : undefined}
+              onChange={(e) => {
+                setLinkUrl(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (insertLink()) setLinkOpen(false);
+                }
+              }}
+            />
+            {linkMissing && (
+              <FieldError id="wysiwyg-link-url-error">{t('validation.required')}</FieldError>
+            )}
+          </FormField>
+        </ConfirmDialog>
       </div>
     );
   },

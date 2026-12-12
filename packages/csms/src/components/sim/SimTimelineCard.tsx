@@ -9,14 +9,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
-import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCalendarDate } from '@/lib/formatting';
 import { formatDateTime } from '@/lib/timezone';
-import { DisabledWithReason } from './DisabledWithReason';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SimCoverageStrip } from './SimCoverageStrip';
 import {
   formatDataBytes,
@@ -29,6 +28,7 @@ import {
   type SimTimelinePage,
 } from './sim-connectivity';
 import { TIMELINE_PRESETS, type SimRefreshController, type TimelineRange } from './use-sim-refresh';
+import { FormField } from '@/components/ui/form-field';
 
 /** Timeline entries per page. */
 const TIMELINE_PAGE_SIZE = 25;
@@ -149,8 +149,7 @@ export function SimTimelineCard({
 
   return (
     <TabPanel title={t('stations.sim.timelineTitle')} bodyClassName="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="sim-timeline-range">{t('stations.sim.timelineRange')}</Label>
+      <FormField id="sim-timeline-range" label={t('stations.sim.timelineRange')}>
         <Select
           id="sim-timeline-range"
           className="w-auto"
@@ -174,7 +173,7 @@ export function SimTimelineCard({
             </option>
           )}
         </Select>
-      </div>
+      </FormField>
       <div className="space-y-1 text-xs text-muted-foreground">
         <p>
           {lastFetchedAt == null

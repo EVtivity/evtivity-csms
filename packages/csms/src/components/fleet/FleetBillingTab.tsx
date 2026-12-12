@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { Toggle } from '@/components/ui/toggle';
 import { useToast } from '@/components/ui/toast';
@@ -15,6 +16,7 @@ import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { SaveError } from '@/components/ui/field-error';
 
 /** Who the account invoices of a fleet go to: the fleet, or each member driver. */
 export type AccountInvoiceRecipient = 'fleet' | 'member';
@@ -191,8 +193,7 @@ export function FleetBillingTab({
           {enabled ? t('fleets.billing.helpOn') : t('fleets.billing.helpOff')}
         </p>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="fleet-invoice-recipient">{t('fleets.billing.invoiceTo')}</Label>
+      <FormField id="fleet-invoice-recipient" label={t('fleets.billing.invoiceTo')} as="custom">
         <Select
           id="fleet-invoice-recipient"
           className="sm:max-w-xs"
@@ -211,11 +212,9 @@ export function FleetBillingTab({
             ? t('fleets.billing.recipientHelpMember')
             : t('fleets.billing.recipientHelpFleet')}
         </p>
-      </div>
+      </FormField>
       {upgradeError != null && (
-        <p className="text-destructive" role="alert" data-testid="fleet-billing-upgrade-error">
-          {upgradeError}
-        </p>
+        <SaveError data-testid="fleet-billing-upgrade-error">{upgradeError}</SaveError>
       )}
       <ConfirmDialog
         open={pending != null}

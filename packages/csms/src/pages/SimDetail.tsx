@@ -4,12 +4,11 @@
 import { useParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CopyableId } from '@/components/copyable-id';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { LoadingLogo } from '@/components/loading-logo';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SimRefreshRangeDialog } from '@/components/sim/SimRefreshCard';
@@ -23,6 +22,7 @@ import { useTab } from '@/hooks/use-tab';
 import { api, ApiError } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
+import { ErrorState } from '@/components/ui/content-state';
 
 /**
  * One SIM of the inventory. The page follows the SIM features (a SIM provider
@@ -36,19 +36,13 @@ export function SimDetail(): React.JSX.Element {
   if (isLoading) return <LoadingLogo />;
   if (!flags.simEnabled) {
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <BackButton to="/sims" />
-          <h1 className="min-w-0 text-2xl md:text-3xl font-bold wrap-anywhere">
-            {t('sims.title')}
-          </h1>
-        </div>
+      <DetailPage backTo="/sims" title={t('sims.title')}>
         <Card>
           <CardContent className="p-6 text-center text-muted-foreground">
             {t('sims.featureOff')}
           </CardContent>
         </Card>
-      </div>
+      </DetailPage>
     );
   }
   return <SimDetailLoader id={id} />;
@@ -67,25 +61,17 @@ function SimDetailLoader({ id }: { id: string }): React.JSX.Element {
   if (sim.data == null) {
     const notFound = sim.error instanceof ApiError && sim.error.status === 404;
     return (
-      <div className="space-y-6">
-        <BackButton to="/sims" />
+      <DetailPage backTo="/sims" title={t('sims.title')}>
         {notFound ? (
           <p className="text-center text-sm text-muted-foreground">{t('sims.detail.notFound')}</p>
         ) : (
-          <div className="space-y-2 text-center">
-            <p className="text-sm text-destructive">{t('common.loadError')}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void sim.refetch();
-              }}
-            >
-              {t('common.retry')}
-            </Button>
-          </div>
+          <ErrorState
+            onRetry={() => {
+              void sim.refetch();
+            }}
+          />
         )}
-      </div>
+      </DetailPage>
     );
   }
   // Keyed by id: Prev and Next start the Refresh state of the next SIM afresh.
@@ -101,16 +87,12 @@ function SimDetailView({ sim }: { sim: SimDetailData }): React.JSX.Element {
   const controller = useSimRefresh({ kind: 'sim', simId: sim.id }, sim);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <BackButton to="/sims" />
-        <div className="min-w-0">
-          <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{sim.label ?? sim.iccid}</h1>
-          <CopyableId id={sim.id} />
-        </div>
-        <EntityNavButtons resource="sims" basePath="/sims" currentId={sim.id} />
-      </div>
-
+    <DetailPage
+      backTo="/sims"
+      title={sim.label ?? sim.iccid}
+      subtitle={<CopyableId id={sim.id} />}
+      nav={<EntityNavButtons resource="sims" basePath="/sims" currentId={sim.id} />}
+    >
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('sims.detail.tabs.details')}</TabsTrigger>
@@ -141,6 +123,6 @@ function SimDetailView({ sim }: { sim: SimDetailData }): React.JSX.Element {
       </Tabs>
 
       <SimRefreshRangeDialog controller={controller} />
-    </div>
+    </DetailPage>
   );
 }

@@ -6,7 +6,7 @@ import { useParams } from 'react-router';
 import { useTab } from '@/hooks/use-tab';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { MeterValuesTable } from '@/components/MeterValuesTable';
@@ -20,6 +20,7 @@ import {
   type RebillStatus,
 } from '@/components/session/SessionRebillCard';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip } from '@/components/ui/tooltip';
 import { accountBillingState, isBilledOnAccount } from '@/lib/account-billing';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
@@ -39,6 +40,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { RecordInsight } from '@/components/ai/insights/RecordInsight';
 import { RecordInsightsTab } from '@/components/ai/insights/RecordInsightsTab';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
+import { ErrorState, EmptyState } from '@/components/ui/content-state';
 
 interface GuestSessionInfo {
   sessionToken: string;
@@ -209,17 +211,13 @@ export function SessionDetail(): React.JSX.Element {
   }
 
   if (isError) {
-    return (
-      <div className="space-y-6">
-        <p className="text-destructive">{t('common.loadError')}</p>
-      </div>
-    );
+    return <ErrorState />;
   }
 
   if (session == null) {
     return (
       <div className="space-y-6">
-        <p className="text-muted-foreground">{t('sessions.noSessionsFound')}</p>
+        <EmptyState>{t('sessions.noSessionsFound')}</EmptyState>
       </div>
     );
   }
@@ -252,14 +250,12 @@ export function SessionDetail(): React.JSX.Element {
     id == null ? null : { kind: 'session' as const, id, label: session.stationName };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <BackButton to="/sessions" />
-          <div className="min-w-0">
-            <h1 className="text-2xl md:text-3xl font-bold wrap-anywhere">{t('sessions.title')}</h1>
-            <CopyableId id={id ?? ''} />
-          </div>
+    <DetailPage
+      backTo="/sessions"
+      title={t('sessions.title')}
+      subtitle={<CopyableId id={id ?? ''} />}
+      badges={
+        <>
           <Badge
             variant={sessionStatusVariant(
               session.status,
@@ -287,19 +283,22 @@ export function SessionDetail(): React.JSX.Element {
             </Badge>
           )}
           {tokenMismatch != null && (
-            <Badge
-              variant="warning"
-              className="max-w-full whitespace-normal"
-              title={t('sessions.reservationTokenMismatchTooltip')}
+            <Tooltip
+              content={t('sessions.reservationTokenMismatchTooltip')}
+              triggerClassName="max-w-full"
             >
-              {t('sessions.reservationTokenMismatch')}
-            </Badge>
+              <Badge variant="warning" className="max-w-full whitespace-normal">
+                {t('sessions.reservationTokenMismatch')}
+              </Badge>
+            </Tooltip>
           )}
           {(session.status === 'failed' || session.status === 'faulted') &&
             explainContext != null && <ExplainButton context={explainContext} />}
-        </div>
-        {/* items-start: the buttons line up with the Prev and Next buttons, not their labels. */}
-        <div className="flex flex-wrap items-start gap-2" data-testid="session-header-actions">
+        </>
+      }
+      nav={<EntityNavButtons resource="sessions" basePath="/sessions" currentId={id} />}
+      actions={
+        <>
           {canStop && (
             <StopButton
               label={t('sessions.stopSession')}
@@ -330,10 +329,9 @@ export function SessionDetail(): React.JSX.Element {
                 }}
               />
             )}
-          <EntityNavButtons resource="sessions" basePath="/sessions" currentId={id} />
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {canMoveBilling && (
         <ConfirmDialog
           open={billingConfirmOpen}
@@ -493,6 +491,6 @@ export function SessionDetail(): React.JSX.Element {
           <EntityHistoryTab entityType="session" entityId={id ?? ''} />
         </TabsContent>
       </Tabs>
-    </div>
+    </DetailPage>
   );
 }

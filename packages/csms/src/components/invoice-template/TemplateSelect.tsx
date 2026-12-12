@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import type { InvoiceTemplateSummary } from '@/lib/invoice-templates';
 
@@ -28,8 +28,7 @@ export function TemplateSelect({
   const { t } = useTranslation();
   const listed = templates.some((tpl) => tpl.id === value);
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{t('invoiceTemplates.assignment.label')}</Label>
+    <FormField id={id} label={t('invoiceTemplates.assignment.label')} as="custom">
       <Select
         id={id}
         value={value}
@@ -50,6 +49,6 @@ export function TemplateSelect({
       <p id={`${id}-help`} className="text-xs text-muted-foreground">
         {help}
       </p>
-    </div>
+    </FormField>
   );
 }

@@ -1,20 +1,17 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { DetailPage } from '@/components/ui/detail-page';
 import { Textarea } from '@/components/ui/textarea';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Trash2, ChevronLeft } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
-import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -36,6 +33,10 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
+import { RemoveIconButton } from '@/components/remove-icon-button';
+import { EmptyState } from '@/components/ui/content-state';
+import { CancelButton } from '@/components/cancel-button';
+import { FormField } from '@/components/ui/form-field';
 
 interface Holiday {
   id: number;
@@ -148,24 +149,13 @@ export function PricingHolidays(): React.JSX.Element {
   const sorted = holidays ?? [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <Link
-          to="/pricing"
-          className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          {t('pricing.title')}
-        </Link>
-      </div>
-
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('pricing.holidays')}</h1>
-          <p className="text-sm text-muted-foreground">{t('pricing.holidaysSubtitle')}</p>
-        </div>
-        {canWrite && (
-          <div className="flex items-center gap-2">
+    <DetailPage
+      backTo="/pricing"
+      title={t('pricing.holidays')}
+      subtitle={<p className="text-sm text-muted-foreground">{t('pricing.holidaysSubtitle')}</p>}
+      actions={
+        canWrite ? (
+          <>
             <CreateButton
               label={t('pricing.bulkAdd')}
               variant="outline"
@@ -179,15 +169,13 @@ export function PricingHolidays(): React.JSX.Element {
                 setCreateOpen(true);
               }}
             />
-          </div>
-        )}
-      </div>
-
+          </>
+        ) : null
+      }
+    >
       {isLoading && <LoadingLogo size="inline" />}
 
-      {sorted.length === 0 && !isLoading && (
-        <p className="text-center text-sm text-muted-foreground">{t('pricing.noHolidays')}</p>
-      )}
+      {sorted.length === 0 && !isLoading && <EmptyState>{t('pricing.noHolidays')}</EmptyState>}
 
       {sorted.length > 0 && (
         <Card>
@@ -207,16 +195,12 @@ export function PricingHolidays(): React.JSX.Element {
                     <TableCell>{holiday.name}</TableCell>
                     {canWrite && (
                       <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t('pricing.deleteHoliday')}
+                        <RemoveIconButton
+                          title={t('pricing.deleteHoliday')}
                           onClick={() => {
                             setDeleteTarget(holiday);
                           }}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        />
                       </TableCell>
                     )}
                   </TableRow>
@@ -245,8 +229,7 @@ export function PricingHolidays(): React.JSX.Element {
             data-testid="holiday-create-form"
           >
             <div className="grid gap-4">
-              <div className="grid gap-2">
-                <Label htmlFor="holiday-name">{t('pricing.holidayName')}</Label>
+              <FormField id="holiday-name" label={t('pricing.holidayName')}>
                 <Input
                   id="holiday-name"
                   value={name}
@@ -255,9 +238,8 @@ export function PricingHolidays(): React.JSX.Element {
                   }}
                   placeholder="New Year's Day"
                 />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="holiday-date">{t('pricing.holidayDate')}</Label>
+              </FormField>
+              <FormField id="holiday-date" label={t('pricing.holidayDate')}>
                 <DateInput
                   id="holiday-date"
                   aria-label={t('pricing.holidayDate')}
@@ -266,18 +248,14 @@ export function PricingHolidays(): React.JSX.Element {
                     setDate(value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
+              <CancelButton
                 onClick={() => {
                   setCreateOpen(false);
                 }}
-              >
-                {t('common.cancel')}
-              </Button>
+              />
               <CreateButton
                 type="submit"
                 disabled={createMutation.isPending || name.trim() === '' || date.trim() === ''}
@@ -303,8 +281,7 @@ export function PricingHolidays(): React.JSX.Element {
             className="grid gap-4"
             data-testid="holiday-bulk-form"
           >
-            <div className="grid gap-2">
-              <Label htmlFor="holiday-bulk">{t('pricing.holidays')}</Label>
+            <FormField id="holiday-bulk" label={t('pricing.holidays')}>
               <Textarea
                 id="holiday-bulk"
                 className="min-h-40"
@@ -314,17 +291,13 @@ export function PricingHolidays(): React.JSX.Element {
                 }}
                 placeholder={t('pricing.bulkAddPlaceholder')}
               />
-            </div>
+            </FormField>
             <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
+              <CancelButton
                 onClick={() => {
                   setBulkOpen(false);
                 }}
-              >
-                {t('common.cancel')}
-              </Button>
+              />
               <CreateButton
                 type="submit"
                 disabled={bulkMutation.isPending || bulkText.trim() === ''}
@@ -351,6 +324,6 @@ export function PricingHolidays(): React.JSX.Element {
         isPending={deleteMutation.isPending}
         variant="destructive"
       />
-    </div>
+    </DetailPage>
   );
 }

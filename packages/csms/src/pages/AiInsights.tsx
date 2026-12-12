@@ -18,6 +18,7 @@ import type {
   InsightVisibleStatus,
   RootCauseCategory,
 } from '@evtivity/lib/ai-insights';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import type { InsightFilter } from '@/components/ai/insights/insight-api';
 import { InsightRecordLink } from '@/components/ai/insights/InsightRecordLink';
 import {
@@ -35,7 +36,6 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
 import { IconBadge } from '@/components/ui/icon-badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
@@ -50,6 +50,8 @@ import {
 import { useHasPermission } from '@/lib/auth';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { ErrorState, TableStateRow, EmptyState } from '@/components/ui/content-state';
+import { FormField } from '@/components/ui/form-field';
 
 const COLUMNS = 7;
 
@@ -93,7 +95,7 @@ export function AiInsights(): React.JSX.Element {
   if (category != null) filter.category = category;
   if (siteId !== '') filter.siteId = siteId;
   if (feedback != null) filter.feedback = feedback;
-  const { insights, total, isLoading, isError } = useInsightPage(filter, page);
+  const { insights, total, isLoading, isError, refetch } = useInsightPage(filter, page);
   const totalPages = Math.max(1, Math.ceil(total / INSIGHTS_PAGE_SIZE));
 
   function setFilter(name: string, value: string): void {
@@ -106,17 +108,11 @@ export function AiInsights(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl md:text-3xl font-bold">{t('aiInsights.list.title')}</h1>
-        <p className="text-sm text-muted-foreground">{t('aiInsights.list.subtitle')}</p>
-      </div>
+      <ListPageHeader title={t('aiInsights.list.title')} subtitle={t('aiInsights.list.subtitle')} />
 
       <Card>
         <CardContent className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="ai-insights-status" className="leading-6">
-              {t('common.status')}
-            </Label>
+          <FormField id="ai-insights-status" label={t('common.status')}>
             <Select
               id="ai-insights-status"
               value={status ?? ''}
@@ -131,11 +127,8 @@ export function AiInsights(): React.JSX.Element {
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="ai-insights-kind" className="leading-6">
-              {t('aiInsights.list.kind')}
-            </Label>
+          </FormField>
+          <FormField id="ai-insights-kind" label={t('aiInsights.list.kind')}>
             <Select
               id="ai-insights-kind"
               value={kind ?? ''}
@@ -150,11 +143,8 @@ export function AiInsights(): React.JSX.Element {
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="ai-insights-category" className="leading-6">
-              {t('aiInsights.categoryLabel')}
-            </Label>
+          </FormField>
+          <FormField id="ai-insights-category" label={t('aiInsights.categoryLabel')}>
             <Select
               id="ai-insights-category"
               value={category ?? ''}
@@ -169,11 +159,8 @@ export function AiInsights(): React.JSX.Element {
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="ai-insights-feedback" className="leading-6">
-              {t('aiInsights.list.feedback')}
-            </Label>
+          </FormField>
+          <FormField id="ai-insights-feedback" label={t('aiInsights.list.feedback')}>
             <Select
               id="ai-insights-feedback"
               value={feedback ?? ''}
@@ -185,12 +172,9 @@ export function AiInsights(): React.JSX.Element {
               <option value="wrong">{t('aiInsights.list.feedbackWrong')}</option>
               <option value="helpful">{t('aiInsights.list.feedbackHelpful')}</option>
             </Select>
-          </div>
+          </FormField>
           {canReadSites && (
-            <div className="space-y-2">
-              <Label htmlFor="ai-insights-site" className="leading-6">
-                {t('aiInsights.list.site')}
-              </Label>
+            <FormField id="ai-insights-site" label={t('aiInsights.list.site')}>
               <SiteCombobox
                 id="ai-insights-site"
                 value={siteId}
@@ -199,7 +183,7 @@ export function AiInsights(): React.JSX.Element {
                   setFilter('siteId', id);
                 }}
               />
-            </div>
+            </FormField>
           )}
         </CardContent>
       </Card>
@@ -227,11 +211,9 @@ export function AiInsights(): React.JSX.Element {
                 </TableRow>
               )}
               {isError && (
-                <TableRow>
-                  <TableCell colSpan={COLUMNS} className="text-center text-sm text-destructive">
-                    {t('common.loadError')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={COLUMNS}>
+                  <ErrorState onRetry={refetch} />
+                </TableStateRow>
               )}
               {insights.map((insight) => {
                 const { icon, tone } = INSIGHT_ICONS[insight.kind];
@@ -321,11 +303,9 @@ export function AiInsights(): React.JSX.Element {
                 );
               })}
               {!isLoading && !isError && insights.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={COLUMNS} className="text-center text-muted-foreground">
-                    {t('aiInsights.empty')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={COLUMNS}>
+                  <EmptyState>{t('aiInsights.empty')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>

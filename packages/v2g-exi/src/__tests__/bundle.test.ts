@@ -37,7 +37,7 @@ async function bundleAndRun(plugins: esbuild.Plugin[]): Promise<string> {
       stdin: { contents: ENTRY, resolveDir: repoRoot, loader: 'ts' },
       bundle: true,
       platform: 'node',
-      target: 'node24',
+      target: 'node26',
       format: 'esm',
       outfile,
       plugins,

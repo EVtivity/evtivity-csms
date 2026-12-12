@@ -31,6 +31,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 type SellerValues = Record<InvoiceSellerSettingKey, string>;
 
@@ -229,7 +230,7 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
                       setValues((prev) => ({ ...prev, [field.key]: e.target.value }));
                     }}
                   />
-                  {error != null && <p className="text-sm text-destructive">{error}</p>}
+                  {error != null && <FieldError>{error}</FieldError>}
                   {field.help != null && (
                     <p className="text-xs text-muted-foreground">{t(field.help)}</p>
                   )}
@@ -244,9 +245,9 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
           </div>
           {mutation.isSuccess && <SavedMessage>{t('settings.invoiceSellerSaved')}</SavedMessage>}
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'settings.invoiceSellerSaveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </CardContent>

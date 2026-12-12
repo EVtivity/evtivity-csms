@@ -4,11 +4,11 @@
 import { useTranslation } from 'react-i18next';
 import { UI_THEMES, type UiTheme } from '@evtivity/lib/ui-theme';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { useAuth } from '@/lib/auth';
 import { UI_THEME_LABEL_KEY } from '@/lib/theme';
 import { useAppearanceSave } from '@/hooks/use-appearance-save';
+import { FormField } from '@/components/ui/form-field';
 
 export function ProfileAppearance(): React.JSX.Element {
   const { t } = useTranslation();
@@ -24,10 +24,7 @@ export function ProfileAppearance(): React.JSX.Element {
         <CardTitle>{t('profile.appearance')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="edit-ui-theme" className="leading-6">
-            {t('profile.uiTheme')}
-          </Label>
+        <FormField id="edit-ui-theme" label={t('profile.uiTheme')} as="custom">
           <Select
             id="edit-ui-theme"
             value={uiTheme}
@@ -45,11 +42,8 @@ export function ProfileAppearance(): React.JSX.Element {
           <p id="edit-ui-theme-description" className="text-sm text-muted-foreground">
             {t(`${UI_THEME_LABEL_KEY[uiTheme]}Description`)}
           </p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="edit-theme" className="leading-6">
-            {t('profile.theme')}
-          </Label>
+        </FormField>
+        <FormField id="edit-theme" label={t('profile.theme')}>
           <Select
             id="edit-theme"
             value={authTheme}
@@ -60,7 +54,7 @@ export function ProfileAppearance(): React.JSX.Element {
             <option value="light">{t('profile.themeLight')}</option>
             <option value="dark">{t('profile.themeDark')}</option>
           </Select>
-        </div>
+        </FormField>
       </CardContent>
     </Card>
   );

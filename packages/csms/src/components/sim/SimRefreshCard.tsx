@@ -5,11 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { CalendarRange } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { RefreshButton } from '@/components/refresh-button';
 import { formatNumber } from '@/lib/formatting';
-import { DisabledWithReason } from './DisabledWithReason';
+import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
 import { SimRangeDialog } from './SimRangeDialog';
 import {
   DAY_MS,
@@ -19,6 +18,8 @@ import {
   zonedDate,
 } from './sim-connectivity';
 import type { SimRefreshController } from './use-sim-refresh';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface SimRefreshCardProps {
   controller: SimRefreshController;
@@ -78,8 +79,7 @@ export function SimRefreshCard({
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-end gap-2">
-          <div className="space-y-2">
-            <Label htmlFor="sim-refresh-period">{t('stations.sim.period')}</Label>
+          <FormField id="sim-refresh-period" label={t('stations.sim.period')}>
             <Select
               id="sim-refresh-period"
               className="w-auto"
@@ -109,7 +109,7 @@ export function SimRefreshCard({
                 </option>
               ))}
             </Select>
-          </div>
+          </FormField>
           {disabledReason != null ? (
             <>
               <DisabledWithReason reason={disabledReason} testId="sim-refresh-disabled">
@@ -161,7 +161,7 @@ export function SimRefreshCard({
           </ul>
         )}
         {refresh.isError && dialog == null && (
-          <p className="text-sm text-destructive">{simErrorMessage(refresh.error, t)}</p>
+          <SaveError>{simErrorMessage(refresh.error, t)}</SaveError>
         )}
       </CardContent>
     </Card>

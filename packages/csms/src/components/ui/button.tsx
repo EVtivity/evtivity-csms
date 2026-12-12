@@ -37,6 +37,8 @@ const buttonVariants = cva(
         'icon-header': 'h-11 w-11 shrink-0 sm:h-10 sm:w-10',
         // Text link inside a line of text (Remove, Undo under a field): no box of its own.
         inline: 'h-auto p-0 text-xs',
+        // A text link at body size inside a line or a row (Show Stations, a driver name).
+        text: 'h-auto p-0',
         // Compact text button inside dense cards (copy, show original).
         xs: 'h-7 gap-1 rounded-md px-2 text-xs',
         // Compact icon button for card and row actions.

@@ -192,11 +192,11 @@ describe('SiteLayout view toggle', () => {
     wrap();
     expect(await screen.findByTestId('site-layout-3d')).toBeDefined();
     expect(
-      screen.getByRole('button', { name: 'sites.layoutView.view3d' }).getAttribute('aria-pressed'),
+      screen.getByRole('radio', { name: 'sites.layoutView.view3d' }).getAttribute('aria-checked'),
     ).toBe('true');
     expect(screen.getByRole('button', { name: /sites\.layoutView\.fitToView/ })).toBeDefined();
 
-    fireEvent.click(screen.getByRole('button', { name: 'sites.layoutView.view2d' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'sites.layoutView.view2d' }));
     expect(await screen.findByTestId('site-layout-2d')).toBeDefined();
     expect(screen.queryByTestId('site-layout-3d')).toBeNull();
     // The 3D Fit to View leaves the header; the board has its own Fit button.

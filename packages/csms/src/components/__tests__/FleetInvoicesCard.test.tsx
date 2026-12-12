@@ -126,7 +126,14 @@ function wrap(recipient: 'fleet' | 'member' = 'fleet'): void {
 }
 
 beforeEach(() => {
-  h.permissions = new Set(['payments:read', 'payments:write']);
+  h.permissions = new Set([
+    'payments:read',
+    'payments:write',
+    'invoices:read',
+    'invoices:write',
+    'creditNotes:read',
+    'creditNotes:write',
+  ]);
 });
 
 afterEach(() => {
@@ -314,8 +321,8 @@ describe('FleetInvoicesCard', () => {
     });
   });
 
-  it('hides every action without payments:write and the card without payments:read', async () => {
-    h.permissions = new Set(['payments:read']);
+  it('hides every action without a write permission and the card without invoices:read', async () => {
+    h.permissions = new Set(['invoices:read', 'payments:read']);
     mockGet(preview());
     wrap();
     expect(await screen.findByText('INV-202610-0009')).toBeTruthy();
@@ -324,7 +331,8 @@ describe('FleetInvoicesCard', () => {
     expect(screen.queryByRole('button', { name: 'invoices.markPaid' })).toBeNull();
     cleanup();
 
-    h.permissions = new Set();
+    // payments:read alone no longer opens the invoices (discussion 80).
+    h.permissions = new Set(['payments:read', 'payments:write']);
     wrap();
     expect(screen.queryByTestId('fleet-billing-unbilled')).toBeNull();
     expect(h.get).toHaveBeenCalledTimes(2);
@@ -515,7 +523,13 @@ describe('FleetInvoicesCard billing recipient moves', () => {
   });
 
   it('hides the moves without payments:write on every site', async () => {
-    h.permissions = new Set(['payments:read', 'payments:write', 'site-restricted']);
+    h.permissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'site-restricted',
+    ]);
     mockGet(preview({ members }));
     wrap('member');
     await screen.findByTestId('member-row-drv_3');

@@ -96,6 +96,15 @@ export default tseslint.config(
       'evtivity/no-raw-form-control': 'error',
     },
   },
+  // Label and value lists are the shared DescriptionList (frontend/ui.md,
+  // shared controls): no raw <dl>, <dt> or <dd> outside components/ui.
+  {
+    files: ['packages/csms/src/**/*.tsx', 'packages/portal/src/**/*.tsx'],
+    ignores: ['**/components/ui/**', '**/__tests__/**', '**/*.test.tsx'],
+    rules: {
+      'evtivity/no-raw-description-list': 'error',
+    },
+  },
   // Inputs, selects and buttons take their height from the shared component
   // (frontend/ui.md, control heights): no height or vertical padding class
   // on them outside components/ui.

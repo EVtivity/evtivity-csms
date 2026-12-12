@@ -18,6 +18,7 @@ const { state, svc, selectDistinctMock } = vi.hoisted(() => {
   class FleetCardDriverNotMemberError extends Error {}
   class FleetCardSiteScopeError extends Error {}
   class FleetCardPermissionError extends Error {}
+  class DriverCardBindingError extends Error {}
   // A plain function (not a mock) so the per-test mockReset keeps it.
   function tokenActorOf(actor: { actorUserId: string | null }) {
     return { type: 'operator', userId: actor.actorUserId };
@@ -37,6 +38,7 @@ const { state, svc, selectDistinctMock } = vi.hoisted(() => {
       FleetCardDriverNotMemberError,
       FleetCardSiteScopeError,
       FleetCardPermissionError,
+      DriverCardBindingError,
       anyFleetCard: vi.fn(() => Promise.resolve(false)),
       tokenActorOf,
       listTokens: vi.fn(),
@@ -385,7 +387,7 @@ describe('token routes (cov2)', () => {
       TOKEN_ID,
       expect.objectContaining({ fleetId: null }),
       expect.anything(),
-      { fleetCardsWrite: true },
+      { fleetCardsWrite: true, driverCardsWrite: true },
     );
   });
 
@@ -414,6 +416,7 @@ describe('token routes (cov2)', () => {
     });
     expect(svc.listTokens).toHaveBeenCalledWith(
       expect.objectContaining({ fleetId: 'flt_000000000001' }),
+      { canReadDrivers: true },
     );
   });
 
@@ -425,11 +428,10 @@ describe('token routes (cov2)', () => {
       headers: auth,
     });
     expect(res.statusCode).toBe(200);
-    expect(svc.exportTokensCsv).toHaveBeenCalledWith({
-      search: 'RF',
-      tokenType: 'ISO14443',
-      status: 'inactive',
-    });
+    expect(svc.exportTokensCsv).toHaveBeenCalledWith(
+      { search: 'RF', tokenType: 'ISO14443', status: 'inactive' },
+      { canReadDrivers: true },
+    );
   });
 
   it('POST /tokens/bulk-active answers 409 DRIVER_INACTIVE for a deactivated driver', async () => {
@@ -494,6 +496,7 @@ describe('token routes (cov2)', () => {
         expect(res.json().label).toBe(label);
         expect(svc.updateToken).toHaveBeenLastCalledWith(TOKEN_ID, { label }, expect.anything(), {
           fleetCardsWrite: true,
+          driverCardsWrite: true,
         });
       }
     });
@@ -529,7 +532,7 @@ describe('token routes (cov2)', () => {
         TOKEN_ID,
         expect.objectContaining({ label }),
         expect.anything(),
-        { fleetCardsWrite: true },
+        { fleetCardsWrite: true, driverCardsWrite: true },
       );
     });
 
@@ -547,7 +550,7 @@ describe('token routes (cov2)', () => {
         TOKEN_ID,
         { idToken: 'RFID-2' },
         { type: 'operator', userId: USER_ID },
-        { fleetCardsWrite: true },
+        { fleetCardsWrite: true, driverCardsWrite: true },
       );
     });
 

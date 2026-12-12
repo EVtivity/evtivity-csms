@@ -6,9 +6,10 @@ import type { TariffChargingType } from '@evtivity/lib/tariff-scope';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AlertTriangle } from 'lucide-react';
 import { DecimalInput } from '@/components/ui/decimal-input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { TariffSitesSummary } from './TariffScopeFields';
+import { FieldError } from '@/components/ui/field-error';
 
 const MIN_CURRENT_A = 6;
 const MAX_CURRENT_A = 500;
@@ -52,25 +53,22 @@ export function TariffCurrentLimitField({
   const error = showError ? tariffCurrentLimitError(value) : null;
   const hintId = `${idPrefix}-max-current-hint`;
   return (
-    <div className="space-y-2">
-      <Label htmlFor={`${idPrefix}-max-current`} className="leading-6">
-        {t('pricing.maxCurrent')}
-      </Label>
+    <FormField id={`${idPrefix}-max-current`} label={t('pricing.maxCurrent')} as="custom">
       <DecimalInput
         id={`${idPrefix}-max-current`}
         value={value}
         onChange={onChange}
         placeholder="16"
         aria-describedby={hintId}
-        className={error != null ? 'border-destructive' : ''}
+        invalid={error != null}
       />
-      {error != null && <p className="text-sm text-destructive">{t(error)}</p>}
+      {error != null && <FieldError>{t(error)}</FieldError>}
       <p id={hintId} className="text-xs text-muted-foreground">
         {chargingType === 'both'
           ? `${t('pricing.maxCurrentHint')} ${t('pricing.maxCurrentAcOnly')}`
           : t('pricing.maxCurrentHint')}
       </p>
-    </div>
+    </FormField>
   );
 }
 

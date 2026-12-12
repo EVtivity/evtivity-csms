@@ -12,11 +12,18 @@ import type { FastifyInstance } from 'fastify';
 // Permission each route asked authorize() for, keyed by the permission.
 const authorizedPermissions = new Set<string>();
 // Permissions the test user holds; authorize() answers 403 for any other.
-let heldPermissions = new Set<string>(['payments:read', 'payments:write']);
+let heldPermissions = new Set<string>([
+  'payments:read',
+  'payments:write',
+  'invoices:read',
+  'invoices:write',
+  'creditNotes:read',
+  'creditNotes:write',
+]);
 
 vi.mock('../middleware/rbac.js', () => ({
-  authorize: (permission: string) => {
-    authorizedPermissions.add(permission);
+  authorize: (...permissions: string[]) => {
+    for (const permission of permissions) authorizedPermissions.add(permission);
     return async (
       request: { jwtVerify: () => Promise<void> },
       reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
@@ -27,7 +34,7 @@ vi.mock('../middleware/rbac.js', () => ({
         await reply.status(401).send({ error: String(err), code: 'UNAUTHORIZED' });
         return;
       }
-      if (!heldPermissions.has(permission)) {
+      if (!permissions.every((permission) => heldPermissions.has(permission))) {
         await reply.status(403).send({ error: 'Forbidden', code: 'INSUFFICIENT_PERMISSIONS' });
       }
     };
@@ -48,6 +55,16 @@ vi.mock('@evtivity/database', () => {
     fleets: {},
     chargingSessions: {},
     chargingStations: {},
+    drivers: {},
+    invoiceOutstandingCentsSql: vi.fn(() => ({})),
+    invoicePaymentStateSql: vi.fn(() => ({})),
+    invoicePaymentMethodSql: vi.fn(() => ({})),
+    invoicePaidByMethodSql: vi.fn(() => ({})),
+    invoiceDriverNameSql: {},
+    invoiceRecipientNameSql: {},
+    invoiceDriverOrFleetNameSql: {},
+    invoiceRecipientTypeIs: vi.fn(() => ({})),
+    INVOICE_RECIPIENT_TYPES: ['driver', 'fleet', 'member'],
     invoiceStatusEnum: { enumValues: ['draft', 'issued', 'paid', 'void', 'credited'] },
     INVOICE_KINDS: ['invoice', 'credit_note'],
     invoiceAuditLog: { __table: 'invoice_audit_log' },
@@ -199,7 +216,14 @@ describe('PATCH /invoices/:id/paid', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    heldPermissions = new Set(['payments:read', 'payments:write']);
+    heldPermissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'creditNotes:read',
+      'creditNotes:write',
+    ]);
   });
 
   function markPaid(body: Record<string, unknown>, auth = true) {
@@ -211,13 +235,16 @@ describe('PATCH /invoices/:id/paid', () => {
     });
   }
 
-  it('requires payments:write', async () => {
+  it('requires invoices:read and payments:write', async () => {
     expect(authorizedPermissions.has('payments:write')).toBe(true);
-    heldPermissions = new Set(['payments:read']);
-
-    const res = await markPaid({ paidAt: '2026-07-01T09:00:00Z' });
-
-    expect(res.statusCode).toBe(403);
+    for (const held of [
+      ['invoices:read', 'invoices:write'],
+      ['payments:read', 'payments:write'],
+    ]) {
+      heldPermissions = new Set(held);
+      const res = await markPaid({ paidAt: '2026-07-01T09:00:00Z' });
+      expect(res.statusCode).toBe(403);
+    }
     expect(markInvoicePaid).not.toHaveBeenCalled();
   });
 
@@ -239,10 +266,14 @@ describe('PATCH /invoices/:id/paid', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ status: 'paid', paymentReference: 'SEPA 4711' });
-    expect(markInvoicePaid).toHaveBeenCalledWith(INVOICE_ID, {
-      paidAt: new Date('2026-07-01T09:00:00Z'),
-      reference: 'SEPA 4711',
-    });
+    expect(markInvoicePaid).toHaveBeenCalledWith(
+      INVOICE_ID,
+      {
+        paidAt: new Date('2026-07-01T09:00:00Z'),
+        reference: 'SEPA 4711',
+      },
+      expect.objectContaining({ actor: 'operator' }),
+    );
     expect(writeAudit).toHaveBeenCalledWith(
       { table: { __table: 'invoice_audit_log' }, idColumn: 'invoice_id' },
       expect.objectContaining({
@@ -268,10 +299,14 @@ describe('PATCH /invoices/:id/paid', () => {
     const res = await markPaid({ paidAt: '2026-07-01T09:00:00+02:00' });
 
     expect(res.statusCode).toBe(200);
-    expect(markInvoicePaid).toHaveBeenCalledWith(INVOICE_ID, {
-      paidAt: new Date('2026-07-01T07:00:00Z'),
-      reference: null,
-    });
+    expect(markInvoicePaid).toHaveBeenCalledWith(
+      INVOICE_ID,
+      {
+        paidAt: new Date('2026-07-01T07:00:00Z'),
+        reference: null,
+      },
+      expect.objectContaining({ actor: 'operator' }),
+    );
   });
 
   it('refuses a payment date in the future', async () => {
@@ -340,7 +375,14 @@ describe('PATCH /invoices/:id/void', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    heldPermissions = new Set(['payments:read', 'payments:write']);
+    heldPermissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'creditNotes:read',
+      'creditNotes:write',
+    ]);
   });
 
   function voidRequest() {
@@ -464,7 +506,14 @@ describe('POST /invoices/:id/credit-note', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authorizedPermissions.clear();
-    heldPermissions = new Set(['payments:read', 'payments:write']);
+    heldPermissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'creditNotes:read',
+      'creditNotes:write',
+    ]);
   });
 
   function creditRequest(body: Record<string, unknown> = { reason: 'Wrong tariff' }) {
@@ -486,12 +535,15 @@ describe('POST /invoices/:id/credit-note', () => {
     vi.mocked(getInvoice).mockResolvedValue(creditNoteDetail('2026-07-01T10:00:00.000Z') as never);
   }
 
-  it('requires payments:write', async () => {
-    heldPermissions = new Set(['payments:read']);
-
-    const res = await creditRequest();
-
-    expect(res.statusCode).toBe(403);
+  it('requires invoices:read and creditNotes:write', async () => {
+    for (const held of [
+      ['invoices:read', 'invoices:write', 'payments:write'],
+      ['creditNotes:read', 'creditNotes:write'],
+    ]) {
+      heldPermissions = new Set(held);
+      const res = await creditRequest();
+      expect(res.statusCode).toBe(403);
+    }
     expect(creditInvoice).not.toHaveBeenCalled();
   });
 
@@ -505,7 +557,11 @@ describe('POST /invoices/:id/credit-note', () => {
       invoice: { id: CREDIT_NOTE_ID, kind: 'credit_note', totalCents: -1190 },
       creditedInvoice: { invoiceNumber: 'INV-202606-0042' },
     });
-    expect(creditInvoice).toHaveBeenCalledWith(INVOICE_ID, 'Wrong tariff');
+    expect(creditInvoice).toHaveBeenCalledWith(
+      INVOICE_ID,
+      'Wrong tariff',
+      expect.objectContaining({ actor: 'operator' }),
+    );
     expect(writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({ idColumn: 'invoice_id' }),
       expect.objectContaining({
@@ -667,7 +723,14 @@ describe('POST /invoices/:id/send', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    heldPermissions = new Set(['payments:read', 'payments:write']);
+    heldPermissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'creditNotes:read',
+      'creditNotes:write',
+    ]);
   });
 
   it('sends the invoice.CreditNote notification for a credit note', async () => {
@@ -984,7 +1047,14 @@ describe('invoice routes for a site-restricted user', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    heldPermissions = new Set(['payments:read', 'payments:write']);
+    heldPermissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'creditNotes:read',
+      'creditNotes:write',
+    ]);
     userSiteIds = ['sit_000000000001'];
   });
 
@@ -1176,7 +1246,14 @@ describe('driver invoice creation audit', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    heldPermissions = new Set(['payments:read', 'payments:write']);
+    heldPermissions = new Set([
+      'payments:read',
+      'payments:write',
+      'invoices:read',
+      'invoices:write',
+      'creditNotes:read',
+      'creditNotes:write',
+    ]);
     userSiteIds = null;
     sessionRows = [{ siteId: 'sit_000000000001' }];
   });

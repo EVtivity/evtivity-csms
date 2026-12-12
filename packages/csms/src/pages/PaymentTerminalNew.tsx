@@ -5,13 +5,12 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { PairingFields, type PairingValue } from '@/components/payment-terminals/PairingFields';
@@ -24,7 +23,8 @@ import {
 import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { useCreatedToast } from '@/components/saved-message';
-import { getErrorMessage } from '@/lib/error-message';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface ProviderDevice {
   providerDeviceId: string;
@@ -139,26 +139,22 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/payment-terminals" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('paymentTerminals.new.title')}</h1>
-      </div>
-
+    <DetailPage backTo="/payment-terminals" title={t('paymentTerminals.new.title')}>
       <form onSubmit={handleSubmit} noValidate className="space-y-6">
         <Card>
           <CardHeader>
             <CardTitle>{t('paymentTerminals.new.deviceTitle')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="terminal-provider" className="leading-6">
-                {t('paymentTerminals.new.provider')}
-              </Label>
+            <FormField
+              id="terminal-provider"
+              label={t('paymentTerminals.new.provider')}
+              as="custom"
+            >
               <Select
                 id="terminal-provider"
                 value={provider}
-                className={shown.provider != null ? 'border-destructive' : ''}
+                invalid={shown.provider != null}
                 onChange={(e) => {
                   setProvider(e.target.value);
                   setDeviceId('');
@@ -174,24 +170,19 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                   </option>
                 ))}
               </Select>
-              {shown.provider != null && (
-                <p className="text-sm text-destructive">{shown.provider}</p>
-              )}
+              {shown.provider != null && <FieldError>{shown.provider}</FieldError>}
               {providers.length === 0 && (
                 <p className="text-xs text-muted-foreground">
                   {t('paymentTerminals.new.noProviderHint')}
                 </p>
               )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="terminal-device" className="leading-6">
-                {t('paymentTerminals.new.device')}
-              </Label>
+            </FormField>
+            <FormField id="terminal-device" label={t('paymentTerminals.new.device')} as="custom">
               {allSites ? (
                 <Select
                   id="terminal-device"
                   value={deviceId}
-                  className={shown.deviceId != null ? 'border-destructive' : ''}
+                  invalid={shown.deviceId != null}
                   onChange={(e) => {
                     pickDevice(e.target.value);
                   }}
@@ -214,44 +205,36 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                   id="terminal-device"
                   value={deviceId}
                   autoComplete="off"
-                  className={shown.deviceId != null ? 'border-destructive' : ''}
+                  invalid={shown.deviceId != null}
                   onChange={(e) => {
                     setDeviceId(e.target.value);
                     create.reset();
                   }}
                 />
               )}
-              {shown.deviceId != null && (
-                <p className="text-sm text-destructive">{shown.deviceId}</p>
-              )}
-              {devices.isError && (
-                <p className="text-sm text-destructive">{getErrorMessage(devices.error, t)}</p>
-              )}
+              {shown.deviceId != null && <FieldError>{shown.deviceId}</FieldError>}
+              {devices.isError && <SaveError error={devices.error} />}
               <p className="text-xs text-muted-foreground">
                 {allSites
                   ? t('paymentTerminals.new.deviceHintPicker')
                   : t('paymentTerminals.new.deviceHintTyped')}
               </p>
-            </div>
+            </FormField>
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div className="space-y-2">
-                <Label htmlFor="terminal-label" className="leading-6">
-                  {t('paymentTerminals.fields.label')}
-                </Label>
+              <FormField
+                id="terminal-label"
+                label={t('paymentTerminals.fields.label')}
+                error={shown.label != null ? shown.label : undefined}
+              >
                 <Input
                   id="terminal-label"
                   value={label}
-                  className={shown.label != null ? 'border-destructive' : ''}
                   onChange={(e) => {
                     setLabel(e.target.value);
                   }}
                 />
-                {shown.label != null && <p className="text-sm text-destructive">{shown.label}</p>}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="terminal-vendor" className="leading-6">
-                  {t('paymentTerminals.fields.vendor')}
-                </Label>
+              </FormField>
+              <FormField id="terminal-vendor" label={t('paymentTerminals.fields.vendor')}>
                 <Input
                   id="terminal-vendor"
                   value={vendor}
@@ -259,11 +242,8 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                     setVendor(e.target.value);
                   }}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="terminal-model" className="leading-6">
-                  {t('paymentTerminals.fields.model')}
-                </Label>
+              </FormField>
+              <FormField id="terminal-model" label={t('paymentTerminals.fields.model')}>
                 <Input
                   id="terminal-model"
                   value={model}
@@ -271,11 +251,8 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                     setModel(e.target.value);
                   }}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="terminal-serial" className="leading-6">
-                  {t('paymentTerminals.fields.serialNumber')}
-                </Label>
+              </FormField>
+              <FormField id="terminal-serial" label={t('paymentTerminals.fields.serialNumber')}>
                 <Input
                   id="terminal-serial"
                   value={serialNumber}
@@ -283,7 +260,7 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                     setSerialNumber(e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
             </div>
           </CardContent>
         </Card>
@@ -308,10 +285,12 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
               </p>
             )}
             {!paired && (
-              <div className="space-y-2">
-                <Label htmlFor="terminal-site" className="leading-6">
-                  {t('paymentTerminals.fields.site')}
-                </Label>
+              <FormField
+                id="terminal-site"
+                label={t('paymentTerminals.fields.site')}
+                help={t('paymentTerminals.new.siteHint')}
+                error={shown.siteId != null ? shown.siteId : undefined}
+              >
                 <SiteCombobox
                   id="terminal-site"
                   value={siteId}
@@ -325,18 +304,12 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
                     setSiteId(id);
                   }}
                 />
-                {shown.siteId != null && <p className="text-sm text-destructive">{shown.siteId}</p>}
-                <p className="text-xs text-muted-foreground">
-                  {t('paymentTerminals.new.siteHint')}
-                </p>
-              </div>
+              </FormField>
             )}
           </CardContent>
         </Card>
 
-        {create.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(create.error, t)}</p>
-        )}
+        {create.isError && <SaveError error={create.error} />}
         <div className="flex justify-end gap-2">
           <CancelButton
             onClick={() => {
@@ -350,6 +323,6 @@ function PaymentTerminalNewForm({ providers }: { providers: string[] }): React.J
           />
         </div>
       </form>
-    </div>
+    </DetailPage>
   );
 }

@@ -126,8 +126,8 @@ describe('EventSettingsLayout event switch', () => {
 
   it('shows a stored disabled event type as off', () => {
     renderLayout(makeSwitch());
-    expect(screen.getByTestId('event-switch-dot-session.Receipt').className).toContain(
-      'bg-muted-foreground',
+    expect(screen.getByTestId('event-switch-dot-session.Receipt').getAttribute('data-tone')).toBe(
+      'faint',
     );
     fireEvent.click(screen.getByText('session.Receipt'));
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
@@ -135,9 +135,9 @@ describe('EventSettingsLayout event switch', () => {
 
   it('locks a required event type on, even with a stored disabled row', () => {
     renderLayout(makeSwitch({ enabledMap: new Map([['driver.ForgotPassword', false]]) }));
-    expect(screen.getByTestId('event-switch-dot-driver.ForgotPassword').className).toContain(
-      'bg-success',
-    );
+    expect(
+      screen.getByTestId('event-switch-dot-driver.ForgotPassword').getAttribute('data-tone'),
+    ).toBe('success');
     fireEvent.click(screen.getByText('driver.ForgotPassword'));
     const toggle = screen.getByRole<HTMLButtonElement>('switch');
     expect(toggle.getAttribute('aria-checked')).toBe('true');
@@ -205,7 +205,7 @@ describe('EventSettingsLayout template toggle', () => {
       name: 'notifications.channelToggleLabel:station.Offline:Email',
     });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'SMS' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'SMS' }));
     expect(
       screen.getByRole('switch', { name: 'notifications.channelToggleLabel:station.Offline:SMS' }),
     ).toBeTruthy();
@@ -248,11 +248,11 @@ describe('EventSettingsLayout channels per event', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByText('driver.Welcome'));
-    fireEvent.click(screen.getByRole('button', { name: 'SMS' }));
-    expect(screen.getByRole('button', { name: 'SMS' }).className).toContain('bg-primary');
+    fireEvent.click(screen.getByRole('radio', { name: 'SMS' }));
+    expect(screen.getByRole('radio', { name: 'SMS' }).getAttribute('aria-checked')).toBe('true');
 
     fireEvent.click(screen.getByText('driver.AccountVerification'));
-    expect(screen.getByRole('button', { name: 'Email' }).className).toContain('bg-primary');
-    expect(screen.queryByRole('button', { name: 'SMS' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Email' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('radio', { name: 'SMS' })).toBeNull();
   });
 });

@@ -6,14 +6,15 @@ import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { DRIVER_AI_STATES, SUPPORT_CASE_RESOLUTION_SOURCES } from '@evtivity/lib/driver-ai';
 import type { DriverAiState, SupportCaseResolutionSource } from '@evtivity/lib/driver-ai';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { UserCombobox } from '@/components/user-combobox';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
+import { ListFilterBar } from '@/components/FilterBar';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -23,6 +24,8 @@ import { cn } from '@/lib/utils';
 import { supportCaseStatusVariant, supportCasePriorityVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { SupportCaseAiBadge } from '@/components/support/SupportCaseAiCard';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { FormField } from '@/components/ui/form-field';
 
 interface SupportCase {
   id: string;
@@ -106,149 +109,156 @@ export function SupportCases(): React.JSX.Element {
     resolutionSource: resolvedByFilter,
   });
 
+  const activeFilterCount = [
+    statusFilter,
+    categoryFilter,
+    priorityFilter,
+    assignedToFilter,
+    aiStateFilter,
+    resolvedByFilter,
+  ].filter(Boolean).length;
+
+  function clearFilters(): void {
+    setStatusFilter('');
+    setCategoryFilter('');
+    setPriorityFilter('');
+    setAssignedToFilter('');
+    setAiStateFilter('');
+    setResolvedByFilter('');
+    setPage(1);
+  }
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('supportCases.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('supportCases.subtitle')}</p>
-        </div>
-        <CreateButton
-          label={t('supportCases.createCase')}
-          onClick={() => {
-            void navigate('/support-cases/new');
-          }}
-        />
-      </div>
+      <ListPageHeader
+        title={t('supportCases.title')}
+        subtitle={t('supportCases.subtitle')}
+        actions={
+          <CreateButton
+            label={t('supportCases.createCase')}
+            onClick={() => {
+              void navigate('/support-cases/new');
+            }}
+          />
+        }
+      />
 
       <Card>
-        <CardContent className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3 lg:grid-cols-4 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="cases-search" className="leading-6">
-              {t('supportCases.search')}
-            </Label>
-            <SearchInput
-              id="cases-search"
-              value={search}
-              onDebouncedChange={setSearch}
-              placeholder={t('supportCases.searchPlaceholder')}
-              className="max-w-none"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cases-status" className="leading-6">
-              {t('common.status')}
-            </Label>
-            <Select
-              id="cases-status"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t('supportCases.allStatuses')}</option>
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {t(`supportCases.statuses.${s}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cases-category" className="leading-6">
-              {t('supportCases.category')}
-            </Label>
-            <Select
-              id="cases-category"
-              value={categoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t('supportCases.allCategories')}</option>
-              {CATEGORY_OPTIONS.map((c) => (
-                <option key={c} value={c}>
-                  {t(`supportCases.categories.${c}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cases-priority" className="leading-6">
-              {t('supportCases.priority')}
-            </Label>
-            <Select
-              id="cases-priority"
-              value={priorityFilter}
-              onChange={(e) => {
-                setPriorityFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t('supportCases.allPriorities')}</option>
-              {PRIORITY_OPTIONS.map((p) => (
-                <option key={p} value={p}>
-                  {t(`supportCases.priorities.${p}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cases-assignee" className="leading-6">
-              {t('supportCases.assignedTo')}
-            </Label>
-            <UserCombobox
-              id="cases-assignee"
-              value={assignedToFilter}
-              placeholder={t('supportCases.allAssignedTo')}
-              onChange={(id) => {
-                setAssignedToFilter(id);
-                setPage(1);
-              }}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cases-ai-state" className="leading-6">
-              {t('supportCases.ai.filterAiState')}
-            </Label>
-            <Select
-              id="cases-ai-state"
-              value={aiStateFilter}
-              onChange={(e) => {
-                setAiStateFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t('supportCases.ai.allAiStates')}</option>
-              {DRIVER_AI_STATES.map((s) => (
-                <option key={s} value={s}>
-                  {t(`supportCases.ai.state.${s}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="cases-resolved-by" className="leading-6">
-              {t('supportCases.ai.filterResolvedBy')}
-            </Label>
-            <Select
-              id="cases-resolved-by"
-              value={resolvedByFilter}
-              onChange={(e) => {
-                setResolvedByFilter(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{t('supportCases.ai.allResolvedBy')}</option>
-              {SUPPORT_CASE_RESOLUTION_SOURCES.map((s) => (
-                <option key={s} value={s}>
-                  {t(`supportCases.ai.resolutionSource.${s}`)}
-                </option>
-              ))}
-            </Select>
-          </div>
+        <CardContent className="p-4">
+          <ListFilterBar
+            search={
+              <SearchInput
+                value={search}
+                onDebouncedChange={setSearch}
+                placeholder={t('supportCases.searchPlaceholder')}
+                className="max-w-none"
+              />
+            }
+            searchLabel={t('supportCases.search')}
+            filters={
+              <>
+                <FormField id="cases-status" label={t('common.status')}>
+                  <Select
+                    id="cases-status"
+                    value={statusFilter}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">{t('supportCases.allStatuses')}</option>
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s} value={s}>
+                        {t(`supportCases.statuses.${s}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField id="cases-category" label={t('supportCases.category')}>
+                  <Select
+                    id="cases-category"
+                    value={categoryFilter}
+                    onChange={(e) => {
+                      setCategoryFilter(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">{t('supportCases.allCategories')}</option>
+                    {CATEGORY_OPTIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {t(`supportCases.categories.${c}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField id="cases-priority" label={t('supportCases.priority')}>
+                  <Select
+                    id="cases-priority"
+                    value={priorityFilter}
+                    onChange={(e) => {
+                      setPriorityFilter(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">{t('supportCases.allPriorities')}</option>
+                    {PRIORITY_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {t(`supportCases.priorities.${p}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField id="cases-assignee" label={t('supportCases.assignedTo')}>
+                  <UserCombobox
+                    id="cases-assignee"
+                    value={assignedToFilter}
+                    placeholder={t('supportCases.allAssignedTo')}
+                    onChange={(id) => {
+                      setAssignedToFilter(id);
+                      setPage(1);
+                    }}
+                  />
+                </FormField>
+                <FormField id="cases-ai-state" label={t('supportCases.ai.filterAiState')}>
+                  <Select
+                    id="cases-ai-state"
+                    value={aiStateFilter}
+                    onChange={(e) => {
+                      setAiStateFilter(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">{t('supportCases.ai.allAiStates')}</option>
+                    {DRIVER_AI_STATES.map((s) => (
+                      <option key={s} value={s}>
+                        {t(`supportCases.ai.state.${s}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField id="cases-resolved-by" label={t('supportCases.ai.filterResolvedBy')}>
+                  <Select
+                    id="cases-resolved-by"
+                    value={resolvedByFilter}
+                    onChange={(e) => {
+                      setResolvedByFilter(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">{t('supportCases.ai.allResolvedBy')}</option>
+                    {SUPPORT_CASE_RESOLUTION_SOURCES.map((s) => (
+                      <option key={s} value={s}>
+                        {t(`supportCases.ai.resolutionSource.${s}`)}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+              </>
+            }
+            activeCount={activeFilterCount}
+            onClearAll={clearFilters}
+            gridClassName="md:grid-cols-3 lg:grid-cols-4"
+          />
         </CardContent>
       </Card>
 
@@ -341,11 +351,9 @@ export function SupportCases(): React.JSX.Element {
                 </TableRow>
               ))}
               {cases?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={8} className="text-center text-muted-foreground">
-                    {t('supportCases.noCases')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={8}>
+                  <EmptyState>{t('supportCases.noCases')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>

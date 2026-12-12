@@ -4,7 +4,6 @@
 import { Textarea } from '@/components/ui/textarea';
 import { useState, useMemo } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Spinner } from '@/components/ui/spinner';
 import { Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +12,6 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CancelButton } from '@/components/cancel-button';
@@ -26,8 +24,8 @@ import { GenerateButton } from '@/components/generate-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { DateRangeControl } from '@/components/DateRangeControl';
-import { DateTimeInput } from '@/components/ui/date-time-input';
-import { Label } from '@/components/ui/label';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { endNotAfterStart } from '@/lib/date-time-range';
 import { Select } from '@/components/ui/select';
 import { StationIdCombobox } from '@/components/station-id-combobox';
 import {
@@ -49,6 +47,11 @@ import { Pagination } from '@/components/ui/pagination';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useSavedToast } from '@/components/saved-message';
 import { LoadingLogo } from '@/components/loading-logo';
+import { ProgressLine } from '@/components/ui/progress-line';
+import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 // -- Types --
 
@@ -187,10 +190,7 @@ function EvChartExportSection(): React.JSX.Element {
       <CardContent className="space-y-4">
         {/* Phones: quarter and year side by side, Generate full width below. */}
         <div className="grid grid-cols-2 items-end gap-4 sm:flex sm:flex-wrap">
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="nevi-quarter-select" className="leading-6">
-              {t('nevi.quarter')}
-            </Label>
+          <FormField id="nevi-quarter-select" label={t('nevi.quarter')} className="min-w-0">
             <Select
               id="nevi-quarter-select"
               value={quarter}
@@ -204,11 +204,8 @@ function EvChartExportSection(): React.JSX.Element {
               <option value="3">Q3</option>
               <option value="4">Q4</option>
             </Select>
-          </div>
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="nevi-year" className="leading-6">
-              {t('nevi.year')}
-            </Label>
+          </FormField>
+          <FormField id="nevi-year" label={t('nevi.year')} className="min-w-0">
             <Input
               id="nevi-year"
               type="number"
@@ -219,26 +216,22 @@ function EvChartExportSection(): React.JSX.Element {
               }}
               className="sm:w-28"
             />
-          </div>
+          </FormField>
           <GenerateButton
-            label={generateMutation.isPending ? t('nevi.generating') : t('nevi.generateChart')}
+            label={t('nevi.generateChart')}
+            pending={generateMutation.isPending}
             onClick={handleGenerate}
             disabled={generateMutation.isPending}
             className="col-span-2 w-full sm:w-auto"
           />
         </div>
 
-        {generateMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(generateMutation.error, t)}</p>
-        )}
+        {generateMutation.isError && <SaveError error={generateMutation.error} />}
 
         {neviReport != null && (
           <div className="pt-2">
             {(neviReport.status === 'pending' || neviReport.status === 'generating') && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="h-4 w-4" />
-                <span>{t('nevi.generating')}</span>
-              </div>
+              <ProgressLine>{t('nevi.generating')}</ProgressLine>
             )}
             {neviReport.status === 'completed' && (
               <Button
@@ -254,7 +247,7 @@ function EvChartExportSection(): React.JSX.Element {
               </Button>
             )}
             {neviReport.status === 'failed' && (
-              <p className="text-sm text-destructive">{neviReport.error ?? t('errors.unknown')}</p>
+              <FieldError>{neviReport.error ?? t('errors.unknown')}</FieldError>
             )}
           </div>
         )}
@@ -394,11 +387,9 @@ function StationDataSection(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {stations.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground">
-                    {t('nevi.noStationData')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={5}>
+                  <EmptyState>{t('nevi.noStationData')}</EmptyState>
+                </TableStateRow>
               )}
               {stations.map((station) => {
                 const sd = stationDataMap.get(station.id);
@@ -452,12 +443,9 @@ function StationDataSection(): React.JSX.Element {
             </DialogHeader>
             <form onSubmit={handleSave} className="space-y-6">
               <div className="space-y-3">
-                <h3 className="text-sm font-medium">{t('nevi.operatorName')}</h3>
+                <SectionHeading title={t('nevi.operatorName')} />
                 <div className="grid gap-3 sm:grid-cols-2 items-start">
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-operator-name" className="leading-6">
-                      {t('nevi.operatorName')}
-                    </Label>
+                  <FormField id="nevi-operator-name" label={t('nevi.operatorName')} compact>
                     <Input
                       id="nevi-operator-name"
                       value={operatorName}
@@ -465,11 +453,8 @@ function StationDataSection(): React.JSX.Element {
                         setOperatorName(e.target.value);
                       }}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-operator-address" className="leading-6">
-                      {t('nevi.operatorAddress')}
-                    </Label>
+                  </FormField>
+                  <FormField id="nevi-operator-address" label={t('nevi.operatorAddress')} compact>
                     <Input
                       id="nevi-operator-address"
                       value={operatorAddress}
@@ -477,11 +462,8 @@ function StationDataSection(): React.JSX.Element {
                         setOperatorAddress(e.target.value);
                       }}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-operator-phone" className="leading-6">
-                      {t('nevi.operatorPhone')}
-                    </Label>
+                  </FormField>
+                  <FormField id="nevi-operator-phone" label={t('nevi.operatorPhone')} compact>
                     <Input
                       id="nevi-operator-phone"
                       value={operatorPhone}
@@ -489,11 +471,8 @@ function StationDataSection(): React.JSX.Element {
                         setOperatorPhone(e.target.value);
                       }}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-operator-email" className="leading-6">
-                      {t('nevi.operatorEmail')}
-                    </Label>
+                  </FormField>
+                  <FormField id="nevi-operator-email" label={t('nevi.operatorEmail')} compact>
                     <Input
                       id="nevi-operator-email"
                       type="email"
@@ -502,50 +481,50 @@ function StationDataSection(): React.JSX.Element {
                         setOperatorEmail(e.target.value);
                       }}
                     />
-                  </div>
+                  </FormField>
                 </div>
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-sm font-medium">{t('nevi.installationCost')}</h3>
+                <SectionHeading title={t('nevi.installationCost')} />
                 <div className="grid gap-3 sm:grid-cols-2 items-start">
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-installation-cost" className="leading-6">
-                      {t('nevi.installationCost')}
-                    </Label>
+                  <FormField id="nevi-installation-cost" label={t('nevi.installationCost')} compact>
                     <DecimalInput
                       id="nevi-installation-cost"
                       decimalScale={2}
                       value={installationCost}
                       onChange={setInstallationCost}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-grid-connection-cost" className="leading-6">
-                      {t('nevi.gridConnectionCost')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id="nevi-grid-connection-cost"
+                    label={t('nevi.gridConnectionCost')}
+                    compact
+                  >
                     <DecimalInput
                       id="nevi-grid-connection-cost"
                       decimalScale={2}
                       value={gridConnectionCost}
                       onChange={setGridConnectionCost}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-maintenance-cost-annual" className="leading-6">
-                      {t('nevi.maintenanceCostAnnual')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id="nevi-maintenance-cost-annual"
+                    label={t('nevi.maintenanceCostAnnual')}
+                    compact
+                  >
                     <DecimalInput
                       id="nevi-maintenance-cost-annual"
                       decimalScale={2}
                       value={maintenanceCostAnnual}
                       onChange={setMaintenanceCostAnnual}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-maintenance-cost-year" className="leading-6">
-                      {t('nevi.maintenanceCostYear')}
-                    </Label>
+                  </FormField>
+                  <FormField
+                    id="nevi-maintenance-cost-year"
+                    label={t('nevi.maintenanceCostYear')}
+                    compact
+                  >
                     <Input
                       id="nevi-maintenance-cost-year"
                       type="number"
@@ -554,17 +533,14 @@ function StationDataSection(): React.JSX.Element {
                         setMaintenanceCostYear(e.target.value);
                       }}
                     />
-                  </div>
+                  </FormField>
                 </div>
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-sm font-medium">{t('nevi.derType')}</h3>
+                <SectionHeading title={t('nevi.derType')} />
                 <div className="grid gap-3 sm:grid-cols-3 items-start">
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-der-type" className="leading-6">
-                      {t('nevi.derType')}
-                    </Label>
+                  <FormField id="nevi-der-type" label={t('nevi.derType')} compact>
                     <Input
                       id="nevi-der-type"
                       value={derType}
@@ -572,36 +548,31 @@ function StationDataSection(): React.JSX.Element {
                         setDerType(e.target.value);
                       }}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-der-capacity-kw" className="leading-6">
-                      {t('nevi.derCapacityKw')}
-                    </Label>
+                  </FormField>
+                  <FormField id="nevi-der-capacity-kw" label={t('nevi.derCapacityKw')} compact>
                     <DecimalInput
                       id="nevi-der-capacity-kw"
                       value={derCapacityKw}
                       onChange={setDerCapacityKw}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nevi-der-capacity-kwh" className="leading-6">
-                      {t('nevi.derCapacityKwh')}
-                    </Label>
+                  </FormField>
+                  <FormField id="nevi-der-capacity-kwh" label={t('nevi.derCapacityKwh')} compact>
                     <DecimalInput
                       id="nevi-der-capacity-kwh"
                       value={derCapacityKwh}
                       onChange={setDerCapacityKwh}
                     />
-                  </div>
+                  </FormField>
                 </div>
               </div>
 
               <div className="space-y-3">
-                <h3 className="text-sm font-medium">{t('nevi.programParticipation')}</h3>
-                <div className="space-y-1">
-                  <Label htmlFor="nevi-program-participation" className="leading-6">
-                    {t('nevi.programParticipation')}
-                  </Label>
+                <SectionHeading title={t('nevi.programParticipation')} />
+                <FormField
+                  id="nevi-program-participation"
+                  label={t('nevi.programParticipation')}
+                  compact
+                >
                   <Input
                     id="nevi-program-participation"
                     value={programParticipation}
@@ -610,12 +581,10 @@ function StationDataSection(): React.JSX.Element {
                     }}
                     placeholder="Program A, Program B"
                   />
-                </div>
+                </FormField>
               </div>
 
-              {saveMutation.isError && (
-                <p className="text-sm text-destructive">{getErrorMessage(saveMutation.error, t)}</p>
-              )}
+              {saveMutation.isError && <SaveError error={saveMutation.error} />}
 
               <DialogFooter>
                 <CancelButton
@@ -728,6 +697,9 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     if (form.startedAt.trim() === '') {
       errors.startedAt = t('validation.required');
     }
+    if (endNotAfterStart(form.startedAt, form.endedAt)) {
+      errors.endedAt = t('validation.endAfterStart');
+    }
     return errors;
   }
 
@@ -761,16 +733,14 @@ function ExcludedDowntimeSection(): React.JSX.Element {
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>{t('nevi.excludedDowntime')}</CardTitle>
-        <CreateButton label={t('nevi.createDowntime')} onClick={openCreate} />
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        title={t('nevi.excludedDowntime')}
+        actions={<CreateButton label={t('nevi.createDowntime')} onClick={openCreate} />}
+      />
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-end gap-4">
-          <div className="space-y-1">
-            <Label htmlFor="nevi-station-filter" className="leading-6">
-              {t('nevi.station')}
-            </Label>
+          <FormField id="nevi-station-filter" label={t('nevi.station')} compact>
             <StationIdCombobox
               id="nevi-station-filter"
               value={stationFilter}
@@ -780,7 +750,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                 setPage(1);
               }}
             />
-          </div>
+          </FormField>
           <DateRangeControl
             layout="fields"
             id="nevi-downtime-filter"
@@ -860,11 +830,9 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                 </TableRow>
               ))}
               {downtimeRecords?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center text-muted-foreground">
-                    {t('nevi.noDowntime')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={7}>
+                  <EmptyState>{t('nevi.noDowntime')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
@@ -890,10 +858,12 @@ function ExcludedDowntimeSection(): React.JSX.Element {
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div className="space-y-1">
-                <Label htmlFor="nevi-downtime-station" className="leading-6">
-                  {t('nevi.station')}
-                </Label>
+              <FormField
+                id="nevi-downtime-station"
+                label={t('nevi.station')}
+                error={hasSubmitted && downtimeErrors.stationId}
+                compact
+              >
                 <StationIdCombobox
                   id="nevi-downtime-station"
                   value={form.stationId}
@@ -903,14 +873,13 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                     updateForm('stationId', id);
                   }}
                 />
-                {hasSubmitted && downtimeErrors.stationId && (
-                  <p className="text-sm text-destructive">{downtimeErrors.stationId}</p>
-                )}
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="nevi-downtime-evse-id" className="leading-6">
-                  {t('nevi.evseId')}
-                </Label>
+              </FormField>
+              <FormField
+                id="nevi-downtime-evse-id"
+                label={t('nevi.evseId')}
+                error={hasSubmitted && downtimeErrors.evseId}
+                compact
+              >
                 <Input
                   id="nevi-downtime-evse-id"
                   type="number"
@@ -918,16 +887,9 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                   onChange={(e) => {
                     updateForm('evseId', e.target.value);
                   }}
-                  className={hasSubmitted && downtimeErrors.evseId ? 'border-destructive' : ''}
                 />
-                {hasSubmitted && downtimeErrors.evseId && (
-                  <p className="text-sm text-destructive">{downtimeErrors.evseId}</p>
-                )}
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="nevi-downtime-reason" className="leading-6">
-                  {t('nevi.reason')}
-                </Label>
+              </FormField>
+              <FormField id="nevi-downtime-reason" label={t('nevi.reason')} compact>
                 <Select
                   id="nevi-downtime-reason"
                   value={form.reason}
@@ -941,50 +903,34 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                     </option>
                   ))}
                 </Select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="nevi-downtime-started-at" className="leading-6">
-                  {t('nevi.startedAt')}
-                </Label>
-                <DateTimeInput
-                  id="nevi-downtime-started-at"
-                  value={form.startedAt}
-                  onChange={(value) => {
-                    updateForm('startedAt', value);
-                  }}
-                  invalid={hasSubmitted && downtimeErrors.startedAt != null}
-                />
-                {hasSubmitted && downtimeErrors.startedAt && (
-                  <p className="text-sm text-destructive">{downtimeErrors.startedAt}</p>
-                )}
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="nevi-downtime-ended-at" className="leading-6">
-                  {t('nevi.endedAt')}
-                </Label>
-                <DateTimeInput
-                  id="nevi-downtime-ended-at"
-                  value={form.endedAt}
-                  onChange={(value) => {
-                    updateForm('endedAt', value);
-                  }}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="leading-6">{t('nevi.notes')}</Label>
+              </FormField>
+              <DateTimeRangeControl
+                id="nevi-downtime"
+                layout="fields"
+                from={form.startedAt}
+                to={form.endedAt}
+                onFromChange={(value) => {
+                  updateForm('startedAt', value);
+                }}
+                onToChange={(value) => {
+                  updateForm('endedAt', value);
+                }}
+                labels={{ from: t('nevi.startedAt'), to: t('nevi.endedAt') }}
+                errors={{
+                  from: hasSubmitted ? downtimeErrors.startedAt : undefined,
+                }}
+              />
+              <FormField id="nevi-notes" label={t('nevi.notes')} compact>
                 <Textarea
+                  id="nevi-notes"
                   value={form.notes}
                   onChange={(e) => {
                     updateForm('notes', e.target.value);
                   }}
                 />
-              </div>
+              </FormField>
 
-              {activeMutation.isError && (
-                <p className="text-sm text-destructive">
-                  {getErrorMessage(activeMutation.error, t)}
-                </p>
-              )}
+              {activeMutation.isError && <SaveError error={activeMutation.error} />}
 
               <DialogFooter>
                 <CancelButton

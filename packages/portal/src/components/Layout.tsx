@@ -15,6 +15,7 @@ import { DriverAvatar } from './account/DriverAvatar';
 import { useDriverAvatar } from '@/lib/avatar';
 import { useAuth } from '@/lib/auth';
 import { usePortalEvents } from '@/hooks/use-portal-events';
+import { CountBadge } from '@/components/ui/count-badge';
 
 const navItems = [
   { to: '/', labelKey: 'nav.home', icon: Home },
@@ -118,11 +119,7 @@ export function Layout(): React.JSX.Element {
             aria-label={t('watch.title')}
           >
             <Eye className="h-5 w-5" />
-            {watchCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] text-primary-foreground">
-                {watchCount}
-              </span>
-            )}
+            <CountBadge count={watchCount} tone="count" placement="corner" />
           </button>
           <button
             onClick={() => {
@@ -132,11 +129,7 @@ export function Layout(): React.JSX.Element {
             aria-label={t('notifications.title')}
           >
             <Bell className="h-5 w-5" />
-            {unreadCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] text-destructive-foreground">
-                {unreadCount}
-              </span>
-            )}
+            <CountBadge count={unreadCount} tone="unread" placement="corner" />
           </button>
           <button
             onClick={() => {

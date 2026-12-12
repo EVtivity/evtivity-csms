@@ -4,10 +4,10 @@
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Toggle } from '@/components/ui/toggle';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { SaveError } from '@/components/ui/field-error';
 
 interface NotificationPreferences {
   smsEnabled: boolean;
@@ -52,41 +52,29 @@ export function ProfileNotifications(): React.JSX.Element {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">{t('profile.notificationsDescription')}</p>
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="sms-toggle" className="whitespace-nowrap">
-            {t('profile.receiveSms')}
-          </Label>
-          <Toggle
-            id="sms-toggle"
-            checked={smsEnabled}
+        <SettingToggleRow
+          id="sms-toggle"
+          confirm={false}
+          label={t('profile.receiveSms')}
+          checked={smsEnabled}
+          onCheckedChange={(checked) => {
+            save({ smsEnabled: checked });
+          }}
+        />
+        {canDecideActions && prefs != null && (
+          <SettingToggleRow
+            id="ai-digest-toggle"
+            confirm={false}
+            label={t('profile.aiDigestEmail')}
+            description={t('profile.aiDigestEmailDescription')}
+            checked={aiDigest}
+            disabled={updateMutation.isPending}
             onCheckedChange={(checked) => {
-              save({ smsEnabled: checked });
+              save({ aiDigestEmail: checked });
             }}
           />
-        </div>
-        {canDecideActions && prefs != null && (
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1">
-              <Label htmlFor="ai-digest-toggle">{t('profile.aiDigestEmail')}</Label>
-              <p className="text-xs text-muted-foreground">
-                {t('profile.aiDigestEmailDescription')}
-              </p>
-            </div>
-            <Toggle
-              id="ai-digest-toggle"
-              checked={aiDigest}
-              disabled={updateMutation.isPending}
-              onCheckedChange={(checked) => {
-                save({ aiDigestEmail: checked });
-              }}
-            />
-          </div>
         )}
-        {updateMutation.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {t('profile.notificationsSaveFailed')}
-          </p>
-        )}
+        {updateMutation.isError && <SaveError>{t('profile.notificationsSaveFailed')}</SaveError>}
       </CardContent>
     </Card>
   );

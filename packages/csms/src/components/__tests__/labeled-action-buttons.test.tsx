@@ -12,13 +12,18 @@ import { EmailButton } from '../email-button';
 import { MakeDefaultButton } from '../make-default-button';
 import { MarkPaidButton } from '../mark-paid-button';
 import { PrintButton } from '../print-button';
+import { RecordPaymentButton } from '../record-payment-button';
 import { RefreshButton } from '../refresh-button';
+import { RefundButton } from '../refund-button';
 import { SendButton } from '../send-button';
 import { StartButton } from '../start-button';
 import { UploadButton } from '../upload-button';
 import { VoidButton } from '../void-button';
 import { VerifyButton } from '../verify-button';
 import { SaveButton } from '../save-button';
+import { ImportButton } from '../import-button';
+import { PushButton } from '../push-button';
+import { GenerateButton } from '../generate-button';
 
 afterEach(() => {
   cleanup();
@@ -37,8 +42,10 @@ const BUTTONS: [string, Labeled, string, string][] = [
   ['DownloadButton', DownloadButton, 'lucide-download', 'border-control'],
   ['EmailButton', EmailButton, 'lucide-mail', 'border-control'],
   ['MarkPaidButton', MarkPaidButton, 'lucide-circle-check', 'border-control'],
+  ['RecordPaymentButton', RecordPaymentButton, 'lucide-banknote', 'border-control'],
   ['CreditNoteButton', CreditNoteButton, 'lucide-file-minus', 'bg-destructive'],
   ['VoidButton', VoidButton, 'lucide-ban', 'bg-destructive'],
+  ['RefundButton', RefundButton, 'lucide-rotate-ccw', 'bg-destructive'],
   ['DuplicateButton', DuplicateButton, 'lucide-copy', 'border-control'],
   ['AttachButton', AttachButton, 'lucide-link2', 'border-control'],
   ['DetachButton', DetachButton, 'lucide-unlink', 'border-control'],
@@ -220,5 +227,31 @@ describe('shared labeled action buttons', () => {
       'border-control',
     );
     expect(screen.getByRole('button', { name: 'Save' }).className).toContain('bg-primary');
+  });
+});
+
+// A pending action keeps its label and shows the ring over it (never progress
+// text in place of the label, frontend/ui.md "Button loading state").
+describe.each([
+  ['ImportButton', ImportButton, 'lucide-upload'],
+  ['PushButton', PushButton, 'lucide-upload'],
+  ['GenerateButton', GenerateButton, 'lucide-file-plus'],
+  ['SendButton', SendButton, 'lucide-send'],
+] as const)('%s pending', (_name, Component, iconClass) => {
+  it('keeps the label, shows the ring and refuses clicks while pending', () => {
+    const onClick = vi.fn();
+    render(<Component label="Go" onClick={onClick} pending />);
+    const button = screen.getByRole('button', { name: 'Go' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
+    expect(button.querySelector(`svg.${iconClass}`)?.parentElement?.textContent).toBe('Go');
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('shows no ring while idle', () => {
+    render(<Component label="Go" onClick={vi.fn()} />);
+    expect(screen.queryByTestId('button-pending-spinner')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Go' })).toHaveProperty('disabled', false);
   });
 });

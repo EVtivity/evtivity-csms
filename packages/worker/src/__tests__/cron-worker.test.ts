@@ -114,6 +114,7 @@ const handlerMocks = {
   fleetInvitationExpiryHandler: vi.fn().mockResolvedValue(undefined),
   invoiceLetterheadPruneHandler: vi.fn().mockResolvedValue(undefined),
   einvoiceRetryHandler: vi.fn().mockResolvedValue(undefined),
+  invoiceLedgerBackfillHandler: vi.fn().mockResolvedValue(undefined),
   aiInsightScanHandler: vi.fn().mockResolvedValue(undefined),
   driverAiSweepHandler: vi.fn().mockResolvedValue(undefined),
   paymentTerminalReconcileHandler: vi.fn().mockResolvedValue(undefined),
@@ -265,6 +266,10 @@ vi.mock('../handlers/invoice-letterhead-prune.js', () => ({
 }));
 vi.mock('../handlers/einvoice-retry.js', () => ({
   einvoiceRetryHandler: (...a: unknown[]) => handlerMocks.einvoiceRetryHandler(...a),
+}));
+vi.mock('../handlers/invoice-ledger-backfill.js', () => ({
+  invoiceLedgerBackfillHandler: (...a: unknown[]) =>
+    handlerMocks.invoiceLedgerBackfillHandler(...a),
 }));
 vi.mock('../handlers/fleet-invitation-expiry.js', () => ({
   fleetInvitationExpiryHandler: (...a: unknown[]) =>
@@ -421,6 +426,7 @@ describe('cron-worker processor dispatch', () => {
       ['fleet-invitation-expiry', 'fleetInvitationExpiryHandler'],
       ['invoice-letterhead-prune', 'invoiceLetterheadPruneHandler'],
       ['einvoice-retry', 'einvoiceRetryHandler'],
+      ['invoice-ledger-backfill', 'invoiceLedgerBackfillHandler'],
       ['ai-insight-scan', 'aiInsightScanHandler'],
       ['driver-ai-sweep', 'driverAiSweepHandler'],
       ['payment-terminal-reconcile', 'paymentTerminalReconcileHandler'],

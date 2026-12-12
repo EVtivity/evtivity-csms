@@ -113,6 +113,15 @@ export interface TokenWriteOptions {
    * routes, which authorize fleetCards:write themselves, and system writes).
    */
   fleetCardsWrite?: boolean | undefined;
+  /**
+   * Whether the caller holds `drivers:write`. The token routes pass it; false
+   * refuses, on the locked row, a change of the driver of a card and a change
+   * of the idToken or tokenType of a card linked to a driver
+   * (DriverCardBindingError): either makes a card charge on a driver's account,
+   * which needs `drivers:write` as before the tokens permissions (security
+   * review PP-M1). Left out, it is not checked (system writes).
+   */
+  driverCardsWrite?: boolean | undefined;
 }
 
 import {
@@ -177,8 +186,26 @@ interface TokenFilters {
   fleetId?: string | undefined;
 }
 
+/**
+ * What the caller may see of the card's driver. Driver names and email are
+ * personal data of the driver: a caller with `tokens:read` but no
+ * `drivers:read` gets them as null, cannot search or sort by them, and the CSV
+ * export leaves the driver email empty.
+ */
+export interface TokenReadAccess {
+  canReadDrivers: boolean;
+}
+
+/** The driver fields of a token row, nulled for a caller without `drivers:read`. */
+export function redactTokenDriver<
+  T extends { driverFirstName: unknown; driverLastName: unknown; driverEmail: unknown },
+>(row: T, access: TokenReadAccess): T {
+  if (access.canReadDrivers) return row;
+  return { ...row, driverFirstName: null, driverLastName: null, driverEmail: null };
+}
+
 /** The list and the CSV export filter the same way, so an export holds what the list shows. */
-function tokenWhere(filters: TokenFilters) {
+function tokenWhere(filters: TokenFilters, access: TokenReadAccess) {
   const { search, tokenType, status, fleetId } = filters;
   const conditions = [];
   if (search) {
@@ -188,9 +215,13 @@ function tokenWhere(filters: TokenFilters) {
       or(
         ilike(driverTokens.idToken, pattern),
         ilike(driverTokens.label, pattern),
-        ilike(drivers.firstName, pattern),
-        ilike(drivers.lastName, pattern),
-        ilike(drivers.email, pattern),
+        ...(access.canReadDrivers
+          ? [
+              ilike(drivers.firstName, pattern),
+              ilike(drivers.lastName, pattern),
+              ilike(drivers.email, pattern),
+            ]
+          : []),
       ),
     );
   }
@@ -206,7 +237,10 @@ function tokenWhere(filters: TokenFilters) {
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
-export async function listTokens(params: TokenListParams): Promise<
+export async function listTokens(
+  params: TokenListParams,
+  access: TokenReadAccess,
+): Promise<
   PaginatedResponse<
     (typeof tokenSelect extends infer S ? { [K in keyof S]: unknown } : never) & {
       hasActiveSession: unknown;
@@ -215,7 +249,9 @@ export async function listTokens(params: TokenListParams): Promise<
 > {
   const { page, limit } = params;
   const offset = (page - 1) * limit;
-  const where = tokenWhere(params);
+  const where = tokenWhere(params, access);
+  // The driver name order would show the driver names it hides.
+  const sort = !access.canReadDrivers && params.sort === 'driver' ? {} : params;
 
   const [data, countRows] = await Promise.all([
     db
@@ -227,7 +263,7 @@ export async function listTokens(params: TokenListParams): Promise<
       .leftJoin(drivers, eq(driverTokens.driverId, drivers.id))
       .leftJoin(fleets, eq(driverTokens.fleetId, fleets.id))
       .where(where)
-      .orderBy(...tokenListSort.orderBy(params))
+      .orderBy(...tokenListSort.orderBy(sort))
       .limit(limit)
       .offset(offset),
     db
@@ -237,7 +273,10 @@ export async function listTokens(params: TokenListParams): Promise<
       .where(where),
   ]);
 
-  return { data, total: countRows[0]?.count ?? 0 };
+  return {
+    data: data.map((row) => redactTokenDriver(row, access)),
+    total: countRows[0]?.count ?? 0,
+  };
 }
 
 export async function getToken(id: string) {
@@ -326,8 +365,15 @@ export class FleetCardSiteScopeError extends Error {
 /**
  * A fleet card write through the token routes by a caller without
  * `fleetCards:write`: the fleet, the monthly limit and every write of a card
- * with a fleet need that permission on top of `drivers:write`.
+ * with a fleet need that permission on top of `tokens:write`.
  */
+export class DriverCardBindingError extends Error {
+  constructor() {
+    super('Linking an RFID card to a driver needs the drivers:write permission');
+    this.name = 'DriverCardBindingError';
+  }
+}
+
 export class FleetCardPermissionError extends Error {
   constructor() {
     super('Changing fleet RFID cards needs the fleetCards:write permission');
@@ -484,7 +530,7 @@ const FLEET_CARD_LIMIT_FIELDS = [
 /**
  * True when a write sets what only a fleet card takes: a charge scope other
  * than `network`, sites or a fleet card limit. Sessions at once is left out:
- * an operator with `drivers:write` sets it on a card without a fleet.
+ * an operator with `tokens:write` sets it on a card without a fleet.
  */
 function setsCardUsageFields(data: CardUsageFields): boolean {
   return (
@@ -1561,6 +1607,19 @@ export async function updateToken(
       ) {
         throw new FleetCardPermissionError();
       }
+      // Without drivers:write no card moves to or off a driver, and a card
+      // linked to a driver keeps its idToken and tokenType: a new value would
+      // let another physical card charge on that driver's account.
+      if (options.driverCardsWrite === false) {
+        const changes = (field: 'idToken' | 'tokenType' | 'driverId'): boolean =>
+          data[field] !== undefined && data[field] !== current[field];
+        if (
+          changes('driverId') ||
+          (current.driverId != null && (changes('idToken') || changes('tokenType')))
+        ) {
+          throw new DriverCardBindingError();
+        }
+      }
       // A driver's update is decided on the locked row: the token must still
       // be the driver's, and the driver active and not erased, read FOR SHARE
       // so an erasure or a move to another driver cannot commit in between.
@@ -2262,17 +2321,20 @@ export async function markFleetCardListsChanged(fleetId: string): Promise<void> 
 // label is the last column, so a file without it still imports.
 export const TOKEN_CSV_HEADER = 'idToken,tokenType,driverEmail,isActive,expiresAt,label';
 
-export async function exportTokensCsv(filters: TokenFilters = {}): Promise<string> {
+export async function exportTokensCsv(
+  filters: TokenFilters,
+  access: TokenReadAccess,
+): Promise<string> {
   const data = await db
     .select(tokenSelect)
     .from(driverTokens)
     .leftJoin(drivers, eq(driverTokens.driverId, drivers.id))
     .leftJoin(fleets, eq(driverTokens.fleetId, fleets.id))
-    .where(tokenWhere(filters))
+    .where(tokenWhere(filters, access))
     .orderBy(desc(driverTokens.createdAt), desc(driverTokens.id));
 
   const rows = data.map((row) => {
-    const email = row.driverEmail ?? '';
+    const email = redactTokenDriver(row, access).driverEmail ?? '';
     const active = row.isActive ? 'true' : 'false';
     const expires = row.expiresAt instanceof Date ? row.expiresAt.toISOString() : '';
     return `${csvEscape(row.idToken)},${csvEscape(row.tokenType)},${csvEscape(email)},${active},${csvEscape(expires)},${csvEscape(row.label ?? '')}`;
@@ -2310,9 +2372,21 @@ export function hasEmailShape(value: string): boolean {
   return dot > 0 && dot < domain.length - 1;
 }
 
+/** What the import caller may do with drivers: link a card to one needs `drivers:write`. */
+export interface TokenImportAccess {
+  canBindDrivers: boolean;
+}
+
+/**
+ * Imports parsed CSV rows. Linking a row to a driver by email needs
+ * `drivers:write` (`access.canBindDrivers`), as binding a card does on every
+ * token route: without it every row with a driver email is refused with one
+ * reason, so the reply never tells whether an email belongs to a driver.
+ */
 export async function importTokensCsv(
   rows: TokenImportRow[],
   actor: TokenActor = { type: 'system' },
+  access: TokenImportAccess = { canBindDrivers: false },
 ): Promise<{ imported: number; errors: string[] }> {
   // Format check + intra-batch dedup happens up front so we can present every
   // row's parse error in one response. Driver email resolution and the
@@ -2353,6 +2427,10 @@ export async function importTokensCsv(
       continue;
     }
     const driverEmail = (row.driverEmail ?? '').trim();
+    if (driverEmail !== '' && !access.canBindDrivers) {
+      errors.push(`${rowLabel}: linking a card to a driver needs the drivers:write permission`);
+      continue;
+    }
     if (driverEmail !== '' && !hasEmailShape(driverEmail)) {
       errors.push(`${rowLabel}: invalid driverEmail`);
       continue;

@@ -22,6 +22,8 @@ import { formatCents } from '@/lib/utils';
 import type { GuestPaymentProps } from '../types';
 import { cardElementOptions, getStripe, stringField } from './load';
 import { GuestAccountPrompt } from '@/components/GuestAccountPrompt';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SaveError } from '@/components/ui/field-error';
 
 const KNOWN_CARD_ERRORS: Record<string, string> = {
   card_declined: 'guest.cardDeclined',
@@ -120,7 +122,7 @@ function GuestPaymentForm({
 
   return (
     <div className="space-y-4">
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+      {error !== '' && <SaveError>{error}</SaveError>}
       <ExpressCheckoutElement
         options={EXPRESS_CHECKOUT_OPTIONS}
         onReady={({ availablePaymentMethods }) => {
@@ -154,11 +156,11 @@ function GuestPaymentForm({
         </p>
         <Button
           type="submit"
-          className="w-full"
+          className="relative w-full"
           size="lg"
           disabled={stripe == null || loading || disabled}
         >
-          {loading ? t('guest.processing') : t('guest.startCharging')}
+          <ButtonPendingLabel pending={loading}>{t('guest.startCharging')}</ButtonPendingLabel>
         </Button>
       </form>
     </div>

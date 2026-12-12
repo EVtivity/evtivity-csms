@@ -28,6 +28,9 @@ import { useCableCheck } from '@/hooks/use-cable-check';
 import { ProviderHost } from '@/payments/ProviderHost';
 import { submitGuestPaymentDetails, type GuestStartResponse } from '@/payments/api';
 import type { ClientConfig, GuestPayResult, ShopperBrowser } from '@/payments/types';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FormField } from '@/components/ui/form-field';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 interface ChargerConfig {
   isFree: boolean;
@@ -150,15 +153,18 @@ function FreeStartForm({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
+      {error !== '' && <SaveError>{error}</SaveError>}
       <p className="text-sm text-muted-foreground">{t('charger.freeCharging')}</p>
       <GuestLegalConsent legal={legal} />
-      <Button type="submit" className="w-full" size="lg" disabled={loading || isCheckingStatus}>
-        {isCheckingStatus
-          ? t('charger.checkingStatus')
-          : loading
-            ? t('guest.processing')
-            : t('charger.startCharging')}
+      <Button
+        type="submit"
+        className="relative w-full"
+        size="lg"
+        disabled={loading || isCheckingStatus}
+      >
+        <ButtonPendingLabel pending={isCheckingStatus || loading}>
+          {t('charger.startCharging')}
+        </ButtonPendingLabel>
       </Button>
       <ConfirmDialog
         open={showEvWarning}
@@ -298,11 +304,8 @@ function CheckoutForm({
 
   return (
     <div className="space-y-4">
-      {error !== '' && <p className="text-sm text-destructive">{error}</p>}
-      <div className="space-y-2">
-        <label htmlFor="guestEmail" className="block text-sm font-medium leading-6">
-          {t('guest.emailForReceipt')}
-        </label>
+      {error !== '' && <SaveError>{error}</SaveError>}
+      <FormField id="guestEmail" label={t('guest.emailForReceipt')} as="custom">
         <Input
           id="guestEmail"
           type="text"
@@ -316,14 +319,14 @@ function CheckoutForm({
           placeholder="you@example.com"
           aria-invalid={emailError !== '' || undefined}
           aria-describedby={emailError !== '' ? 'guest-email-error' : undefined}
-          className={emailError !== '' ? 'border-destructive focus-visible:ring-destructive' : ''}
+          invalid={emailError !== ''}
         />
         {emailError !== '' && (
-          <p id="guest-email-error" className="text-xs text-destructive mt-1">
+          <FieldError id="guest-email-error" className="mt-1">
             {emailError}
-          </p>
+          </FieldError>
         )}
-      </div>
+      </FormField>
       <GuestLegalConsent legal={legal} />
       <ProviderHost
         key={paymentFormKey(checkout)}

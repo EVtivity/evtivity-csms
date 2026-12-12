@@ -12,9 +12,8 @@ import { AttachButton } from '@/components/attach-button';
 import { DetachButton } from '@/components/detach-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { IdText } from '@/components/ui/id-text';
+import { CopyableId } from '@/components/copyable-id';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { SiteCombobox } from '@/components/site-combobox';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { useToast } from '@/components/ui/toast';
@@ -38,6 +37,8 @@ import {
   terminalProviderName,
   type PaymentTerminal,
 } from './payment-terminal-types';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface DetailsTabProps {
   terminal: PaymentTerminal;
@@ -166,7 +167,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
           {terminalProviderName(t, terminal.provider)}
         </DescriptionItem>
         <DescriptionItem label={t('paymentTerminals.fields.providerDeviceId')}>
-          {terminal.providerDeviceId == null ? na : <IdText value={terminal.providerDeviceId} />}
+          {terminal.providerDeviceId == null ? na : <CopyableId id={terminal.providerDeviceId} />}
         </DescriptionItem>
         <DescriptionItem label={t('paymentTerminals.fields.vendor')}>
           {terminal.vendor ?? na}
@@ -224,11 +225,7 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
           return false;
         }}
       >
-        {remove.isError && (
-          <p className="text-sm text-destructive" data-testid="terminal-delete-error">
-            {getErrorMessage(remove.error, t)}
-          </p>
-        )}
+        {remove.isError && <SaveError error={remove.error} data-testid="terminal-delete-error" />}
       </ConfirmDialog>
     </TabPanel>
   );
@@ -360,9 +357,7 @@ function TerminalPairingPanel({
           }}
           stationError={stationError}
         />
-        {pair.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(pair.error, t)}</p>
-        )}
+        {pair.isError && <SaveError error={pair.error} />}
       </ConfirmDialog>
       <ConfirmDialog
         open={unpairOpen}
@@ -454,20 +449,19 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
       | 'paymentTerminals.fields.model'
       | 'paymentTerminals.fields.serialNumber',
   ): React.JSX.Element => (
-    <div className="space-y-2">
-      <Label htmlFor={`terminal-edit-${key}`} className="leading-6">
-        {t(labelKey)}
-      </Label>
+    <FormField
+      id={`terminal-edit-${key}`}
+      label={t(labelKey)}
+      error={shown[key] != null ? shown[key] : undefined}
+    >
       <Input
         id={`terminal-edit-${key}`}
         value={form[key]}
-        className={shown[key] != null ? 'border-destructive' : ''}
         onChange={(e) => {
           update({ [key]: e.target.value });
         }}
       />
-      {shown[key] != null && <p className="text-sm text-destructive">{shown[key]}</p>}
-    </div>
+    </FormField>
   );
 
   return (
@@ -479,10 +473,11 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
           {textField('model', 'paymentTerminals.fields.model')}
           {textField('serialNumber', 'paymentTerminals.fields.serialNumber')}
           {canMoveSite && (
-            <div className="space-y-2">
-              <Label htmlFor="terminal-edit-site" className="leading-6">
-                {t('paymentTerminals.fields.site')}
-              </Label>
+            <FormField
+              id="terminal-edit-site"
+              label={t('paymentTerminals.fields.site')}
+              help={t('paymentTerminals.new.siteHint')}
+            >
               <SiteCombobox
                 id="terminal-edit-site"
                 value={form.siteId}
@@ -496,13 +491,10 @@ function TerminalEditPanel({ terminal }: { terminal: PaymentTerminal }): React.J
                   update({ siteId: id });
                 }}
               />
-              <p className="text-xs text-muted-foreground">{t('paymentTerminals.new.siteHint')}</p>
-            </div>
+            </FormField>
           )}
         </div>
-        {save.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(save.error, t)}</p>
-        )}
+        {save.isError && <SaveError error={save.error} />}
         <div className="flex flex-wrap items-center justify-end gap-4">
           {save.isSuccess && !dirty && <SavedMessage />}
           {dirty && <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>}

@@ -18,6 +18,7 @@ const { state, svc, selectDistinctMock } = vi.hoisted(() => {
   class FleetCardDriverNotMemberError extends Error {}
   class FleetCardSiteScopeError extends Error {}
   class FleetCardPermissionError extends Error {}
+  class DriverCardBindingError extends Error {}
   // A plain function (not a mock) so the per-test mockReset keeps it.
   function tokenActorOf(actor: { actorUserId: string | null }) {
     return { type: 'operator', userId: actor.actorUserId };
@@ -37,6 +38,7 @@ const { state, svc, selectDistinctMock } = vi.hoisted(() => {
       FleetCardDriverNotMemberError,
       FleetCardSiteScopeError,
       FleetCardPermissionError,
+      DriverCardBindingError,
       anyFleetCard: vi.fn(() => Promise.resolve(false)),
       tokenActorOf,
       listTokens: vi.fn(),
@@ -263,7 +265,7 @@ describe('token routes error mapping (cov3)', () => {
         TOKEN_ID,
         { concurrentSessionLimit: 3 },
         expect.anything(),
-        { fleetCardsWrite: false },
+        { fleetCardsWrite: false, driverCardsWrite: true },
       );
       const post = await app.inject({
         method: 'POST',
@@ -307,6 +309,7 @@ describe('token routes error mapping (cov3)', () => {
       expect(res.statusCode).toBe(200);
       expect(svc.updateToken).toHaveBeenCalledWith(TOKEN_ID, payload, expect.anything(), {
         fleetCardsWrite: false,
+        driverCardsWrite: true,
       });
     });
 
@@ -344,7 +347,7 @@ describe('token routes error mapping (cov3)', () => {
         TOKEN_ID,
         { label: 'Spare' },
         expect.anything(),
-        { fleetCardsWrite: false },
+        { fleetCardsWrite: false, driverCardsWrite: true },
       );
     });
 
@@ -457,7 +460,7 @@ describe('token routes error mapping (cov3)', () => {
       TOKEN_ID,
       expect.objectContaining({ label: 'Pool card' }),
       expect.objectContaining({ userId: USER_ID }),
-      { fleetCardsWrite: true },
+      { fleetCardsWrite: true, driverCardsWrite: true },
     );
   });
 

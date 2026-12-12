@@ -6,8 +6,8 @@ import { useLocation, useNavigate, Navigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
-import { CardContent, CardHeader } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthLayout } from '@/components/AuthLayout';
 import { api, ApiError } from '@/lib/api';
 import { rateLimitedMessage } from '@/lib/error-message';
@@ -19,6 +19,9 @@ import { mfaPendingFromReply, type MfaPendingReply } from '@/lib/mfa-pending';
 import { mfaEnrollmentFromReply, type MfaEnrollmentReply } from '@/lib/mfa-enrollment';
 import type { PasswordRule } from '@evtivity/lib/password-policy';
 import type { UiTheme } from '@/lib/theme';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface ForceChangePasswordUserResponse {
   token: string;
@@ -146,10 +149,7 @@ export function SetPassword(): React.JSX.Element {
 
   return (
     <AuthLayout>
-      <CardHeader className="text-center">
-        <h2 className="text-2xl font-semibold">{t('auth.setPasswordTitle')}</h2>
-        <p className="text-sm text-muted-foreground">{t('auth.setPasswordSubtitle')}</p>
-      </CardHeader>
+      <AuthCardHeader title={t('auth.setPasswordTitle')} subtitle={t('auth.setPasswordSubtitle')} />
       <CardContent>
         {success ? (
           <p className="text-center text-sm text-muted-foreground">
@@ -163,32 +163,23 @@ export function SetPassword(): React.JSX.Element {
             noValidate
             className="space-y-4"
           >
-            <div className="space-y-2">
-              <Label className="leading-6">{t('auth.emailLabel')}</Label>
+            <FormField id="field-auth-email-label" label={t('auth.emailLabel')} as="group">
               <p className="text-sm text-muted-foreground">{email}</p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="currentPassword" className="leading-6">
-                {t('auth.currentPassword')}
-              </Label>
+            </FormField>
+            <FormField
+              id="currentPassword"
+              label={t('auth.currentPassword')}
+              error={hasSubmitted && validationErrors.currentPassword}
+            >
               <PasswordInput
                 id="currentPassword"
                 value={currentPassword}
                 onChange={(e) => {
                   setCurrentPassword(e.target.value);
                 }}
-                className={
-                  hasSubmitted && validationErrors.currentPassword ? 'border-destructive' : ''
-                }
               />
-              {hasSubmitted && validationErrors.currentPassword && (
-                <p className="text-sm text-destructive">{validationErrors.currentPassword}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="newPassword" className="leading-6">
-                {t('auth.newPassword')}
-              </Label>
+            </FormField>
+            <FormField id="newPassword" label={t('auth.newPassword')} as="custom">
               <PasswordInput
                 id="newPassword"
                 value={newPassword}
@@ -202,12 +193,10 @@ export function SetPassword(): React.JSX.Element {
                   setNewPassword(e.target.value);
                   setServerMissing(null);
                 }}
-                className={hasSubmitted && validationErrors.newPassword ? 'border-destructive' : ''}
+                invalid={hasSubmitted && validationErrors.newPassword != null}
               />
               {hasSubmitted && validationErrors.newPassword && (
-                <p id="new-password-error" className="text-sm text-destructive">
-                  {validationErrors.newPassword}
-                </p>
+                <FieldError id="new-password-error">{validationErrors.newPassword}</FieldError>
               )}
               <PasswordRequirements
                 policy={passwordPolicy}
@@ -216,28 +205,25 @@ export function SetPassword(): React.JSX.Element {
                 password={newPassword}
                 showUnmet={hasSubmitted}
               />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword" className="leading-6">
-                {t('auth.confirmPassword')}
-              </Label>
+            </FormField>
+            <FormField
+              id="confirmPassword"
+              label={t('auth.confirmPassword')}
+              error={hasSubmitted && validationErrors.confirmPassword}
+            >
               <PasswordInput
                 id="confirmPassword"
                 value={confirmPassword}
                 onChange={(e) => {
                   setConfirmPassword(e.target.value);
                 }}
-                className={
-                  hasSubmitted && validationErrors.confirmPassword ? 'border-destructive' : ''
-                }
               />
-              {hasSubmitted && validationErrors.confirmPassword && (
-                <p className="text-sm text-destructive">{validationErrors.confirmPassword}</p>
-              )}
-            </div>
-            {error != null && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? t('auth.settingPassword') : t('auth.setPasswordButton')}
+            </FormField>
+            {error != null && <FieldError>{error}</FieldError>}
+            <Button type="submit" className="relative w-full" disabled={loading}>
+              <ButtonPendingLabel pending={loading}>
+                {t('auth.setPasswordButton')}
+              </ButtonPendingLabel>
             </Button>
           </form>
         )}

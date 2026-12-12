@@ -3,10 +3,9 @@
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { CardContent } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { Badge } from '@/components/ui/badge';
 import { api } from '@/lib/api';
 import { costContainsTax } from '@evtivity/lib/price-display';
@@ -16,6 +15,7 @@ import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import { isUnchargedSession, sessionDisplayCostCents } from '@evtivity/lib/session-cost';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
+import { Pagination } from '@/components/ui/pagination';
 
 interface Session {
   id: string;
@@ -71,7 +71,6 @@ function statusVariant(status: string): 'default' | 'secondary' | 'destructive' 
 
 export function Sessions(): React.JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const timezone = useDriverTimezone();
   const [page, setPage] = useState(1);
   const limit = 10;
@@ -104,13 +103,7 @@ export function Sessions(): React.JSX.Element {
 
       <div className="space-y-2">
         {data?.data.map((session) => (
-          <Card
-            key={session.id}
-            className="cursor-pointer hover:bg-accent/50 transition-colors"
-            onClick={() => {
-              void navigate(`/sessions/${session.id}`);
-            }}
-          >
+          <LinkCard key={session.id} to={`/sessions/${session.id}`}>
             <CardContent className="p-3">
               <div className="flex items-center justify-between">
                 <div className="min-w-0">
@@ -147,37 +140,11 @@ export function Sessions(): React.JSX.Element {
                 </div>
               </div>
             </CardContent>
-          </Card>
+          </LinkCard>
         ))}
       </div>
 
-      {totalPages > 1 && (
-        <div className="flex justify-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => {
-              setPage((p) => p - 1);
-            }}
-          >
-            {t('common.previous')}
-          </Button>
-          <span className="flex items-center text-sm text-muted-foreground">
-            {t('sessions.pageOf', { page, total: totalPages })}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => {
-              setPage((p) => p + 1);
-            }}
-          >
-            {t('common.next')}
-          </Button>
-        </div>
-      )}
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   );
 }

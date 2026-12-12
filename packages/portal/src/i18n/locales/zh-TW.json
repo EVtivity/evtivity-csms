@@ -60,11 +60,9 @@
   },
   "auth": {
     "signIn": "登入",
-    "signingIn": "登入中...",
     "createAccount": "建立帳戶",
     "registerCheckEmailTitle": "查看您的電子郵件",
     "registerCheckEmail": "我們已寄送一封電子郵件至 {{email}}。開啟郵件中的連結以繼續，然後登入。",
-    "creatingAccount": "建立帳戶中...",
     "email": "電子郵件",
     "password": "密碼",
     "firstName": "名",
@@ -82,7 +80,6 @@
     "mfaCodeLabel": "驗證碼",
     "mfaVerify": "驗證",
     "mfaResend": "重新傳送驗證碼",
-    "mfaResending": "傳送中...",
     "mfaResendFailed": "重新傳送驗證碼失敗，請重試。",
     "mfaInvalidCode": "驗證碼無效或已過期，請重試。",
     "mfaMethodEmail": "電子郵件",
@@ -92,7 +89,6 @@
     "forgotPasswordTitle": "重設密碼",
     "forgotPasswordSubtitle": "輸入您的電子郵件以接收重設連結",
     "sendResetLink": "傳送重設連結",
-    "sendingResetLink": "傳送中...",
     "resetLinkSent": "如果該電子郵件存在帳戶，重設連結已傳送。",
     "backToLogin": "返回登入",
     "resetPasswordTitle": "重設密碼",
@@ -100,7 +96,6 @@
     "newPassword": "新密碼",
     "confirmPassword": "確認密碼",
     "resetPassword": "重設密碼",
-    "resettingPassword": "重設中...",
     "passwordResetSuccess": "密碼已重設。您現在可以登入。",
     "passwordsMustMatch": "兩次輸入的密碼不一致",
     "invalidResetLink": "此重設連結無效或已過期。",
@@ -164,7 +159,6 @@
     "title": "充電工作階段",
     "noSessions": "尚無工作階段。",
     "unknownStation": "未知充電站",
-    "pageOf": "{{page}} / {{total}}",
     "co2Avoided": "減少的 CO₂",
     "evseNumber": "EVSE {{id}}",
     "connectorNumber": "連接器 {{id}}"
@@ -426,7 +420,6 @@
     "preAuthHold": "您的信用卡將被預授權 {{amount}}。您只需為實際使用的電量付費。",
     "orPayByCard": "或使用信用卡付款",
     "walletHoldLabel": "充電預授權",
-    "processing": "處理中...",
     "startCharging": "開始充電",
     "paymentFailed": "支付失敗",
     "failedPaymentMethod": "建立支付方式失敗",
@@ -1103,6 +1096,8 @@
     "FLEET_CARD_DRIVER_NOT_MEMBER": "該駕駛員不是擁有此 RFID 卡的車隊的有效成員",
     "FLEET_HAS_CARDS": "該車隊仍擁有 RFID 卡。請先將其從車隊中移除。",
     "FLEET_USER_PERMISSION_NOT_ALLOWED": "車隊使用者不能擁有此權限",
+    "FINANCE_ROLE_ALL_SITES_REQUIRED": "財務經理可存取所有充電站",
+    "FINANCE_ROLE_PERMISSION_NOT_ALLOWED": "財務經理不能擁有此權限",
     "INVALID_FLEET_IDS": "一個或多個 fleetId 不存在",
     "TOKEN_MANAGED_BY_FLEET": "此 RFID 卡屬於您的車隊。如需變更，請聯絡您的車隊。",
     "LIMIT_CHECK_NOT_FOUND": "找不到充電限制檢查。",
@@ -1139,10 +1134,21 @@
     "LEGAL_DOCUMENT_VERSION_STALE": "此文件已發布新版本，請閱讀後重新確認。",
     "LEGAL_DOCUMENT_LIMIT": "最多只能有 20 份有效的法律文件。請先封存一份。",
     "LEGAL_DOCUMENT_NOT_FOUND": "找不到法律文件。",
-    "LEGAL_DOCUMENT_SYSTEM": "服務條款和隱私權政策無法封存或重新命名。"
+    "LEGAL_DOCUMENT_SYSTEM": "服務條款和隱私權政策無法封存或重新命名。",
+    "INVOICE_PAYMENT_EXCEEDS_OUTSTANDING": "付款金額超過發票未付金額",
+    "PAYMENT_ALLOCATION_EXCEEDS_REMAINDER": "分配金額超過付款剩餘金額",
+    "PAYMENT_REFUND_EXCEEDS_REMAINDER": "退款金額超過付款剩餘金額",
+    "INVOICE_NOT_PAYABLE": "此發票無法接收付款",
+    "PAYMENT_CURRENCY_MISMATCH": "付款與發票的幣別不同",
+    "PAYMENT_ALREADY_REVERSED": "該付款已被沖銷",
+    "PAYMENT_ALLOCATION_EXISTS": "該付款已分配到此發票",
+    "PROVIDER_PAYMENT_LOCKED": "由支付服務商收取的付款不能手動分配、釋放、沖銷或退款",
+    "PAYMENT_ALLOCATION_ALREADY_RELEASED": "該分配已被解除",
+    "RECEIVED_PAYMENT_NOT_FOUND": "找不到收款記錄"
   },
   "validation": {
     "required": "此欄位為必填項",
+    "endAfterStart": "結束時間必須晚於開始時間",
     "email": "請輸入有效的電子郵件",
     "minLength": "至少需要 {{min}} 個字元",
     "maxLength": "最多 {{max}} 個字元",
@@ -1604,9 +1610,7 @@
     "passkeyVerified": "密碼金鑰已驗證。",
     "resend": "傳送新驗證碼",
     "sendFailed": "無法傳送驗證碼。請再試一次。",
-    "sending": "傳送中...",
-    "totpLabel": "驗證器應用程式驗證碼",
-    "verifying": "驗證中..."
+    "totpLabel": "驗證器應用程式驗證碼"
   },
   "passkeys": {
     "add": "新增密碼金鑰或安全金鑰",
@@ -1646,7 +1650,6 @@
     "typeDeviceBound": "儲存在一台裝置或一把金鑰上",
     "typeNotBackedUp": "未備份的密碼金鑰",
     "typeSynced": "已同步的密碼金鑰",
-    "waiting": "等待中...",
     "browserUnsupported": "此瀏覽器不支援密碼金鑰與安全金鑰。請在支援密碼金鑰的瀏覽器中開啟此頁面以新增。"
   },
   "passkeyUnavailable": {

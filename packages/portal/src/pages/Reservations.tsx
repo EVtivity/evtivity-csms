@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Card, CardContent } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
+import { LinkCard } from '@/components/ui/link-card';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { CreateButton } from '@/components/create-button';
@@ -163,12 +164,27 @@ export function Reservations(): React.JSX.Element {
 
       <div className="space-y-2">
         {items.map((reservation) => (
-          <Card
+          <LinkCard
             key={reservation.id}
-            className="cursor-pointer hover:shadow-md transition-shadow"
-            onClick={() => {
-              void navigate(`/reservations/${reservation.id}`);
-            }}
+            hover="shadow"
+            to={`/reservations/${reservation.id}`}
+            actionPlacement="below"
+            actionClassName="px-3 pb-3"
+            action={
+              tab === 'upcoming' &&
+              (reservation.status === 'active' || reservation.status === 'scheduled') && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={cancelMutation.isPending}
+                  onClick={() => {
+                    setPendingCancel(reservation);
+                  }}
+                >
+                  {t('reservations.cancel')}
+                </Button>
+              )
+            }
           >
             <CardContent className="space-y-2 p-3">
               <div className="flex items-start justify-between gap-2">
@@ -189,23 +205,8 @@ export function Reservations(): React.JSX.Element {
                   {t('reservations.expiresAt')}: {formatDate(reservation.expiresAt, timezone)}
                 </p>
               </div>
-              {tab === 'upcoming' &&
-                (reservation.status === 'active' || reservation.status === 'scheduled') && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-1"
-                    disabled={cancelMutation.isPending}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPendingCancel(reservation);
-                    }}
-                  >
-                    {t('reservations.cancel')}
-                  </Button>
-                )}
             </CardContent>
-          </Card>
+          </LinkCard>
         ))}
       </div>
 

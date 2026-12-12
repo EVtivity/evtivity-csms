@@ -64,22 +64,25 @@ function makeChain() {
   return chain;
 }
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-  invalidatePermissionCache: vi.fn(),
-  requestHasPermission: mockRequestHasPermission,
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+    invalidatePermissionCache: vi.fn(),
+    requestHasPermission: mockRequestHasPermission,
+  };
+  return { ...mocked, authorizeSiteSettings: mocked.authorize };
+});
 
 vi.mock('@evtivity/database', async () => {
   const dbMock: Record<string, unknown> = {

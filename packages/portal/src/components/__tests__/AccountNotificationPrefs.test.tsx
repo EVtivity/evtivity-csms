@@ -144,7 +144,14 @@ describe('AccountNotificationPrefs', () => {
     fireEvent.click(cell('invoice.Sent', 'sms'));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
-      expect(screen.getByText('profile.preferencesFailed')).toBeTruthy();
+      expect(screen.getByText('profile.preferencesFailed').getAttribute('role')).toBe('alert');
     });
+  });
+
+  it('announces a load failure as a form error', async () => {
+    get.mockRejectedValue(new Error('down'));
+    render(<AccountNotificationPrefs />);
+    const error = await screen.findByText('profile.preferencesFailed');
+    expect(error.getAttribute('role')).toBe('alert');
   });
 });

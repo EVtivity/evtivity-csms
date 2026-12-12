@@ -107,7 +107,7 @@ function parseLastStage(text: string): Stage {
     }
     const copy = /^COPY\s+(?:--from=\S+\s+)?packages\/([a-z0-9-]+)\/\s/.exec(line);
     if (copy?.[1] != null) stage.copiedSources.add(copy[1]);
-    const tsc = /^RUN\s+npx tsc -b(?:\s+--force)?\s+(.+)$/.exec(line);
+    const tsc = /^RUN\s+node scripts\/tsc\.mjs -b(?:\s+--force)?\s+(.+)$/.exec(line);
     if (tsc?.[1] != null) {
       const targets = [...tsc[1].matchAll(/packages\/([a-z0-9-]+)/g)].map((m) => m[1] ?? '');
       stage.tscTargets.push(...targets);

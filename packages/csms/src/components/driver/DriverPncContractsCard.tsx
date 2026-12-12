@@ -11,7 +11,6 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -26,6 +25,7 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
+import { FormField } from '@/components/ui/form-field';
 
 export interface PncContract {
   id: number;
@@ -207,8 +207,12 @@ export function DriverPncContractsCard({
           return false;
         }}
       >
-        <div className="space-y-2">
-          <Label htmlFor="pnc-contract-pcid">{t('drivers.pncPcid')}</Label>
+        <FormField
+          id="pnc-contract-pcid"
+          label={t('drivers.pncPcid')}
+          help={t('drivers.pncPcidHelp')}
+          error={pcid !== '' && !pcidValid ? t('drivers.pncPcidInvalid') : undefined}
+        >
           <Input
             id="pnc-contract-pcid"
             value={pcid}
@@ -218,11 +222,7 @@ export function DriverPncContractsCard({
             }}
             placeholder="WMIV1234567890ABC"
           />
-          <p className="text-xs text-muted-foreground">{t('drivers.pncPcidHelp')}</p>
-          {pcid !== '' && !pcidValid && (
-            <p className="text-xs text-destructive">{t('drivers.pncPcidInvalid')}</p>
-          )}
-        </div>
+        </FormField>
       </ConfirmDialog>
       <ConfirmDialog
         open={revokeTarget != null}

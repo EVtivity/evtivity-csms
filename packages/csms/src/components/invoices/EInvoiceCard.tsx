@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import { Badge } from '@/components/ui/badge';
 import { DownloadButton } from '@/components/download-button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
 import { ApiError } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
@@ -70,17 +70,20 @@ export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JS
 
   return (
     <Card data-testid="invoice-einvoice">
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>{t('invoices.einvoice.title')}</CardTitle>
-        {einvoice != null && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={einvoice.status === 'ready' ? 'success' : 'warning'}>
-              {t(`invoices.einvoice.${einvoice.status}`)}
-            </Badge>
-            <Badge variant="outline">{t(`invoices.einvoice.reasons.${einvoice.reason}`)}</Badge>
-          </div>
-        )}
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        title={t('invoices.einvoice.title')}
+        actions={
+          einvoice != null && (
+            <>
+              <Badge variant={einvoice.status === 'ready' ? 'success' : 'warning'}>
+                {t(`invoices.einvoice.${einvoice.status}`)}
+              </Badge>
+              <Badge variant="outline">{t(`invoices.einvoice.reasons.${einvoice.reason}`)}</Badge>
+            </>
+          )
+        }
+      />
       <CardContent className="space-y-4 text-sm">
         {einvoice != null ? (
           <div className="space-y-2">

@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/ui/form-field';
 import {
   Table,
   TableBody,
@@ -20,8 +20,10 @@ import {
 } from '@/components/ui/table';
 import { ApiError, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { providerErrorMessage } from './payment-provider-errors';
+import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { SaveError } from '@/components/ui/field-error';
 
 /** An EVtivity webhook endpoint at the provider, as the settings routes return it. */
 export interface WebhookEndpoint {
@@ -193,7 +195,7 @@ export function OtherWebhookEndpoints({
   if (endpoints == null || endpoints.length === 0) return null;
   return (
     <div className="space-y-2" data-testid="other-webhook-endpoints">
-      <h4 className="text-sm font-medium">{t('settings.webhookOtherEndpoints')}</h4>
+      <SectionHeading as="h4" title={t('settings.webhookOtherEndpoints')} />
       <p className="text-xs text-muted-foreground">{t('settings.webhookOtherEndpointsHint')}</p>
       <WebhookEndpointsTable endpoints={endpoints} emptyText="" />
     </div>
@@ -275,10 +277,13 @@ export function PaymentWebhookSetup<T>({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2">
-        <Label htmlFor={`${idPrefix}-webhook-url`} className="leading-6">
-          {urlLabel}
-        </Label>
+      <FormField
+        id={`${idPrefix}-webhook-url`}
+        label={urlLabel}
+        as="custom"
+        help={urlHint}
+        error={showUrlError ? t('settings.webhookUrlInvalid', { path }) : undefined}
+      >
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             id={`${idPrefix}-webhook-url`}
@@ -289,7 +294,7 @@ export function PaymentWebhookSetup<T>({
               setServerUrlInvalid(false);
               mutation.reset();
             }}
-            className={showUrlError ? 'border-destructive' : ''}
+            invalid={showUrlError}
           />
           {canWrite && (
             <Button
@@ -298,25 +303,18 @@ export function PaymentWebhookSetup<T>({
               disabled={mutation.isPending}
               onClick={handleCreate}
             >
-              {mutation.isPending && (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <ButtonSpinner />
-                </div>
-              )}
-              <span className={`flex items-center gap-2 ${mutation.isPending ? 'invisible' : ''}`}>
-                <Webhook className="h-4 w-4" />
-                {createLabel}
-              </span>
+              <ButtonPendingLabel pending={mutation.isPending}>
+                <span className="flex items-center gap-2">
+                  <Webhook className="h-4 w-4" />
+                  {createLabel}
+                </span>
+              </ButtonPendingLabel>
             </Button>
           )}
         </div>
-        {showUrlError && (
-          <p className="text-sm text-destructive">{t('settings.webhookUrlInvalid', { path })}</p>
-        )}
-        <p className="text-xs text-muted-foreground">{urlHint}</p>
-      </div>
+      </FormField>
       {mutation.isError && !conflict && !serverUrlInvalid && (
-        <p className="text-sm text-destructive">{providerErrorMessage(mutation.error, t)}</p>
+        <SaveError>{providerErrorMessage(mutation.error, t)}</SaveError>
       )}
       <ConfirmDialog
         open={existing != null}

@@ -106,6 +106,7 @@ vi.mock('@evtivity/database', async () => ({
   octtRuns: fakeTable('octt_runs'),
   sims: fakeTable('sims'),
   paymentTerminals: { ...fakeTable('payment_terminals'), siteId: { name: 'site_id' } },
+  receivedPayments: fakeTable('received_payments'),
   aiInsights: {
     ...fakeTable('ai_insights'),
     siteId: { name: 'site_id' },
@@ -264,6 +265,7 @@ describe('Entity neighbor routes', () => {
       '/tokens/x/neighbors',
       '/reservations/x/neighbors',
       '/invoices/x/neighbors',
+      '/received-payments/x/neighbors',
       '/support-cases/x/neighbors',
       '/pricing-groups/x/neighbors',
       '/ocpi/partners/x/neighbors',

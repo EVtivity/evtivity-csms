@@ -9,13 +9,13 @@ import type { DataPlan } from '@evtivity/lib/station-data-plan';
 import { SaveButton } from '@/components/save-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Props {
   siteId: string;
@@ -60,8 +60,7 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
       <TabPanel title={t('dataPlan.title')} description={t('dataPlan.site.description')}>
         {canWrite ? (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="grid gap-2 sm:w-72">
-              <Label htmlFor="site-data-plan">{t('dataPlan.title')}</Label>
+            <FormField id="site-data-plan" label={t('dataPlan.title')} className="sm:w-72">
               <Select
                 id="site-data-plan"
                 value={choice}
@@ -76,7 +75,7 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
             <SaveButton
               type="button"
               isPending={saveMutation.isPending}
@@ -113,11 +112,9 @@ export function SiteDataPlanCard({ siteId, dataPlan }: Props): React.JSX.Element
             {t('dataPlan.site.stationsChanging', { count: impact.data.stationsChanging })}
           </p>
         ) : impact.isError ? (
-          <p className="text-sm text-destructive">{getErrorMessage(impact.error, t)}</p>
+          <SaveError error={impact.error} />
         ) : null}
-        {saveMutation.isError && (
-          <p className="text-sm text-destructive">{getErrorMessage(saveMutation.error, t)}</p>
-        )}
+        {saveMutation.isError && <SaveError error={saveMutation.error} />}
       </ConfirmDialog>
     </>
   );

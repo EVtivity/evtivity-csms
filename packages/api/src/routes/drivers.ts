@@ -117,6 +117,7 @@ import { avatarItem } from '../lib/avatar-item.js';
 import { driverAvatarColumns } from '../services/driver-avatar.service.js';
 import { withAvatars } from '../services/account-avatar.js';
 import { tokenLabelSchema } from '../lib/token-label.js';
+import { refuseDriverBinding } from '../lib/token-driver-binding.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
 // read or write (requireAllSiteAccess, features/site-access-control.md).
@@ -1192,7 +1193,7 @@ export function driverRoutes(app: FastifyInstance): void {
   app.get(
     '/drivers/:id/tokens',
     {
-      onRequest: [authorize('drivers:read')],
+      onRequest: [authorize('tokens:read')],
       schema: {
         tags: ['Drivers'],
         summary: 'List tokens for a driver',
@@ -1215,7 +1216,7 @@ export function driverRoutes(app: FastifyInstance): void {
   app.post(
     '/drivers/:id/tokens',
     {
-      onRequest: [authorize('drivers:write')],
+      onRequest: [authorize('tokens:write')],
       schema: {
         tags: ['Drivers'],
         summary: 'Create a token for a driver',
@@ -1245,6 +1246,8 @@ export function driverRoutes(app: FastifyInstance): void {
       },
     },
     async (request, reply) => {
+      // Linking a card to a driver needs drivers:write, as on every token route.
+      if (await refuseDriverBinding(request, reply, true)) return;
       const { id } = request.params as z.infer<typeof driverParams>;
       const body = request.body as z.infer<typeof createTokenBody>;
       try {

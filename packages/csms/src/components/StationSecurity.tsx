@@ -25,6 +25,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ExpandedTableRow,
 } from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
@@ -45,7 +46,9 @@ import {
   type Ocpp201NetworkInterface,
 } from '@evtivity/lib/ocpp-version';
 import { SECURITY_PROFILE_PERMISSION } from '@evtivity/lib/ocpp-command-permissions';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
+import { FieldError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface ProfileChangeBody {
   securityProfile: number;
@@ -339,10 +342,11 @@ export function StationSecurity({
     pendingProfile != null &&
     pendingProfile > securityProfile;
   const networkInterfaceField = needsNetworkInterface && (
-    <div className="space-y-2">
-      <Label htmlFor="network-interface" className="leading-6">
-        {t('stations.networkInterface')}
-      </Label>
+    <FormField
+      id="network-interface"
+      label={t('stations.networkInterface')}
+      help={t('stations.networkInterfaceHelp')}
+    >
       <Select
         id="network-interface"
         value={networkInterface}
@@ -359,8 +363,7 @@ export function StationSecurity({
           </option>
         ))}
       </Select>
-      <p className="text-xs text-muted-foreground">{t('stations.networkInterfaceHelp')}</p>
-    </div>
+    </FormField>
   );
 
   const logsTotalPages = Math.max(1, Math.ceil((logsResponse?.total ?? 0) / logsLimit));
@@ -479,10 +482,11 @@ export function StationSecurity({
             {needsPassword && (
               <div className="rounded-md border p-4 space-y-3">
                 <p className="text-sm font-medium">{t('stations.passwordRequiredForProfile')}</p>
-                <div className="space-y-2">
-                  <Label htmlFor="profile-password" className="leading-6">
-                    {t('stations.password')}
-                  </Label>
+                <FormField
+                  id="profile-password"
+                  label={t('stations.password')}
+                  error={hasSubmittedProfilePassword && profilePasswordErrors.profilePassword}
+                >
                   <PasswordInput
                     id="profile-password"
                     value={profilePassword}
@@ -490,46 +494,25 @@ export function StationSecurity({
                       setProfilePassword(e.target.value);
                     }}
                     placeholder={t('stations.passwordPlaceholder', passwordRules)}
-                    className={
-                      hasSubmittedProfilePassword && profilePasswordErrors.profilePassword
-                        ? 'border-destructive'
-                        : ''
-                    }
                   />
-                  {hasSubmittedProfilePassword && profilePasswordErrors.profilePassword && (
-                    <p className="text-sm text-destructive">
-                      {profilePasswordErrors.profilePassword}
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="profile-password-confirm" className="leading-6">
-                    {t('stations.confirmPassword')}
-                  </Label>
+                </FormField>
+                <FormField
+                  id="profile-password-confirm"
+                  label={t('stations.confirmPassword')}
+                  error={
+                    hasSubmittedProfilePassword && profilePasswordErrors.profilePasswordConfirm
+                  }
+                >
                   <PasswordInput
                     id="profile-password-confirm"
                     value={profilePasswordConfirm}
                     onChange={(e) => {
                       setProfilePasswordConfirm(e.target.value);
                     }}
-                    className={
-                      hasSubmittedProfilePassword && profilePasswordErrors.profilePasswordConfirm
-                        ? 'border-destructive'
-                        : ''
-                    }
                   />
-                  {hasSubmittedProfilePassword && profilePasswordErrors.profilePasswordConfirm && (
-                    <p className="text-sm text-destructive">
-                      {profilePasswordErrors.profilePasswordConfirm}
-                    </p>
-                  )}
-                </div>
+                </FormField>
                 {networkInterfaceField}
-                {!isOnline && (
-                  <p className="text-xs text-destructive">
-                    {t('stations.profileChangeOcppOffline')}
-                  </p>
-                )}
+                {!isOnline && <FieldError>{t('stations.profileChangeOcppOffline')}</FieldError>}
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPendingProfile} />
                   <SaveButton
@@ -556,11 +539,7 @@ export function StationSecurity({
                   </p>
                 )}
                 {networkInterfaceField}
-                {!isOnline && (
-                  <p className="text-xs text-destructive">
-                    {t('stations.profileChangeOcppOffline')}
-                  </p>
-                )}
+                {!isOnline && <FieldError>{t('stations.profileChangeOcppOffline')}</FieldError>}
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPendingProfile} />
                   <SaveButton
@@ -576,10 +555,11 @@ export function StationSecurity({
             {showPasswordForm && !needsPassword && (
               <div className="rounded-md border p-4 space-y-3">
                 <p className="text-sm font-medium">{t('stations.changePassword')}</p>
-                <div className="space-y-2">
-                  <Label htmlFor="new-password" className="leading-6">
-                    {t('stations.newPassword')}
-                  </Label>
+                <FormField
+                  id="new-password"
+                  label={t('stations.newPassword')}
+                  error={hasSubmittedPassword && passwordErrors.password}
+                >
                   <PasswordInput
                     id="new-password"
                     value={password}
@@ -587,39 +567,22 @@ export function StationSecurity({
                       setPassword(e.target.value);
                     }}
                     placeholder={t('stations.passwordPlaceholder', passwordRules)}
-                    className={
-                      hasSubmittedPassword && passwordErrors.password ? 'border-destructive' : ''
-                    }
                   />
-                  {hasSubmittedPassword && passwordErrors.password && (
-                    <p className="text-sm text-destructive">{passwordErrors.password}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="confirm-password" className="leading-6">
-                    {t('stations.confirmPassword')}
-                  </Label>
+                </FormField>
+                <FormField
+                  id="confirm-password"
+                  label={t('stations.confirmPassword')}
+                  error={hasSubmittedPassword && passwordErrors.confirmPassword}
+                >
                   <PasswordInput
                     id="confirm-password"
                     value={confirmPassword}
                     onChange={(e) => {
                       setConfirmPassword(e.target.value);
                     }}
-                    className={
-                      hasSubmittedPassword && passwordErrors.confirmPassword
-                        ? 'border-destructive'
-                        : ''
-                    }
                   />
-                  {hasSubmittedPassword && passwordErrors.confirmPassword && (
-                    <p className="text-sm text-destructive">{passwordErrors.confirmPassword}</p>
-                  )}
-                </div>
-                {!isOnline && (
-                  <p className="text-xs text-destructive">
-                    {t('stations.changePasswordOcppOffline')}
-                  </p>
-                )}
+                </FormField>
+                {!isOnline && <FieldError>{t('stations.changePasswordOcppOffline')}</FieldError>}
                 <div className="flex justify-end gap-2">
                   <CancelButton onClick={resetPasswordForm} />
                   <SaveButton
@@ -663,10 +626,12 @@ export function StationSecurity({
             on one line from xl and wrap onto two lines below it, never past their column. */}
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 items-start">
           {canReadSecurityEvents && (
-            <div className="space-y-1">
-              <Label htmlFor="security-logs-source" className="text-xs leading-6">
-                {t('stations.securityLogSource')}
-              </Label>
+            <FormField
+              id="security-logs-source"
+              label={t('stations.securityLogSource')}
+              labelClassName="text-xs"
+              compact
+            >
               <Select
                 id="security-logs-source"
                 value={logsSource}
@@ -683,12 +648,15 @@ export function StationSecurity({
                 <option value="connection">{t('stations.securityLogSourceConnection')}</option>
                 <option value="security">{t('stations.securityLogSourceSecurity')}</option>
               </Select>
-            </div>
+            </FormField>
           )}
-          <div className="space-y-1">
-            <Label htmlFor="security-logs-event" className="text-xs leading-6">
-              {t('stations.eventType')}
-            </Label>
+          <FormField
+            id="security-logs-event"
+            label={t('stations.eventType')}
+            as="custom"
+            labelClassName="text-xs"
+            compact
+          >
             {logsSource === 'connection' ? (
               <Select
                 id="security-logs-event"
@@ -717,12 +685,14 @@ export function StationSecurity({
                 }}
               />
             )}
-          </div>
+          </FormField>
           {canReadSecurityEvents && (
-            <div className="space-y-1">
-              <Label htmlFor="security-logs-severity" className="text-xs leading-6">
-                {t('common.severity')}
-              </Label>
+            <FormField
+              id="security-logs-severity"
+              label={t('common.severity')}
+              labelClassName="text-xs"
+              compact
+            >
               <Select
                 id="security-logs-severity"
                 value={logsSeverity}
@@ -739,12 +709,14 @@ export function StationSecurity({
                   </option>
                 ))}
               </Select>
-            </div>
+            </FormField>
           )}
-          <div className="space-y-1">
-            <Label htmlFor="security-logs-limit" className="text-xs leading-6">
-              {t('common.pageSize')}
-            </Label>
+          <FormField
+            id="security-logs-limit"
+            label={t('common.pageSize')}
+            labelClassName="text-xs"
+            compact
+          >
             <Select
               id="security-logs-limit"
               value={String(logsLimit)}
@@ -758,35 +730,24 @@ export function StationSecurity({
               <option value="100">100</option>
               <option value="200">200</option>
             </Select>
-          </div>
-          <div className="min-w-0 space-y-1 lg:col-span-2">
-            <Label htmlFor="security-logs-from" className="text-xs leading-6">
-              {t('common.from')}
-            </Label>
-            <DateTimeInput
-              id="security-logs-from"
-              aria-label={t('common.from')}
-              value={logsFrom}
-              onChange={(next) => {
-                setLogsFrom(next);
-                setLogsPage(1);
-              }}
-            />
-          </div>
-          <div className="min-w-0 space-y-1 lg:col-span-2">
-            <Label htmlFor="security-logs-to" className="text-xs leading-6">
-              {t('common.to')}
-            </Label>
-            <DateTimeInput
-              id="security-logs-to"
-              aria-label={t('common.to')}
-              value={logsTo}
-              onChange={(next) => {
-                setLogsTo(next);
-                setLogsPage(1);
-              }}
-            />
-          </div>
+          </FormField>
+          <DateTimeRangeControl
+            id="security-logs"
+            layout="fields"
+            size="sm"
+            cellClassName="lg:col-span-2"
+            from={logsFrom}
+            to={logsTo}
+            onFromChange={(next) => {
+              setLogsFrom(next);
+              setLogsPage(1);
+            }}
+            onToChange={(next) => {
+              setLogsTo(next);
+              setLogsPage(1);
+            }}
+            labels={{ from: t('common.from'), to: t('common.to') }}
+          />
         </div>
         <div className="overflow-x-auto">
           <Table>
@@ -869,11 +830,9 @@ export function StationSecurity({
                         </TableCell>
                       </TableRow>
                       {isExpanded && (
-                        <TableRow className="bg-muted/30 hover:bg-muted/30">
-                          <TableCell colSpan={6} className="p-3">
-                            <JsonDetailBlock id={detailId} value={metadata} />
-                          </TableCell>
-                        </TableRow>
+                        <ExpandedTableRow colSpan={6}>
+                          <JsonDetailBlock id={detailId} value={metadata} />
+                        </ExpandedTableRow>
                       )}
                     </Fragment>
                   );

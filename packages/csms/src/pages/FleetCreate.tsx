@@ -5,15 +5,15 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { BackButton } from '@/components/back-button';
+import { DetailPage } from '@/components/ui/detail-page';
 import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
-import { getErrorMessage } from '@/lib/error-message';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 interface Fleet {
   id: string;
@@ -59,35 +59,20 @@ export function FleetCreate(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <BackButton to="/fleets" />
-        <h1 className="text-2xl font-bold md:text-3xl">{t('fleets.createFleet')}</h1>
-      </div>
-
+    <DetailPage backTo="/fleets" title={t('fleets.createFleet')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="fleet-name" className="leading-6">
-                {t('common.name')}
-              </Label>
+            <FormField id="fleet-name" label={t('common.name')} error={hasSubmitted && errors.name}>
               <Input
                 id="fleet-name"
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
-                className={hasSubmitted && errors.name ? 'border-destructive' : ''}
               />
-              {hasSubmitted && errors.name && (
-                <p className="text-sm text-destructive">{errors.name}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="fleet-description" className="leading-6">
-                {t('common.description')}
-              </Label>
+            </FormField>
+            <FormField id="fleet-description" label={t('common.description')}>
               <Input
                 id="fleet-description"
                 value={description}
@@ -95,10 +80,8 @@ export function FleetCreate(): React.JSX.Element {
                   setDescription(e.target.value);
                 }}
               />
-            </div>
-            {createMutation.isError && (
-              <p className="text-sm text-destructive">{getErrorMessage(createMutation.error, t)}</p>
-            )}
+            </FormField>
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -114,6 +97,6 @@ export function FleetCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </DetailPage>
   );
 }

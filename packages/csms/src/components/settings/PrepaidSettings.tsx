@@ -7,7 +7,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -17,6 +16,8 @@ import {
   formatCurrencyAmount,
   parseMajorInputToCents,
 } from '@evtivity/lib/currency';
+import { SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 const THRESHOLD_KEY = 'prepaid.lowCreditThresholdCents';
 const DEFAULT_THRESHOLD_CENTS = 500;
@@ -104,10 +105,13 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
           noValidate
           className="space-y-4"
         >
-          <div className="space-y-2 sm:max-w-sm">
-            <Label htmlFor="prepaid-low-credit-threshold" className="leading-6">
-              {t('settings.prepaidLowCreditThreshold', { currency: currency ?? '...' })}
-            </Label>
+          <FormField
+            id="prepaid-low-credit-threshold"
+            label={t('settings.prepaidLowCreditThreshold', { currency: currency ?? '...' })}
+            help={t('settings.prepaidLowCreditThresholdHelp')}
+            error={error != null ? error : undefined}
+            className="sm:max-w-sm"
+          >
             <Input
               id="prepaid-low-credit-threshold"
               type="number"
@@ -115,17 +119,12 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
               max={MAX_THRESHOLD_CENTS / 100}
               step="0.01"
               value={threshold}
-              aria-invalid={error != null}
               disabled={readOnly}
               onChange={(e) => {
                 setThreshold(e.target.value);
               }}
             />
-            {error != null && <p className="text-sm text-destructive">{error}</p>}
-            <p className="text-xs text-muted-foreground">
-              {t('settings.prepaidLowCreditThresholdHelp')}
-            </p>
-          </div>
+          </FormField>
 
           {readOnly ? (
             <p className="text-sm text-muted-foreground">
@@ -136,9 +135,7 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
           )}
 
           {mutation.isSuccess && <SavedMessage>{t('settings.prepaidSettingsSaved')}</SavedMessage>}
-          {mutation.isError && (
-            <p className="text-sm text-destructive">{t('settings.prepaidSettingsSaveFailed')}</p>
-          )}
+          {mutation.isError && <SaveError>{t('settings.prepaidSettingsSaveFailed')}</SaveError>}
         </form>
       </CardContent>
     </Card>

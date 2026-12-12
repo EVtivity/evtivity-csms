@@ -35,11 +35,37 @@ import { SchedulesTab } from '../reports/SchedulesTab';
 import { GeneratedReportsTab } from '../reports/GeneratedReportsTab';
 
 const ALL = ['csv', 'pdf', 'xlsx'];
+const STATION = { schedulable: true, filters: ['siteId', 'stationId'] };
 const REPORT_TYPES = [
-  { type: 'revenue', formats: ALL, generateFromUi: true },
-  { type: 'custom', formats: ['pdf'], generateFromUi: true },
-  { type: 'nevi', formats: ['xlsx'], generateFromUi: false },
+  { type: 'revenue', formats: ALL, generateFromUi: true, ...STATION },
+  { type: 'custom', formats: ['pdf'], generateFromUi: true, ...STATION },
+  { type: 'nevi', formats: ['xlsx'], generateFromUi: false, ...STATION },
 ];
+const INVOICE_FILTERS = ['periodBasis', 'status', 'recipientType', 'paymentMethod'];
+/** The types a Finance Manager gets: the finance exports only. */
+const FINANCE_TYPES = [
+  {
+    type: 'invoices',
+    formats: ['csv', 'xlsx'],
+    generateFromUi: true,
+    schedulable: true,
+    filters: INVOICE_FILTERS,
+  },
+  {
+    type: 'invoicePdfs',
+    formats: ['zip'],
+    generateFromUi: true,
+    schedulable: false,
+    filters: INVOICE_FILTERS,
+  },
+];
+
+function serveTypes(types: unknown[]): void {
+  getMock.mockImplementation((url: string) => {
+    if (url === '/v1/reports/types') return Promise.resolve(types);
+    return Promise.resolve({ data: [], total: 0 });
+  });
+}
 
 getMock.mockImplementation((url: string) => {
   if (url === '/v1/reports/types') return Promise.resolve(REPORT_TYPES);
@@ -154,6 +180,75 @@ describe('SchedulesTab', () => {
     fireEvent.change(typeSelect, { target: { value: 'custom' } });
     const formatSelect = document.getElementById('schedule-format') as HTMLSelectElement;
     expect(options(formatSelect).map((o) => o.value)).toEqual(['pdf']);
+  });
+});
+
+describe('Finance report types', () => {
+  afterEach(() => {
+    serveTypes(REPORT_TYPES);
+  });
+
+  it('shows the finance filters instead of the site and station and sends only what the type takes', async () => {
+    serveTypes(FINANCE_TYPES);
+    postMock.mockResolvedValue({ id: 'r1', status: 'pending' });
+    renderTab(<GenerateTab onGenerated={vi.fn()} />);
+    await selectWithOptions('report-type', 2);
+    expect(document.getElementById('report-site')).toBeNull();
+    expect(document.getElementById('report-station')).toBeNull();
+    const basis = document.getElementById('generate-periodBasis') as HTMLSelectElement;
+    expect(options(basis).map((o) => o.value)).toEqual(['issued', 'billing']);
+    const method = document.getElementById('generate-paymentMethod') as HTMLSelectElement;
+    expect(options(method).map((o) => o.value)).toEqual([
+      '',
+      'bank_transfer',
+      'cash',
+      'direct_debit',
+      'card_external',
+      'provider',
+      'other',
+    ]);
+    expect(document.getElementById('generate-groupBy')).toBeNull();
+    fireEvent.change(basis, { target: { value: 'billing' } });
+    fireEvent.change(document.getElementById('generate-recipientType') as HTMLSelectElement, {
+      target: { value: 'fleet' },
+    });
+    fireEvent.change(document.getElementById('report-name') as HTMLInputElement, {
+      target: { value: 'Fleet invoices' },
+    });
+    submitForm(basis);
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        '/v1/reports/generate',
+        expect.objectContaining({
+          reportType: 'invoices',
+          format: 'csv',
+          filters: { periodBasis: 'billing', recipientType: 'fleet' },
+        }),
+      );
+    });
+  });
+
+  it('names the 2000 invoice bound of the PDF ZIP', async () => {
+    serveTypes(FINANCE_TYPES);
+    renderTab(<GenerateTab onGenerated={vi.fn()} />);
+    const typeSelect = await selectWithOptions('report-type', 2);
+    expect(screen.queryByText('reports.finance.invoicePdfsHelper')).toBeNull();
+    fireEvent.change(typeSelect, { target: { value: 'invoicePdfs' } });
+    expect(screen.getByText('reports.finance.invoicePdfsHelper')).toBeTruthy();
+    const formatSelect = document.getElementById('report-format') as HTMLSelectElement;
+    expect(options(formatSelect).map((o) => o.value)).toEqual(['zip']);
+  });
+
+  it('never offers the PDF ZIP for a schedule', async () => {
+    serveTypes(FINANCE_TYPES);
+    renderTab(<SchedulesTab />);
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/reports/types');
+    });
+    fireEvent.click(screen.getByText('reports.createSchedule'));
+    const typeSelect = await selectWithOptions('schedule-type', 1);
+    expect(options(typeSelect).map((o) => o.value)).toEqual(['invoices']);
+    expect(document.getElementById('schedule-status')).toBeTruthy();
   });
 });
 

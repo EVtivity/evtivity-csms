@@ -19,6 +19,9 @@ import {
   type UnitNameDraft,
   unitDraftOf,
 } from './station-unit-actions';
+import { EmptyState } from '@/components/ui/content-state';
+import { SectionHeading } from '@/components/ui/section-heading';
+import { CardSection } from '@/components/ui/card-section';
 
 interface TreeEvse {
   evseId: number;
@@ -36,8 +39,6 @@ interface StationUnitTreeProps<E extends TreeEvse> {
 }
 
 const GRID = 'grid grid-cols-1 md:grid-cols-2 gap-4';
-// The EVSE card style, so a unit card reads as the card of one charger box.
-const CARD = 'rounded-lg border p-4 space-y-3';
 const HEADER = 'flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b';
 
 /**
@@ -86,15 +87,16 @@ export function StationUnitTree<E extends TreeEvse>({
   return (
     <div className="space-y-4" data-testid="station-unit-tree">
       {grouped.units.map(({ unit, evses: unitEvses }) => (
-        <section
+        <CardSection
+          as="section"
           key={unit.id}
-          className={CARD}
+          className="space-y-3"
           data-testid={`station-unit-${unit.id}`}
           aria-label={unit.name}
         >
           <div className={HEADER}>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-medium">{unit.name}</h3>
+              <SectionHeading title={unit.name} />
               {badge(unitEvses)}
               {count(unitEvses)}
               {unit.model != null && (
@@ -145,26 +147,27 @@ export function StationUnitTree<E extends TreeEvse>({
             )}
           </div>
           {unitEvses.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t('stationUnits.noEvses')}</p>
+            <EmptyState>{t('stationUnits.noEvses')}</EmptyState>
           ) : (
             <div className={GRID}>{unitEvses.map(renderEvse)}</div>
           )}
-        </section>
+        </CardSection>
       ))}
       {grouped.unassigned.length > 0 && (
-        <section
-          className={CARD}
+        <CardSection
+          as="section"
+          className="space-y-3"
           data-testid="station-unit-unassigned"
           aria-label={t('stationUnits.evsesWithoutUnit')}
         >
           <div className={HEADER}>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-medium">{t('stationUnits.evsesWithoutUnit')}</h3>
+              <SectionHeading title={t('stationUnits.evsesWithoutUnit')} />
               {count(grouped.unassigned)}
             </div>
           </div>
           <div className={GRID}>{grouped.unassigned.map(renderEvse)}</div>
-        </section>
+        </CardSection>
       )}
       {canWrite && (
         <>

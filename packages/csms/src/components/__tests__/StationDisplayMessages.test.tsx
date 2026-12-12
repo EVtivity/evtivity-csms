@@ -141,17 +141,23 @@ describe('StationDisplayMessages for an OCPP 2.0.1 station', () => {
     fireEvent.change(document.getElementById('msg-content') as HTMLElement, {
       target: { value: 'Hello' },
     });
-    const date = document.getElementById('msg-start-time') as HTMLInputElement;
+    const date = document.getElementById('msg-time-from') as HTMLInputElement;
     expect(date.type).toBe('text');
     fireEvent.change(date, { target: { value: '2030-05-06' } });
     // The date field sits in the DateInput wrapper, inside the DateTimeInput row.
     const group = within(date.parentElement?.parentElement as HTMLElement);
-    fireEvent.change(group.getByRole('combobox', { name: 'common.hour' }), {
-      target: { value: '14' },
-    });
-    fireEvent.change(group.getByRole('combobox', { name: 'common.minute' }), {
-      target: { value: '30' },
-    });
+    fireEvent.change(
+      group.getByRole('combobox', { name: 'stations.messageStartTime common.hour' }),
+      {
+        target: { value: '14' },
+      },
+    );
+    fireEvent.change(
+      group.getByRole('combobox', { name: 'stations.messageStartTime common.minute' }),
+      {
+        target: { value: '30' },
+      },
+    );
     const dialog = screen.getByRole('dialog', { name: 'stations.sendMessage' });
     const send = Array.from(dialog.querySelectorAll('button[type="submit"]'))[0];
     if (send == null) throw new Error('send button not found');
@@ -163,6 +169,25 @@ describe('StationDisplayMessages for an OCPP 2.0.1 station', () => {
         expect.objectContaining({ startDateTime: new Date('2030-05-06T14:30').toISOString() }),
       );
     });
+  });
+
+  it('refuses an end that is not after the start', async () => {
+    await openForm('ocpp2.1');
+    fireEvent.change(document.getElementById('msg-content') as HTMLElement, {
+      target: { value: 'Hello' },
+    });
+    fireEvent.change(document.getElementById('msg-time-from') as HTMLElement, {
+      target: { value: '2030-05-06' },
+    });
+    fireEvent.change(document.getElementById('msg-time-to') as HTMLElement, {
+      target: { value: '2030-05-05' },
+    });
+    expect(screen.getByText('validation.endAfterStart')).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'stations.sendMessage' });
+    const send = Array.from(dialog.querySelectorAll('button[type="submit"]'))[0];
+    if (send == null) throw new Error('send button not found');
+    fireEvent.click(send);
+    expect(postMock).not.toHaveBeenCalled();
   });
 
   it('keeps every option for an OCPP 2.1 station', async () => {

@@ -4,7 +4,7 @@
 import { useMemo } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import {
@@ -14,6 +14,7 @@ import {
   categoryChartResponsive,
 } from '@/lib/chart-theme';
 import { formatNumber } from '@/lib/formatting';
+import { EmptyState } from '@/components/ui/content-state';
 
 interface StationEnergyChartProps {
   data: { date: string; energyWh: number }[];
@@ -71,13 +72,16 @@ export function StationEnergyChart({ data, actions }: StationEnergyChartProps): 
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-        <CardTitle className="text-base">{t('charts.energyKwhPerDay')}</CardTitle>
-        {actions}
-      </CardHeader>
+      <CardHeader
+        variant="actions"
+        actionsPosition="wrap"
+        title={t('charts.energyKwhPerDay')}
+        titleClassName="text-base"
+        actions={actions}
+      />
       <CardContent>
         {data.length === 0 ? (
-          <p className="text-center text-sm text-muted-foreground">{t('charts.noEnergyData')}</p>
+          <EmptyState>{t('charts.noEnergyData')}</EmptyState>
         ) : (
           <ReactApexChart options={options} series={series} type="bar" height={300} />
         )}

@@ -3,10 +3,11 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button } from '@/components/ui/button';
 import { LoadingLogo } from '@/components/loading-logo';
 import { loadPaymentModule } from './registry';
 import type { CardSetupProps, PaymentProviderModule } from './types';
+import { ErrorState } from '@/components/ui/content-state';
+import { FieldError } from '@/components/ui/field-error';
 
 export interface ProviderHostProps {
   provider: string;
@@ -54,22 +55,17 @@ export function ProviderHost({ provider, props }: ProviderHostProps): React.JSX.
 
   if (state.kind === 'failed') {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-destructive">{t('paymentProviders.loadFailed')}</p>
-        <Button
-          variant="outline"
-          onClick={() => {
-            setAttempt((n) => n + 1);
-          }}
-        >
-          {t('common.retry')}
-        </Button>
-      </div>
+      <ErrorState
+        message={t('paymentProviders.loadFailed')}
+        onRetry={() => {
+          setAttempt((n) => n + 1);
+        }}
+      />
     );
   }
 
   if (state.kind === 'unsupported') {
-    return <p className="text-sm text-destructive">{t('paymentProviders.providerNotSupported')}</p>;
+    return <FieldError>{t('paymentProviders.providerNotSupported')}</FieldError>;
   }
 
   const { CardSetup } = state.module;

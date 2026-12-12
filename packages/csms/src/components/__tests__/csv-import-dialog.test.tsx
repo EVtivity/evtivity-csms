@@ -77,10 +77,11 @@ describe('CsvImportDialog', () => {
     );
   });
 
-  it('shows Importing and disables the button while the import runs', () => {
+  it('keeps the Import CSV label, shows the pending ring and disables the button while the import runs', () => {
     renderDialog({ isPending: true });
-    const button = screen.getByRole('button', { name: 'sites.importing' });
+    const button = screen.getByRole('button', { name: 'sites.importCsv' });
     expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.querySelector('[data-testid="button-pending-spinner"]')).not.toBeNull();
   });
 
   it('shows the error of a failed import', () => {

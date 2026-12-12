@@ -1,101 +1,168 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Filter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { CountBadge } from '@/components/ui/count-badge';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 interface FilterPopoverProps {
   children: React.ReactNode;
   activeCount?: number;
-  className?: string;
-  onClearAll?: () => void;
+  onClearAll?: (() => void) | undefined;
 }
 
 /**
- * Filter icon button that opens a popover with the provided filters stacked.
- * Use inside a mobile-only flex row alongside the SearchInput and the
- * ColumnVisibilityToggle. Pair with a desktop grid layout (hidden md:flex)
- * that renders the same filters with visible labels.
+ * Filter icon button that opens the filters, stacked, in a `Dialog`: the
+ * filter button of `ListFilterBar`'s phone row. Pages use `ListFilterBar`.
  */
-export function FilterPopover({
+function FilterPopover({
   children,
   activeCount = 0,
-  className,
   onClearAll,
 }: FilterPopoverProps): React.JSX.Element {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    function handleClick(e: MouseEvent): void {
-      if (ref.current != null && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function handleKey(e: KeyboardEvent): void {
-      if (e.key === 'Escape') setOpen(false);
-    }
-    document.addEventListener('mousedown', handleClick);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleClick);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [open]);
-
   const showBadge = activeCount > 0;
 
   return (
-    <div className={cn('relative', className)} ref={ref}>
+    <>
       <Button
         type="button"
         variant="outline"
         size="icon"
         aria-label={t('common.filters')}
+        aria-haspopup="dialog"
         onClick={() => {
-          setOpen((v) => !v);
+          setOpen(true);
         }}
-        className={cn('relative', showBadge && 'border-primary text-link')}
+        className={cn('relative shrink-0', showBadge && 'border-primary text-link')}
       >
         <Filter className="h-4 w-4" />
-        {showBadge && (
-          <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground">
-            {activeCount}
-          </span>
-        )}
+        {showBadge && <CountBadge count={activeCount} tone="count" placement="corner" />}
       </Button>
-      {open && (
-        <div className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-4rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-lg border bg-popover p-4 shadow-lg [&_select]:w-full">
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent scrollable className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('common.filters')}</DialogTitle>
+          </DialogHeader>
+          <DialogBody className="flex flex-col gap-3 [&_select]:w-full">{children}</DialogBody>
           {onClearAll != null && (
-            <button
-              type="button"
-              className="absolute right-4 top-4 z-10 text-sm font-medium text-link hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
-              disabled={activeCount === 0}
-              onClick={() => {
-                onClearAll();
-                setOpen(false);
-              }}
-            >
-              {t('common.clearAllFilters')}
-            </button>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="link"
+                disabled={activeCount === 0}
+                onClick={() => {
+                  onClearAll();
+                  setOpen(false);
+                }}
+              >
+                {t('common.clearAllFilters')}
+              </Button>
+            </DialogFooter>
           )}
-          {children}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+interface ListFilterBarProps {
+  /** The search field, drawn in both rows. */
+  search?: React.ReactNode;
+  /** Visible label above the search in the `grid` layout. */
+  searchLabel?: string;
+  /** The filter fields: the desktop row, and the phone dialog unless `phoneFilters` is set. */
+  filters: React.ReactNode;
+  /** Filter fields for the phone dialog when they differ from `filters` (labels above inline fields). */
+  phoneFilters?: React.ReactNode;
+  /** Number of filters set: the badge on the phone filter button. */
+  activeCount: number;
+  /** Clears every filter; adds the Clear All Filters button to the phone dialog. */
+  onClearAll?: (() => void) | undefined;
+  /** The column visibility toggle, at the end of both rows. */
+  columns?: React.ReactNode;
+  /**
+   * `grid` (default): a toolbar card with labeled cells in a grid from `md`.
+   * `inline`: unlabeled fields in a row, for a card header's actions.
+   */
+  layout?: 'grid' | 'inline';
+  /** Grid columns of the `grid` layout from `md` (for example `md:grid-cols-3`). */
+  gridClassName?: string;
+  className?: string;
+}
+
+/**
+ * The list filter toolbar of every list page and tab. Below
+ * `md` (768 px) a phone row holds the search, the filter button (the filters
+ * open in a dialog) and the column toggle; from `md` the filters show in the
+ * desktop row. Filter state stays in the page.
+ */
+export function ListFilterBar({
+  search,
+  searchLabel,
+  filters,
+  phoneFilters,
+  activeCount,
+  onClearAll,
+  columns,
+  layout = 'grid',
+  gridClassName,
+  className,
+}: ListFilterBarProps): React.JSX.Element {
+  const phoneRow = (
+    <div
+      className={cn('flex items-center gap-2 md:hidden', search == null && 'justify-end')}
+      data-testid="filter-bar-phone"
+    >
+      {search != null && <div className="min-w-0 flex-1">{search}</div>}
+      <FilterPopover activeCount={activeCount} onClearAll={onClearAll}>
+        {phoneFilters ?? filters}
+      </FilterPopover>
+      {columns}
+    </div>
+  );
+
+  if (layout === 'inline') {
+    return (
+      <div className={className}>
+        {phoneRow}
+        <div className="hidden md:flex md:flex-wrap md:items-center md:gap-2">
+          {search}
+          {filters}
+          {columns}
         </div>
-      )}
-      {open && (
-        <div
-          className="fixed inset-0 z-40 bg-black/20"
-          aria-hidden
-          onClick={() => {
-            setOpen(false);
-          }}
-        />
-      )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={className}>
+      {phoneRow}
+      <div className="hidden items-end gap-4 md:flex">
+        <div className={cn('grid flex-1 grid-cols-1 items-start gap-4', gridClassName)}>
+          {search != null && (
+            <div className="space-y-2">
+              {searchLabel != null && <Label className="leading-6">{searchLabel}</Label>}
+              {search}
+            </div>
+          )}
+          {filters}
+        </div>
+        {columns}
+      </div>
     </div>
   );
 }

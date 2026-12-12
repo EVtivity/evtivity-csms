@@ -411,7 +411,7 @@ const reconciliationResultItem = z
       .describe('Detailed error entries encountered during reconciliation'),
   })
   .loose();
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize, authorizeSiteSettings, requestHasPermission } from '../middleware/rbac.js';
 import { clearPaymentCaches, paymentContext, paymentRegistry } from '../lib/payments.js';
 import { writePaymentSettings } from '../lib/payment-settings-writes.js';
 import {
@@ -1031,7 +1031,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.put(
     '/sites/:id/payment-config',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeSiteSettings('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Create or update payment configuration for a site',
@@ -1213,7 +1213,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.delete(
     '/sites/:id/payment-config',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeSiteSettings('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Delete payment configuration for a site',

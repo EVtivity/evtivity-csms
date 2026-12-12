@@ -24,12 +24,14 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ConfirmToggle } from '@/components/ui/confirm-toggle';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { FieldError, SaveError } from '@/components/ui/field-error';
+import { FormField } from '@/components/ui/form-field';
 
 type BankValues = Record<InvoicePaymentSettingKey, string>;
 
@@ -202,7 +204,7 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
                       setValues((prev) => ({ ...prev, [field.key]: e.target.value }));
                     }}
                   />
-                  {error != null && <p className="text-sm text-destructive">{error}</p>}
+                  {error != null && <FieldError>{error}</FieldError>}
                   {field.help != null && (
                     <p className="text-xs text-muted-foreground">{t(field.help)}</p>
                   )}
@@ -211,47 +213,35 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
             })}
           </div>
 
-          <div className="flex items-start gap-3">
-            <ConfirmToggle
-              id="invoice-payment-epc-qr"
-              label={t('settings.invoicePaymentEpcQr')}
-              checked={epcQrEnabled}
-              disabled={!canWrite}
-              onCheckedChange={setEpcQrEnabled}
-              className="mt-0.5"
-            />
-            <div className="space-y-1">
-              <Label htmlFor="invoice-payment-epc-qr">{t('settings.invoicePaymentEpcQr')}</Label>
-              <p className="text-xs text-muted-foreground">
-                {t('settings.invoicePaymentEpcQrHelp')}
-              </p>
-            </div>
-          </div>
+          <SettingToggleRow
+            id="invoice-payment-epc-qr"
+            label={t('settings.invoicePaymentEpcQr')}
+            description={t('settings.invoicePaymentEpcQrHelp')}
+            checked={epcQrEnabled}
+            disabled={!canWrite}
+            onCheckedChange={setEpcQrEnabled}
+          />
 
-          <div className="space-y-2">
-            <Label htmlFor="invoice-payment-qr-fallback" className="leading-6">
-              {t('settings.invoicePaymentQrFallback')}
-            </Label>
+          <FormField
+            id="invoice-payment-qr-fallback"
+            label={t('settings.invoicePaymentQrFallback')}
+            help={t('settings.invoicePaymentQrFallbackHelp')}
+            error={
+              submitted && normalizedQrFallback == null
+                ? t('settings.invoicePaymentQrFallbackInvalid')
+                : undefined
+            }
+          >
             <Input
               id="invoice-payment-qr-fallback"
               autoComplete="off"
               value={qrFallback}
               disabled={!canWrite}
-              aria-invalid={submitted && normalizedQrFallback == null}
-              aria-describedby="invoice-payment-qr-fallback-help"
               onChange={(e) => {
                 setForm((prev) => ({ ...prev, qrFallback: e.target.value }));
               }}
             />
-            {submitted && normalizedQrFallback == null && (
-              <p className="text-sm text-destructive">
-                {t('settings.invoicePaymentQrFallbackInvalid')}
-              </p>
-            )}
-            <p id="invoice-payment-qr-fallback-help" className="text-xs text-muted-foreground">
-              {t('settings.invoicePaymentQrFallbackHelp')}
-            </p>
-          </div>
+          </FormField>
 
           <div className="flex flex-wrap gap-2">
             {canWrite && <SaveButton isPending={mutation.isPending} />}
@@ -259,9 +249,9 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
           </div>
           {mutation.isSuccess && <SavedMessage>{t('settings.invoicePaymentSaved')}</SavedMessage>}
           {mutation.isError && (
-            <p className="text-sm text-destructive">
+            <SaveError>
               {getErrorMessage(mutation.error, t, 'settings.invoicePaymentSaveFailed')}
-            </p>
+            </SaveError>
           )}
         </form>
       </CardContent>

@@ -12,6 +12,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { cn } from '@/lib/utils';
 import { submitSetupDetails } from '@/payments/api';
 import { adyenRefusedMessage } from '@/payments/adyen/config';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 
 // `/payments/return`: where the card issuer sends the operator back after a 3D Secure
 // redirect while adding a driver's card (plan P10 Part B builds the URL
@@ -123,12 +124,10 @@ export function PaymentReturn(): React.JSX.Element {
             </>
           )}
           {view.kind === 'invalid' && (
-            <p className="text-sm text-destructive">{t('paymentProviders.adyen.return.invalid')}</p>
+            <FieldError>{t('paymentProviders.adyen.return.invalid')}</FieldError>
           )}
           {(view.kind === 'refused' || view.kind === 'failed') && (
-            <p className="text-sm text-destructive" role="alert">
-              {view.message}
-            </p>
+            <SaveError>{view.message}</SaveError>
           )}
           {view.kind === 'failed' && (
             <Button className="w-full" onClick={() => void complete()}>

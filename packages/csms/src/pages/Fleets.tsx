@@ -3,16 +3,17 @@
 
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { ListPageHeader } from '@/components/ui/list-page-header';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { Card, CardContent } from '@/components/ui/card';
 import { CreateButton } from '@/components/create-button';
 import { SearchInput } from '@/components/search-input';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { TableSkeleton } from '@/components/TableSkeleton';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
+import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
 
 /** The sort keys of `GET /v1/fleets` (`fleetListSort` in the API). */
 const FLEET_SORT_KEYS = [
@@ -50,18 +51,18 @@ export function Fleets(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 *:w-full sm:flex-row sm:items-start sm:justify-between sm:*:w-auto">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold">{t('fleets.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('fleets.subtitle')}</p>
-        </div>
-        <CreateButton
-          label={t('fleets.createFleet')}
-          onClick={() => {
-            void navigate('/fleets/new');
-          }}
-        />
-      </div>
+      <ListPageHeader
+        title={t('fleets.title')}
+        subtitle={t('fleets.subtitle')}
+        actions={
+          <CreateButton
+            label={t('fleets.createFleet')}
+            onClick={() => {
+              void navigate('/fleets/new');
+            }}
+          />
+        }
+      />
 
       <Card>
         <CardContent className="p-4">
@@ -98,11 +99,9 @@ export function Fleets(): React.JSX.Element {
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={5}>
-                    <TableSkeleton columns={5} rows={5} />
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={5}>
+                  <LoadingState />
+                </TableStateRow>
               )}
               {fleets?.map((fleet) => (
                 <TableRow
@@ -123,11 +122,9 @@ export function Fleets(): React.JSX.Element {
                 </TableRow>
               ))}
               {fleets?.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground">
-                    {t('fleets.noFleetsFound')}
-                  </TableCell>
-                </TableRow>
+                <TableStateRow colSpan={5}>
+                  <EmptyState>{t('fleets.noFleetsFound')}</EmptyState>
+                </TableStateRow>
               )}
             </TableBody>
           </Table>
