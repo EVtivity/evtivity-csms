@@ -35,6 +35,7 @@ import { seedLayoutDemo } from './seed-demo-layout.js';
 import { seedEm4DemoTariffs } from './seed-demo-em4-tariffs.js';
 import { seedDemoTariffTaxRates } from './seed-demo-tariff-tax.js';
 import { seedSitePower } from './seed-site-power.js';
+import { seedDemoOfflineStationsOffCircuits } from './seed-demo-offline-circuits.js';
 import { seedDemoAcRatings } from './seed-demo-ac-ratings.js';
 import { seedDemoCssSupply } from './seed-demo-css-supply.js';
 import { seedEuropeDemo } from './seed-demo-europe.js';
@@ -1334,6 +1335,8 @@ export interface DemoFeatureCounts {
   limitMethods: number;
   /** Sites outside the layout demo whose power equipment this run sized (seed-site-power.ts). */
   powerSites: number;
+  /** Demo stations without a simulator this run took off their load managed circuit. */
+  offlineOffCircuits: number;
   /** Base demo AC connectors moved from an earlier seed's rating to what their circuit carries. */
   acRatings: number;
   /** Stations of the European demo site (seed-demo-europe.ts) this run inserted. */
@@ -1402,6 +1405,8 @@ export async function seedDemoFeatures(
   // AC connectors an earlier seed rated above their circuit, before the power plan reads them.
   const acRatingsCorrected = await seedDemoAcRatings(sql, ctx);
   const power = await seedSitePower(sql, ctx);
+  // After every demo circuit exists: stations without a simulator leave theirs, one test station stays.
+  const offlineOffCircuits = await seedDemoOfflineStationsOffCircuits(sql, ctx);
   const vehicleLooks = await seedDemoVehicleLooks(sql, ctx.actorUserId);
   // After the looks, so a vehicle's body type decides whether it is a DC depot vehicle.
   const vehicleAcPhases = await seedDemoVehicleAcPhases(sql, ctx.actorUserId);
@@ -1423,6 +1428,7 @@ export async function seedDemoFeatures(
     unitBudgets: layout.unitBudgets,
     limitMethods: layout.limitMethods,
     powerSites: power.filter((p) => p.treeWritten || p.layoutWritten).length,
+    offlineOffCircuits,
     acRatings: acRatingsCorrected,
     europeStations,
     em4Tariffs,

@@ -67,12 +67,21 @@ afterEach(() => {
 });
 
 describe('AccountDataActions', () => {
-  it('puts the download icon beside its label, not above it', () => {
+  // The legal step drew the icon above the label: a bare svg in the pending label span is a block.
+  it('draws Download My Data with the shared DownloadButton, icon and label in one row', () => {
     renderActions();
     const button = screen.getByRole('button', { name: 'accountData.download' });
-    const row = button.querySelector('svg')?.parentElement;
-    expect(row?.className).toContain('flex');
+    expect(button.className).toContain('relative');
+    const icon = button.querySelector('svg');
+    expect(icon?.getAttribute('class')).toContain('lucide-download');
+    const row = icon?.parentElement;
+    expect(row?.tagName).toBe('SPAN');
+    expect(row?.className.split(' ')).toEqual(
+      expect.arrayContaining(['flex', 'items-center', 'gap-2']),
+    );
     expect(row?.textContent).toBe('accountData.download');
+    // Full width on phones from the column, its own width from sm, like Delete Account.
+    expect(button.parentElement?.className).toBe('flex flex-col sm:items-start');
   });
 
   // A cookie GET of the export is refused: the portal posts it with its CSRF token (case 712).

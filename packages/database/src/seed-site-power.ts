@@ -182,13 +182,18 @@ const auditActor = (ctx: DemoFeatureContext) =>
     ? { actor: 'operator' as const, actorUserId: ctx.actorUserId }
     : { actor: 'system' as const, actorLabel: 'seed' };
 
+/** The id of the circuit the plan hangs a station (its database id) on, fixed so a rerun finds it. */
+export function sitePowerCircuitId(stationDbId: string): string {
+  return `cir_pw${stationDbId.replace(/[^A-Za-z0-9]/g, '').slice(-20)}`;
+}
+
 /** Panel and circuit ids of a site's plan, fixed so a rerun finds them. */
 function ids(siteId: string) {
   const site = siteId.replace(/[^A-Za-z0-9]/g, '').slice(-16);
   return {
     switchboard: (g: number) => `pnl_pw${site}g${String(g + 1)}`,
     panelboard: (g: number, k: number) => `pnl_pw${site}g${String(g + 1)}p${String(k + 1)}`,
-    circuit: (stationId: string) => `cir_pw${stationId.replace(/[^A-Za-z0-9]/g, '').slice(-20)}`,
+    circuit: sitePowerCircuitId,
   };
 }
 

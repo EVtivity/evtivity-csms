@@ -14,6 +14,7 @@ import { MarkPaidButton } from '../mark-paid-button';
 import { PrintButton } from '../print-button';
 import { RefreshButton } from '../refresh-button';
 import { SendButton } from '../send-button';
+import { StartButton } from '../start-button';
 import { UploadButton } from '../upload-button';
 import { VoidButton } from '../void-button';
 import { VerifyButton } from '../verify-button';
@@ -107,12 +108,105 @@ describe('shared labeled action buttons', () => {
     expect(button.className).toContain('w-full');
   });
 
+  it('keeps the Download icon beside its label and shows the pending ring while busy', () => {
+    const onClick = vi.fn();
+    render(<DownloadButton label="Export" onClick={onClick} pending />);
+    const button = screen.getByRole('button', { name: 'Export' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.className).toContain('relative');
+    expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
+    const row = button.querySelector('svg.lucide-download')?.parentElement;
+    expect(row?.className.split(' ')).toEqual(
+      expect.arrayContaining(['flex', 'items-center', 'gap-2']),
+    );
+    expect(row?.textContent).toBe('Export');
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('shows the pending ring over the Upload label and keeps its icon in the row', () => {
+    render(<UploadButton label="Upload Letterhead" onClick={vi.fn()} pending />);
+    const button = screen.getByRole('button', { name: 'Upload Letterhead' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
+    const row = button.querySelector('svg.lucide-upload')?.parentElement;
+    expect(row?.className.split(' ')).toEqual(expect.arrayContaining(['flex', 'items-center']));
+    expect(row?.textContent).toBe('Upload Letterhead');
+  });
+
   it('shows why Refresh is disabled and spins while pending', () => {
     render(<RefreshButton label="Refresh" onClick={vi.fn()} isPending title="Not supported" />);
     const button = screen.getByRole('button', { name: 'Refresh' });
     expect(button.getAttribute('title')).toBe('Not supported');
     expect(button).toHaveProperty('disabled', true);
     expect(button.querySelector('svg')?.getAttribute('class')).toContain('animate-spin');
+  });
+
+  it('shows the pending ring over the Refresh label without spinning the icon', () => {
+    const onClick = vi.fn();
+    render(<RefreshButton label="Refresh Status" onClick={onClick} pending />);
+    const button = screen.getByRole('button', { name: 'Refresh Status' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.className).toContain('relative');
+    expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
+    const icon = button.querySelector('svg.lucide-refresh-cw');
+    expect(icon?.getAttribute('class')).not.toContain('animate-spin');
+    expect(icon?.parentElement?.textContent).toBe('Refresh Status');
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('hides the Refresh and Upload labels between sm and 85rem when compact, named by the label', () => {
+    render(
+      <>
+        <RefreshButton label="Refresh from Station" onClick={vi.fn()} size="sm" compact />
+        <UploadButton label="Push Configuration" onClick={vi.fn()} size="sm" compact />
+      </>,
+    );
+    for (const name of ['Refresh from Station', 'Push Configuration']) {
+      const button = screen.getByRole('button', { name });
+      expect(button.getAttribute('title')).toBe(name);
+      expect(button.className).toContain('px-3');
+      const label = button.querySelector('span.sm\\:max-\\[85rem\\]\\:sr-only');
+      expect(label?.textContent).toBe(name);
+      expect(label?.children).toHaveLength(0);
+    }
+  });
+
+  it('keeps the label visible and sets no title unless compact', () => {
+    render(<UploadButton label="Upload Logo" onClick={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Upload Logo' });
+    expect(button.getAttribute('title')).toBeNull();
+    expect(button.querySelector('.sm\\:max-\\[85rem\\]\\:sr-only')).toBeNull();
+  });
+
+  it('shows the pending ring over the Start label and refuses clicks while pending', () => {
+    const onClick = vi.fn();
+    render(<StartButton label="Run Tests" onClick={onClick} pending className="col-span-2" />);
+    const button = screen.getByRole('button', { name: 'Run Tests' });
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.className.split(' ')).toEqual(expect.arrayContaining(['relative', 'col-span-2']));
+    expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
+    const row = button.querySelector('svg.lucide-play')?.parentElement;
+    expect(row?.className.split(' ')).toEqual(expect.arrayContaining(['flex', 'items-center']));
+    expect(row?.textContent).toBe('Run Tests');
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('submits its form from a Download button without onClick and takes layout classes', () => {
+    const onSubmit = vi.fn((e: React.SyntheticEvent) => {
+      e.preventDefault();
+    });
+    render(
+      <form onSubmit={onSubmit}>
+        <DownloadButton type="submit" variant="default" label="Fetch" className="w-full" />
+      </form>,
+    );
+    const button = screen.getByRole('button', { name: 'Fetch' });
+    expect(button.className).toContain('w-full');
+    fireEvent.click(button);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('draws Save outline when another action is the main one, blue by default', () => {

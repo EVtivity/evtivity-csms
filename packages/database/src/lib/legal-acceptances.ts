@@ -35,6 +35,7 @@ import {
 import { drivers } from '../schema/drivers.js';
 import { driverAuditLog } from '../schema/audit.js';
 import { writeAudit } from './audit.js';
+import { DEMO_DRIVER_EMAIL_SQL } from '../seed-demo-avatars.js';
 import {
   getCurrentLegalVersions,
   legalDocumentsStamp,
@@ -516,10 +517,14 @@ export async function legalVersionAcceptanceCounts(
 }
 
 /**
- * Demo installs only: every driver that is not erased answers version 1 of
- * each document that has one, so the demo portal is not blocked. A driver
- * who already answered a version keeps it; a rerun writes nothing. The rows
- * name the seed in the user agent. Returns the rows written.
+ * Demo installs only: every demo driver (the drivers the demo seed creates,
+ * `DEMO_DRIVER_EMAIL_SQL`) that is not erased answers version 1 of each
+ * document that has one, so the demo portal is not blocked. Other drivers
+ * (a simulator-only driver such as the simulator test driver the dev seed
+ * creates, a driver who registered or an operator created) never get an
+ * answer they did not give, so a reseed adds no rows. A driver who already
+ * answered a version keeps it; a rerun writes nothing. The rows name the seed
+ * in the user agent. Returns the rows written.
  */
 export async function seedDemoDriverLegalAcceptances(): Promise<number> {
   const firsts = await db
@@ -542,6 +547,9 @@ export async function seedDemoDriverLegalAcceptances(): Promise<number> {
         d."legal_answers_round"
       FROM ${drivers} d
       WHERE d."erased_at" IS NULL
+        AND d."simulator_only" = false
+        AND d."email" IS NOT NULL
+        AND ${sql.raw(DEMO_DRIVER_EMAIL_SQL.replaceAll('email', 'd."email"'))}
         AND NOT EXISTS (
           SELECT 1 FROM ${driverLegalAcceptances} a
           WHERE a."driver_id" = d."id" AND a."document_id" = ${first.documentId}

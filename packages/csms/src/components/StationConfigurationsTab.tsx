@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Pencil, RefreshCw, RotateCcw, Upload } from 'lucide-react';
+import { Pencil, RotateCcw } from 'lucide-react';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
@@ -24,6 +24,9 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { RefreshButton } from '@/components/refresh-button';
+import { UploadButton } from '@/components/upload-button';
+import { COMPACT_BUTTON_LABEL } from '@/components/compact-button-label';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -71,7 +74,6 @@ interface Props {
 }
 
 /** A toolbar button label shown on phones and from 85rem, icon only (screen reader text) between. */
-const COMPACT_LABEL = 'sm:max-[85rem]:sr-only';
 
 /** The sort keys of `GET /v1/stations/:id/variables` (`stationVariableListSort in the API`). */
 export const STATION_VARIABLE_SORT_KEYS = [
@@ -258,19 +260,17 @@ export function StationConfigurationsTab({
               placeholder={t('common.search')}
               className="w-full sm:w-auto sm:min-w-40 sm:flex-1"
             />
-            <Button
-              variant="outline"
+            <RefreshButton
+              label={refreshLabel}
               size="sm"
+              compact
               className="grow sm:grow-0"
-              title={refreshLabel}
-              disabled={!isOnline || isRefreshing}
+              disabled={!isOnline}
+              isPending={isRefreshing}
               onClick={() => {
                 refreshMutation.mutate();
               }}
-            >
-              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span className={COMPACT_LABEL}>{refreshLabel}</span>
-            </Button>
+            />
             {defaultTemplate != null && (
               <Link
                 to={`/station-configurations/${defaultTemplate.id}`}
@@ -278,21 +278,20 @@ export function StationConfigurationsTab({
                 title={t('stations.editStationConfiguration')}
               >
                 <Pencil className="h-4 w-4" />
-                <span className={COMPACT_LABEL}>{t('stations.editStationConfiguration')}</span>
+                <span className={COMPACT_BUTTON_LABEL}>
+                  {t('stations.editStationConfiguration')}
+                </span>
               </Link>
             )}
             {canPush && (
-              <Button
-                variant="outline"
+              <UploadButton
+                label={t('stations.pushConfiguration')}
                 size="sm"
+                compact
                 className="grow sm:grow-0"
-                title={t('stations.pushConfiguration')}
                 disabled={!isOnline}
                 onClick={handleOpenPush}
-              >
-                <Upload className="h-4 w-4" />
-                <span className={COMPACT_LABEL}>{t('stations.pushConfiguration')}</span>
-              </Button>
+              />
             )}
           </div>
         }

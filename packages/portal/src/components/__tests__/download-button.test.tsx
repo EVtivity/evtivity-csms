@@ -37,4 +37,24 @@ describe('DownloadButton', () => {
     fireEvent.click(button);
     expect(onClick).not.toHaveBeenCalled();
   });
+
+  // A bare icon in the pending label span is a block (preflight) and stacked above the label.
+  it('keeps the icon beside its label in one row and shows the pending ring while busy', () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<DownloadButton label="Download My Data" onClick={onClick} />);
+    const button = screen.getByRole('button', { name: 'Download My Data' });
+    const row = button.querySelector('svg.lucide-download')?.parentElement;
+    expect(row?.tagName).toBe('SPAN');
+    expect(row?.className.split(' ')).toEqual(
+      expect.arrayContaining(['flex', 'items-center', 'gap-2']),
+    );
+    expect(row?.textContent).toBe('Download My Data');
+    expect(screen.queryByTestId('button-pending-spinner')).toBeNull();
+    rerender(<DownloadButton label="Download My Data" onClick={onClick} pending />);
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.className).toContain('relative');
+    expect(screen.getByTestId('button-pending-spinner')).toBeTruthy();
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
 });

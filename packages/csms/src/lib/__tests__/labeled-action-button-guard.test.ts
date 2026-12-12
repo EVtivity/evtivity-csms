@@ -132,6 +132,27 @@ function classNameOf(tag: ts.JsxOpeningElement): string {
 }
 
 /**
+ * A button's label children, looking through `ButtonPendingLabel` and every
+ * `span` inside the button, so an icon drawn anywhere in the label is seen (the
+ * portal Download My Data drew its icon inside the pending label, and the
+ * station Configurations tab and the payout, SIM fetch and conformance buttons
+ * put the icon or the label in a span of their own).
+ */
+function labelChildren(node: ts.JsxElement): ts.JsxChild[] {
+  const out: ts.JsxChild[] = [];
+  for (const c of node.children) {
+    if (ts.isJsxText(c) && c.text.trim() === '') continue;
+    const tag = ts.isJsxElement(c) ? c.openingElement.tagName.getText() : '';
+    if (ts.isJsxElement(c) && (tag === 'ButtonPendingLabel' || tag === 'span')) {
+      out.push(...labelChildren(c));
+    } else {
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+/**
  * Buttons that draw an owned icon and a label by hand, as `<file>:<line> <icon>`
  * plus the component to use.
  */
@@ -147,7 +168,7 @@ export function inlineIconButtons(file: string, source: string): string[] {
         BUTTON_TAGS.has(name) ||
         (LINK_TAGS.has(name) && classNameOf(tag).includes('buttonVariants'));
       if (isButton) {
-        const kids = node.children.filter((c) => !(ts.isJsxText(c) && c.text.trim() === ''));
+        const kids = labelChildren(node);
         const icon = kids
           .filter((c): c is ts.JsxSelfClosingElement => ts.isJsxSelfClosingElement(c))
           .map((c) => icons.get(c.tagName.getText()))
@@ -231,7 +252,7 @@ describe('labeled action buttons', () => {
     expect(Object.keys(ALLOWED).filter((key) => !found.has(key))).toEqual([]);
   }, 30_000);
 
-  it('flags a hand-drawn icon and label, and skips icon-only and shared buttons', () => {
+  it('flags a hand-drawn icon and label, also inside the pending label or any span, and skips icon-only and shared buttons', () => {
     const source = [
       "import { Download, Printer as PrintIcon, Eye } from 'lucide-react';",
       'const a = <Button variant="outline"><Download className="h-4 w-4" />{t(\'common.download\')}</Button>;',
@@ -241,11 +262,18 @@ describe('labeled action buttons', () => {
       "const e = <Button><Eye />{t('common.view')}</Button>;",
       "const f = <DownloadButton label={t('common.download')} onClick={go} />;",
       'const g = <Link to="/x"><Download />{t(\'common.download\')}</Link>;',
+      'const h = <Button className="relative"><ButtonPendingLabel pending={busy}><span className="flex items-center"><Download />{t(\'common.download\')}</span></ButtonPendingLabel></Button>;',
+      'const i = <Button variant="outline"><Download className="h-4 w-4" /><span className="sm:sr-only">{t(\'common.download\')}</span></Button>;',
+      "const j = <Button className=\"relative\">{busy && <ButtonSpinner />}<span className={busy ? 'invisible' : ''}><span className=\"flex\"><Download />{t('common.download')}</span></span></Button>;",
+      'const k = <Button size="icon" aria-label={t(\'common.download\')}><span><Download /></span></Button>;',
     ].join('\n');
     expect(inlineIconButtons('sample.tsx', source)).toEqual([
       'sample.tsx:2 Download (use DownloadButton or ExportButton)',
       'sample.tsx:3 Printer (use PrintButton)',
       'sample.tsx:4 Download (use DownloadButton or ExportButton)',
+      'sample.tsx:9 Download (use DownloadButton or ExportButton)',
+      'sample.tsx:10 Download (use DownloadButton or ExportButton)',
+      'sample.tsx:11 Download (use DownloadButton or ExportButton)',
     ]);
   });
 });

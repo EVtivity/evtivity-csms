@@ -47,7 +47,7 @@ export function DateRangeControl({
   return (
     <div
       data-testid="date-range-control"
-      className="flex w-full items-center gap-1.5 sm:w-auto sm:gap-2"
+      className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:gap-2"
     >
       <Select
         aria-label={t('common.dateRange')}

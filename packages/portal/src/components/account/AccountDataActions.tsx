@@ -5,10 +5,10 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Download, Trash2 } from 'lucide-react';
+import { AlertTriangle, Trash2 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { DownloadButton } from '@/components/download-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import {
@@ -110,21 +110,16 @@ export function AccountDataActions(): React.JSX.Element {
     <div className="space-y-4" data-testid="account-data-actions">
       <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{t('accountData.downloadDescription')}</p>
-        <Button
-          variant="outline"
-          className="relative w-full sm:w-auto"
-          disabled={downloading}
-          onClick={() => {
-            void download();
-          }}
-        >
-          <ButtonPendingLabel pending={downloading}>
-            <span className="flex items-center">
-              <Download className="mr-2 h-4 w-4" />
-              {t('accountData.download')}
-            </span>
-          </ButtonPendingLabel>
-        </Button>
+        {/* A column stretches the button on phones; from sm it keeps its own width, like Delete Account. */}
+        <div className="flex flex-col sm:items-start">
+          <DownloadButton
+            label={t('accountData.download')}
+            pending={downloading}
+            onClick={() => {
+              void download();
+            }}
+          />
+        </div>
       </div>
       <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{t('accountData.deleteDescription')}</p>

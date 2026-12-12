@@ -8,6 +8,7 @@ import maintenance from '../SiteMaintenanceTab.tsx?raw';
 import certificates from '../StationCertificates.tsx?raw';
 import chargingProfiles from '../StationChargingProfilesTab.tsx?raw';
 import configurations from '../StationConfigurationsTab.tsx?raw';
+import compactLabel from '../compact-button-label.ts?raw';
 import displayMessages from '../StationDisplayMessages.tsx?raw';
 import simulate from '../StationSimulate.tsx?raw';
 import popularTimes from '../charts/PopularTimesChart.tsx?raw';
@@ -45,8 +46,12 @@ describe('Phone-width layouts', () => {
     // The search grows and shrinks (at least 10rem) instead of a fixed max width.
     expect(configurations).toContain('className="w-full sm:w-auto sm:min-w-40 sm:flex-1"');
     // Icon only between sm and 85rem, the label kept for screen readers; phones keep it.
-    expect(configurations).toContain("const COMPACT_LABEL = 'sm:max-[85rem]:sr-only';");
-    expect(configurations.match(/<span className=\{COMPACT_LABEL\}>/g)).toHaveLength(3);
+    // Refresh and Push are the shared buttons with `compact`; the Edit link uses the same class.
+    expect(compactLabel).toContain("COMPACT_BUTTON_LABEL = 'sm:max-[85rem]:sr-only'");
+    expect(configurations.match(/<span className=\{COMPACT_BUTTON_LABEL\}>/g)).toHaveLength(1);
+    expect(configurations.match(/<(RefreshButton|UploadButton)\b[^>]*?\bcompact\b/gs)).toHaveLength(
+      2,
+    );
     // Each control takes the row on phones (the Edit link too, drawn as a button).
     expect(configurations.match(/'grow sm:grow-0'|"grow sm:grow-0"/g)).toHaveLength(3);
   });

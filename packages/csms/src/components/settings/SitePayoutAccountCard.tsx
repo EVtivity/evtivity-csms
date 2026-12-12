@@ -4,11 +4,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Copy, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Copy } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { EmailButton } from '@/components/email-button';
 import { CreateButton } from '@/components/create-button';
+import { RefreshButton } from '@/components/refresh-button';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/components/ui/clipboard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,7 +22,6 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { api, getApiErrorFieldDetails } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { providerErrorMessage } from './payment-provider-errors';
 
 type PayoutState = 'onboarding' | 'action_required' | 'pending' | 'active' | 'disabled';
@@ -378,26 +378,13 @@ export function SitePayoutAccountCard({
                     )}
                   </>
                 )}
-                <Button
-                  variant="outline"
-                  className="relative"
-                  disabled={refreshMutation.isPending}
+                <RefreshButton
+                  label={t('payments.payoutAccountRefresh')}
+                  pending={refreshMutation.isPending}
                   onClick={() => {
                     refreshMutation.mutate();
                   }}
-                >
-                  {refreshMutation.isPending && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <ButtonSpinner />
-                    </div>
-                  )}
-                  <span
-                    className={`flex items-center gap-2 ${refreshMutation.isPending ? 'invisible' : ''}`}
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    {t('payments.payoutAccountRefresh')}
-                  </span>
-                </Button>
+                />
               </div>
             )}
           </div>

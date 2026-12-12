@@ -3,11 +3,9 @@
 
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Upload } from 'lucide-react';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
-import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
+import { UploadButton } from '@/components/upload-button';
 import { RemoveButton } from '@/components/remove-button';
 import { ApiError, api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
@@ -123,20 +121,12 @@ export function LetterheadField({
         }}
       />
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          className="relative"
-          disabled={disabled || pending || noStorage}
+        <UploadButton
+          label={t('invoiceTemplates.letterheadUpload')}
+          pending={pending}
+          disabled={disabled || noStorage}
           onClick={() => input.current?.click()}
-        >
-          <ButtonPendingLabel pending={pending}>
-            <span className="flex items-center gap-2">
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              {t('invoiceTemplates.letterheadUpload')}
-            </span>
-          </ButtonPendingLabel>
-        </Button>
+        />
         {letterheadSha256 != null && (
           <RemoveButton
             label={t('invoiceTemplates.letterheadRemove')}

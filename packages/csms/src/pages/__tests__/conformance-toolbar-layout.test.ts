@@ -11,7 +11,8 @@ describe('Conformance run toolbar on phones', () => {
     );
     expect(source).toContain('className="sm:w-[220px]"');
     expect(source).toContain('className="sm:w-[140px]"');
-    expect(source).toContain('className="relative col-span-2 sm:col-span-1"');
+    // Run Tests is the shared StartButton, which adds `relative` itself.
+    expect(source).toContain('className="col-span-2 sm:col-span-1"');
     // Fixed widths on phones pushed Run Tests 140 px past a 390 px screen.
     expect(source).not.toContain('className="w-[220px]"');
     expect(source).not.toContain('className="w-[140px]"');

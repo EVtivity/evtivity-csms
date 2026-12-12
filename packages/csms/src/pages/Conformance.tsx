@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Play } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { StartButton } from '@/components/start-button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,7 +26,6 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatNumber } from '@/lib/formatting';
-import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
 interface OcttRun {
@@ -186,29 +185,15 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
               <option value="ocpp2.0.1">OCPP 2.0.1</option>
               <option value="ocpp1.6">OCPP 1.6</option>
             </Select>
-            <Button
-              disabled={hasRunningRun === true || triggerRun.isPending}
+            <StartButton
+              label={t('conformance.runTests')}
+              disabled={hasRunningRun === true}
+              pending={triggerRun.isPending}
               onClick={() => {
                 setConfirmOpen(true);
               }}
-              className="relative col-span-2 sm:col-span-1"
-            >
-              {triggerRun.isPending && (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <ButtonSpinner />
-                </div>
-              )}
-              <span
-                className={
-                  triggerRun.isPending
-                    ? 'invisible flex items-center gap-2'
-                    : 'flex items-center gap-2'
-                }
-              >
-                <Play className="h-4 w-4" />
-                {t('conformance.runTests')}
-              </span>
-            </Button>
+              className="col-span-2 sm:col-span-1"
+            />
           </div>
         )}
       </div>
