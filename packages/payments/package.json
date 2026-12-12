@@ -1,6 +1,6 @@
 {
   "name": "@evtivity/payments",
-  "version": "0.1.53-beta.23",
+  "version": "0.1.53-beta.24",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
