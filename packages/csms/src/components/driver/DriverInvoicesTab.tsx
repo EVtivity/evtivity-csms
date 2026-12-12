@@ -15,8 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { DateInput } from '@/components/ui/date-input';
-import { Label } from '@/components/ui/label';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { Pagination } from '@/components/ui/pagination';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
@@ -279,38 +278,19 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
             <p className="text-sm text-muted-foreground">
               {t('invoices.generateInvoiceDescription')}
             </p>
-            <div className="space-y-2">
-              <Label htmlFor="invoice-start-date" className="leading-6">
-                {t('invoices.startDate')}
-              </Label>
-              <DateInput
-                id="invoice-start-date"
-                value={startDate}
-                onChange={(value) => {
-                  setStartDate(value);
-                }}
-                invalid={hasSubmitted && errors['startDate'] != null}
-              />
-              {hasSubmitted && errors['startDate'] != null && (
-                <p className="text-sm text-destructive">{errors['startDate']}</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="invoice-end-date" className="leading-6">
-                {t('invoices.endDate')}
-              </Label>
-              <DateInput
-                id="invoice-end-date"
-                value={endDate}
-                onChange={(value) => {
-                  setEndDate(value);
-                }}
-                invalid={hasSubmitted && errors['endDate'] != null}
-              />
-              {hasSubmitted && errors['endDate'] != null && (
-                <p className="text-sm text-destructive">{errors['endDate']}</p>
-              )}
-            </div>
+            <DateRangeControl
+              layout="fields"
+              id="invoice-date"
+              linked={false}
+              labels={{ from: t('invoices.startDate'), to: t('invoices.endDate') }}
+              from={startDate}
+              to={endDate}
+              onFromChange={setStartDate}
+              onToChange={setEndDate}
+              errors={
+                hasSubmitted ? { from: errors['startDate'], to: errors['endDate'] } : undefined
+              }
+            />
             <DialogFooter>
               <Button
                 type="button"

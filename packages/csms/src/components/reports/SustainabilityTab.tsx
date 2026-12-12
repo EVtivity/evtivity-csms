@@ -9,7 +9,7 @@ import type { ApexOptions } from 'apexcharts';
 import { Leaf, Zap, Activity, TreePine } from 'lucide-react';
 import { ExportButton } from '@/components/export-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DateInput } from '@/components/ui/date-input';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import {
   Table,
   TableBody,
@@ -159,25 +159,12 @@ export function SustainabilityTab(): React.JSX.Element {
     <div className="space-y-6">
       <Card>
         <CardContent className="flex flex-wrap items-center gap-2 pt-6">
-          <DateInput
-            aria-label={t('common.startDate')}
-            value={fromDate}
-            onChange={(value) => {
-              setFromDate(value);
-            }}
-            className="w-auto"
-            max={toDate}
-          />
-          <span className="text-sm text-muted-foreground">{t('dashboard.to')}</span>
-          <DateInput
-            aria-label={t('common.endDate')}
-            value={toDate}
-            onChange={(value) => {
-              setToDate(value);
-            }}
-            className="w-auto"
-            min={fromDate}
-            max={today.toISOString().split('T')[0] ?? ''}
+          <DateRangeControl
+            from={fromDate}
+            to={toDate}
+            maxDate={today.toISOString().split('T')[0] ?? ''}
+            onFromChange={setFromDate}
+            onToChange={setToDate}
           />
           <div className="ml-auto">
             <ExportButton label={t('sustainability.exportCsv')} onClick={handleExportCsv} />

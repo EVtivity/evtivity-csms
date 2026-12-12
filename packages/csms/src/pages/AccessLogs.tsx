@@ -17,7 +17,7 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUrlDateRange, type UrlDateRange } from '@/hooks/use-url-date-range';
-import { LogDateRangeFilter } from '@/components/LogDateRangeFilter';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { httpMethodVariant, httpStatusVariant, workerStatusVariant } from '@/lib/status-variants';
 import { LoadingLogo } from '@/components/loading-logo';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -118,7 +118,23 @@ function LogFilterCard({
   const allFilters = (
     <>
       {filters}
-      <LogDateRangeFilter range={range} onChange={onRangeChange} />
+      <DateRangeControl
+        layout="fields"
+        from={range.from}
+        to={range.to}
+        onFromChange={(value) => {
+          range.setFrom(value);
+          onRangeChange();
+        }}
+        onToChange={(value) => {
+          range.setTo(value);
+          onRangeChange();
+        }}
+        onClear={() => {
+          range.clear();
+          onRangeChange();
+        }}
+      />
     </>
   );
   const rangeCount = (range.from !== '' ? 1 : 0) + (range.to !== '' ? 1 : 0);

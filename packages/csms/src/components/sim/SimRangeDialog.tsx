@@ -15,8 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { DownloadButton } from '@/components/download-button';
-import { DateInput } from '@/components/ui/date-input';
-import { Label } from '@/components/ui/label';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { LoadingLogo } from '@/components/loading-logo';
 import { api } from '@/lib/api';
 import { SimCoverageStrip } from './SimCoverageStrip';
@@ -130,32 +129,22 @@ function SimRangeForm({
           })}
         </DialogDescription>
         <div className="grid gap-4 sm:grid-cols-2 items-start">
-          <div className="space-y-2">
-            <Label htmlFor="sim-range-from">{t('common.startDate')}</Label>
-            <DateInput
-              id="sim-range-from"
-              min={earliest}
-              max={today}
-              value={fromDate}
-              invalid={hasSubmitted && errorText != null}
-              onChange={(value) => {
-                setFromDate(value);
-              }}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="sim-range-to">{t('common.endDate')}</Label>
-            <DateInput
-              id="sim-range-to"
-              min={earliest}
-              max={today}
-              value={toDate}
-              invalid={hasSubmitted && errorText != null}
-              onChange={(value) => {
-                setToDate(value);
-              }}
-            />
-          </div>
+          <DateRangeControl
+            layout="fields"
+            id="sim-range"
+            linked={false}
+            labels={{ from: t('common.startDate'), to: t('common.endDate') }}
+            from={fromDate}
+            to={toDate}
+            minDate={earliest}
+            maxDate={today}
+            invalid={{
+              from: hasSubmitted && errorText != null,
+              to: hasSubmitted && errorText != null,
+            }}
+            onFromChange={setFromDate}
+            onToChange={setToDate}
+          />
         </div>
         {hasSubmitted && errorText != null && (
           <p className="text-sm text-destructive">{errorText}</p>

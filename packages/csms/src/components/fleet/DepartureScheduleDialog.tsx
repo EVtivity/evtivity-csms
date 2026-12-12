@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
-import { DateInput } from '@/components/ui/date-input';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { Label } from '@/components/ui/label';
 import { SaveButton } from '@/components/save-button';
 import { Select } from '@/components/ui/select';
@@ -404,30 +404,17 @@ function ScheduleForm({
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
-        <div className="grid gap-2">
-          <Label htmlFor="schedule-valid-from">{t('fleets.departures.validFrom')}</Label>
-          <DateInput
-            id="schedule-valid-from"
-            value={validFrom}
-            onChange={(value) => {
-              setValidFrom(value);
-            }}
-          />
-        </div>
-        <div className="grid gap-2">
-          <Label htmlFor="schedule-valid-to">{t('fleets.departures.validTo')}</Label>
-          <DateInput
-            id="schedule-valid-to"
-            value={validTo}
-            onChange={(value) => {
-              setValidTo(value);
-            }}
-            invalid={shown('validTo') != null}
-          />
-          {shown('validTo') != null && (
-            <p className="text-sm text-destructive">{shown('validTo')}</p>
-          )}
-        </div>
+        <DateRangeControl
+          layout="fields"
+          id="schedule-valid"
+          linked={false}
+          labels={{ from: t('fleets.departures.validFrom'), to: t('fleets.departures.validTo') }}
+          from={validFrom}
+          to={validTo}
+          onFromChange={setValidFrom}
+          onToChange={setValidTo}
+          errors={{ to: shown('validTo') ?? undefined }}
+        />
       </div>
 
       {editing && (

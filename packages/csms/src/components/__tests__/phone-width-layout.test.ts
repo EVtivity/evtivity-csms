@@ -68,12 +68,10 @@ describe('Phone-width layouts', () => {
   });
 
   it('lets the report date range inputs share the row', () => {
+    // The shared range with fullWidth: both days min-w-0 flex-1 at every width.
     for (const source of [generateReport, reportSchedules]) {
-      expect(
-        source.match(
-          /<DateInput\n\s+aria-label=\{t\('common\.(start|end)Date'\)\}\n\s+className="min-w-0 flex-1"/g,
-        ),
-      ).toHaveLength(2);
+      expect(source).toMatch(/<DateRangeControl\n\s+fullWidth\n/);
+      expect(source).not.toContain('<DateInput');
     }
   });
 

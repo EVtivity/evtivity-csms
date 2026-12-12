@@ -8,7 +8,7 @@ import { ExportButton } from '@/components/export-button';
 import { API_BASE_URL } from '@/lib/config';
 import { downloadApiFile } from '@/lib/csv-download';
 import { getErrorMessage } from '@/lib/error-message';
-import { LogDateRangeFilter } from '@/components/LogDateRangeFilter';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -155,9 +155,20 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
               />
             </div>
           )}
-          <LogDateRangeFilter
-            range={range}
-            onChange={() => {
+          <DateRangeControl
+            layout="fields"
+            from={range.from}
+            to={range.to}
+            onFromChange={(value) => {
+              range.setFrom(value);
+              setPage(1);
+            }}
+            onToChange={(value) => {
+              range.setTo(value);
+              setPage(1);
+            }}
+            onClear={() => {
+              range.clear();
               setPage(1);
             }}
           />

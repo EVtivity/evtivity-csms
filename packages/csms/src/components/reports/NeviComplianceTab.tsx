@@ -25,7 +25,7 @@ import { RemoveButton } from '@/components/remove-button';
 import { GenerateButton } from '@/components/generate-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
-import { DateInput } from '@/components/ui/date-input';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { DateTimeInput } from '@/components/ui/date-time-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -781,36 +781,23 @@ function ExcludedDowntimeSection(): React.JSX.Element {
               }}
             />
           </div>
-          <div className="space-y-1">
-            <Label htmlFor="nevi-downtime-filter-from" className="leading-6">
-              {t('nevi.startedAt')}
-            </Label>
-            <DateInput
-              id="nevi-downtime-filter-from"
-              aria-label={t('common.startDate')}
-              value={fromFilter}
-              onChange={(value) => {
-                setFromFilter(value);
-                setPage(1);
-              }}
-              className="w-40"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="nevi-downtime-filter-to" className="leading-6">
-              {t('nevi.endedAt')}
-            </Label>
-            <DateInput
-              id="nevi-downtime-filter-to"
-              aria-label={t('common.endDate')}
-              value={toFilter}
-              onChange={(value) => {
-                setToFilter(value);
-                setPage(1);
-              }}
-              className="w-40"
-            />
-          </div>
+          <DateRangeControl
+            layout="fields"
+            id="nevi-downtime-filter"
+            linked={false}
+            labels={{ from: t('nevi.startedAt'), to: t('nevi.endedAt') }}
+            from={fromFilter}
+            to={toFilter}
+            inputClassName="w-40"
+            onFromChange={(value) => {
+              setFromFilter(value);
+              setPage(1);
+            }}
+            onToChange={(value) => {
+              setToFilter(value);
+              setPage(1);
+            }}
+          />
         </div>
 
         <div className="overflow-x-auto">

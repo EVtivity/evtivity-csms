@@ -30,7 +30,7 @@ import {
   auditEntityLabel,
 } from '@/lib/audit-labels';
 import { FilterPopover } from '@/components/FilterBar';
-import { LogDateRangeFilter } from '@/components/LogDateRangeFilter';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -200,9 +200,20 @@ export function Audit(): React.JSX.Element {
           }}
         />
       </div>
-      <LogDateRangeFilter
-        range={range}
-        onChange={() => {
+      <DateRangeControl
+        layout="fields"
+        from={range.from}
+        to={range.to}
+        onFromChange={(value) => {
+          range.setFrom(value);
+          setPage(1);
+        }}
+        onToChange={(value) => {
+          range.setTo(value);
+          setPage(1);
+        }}
+        onClear={() => {
+          range.clear();
           setPage(1);
         }}
       />

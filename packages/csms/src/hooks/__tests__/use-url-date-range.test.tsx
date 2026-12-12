@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { dayRangeApiParams, useUrlDateRange, validDay } from '../use-url-date-range';
-import { LogDateRangeFilter } from '@/components/LogDateRangeFilter';
+import { DateRangeControl } from '@/components/DateRangeControl';
 
 afterEach(() => {
   cleanup();
@@ -56,10 +56,19 @@ describe('useUrlDateRange', () => {
   });
 });
 
-describe('LogDateRangeFilter', () => {
+describe('log date range filter (DateRangeControl fields)', () => {
   function Harness(): React.JSX.Element {
     const range = useUrlDateRange();
-    return <LogDateRangeFilter range={range} />;
+    return (
+      <DateRangeControl
+        layout="fields"
+        from={range.from}
+        to={range.to}
+        onFromChange={range.setFrom}
+        onToChange={range.setTo}
+        onClear={range.clear}
+      />
+    );
   }
 
   it('limits To to days on or after From and clears both', () => {

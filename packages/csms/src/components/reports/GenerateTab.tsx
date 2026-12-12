@@ -11,7 +11,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { GenerateButton } from '@/components/generate-button';
 import { Input } from '@/components/ui/input';
-import { DateInput } from '@/components/ui/date-input';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { ReportPeriodField } from '@/components/reports/ReportPeriodField';
 import type { ReportPeriod } from '@evtivity/lib/report-period';
 import { Label } from '@/components/ui/label';
@@ -162,25 +162,14 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
           {reportPeriod === 'custom' && (
             <div className="space-y-2">
               <Label className="leading-6">{t('reports.dateRange')}</Label>
-              <div className="flex items-center gap-2">
-                <DateInput
-                  aria-label={t('common.startDate')}
-                  className="min-w-0 flex-1"
-                  value={dateFrom}
-                  onChange={(value) => {
-                    setDateFrom(value);
-                  }}
-                />
-                <span className="text-sm text-muted-foreground">{t('dashboard.to')}</span>
-                <DateInput
-                  aria-label={t('common.endDate')}
-                  className="min-w-0 flex-1"
-                  value={dateTo}
-                  onChange={(value) => {
-                    setDateTo(value);
-                  }}
-                />
-              </div>
+              <DateRangeControl
+                fullWidth
+                linked={false}
+                from={dateFrom}
+                to={dateTo}
+                onFromChange={setDateFrom}
+                onToChange={setDateTo}
+              />
             </div>
           )}
 

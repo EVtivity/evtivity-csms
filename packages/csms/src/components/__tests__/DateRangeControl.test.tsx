@@ -114,9 +114,13 @@ describe('DateRangeControl', () => {
       />,
     );
     const root = screen.getByTestId('date-range-control');
-    // No wrapping container at any width: a wrap put the three parts on three phone rows.
-    expect(container.innerHTML).not.toContain('flex-wrap');
-    expect(root.className).toContain('w-full');
+    // No wrap below sm: a wrap put the three parts on three phone rows.
+    const baseClasses = (el: Element): string[] =>
+      (el.getAttribute('class') ?? '').split(' ').filter((c) => !c.includes(':'));
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      expect(baseClasses(el)).not.toContain('flex-wrap');
+    }
+    expect(root.className.split(' ')).toContain('w-full');
     // The days show in the short form below sm, full in the field.
     expect(screen.getAllByTestId('date-input-short').map((s) => s.className)).toEqual([
       expect.stringContaining('sm:hidden'),
@@ -127,5 +131,169 @@ describe('DateRangeControl', () => {
     expect(screen.getByText('dashboard.to').className.split(' ')).toEqual(
       expect.arrayContaining(['hidden', 'sm:inline']),
     );
+  });
+
+  it('wraps from sm instead of overflowing a half-width Dashboard card', () => {
+    render(
+      <DateRangeControl
+        days={30}
+        from={null}
+        to={null}
+        onPresetChange={() => {}}
+        onCustomChange={() => {}}
+      />,
+    );
+    const classes = screen.getByTestId('date-range-control').className.split(' ');
+    expect(classes).toContain('sm:flex-wrap');
+    expect(classes).not.toContain('flex-wrap');
+  });
+
+  describe('without presets', () => {
+    it('renders two days in one row with no preset select and links the calendars', () => {
+      const onFromChange = vi.fn();
+      const onToChange = vi.fn();
+      const { container } = render(
+        <DateRangeControl
+          from="2026-06-01"
+          to="2026-06-10"
+          maxDate="2026-06-30"
+          onFromChange={onFromChange}
+          onToChange={onToChange}
+        />,
+      );
+      expect(screen.queryByRole('combobox', { name: 'common.dateRange' })).toBeNull();
+      const [start, end] = getDateInputs(container);
+      if (start == null || end == null) throw new Error('date inputs missing');
+      expect(start.value).toBe('2026-06-01');
+      expect(end.value).toBe('2026-06-10');
+      fireEvent.change(start, { target: { value: '2026-06-02' } });
+      expect(onFromChange).toHaveBeenCalledWith('2026-06-02');
+      fireEvent.change(end, { target: { value: '2026-06-12' } });
+      expect(onToChange).toHaveBeenCalledWith('2026-06-12');
+      // From offers nothing after To, To nothing before From or after maxDate.
+      expect(start.getAttribute('data-max')).toBe('2026-06-10');
+      expect(end.getAttribute('data-min')).toBe('2026-06-01');
+      expect(end.getAttribute('data-max')).toBe('2026-06-30');
+      expect(screen.getByTestId('date-range-control').className).toContain('sm:w-auto');
+    });
+
+    it('offers every day from minDate to maxDate in both calendars when not linked', () => {
+      const { container } = render(
+        <DateRangeControl
+          linked={false}
+          from="2026-06-01"
+          to="2026-06-10"
+          minDate="2026-05-01"
+          maxDate="2026-06-30"
+          onFromChange={() => {}}
+          onToChange={() => {}}
+        />,
+      );
+      for (const input of getDateInputs(container)) {
+        expect(input.getAttribute('data-min')).toBe('2026-05-01');
+        expect(input.getAttribute('data-max')).toBe('2026-06-30');
+      }
+    });
+
+    it('accepts open ends', () => {
+      const { container } = render(
+        <DateRangeControl from="" to="" onFromChange={() => {}} onToChange={() => {}} />,
+      );
+      expect(getDateInputs(container).map((i) => i.value)).toEqual(['', '']);
+    });
+
+    it('fills the row at every width with fullWidth', () => {
+      const { container } = render(
+        <DateRangeControl
+          fullWidth
+          from="2026-06-01"
+          to="2026-06-10"
+          onFromChange={() => {}}
+          onToChange={() => {}}
+        />,
+      );
+      const root = screen.getByTestId('date-range-control');
+      expect(root.className.split(' ')).toContain('w-full');
+      expect(root.className).not.toContain('sm:w-auto');
+      expect(container.innerHTML).not.toContain('sm:flex-none');
+    });
+  });
+
+  describe('fields layout', () => {
+    it('labels both days, names their ids and links the bounds', () => {
+      render(
+        <DateRangeControl
+          layout="fields"
+          id="report"
+          labels={{ from: 'Start', to: 'End' }}
+          from="2026-06-01"
+          to="2026-06-10"
+          minDate="2026-01-01"
+          maxDate="2026-12-31"
+          onFromChange={() => {}}
+          onToChange={() => {}}
+        />,
+      );
+      const start = screen.getByLabelText<HTMLInputElement>('Start');
+      const end = screen.getByLabelText<HTMLInputElement>('End');
+      expect(start.id).toBe('report-from');
+      // The visible label names the field; no second name.
+      expect(start.getAttribute('aria-label')).toBeNull();
+      expect(end.id).toBe('report-to');
+      expect(start.value).toBe('2026-06-01');
+      expect(end.value).toBe('2026-06-10');
+      expect(start.getAttribute('data-min')).toBe('2026-01-01');
+      expect(start.getAttribute('data-max')).toBe('2026-06-10');
+      expect(end.getAttribute('data-min')).toBe('2026-06-01');
+      expect(end.getAttribute('data-max')).toBe('2026-12-31');
+      expect(screen.queryByTestId('date-range-control')).toBeNull();
+    });
+
+    it('defaults the labels to From and To and clears both days', () => {
+      const onClear = vi.fn();
+      const { rerender } = render(
+        <DateRangeControl
+          layout="fields"
+          from=""
+          to=""
+          onFromChange={() => {}}
+          onToChange={() => {}}
+          onClear={onClear}
+        />,
+      );
+      expect(screen.getByLabelText('common.from')).toBeDefined();
+      expect(screen.getByLabelText('common.to')).toBeDefined();
+      expect(screen.queryByText('common.clearDates')).toBeNull();
+      rerender(
+        <DateRangeControl
+          layout="fields"
+          from="2026-06-01"
+          to=""
+          onFromChange={() => {}}
+          onToChange={() => {}}
+          onClear={onClear}
+        />,
+      );
+      fireEvent.click(screen.getByText('common.clearDates'));
+      expect(onClear).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the error under its day and marks it invalid', () => {
+      render(
+        <DateRangeControl
+          layout="fields"
+          from="2026-06-10"
+          to="2026-06-01"
+          errors={{ to: 'End before start' }}
+          invalid={{ from: true }}
+          inputClassName="w-40"
+          onFromChange={() => {}}
+          onToChange={() => {}}
+        />,
+      );
+      expect(screen.getByText('End before start').className).toContain('text-destructive');
+      expect(screen.getByLabelText('common.to').getAttribute('aria-invalid')).toBe('true');
+      expect(screen.getByLabelText('common.from').getAttribute('aria-invalid')).toBe('true');
+    });
   });
 });
