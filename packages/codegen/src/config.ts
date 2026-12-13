@@ -22,7 +22,7 @@ export function resolveConfig(version: string): CodegenConfig {
   const versionSlug = version.replace(/\./g, '_');
   return {
     schemasDir: path.join(root, 'schemas', `ocpp-${version}`),
-    outputDir: path.join(root, 'packages', 'ocpp', 'src', 'generated', `v${versionSlug}`),
+    outputDir: path.join(root, 'packages', 'ocpp-protocol', 'src', 'generated', `v${versionSlug}`),
     version,
     fitFunctions: version === '2.0.1',
   };

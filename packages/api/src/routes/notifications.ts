@@ -3,7 +3,7 @@
 
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, count, and, or, ilike, like } from 'drizzle-orm';
+import { eq, count, and, or, ilike, like, sql } from 'drizzle-orm';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,6 +128,7 @@ import { config as apiConfig } from '../lib/config.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { notificationListSort } from '../lib/sorts/notification-list-sort.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 type AuditFields = Record<string, unknown>;
 
@@ -1525,13 +1526,13 @@ export function notificationRoutes(app: FastifyInstance): void {
 
       const conditions = [];
       if (params.search) {
-        const pattern = `%${params.search}%`;
+        const pattern = containsPattern(params.search);
         conditions.push(
           or(
             ilike(notifications.recipient, pattern),
             ilike(notifications.eventType, pattern),
-            ilike(notifications.channel, pattern),
-            ilike(notifications.status, pattern),
+            ilike(sql`${notifications.channel}::text`, pattern),
+            ilike(sql`${notifications.status}::text`, pattern),
           ),
         );
       }

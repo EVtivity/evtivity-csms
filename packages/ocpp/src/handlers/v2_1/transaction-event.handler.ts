@@ -5,8 +5,8 @@ import { client } from '@evtivity/database';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
 import { vehicleIdFromTypedToken } from '@evtivity/lib/vehicle-id';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { TransactionEventRequest } from '../../generated/v2_1/types/messages/TransactionEventRequest.js';
-import type { TransactionEventResponse } from '../../generated/v2_1/types/messages/TransactionEventResponse.js';
+import type { TransactionEventRequest } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/TransactionEventRequest';
+import type { TransactionEventResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/TransactionEventResponse';
 import { prepaidCacheExpiry, prepaidMaxCost } from '../../authorization/prepaid.js';
 import type { AuthorizeTokenInput } from '../../authorization/authorize-context.js';
 import { authorizeOcppVersion } from '../../authorization/authorize-context.js';
@@ -28,7 +28,7 @@ import {
   takeGrownAccountCeiling,
 } from '../prepaid-session-limit.js';
 import { limitToSupported, stationSupportedLimits } from '../supported-limits.js';
-import type { TransactionLimitType } from '../../generated/v2_1/types/common/TransactionLimitType.js';
+import type { TransactionLimitType } from '@evtivity/ocpp-protocol/generated/v2_1/types/common/TransactionLimitType';
 import { energyRegisterWh } from '../../server/meter-units.js';
 import {
   projectionQueueFor,

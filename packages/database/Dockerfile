@@ -6,6 +6,8 @@ FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b02
 WORKDIR /real
 COPY package.json package-lock.json ./
 COPY packages/lib/package.json packages/lib/
+COPY packages/load-rules/package.json packages/load-rules/
+COPY packages/ocpp-protocol/package.json packages/ocpp-protocol/
 COPY packages/database/package.json packages/database/
 COPY packages/payments/package.json packages/payments/
 COPY packages/payment-terminals/package.json packages/payment-terminals/
@@ -38,6 +40,8 @@ COPY --from=manifests /real/ ./
 
 COPY tsconfig.base.json tsconfig.json ./
 COPY packages/lib/ packages/lib/
+COPY packages/load-rules/ packages/load-rules/
+COPY packages/ocpp-protocol/ packages/ocpp-protocol/
 COPY packages/database/ packages/database/
 # verify-migrations-applied.mjs and check-migrations.mjs are referenced by
 # `npm run migrate` from packages/database; without scripts/ in the image the

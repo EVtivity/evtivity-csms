@@ -1,0 +1,105 @@
+{
+  "name": "@evtivity/load-rules",
+  "version": "0.1.54-beta.1",
+  "private": false,
+  "description": "The EVtivity load management rules (R1 to R11), their limit record state model and allocation helpers. Pure: no database, queue, clock or environment.",
+  "license": "BUSL-1.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EVtivity/evtivity-csms.git",
+    "directory": "packages/load-rules"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./src/index.ts"
+    },
+    "./charging-profile-ids": {
+      "import": "./src/charging-profile-ids.ts"
+    },
+    "./country": {
+      "import": "./src/country.ts"
+    },
+    "./energy-supply": {
+      "import": "./src/energy-supply.ts"
+    },
+    "./ev-phases": {
+      "import": "./src/ev-phases.ts"
+    },
+    "./evse-limit-profiles": {
+      "import": "./src/evse-limit-profiles.ts"
+    },
+    "./load-allocation": {
+      "import": "./src/load-allocation.ts"
+    },
+    "./load-allocation-reasons": {
+      "import": "./src/load-allocation-reasons.ts"
+    },
+    "./load-limit-backoff": {
+      "import": "./src/load-limit-backoff.ts"
+    },
+    "./load-limit-clears": {
+      "import": "./src/load-limit-clears.ts"
+    },
+    "./load-limit-credit": {
+      "import": "./src/load-limit-credit.ts"
+    },
+    "./load-limit-evse-records": {
+      "import": "./src/load-limit-evse-records.ts"
+    },
+    "./load-limit-failures": {
+      "import": "./src/load-limit-failures.ts"
+    },
+    "./load-limit-might": {
+      "import": "./src/load-limit-might.ts"
+    },
+    "./load-limit-records": {
+      "import": "./src/load-limit-records.ts"
+    },
+    "./load-limit-reservations": {
+      "import": "./src/load-limit-reservations.ts"
+    },
+    "./load-limit-sends": {
+      "import": "./src/load-limit-sends.ts"
+    },
+    "./load-limit-state": {
+      "import": "./src/load-limit-state.ts"
+    },
+    "./load-limit-views": {
+      "import": "./src/load-limit-views.ts"
+    },
+    "./load-management-model": {
+      "import": "./src/load-management-model.ts"
+    },
+    "./load-management-profiles": {
+      "import": "./src/load-management-profiles.ts"
+    },
+    "./load-management-rate-units": {
+      "import": "./src/load-management-rate-units.ts"
+    },
+    "./load-management-rules": {
+      "import": "./src/load-management-rules.ts"
+    },
+    "./phase-rotation": {
+      "import": "./src/phase-rotation.ts"
+    },
+    "./station-limit-status": {
+      "import": "./src/station-limit-status.ts"
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/tsc.mjs -b",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "fast-check": "^4.10.2",
+    "vitest": "^5.1.2"
+  }
+}

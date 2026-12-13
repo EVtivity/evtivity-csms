@@ -72,7 +72,7 @@ import {
   recomputeSiteContinuousCapacity,
   siteHasLoadManagementTree,
 } from '@evtivity/database';
-import { countryContinuousLoadPercent } from '@evtivity/lib/load-allocation';
+import { countryContinuousLoadPercent } from '@evtivity/load-rules/load-allocation';
 import { loadTreeContext } from '../lib/load-management-audit.js';
 import type { SiteTypeChange } from '@evtivity/database';
 import type { SiteInsightSuppressionSource } from '@evtivity/database';
@@ -207,6 +207,7 @@ import {
   exportSitesTemplateCsv,
   importSitesCsv,
 } from '../services/site-import.service.js';
+import { siteSearchCondition } from '../lib/site-search.js';
 import { getUserSiteIds, requireAllSiteAccess } from '../lib/site-access.js';
 import { dateRangeQuery, parseDateRange } from '../lib/date-range.js';
 import { enumerateLocalDays, zeroFillDays } from '../lib/daily-series.js';
@@ -1635,15 +1636,7 @@ export function siteRoutes(app: FastifyInstance): void {
       }
 
       if (search) {
-        const pattern = `%${search}%`;
-        conditions.push(
-          or(
-            ilike(sites.id, pattern),
-            ilike(sites.name, pattern),
-            ilike(sites.city, pattern),
-            ilike(sites.state, pattern),
-          ),
-        );
+        conditions.push(siteSearchCondition(search));
       }
       if (city) {
         conditions.push(ilike(sites.city, city));
@@ -3148,7 +3141,7 @@ export function siteRoutes(app: FastifyInstance): void {
   app.get(
     '/sites/:id/sessions',
     {
-      onRequest: [authorize('sites:read')],
+      onRequest: [authorize('sites:read', 'sessions:read')],
       schema: {
         tags: ['Sites'],
         summary: 'List charging sessions at a site',

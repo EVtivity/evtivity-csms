@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ParseKeys } from 'i18next';
@@ -451,9 +452,9 @@ export function StationInfoTab({
               )}
               <DescriptionItem label={t('stations.site')}>
                 {station.siteId != null ? (
-                  <Link to={`/sites/${station.siteId}`} className="text-link hover:underline">
+                  <EntityLink to={`/sites/${station.siteId}`} className="text-link hover:underline">
                     {station.siteName ?? t('common.unnamedSite')}
-                  </Link>
+                  </EntityLink>
                 ) : (
                   '-'
                 )}

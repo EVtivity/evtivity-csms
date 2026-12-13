@@ -40,6 +40,11 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/components/GoogleMapPicker', () => ({ GoogleMapPicker: () => null }));
 
 import { StationCreate } from '../StationCreate';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+import { useAuth } from '@/lib/auth';
+
+// Every list permission, so the shared pickers render (they check the source list).
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 function renderCreate(features: { stationUnitsEnabled?: boolean } = {}): void {
   getMock.mockImplementation((url: string) =>

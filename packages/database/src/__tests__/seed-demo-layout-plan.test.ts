@@ -3,7 +3,10 @@
 
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { continuousRating, countryContinuousLoadPercent } from '@evtivity/lib/load-allocation';
+import {
+  continuousRating,
+  countryContinuousLoadPercent,
+} from '@evtivity/load-rules/load-allocation';
 import { layoutEquipmentRowId } from '../lib/layout-equipment-id.js';
 import {
   CHARGER_PORT_LIMITS,

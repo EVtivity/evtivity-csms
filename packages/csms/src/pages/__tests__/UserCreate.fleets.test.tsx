@@ -15,7 +15,16 @@ const { getMock, postMock, editorProps, state, roleOverride } = vi.hoisted(() =>
   roleOverride: { value: null as null | { id: string; name: string; assignable: boolean }[] },
 }));
 
-vi.mock('@/lib/auth', () => ({ useHasAllSiteAccess: () => state.allSites }));
+vi.mock('@/lib/auth', () => ({
+  useHasAllSiteAccess: () => state.allSites,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['sites:read', 'fleets:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
+}));
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
 import {
@@ -64,15 +65,19 @@ export function PushLogTab(): React.JSX.Element {
   const eventNames = eventCategory ? (EVENT_CATEGORIES[eventCategory] ?? []) : [];
   const activeFilterCount = (eventCategory ? 1 : 0) + (eventType ? 1 : 0) + (statusFilter ? 1 : 0);
 
+  const listSearch = useUrlSearch();
   const {
     data: messages,
+    total,
     isLoading,
     page,
     totalPages,
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<NotificationRecord>('push-logs', '/v1/notifications', extraParams);
+  } = usePaginatedQuery<NotificationRecord>('push-logs', '/v1/notifications', extraParams, {
+    search: listSearch,
+  });
 
   return (
     <div className="space-y-4">
@@ -82,6 +87,7 @@ export function PushLogTab(): React.JSX.Element {
             className="flex-1 md:max-w-xs"
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={total}
             placeholder={t('logs.searchPlaceholder')}
           />
         }

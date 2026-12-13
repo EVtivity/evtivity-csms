@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -135,9 +136,13 @@ export function PaymentReturn(): React.JSX.Element {
             </Button>
           )}
           {view.kind !== 'working' && (
-            <Link to={backTo} className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}>
+            <EntityLink
+              fallback={null}
+              to={backTo}
+              className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}
+            >
               {t('paymentProviders.adyen.return.backToDriver')}
-            </Link>
+            </EntityLink>
           )}
         </CardContent>
       </Card>

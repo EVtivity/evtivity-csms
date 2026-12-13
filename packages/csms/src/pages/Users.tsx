@@ -29,6 +29,7 @@ import { ListPageHeader } from '@/components/ui/list-page-header';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api } from '@/lib/api';
@@ -104,7 +105,9 @@ export function UsersPage(): React.JSX.Element {
   const showAccessFilter = useHasAllSiteAccess();
   const listSort = useListSort(USER_SORT_KEYS);
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: users,
     isLoading,
     isError,
@@ -113,12 +116,17 @@ export function UsersPage(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<User>('users', '/v1/users', {
-    roleId: filterRoleId,
-    status: filterStatus,
-    accessScope: filterAccess,
-    ...listSort.params,
-  });
+  } = usePaginatedQuery<User>(
+    'users',
+    '/v1/users',
+    {
+      roleId: filterRoleId,
+      status: filterStatus,
+      accessScope: filterAccess,
+      ...listSort.params,
+    },
+    { search: listSearch },
+  );
 
   const { data: roles } = useQuery({
     queryKey: ['roles'],
@@ -188,6 +196,7 @@ export function UsersPage(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('users.searchPlaceholder')}
             className="w-full"
           />

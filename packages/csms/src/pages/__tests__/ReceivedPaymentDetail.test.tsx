@@ -69,6 +69,7 @@ vi.mock('@/components/payments/invoice-combobox', () => ({
 
 import { ReceivedPaymentDetail, ledgerStatus } from '../ReceivedPaymentDetail';
 import type { ReceivedPaymentDetail as Payment } from '@/components/payments/received-payment-types';
+import { useAuth } from '@/lib/auth';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -117,6 +118,8 @@ function payment(overrides: Partial<Payment> = {}): Payment {
 }
 
 function renderPage(data: Payment = payment()): void {
+  // The links read the signed-in user's access from the auth store.
+  useAuth.setState({ permissions: [...h.permissions], hasAllSiteAccess: h.allSites });
   h.get.mockResolvedValue(data);
   window.history.replaceState(null, '', '/payments/received/rpy_1');
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

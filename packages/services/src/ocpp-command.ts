@@ -10,7 +10,7 @@ import {
   publishOcppCommand,
 } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from './load-limit-records.js';
+import { OCPP_COMMAND_RESPONSE_TIMEOUT_MS } from '@evtivity/load-rules/load-limit-records';
 
 const logger = createLogger('ocpp-command');
 

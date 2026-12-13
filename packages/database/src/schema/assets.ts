@@ -20,7 +20,7 @@ import {
   foreignKey,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib/load-allocation';
+import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/load-rules/load-allocation';
 import type { SiteLayoutSettings } from '@evtivity/lib/site-layout';
 import { createId } from '../lib/id.js';
 import { users } from './identity.js';

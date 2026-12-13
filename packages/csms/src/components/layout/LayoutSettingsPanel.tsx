@@ -15,7 +15,7 @@
 
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import {
   CHARGER_MOUNTINGS,
   LAYOUT_FACINGS,
@@ -198,12 +198,13 @@ export function LayoutSettingsPanel({
             {t(CHARGER_PLACEMENT_LABEL[chargerPlacementOf(settings)])}
           </p>
         )}
-        <Link
+        <EntityLink
+          fallback={null}
           to={`/sites/${siteId}`}
           className="text-xs text-link underline-offset-4 hover:underline"
         >
           {t('sites.layoutSettings.siteTypeOnDetails')}
-        </Link>
+        </EntityLink>
       </div>
       {siteType === 'custom' && (
         <p className="text-xs text-muted-foreground" data-testid="layout-settings-custom-hint">
@@ -319,7 +320,7 @@ export function LayoutSettingsPanel({
             i18nKey="sites.layoutSettings.powerEquipmentDragHint"
             components={{
               loadManagement: (
-                <Link
+                <EntityLink
                   to={`/sites/${siteId}?tab=load-management`}
                   className="text-link underline-offset-4 hover:underline"
                 />

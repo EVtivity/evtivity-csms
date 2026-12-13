@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import type { AiAuditVia } from '@evtivity/lib/ai-proposals';
-import { maskUrlPassword } from '@evtivity/lib/secret-config';
+import { maskUrlPassword } from '@evtivity/ocpp-protocol/secret-config';
 import { db as defaultDb } from '../config.js';
 import { localAuthListAuditLog, stationAuditLog } from '../schema/audit.js';
 

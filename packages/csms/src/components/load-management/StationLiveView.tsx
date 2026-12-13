@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
-import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
+import { EntityLink } from '@/components/entity-link';
+import type { LoadAllocationStrategy } from '@evtivity/load-rules/load-allocation';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import {
@@ -218,12 +218,12 @@ function StationLiveCard({
                         {s.driver == null ? (
                           t('common.na')
                         ) : (
-                          <Link
+                          <EntityLink
                             to={`/drivers/${s.driver.id}`}
                             className="text-link hover:underline"
                           >
                             {s.driver.name ?? t('common.unnamedDriver')}
-                          </Link>
+                          </EntityLink>
                         )}
                       </TableCell>
                     )}

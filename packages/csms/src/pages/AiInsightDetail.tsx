@@ -1,7 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { isVisibleInsightStatus } from '@evtivity/lib/ai-insights';
 import { useCanExplain, useOpenExplain } from '@/components/ai/ExplainButton';
@@ -149,12 +150,12 @@ export function AiInsightDetail(): React.JSX.Element {
               )}
               {insight.parentInsightId != null && (
                 <DescriptionItem label={t('aiInsights.detail.partOf')}>
-                  <Link
+                  <EntityLink
                     to={`/ai/insights/${encodeURIComponent(insight.parentInsightId)}`}
                     className="text-link hover:underline"
                   >
                     {t('aiInsights.kind.site_incident')}
-                  </Link>
+                  </EntityLink>
                 </DescriptionItem>
               )}
               <InsightSuppressShortcuts

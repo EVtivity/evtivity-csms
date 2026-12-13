@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { Progress } from '../ui/progress';
-import { ChartCard } from '../charts/ChartCard';
+import { CHART_CARD_CLASS, ChartCard } from '../charts/ChartCard';
 
 afterEach(() => {
   cleanup();
@@ -79,6 +79,19 @@ describe('ChartCard', () => {
     const header = screen.getByRole('heading', { name: 'Layout' }).parentElement;
     expect(header?.className).toContain('flex-col');
     expect(header?.className).toContain('sm:flex-row');
-    expect(screen.getByText('chart').parentElement?.className).toBe('p-0');
+    // The list body has no padding and takes the spare height of a stretched card.
+    expect(screen.getByText('chart').parentElement?.className).toBe('p-0 flex-1');
+  });
+
+  it('fills its grid cell so a Dashboard row shares one height', () => {
+    render(
+      <ChartCard title="Fill" testId="fill" footer={<div data-testid="footer" />}>
+        <p>body</p>
+      </ChartCard>,
+    );
+    const card = screen.getByTestId('fill');
+    for (const cls of CHART_CARD_CLASS.split(' ')) expect(card.classList).toContain(cls);
+    expect(screen.getByText('body').parentElement?.classList).toContain('flex-1');
+    expect(card.lastElementChild).toBe(screen.getByTestId('footer'));
   });
 });

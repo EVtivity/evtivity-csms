@@ -78,6 +78,53 @@ DO $$ BEGIN
   END IF;
 END $$;
 --> statement-breakpoint
+-- Revoke the site and station read a cycle build of this file granted the
+-- Finance Manager role (owner correction 2026-12-12: the role searches sites and
+-- stations through the names-only lookups and never reads them). Only from users
+-- of the role and the scope of their API keys: the role is new in this release
+-- and its allow-list refuses both permissions on every write, so only that grant
+-- gave them. Users of every other role keep theirs.
+DELETE FROM "user_permissions" up
+USING "users" u, "roles" r
+WHERE up."user_id" = u."id" AND r."id" = u."role_id" AND r."name" = 'finance_manager'
+  AND up."permission" IN ('sites:read', 'stations:read');
+--> statement-breakpoint
+UPDATE "refresh_tokens" t SET "permissions" = t."permissions" - 'sites:read' - 'stations:read'
+FROM "users" u JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'finance_manager'
+WHERE u."id" = t."user_id" AND t."type" = 'api_key' AND jsonb_typeof(t."permissions") = 'array'
+  AND t."permissions" ?| ARRAY['sites:read', 'stations:read'];
+--> statement-breakpoint
+-- Site and station search for the Finance Manager role (D28, owner decision
+-- 2026-12-13): its site and station filters search the basic-info lookups. Every
+-- user of the role and the scope of each of its API keys gain sites:search and
+-- stations:search, nobody else. Granted once: only while no user of the role and
+-- no key of one holds either, so a rerun never grants back a removed permission.
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM "user_permissions" up
+    JOIN "users" u ON u."id" = up."user_id"
+    JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'finance_manager'
+    WHERE up."permission" IN ('sites:search', 'stations:search')
+  ) AND NOT EXISTS (
+    SELECT 1 FROM "refresh_tokens" t
+    JOIN "users" u ON u."id" = t."user_id"
+    JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'finance_manager'
+    WHERE t."type" = 'api_key' AND jsonb_typeof(t."permissions") = 'array'
+      AND t."permissions" ?| ARRAY['sites:search', 'stations:search']
+  ) THEN
+    INSERT INTO "user_permissions" ("user_id", "permission")
+    SELECT u."id", p."permission"
+    FROM "users" u
+    JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'finance_manager'
+    CROSS JOIN (VALUES ('sites:search'), ('stations:search')) AS p("permission")
+    ON CONFLICT ("user_id", "permission") DO NOTHING;
+    UPDATE "refresh_tokens" t
+    SET "permissions" = t."permissions" || '["sites:search", "stations:search"]'::jsonb
+    FROM "users" u JOIN "roles" r ON r."id" = u."role_id" AND r."name" = 'finance_manager'
+    WHERE u."id" = t."user_id" AND t."type" = 'api_key' AND jsonb_typeof(t."permissions") = 'array';
+  END IF;
+END $$;
+--> statement-breakpoint
 -- Admins hold every catalog permission (sync-admin-permissions.ts grants them
 -- on migrate as well). Runs after the guarded blocks, so the guards see the
 -- database as the upgrade found it.

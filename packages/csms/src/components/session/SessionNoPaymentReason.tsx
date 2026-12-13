@@ -3,6 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { Info } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -68,9 +69,13 @@ export function SessionNoPaymentReason({
     );
   } else if (reason === 'account_billed' && invoiceId != null && canOpenInvoice) {
     action = (
-      <Link to={`/invoices/${invoiceId}`} className="text-link hover:underline">
+      <EntityLink
+        fallback={null}
+        to={`/invoices/${invoiceId}`}
+        className="text-link hover:underline"
+      >
         {t('sessions.noPaymentReason.viewInvoice')}
-      </Link>
+      </EntityLink>
     );
   } else if (reason === 'guest' && onOpenGuestTab != null) {
     action = (

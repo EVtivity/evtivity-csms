@@ -28,7 +28,7 @@ import {
   fileTransferAllowsPrivateNetworks,
   simulatorServerUrls,
 } from './lib/config.js';
-import { maskUrlPassword } from '@evtivity/lib/secret-config';
+import { maskUrlPassword } from '@evtivity/ocpp-protocol/secret-config';
 import { logger } from './lib/logger.js';
 import { boxOf, resolveDeviceProfile, type DeviceProfile } from './device-profiles.js';
 import {
@@ -245,6 +245,7 @@ interface ConnectionCandidate {
 const CONNECTION_ATTEMPTS_PER_PROFILE = 3;
 
 // The lowest AC charging current per phase (IEC 61851-1): below it an AC EVSE draws nothing.
+// The simulator plays the station, so it keeps its own value instead of the CSMS rules'.
 const AC_MIN_CURRENT_A = 6;
 
 interface Reservation {

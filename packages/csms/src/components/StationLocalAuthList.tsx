@@ -4,11 +4,11 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Search, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
+import { SearchInput } from '@/components/search-input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { CreateButton } from '@/components/create-button';
 import { PushButton } from '@/components/push-button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
@@ -374,17 +374,12 @@ export function StationLocalAuthList({
           </DialogHeader>
           <div className="grid gap-4">
             <p className="text-sm text-muted-foreground">{t('stations.localAuthPrepaidHint')}</p>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={tokenSearch}
-                onChange={(e) => {
-                  setTokenSearch(e.target.value);
-                }}
-                placeholder={t('stations.searchTokens')}
-                className="pl-9"
-              />
-            </div>
+            <SearchInput
+              value={tokenSearch}
+              onDebouncedChange={setTokenSearch}
+              placeholder={t('stations.searchTokens')}
+              className="w-full"
+            />
             <div className="max-h-[300px] overflow-y-auto border rounded-md">
               {availableTokens.length === 0 ? (
                 <p className="text-sm text-muted-foreground p-4">

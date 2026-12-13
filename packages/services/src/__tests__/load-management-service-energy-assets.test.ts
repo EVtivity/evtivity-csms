@@ -12,9 +12,9 @@ import {
   stepDownPrimaryPhases,
   summarizeSiteCapacity,
   withoutAssetReadings,
-} from '../load-management-rules.js';
+} from '@evtivity/load-rules/load-management-rules';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
-import { LOAD_MANAGEMENT_CYCLE_MS } from '../load-management-model.js';
+import { LOAD_MANAGEMENT_CYCLE_MS } from '@evtivity/load-rules/load-management-model';
 import { limitCommands } from '../load-management-send.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import {
@@ -24,7 +24,7 @@ import {
   isLoadManagementProfile,
   LOAD_MANAGEMENT_CREDIT_STACK_LEVEL,
   LOAD_MANAGEMENT_CREDIT_RESEND_MS,
-} from '../load-management-profiles.js';
+} from '@evtivity/load-rules/load-management-profiles';
 import {
   localGenerationKw,
   forgetRememberedEnergyAssets,
@@ -32,12 +32,15 @@ import {
   rememberedEnergyAssetSiteIds,
   REMEMBERED_ENERGY_ASSETS_MAX_AGE_MS,
 } from '../load-management-energy-assets.js';
-import { type HierarchyNode, type AllocationResult } from '../load-management-model.js';
-import { buildPlanNodes, phaseNodeId } from '../charging-plan-nodes.js';
-import { CREDIT_CLOCK_MARGIN_MS } from '../load-limit-credit.js';
-import { cutsBeforeRaises } from '../load-management-rules.js';
 import {
-  acceptedLimit,
+  type HierarchyNode,
+  type AllocationResult,
+} from '@evtivity/load-rules/load-management-model';
+import { buildPlanNodes, phaseNodeId } from '../charging-plan-nodes.js';
+import { CREDIT_CLOCK_MARGIN_MS } from '@evtivity/load-rules/load-limit-credit';
+import { cutsBeforeRaises } from '@evtivity/load-rules/load-management-rules';
+import {
+  storedAcceptedRecord,
   makeLogger,
   makeStation,
   resetLoadManagementService,
@@ -878,8 +881,18 @@ describe('energy assets that cannot be read', () => {
         siteId: 'site-1',
         strategy: 'equal_share',
         appliedAllocations: [
-          { stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 45, limit: acceptedLimit(45) },
-          { stationId: 'CS-002', stationDbId: 'sta_2', allocatedKw: 20, limit: acceptedLimit(20) },
+          {
+            stationId: 'CS-001',
+            stationDbId: 'sta_1',
+            allocatedKw: 45,
+            limit: storedAcceptedRecord(45),
+          },
+          {
+            stationId: 'CS-002',
+            stationDbId: 'sta_2',
+            allocatedKw: 20,
+            limit: storedAcceptedRecord(20),
+          },
         ],
         appliedAt: new Date(),
       },
@@ -1402,8 +1415,8 @@ describe('credit profiles that end with their readings (security case 334)', () 
       stationDbId: `sta_${n}`,
       allocatedKw,
       allocatedBaseKw: 20,
-      limit: acceptedLimit(20),
-      credit: { limit: acceptedLimit(allocatedKw), until: creditUntil },
+      limit: storedAcceptedRecord(20),
+      credit: { limit: storedAcceptedRecord(allocatedKw), until: creditUntil },
     }));
   }
 
@@ -1440,8 +1453,18 @@ describe('credit profiles that end with their readings (security case 334)', () 
   it('sends the limit without readings at stack level 1 and the credited limit until one clock margin before the reading ends', async () => {
     const measuredAt = new Date(Date.now() - 5_000);
     site([
-      { stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 30, limit: acceptedLimit(30) },
-      { stationId: 'CS-002', stationDbId: 'sta_2', allocatedKw: 30, limit: acceptedLimit(30) },
+      {
+        stationId: 'CS-001',
+        stationDbId: 'sta_1',
+        allocatedKw: 30,
+        limit: storedAcceptedRecord(30),
+      },
+      {
+        stationId: 'CS-002',
+        stationDbId: 'sta_2',
+        allocatedKw: 30,
+        limit: storedAcceptedRecord(30),
+      },
     ]);
     reading(measuredAt);
 
@@ -1506,10 +1529,15 @@ describe('credit profiles that end with their readings (security case 334)', () 
         stationId: 'CS-001',
         stationDbId: 'sta_1',
         allocatedKw: 30,
-        limit: acceptedLimit(30),
+        limit: storedAcceptedRecord(30),
         credit: { limit: { state: 'unknown', mightKw: null }, until: '9999-12-31T23:59:59.000Z' },
       },
-      { stationId: 'CS-002', stationDbId: 'sta_2', allocatedKw: 30, limit: acceptedLimit(30) },
+      {
+        stationId: 'CS-002',
+        stationDbId: 'sta_2',
+        allocatedKw: 30,
+        limit: storedAcceptedRecord(30),
+      },
     ]);
     reading(measuredAt);
 
@@ -1534,8 +1562,18 @@ describe('credit profiles that end with their readings (security case 334)', () 
   it('gives a station that takes no stack level 2 the limit without readings only', async () => {
     site(
       [
-        { stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 20, limit: acceptedLimit(20) },
-        { stationId: 'CS-002', stationDbId: 'sta_2', allocatedKw: 20, limit: acceptedLimit(20) },
+        {
+          stationId: 'CS-001',
+          stationDbId: 'sta_1',
+          allocatedKw: 20,
+          limit: storedAcceptedRecord(20),
+        },
+        {
+          stationId: 'CS-002',
+          stationDbId: 'sta_2',
+          allocatedKw: 20,
+          limit: storedAcceptedRecord(20),
+        },
       ],
       null,
     );
@@ -1663,7 +1701,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
         stationId: `CS-00${n}`,
         stationDbId: `sta_${n}`,
         allocatedKw: 30,
-        limit: acceptedLimit(30),
+        limit: storedAcceptedRecord(30),
       })),
       null,
     );

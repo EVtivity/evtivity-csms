@@ -6,6 +6,7 @@ import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Input, type InputProps } from './input';
+import { PopoverListbox, popoverOptionClass } from './popover-listbox';
 
 interface ComboboxProps extends Omit<InputProps, 'onChange'> {
   value: string;
@@ -37,9 +38,10 @@ export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
     React.useEffect(() => {
       if (!open) return;
       function handleDown(e: MouseEvent): void {
-        if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-          setOpen(false);
-        }
+        const target = e.target as Node;
+        if (containerRef.current?.contains(target) === true) return;
+        if (listRef.current?.contains(target) === true) return;
+        setOpen(false);
       }
       document.addEventListener('mousedown', handleDown);
       return () => {
@@ -129,11 +131,7 @@ export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
           <ChevronDown className="h-4 w-4" />
         </button>
         {open && filtered.length > 0 && (
-          <ul
-            ref={listRef}
-            role="listbox"
-            className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover text-popover-foreground shadow-md"
-          >
+          <PopoverListbox ref={listRef} anchorRef={containerRef}>
             {filtered.map((opt, i) => (
               <li
                 key={opt}
@@ -149,15 +147,12 @@ export const Combobox = React.forwardRef<HTMLInputElement, ComboboxProps>(
                 onMouseEnter={() => {
                   setHighlight(i);
                 }}
-                className={cn(
-                  'cursor-pointer px-3 py-2 text-sm',
-                  i === highlight ? 'bg-accent text-accent-foreground' : '',
-                )}
+                className={popoverOptionClass(i === highlight)}
               >
                 {opt}
               </li>
             ))}
-          </ul>
+          </PopoverListbox>
         )}
       </div>
     );

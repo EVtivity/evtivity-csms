@@ -1,7 +1,11 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { conductorFactor, isLoadLimitMethod, type LoadLimitMethod } from './load-allocation.js';
+import {
+  conductorFactor,
+  isLoadLimitMethod,
+  type LoadLimitMethod,
+} from '@evtivity/load-rules/load-allocation';
 import { computeCompositeSchedule, type StoredProfile } from './composite-schedule.js';
 
 /** The steps of a Charging Limit Check, in the order they run. */

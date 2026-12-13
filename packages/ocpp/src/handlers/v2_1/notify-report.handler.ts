@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import { maskStationCredentials } from '@evtivity/lib/secret-config';
+import { maskStationCredentials } from '@evtivity/ocpp-protocol/secret-config';
 
 export async function handleNotifyReport(ctx: HandlerContext): Promise<Record<string, unknown>> {
   const request = ctx.payload as {

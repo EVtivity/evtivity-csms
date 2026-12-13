@@ -81,7 +81,11 @@ vi.mock('../middleware/rbac.js', () => {
     invalidatePermissionCache: vi.fn(),
     requestHasPermission: mockRequestHasPermission,
   };
-  return { ...mocked, authorizeSiteSettings: mocked.authorize };
+  return {
+    ...mocked,
+    authorizeSiteSettings: mocked.authorize,
+    authorizeDriverAccounts: mocked.authorize,
+  };
 });
 
 vi.mock('@evtivity/database', async () => {

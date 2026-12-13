@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
@@ -35,6 +35,11 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { SessionsTable, type Session } from '@/components/SessionsTable';
+import { signInReadEverything, signOutTestViewer } from '@/__tests__/helpers/auth-state';
+
+// Read access to every page, so the links render as links.
+beforeEach(signInReadEverything);
+afterEach(signOutTestViewer);
 
 const SESSION: Session = {
   id: 'ses_abc123',

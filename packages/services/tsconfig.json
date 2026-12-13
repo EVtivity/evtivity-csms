@@ -6,11 +6,26 @@
   },
   "include": ["src"],
   "references": [
-    { "path": "../lib" },
-    { "path": "../ai" },
-    { "path": "../database" },
-    { "path": "../payments" },
-    { "path": "../sim-providers" },
-    { "path": "../payment-terminals" }
+    {
+      "path": "../lib"
+    },
+    {
+      "path": "../ai"
+    },
+    {
+      "path": "../database"
+    },
+    {
+      "path": "../payments"
+    },
+    {
+      "path": "../sim-providers"
+    },
+    {
+      "path": "../payment-terminals"
+    },
+    {
+      "path": "../load-rules"
+    }
   ]
 }

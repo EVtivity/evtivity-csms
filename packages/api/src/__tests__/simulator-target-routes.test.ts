@@ -23,7 +23,8 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   })),
   setPubSub: vi.fn(),
 }));
-vi.mock('@evtivity/ocpp', () => ({ ActionRegistry: {}, ActionRegistry16: {} }));
+vi.mock('@evtivity/ocpp', () => ({}));
+vi.mock('@evtivity/ocpp-protocol', () => ({ ActionRegistry: {}, ActionRegistry16: {} }));
 
 const { dbCall } = vi.hoisted(() => {
   process.env['OCPP_SERVER_URL'] = 'ws://ocpp:7103';

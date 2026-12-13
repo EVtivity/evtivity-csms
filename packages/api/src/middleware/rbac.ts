@@ -10,7 +10,9 @@ import {
   fleetUserPermissionsOutside,
   hasPermission,
   roleCeilings,
+  ceilingsReachDriverAccounts,
   ceilingsReachSiteSettings,
+  ceilingsReachStationWrites,
   ceilingsReachStationData,
   reportTypeWithinCeilings,
   withinFinanceRolePermissions,
@@ -203,11 +205,29 @@ export function authorizeStationData(...requiredPermissions: string[]) {
 }
 
 /**
+ * `authorize()` for a route that changes station data or makes a station start charging
+ * outside the station routes (the ad hoc payment, the NEVI writes): refused to a role
+ * whose ceiling holds no `stations:write` (the Finance Manager, review AZ-1).
+ */
+export function authorizeStationWrite(...requiredPermissions: string[]) {
+  return authorizeWithinCeiling(ceilingsReachStationWrites, requiredPermissions);
+}
+
+/**
  * `authorize()` for a route that changes a site's payment provider or payout settings:
- * refused to a role whose ceiling holds no site permission (the Finance Manager).
+ * refused to a role whose ceiling holds no `sites:write` (the Finance Manager).
  */
 export function authorizeSiteSettings(...requiredPermissions: string[]) {
   return authorizeWithinCeiling(ceilingsReachSiteSettings, requiredPermissions);
+}
+
+/**
+ * `authorize()` for a route that changes a driver's saved payment methods or places a hold
+ * on its credit card: refused to a role whose ceiling holds no `drivers:write` (the Finance
+ * Manager, review AZ-2), unchanged for everyone else.
+ */
+export function authorizeDriverAccounts(...requiredPermissions: string[]) {
+  return authorizeWithinCeiling(ceilingsReachDriverAccounts, requiredPermissions);
 }
 
 /** What a fleet user gets on every route while the Fleets feature is off. */

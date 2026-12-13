@@ -33,9 +33,13 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => permissions.has(permission),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/lib/webgl', () => ({ webglAvailable: () => webgl.available }));
 
@@ -537,6 +541,7 @@ describe('SiteLayout 2D cards', () => {
   });
 
   it('opens the same station popup as the 3D view: level from the connector rule, Escape closes it', async () => {
+    permissions.add('stations:read');
     window.localStorage.setItem('site-layout-view', '2d');
     wrap();
     const board = await screen.findByTestId('site-layout-2d');

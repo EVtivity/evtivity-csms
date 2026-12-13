@@ -6,7 +6,7 @@
 
 import { Children, Fragment, isValidElement, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StatTile, type StatTileTone } from '@/components/ui/stat-tile';
+import { StatTile, StatTileRowContext, type StatTileTone } from '@/components/ui/stat-tile';
 import type { QueryState } from '@/components/charts/ChartBody';
 import { parseValue, formatParsedValue } from '@/lib/animated-value';
 
@@ -116,9 +116,19 @@ export function statCardCount(children: React.ReactNode): number {
   }, 0);
 }
 
-/** A row of stat cards laid out by `statGridClass` (every dashboard stat row). */
+/**
+ * A row of stat cards laid out by `statGridClass` (every dashboard stat row). Its
+ * tiles are three-row subgrids (`StatTileRowContext`): one height per row of cards,
+ * titles at the top, values on one line, hints level.
+ */
 export function StatGrid({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className={statGridClass(statCardCount(children))}>{children}</div>;
+  return (
+    <StatTileRowContext value={true}>
+      <div className={statGridClass(statCardCount(children))} data-testid="stat-grid">
+        {children}
+      </div>
+    </StatTileRowContext>
+  );
 }
 
 export function useAnimatedValue(value: string | number): string {
@@ -168,6 +178,8 @@ export function StatCard({
   extra,
   state,
   tone,
+  linkTo,
+  linkLabel,
 }: {
   title: string;
   value: string | number;
@@ -180,6 +192,10 @@ export function StatCard({
   /** The query behind the value: its loading mark or load error replace the value. */
   state?: QueryState | undefined;
   tone?: StatTileTone | undefined;
+  /** The list behind the stat: the whole card links to it (`StatTile` `linkTo`). */
+  linkTo?: string | undefined;
+  /** Screen-reader text naming where the card leads (`StatTile` `linkLabel`). */
+  linkLabel?: string | undefined;
 }): React.JSX.Element {
   const animated = useAnimatedValue(value);
   const delta = dayDelta ?? null;
@@ -191,6 +207,8 @@ export function StatCard({
       tone={tone}
       hint={extra}
       state={state}
+      linkTo={linkTo}
+      linkLabel={linkLabel}
       delta={delta == null ? null : { value: delta, range: deltaLabel ?? '', positiveIsGood }}
     />
   );

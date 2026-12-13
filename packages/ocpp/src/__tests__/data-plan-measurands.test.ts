@@ -3,8 +3,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { OCPP201_MEASURANDS, OCPP21_MEASURANDS } from '@evtivity/lib';
-import { MeasurandEnum as Measurand201 } from '../generated/v2_0_1/enums/MeasurandEnum.js';
-import { MeasurandEnum as Measurand21 } from '../generated/v2_1/enums/MeasurandEnum.js';
+import { MeasurandEnum as Measurand201 } from '@evtivity/ocpp-protocol/generated/v2_0_1/enums/MeasurandEnum';
+import { MeasurandEnum as Measurand21 } from '@evtivity/ocpp-protocol/generated/v2_1/enums/MeasurandEnum';
 
 // The data plan boot push filters 2.x measurand lists with the lib copies of
 // the enums; they must match the generated schemas.

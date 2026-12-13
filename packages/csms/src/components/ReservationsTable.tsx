@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -88,6 +90,7 @@ export function ReservationsTable({
 }: ReservationsTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const [statusFilter, setStatusFilter] = useState('');
   const sort = useListSort(RESERVATION_SORT_KEYS);
 
@@ -183,18 +186,22 @@ export function ReservationsTable({
             {reservations?.map((r) => (
               <TableRow
                 key={r.id}
-                className="cursor-pointer"
+                className={canOpen(`/reservations/${r.id}`) ? 'cursor-pointer' : undefined}
                 data-testid={`reservation-row-${r.id}`}
-                onClick={() => {
-                  void navigate(`/reservations/${r.id}`);
-                }}
+                onClick={
+                  canOpen(`/reservations/${r.id}`)
+                    ? () => {
+                        void navigate(`/reservations/${r.id}`);
+                      }
+                    : undefined
+                }
               >
                 <TableCell className="whitespace-nowrap font-medium text-link">
                   #{r.reservationId}
                 </TableCell>
                 {hideStationName !== true && (
                   <TableCell className="whitespace-nowrap">
-                    <Link
+                    <EntityLink
                       to={`/stations/${r.stationId}`}
                       className="text-link hover:underline"
                       onClick={(e) => {
@@ -202,12 +209,12 @@ export function ReservationsTable({
                       }}
                     >
                       {r.siteName != null ? `${r.siteName} / ${r.stationOcppId}` : r.stationOcppId}
-                    </Link>
+                    </EntityLink>
                   </TableCell>
                 )}
                 <TableCell className="whitespace-nowrap">
                   {r.driverFirstName != null ? (
-                    <Link
+                    <EntityLink
                       to={`/drivers/${r.driverId ?? ''}`}
                       className="text-link hover:underline"
                       onClick={(e) => {
@@ -215,7 +222,7 @@ export function ReservationsTable({
                       }}
                     >
                       {r.driverFirstName} {r.driverLastName}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     'n/a'
                   )}
@@ -227,7 +234,7 @@ export function ReservationsTable({
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
                   {r.sessionId != null ? (
-                    <Link
+                    <EntityLink
                       to={`/sessions/${r.sessionId}`}
                       className="text-link hover:underline"
                       onClick={(e) => {
@@ -239,7 +246,7 @@ export function ReservationsTable({
                         { stationOcppId: r.stationOcppId, startedAt: r.sessionStartedAt },
                         timezone,
                       )}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     <span className="text-muted-foreground">n/a</span>
                   )}

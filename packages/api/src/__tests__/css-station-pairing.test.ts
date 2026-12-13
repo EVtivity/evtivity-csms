@@ -174,20 +174,24 @@ vi.mock('../lib/site-access.js', () => ({
   checkStationSiteAccess: vi.fn().mockResolvedValue(true),
 }));
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+  };
+  // A station action behind a read permission: the same guard in these route tests.
+  return { ...mocked, authorizeStationWrite: mocked.authorize };
+});
 
 const { mockPublish, mockSubscribe } = vi.hoisted(() => {
   const pub = vi.fn().mockResolvedValue(undefined);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
-import type { EvseSessionInfo } from '@evtivity/services/load-management-model';
+import type { EvseSessionInfo } from '@evtivity/load-rules/load-management-model';
 
 export interface LiveSessionNames {
   tariffs: ReadonlyMap<string, string>;

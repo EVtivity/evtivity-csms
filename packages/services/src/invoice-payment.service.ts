@@ -16,10 +16,12 @@ import {
   receivedPaymentAllocations,
   receivedPaymentAuditLog,
   receivedPaymentRequests,
+  getCompanyCurrency,
   writeAudit,
 } from '@evtivity/database';
 import type { AuditActor } from '@evtivity/database';
 import { AppError, createLogger } from '@evtivity/lib';
+import { isSupportedCurrency } from '@evtivity/lib/currency';
 import type { ServiceLogger } from '@evtivity/lib';
 import { RECORDABLE_PAYMENT_METHODS } from '@evtivity/lib/invoice-payment-state';
 import type { ReceivedPaymentMethod } from '@evtivity/lib/invoice-payment-state';
@@ -52,6 +54,9 @@ export const LEDGER_ERROR_CODES = {
   paymentNotFound: 'RECEIVED_PAYMENT_NOT_FOUND',
   invoiceNotFound: 'INVOICE_NOT_FOUND',
   providerPaymentLocked: 'PROVIDER_PAYMENT_LOCKED',
+  payerMismatch: 'PAYMENT_PAYER_MISMATCH',
+  requestIdReused: 'PAYMENT_REQUEST_ID_REUSED',
+  currencyUnsupported: 'PAYMENT_CURRENCY_UNSUPPORTED',
   validation: 'VALIDATION_ERROR',
 } as const;
 
@@ -299,10 +304,34 @@ function assertAllocationRequests(requests: AllocationRequest[]): void {
 }
 
 /**
+ * True when the payment names a payer and the invoice is billed to someone else: a driver
+ * or fleet the payment does not name. An invoice of the payer driver, of the payer fleet,
+ * or with neither a driver nor a fleet is not another payer's.
+ */
+function isOtherPayersInvoice(payment: ReceivedPayment, invoice: Invoice): boolean {
+  if (payment.payerDriverId == null && payment.payerFleetId == null) return false;
+  if (invoice.driverId == null && invoice.fleetId == null) return false;
+  if (payment.payerDriverId != null && invoice.driverId === payment.payerDriverId) return false;
+  if (payment.payerFleetId != null && invoice.fleetId === payment.payerFleetId) return false;
+  return true;
+}
+
+/** How an allocation may be made. */
+export interface AllocationOptions {
+  /**
+   * The invoices of another driver or fleet the caller confirmed the money of the
+   * payment's payer settles (review PP-L1, bound to each invoice by review PP-L1 of
+   * beta.2). An allocation to another payer's invoice not in the list is refused with
+   * 409 PAYMENT_PAYER_MISMATCH; a confirmed one is recorded in the audit rows.
+   */
+  confirmOtherPayerInvoiceIds?: readonly string[];
+}
+
+/**
  * Allocates parts of a locked payment to locked invoices. Every check runs before the
- * first write: invoice found, payable, same currency, within its outstanding amount,
- * not allocated from this payment already, then the payment not reversed and its
- * remainder enough for all of them.
+ * first write: invoice found, payable, same currency, of the payment's payer unless
+ * confirmed, within its outstanding amount, not allocated from this payment already,
+ * then the payment not reversed and its remainder enough for all of them.
  */
 async function allocateLocked(
   tx: LedgerTx,
@@ -310,8 +339,10 @@ async function allocateLocked(
   locked: Map<string, Invoice>,
   requests: AllocationRequest[],
   audit: LedgerAuditEntry[],
+  options: AllocationOptions = {},
 ): Promise<{ allocations: Allocation[]; invoices: Invoice[] }> {
   const current = await activeAllocations(tx, payment.id);
+  const confirmedOtherPayer = new Set(options.confirmOtherPayerInvoiceIds ?? []);
   for (const request of requests) {
     const invoice = locked.get(request.invoiceId);
     if (invoice == null) refuse('invoiceNotFound', 404, 'Invoice not found');
@@ -327,6 +358,13 @@ async function allocateLocked(
         'currencyMismatch',
         400,
         `The payment is in ${payment.currency}, invoice ${invoice.invoiceNumber} in ${invoice.currency}`,
+      );
+    }
+    if (!confirmedOtherPayer.has(invoice.id) && isOtherPayersInvoice(payment, invoice)) {
+      refuse(
+        'payerMismatch',
+        409,
+        `Invoice ${invoice.invoiceNumber} is billed to another payer than the payment's: confirm it in confirmOtherPayerInvoiceIds`,
       );
     }
     if (request.amountCents > outstandingOf(invoice)) {
@@ -375,22 +413,34 @@ async function allocateLocked(
     allocations.push(allocation);
     updatedInvoices.push(updated);
     const allocatedAfter = allocated + request.amountCents;
+    // The audit rows keep a confirmed allocation to another payer's invoice (PP-L1).
+    const otherPayer = isOtherPayersInvoice(payment, invoice);
+    const otherPayerNote = otherPayer ? ', another payer confirmed' : '';
     audit.push(
       {
         table: 'payment',
         entityId: payment.id,
         action: 'payment_allocated',
         before: paymentAmounts(payment, allocated),
-        after: { ...paymentAmounts(payment, allocatedAfter), allocationId: allocation.id },
-        notes: `${String(request.amountCents)} to invoice ${invoice.invoiceNumber}`,
+        after: {
+          ...paymentAmounts(payment, allocatedAfter),
+          allocationId: allocation.id,
+          ...(otherPayer ? { otherPayerConfirmed: true } : {}),
+        },
+        notes: `${String(request.amountCents)} to invoice ${invoice.invoiceNumber}${otherPayerNote}`,
       },
       {
         table: 'invoice',
         entityId: invoice.id,
         action: 'payment_allocated',
         before: invoiceAmounts(invoice),
-        after: { ...invoiceAmounts(updated), paymentId: payment.id, allocationId: allocation.id },
-        notes: `${String(request.amountCents)} from payment ${payment.id}`,
+        after: {
+          ...invoiceAmounts(updated),
+          paymentId: payment.id,
+          allocationId: allocation.id,
+          ...(otherPayer ? { otherPayerConfirmed: true } : {}),
+        },
+        notes: `${String(request.amountCents)} from payment ${payment.id}${otherPayerNote}`,
       },
     );
     allocated = allocatedAfter;
@@ -455,7 +505,10 @@ async function releaseLocked(
 }
 
 export interface RecordPaymentInput {
-  /** The client's id of the request: a repeat returns the first payment (no second row). */
+  /**
+   * The client's id of the request: a repeat returns the first payment (no second row);
+   * the id sent with a different request is 409 PAYMENT_REQUEST_ID_REUSED.
+   */
   requestId?: string | null;
   amountCents: number;
   currency: string;
@@ -466,6 +519,8 @@ export interface RecordPaymentInput {
   payerDriverId?: string | null;
   payerFleetId?: string | null;
   allocations?: AllocationRequest[];
+  /** See `AllocationOptions.confirmOtherPayerInvoiceIds`. */
+  confirmOtherPayerInvoiceIds?: readonly string[];
 }
 
 export interface LedgerResult {
@@ -488,8 +543,48 @@ async function paymentByRequestId(requestId: string): Promise<ReceivedPayment | 
 }
 
 /**
+ * Refuses a repeat of a requestId that carries another request than the one recorded
+ * (review PP-L2): the amount, currency, date, method, reference, note, payers and the
+ * allocations made with the payment must match. The allocations made with the payment
+ * are the ones created in its transaction (the same `created_at`).
+ */
+function assertSameRecordRequest(
+  earlier: LedgerResult,
+  input: RecordPaymentInput,
+  reference: string | null,
+  note: string | null,
+  requests: AllocationRequest[],
+): void {
+  const { payment } = earlier;
+  const firstAllocations = earlier.allocations
+    .filter((row) => row.createdAt.getTime() === payment.createdAt.getTime())
+    .map((row) => `${row.invoiceId}:${String(row.amountCents)}`)
+    .sort();
+  const requested = requests.map((r) => `${r.invoiceId}:${String(r.amountCents)}`).sort();
+  const same =
+    payment.amountCents === input.amountCents &&
+    payment.currency === input.currency &&
+    payment.receivedAt.getTime() === input.receivedAt.getTime() &&
+    payment.method === input.method &&
+    payment.reference === reference &&
+    payment.note === note &&
+    payment.payerDriverId === (input.payerDriverId ?? null) &&
+    payment.payerFleetId === (input.payerFleetId ?? null) &&
+    firstAllocations.length === requested.length &&
+    firstAllocations.every((value, i) => value === requested[i]);
+  if (!same) {
+    refuse(
+      'requestIdReused',
+      409,
+      'requestId was already used for another payment: send a new requestId for a new payment',
+    );
+  }
+}
+
+/**
  * Records money that arrived, and optionally allocates parts of it to invoices in the
- * same transaction. A repeat with the same requestId returns the first payment.
+ * same transaction. A repeat with the same requestId and the same request returns the
+ * first payment; the same requestId with another request is refused.
  */
 export async function recordPayment(
   input: RecordPaymentInput,
@@ -500,6 +595,14 @@ export async function recordPayment(
   assertDate(input.receivedAt, 'receivedAt');
   if (!/^[A-Z]{3}$/.test(input.currency)) {
     refuse('validation', 400, 'currency must be a three-letter ISO code');
+  }
+  // The company currency or an ISO 4217 code the platform supports (review PP-I1).
+  if (!isSupportedCurrency(input.currency) && input.currency !== (await getCompanyCurrency())) {
+    refuse(
+      'currencyUnsupported',
+      400,
+      `currency ${input.currency} is neither the company currency nor a supported ISO 4217 code`,
+    );
   }
   if (!(RECORDABLE_PAYMENT_METHODS as readonly string[]).includes(input.method)) {
     refuse('validation', 400, `method ${input.method} cannot be recorded`);
@@ -512,7 +615,11 @@ export async function recordPayment(
 
   if (requestId != null) {
     const earlier = await paymentByRequestId(requestId);
-    if (earlier != null) return { ...(await loadLedger(earlier)), created: false };
+    if (earlier != null) {
+      const ledger = await loadLedger(earlier);
+      assertSameRecordRequest(ledger, input, reference, note, requests);
+      return { ...ledger, created: false };
+    }
   }
 
   const audit: LedgerAuditEntry[] = [];
@@ -550,13 +657,17 @@ export async function recordPayment(
       after: payment,
       notes: reference,
     });
-    const allocated = await allocateLocked(tx, payment, locked, requests, audit);
+    const allocated = await allocateLocked(tx, payment, locked, requests, audit, {
+      confirmOtherPayerInvoiceIds: input.confirmOtherPayerInvoiceIds ?? [],
+    });
     return { payment, ...allocated };
   });
   if (result == null) {
     const earlier = requestId == null ? undefined : await paymentByRequestId(requestId);
     if (earlier == null) throw new Error('The payment of a repeated request was not found');
-    return { ...(await loadLedger(earlier)), created: false };
+    const ledger = await loadLedger(earlier);
+    assertSameRecordRequest(ledger, input, reference, note, requests);
+    return { ...ledger, created: false };
   }
   await writeLedgerAudit(audit, actor, log);
   return { ...result, created: true };
@@ -583,6 +694,9 @@ type LedgerRequestAction = 'allocate' | 'release' | 'reverse' | 'refund';
 export interface LedgerRequestOptions {
   requestId?: string | null;
 }
+
+/** The options of an allocation of a recorded payment. */
+export type AllocatePaymentOptions = LedgerRequestOptions & AllocationOptions;
 
 /** Thrown inside a transaction when a concurrent request with the same id committed first. */
 class RepeatedRequest extends Error {}
@@ -665,7 +779,7 @@ export async function allocatePayment(
   requests: AllocationRequest[],
   actor: LedgerActor,
   log: ServiceLogger = logger,
-  options: LedgerRequestOptions = {},
+  options: AllocatePaymentOptions = {},
 ): Promise<LedgerResult> {
   if (requests.length === 0) refuse('validation', 400, 'At least one allocation is required');
   assertAllocationRequests(requests);
@@ -684,7 +798,9 @@ export async function allocatePayment(
         const payment = await lockPayment(tx, paymentId);
         await claimRequest(tx, requestId, paymentId, 'allocate');
         assertNotProviderPayment(payment);
-        const allocated = await allocateLocked(tx, payment, locked, requests, audit);
+        const allocated = await allocateLocked(tx, payment, locked, requests, audit, {
+          confirmOtherPayerInvoiceIds: options.confirmOtherPayerInvoiceIds ?? [],
+        });
         return { payment, ...allocated };
       });
       await writeLedgerAudit(audit, actor, log);
@@ -1105,12 +1221,14 @@ export async function allocateProviderPayment(
     const allocated = sumCents(await activeAllocations(tx, payment.id));
     const take = Math.min(owed, payment.amountCents - payment.refundedCents - allocated);
     if (take <= 0) continue;
+    // Provider money follows its sessions to the re-bill, whoever it now bills.
     await allocateLocked(
       tx,
       payment,
       locked,
       [{ invoiceId: invoice.id, amountCents: take }],
       audit,
+      { confirmOtherPayerInvoiceIds: [invoice.id] },
     );
     owed -= take;
   }

@@ -35,11 +35,15 @@ vi.mock('@/lib/api', () => {
   return { api: { patch: patchMock, get: getMock, delete: vi.fn() }, ApiError, getApiErrorCode };
 });
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => permission.canWrite,
-  useHasAllSiteAccess: () => permission.allSites,
-  useIsFleetUser: () => false,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: () => permission.canWrite,
+    useHasAllSiteAccess: () => permission.allSites,
+    useIsFleetUser: () => false,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'Europe/Berlin',

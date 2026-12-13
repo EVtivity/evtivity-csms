@@ -17,7 +17,12 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => false }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  // Read access to every page, no write.
+  const mocked = { useHasPermission: (p: string) => p.endsWith(':read') };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 const paginatedQuery = vi.hoisted(() =>
   vi.fn(() => ({
     data: [],

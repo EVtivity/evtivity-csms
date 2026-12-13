@@ -6,7 +6,7 @@ import {
   CONTINUOUS_LOAD_PERCENT_RANGE,
   continuousLoad,
   type ContinuousLoad,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 
 const PERCENT_HELP =
   'Continuous Load (%): the share of the breaker or fuse rating that may carry a continuous load such as EV charging, a whole number from 50 to 100. North America (NEC, CEC): 80, or 100 only for a breaker and panel listed for 100 percent continuous load. IEC countries (Europe, UK, Australia): 100 percent of the rated current, unless the installer sets a lower value for heat or grouped breakers. Null or omitted uses the default of the site country';

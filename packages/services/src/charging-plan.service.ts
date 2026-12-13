@@ -25,15 +25,18 @@ import {
 import type { ServiceLogger } from '@evtivity/lib';
 import { afterSitePlanWrite } from './departure-notice.service.js';
 import { planDepotCharging, withStationIssue } from '@evtivity/lib/charging-plan';
-import { computeHierarchicalAllocation, stationDemandLimitKw } from './load-management-rules.js';
+import {
+  computeHierarchicalAllocation,
+  stationDemandLimitKw,
+} from '@evtivity/load-rules/load-management-rules';
 import {
   type PlannedAllocationInput,
   type AllocationResult,
   type HierarchyNode,
   type StationPowerInfo,
-} from './load-management-model.js';
-import { limitSettlesOnReplies } from './load-limit-reservations.js';
-import { type AppliedAllocation } from './load-limit-records.js';
+} from '@evtivity/load-rules/load-management-model';
+import { limitSettlesOnReplies } from '@evtivity/load-rules/load-limit-reservations';
+import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 import {
   PROFILE_SETTLE_MS,
   evaluatePlanMeasurement,

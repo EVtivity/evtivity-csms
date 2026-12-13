@@ -31,7 +31,7 @@ vi.mock('node:fs/promises', () => ({
 }));
 
 // Mock the @evtivity/ocpp module for ActionRegistry
-vi.mock('@evtivity/ocpp', () => ({
+vi.mock('@evtivity/ocpp-protocol', () => ({
   ActionRegistry: {
     Reset: {
       validateRequest: vi.fn().mockReturnValue(true),

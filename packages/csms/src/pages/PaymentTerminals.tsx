@@ -26,11 +26,13 @@ import {
   type PaymentTerminal,
 } from '@/components/payment-terminals/payment-terminal-types';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { ApiError } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
+import { useCanPickSites } from '@/components/picker-lookups';
 
 /** The list filters kept in the URL. */
 const FILTER_KEYS = ['status', 'online', 'siteId'] as const;
@@ -89,6 +91,7 @@ function PaymentTerminalsList(): React.JSX.Element {
   const navigate = useNavigate();
   const timezone = useUserTimezone();
   const canWrite = useHasPermission('paymentTerminals:write');
+  const canPickSites = useCanPickSites();
   const { toast } = useToast();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -116,7 +119,9 @@ function PaymentTerminalsList(): React.JSX.Element {
     const params = { ...(filters as Record<string, string>), ...listSort.params };
     return Object.keys(params).length > 0 ? params : undefined;
   }, [filters, listSort.params]);
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: terminals,
     isLoading,
     isError,
@@ -125,19 +130,12 @@ function PaymentTerminalsList(): React.JSX.Element {
     totalPages,
     setPage,
     search,
-    setSearch: setListSearch,
+    setSearch,
   } = usePaginatedQuery<PaymentTerminal>(
     ['payment-terminals', 'list'],
     '/v1/payment-terminals',
     extraParams,
-    searchParams.get('search') ?? '',
-  );
-  const setSearch = useCallback(
-    (value: string) => {
-      setListSearch(value);
-      setFilters({ search: value });
-    },
-    [setListSearch, setFilters],
+    { search: listSearch },
   );
 
   const activeFilterCount = FILTER_KEYS.filter((key) => filters[key] != null).length;
@@ -171,6 +169,7 @@ function PaymentTerminalsList(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
+      resultCount={listTotal}
       placeholder={t('paymentTerminals.searchPlaceholder')}
       className="w-full"
     />
@@ -211,20 +210,22 @@ function PaymentTerminalsList(): React.JSX.Element {
           <option value="false">{t('paymentTerminals.offline')}</option>
         </Select>
       </FormField>
-      <FormField
-        id="field-payment-terminals-filters-site"
-        label={t('paymentTerminals.filters.site')}
-        as="custom"
-      >
-        <SiteCombobox
-          aria-label={t('paymentTerminals.filters.site')}
-          value={filters.siteId ?? ''}
-          placeholder={t('paymentTerminals.filters.allSites')}
-          onChange={(id) => {
-            setFilters({ siteId: id });
-          }}
-        />
-      </FormField>
+      {canPickSites && (
+        <FormField
+          id="field-payment-terminals-filters-site"
+          label={t('paymentTerminals.filters.site')}
+          as="custom"
+        >
+          <SiteCombobox
+            aria-label={t('paymentTerminals.filters.site')}
+            value={filters.siteId ?? ''}
+            placeholder={t('paymentTerminals.filters.allSites')}
+            onChange={(id) => {
+              setFilters({ siteId: id });
+            }}
+          />
+        </FormField>
+      )}
     </>
   );
 

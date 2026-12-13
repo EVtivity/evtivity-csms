@@ -50,6 +50,7 @@ import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { localAuthEntryListSort } from '../lib/sorts/local-auth-entry-list-sort.js';
 import { authorize } from '../middleware/rbac.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 const stationIdParams = z.object({
   stationId: ID_PARAMS.stationId.describe('Charging station ID'),
@@ -351,7 +352,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
   app.get(
     '/stations/:stationId/local-auth-list',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorize('stations:read', 'tokens:read')],
       schema: {
         tags: ['Local Auth List'],
         summary: 'List local auth list entries and version info',
@@ -447,7 +448,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
   app.get(
     '/stations/:stationId/local-auth-list/available-tokens',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorize('stations:read', 'tokens:read')],
       schema: {
         tags: ['Local Auth List'],
         summary: 'List active driver tokens not on this station local auth list',
@@ -501,7 +502,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
         conditions.push(notInArray(driverTokens.id, excludeIds));
       }
       if (query.search != null && query.search !== '') {
-        const searchPattern = `%${query.search}%`;
+        const searchPattern = containsPattern(query.search);
         const searchCondition = or(
           ilike(driverTokens.idToken, searchPattern),
           ilike(drivers.firstName, searchPattern),

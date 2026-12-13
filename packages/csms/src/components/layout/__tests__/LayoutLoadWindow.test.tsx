@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
@@ -12,6 +12,23 @@ vi.mock('react-i18next', () => ({
 
 import { LayoutLoadWindow, loadWindowStations } from '../LayoutLoadWindow';
 import type { LoadManagementStation } from '../site-layout-data';
+import { signInReadEverything, signOutTestViewer } from '@/__tests__/helpers/auth-state';
+
+// Read access to every page, so the links render as links.
+beforeEach(signInReadEverything);
+afterEach(signOutTestViewer);
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 
 const st = (id: string, stationId: string, over: Partial<LoadManagementStation> = {}) => ({
   id,

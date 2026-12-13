@@ -154,13 +154,30 @@ function PermissionGroupRow({
   disabled: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const searchPerm = group.permissions.find((p) => p.endsWith(':search'));
   const readPerm = group.permissions.find((p) => p.endsWith(':read'));
   const writePerm = group.permissions.find((p) => p.endsWith(':write'));
+  // Read and write imply search, which is then shown checked without being stored.
+  const searchImplied =
+    (readPerm != null && valueSet.has(readPerm)) || (writePerm != null && valueSet.has(writePerm));
 
   return (
     <div className="flex items-center gap-4 rounded-md border border-border p-2">
       <span className="text-sm font-medium min-w-28">{t(group.labelKey, group.resource)}</span>
       <div className="flex items-center gap-4 ml-auto">
+        {searchPerm != null && (
+          <CheckboxField
+            id={`perm-${searchPerm}`}
+            label={t('users.permissionSearch')}
+            labelClassName="text-xs"
+            rowClassName="gap-1.5"
+            checked={valueSet.has(searchPerm) || searchImplied}
+            onChange={(e) => {
+              onToggle(searchPerm, e.target.checked);
+            }}
+            disabled={disabled || searchImplied}
+          />
+        )}
         {readPerm != null && (
           <CheckboxField
             id={`perm-${readPerm}`}

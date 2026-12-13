@@ -8,6 +8,8 @@
     "pageNotFoundDescription": "Die gesuchte Seite existiert nicht oder wurde verschoben.",
     "allSiteAccessRequired": "Zugriff auf alle Standorte erforderlich",
     "allSiteAccessRequiredDescription": "Diese Seite umfasst alle Standorte. Nur Benutzer mit Zugriff auf alle Standorte können sie öffnen.",
+    "noAccess": "Kein Zugriff",
+    "noAccessDescription": "Ihre Rolle erlaubt es nicht, diese Seite zu öffnen. Wenden Sie sich an einen Administrator, wenn Sie Zugriff benötigen.",
     "backToHome": "Zurück zum Dashboard",
     "save": "Speichern",
     "saved": "Erfolgreich gespeichert",
@@ -129,7 +131,10 @@
     "unnamedUser": "Unbenannter Benutzer",
     "unnamedTemplate": "Unbenannte Vorlage",
     "unnamedReservation": "Unbenannte Reservierung",
-    "unnamedDriver": "Unbenannter Fahrer"
+    "unnamedDriver": "Unbenannter Fahrer",
+    "clearSearch": "Suche löschen",
+    "searchResultCount_one": "{{count}} Ergebnis",
+    "searchResultCount_other": "{{count}} Ergebnisse"
   },
   "status": {
     "online": "Online",
@@ -618,7 +623,7 @@
     "siteMapMarker": "{{name}} (Stationen: {{count}})",
     "customize": "Anpassen",
     "doneCustomizing": "Fertig",
-    "customizeHint": "Ziehen Sie ein Diagramm am Griff, um es zu verschieben, oder blenden Sie es aus. Die Kennzahlenkarten bleiben an ihrem Platz. Ihr Layout wird für Ihr Konto gespeichert.",
+    "customizeHint": "Ziehen Sie ein Element am Griff, um es zu verschieben, oder blenden Sie es aus. Auf dem Smartphone verschieben Sie es mit den Pfeiltasten. Die Kennzahlenkarten bleiben an ihrem Platz. Ihr Layout wird für Ihr Konto gespeichert.",
     "hiddenWidgets": "Ausgeblendet",
     "noHiddenWidgets": "Keine",
     "resetLayout": "Layout zurücksetzen",
@@ -627,6 +632,8 @@
     "showWidget": "{{name}} einblenden",
     "hideWidget": "{{name}} ausblenden",
     "moveWidget": "{{name}} verschieben",
+    "moveWidgetUp": "{{name}} nach oben verschieben",
+    "moveWidgetDown": "{{name}} nach unten verschieben",
     "layoutSaveFailed": "Das Dashboard-Layout konnte nicht gespeichert werden.",
     "dnd": {
       "instructions": "Drücken Sie Leertaste oder Eingabe, um eine Karte oder ein Diagramm aufzunehmen. Verschieben Sie es mit den Pfeiltasten, legen Sie es mit Leertaste oder Eingabe ab oder brechen Sie mit Escape ab.",
@@ -2542,6 +2549,7 @@
     "noPermissions": "Keine Berechtigungen zugewiesen.",
     "writeImpliesRead": "Schreibberechtigung schließt Lesezugriff ein.",
     "nameOnlyNotice": "Dieser Benutzer hat Berechtigungen, die Sie nicht haben. Sie können nur den Namen ändern.",
+    "permissionSearch": "Suchen",
     "permissionRead": "Lesen",
     "permissionWrite": "Schreiben",
     "permissionGroups": {
@@ -2785,6 +2793,10 @@
     "maxSlotsReached": "Bis zu {{max}} Ladestationen pro Sammelreservierung",
     "cancelFleetReservation": "Alle stornieren",
     "billingTab": "Abrechnung",
+    "billingTabs": {
+      "settings": "Abrechnungseinstellungen",
+      "invoices": "Rechnungen"
+    },
     "billing": {
       "description": "Laden auf Flottenrechnung: Mitglieder laden ohne Karte, und ihre Ladevorgänge werden dieser Flotte in Rechnung gestellt. Mitglieder mit Opt-out zahlen per Karte.",
       "chargeOnAccount": "Laden auf Flottenrechnung",
@@ -5650,6 +5662,9 @@
     "PAYMENT_REFUND_EXCEEDS_REMAINDER": "Die Erstattung ist höher als der verbleibende Betrag der Zahlung",
     "INVOICE_NOT_PAYABLE": "Diese Rechnung kann keine Zahlung annehmen",
     "PAYMENT_CURRENCY_MISMATCH": "Zahlung und Rechnung haben unterschiedliche Währungen",
+    "PAYMENT_CURRENCY_UNSUPPORTED": "Die Währung ist weder die Unternehmenswährung noch eine unterstützte Währung",
+    "PAYMENT_PAYER_MISMATCH": "Die Rechnung geht an einen anderen Zahler als die Zahlung. Bestätigen Sie die Zuordnung zu einem anderen Zahler",
+    "PAYMENT_REQUEST_ID_REUSED": "Die Anfrage-ID wurde bereits für eine andere Zahlung verwendet. Erfassen Sie die Zahlung neu",
     "PAYMENT_ALREADY_REVERSED": "Die Zahlung wurde bereits storniert",
     "PAYMENT_ALLOCATION_EXISTS": "Die Zahlung ist dieser Rechnung bereits zugeordnet",
     "PROVIDER_PAYMENT_LOCKED": "Eine von einem Zahlungsanbieter eingezogene Zahlung kann nicht von Hand zugeordnet, freigegeben, storniert oder erstattet werden",
@@ -7953,6 +7968,7 @@
     "insertLink": "Link einfügen",
     "linkUrl": "Link-URL",
     "linkUrlHelp": "Geben Sie die Webadresse ein, auf die der markierte Text verweist.",
+    "linkUrlScheme": "Geben Sie eine Adresse ein, die mit https://, http:// oder mailto: beginnt.",
     "textColor": "Textfarbe",
     "undo": "Rückgängig",
     "redo": "Wiederholen",
@@ -9871,6 +9887,8 @@
       "allocateTitle": "Rechnung zuordnen",
       "allocateDescription": "Ordnen Sie einen Teil der noch zuzuordnenden {{amount}} einer offenen Rechnung in {{currency}} zu.",
       "allocateSuccess": "Zahlung zugeordnet",
+      "confirmOtherPayer": "Einer Rechnung eines anderen Zahlers zuordnen",
+      "confirmOtherPayerHelp": "Die Rechnung geht an einen anderen Fahrer oder eine andere Flotte als den Zahler dieser Zahlung. Aktivieren Sie dies, um das Geld trotzdem zuzuordnen. Das Prüfprotokoll hält es fest.",
       "release": "Zuordnung freigeben",
       "releaseTitle": "Zuordnung freigeben",
       "releaseDescription": "Der freigegebene Betrag geht als zuzuordnendes Geld an diese Zahlung zurück, und die Rechnung schuldet ihn wieder.",

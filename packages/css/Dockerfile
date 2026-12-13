@@ -6,6 +6,8 @@ FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b02
 WORKDIR /real
 COPY package.json package-lock.json ./
 COPY packages/lib/package.json packages/lib/
+COPY packages/load-rules/package.json packages/load-rules/
+COPY packages/ocpp-protocol/package.json packages/ocpp-protocol/
 COPY packages/database/package.json packages/database/
 COPY packages/payments/package.json packages/payments/
 COPY packages/payment-terminals/package.json packages/payment-terminals/
@@ -42,6 +44,8 @@ FROM deps AS build
 COPY tsconfig.base.json tsconfig.json ./
 COPY scripts/build.mjs scripts/build.mjs
 COPY packages/lib/ packages/lib/
+COPY packages/load-rules/ packages/load-rules/
+COPY packages/ocpp-protocol/ packages/ocpp-protocol/
 COPY packages/database/ packages/database/
 COPY packages/ocpp/ packages/ocpp/
 COPY packages/v2g-exi/ packages/v2g-exi/

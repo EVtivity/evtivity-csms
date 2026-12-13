@@ -5,6 +5,17 @@
 // assigned, not only a first page of them.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -20,6 +31,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
 });
 
 import { CaseInfoSidebar } from '../CaseInfoSidebar';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+import { useAuth } from '@/lib/auth';
+
+// Every list permission, so the shared pickers render (they check the source list).
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 const CASE = {
   id: 'cas_1',

@@ -6,9 +6,9 @@
 // logs (it never reaches the cycle).
 
 import { describe, expect, it, vi } from 'vitest';
-import type { SiteLimitHealth } from '@evtivity/lib/station-limit-status';
+import type { SiteLimitHealth } from '@evtivity/load-rules/station-limit-status';
 import { storeHealthAfterSend } from '../load-management-health.js';
-import type { SiteLimitHealthAllocation } from '../load-limit-views.js';
+import type { SiteLimitHealthAllocation } from '@evtivity/load-rules/load-limit-views';
 
 const NOW = Date.UTC(2026, 11, 11, 12);
 

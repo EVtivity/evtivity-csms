@@ -21,6 +21,12 @@ const HEADER_LAYOUT: Record<ChartCardHeaderLayout, string> = {
   below: 'space-y-4',
 };
 
+/**
+ * A chart card fills the height of its grid cell (a stretched grid item is a
+ * definite height, so `h-full` resolves; anywhere else it is auto).
+ */
+export const CHART_CARD_CLASS = 'flex h-full flex-col';
+
 interface ChartCardProps {
   title: React.ReactNode;
   /** The help text behind the info icon beside the title. */
@@ -65,7 +71,7 @@ export const ChartCard = React.forwardRef<HTMLDivElement, ChartCardProps>(
       </CardTitle>
     );
     return (
-      <Card ref={ref} className={className} data-testid={testId}>
+      <Card ref={ref} className={cn(CHART_CARD_CLASS, className)} data-testid={testId}>
         <CardHeader className={cn(HEADER_LAYOUT[headerLayout])}>
           {description == null ? (
             heading
@@ -79,7 +85,8 @@ export const ChartCard = React.forwardRef<HTMLDivElement, ChartCardProps>(
         </CardHeader>
         <CardContent
           {...(contentVariant != null ? { variant: contentVariant } : {})}
-          className={contentClassName}
+          // The body takes the spare height, so a footer stays at the bottom.
+          className={cn('flex-1', contentClassName)}
         >
           {children}
         </CardContent>

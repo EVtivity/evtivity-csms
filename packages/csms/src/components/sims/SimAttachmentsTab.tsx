@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
@@ -66,9 +66,9 @@ function StationText({
   const { t } = useTranslation();
   if (stationId == null) return <>{t('sims.detail.attachments.paymentTerminal')}</>;
   return (
-    <Link to={`/stations/${stationId}`} className="text-link wrap-anywhere hover:underline">
+    <EntityLink to={`/stations/${stationId}`} className="text-link wrap-anywhere hover:underline">
       {stationOcppId ?? t('common.unnamedStation')}
-    </Link>
+    </EntityLink>
   );
 }
 

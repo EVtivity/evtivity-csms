@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
-import { phasesFromReadings } from '@evtivity/lib/ev-phases';
-import type { EvPhases } from '@evtivity/lib/ev-phases';
+import { phasesFromReadings } from '@evtivity/load-rules/ev-phases';
+import type { EvPhases } from '@evtivity/load-rules/ev-phases';
 
 /**
  * Stores the phases a reading showed on the matched session, else the active

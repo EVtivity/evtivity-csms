@@ -292,6 +292,7 @@ export const ERROR_CODES = {
   PAYMENT_ALREADY_REVERSED: 'PAYMENT_ALREADY_REVERSED',
   PAYMENT_CONFIG_NOT_FOUND: 'PAYMENT_CONFIG_NOT_FOUND',
   PAYMENT_CURRENCY_MISMATCH: 'PAYMENT_CURRENCY_MISMATCH',
+  PAYMENT_CURRENCY_UNSUPPORTED: 'PAYMENT_CURRENCY_UNSUPPORTED',
   PAYMENT_FAILED: 'PAYMENT_FAILED',
   PAYMENT_METHOD_IN_USE: 'PAYMENT_METHOD_IN_USE',
   PAYMENT_METHOD_NOT_FOUND: 'PAYMENT_METHOD_NOT_FOUND',
@@ -299,6 +300,7 @@ export const ERROR_CODES = {
   PAYMENT_NOT_CONFIGURED: 'PAYMENT_NOT_CONFIGURED',
   PAYMENT_NOT_FOUND: 'PAYMENT_NOT_FOUND',
   PAYMENT_OPERATION_PENDING: 'PAYMENT_OPERATION_PENDING',
+  PAYMENT_PAYER_MISMATCH: 'PAYMENT_PAYER_MISMATCH',
   PAYMENT_PREAUTH_FAILED: 'PAYMENT_PREAUTH_FAILED',
   PAYMENT_PROVIDER_CONNECTION_FAILED: 'PAYMENT_PROVIDER_CONNECTION_FAILED',
   PAYMENT_PROVIDER_NOT_CONFIGURED: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
@@ -306,6 +308,7 @@ export const ERROR_CODES = {
   PAYMENT_PROVIDER_UPGRADE_PENDING: 'PAYMENT_PROVIDER_UPGRADE_PENDING',
   PAYMENT_RECORD_NOT_RECOVERABLE: 'PAYMENT_RECORD_NOT_RECOVERABLE',
   PAYMENT_REFUND_EXCEEDS_REMAINDER: 'PAYMENT_REFUND_EXCEEDS_REMAINDER',
+  PAYMENT_REQUEST_ID_REUSED: 'PAYMENT_REQUEST_ID_REUSED',
   PAYMENT_SETUP_CHANGED: 'PAYMENT_SETUP_CHANGED',
   PAYMENT_TERMINAL_BUSY: 'PAYMENT_TERMINAL_BUSY',
   PAYMENT_TERMINAL_DEVICE_TAKEN: 'PAYMENT_TERMINAL_DEVICE_TAKEN',
@@ -782,6 +785,7 @@ export type ErrorCode =
   | 'PAYMENT_ALREADY_REVERSED'
   | 'PAYMENT_CONFIG_NOT_FOUND'
   | 'PAYMENT_CURRENCY_MISMATCH'
+  | 'PAYMENT_CURRENCY_UNSUPPORTED'
   | 'PAYMENT_FAILED'
   | 'PAYMENT_METHOD_IN_USE'
   | 'PAYMENT_METHOD_NOT_FOUND'
@@ -789,6 +793,7 @@ export type ErrorCode =
   | 'PAYMENT_NOT_CONFIGURED'
   | 'PAYMENT_NOT_FOUND'
   | 'PAYMENT_OPERATION_PENDING'
+  | 'PAYMENT_PAYER_MISMATCH'
   | 'PAYMENT_PREAUTH_FAILED'
   | 'PAYMENT_PROVIDER_CONNECTION_FAILED'
   | 'PAYMENT_PROVIDER_NOT_CONFIGURED'
@@ -796,6 +801,7 @@ export type ErrorCode =
   | 'PAYMENT_PROVIDER_UPGRADE_PENDING'
   | 'PAYMENT_RECORD_NOT_RECOVERABLE'
   | 'PAYMENT_REFUND_EXCEEDS_REMAINDER'
+  | 'PAYMENT_REQUEST_ID_REUSED'
   | 'PAYMENT_SETUP_CHANGED'
   | 'PAYMENT_TERMINAL_BUSY'
   | 'PAYMENT_TERMINAL_DEVICE_TAKEN'
@@ -1331,6 +1337,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PAYMENT_ALREADY_REVERSED: 'The payment was already reversed',
   PAYMENT_CONFIG_NOT_FOUND: 'No payment config for this site',
   PAYMENT_CURRENCY_MISMATCH: 'The payment and the invoice are in different currencies',
+  PAYMENT_CURRENCY_UNSUPPORTED:
+    'The currency is neither the company currency nor a supported currency',
   PAYMENT_FAILED: 'Payment failed',
   PAYMENT_METHOD_IN_USE: 'Payment method is in use by an active charging session',
   PAYMENT_METHOD_NOT_FOUND: 'Payment method not found',
@@ -1339,6 +1347,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PAYMENT_NOT_FOUND: 'No payment record for this session',
   PAYMENT_OPERATION_PENDING:
     "The payment has an operation waiting for the provider's confirmation. Try again later.",
+  PAYMENT_PAYER_MISMATCH:
+    'The invoice is billed to another payer than the payment. Confirm the allocation to another payer',
   PAYMENT_PREAUTH_FAILED: 'Payment authorization declined',
   PAYMENT_PROVIDER_CONNECTION_FAILED: 'Payment provider connection test failed',
   PAYMENT_PROVIDER_NOT_CONFIGURED: 'Payment provider is not configured',
@@ -1348,6 +1358,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'A process older than v0.1.38 is still connected. Finish the upgrade, then select Adyen.',
   PAYMENT_RECORD_NOT_RECOVERABLE: 'Payment record is not in a recoverable state',
   PAYMENT_REFUND_EXCEEDS_REMAINDER: 'The refund is more than the payment has left',
+  PAYMENT_REQUEST_ID_REUSED:
+    'The request ID was already used for another payment. Start a new payment',
   PAYMENT_SETUP_CHANGED:
     'The payment setup of this charger changed. The payment form was reloaded. Please pay again.',
   PAYMENT_TERMINAL_BUSY: 'The payment terminal already has a payment in progress',

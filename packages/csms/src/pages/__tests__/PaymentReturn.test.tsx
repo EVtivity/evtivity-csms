@@ -12,6 +12,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: { post: postMock } };
 });
 
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  // Read access to every page.
+  const mocked = { useHasPermission: (p: string) => p.endsWith(':read') };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>

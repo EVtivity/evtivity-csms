@@ -20,6 +20,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 
 interface LocationPublishInfo {
@@ -39,7 +40,9 @@ export function RoamingLocations(): React.JSX.Element {
   const { toast } = useToast();
   const canWrite = useHasPermission('roaming:write');
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: locations,
     page,
     totalPages,
@@ -49,7 +52,9 @@ export function RoamingLocations(): React.JSX.Element {
     isLoading,
     isError,
     refetch,
-  } = usePaginatedQuery<LocationPublishInfo>('ocpi-locations', '/v1/ocpi/locations');
+  } = usePaginatedQuery<LocationPublishInfo>('ocpi-locations', '/v1/ocpi/locations', undefined, {
+    search: listSearch,
+  });
 
   const toggleMutation = useMutation({
     mutationFn: (data: { siteId: string; isPublished: boolean }) =>
@@ -76,6 +81,7 @@ export function RoamingLocations(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('sites.searchPlaceholder')}
             className="w-full sm:max-w-sm"
           />

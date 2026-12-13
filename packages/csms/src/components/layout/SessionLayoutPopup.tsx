@@ -8,7 +8,7 @@
 // meter value event, so energy and cost follow live; the duration ticks here.
 
 import { forwardRef, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { buttonVariants } from '@/components/ui/button';
 import { AccountAvatar } from '@/components/AccountAvatar';
@@ -136,9 +136,9 @@ export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupP
             {formatDuration(session.startedAt, now)}
           </DescriptionItem>
           <DescriptionItem label={t('sites.layoutView.sessionStation')} align="end">
-            <Link to={`/stations/${stationId}`} className="text-link hover:underline">
+            <EntityLink to={`/stations/${stationId}`} className="text-link hover:underline">
               {stationLabel}
-            </Link>
+            </EntityLink>
           </DescriptionItem>
           {departure != null && (
             <>
@@ -196,19 +196,21 @@ export const SessionLayoutPopup = forwardRef<HTMLDivElement, SessionLayoutPopupP
           )}
         </DescriptionList>
         <div className="grid gap-2">
-          <Link
+          <EntityLink
+            fallback={null}
             to={`/sessions/${session.id}`}
             className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}
           >
             {t('sites.layoutView.openSession')}
-          </Link>
+          </EntityLink>
           {driver != null && (
-            <Link
+            <EntityLink
+              fallback={null}
               to={`/drivers/${driver.id}`}
               className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}
             >
               {t('sites.layoutView.openDriver')}
-            </Link>
+            </EntityLink>
           )}
         </div>
       </div>

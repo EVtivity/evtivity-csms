@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import type { PlanSessionRow } from '@evtivity/database';
-import type { StationPowerInfo } from '../load-management-model.js';
+import type { StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 
 const dbMock = vi.hoisted(() => ({
   getSitePlan: vi.fn(),

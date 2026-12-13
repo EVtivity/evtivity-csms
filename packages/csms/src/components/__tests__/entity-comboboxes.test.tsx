@@ -2,6 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -18,6 +29,11 @@ import { UserCombobox, userComboboxLabel } from '../user-combobox';
 import { PartnerCombobox } from '../partner-combobox';
 import { StationIdCombobox } from '../station-id-combobox';
 import { SiteMultiPicker } from '../site-multi-picker';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+import { useAuth } from '@/lib/auth';
+
+// Every list permission, so the shared pickers render (they check the source list).
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 function wrap(node: React.ReactNode): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -15,7 +15,16 @@ const { apiMock, perms, toastMock } = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: (p: string) => perms.has(p) }));
+vi.mock('@/lib/auth', () => ({
+  useHasPermission: (p: string) => perms.has(p),
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: [...perms, 'sites:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
+}));
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };

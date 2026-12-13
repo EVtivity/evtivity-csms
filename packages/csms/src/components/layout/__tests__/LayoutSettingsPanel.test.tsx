@@ -7,7 +7,12 @@ import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NO_POWER_EQUIPMENT, effectiveLayoutSettings } from '@evtivity/lib/site-layout';
 
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => false }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  // Read access to every page, no write.
+  const mocked = { useHasPermission: (p: string) => p.endsWith(':read') };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('react-i18next', () => ({
   Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
   initReactI18next: { type: '3rdParty', init: () => undefined },

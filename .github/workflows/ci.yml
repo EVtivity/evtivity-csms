@@ -24,8 +24,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --ignore-scripts && npm rebuild argon2
-      - run: node scripts/tsc.mjs -b
+      # A plain npm ci, as public installs run it: its prepare script (husky,
+      # then the TypeScript 7 build) fails this job when it fails.
+      - run: npm ci
       - run: npm run lint
 
   typecheck:
@@ -156,6 +157,22 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node scripts/build.mjs all
+
+  shared-packages:
+    name: Shared packages dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Builds @evtivity/ocpp-protocol and @evtivity/load-rules as the release
+      # publishes them to GitHub Packages and lists each package's files with
+      # npm pack --dry-run. No registry is contacted and nothing is published.
+      - run: node scripts/stage-shared-packages.mjs --dry-run
 
   wasm:
     name: EXI codec reproducible build

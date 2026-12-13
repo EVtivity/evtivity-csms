@@ -4,7 +4,7 @@
 import type { Queue } from 'bullmq';
 import { db, cronjobs } from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
-import { LOAD_MANAGEMENT_CYCLE_MS } from '@evtivity/services/load-management-model';
+import { LOAD_MANAGEMENT_CYCLE_MS } from '@evtivity/load-rules/load-management-model';
 
 const log = createLogger('cron-scheduler');
 

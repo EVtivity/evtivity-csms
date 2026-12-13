@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
@@ -183,9 +184,9 @@ function TerminalInfoPanel({ terminal, timezone }: DetailsTabProps): React.JSX.E
         </DescriptionItem>
         <DescriptionItem label={t('paymentTerminals.fields.site')}>
           {terminal.siteId != null ? (
-            <Link to={`/sites/${terminal.siteId}`} className="text-link hover:underline">
+            <EntityLink to={`/sites/${terminal.siteId}`} className="text-link hover:underline">
               {terminal.siteName ?? t('common.unnamedSite')}
-            </Link>
+            </EntityLink>
           ) : (
             na
           )}
@@ -319,9 +320,12 @@ function TerminalPairingPanel({
       {terminal.stationId != null ? (
         <DescriptionList>
           <DescriptionItem label={t('paymentTerminals.pairing.station')}>
-            <Link to={`/stations/${terminal.stationId}`} className="text-link hover:underline">
+            <EntityLink
+              to={`/stations/${terminal.stationId}`}
+              className="text-link hover:underline"
+            >
               {terminal.stationOcppId ?? t('common.unnamedStation')}
-            </Link>
+            </EntityLink>
           </DescriptionItem>
           <DescriptionItem label={t('paymentTerminals.pairing.connector')}>
             {terminal.evseNumber != null

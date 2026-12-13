@@ -24,6 +24,7 @@ import {
 import { ErrorState } from '@/components/ui/content-state';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
 
 export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React.JSX.Element {
   const { t } = useTranslation();
@@ -45,6 +46,8 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
   const formats = reportTypeFormats(offered, selectedType);
   const selectedFormat = formats.includes(format) ? format : (formats[0] ?? '');
   const typeFilters = reportTypeFilters(offered, selectedType);
+  const canPickSites = useCanPickSites();
+  const canPickStations = useCanPickStations();
   const takesSite = typeFilters.includes('siteId');
   const takesStation = typeFilters.includes('stationId');
 
@@ -189,31 +192,35 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
             </p>
           )}
 
-          {(takesSite || takesStation) && (
+          {(takesSite || takesStation) && (canPickSites || canPickStations) && (
             <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <FormField id="report-site" label={t('reports.site')}>
-                <SiteCombobox
-                  id="report-site"
-                  value={siteId}
-                  placeholder={t('common.all')}
-                  onChange={(id) => {
-                    setSiteId(id);
-                    setStationId('');
-                  }}
-                />
-              </FormField>
+              {canPickSites && (
+                <FormField id="report-site" label={t('reports.site')}>
+                  <SiteCombobox
+                    id="report-site"
+                    value={siteId}
+                    placeholder={t('common.all')}
+                    onChange={(id) => {
+                      setSiteId(id);
+                      setStationId('');
+                    }}
+                  />
+                </FormField>
+              )}
 
-              <FormField id="report-station" label={t('reports.station')}>
-                <StationIdCombobox
-                  id="report-station"
-                  value={stationId}
-                  siteId={siteId}
-                  placeholder={t('common.all')}
-                  onChange={(id) => {
-                    setStationId(id);
-                  }}
-                />
-              </FormField>
+              {canPickStations && (
+                <FormField id="report-station" label={t('reports.station')}>
+                  <StationIdCombobox
+                    id="report-station"
+                    value={stationId}
+                    siteId={siteId}
+                    placeholder={t('common.all')}
+                    onChange={(id) => {
+                      setStationId(id);
+                    }}
+                  />
+                </FormField>
+              )}
             </div>
           )}
 

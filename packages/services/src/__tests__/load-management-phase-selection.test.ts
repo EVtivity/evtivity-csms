@@ -11,13 +11,13 @@ import type {
   EvseSessionInfo,
   HierarchyNode,
   StationPowerInfo,
-} from '../load-management-model.js';
-import { computeEvseLimits } from '../load-management-rules.js';
+} from '@evtivity/load-rules/load-management-model';
+import { computeEvseLimits } from '@evtivity/load-rules/load-management-rules';
 import {
   appliedEvseLimit,
   buildEvseLimitProfile,
   parseAppliedEvseLimits,
-} from '../evse-limit-profiles.js';
+} from '@evtivity/load-rules/evse-limit-profiles';
 
 vi.mock('@evtivity/database', async () => {
   const { createFakeDb, fakeDatabaseModule } = await import('./helpers/fake-db.js');
@@ -26,7 +26,7 @@ vi.mock('@evtivity/database', async () => {
 });
 
 const { selectSessionPhases, PHASE_TO_USE_SETTLE_MS, siteEvseLimits } =
-  await import('../load-management-rules.js');
+  await import('@evtivity/load-rules/load-management-rules');
 const {
   emptyPhaseCapabilities,
   readPhaseCapability,
@@ -45,8 +45,8 @@ const {
   fixedPhaseLoad,
   stationMinKw,
   reduceAllocations,
-} = await import('../load-management-rules.js');
-const { withPhaseWeights } = await import('../load-management-rules.js');
+} = await import('@evtivity/load-rules/load-management-rules');
+const { withPhaseWeights } = await import('@evtivity/load-rules/load-management-rules');
 
 const NOW = Date.parse('2026-11-24T10:00:00Z');
 

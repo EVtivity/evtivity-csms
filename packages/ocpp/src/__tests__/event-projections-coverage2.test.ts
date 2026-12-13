@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, type Mock } from 'vitest';
 import type { EventBus, DomainEvent, PubSubClient } from '@evtivity/lib';
 import { isDcConnector } from '@evtivity/lib/connector-power';
-import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 
 // SQL mock: records every tagged-template call (strings + interpolated values)
 // and returns configurable results per call index. `count` is derived so

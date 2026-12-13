@@ -23,6 +23,12 @@
     },
     {
       "path": "../services"
+    },
+    {
+      "path": "../ocpp-protocol"
+    },
+    {
+      "path": "../load-rules"
     }
   ]
 }

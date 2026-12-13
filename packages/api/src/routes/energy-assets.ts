@@ -27,7 +27,7 @@ import { getSitePowerStatus } from '@evtivity/services/load-management-site-stat
 import {
   type EnergyAssetNodeSupply,
   type HierarchyNode,
-} from '@evtivity/services/load-management-model';
+} from '@evtivity/load-rules/load-management-model';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, arrayResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';

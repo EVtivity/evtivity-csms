@@ -25,7 +25,7 @@ import {
 } from '../charging-plan.service.js';
 import { plannedSessionDrawKw } from '../charging-plan-input.js';
 import { type StoredPlanEntry } from '../charging-plan-stored.js';
-import type { StationPowerInfo } from '../load-management-model.js';
+import type { StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 import type { PlanSessionRow } from '@evtivity/database';
 
 const SLOT = 15 * 60_000;

@@ -83,36 +83,82 @@ function exportsDist(pkg: string): boolean {
 
 interface Stage {
   copiedSources: Set<string>;
+  copiedScripts: string[];
   tscTargets: string[];
   missingBeforeTsc: string[];
+  missingScripts: string[];
   entry: string | null;
 }
 
-// Last stage of a Dockerfile: the source COPY lines, the tsc -b targets, and the CMD entry package.
+// Repo scripts (`scripts/...mjs` and their `.d.mts`) a project's sources and tests import:
+// `tsc -b` type-checks the tests too, so the image needs them.
+function importedScripts(pkg: string): string[] {
+  const out = new Set<string>();
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) {
+        if (entry !== 'node_modules' && entry !== 'dist') walk(path);
+      } else if (/\.tsx?$/.test(entry)) {
+        for (const m of readFileSync(path, 'utf8').matchAll(
+          /(?:from\s+|import\(\s*)'(?:\.\.\/)+(scripts\/[^']+)\.mjs'/g,
+        )) {
+          if (m[1] != null) out.add(m[1]);
+        }
+      }
+    }
+  };
+  const src = join(PACKAGES, pkg, 'src');
+  if (existsSync(src)) walk(src);
+  return [...out].flatMap((s) => [`${s}.mjs`, `${s}.d.mts`]);
+}
+
+function scriptCopied(copied: readonly string[], file: string): boolean {
+  return copied.some((c) => (c.endsWith('/') ? file.startsWith(c) : c === file));
+}
+
+// A Dockerfile's stages: what every stage's tsc -b misses, and the last stage's source COPY lines,
+// tsc -b targets and CMD entry package.
 function parseLastStage(text: string): Stage {
   const stage: Stage = {
     copiedSources: new Set(),
+    copiedScripts: [],
     tscTargets: [],
     missingBeforeTsc: [],
+    missingScripts: [],
     entry: null,
   };
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (/^FROM\s/i.test(line)) {
+      // A new stage starts with nothing copied; what an earlier stage missed stays missing.
       stage.copiedSources = new Set();
+      stage.copiedScripts = [];
       stage.tscTargets = [];
-      stage.missingBeforeTsc = [];
       stage.entry = null;
       continue;
     }
+    const scripts = /^COPY\s+(?!--from)((?:scripts\/\S*\s+)+)\S+$/.exec(line);
+    if (scripts?.[1] != null) stage.copiedScripts.push(...scripts[1].trim().split(/\s+/));
     const copy = /^COPY\s+(?:--from=\S+\s+)?packages\/([a-z0-9-]+)\/\s/.exec(line);
     if (copy?.[1] != null) stage.copiedSources.add(copy[1]);
     const tsc = /^RUN\s+node scripts\/tsc\.mjs -b(?:\s+--force)?\s+(.+)$/.exec(line);
-    if (tsc?.[1] != null) {
-      const targets = [...tsc[1].matchAll(/packages\/([a-z0-9-]+)/g)].map((m) => m[1] ?? '');
+    // A workspace build script runs `tsc -b` on its package first.
+    const build = /^RUN\s.*npm run build --workspace=packages\/([a-z0-9-]+)/.exec(line);
+    const targets =
+      tsc?.[1] != null
+        ? [...tsc[1].matchAll(/packages\/([a-z0-9-]+)/g)].map((m) => m[1] ?? '')
+        : build?.[1] != null
+          ? [build[1]]
+          : [];
+    if (targets.length > 0) {
       stage.tscTargets.push(...targets);
       for (const pkg of closure(targets, tsReferences)) {
         if (!stage.copiedSources.has(pkg)) stage.missingBeforeTsc.push(pkg);
+        for (const file of importedScripts(pkg)) {
+          if (!scriptCopied(stage.copiedScripts, file))
+            stage.missingScripts.push(`${pkg}: ${file}`);
+        }
       }
     }
     const cmd = /^CMD\s.*packages\/([a-z0-9-]+)\/src\//.exec(line);
@@ -135,6 +181,11 @@ describe('Dockerfiles and the workspace graph', () => {
   it.each(dockerfiles)('%s copies every project its tsc -b targets reference', (rel) => {
     const stage = parseLastStage(readFileSync(join(ROOT, rel), 'utf8'));
     expect(stage.missingBeforeTsc).toEqual([]);
+  });
+
+  it.each(dockerfiles)('%s copies every repo script the projects it type-checks import', (rel) => {
+    const stage = parseLastStage(readFileSync(join(ROOT, rel), 'utf8'));
+    expect(stage.missingScripts).toEqual([]);
   });
 
   it.each(dockerfiles.filter((rel) => rel.endsWith('.dev')))(

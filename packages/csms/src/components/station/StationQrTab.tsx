@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Trans, useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { QrCodeCard } from '@/components/QrCodeCard';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -79,7 +80,7 @@ export function StationQrTab({
                   i18nKey="stations.qrCodesHardwareNote"
                   components={{
                     configTab: (
-                      <Link
+                      <EntityLink
                         to={`/stations/${stationId}?tab=configurations`}
                         className="font-medium underline"
                       />

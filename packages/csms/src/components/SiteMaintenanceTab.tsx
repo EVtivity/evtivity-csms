@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { SearchInput } from '@/components/search-input';
 import { Select } from '@/components/ui/select';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
@@ -1215,13 +1216,11 @@ function MaintenanceStationFilterToolbar({
   const placeholder = searchPlaceholder ?? t('maintenance.searchStations');
   return (
     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
-      <Input
-        placeholder={placeholder}
+      <SearchInput
         value={search}
-        onChange={(e) => {
-          onSearchChange(e.target.value);
-        }}
-        aria-label={placeholder}
+        onDebouncedChange={onSearchChange}
+        placeholder={placeholder}
+        className="w-full"
       />
       <Select
         className="w-auto"

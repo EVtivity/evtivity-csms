@@ -19,6 +19,13 @@ import {
   type InvoiceReportRow,
 } from '../report-generators/invoices-report.js';
 
+/** The named worksheet of a loaded workbook; exceljs answers undefined for a missing one. */
+function worksheet(book: ExcelJS.Workbook, name: string): ExcelJS.Worksheet {
+  const sheet = book.getWorksheet(name);
+  if (sheet == null) throw new Error(`worksheet ${name} missing`);
+  return sheet;
+}
+
 const FULL = { driverData: true, money: true };
 
 function row(overrides: Partial<InvoiceReportRow> = {}): InvoiceReportRow {
@@ -153,7 +160,7 @@ describe('generateInvoicesReport', () => {
     expect(fileName).toMatch(/^invoices-\d+\.xlsx$/);
     const book = new ExcelJS.Workbook();
     await book.xlsx.load(new Uint8Array(data).buffer);
-    const sheet = book.getWorksheet('Rechnungen');
+    const sheet = worksheet(book, 'Rechnungen');
     expect(sheet.getRow(1).getCell(1).value).toBe('Nummer');
     expect(sheet.getRow(2).getCell(13).value).toBe(100);
   });

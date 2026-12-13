@@ -17,6 +17,7 @@ import {
   generateValidatorFile,
   generateAjvSetupFile,
   generateAjvFitSetupFile,
+  generateMultipleOfFile,
 } from './generators/validator-generator.js';
 import { generateRegistryFile } from './generators/registry-generator.js';
 import { generateHandlerFile } from './generators/handler-stub-generator.js';
@@ -112,6 +113,7 @@ function runWithVersion(version: string): void {
 
   console.log('Generating validators...');
   const fit = config.fitFunctions;
+  writeFile(path.join(validatorsDir, '_multiple-of.ts'), generateMultipleOfFile());
   writeFile(path.join(validatorsDir, '_ajv.ts'), generateAjvSetupFile());
   if (fit) {
     writeFile(path.join(validatorsDir, '_ajv-fit.ts'), generateAjvFitSetupFile());

@@ -3,8 +3,13 @@
 
 import { sql, type SQL } from 'drizzle-orm';
 import { db, toDate } from '@evtivity/database';
-import { maskStationCredentials } from '@evtivity/lib/secret-config';
+import { maskStationCredentials } from '@evtivity/ocpp-protocol/secret-config';
 import { visibleActionCondition } from './ocpp-log-visibility.js';
+import {
+  NO_OCPP_REDACTION,
+  redactOcppPayload,
+  type OcppPayloadRedaction,
+} from './ocpp-log-redaction.js';
 
 /**
  * A station's OCPP message log: the messages exchanged (`processed`) and the
@@ -41,6 +46,8 @@ export interface StationMessageLogQuery {
    * rows, the total and the action list.
    */
   hiddenActions?: readonly string[] | undefined;
+  /** Card identifiers and costs the reader may not see (`ocppPayloadRedaction`). */
+  redaction?: OcppPayloadRedaction | undefined;
 }
 
 export interface StationMessageLogPage {
@@ -92,6 +99,7 @@ export async function listStationMessageLog(
   const offset = (query.page - 1) * query.limit;
   const since = query.since ?? null;
   const hidden = query.hiddenActions ?? [];
+  const redaction = query.redaction ?? NO_OCPP_REDACTION;
 
   const logConditions = [sql`l.station_id = ${stationDbId}`];
   if (action != null) logConditions.push(sql`l.action = ${action}`);
@@ -179,7 +187,7 @@ export async function listStationMessageLog(
       action: r.action,
       // A queued command keeps its real file transfer URL until it is sent
       // (the station needs it); the log shows it with the password masked.
-      payload: maskStationCredentials(r.payload),
+      payload: redactOcppPayload(maskStationCredentials(r.payload), r.action, redaction),
       errorCode: r.error_code,
       errorDescription: r.error_description,
       createdAt: toDate(r.created_at),

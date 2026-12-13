@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
@@ -58,6 +59,7 @@ export function StationPaymentTerminalsCard({
 function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
@@ -161,11 +163,17 @@ function StationPaymentTerminalsPanel({ stationId }: { stationId: string }): Rea
             {data?.map((terminal) => (
               <TableRow
                 key={terminal.id}
-                className="cursor-pointer"
+                className={
+                  canOpen(`/payment-terminals/${terminal.id}`) ? 'cursor-pointer' : undefined
+                }
                 data-testid={`station-terminal-row-${terminal.id}`}
-                onClick={() => {
-                  void navigate(`/payment-terminals/${terminal.id}`);
-                }}
+                onClick={
+                  canOpen(`/payment-terminals/${terminal.id}`)
+                    ? () => {
+                        void navigate(`/payment-terminals/${terminal.id}`);
+                      }
+                    : undefined
+                }
               >
                 <TableCell className="font-medium text-link" data-testid="row-click-target">
                   {terminalName(terminal, t)}

@@ -28,6 +28,7 @@ import { formatCo2, formatEnergy, formatNumber, uiLocale } from '@/lib/formattin
 import { CHART_COLORS, getGridColor, phoneAxisResponsive } from '@/lib/chart-theme';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { useCanPickSites } from '@/components/picker-lookups';
 
 interface SustainabilityReportData {
   cumulativeTotal: {
@@ -54,6 +55,7 @@ interface SustainabilityReportData {
 export function SustainabilityTab(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const isDark = useAuth((s) => s.theme) === 'dark';
+  const canPickSites = useCanPickSites();
 
   const today = new Date();
   const thirtyDaysAgo = new Date();
@@ -171,32 +173,34 @@ export function SustainabilityTab(): React.JSX.Element {
           <div className="ml-auto">
             <ExportButton label={t('sustainability.exportCsv')} onClick={handleExportCsv} />
           </div>
-          <ListFilterBar
-            layout="inline"
-            filters={
-              <SiteCombobox
-                aria-label={t('common.filterBySite')}
-                value={siteId}
-                placeholder={t('sessions.allSites')}
-                onChange={(id) => {
-                  setSiteId(id);
-                }}
-                className="w-64"
-              />
-            }
-            phoneFilters={
-              <SiteCombobox
-                aria-label={t('common.filterBySite')}
-                value={siteId}
-                placeholder={t('sessions.allSites')}
-                onChange={(id) => {
-                  setSiteId(id);
-                }}
-                className="w-full"
-              />
-            }
-            activeCount={siteId ? 1 : 0}
-          />
+          {canPickSites && (
+            <ListFilterBar
+              layout="inline"
+              filters={
+                <SiteCombobox
+                  aria-label={t('common.filterBySite')}
+                  value={siteId}
+                  placeholder={t('sessions.allSites')}
+                  onChange={(id) => {
+                    setSiteId(id);
+                  }}
+                  className="w-64"
+                />
+              }
+              phoneFilters={
+                <SiteCombobox
+                  aria-label={t('common.filterBySite')}
+                  value={siteId}
+                  placeholder={t('sessions.allSites')}
+                  onChange={(id) => {
+                    setSiteId(id);
+                  }}
+                  className="w-full"
+                />
+              }
+              activeCount={siteId ? 1 : 0}
+            />
+          )}
         </CardContent>
       </Card>
 

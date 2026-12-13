@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Leaf, AlertTriangle } from 'lucide-react';
 import { CopyableId } from '@/components/copyable-id';
@@ -154,24 +154,24 @@ export function SessionDetailsTab({
       <TabPanel title={t('common.details')}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Row label={t('sessions.station')}>
-            <Link
+            <EntityLink
               to={`/stations/${session.stationId}`}
               className="text-link hover:underline"
               data-testid="session-charging-point"
             >
               {chargingPointPath(session) || t('common.na')}
-            </Link>
+            </EntityLink>
           </Row>
           <Row label={t('sessions.driver')}>
             {session.freeVend === true ? (
               <span className="text-muted-foreground">{t('sessions.freeVend')}</span>
             ) : session.driverName != null ? (
-              <Link
+              <EntityLink
                 to={`/drivers/${session.driverId ?? ''}`}
                 className="text-link hover:underline block"
               >
                 {session.driverName}
-              </Link>
+              </EntityLink>
             ) : (
               t('common.na')
             )}
@@ -223,9 +223,9 @@ export function SessionDetailsTab({
           </Row>
           {session.token != null && (
             <Row label={t('sessions.token')}>
-              <Link to={`/tokens/${session.token.id}`} className="text-link hover:underline">
+              <EntityLink to={`/tokens/${session.token.id}`} className="text-link hover:underline">
                 {session.token.idToken}
-              </Link>{' '}
+              </EntityLink>{' '}
               <span className="ml-1 text-muted-foreground">{session.token.tokenType}</span>
             </Row>
           )}
@@ -245,14 +245,14 @@ export function SessionDetailsTab({
           <Row label={t('sessions.stoppedReason')}>{session.stoppedReason ?? t('common.na')}</Row>
           {session.reservationId != null && (
             <Row label={t('sessions.reservation')}>
-              <Link
+              <EntityLink
                 to={`/reservations/${session.reservationId}`}
                 className="text-link hover:underline"
               >
                 {session.reservationNumber != null
                   ? `#${String(session.reservationNumber)}`
                   : t('sessions.reservation')}
-              </Link>
+              </EntityLink>
             </Row>
           )}
         </div>

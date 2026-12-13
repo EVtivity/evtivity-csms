@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "sourceMap": false,
+    "outDir": "dist-publish"
+  },
+  "exclude": ["src/**/__tests__/**"]
+}

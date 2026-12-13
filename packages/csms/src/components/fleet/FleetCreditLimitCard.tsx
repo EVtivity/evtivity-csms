@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
@@ -40,6 +41,8 @@ export interface FleetCreditLimitCardProps {
 }
 
 const LEVEL_VARIANT = { ok: 'success', warning: 'warning', reached: 'destructive' } as const;
+/** The credit used bar: the level's tone (the bar is hidden while no limit is set). */
+const PROGRESS_VARIANT = { ok: 'default', warning: 'warning', reached: 'destructive' } as const;
 const LEVEL_LABEL = {
   ok: 'fleets.creditLimit.levelOk',
   warning: 'fleets.creditLimit.levelWarning',
@@ -207,23 +210,30 @@ export function FleetCreditLimitCard({ fleetId }: FleetCreditLimitCardProps): Re
           <DescriptionItem label={t('fleets.creditLimit.warningPercent')}>
             {data.warningPercent}
           </DescriptionItem>
-          <DescriptionItem label={t('fleets.creditLimit.exposure')}>
-            {formatCents(data.exposure.totalCents, currency)}
+          <DescriptionItem
+            label={t('fleets.creditLimit.exposure')}
+            valueClassName="space-y-2"
+            valueTestId="fleet-credit-exposure"
+          >
+            <span className="block">{formatCents(data.exposure.totalCents, currency)}</span>
+            {data.creditLimitCents != null && data.creditLimitCents > 0 && (
+              <Progress
+                value={(data.exposure.totalCents / data.creditLimitCents) * 100}
+                variant={PROGRESS_VARIANT[data.level ?? 'ok']}
+                aria-hidden="true"
+                data-testid="fleet-credit-used"
+              />
+            )}
           </DescriptionItem>
-          <div className="space-y-1">
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">{t('fleets.creditLimit.unbilled')}</span>
-              <span>{formatCents(data.exposure.unbilledCents, currency)}</span>
-            </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">{t('fleets.creditLimit.invoiced')}</span>
-              <span>{formatCents(data.exposure.invoicedCents, currency)}</span>
-            </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-muted-foreground">{t('fleets.creditLimit.running')}</span>
-              <span>{formatCents(data.exposure.runningCents, currency)}</span>
-            </div>
-          </div>
+          <DescriptionItem label={t('fleets.creditLimit.unbilled')}>
+            {formatCents(data.exposure.unbilledCents, currency)}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.creditLimit.invoiced')}>
+            {formatCents(data.exposure.invoicedCents, currency)}
+          </DescriptionItem>
+          <DescriptionItem label={t('fleets.creditLimit.running')}>
+            {formatCents(data.exposure.runningCents, currency)}
+          </DescriptionItem>
         </DescriptionList>
       )}
     </TabPanel>

@@ -11,8 +11,8 @@ import {
   chargingRateUnitFor,
   hasKnownAcEvse,
   supportedRateUnits,
-} from '@evtivity/services/load-management-rate-units';
-import { circuitPhaseShare } from '@evtivity/services/load-management-rules';
+} from '@evtivity/load-rules/load-management-rate-units';
+import { circuitPhaseShare } from '@evtivity/load-rules/load-management-rules';
 import {
   alignSessionPhases,
   evseSessions,
@@ -20,7 +20,7 @@ import {
   stationMaxPowerKw,
   unitEvsesOf,
 } from '@evtivity/services/load-management-site-status';
-import { loadManagementProfileId } from '@evtivity/services/load-management-profiles';
+import { loadManagementProfileId } from '@evtivity/load-rules/load-management-profiles';
 import {
   foreignProfileUnbinds,
   ownDefaultProfileIds,
@@ -28,14 +28,14 @@ import {
 import {
   type HierarchyNode,
   type StationPowerInfo,
-} from '@evtivity/services/load-management-model';
+} from '@evtivity/load-rules/load-management-model';
 import {
   continuousRating,
   NEC_CONTINUOUS_LOAD_PERCENT,
   circuitConductorPhases,
   effectiveCircuitVoltageV,
-} from '@evtivity/lib/load-allocation';
-import type { PhaseRotation } from '@evtivity/lib/phase-rotation';
+} from '@evtivity/load-rules/load-allocation';
+import type { PhaseRotation } from '@evtivity/load-rules/phase-rotation';
 import { PHASE_VOLTAGE_V, actualDraws, type ModelStation, type Phase } from './station-physics.js';
 
 export interface SiteSpec {

@@ -5,7 +5,7 @@ import {
   clearRemovesLoadManagementProfile,
   clearRemovesDefaultProfiles,
   loadManagementProfileId,
-} from '@evtivity/services/load-management-profiles';
+} from '@evtivity/load-rules/load-management-profiles';
 import { LOAD_MANAGEMENT_CUT_CONFIRM_MS } from '@evtivity/services/load-management-send';
 import { chargingProfileClearCriteria } from '@evtivity/lib';
 import { applyClear, applyProfile, type ModelStation } from './station-physics.js';

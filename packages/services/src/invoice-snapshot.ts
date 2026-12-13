@@ -42,7 +42,7 @@ import {
   INVOICE_EINVOICE_DEFAULT_FORMAT_KEY,
   einvoiceDefaultFormat,
 } from '@evtivity/lib/einvoice-countries';
-import { toIso3166Alpha2 } from '@evtivity/lib/country';
+import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import type { EInvoiceFormat } from '@evtivity/lib/einvoice-countries';
 import type { InvoiceNumberFormat } from '@evtivity/lib/invoice-template-document';
 import type { InvoiceLanguage } from './invoice-labels.js';

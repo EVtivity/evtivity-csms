@@ -11,8 +11,8 @@ import {
   type OcppCommandVersion,
   type OcppRequestSchema,
 } from '@evtivity/lib/ocpp-command-schema';
-import { ActionRegistry } from '../generated/v2_1/registry.js';
-import { ActionRegistry as ActionRegistry16 } from '../generated/v1_6/registry.js';
+import { ActionRegistry } from '@evtivity/ocpp-protocol/generated/v2_1/registry';
+import { ActionRegistry as ActionRegistry16 } from '@evtivity/ocpp-protocol/generated/v1_6/registry';
 
 // The CSMS Advanced Command form starts from the stub of the command's schema
 // (GET /v1/ocpp/commands/:version/:action/schema). Check it for every action.

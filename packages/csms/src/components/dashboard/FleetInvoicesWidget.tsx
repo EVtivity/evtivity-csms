@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
-import { CardFooter, CardList, CardListLink } from '@/components/ui/card';
+import { CardFooter, CardList, CardListItem, CardListLink } from '@/components/ui/card';
+import { EntityLink } from '@/components/entity-link';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { ChartBody, type QueryState } from '@/components/charts/ChartBody';
 import { formatCents } from '@/lib/formatting';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
@@ -29,18 +30,20 @@ export function FleetInvoicesWidget({
 }: FleetInvoicesWidgetProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
+  const canOpen = useCanOpenPath();
   return (
     <ChartCard
       footer={
         viewAllTo != null && (
           <CardFooter variant="divided">
-            <Link
+            <EntityLink
+              fallback={null}
               to={viewAllTo}
               className={buttonVariants({ variant: 'link', size: 'xs' })}
               data-testid="fleet-invoices-view-all"
             >
               {t('dashboard.fleet.viewAllInvoices')}
-            </Link>
+            </EntityLink>
           </CardFooter>
         )
       }
@@ -55,27 +58,38 @@ export function FleetInvoicesWidget({
         emptyText={t('dashboard.fleet.noInvoices')}
       >
         <CardList>
-          {invoices.map((invoice) => (
-            <CardListLink key={invoice.id} to={`/invoices/${invoice.id}`}>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{invoice.invoiceNumber}</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {invoice.fleetName}
-                  {invoice.issuedAt != null && ` · ${formatDate(invoice.issuedAt, timezone)}`}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <span className="text-sm tabular-nums">
-                  {formatCents(invoice.totalCents, invoice.currency)}
-                </span>
-                <Badge variant={invoice.kind === 'credit_note' ? 'info' : 'secondary'}>
-                  {invoice.kind === 'credit_note'
-                    ? t('dashboard.fleet.creditNote')
-                    : t(`invoices.status.${invoice.status}`, invoice.status)}
-                </Badge>
-              </div>
-            </CardListLink>
-          ))}
+          {invoices.map((invoice) => {
+            const to = `/invoices/${invoice.id}`;
+            const row = (
+              <>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{invoice.invoiceNumber}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {invoice.fleetName}
+                    {invoice.issuedAt != null && ` · ${formatDate(invoice.issuedAt, timezone)}`}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span className="text-sm tabular-nums">
+                    {formatCents(invoice.totalCents, invoice.currency)}
+                  </span>
+                  <Badge variant={invoice.kind === 'credit_note' ? 'info' : 'secondary'}>
+                    {invoice.kind === 'credit_note'
+                      ? t('dashboard.fleet.creditNote')
+                      : t(`invoices.status.${invoice.status}`, invoice.status)}
+                  </Badge>
+                </div>
+              </>
+            );
+            // A row opens the invoice only for a viewer the invoice page admits.
+            return canOpen(to) ? (
+              <CardListLink key={invoice.id} to={to}>
+                {row}
+              </CardListLink>
+            ) : (
+              <CardListItem key={invoice.id}>{row}</CardListItem>
+            );
+          })}
         </CardList>
       </ChartBody>
     </ChartCard>

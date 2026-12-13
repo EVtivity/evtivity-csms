@@ -33,7 +33,11 @@ vi.mock('@/lib/timezone', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/timezone')>();
   return { ...actual, useUserTimezone: () => 'UTC' };
 });
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { Audit } from '@/pages/Audit';
 

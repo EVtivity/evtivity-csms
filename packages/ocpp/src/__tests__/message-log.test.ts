@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { DomainEvent, EventBus } from '@evtivity/lib';
-import { REDACTED } from '@evtivity/lib/secret-config';
+import { REDACTED } from '@evtivity/ocpp-protocol/secret-config';
 import {
   MESSAGE_LOG_EVENT,
   MESSAGE_LOG_MAX_ERROR_TEXT_LENGTH,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { EditButton } from '@/components/edit-button';
@@ -454,13 +454,13 @@ export function SiteDetailsTab({
               </DescriptionItem>
             )}
             <DescriptionItem label={t('sites.layout')}>
-              <Link
+              <EntityLink
                 to={`/sites/${siteId}?tab=layout`}
                 className="text-link underline-offset-4 hover:underline"
                 data-testid="site-layout-summary"
               >
                 {layoutSummary(t, layout)}
-              </Link>
+              </EntityLink>
             </DescriptionItem>
             <DescriptionItem label={t('common.created')}>
               {formatDateTime(site.createdAt, site.timezone)}

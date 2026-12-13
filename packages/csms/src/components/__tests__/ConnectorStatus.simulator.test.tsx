@@ -24,7 +24,11 @@ vi.mock('@/lib/api', () => {
   return { api: { get: vi.fn(), post: postMock, patch: vi.fn(), delete: vi.fn() }, ApiError };
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => true };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/ocpp-command-access', () => ({ useCanSendOcppCommand: () => () => true }));
 
 import { ApiError } from '@/lib/api';

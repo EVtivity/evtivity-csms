@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { DataTransfer } from '../../generated/v1_6/types/messages/DataTransfer.js';
+import type { DataTransfer } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/DataTransfer';
 import { PNC16_VENDOR_ID } from '@evtivity/lib';
 import { handlePnc16DataTransfer } from './iso15118-pnc.handler.js';
 

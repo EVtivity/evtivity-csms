@@ -10,7 +10,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { Map as MapIcon } from 'lucide-react';
 import { ResetButton } from '@/components/reset-button';
 import { buttonVariants } from '@/components/ui/button';
@@ -138,13 +138,14 @@ export function SiteLayoutWidget({
           }}
         />
       )}
-      <Link
+      <EntityLink
+        fallback={null}
         to={`/sites/${encodeURIComponent(siteId)}?tab=layout`}
         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'col-start-2')}
       >
         <MapIcon className="h-4 w-4" />
         {t('dashboard.siteLayout.openLayout')}
-      </Link>
+      </EntityLink>
     </div>
   );
 

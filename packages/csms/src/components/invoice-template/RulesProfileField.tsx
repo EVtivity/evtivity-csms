@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { toIso3166Alpha2 } from '@evtivity/lib/country';
+import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { INVOICE_RULES_CHOICES } from '@evtivity/lib/invoice-rules';
 import type { InvoiceRulesChoice } from '@evtivity/lib/invoice-rules';
 import type { InvoiceTemplateDocument } from '@evtivity/lib/invoice-template-document';

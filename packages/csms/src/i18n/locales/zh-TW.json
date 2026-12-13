@@ -8,6 +8,8 @@
     "pageNotFoundDescription": "您造訪的頁面不存在或已被移動。",
     "allSiteAccessRequired": "需要所有充電站的存取權限",
     "allSiteAccessRequiredDescription": "此頁面涵蓋所有充電站。只有可以存取所有充電站的使用者才能開啟。",
+    "noAccess": "無存取權限",
+    "noAccessDescription": "您的角色無權開啟此頁面。如需存取，請聯絡管理員。",
     "backToHome": "返回儀表板",
     "save": "儲存",
     "saved": "儲存成功",
@@ -129,7 +131,9 @@
     "unnamedUser": "未命名使用者",
     "unnamedTemplate": "未命名範本",
     "unnamedReservation": "未命名預約",
-    "unnamedDriver": "未命名駕駛員"
+    "unnamedDriver": "未命名駕駛員",
+    "clearSearch": "清除搜尋",
+    "searchResultCount_other": "{{count}} 筆結果"
   },
   "status": {
     "online": "線上",
@@ -618,7 +622,7 @@
     "siteMapMarker": "{{name}}（充電樁：{{count}}）",
     "customize": "自訂",
     "doneCustomizing": "完成",
-    "customizeHint": "拖曳圖表的握把來移動它，或將其隱藏。統計卡片保持原位。版面配置會儲存到您的帳戶。",
+    "customizeHint": "拖曳面板的握把來移動它，或將其隱藏。在手機上，用箭頭按鈕移動它。統計卡片保持原位。版面配置會儲存到您的帳戶。",
     "hiddenWidgets": "已隱藏",
     "noHiddenWidgets": "無",
     "resetLayout": "重設版面配置",
@@ -627,6 +631,8 @@
     "showWidget": "顯示{{name}}",
     "hideWidget": "隱藏{{name}}",
     "moveWidget": "移動{{name}}",
+    "moveWidgetUp": "上移{{name}}",
+    "moveWidgetDown": "下移{{name}}",
     "layoutSaveFailed": "無法儲存儀表板版面配置。",
     "dnd": {
       "instructions": "按空白鍵或 Enter 鍵拿起卡片或圖表。用方向鍵移動，按空白鍵或 Enter 鍵放下，或按 Escape 取消。",
@@ -2542,6 +2548,7 @@
     "noPermissions": "未指派權限。",
     "writeImpliesRead": "寫入權限包含讀取權限。",
     "nameOnlyNotice": "此使用者擁有您沒有的權限。您只能變更姓名。",
+    "permissionSearch": "搜尋",
     "permissionRead": "讀取",
     "permissionWrite": "寫入",
     "permissionGroups": {
@@ -2785,6 +2792,10 @@
     "maxSlotsReached": "每次批次預約最多 {{max}} 個充電樁",
     "cancelFleetReservation": "取消全部",
     "billingTab": "計費",
+    "billingTabs": {
+      "settings": "計費設定",
+      "invoices": "發票"
+    },
     "billing": {
       "description": "車隊記帳：成員無需信用卡即可充電，其工作階段計入此車隊帳單。已選擇退出的成員以信用卡付款。",
       "chargeOnAccount": "車隊記帳",
@@ -5649,6 +5660,9 @@
     "PAYMENT_REFUND_EXCEEDS_REMAINDER": "退款金額超過付款剩餘金額",
     "INVOICE_NOT_PAYABLE": "此發票無法接收付款",
     "PAYMENT_CURRENCY_MISMATCH": "付款與發票的幣別不同",
+    "PAYMENT_CURRENCY_UNSUPPORTED": "此幣別既不是公司幣別，也不是支援的幣別",
+    "PAYMENT_PAYER_MISMATCH": "此發票的付款方與這筆付款的付款方不同。請確認分配給其他付款方",
+    "PAYMENT_REQUEST_ID_REUSED": "此請求 ID 已用於另一筆付款。請重新記錄付款",
     "PAYMENT_ALREADY_REVERSED": "該付款已被沖銷",
     "PAYMENT_ALLOCATION_EXISTS": "該付款已分配到此發票",
     "PROVIDER_PAYMENT_LOCKED": "由支付服務商收取的付款不能手動分配、釋放、沖銷或退款",
@@ -7952,6 +7966,7 @@
     "insertLink": "插入連結",
     "linkUrl": "連結網址",
     "linkUrlHelp": "輸入所選文字連結到的網址。",
+    "linkUrlScheme": "請輸入以 https://、http:// 或 mailto: 開頭的位址。",
     "textColor": "文字顏色",
     "undo": "復原",
     "redo": "重做",
@@ -9867,6 +9882,8 @@
       "allocateTitle": "分配到發票",
       "allocateDescription": "將待分配的 {{amount}} 中的一部分分配到 {{currency}} 的未結發票。",
       "allocateSuccess": "付款已分配",
+      "confirmOtherPayer": "分配到其他付款方的發票",
+      "confirmOtherPayerHelp": "此發票開給的駕駛員或車隊不是這筆付款的付款方。勾選此項仍可分配這筆款項。稽核日誌會記錄此操作。",
       "release": "釋放分配",
       "releaseTitle": "釋放分配",
       "releaseDescription": "釋放的金額作為待分配款項回到此付款，發票將再次欠付該金額。",

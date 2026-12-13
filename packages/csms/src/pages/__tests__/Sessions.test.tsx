@@ -44,6 +44,12 @@ vi.mock('@/components/ElectricityCostNotices', () => ({
 
 import { Sessions } from '@/pages/Sessions';
 import { formatCents } from '@/lib/formatting';
+import { useAuth } from '@/lib/auth';
+import { FINANCE_DEFAULTS } from '@evtivity/lib/permissions';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+
+// Every list permission, so the site and station filters render.
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 const SESSION = {
   id: 'ses_1',
@@ -240,5 +246,52 @@ describe('Sessions list', () => {
     await waitFor(() => {
       expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_1');
     });
+  });
+});
+
+describe('Sessions list links by role', () => {
+  const row = { ...SESSION, driverId: 'drv_1', driverName: 'Ada Driver' };
+  afterEach(() => {
+    useAuth.setState({ permissions: [], hasAllSiteAccess: false });
+  });
+
+  function answerOneRow(): void {
+    apiMock.get.mockImplementation((url: string) =>
+      url.startsWith('/v1/sessions?')
+        ? Promise.resolve({ data: [row], total: 1 })
+        : Promise.resolve({ data: [], total: 0 }),
+    );
+  }
+
+  it('shows the station as plain text without stations:read and keeps the driver link', async () => {
+    useAuth.setState({ permissions: ['sessions:read', 'drivers:read'], hasAllSiteAccess: true });
+    answerOneRow();
+    renderPage('/sessions');
+    const tr = await screen.findByTestId('session-row-ses_1');
+    expect(within(tr).getByText('CS-1').closest('a')).toBeNull();
+    expect(
+      within(tr)
+        .queryAllByRole('link')
+        .map((a) => a.getAttribute('href')),
+    ).toEqual(['/drivers/drv_1']);
+  });
+
+  it('shows the station as plain text for a Finance Manager, who only searches stations (D28)', async () => {
+    useAuth.setState({ permissions: [...FINANCE_DEFAULTS], hasAllSiteAccess: true });
+    answerOneRow();
+    renderPage('/sessions');
+    const tr = await screen.findByTestId('session-row-ses_1');
+    expect(within(tr).getByText('CS-1').closest('a')).toBeNull();
+  });
+
+  it('links the station for a viewer with stations:read', async () => {
+    useAuth.setState({
+      permissions: [...FINANCE_DEFAULTS, 'stations:read'],
+      hasAllSiteAccess: true,
+    });
+    answerOneRow();
+    renderPage('/sessions');
+    const tr = await screen.findByTestId('session-row-ses_1');
+    expect(within(tr).getByText('CS-1').closest('a')?.getAttribute('href')).toBe('/stations/sta_1');
   });
 });

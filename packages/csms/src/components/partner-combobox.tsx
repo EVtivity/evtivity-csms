@@ -26,6 +26,7 @@ export function PartnerCombobox({
       {...props}
       placeholder={placeholder ?? t('roaming.partners.searchPlaceholder')}
       queryKey="ocpi-partners"
+      source="/roaming"
       listPath="/v1/ocpi/partners"
       itemPath={(id) => `/v1/ocpi/partners/${encodeURIComponent(id)}`}
       getLabel={(partner) => partner.name}

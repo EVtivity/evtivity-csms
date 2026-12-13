@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_TARIFF_LOAD_PRIORITY,
   TARIFF_LOAD_PRIORITY_RANGE,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/ui/form-field';
 import { FieldError } from '@/components/ui/field-error';

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Fragment, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
@@ -395,13 +396,13 @@ export function InvoiceDetail(): React.JSX.Element {
                 timezone,
               )
             ) : (
-              <Link to={`/sessions/${item.sessionId}`} className="text-link hover:underline">
+              <EntityLink to={`/sessions/${item.sessionId}`} className="text-link hover:underline">
                 {sessionLabel(
                   t,
                   { stationOcppId: item.sessionStationOcppId, startedAt: item.sessionStartedAt },
                   timezone,
                 )}
-              </Link>
+              </EntityLink>
             )
           ) : (
             '--'
@@ -443,7 +444,7 @@ export function InvoiceDetail(): React.JSX.Element {
       <DetailPage
         backTo={
           fleetId != null
-            ? `/fleets/${fleetId}?tab=billing`
+            ? `/fleets/${fleetId}?tab=billing&sub=invoices`
             : invoice.driverId != null
               ? `/drivers/${invoice.driverId}?tab=invoices`
               : '/drivers'
@@ -681,22 +682,28 @@ export function InvoiceDetail(): React.JSX.Element {
                     )}
                   </div>
                 ) : invoice.driverId != null ? (
-                  <Link to={`/drivers/${invoice.driverId}`} className="text-link hover:underline">
+                  <EntityLink
+                    to={`/drivers/${invoice.driverId}`}
+                    className="text-link hover:underline"
+                  >
                     {data.driver != null
                       ? `${data.driver.firstName} ${data.driver.lastName}`.trim()
                       : invoice.driverId}
-                  </Link>
+                  </EntityLink>
                 ) : (
                   '--'
                 )}
               </DescriptionItem>
               {isMemberInvoice && invoice.driverId != null && (
                 <DescriptionItem label={t('invoices.driver')}>
-                  <Link to={`/drivers/${invoice.driverId}`} className="text-link hover:underline">
+                  <EntityLink
+                    to={`/drivers/${invoice.driverId}`}
+                    className="text-link hover:underline"
+                  >
                     {data.driver != null
                       ? `${data.driver.firstName} ${data.driver.lastName}`.trim()
                       : invoice.driverId}
-                  </Link>
+                  </EntityLink>
                 </DescriptionItem>
               )}
               {isFleetInvoice && (
@@ -704,9 +711,12 @@ export function InvoiceDetail(): React.JSX.Element {
                   label={isMemberInvoice ? t('invoices.viaFleet') : t('invoices.fleet')}
                   valueTestId="invoice-fleet"
                 >
-                  <Link to={`/fleets/${fleetId}?tab=billing`} className="text-link hover:underline">
+                  <EntityLink
+                    to={`/fleets/${fleetId}?tab=billing&sub=invoices`}
+                    className="text-link hover:underline"
+                  >
                     {data.fleet?.name ?? fleetId}
-                  </Link>
+                  </EntityLink>
                 </DescriptionItem>
               )}
               {invoice.periodStart != null && (
@@ -736,19 +746,22 @@ export function InvoiceDetail(): React.JSX.Element {
               )}
               {creditedInvoice != null && (
                 <DescriptionItem label={t('invoices.creditsInvoice')}>
-                  <Link
+                  <EntityLink
                     to={`/invoices/${creditedInvoice.id}`}
                     className="text-link hover:underline"
                   >
                     {creditedInvoice.invoiceNumber}
-                  </Link>
+                  </EntityLink>
                 </DescriptionItem>
               )}
               {creditNote != null && (
                 <DescriptionItem label={t('invoices.creditedBy')}>
-                  <Link to={`/invoices/${creditNote.id}`} className="text-link hover:underline">
+                  <EntityLink
+                    to={`/invoices/${creditNote.id}`}
+                    className="text-link hover:underline"
+                  >
                     {creditNote.invoiceNumber}
-                  </Link>
+                  </EntityLink>
                 </DescriptionItem>
               )}
               {invoice.creditReason != null && (
@@ -816,12 +829,12 @@ export function InvoiceDetail(): React.JSX.Element {
                             <TableRow data-testid="invoice-driver-group">
                               <TableCell colSpan={6} className="font-semibold">
                                 {group.driverId != null && !isFleetUser ? (
-                                  <Link
+                                  <EntityLink
                                     to={`/drivers/${group.driverId}`}
                                     className="text-link hover:underline"
                                   >
                                     {name}
-                                  </Link>
+                                  </EntityLink>
                                 ) : (
                                   name
                                 )}

@@ -3,7 +3,7 @@
 
 import type { Logger } from '@evtivity/lib';
 import { OcppError } from '@evtivity/lib';
-import { OcppErrorCode } from '../protocol/error-codes.js';
+import { OcppErrorCode } from '@evtivity/ocpp-protocol/protocol/error-codes';
 import { handlerProtocolFor } from './ocpp-registry.js';
 import type { HandlerContext, Middleware } from './middleware/pipeline.js';
 

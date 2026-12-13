@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { signTexts, type SignTexts } from './site-layout-signs';
 import { isVehicleBodyType, type VehicleBodyType } from '@evtivity/lib/vehicle-appearance';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { Keyboard, List, Maximize2, Minimize2, Scan, Sparkles, User, X } from 'lucide-react';
 import {
   assignBays,
@@ -2105,7 +2105,8 @@ export default function SiteLayout3D({
               </button>
               {live &&
                 (insights?.get(s.id) ?? []).slice(0, 1).map((insight) => (
-                  <Link
+                  <EntityLink
+                    fallback={null}
                     key={insight.id}
                     to={insight.path}
                     data-testid={`site-layout-3d-insight-${s.id}`}
@@ -2121,7 +2122,7 @@ export default function SiteLayout3D({
                     )}
                   >
                     <Sparkles className="h-3 w-3" aria-hidden="true" />
-                  </Link>
+                  </EntityLink>
                 ))}
             </div>
           );

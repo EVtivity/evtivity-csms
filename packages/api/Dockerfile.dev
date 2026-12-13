@@ -15,6 +15,8 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY packages/lib/package.json packages/lib/
+COPY packages/load-rules/package.json packages/load-rules/
+COPY packages/ocpp-protocol/package.json packages/ocpp-protocol/
 COPY packages/database/package.json packages/database/
 COPY packages/payments/package.json packages/payments/
 COPY packages/payment-terminals/package.json packages/payment-terminals/
@@ -39,6 +41,8 @@ COPY tsconfig.base.json tsconfig.json ./
 COPY schemas/ schemas/
 COPY docs-index.json* docs-passages.json* ./
 COPY packages/lib/ packages/lib/
+COPY packages/load-rules/ packages/load-rules/
+COPY packages/ocpp-protocol/ packages/ocpp-protocol/
 COPY packages/database/ packages/database/
 COPY packages/payments/ packages/payments/
 COPY packages/payment-terminals/ packages/payment-terminals/

@@ -15,7 +15,11 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => false }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => false };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 import { StationLayoutPopup } from '../StationLayoutPopup';

@@ -8,8 +8,10 @@ import { RemoveIconButton } from '@/components/remove-icon-button';
 import { SiteCombobox } from '@/components/site-combobox';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { SITE_LOOKUP, useCanPickSites } from '@/components/picker-lookups';
+import { useCanReadSource } from '@/navigation/route-access';
 
-/** `GET /v1/sites` takes at most this many ids in `ids`. */
+/** `GET /v1/sites` and the site lookup take at most this many ids in `ids`. */
 const IDS_PER_REQUEST = 100;
 
 interface NamedSite {
@@ -28,7 +30,9 @@ interface SiteMultiPickerProps {
 /**
  * Several sites picked by search: the picked sites, each with a remove button,
  * and a search to add another. Every site can be picked, not only a first page
- * of options; the names of sites picked before load by id.
+ * of options; the names of sites picked before load by id. A viewer with
+ * `sites:search` but without `sites:read` reads them through the site lookup; a
+ * viewer with neither gets nothing rendered and no request.
  */
 export function SiteMultiPicker({
   idPrefix,
@@ -36,17 +40,20 @@ export function SiteMultiPicker({
   onSiteIdsChange,
   invalid,
   disabled,
-}: SiteMultiPickerProps): React.JSX.Element {
+}: SiteMultiPickerProps): React.JSX.Element | null {
   const { t } = useTranslation();
+  const canReadSites = useCanReadSource('/sites');
+  const canPickSites = useCanPickSites();
+  const namesPath = canReadSites ? '/v1/sites' : SITE_LOOKUP.listPath;
   const [pickedNames, setPickedNames] = useState<Record<string, string>>({});
   const unknown = siteIds.filter((id) => pickedNames[id] == null);
   const chunks: string[][] = [];
-  for (let i = 0; i < unknown.length; i += IDS_PER_REQUEST) {
+  for (let i = 0; canPickSites && i < unknown.length; i += IDS_PER_REQUEST) {
     chunks.push(unknown.slice(i, i + IDS_PER_REQUEST));
   }
   const lookups = useQueries({
     queries: chunks.map((chunk) => {
-      const url = `/v1/sites?${new URLSearchParams({ ids: chunk.join(','), limit: String(IDS_PER_REQUEST) }).toString()}`;
+      const url = `${namesPath}?${new URLSearchParams({ ids: chunk.join(','), limit: String(IDS_PER_REQUEST) }).toString()}`;
       return {
         queryKey: ['sites', 'by-ids', url],
         queryFn: () => api.get<{ data: NamedSite[]; total: number }>(url),
@@ -59,6 +66,8 @@ export function SiteMultiPicker({
   }
   const nameOf = (id: string): string =>
     pickedNames[id] ?? loadedNames.get(id) ?? t('common.unnamedSite');
+
+  if (!canPickSites) return null;
 
   return (
     <div

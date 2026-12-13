@@ -3,7 +3,7 @@
 
 import { type CircuitStationStatus } from './CircuitStationTable';
 import { type NodeEnergyAsset } from './load-management-types';
-import type { ContinuousLoad } from '@evtivity/lib/load-allocation';
+import type { ContinuousLoad } from '@evtivity/load-rules/load-allocation';
 
 export interface DetailUnmanaged {
   id: number;

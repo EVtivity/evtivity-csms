@@ -258,7 +258,10 @@ vi.mock('../lib/station-message-log.js', () => ({
 const { mockStationLogSince } = vi.hoisted(() => ({
   mockStationLogSince: vi.fn((): Promise<Date | null | 'closed'> => Promise.resolve(null)),
 }));
-vi.mock('../lib/station-log-window.js', () => ({ stationLogSince: mockStationLogSince }));
+vi.mock('../lib/station-log-window.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  stationLogSince: mockStationLogSince,
+}));
 
 vi.mock('../lib/pricing-group-lookup.js', () => ({
   pricingGroupExists: mocks.pricingGroupExists,
@@ -294,22 +297,26 @@ vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
 }));
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-  // The caller holds every further permission (securityEvents:read included).
-  requestHasPermission: vi.fn().mockResolvedValue(true),
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+    // The caller holds every further permission (securityEvents:read included).
+    requestHasPermission: vi.fn().mockResolvedValue(true),
+  };
+  // A station action behind a read permission: the same guard in these route tests.
+  return { ...mocked, authorizeStationWrite: mocked.authorize };
+});
 
 import { registerAuth } from '../plugins/auth.js';
 import { stationRoutes } from '../routes/stations.js';
@@ -1049,6 +1056,7 @@ describe('Station routes - cov2', () => {
         direction: 'inbound',
         since: null,
         hiddenActions: expect.any(Array),
+        redaction: { tokens: false, costs: false },
       });
     });
 
@@ -1063,6 +1071,7 @@ describe('Station routes - cov2', () => {
         limit: 50,
         since: movedAt,
         hiddenActions: expect.any(Array),
+        redaction: { tokens: false, costs: false },
       });
     });
 

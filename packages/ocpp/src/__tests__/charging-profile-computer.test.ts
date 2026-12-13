@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { PubSubClient } from '@evtivity/lib';
-import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import type { TxProfileStation } from '@evtivity/services/iso15118-send-decision';
 
 const fleetMock = vi.hoisted(() => ({

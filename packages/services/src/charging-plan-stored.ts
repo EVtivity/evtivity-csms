@@ -8,7 +8,10 @@
 // into fixed allocations for the load management cycle.
 
 import { type PlanSessionRow, type StoredSitePlan } from '@evtivity/database';
-import { type ChargingRateUnit, type AllocationResult } from './load-management-model.js';
+import {
+  type ChargingRateUnit,
+  type AllocationResult,
+} from '@evtivity/load-rules/load-management-model';
 import { parseMeasureState, type PlanMeasureState } from './charging-plan-measurement.js';
 import { SLOT_MS, CUT_TOLERANCE_KW } from './charging-plan-nodes.js';
 

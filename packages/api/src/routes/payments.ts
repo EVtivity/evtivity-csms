@@ -411,7 +411,12 @@ const reconciliationResultItem = z
       .describe('Detailed error entries encountered during reconciliation'),
   })
   .loose();
-import { authorize, authorizeSiteSettings, requestHasPermission } from '../middleware/rbac.js';
+import {
+  authorize,
+  authorizeDriverAccounts,
+  authorizeSiteSettings,
+  requestHasPermission,
+} from '../middleware/rbac.js';
 import { clearPaymentCaches, paymentContext, paymentRegistry } from '../lib/payments.js';
 import { writePaymentSettings } from '../lib/payment-settings-writes.js';
 import {
@@ -1785,7 +1790,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.post(
     '/drivers/:id/payment-methods/setup-intent',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Create a Stripe setup intent for a driver',
@@ -1837,7 +1842,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.post(
     '/drivers/:id/payment-methods',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Save a payment method for a driver',
@@ -1900,7 +1905,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.post(
     '/drivers/:id/payment-methods/setup/submit',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Submit a card collected for a driver by the payment provider card UI',
@@ -1951,7 +1956,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.post(
     '/drivers/:id/payment-methods/setup/details',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Continue a card setup for a driver after a client action',
@@ -1983,7 +1988,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.delete(
     '/drivers/:id/payment-methods/:pmId',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Delete a payment method for a driver',
@@ -2016,7 +2021,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.patch(
     '/drivers/:id/payment-methods/:pmId/default',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Set a payment method as default for a driver',
@@ -2067,7 +2072,7 @@ export function paymentRoutes(app: FastifyInstance): void {
   app.post(
     '/sessions/:id/pre-authorize',
     {
-      onRequest: [authorize('payments:write')],
+      onRequest: [authorizeDriverAccounts('payments:write')],
       schema: {
         tags: ['Payments'],
         summary: 'Pre-authorize a payment for a charging session',

@@ -9,7 +9,7 @@ import {
   type ActionName,
   ActionRegistry16,
   type ActionName16,
-} from '@evtivity/ocpp';
+} from '@evtivity/ocpp-protocol';
 import {
   awaitPubSubReply,
   isOcpp21OnlyAction,

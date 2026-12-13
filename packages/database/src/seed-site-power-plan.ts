@@ -41,7 +41,7 @@ import {
   circuitConductorPhases,
   computeMaxContinuousKw,
   NEC_CONTINUOUS_LOAD_PERCENT,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import {
   KEMPOWER_C502P200_FUSE_AMPS,
   KEMPOWER_C502P200_INPUT_AMPS,

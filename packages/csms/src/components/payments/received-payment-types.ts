@@ -2,6 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { QueryClient } from '@tanstack/react-query';
+import { ApiError } from '@/lib/api';
+
+/**
+ * True when the API refused an allocation because the invoice is billed to another payer
+ * than the payment names (409 PAYMENT_PAYER_MISMATCH): the form then asks to confirm.
+ */
+export function isPayerMismatch(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  const body = error.body as { code?: unknown } | null;
+  return body != null && typeof body === 'object' && body.code === 'PAYMENT_PAYER_MISMATCH';
+}
 
 /** One allocation of a received payment to an invoice. */
 export interface PaymentAllocation {

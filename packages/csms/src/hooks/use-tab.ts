@@ -26,11 +26,13 @@ export function useTab(
           } else {
             next.set(paramName, value);
           }
-          // A list sort belongs to the table of one tab (`useListSort`), so a tab change
-          // starts the next tab's table in its default order.
+          // A list sort (`useListSort`) and a list search (`useUrlSearch`) belong to
+          // the list of one tab, so a tab change starts the next tab's list unsorted
+          // and unsearched.
           if (before !== value) {
             next.delete('sort');
             next.delete('order');
+            next.delete('search');
           }
           if (clearParams) {
             for (const p of clearParams) {

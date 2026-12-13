@@ -1,7 +1,7 @@
 node_modules/
 dist/
 coverage/
-packages/ocpp/src/generated/
+packages/ocpp-protocol/src/generated/
 packages/codegen/.test-gen-*/
 **/*.hbs
 packages/api/openapi.json

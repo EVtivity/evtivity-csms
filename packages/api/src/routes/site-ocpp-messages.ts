@@ -4,7 +4,8 @@
 // The live OCPP messages of a site for the site layout window: the newest
 // rows of the stored, masked OCPP message log of the site's stations. Same
 // permission as a station's OCPP log (stations:read, security events only with
-// securityEvents:read); the site scope of the caller decides the site, 404
+// securityEvents:read, card identifiers only with tokens:read, costs only with
+// sessions:read); the site scope of the caller decides the site, 404
 // outside it.
 
 import type { FastifyInstance } from 'fastify';
@@ -25,6 +26,7 @@ import {
   listSiteOcppMessages,
 } from '../lib/site-ocpp-messages.js';
 import { hiddenOcppLogActions } from '../lib/ocpp-log-visibility.js';
+import { ocppPayloadRedaction } from '../lib/ocpp-log-redaction.js';
 
 /** One open window polls every 2 s; this leaves room for a few tabs. */
 export const SITE_OCPP_MESSAGES_RATE_LIMIT = 120;
@@ -61,7 +63,12 @@ const messageItem = z
     messageType: z.number().describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR)'),
     messageId: z.string().nullable().describe('OCPP message id of the request and its response'),
     action: z.string().nullable().describe('OCPP action name'),
-    payload: z.unknown().optional().describe('OCPP payload as stored, credentials masked'),
+    payload: z
+      .unknown()
+      .optional()
+      .describe(
+        'OCPP payload as stored, credentials masked, card identifiers and costs redacted without tokens:read and sessions:read',
+      ),
     errorCode: z.string().nullable().describe('OCPP error code (CALLERROR only)'),
     errorDescription: z.string().nullable().describe('OCPP error description (CALLERROR only)'),
     createdAt: z.coerce.date().describe('When the message was logged'),
@@ -82,7 +89,7 @@ export function siteOcppMessageRoutes(app: FastifyInstance): void {
         tags: ['Sites'],
         summary: 'List the live OCPP messages of a site',
         description:
-          'The newest OCPP messages of the stations of a site, oldest first, as the station OCPP log stores them (credentials and URL passwords masked). Optional station filter and a since time for polling. SecurityEventNotification messages (station security events) and their replies are left out unless the caller holds securityEvents:read. 120 a minute.',
+          'The newest OCPP messages of the stations of a site, oldest first, as the station OCPP log stores them (credentials and URL passwords masked). Optional station filter and a since time for polling. SecurityEventNotification messages (station security events) and their replies are left out unless the caller holds securityEvents:read. RFID card and contract identifiers (idToken, idTag, the local list entries) read [redacted] without tokens:read, session costs, prices, tariffs and price text without sessions:read, DataTransfer data and vendor customData while either is missing. 120 a minute.',
         operationId: 'getSiteOcppMessages',
         security: [{ bearerAuth: [] }],
         params: zodSchema(siteParams),
@@ -127,6 +134,7 @@ export function siteOcppMessageRoutes(app: FastifyInstance): void {
         after: query.after != null ? new Date(query.after) : undefined,
         limit: query.limit,
         hiddenActions: await hiddenOcppLogActions(request),
+        redaction: await ocppPayloadRedaction(request),
       });
       return { data };
     },

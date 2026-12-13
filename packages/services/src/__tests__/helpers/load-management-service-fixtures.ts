@@ -15,14 +15,14 @@ import {
   limitCommands,
   type AllocationSendOptions,
 } from '../../load-management-send.js';
-import { type StationRate } from '../../load-management-profiles.js';
+import { type StationRate } from '@evtivity/load-rules/load-management-profiles';
 import { clearRememberedEnergyAssets } from '../../load-management-energy-assets.js';
 import {
   type EvseSessionInfo,
   type StationPowerInfo,
   type AllocationResult,
-} from '../../load-management-model.js';
-import { cutsBeforeRaises } from '../../load-management-rules.js';
+} from '@evtivity/load-rules/load-management-model';
+import { cutsBeforeRaises } from '@evtivity/load-rules/load-management-rules';
 
 // Fixtures shared by the load management service tests (with the mocks of
 // `load-management-service-mocks.ts`).
@@ -58,7 +58,7 @@ export function splitCutsAndRaises(
 }
 
 /** A limit record of a station that accepted `kw`. */
-export function acceptedLimit(kw: number): Record<string, unknown> {
+export function storedAcceptedRecord(kw: number): Record<string, unknown> {
   return { state: 'accepted', commandId: `cmd-${String(kw)}`, sentKw: kw, mightKw: null };
 }
 

@@ -28,6 +28,7 @@ export function PricingGroupCombobox({
       {...props}
       placeholder={placeholder ?? t('common.search')}
       queryKey="pricing-groups"
+      source="/pricing"
       listPath="/v1/pricing-groups"
       itemPath={(id) => `/v1/pricing-groups/${encodeURIComponent(id)}`}
       getLabel={(group) => group.name}

@@ -3,6 +3,7 @@
 
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Pagination } from '@/components/ui/pagination';
@@ -73,6 +74,7 @@ export function BilledSessionsCard({
 }: BilledSessionsCardProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const sessions = useMemo(() => billedSessions(lines), [lines]);
   const { pageItems, page, totalPages, setPage } = useClientPage(sessions, invoiceId);
   if (sessions.length === 0) return null;
@@ -98,11 +100,19 @@ export function BilledSessionsCard({
               {pageItems.map((session) => (
                 <TableRow
                   key={session.sessionId}
-                  className="cursor-pointer"
+                  className={
+                    canOpen(`/sessions/${encodeURIComponent(session.sessionId)}`)
+                      ? 'cursor-pointer'
+                      : undefined
+                  }
                   data-testid={`billed-session-row-${session.sessionId}`}
-                  onClick={() => {
-                    void navigate(`/sessions/${encodeURIComponent(session.sessionId)}`);
-                  }}
+                  onClick={
+                    canOpen(`/sessions/${encodeURIComponent(session.sessionId)}`)
+                      ? () => {
+                          void navigate(`/sessions/${encodeURIComponent(session.sessionId)}`);
+                        }
+                      : undefined
+                  }
                 >
                   <TableCell className="font-medium text-link" data-testid="row-click-target">
                     {session.stationOcppId ?? t('common.unnamedStation')}

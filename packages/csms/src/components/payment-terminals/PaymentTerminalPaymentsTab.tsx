@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
@@ -186,21 +186,26 @@ export function PaymentTerminalPaymentsTab({
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
                   {txn.sessionId != null ? (
-                    <Link to={`/sessions/${txn.sessionId}`} className="text-link hover:underline">
+                    <EntityLink
+                      fallback={null}
+                      to={`/sessions/${txn.sessionId}`}
+                      className="text-link hover:underline"
+                    >
                       {t('paymentTerminals.payments.openSession')}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     na
                   )}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
                   {txn.sessionId != null && txn.paymentRecordId != null ? (
-                    <Link
+                    <EntityLink
+                      fallback={null}
                       to={`/sessions/${txn.sessionId}?tab=payment`}
                       className="text-link hover:underline"
                     >
                       {t('paymentTerminals.payments.openPayment')}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     na
                   )}

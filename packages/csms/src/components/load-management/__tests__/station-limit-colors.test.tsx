@@ -12,7 +12,7 @@ import {
   STATION_LIMIT_SEVERITY,
   STATION_LIMIT_STATES,
   type StationLimitState,
-} from '@evtivity/lib/station-limit-status';
+} from '@evtivity/load-rules/station-limit-status';
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },

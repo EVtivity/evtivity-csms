@@ -15,6 +15,18 @@ vi.mock('@/lib/timezone', () => ({ formatDate: (value: string) => value }));
 import { DriversTable, type Driver } from '../DriversTable';
 import { AccountAvatar } from '../AccountAvatar';
 
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
+
 function driver(over: Partial<Driver>): Driver {
   return {
     id: 'drv_1',

@@ -5,6 +5,7 @@ import * as React from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Input } from './input';
+import { PopoverListbox, popoverOptionClass } from './popover-listbox';
 
 export interface SearchComboboxProps<T> {
   /** Id of the search field, so a `Label htmlFor` names it. */
@@ -34,8 +35,8 @@ export interface SearchComboboxProps<T> {
 }
 
 /**
- * The shared search picker: a search field whose results open in a listbox
- * under it. Pick with the mouse or the keyboard (arrow keys move, Enter picks,
+ * The shared search picker: a search field whose results open in a floating
+ * listbox under it (`PopoverListbox`, never clipped by a dialog or card). Pick with the mouse or the keyboard (arrow keys move, Enter picks,
  * Escape closes); the field is a `combobox` with `aria-activedescendant`, so a
  * screen reader follows the highlighted result. The caller owns the search
  * (`query`, `items`), so it works for any API list. Use it for a pick from
@@ -69,9 +70,10 @@ export function SearchCombobox<T>({
   React.useEffect(() => {
     if (!open) return;
     function handleDown(e: MouseEvent): void {
-      if (containerRef.current != null && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target) === true) return;
+      if (listRef.current?.contains(target) === true) return;
+      setOpen(false);
     }
     document.addEventListener('mousedown', handleDown);
     return () => {
@@ -155,12 +157,7 @@ export function SearchCombobox<T>({
         </button>
       )}
       {shown && (
-        <ul
-          ref={listRef}
-          id={listId}
-          role="listbox"
-          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
-        >
+        <PopoverListbox ref={listRef} anchorRef={containerRef} id={listId}>
           {items.map((item, i) => (
             <li
               key={getKey(item)}
@@ -176,15 +173,12 @@ export function SearchCombobox<T>({
               onMouseEnter={() => {
                 setHighlight(i);
               }}
-              className={cn(
-                'cursor-pointer rounded-sm px-2 py-1.5 text-left text-sm',
-                i === highlight && 'bg-accent text-accent-foreground',
-              )}
+              className={popoverOptionClass(i === highlight)}
             >
               {renderItem(item)}
             </li>
           ))}
-        </ul>
+        </PopoverListbox>
       )}
     </div>
   );

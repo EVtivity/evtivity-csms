@@ -3,7 +3,7 @@
 
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, guestSessions } from '@evtivity/database';
-import type { TransactionLimitType } from '../generated/v2_1/types/common/TransactionLimitType.js';
+import type { TransactionLimitType } from '@evtivity/ocpp-protocol/generated/v2_1/types/common/TransactionLimitType';
 
 /**
  * Transaction limit of an ad hoc payment (OCPP 2.1 C24 payment terminal, C25

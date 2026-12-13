@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import { energyAssetSupply } from '@evtivity/lib/energy-supply';
+import { energyAssetSupply } from '@evtivity/load-rules/energy-supply';
 import { plain, type FormulaText } from './formula-text';
 import { kw } from './infrastructure-formulas';
 import type { EnergyAssetItem } from './load-management-types';

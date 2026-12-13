@@ -40,7 +40,7 @@ import {
   continuousRating,
   UNIT_BUDGET_MIN_AC_A,
   UNIT_BUDGET_MIN_CONTINUOUS_AC_A,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { db } from '../config.js';
 import {
   panels,

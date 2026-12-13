@@ -7,10 +7,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Label } from '@/components/ui/label';
 import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
-import { Toggle } from '@/components/ui/toggle';
+import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { useToast } from '@/components/ui/toast';
 import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
@@ -146,22 +146,26 @@ export function FleetBillingTab({
             confirmLabel: t('fleets.billing.recipientChange'),
           };
 
+  const statusBadge = (
+    <Badge variant={enabled ? 'success' : 'outline'} data-testid="fleet-billing-status">
+      {enabled ? t('fleets.billing.on') : t('fleets.billing.off')}
+    </Badge>
+  );
+
   if (readOnly) {
     return (
       <TabPanel
         data-testid="fleet-billing"
         title={t('fleets.billingTab')}
-        bodyClassName="space-y-3 text-sm"
+        actionsPosition="inline"
+        actions={statusBadge}
+        bodyClassName="text-sm"
       >
-        <div className="flex items-center gap-3">
-          <span className="font-medium">{t('fleets.billing.chargeOnAccount')}</span>
-          <Badge variant={enabled ? 'success' : 'outline'}>
-            {enabled ? t('fleets.billing.on') : t('fleets.billing.off')}
-          </Badge>
-        </div>
-        <p className="text-muted-foreground">
-          {enabled ? t('fleets.billing.helpOn') : t('fleets.billing.helpOff')}
-        </p>
+        <DescriptionList>
+          <DescriptionItem label={t('fleets.billing.chargeOnAccount')}>
+            {enabled ? t('fleets.billing.helpOn') : t('fleets.billing.helpOff')}
+          </DescriptionItem>
+        </DescriptionList>
       </TabPanel>
     );
   }
@@ -171,29 +175,30 @@ export function FleetBillingTab({
       data-testid="fleet-billing"
       title={t('fleets.billingTab')}
       description={t('fleets.billing.description')}
+      actionsPosition="inline"
+      actions={statusBadge}
       bodyClassName="space-y-4 text-sm"
     >
-      <div className="space-y-3">
-        <div className="flex items-center gap-3">
-          <Toggle
-            id="fleet-account-billing"
-            checked={enabled}
-            disabled={!canWrite || mutation.isPending}
-            aria-label={t('fleets.billing.chargeOnAccount')}
-            onCheckedChange={() => {
-              setPending({ kind: 'enabled', value: !enabled });
-            }}
-          />
-          <Label htmlFor="fleet-account-billing">{t('fleets.billing.chargeOnAccount')}</Label>
-          <Badge variant={enabled ? 'success' : 'outline'}>
-            {enabled ? t('fleets.billing.on') : t('fleets.billing.off')}
-          </Badge>
-        </div>
-        <p className="text-muted-foreground">
-          {enabled ? t('fleets.billing.helpOn') : t('fleets.billing.helpOff')}
-        </p>
-      </div>
-      <FormField id="fleet-invoice-recipient" label={t('fleets.billing.invoiceTo')} as="custom">
+      <SettingToggleRow
+        id="fleet-account-billing"
+        label={t('fleets.billing.chargeOnAccount')}
+        description={enabled ? t('fleets.billing.helpOn') : t('fleets.billing.helpOff')}
+        confirm={false}
+        checked={enabled}
+        disabled={!canWrite || mutation.isPending}
+        onCheckedChange={() => {
+          setPending({ kind: 'enabled', value: !enabled });
+        }}
+      />
+      <FormField
+        id="fleet-invoice-recipient"
+        label={t('fleets.billing.invoiceTo')}
+        help={
+          recipient === 'member'
+            ? t('fleets.billing.recipientHelpMember')
+            : t('fleets.billing.recipientHelpFleet')
+        }
+      >
         <Select
           id="fleet-invoice-recipient"
           className="sm:max-w-xs"
@@ -207,11 +212,6 @@ export function FleetBillingTab({
           <option value="fleet">{t('fleets.billing.recipientFleet')}</option>
           <option value="member">{t('fleets.billing.recipientMember')}</option>
         </Select>
-        <p className="text-muted-foreground">
-          {recipient === 'member'
-            ? t('fleets.billing.recipientHelpMember')
-            : t('fleets.billing.recipientHelpFleet')}
-        </p>
       </FormField>
       {upgradeError != null && (
         <SaveError data-testid="fleet-billing-upgrade-error">{upgradeError}</SaveError>

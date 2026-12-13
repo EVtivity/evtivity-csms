@@ -96,7 +96,8 @@ describe('ConfirmActionCard', () => {
       'ai.confirmSummary.PATCH(update station)',
     );
     const terms = screen.getAllByRole('term').map((el) => el.textContent);
-    expect(terms).toEqual(['id', 'note']);
+    expect(terms).toEqual(['id', 'note', 'nested']);
+    expect(screen.getByText('{"a":1}')).toBeTruthy();
     expect(screen.getByText(`${'x'.repeat(60)}...`)).toBeTruthy();
   });
 
@@ -133,9 +134,18 @@ describe('ConfirmActionCard', () => {
     expect(screen.queryByTestId('ai-confirm-masked')).toBeNull();
   });
 
-  it('keeps at most four scalar arguments', () => {
-    const args = { a: 1, b: true, c: 'c', d: 'd', e: 'e', f: [1] };
-    expect(keyArguments(args, '/v1/x').map((a) => a.key)).toEqual(['a', 'b', 'c', 'd']);
+  it('lists every argument, objects and lists as compact JSON (review AF-I1)', () => {
+    const args = { a: 1, b: true, c: 'c', d: 'd', e: 'e', f: [1], g: null, h: { to: 'x' } };
+    expect(keyArguments(args, '/v1/x')).toEqual([
+      { key: 'a', value: '1' },
+      { key: 'b', value: 'true' },
+      { key: 'c', value: 'c' },
+      { key: 'd', value: 'd' },
+      { key: 'e', value: 'e' },
+      { key: 'f', value: '[1]' },
+      { key: 'g', value: 'null' },
+      { key: 'h', value: '{"to":"x"}' },
+    ]);
   });
 });
 

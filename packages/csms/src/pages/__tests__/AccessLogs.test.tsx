@@ -132,3 +132,82 @@ describe('AccessLogs date range', () => {
     expect(lastQueryFor('/v1/access-logs').get('from')).toBeNull();
   });
 });
+
+describe('AccessLogs filters', () => {
+  it('sends the API status class to the server and keeps it in the URL', async () => {
+    apiMock.get.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          userId: null,
+          driverId: null,
+          action: 'GET /v1/x',
+          category: 'api',
+          authType: null,
+          apiKeyName: null,
+          method: 'GET',
+          path: '/v1/x',
+          statusCode: 200,
+          durationMs: 1,
+          remoteAddress: null,
+          userAgent: null,
+          metadata: null,
+          createdAt: '2026-10-01T00:00:00Z',
+          userEmail: null,
+          userFirstName: null,
+          userLastName: null,
+        },
+      ],
+      total: 1,
+    });
+    renderPage('/logs?tab=api');
+    await screen.findByTestId('api-log-row-1');
+    fireEvent.change(screen.getAllByLabelText('logs.status')[0] as HTMLElement, {
+      target: { value: '4xx' },
+    });
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/access-logs').get('statusClass')).toBe('4xx');
+    });
+    expect(lastQueryFor('/v1/access-logs').get('page')).toBe('1');
+    expect(new URLSearchParams(lastSearch).get('statusClass')).toBe('4xx');
+    // The server decides the rows: a 200 row in the reply stays on screen.
+    expect(await screen.findByTestId('api-log-row-1')).toBeTruthy();
+  });
+
+  it('reads the API and worker filters from the URL and ignores values the API refuses', async () => {
+    renderPage('/logs?tab=api&method=POST&statusClass=5xx');
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/access-logs').get('statusClass')).toBe('5xx');
+    });
+    expect(lastQueryFor('/v1/access-logs').get('method')).toBe('POST');
+    cleanup();
+    apiMock.get.mockClear();
+    renderPage('/logs?tab=api&method=TRACE&statusClass=404');
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/access-logs').get('category')).toBe('api');
+    });
+    expect(lastQueryFor('/v1/access-logs').get('method')).toBeNull();
+    expect(lastQueryFor('/v1/access-logs').get('statusClass')).toBeNull();
+    cleanup();
+    apiMock.get.mockClear();
+    renderPage('/logs?tab=workers&queue=cron-jobs&status=failed');
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/worker-logs').get('status')).toBe('failed');
+    });
+    expect(lastQueryFor('/v1/worker-logs').get('queue')).toBe('cron-jobs');
+  });
+
+  it('drops the tab filters from the URL on a tab change', async () => {
+    renderPage('/logs?tab=api&statusClass=4xx&method=GET');
+    await waitFor(() => {
+      expect(lastQueryFor('/v1/access-logs').get('statusClass')).toBe('4xx');
+    });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'logs.workersTab' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'logs.workersTab' }));
+    await waitFor(() => {
+      expect(new URLSearchParams(lastSearch).get('tab')).toBe('workers');
+    });
+    expect(new URLSearchParams(lastSearch).get('statusClass')).toBeNull();
+    expect(new URLSearchParams(lastSearch).get('method')).toBeNull();
+  });
+});

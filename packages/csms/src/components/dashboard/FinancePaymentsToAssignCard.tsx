@@ -3,6 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { buttonVariants } from '@/components/ui/button';
 import { CardFooter } from '@/components/ui/card';
 import {
@@ -49,6 +50,7 @@ export function FinancePaymentsToAssignCard({
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const rows = data?.data ?? [];
   return (
     <ChartCard
@@ -96,10 +98,16 @@ export function FinancePaymentsToAssignCard({
             {rows.map((payment) => (
               <TableRow
                 key={payment.id}
-                className="cursor-pointer"
-                onClick={() => {
-                  void navigate(`/payments/received/${payment.id}`);
-                }}
+                className={
+                  canOpen(`/payments/received/${payment.id}`) ? 'cursor-pointer' : undefined
+                }
+                onClick={
+                  canOpen(`/payments/received/${payment.id}`)
+                    ? () => {
+                        void navigate(`/payments/received/${payment.id}`);
+                      }
+                    : undefined
+                }
               >
                 <TableCell className="font-medium text-link whitespace-nowrap">
                   {formatDate(payment.receivedAt, timezone)}

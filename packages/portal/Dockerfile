@@ -6,6 +6,8 @@ FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b02
 WORKDIR /real
 COPY package.json package-lock.json ./
 COPY packages/lib/package.json packages/lib/
+COPY packages/load-rules/package.json packages/load-rules/
+COPY packages/ocpp-protocol/package.json packages/ocpp-protocol/
 COPY packages/portal/package.json packages/portal/
 COPY scripts/docker-dependency-manifests.mjs /tmp/docker-dependency-manifests.mjs
 RUN node /tmp/docker-dependency-manifests.mjs /real /app
@@ -27,6 +29,8 @@ COPY --from=manifests /real/ ./
 
 COPY packages/portal/ packages/portal/
 COPY packages/lib/ packages/lib/
+COPY packages/load-rules/ packages/load-rules/
+COPY packages/ocpp-protocol/ packages/ocpp-protocol/
 COPY tsconfig.base.json ./
 COPY scripts/tsc.mjs scripts/tsc.mjs
 COPY scripts/lib/typescript-native.mjs scripts/lib/typescript-native.mjs

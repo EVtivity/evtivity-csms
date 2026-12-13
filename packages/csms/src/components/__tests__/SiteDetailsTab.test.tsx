@@ -13,9 +13,13 @@ const { getMock, patchMock, putMock, permissions } = vi.hoisted(() => ({
   permissions: new Set<string>(['sites:write']),
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => permissions.has(permission),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },

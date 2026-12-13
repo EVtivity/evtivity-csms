@@ -115,7 +115,10 @@ vi.mock('drizzle-orm', () => ({
   desc: vi.fn(),
   count: vi.fn(),
   // The list sort definition builds its expressions at import.
-  sql: vi.fn(),
+  sql: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({
+    sql: strings.join('?'),
+    values,
+  })),
 }));
 
 vi.mock('node:fs/promises', () => ({ readFile: mockReadFile }));
@@ -362,7 +365,10 @@ describe('Notification routes: validation, test sends, templates', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ data: [row], total: 9 });
       expect(ilikeSpy).toHaveBeenCalledWith('n.recipient', '%abc%');
-      expect(ilikeSpy).toHaveBeenCalledWith('n.status', '%abc%');
+      // Enum columns are matched as text: Postgres has no ILIKE on an enum.
+      expect(ilikeSpy).toHaveBeenCalledWith({ sql: '?::text', values: ['n.status'] }, '%abc%');
+      expect(ilikeSpy).toHaveBeenCalledWith({ sql: '?::text', values: ['n.channel'] }, '%abc%');
+      expect(ilikeSpy).not.toHaveBeenCalledWith('n.status', '%abc%');
       expect(eqSpy).toHaveBeenCalledWith('n.channel', 'sms');
       expect(eqSpy).toHaveBeenCalledWith('n.status', 'failed');
       expect(eqSpy).toHaveBeenCalledWith('n.eventType', 'session.Started');

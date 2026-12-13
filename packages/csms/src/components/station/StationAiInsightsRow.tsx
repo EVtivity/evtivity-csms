@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -144,12 +144,12 @@ export function StationAiInsightsRow({
           {station.siteId != null && (
             <>
               {' · '}
-              <Link
+              <EntityLink
                 to={`/sites/${encodeURIComponent(station.siteId)}`}
                 className="text-link hover:underline"
               >
                 {station.siteName ?? t('common.unnamedSite')}
-              </Link>
+              </EntityLink>
             </>
           )}
         </p>

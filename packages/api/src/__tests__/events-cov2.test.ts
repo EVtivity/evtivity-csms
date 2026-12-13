@@ -328,23 +328,21 @@ describe('event stream fan-out', () => {
     );
   });
 
-  it('cuts a Finance Manager stream to the finance allow-list, even with a stale station row', async () => {
+  it('cuts a Finance Manager stream to the finance allow-list, even with a stale RFID card row', async () => {
     getUserSiteIds.mockResolvedValue(null);
     setMockFinanceUser('usr_fin');
     getUserPermissions.mockImplementation((userId: string) =>
-      Promise.resolve(
-        userId === 'usr_fin' ? ['stations:read', 'invoices:read'] : ['stations:read'],
-      ),
+      Promise.resolve(userId === 'usr_fin' ? ['tokens:read', 'invoices:read'] : ['tokens:read']),
     );
     const finance = await openStream(port, app.jwt.sign({ userId: 'usr_fin', roleId: 'rol_5' }));
     const operator = await openStream(port, app.jwt.sign({ userId: 'usr_op', roleId: 'rol_1' }));
     const handler = handlers[0]!;
-    handler(JSON.stringify({ type: 'station.status', stationId: 'stn_1', n: 1 }));
+    handler(JSON.stringify({ type: 'token.changed', tokenId: 'tok_1', n: 1 }));
     handler(JSON.stringify({ type: 'ai.x', n: 9 }));
     await finance.waitFor('"n":9');
     await operator.waitFor('"n":9');
-    expect(operator.chunks.join('')).toContain('"type":"station.status"');
-    expect(finance.chunks.join('')).not.toContain('"type":"station.status"');
+    expect(operator.chunks.join('')).toContain('"type":"token.changed"');
+    expect(finance.chunks.join('')).not.toContain('"type":"token.changed"');
     finance.req.destroy();
     operator.req.destroy();
     getUserPermissions.mockImplementation(() =>

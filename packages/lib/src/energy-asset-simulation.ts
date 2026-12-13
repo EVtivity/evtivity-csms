@@ -73,6 +73,8 @@
 //     from the minimum in 5-minute steps, so the daily cycle has settled and
 //     the result depends only on the time (deterministic).
 
+import { lowestRating } from '@evtivity/load-rules/energy-supply';
+
 /** Haurwitz clear-sky model constants (SAND2012-2389, Eq. 18). */
 export const HAURWITZ = { scale: 1098, extinction: 0.057 } as const;
 
@@ -303,11 +305,6 @@ export interface SimulatedBatteryInput {
   deficitKw: number;
 }
 
-function lowest(...values: Array<number | null>): number | null {
-  const known = values.filter((v): v is number => v != null);
-  return known.length === 0 ? null : Math.min(...known);
-}
-
 /**
  * A battery reading at `at` for a site in `timeZone`; null without a capacity
  * or a known time zone (no reading: no credit, D9 load). The state of charge
@@ -325,8 +322,8 @@ export function simulatedBatteryReading(
   if (capacity == null || capacity <= 0 || timeZone == null) return null;
   const hourNow = siteHour(timeZone, at);
   if (hourNow == null) return null;
-  const ratedDischargeKw = Math.max(0, lowest(input.maxDischargeKw, input.inverterKw) ?? 0);
-  const chargeKw = Math.max(0, lowest(input.maxChargeKw, input.inverterKw) ?? 0);
+  const ratedDischargeKw = Math.max(0, lowestRating(input.maxDischargeKw, input.inverterKw) ?? 0);
+  const chargeKw = Math.max(0, lowestRating(input.maxChargeKw, input.inverterKw) ?? 0);
   const minSoc = Math.max(SIMULATED_SOC_WINDOW.min, input.reservePercent);
   const maxSoc = SIMULATED_SOC_WINDOW.max;
   if (minSoc >= maxSoc) return { powerKw: 0, availableKw: 0, socPercent: minSoc };

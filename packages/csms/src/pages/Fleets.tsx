@@ -10,6 +10,7 @@ import { CreateButton } from '@/components/create-button';
 import { SearchInput } from '@/components/search-input';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
@@ -39,7 +40,9 @@ export function Fleets(): React.JSX.Element {
   const timezone = useUserTimezone();
   const listSort = useListSort(FLEET_SORT_KEYS);
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: fleets,
     isLoading,
     page,
@@ -47,7 +50,7 @@ export function Fleets(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Fleet>('fleets', '/v1/fleets', listSort.params);
+  } = usePaginatedQuery<Fleet>('fleets', '/v1/fleets', listSort.params, { search: listSearch });
 
   return (
     <div className="space-y-6">
@@ -69,6 +72,7 @@ export function Fleets(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('fleets.searchPlaceholder')}
             className="w-full sm:max-w-half-vw"
           />

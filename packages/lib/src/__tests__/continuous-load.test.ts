@@ -11,8 +11,8 @@ import {
   IEC_CONTINUOUS_LOAD_PERCENT,
   isContinuousLoadPercentAllowed,
   NEC_CONTINUOUS_LOAD_PERCENT,
-} from '../load-allocation.js';
-import { ISO3166_ALPHA2_TO_ALPHA3 } from '../country.js';
+} from '@evtivity/load-rules/load-allocation';
+import { ISO3166_ALPHA2_TO_ALPHA3 } from '@evtivity/load-rules/country';
 
 describe('Continuous Load (%) (R11)', () => {
   it('defaults to 80 for North America and an unknown or unset country', () => {

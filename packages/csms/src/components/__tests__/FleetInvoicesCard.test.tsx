@@ -20,19 +20,23 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: h.get, post: h.post },
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => h.permissions.has(permission),
-  useHasCompanyWidePermission: (permission: string) =>
-    h.permissions.has(permission) && !h.permissions.has('site-restricted'),
-  useIsFleetUser: () => h.permissions.has('fleet-user'),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => h.permissions.has(permission),
+    useHasCompanyWidePermission: (permission: string) =>
+      h.permissions.has(permission) && !h.permissions.has('site-restricted'),
+    useIsFleetUser: () => h.permissions.has('fleet-user'),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
-import { FleetInvoicesCard } from '../fleet/FleetInvoicesCard';
+import { FleetInvoiceListCard, FleetUnbilledSessionsCard } from '../fleet/FleetInvoicesCard';
 import type { FleetInvoiceRow, FleetUnbilledPreview } from '../fleet/FleetInvoicesCard';
 import { previousMonth } from '@/lib/fleet-invoice';
 
@@ -119,7 +123,8 @@ function wrap(recipient: 'fleet' | 'member' = 'fleet'): void {
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <FleetInvoicesCard fleetId="flt_1" recipient={recipient} />
+        <FleetUnbilledSessionsCard fleetId="flt_1" recipient={recipient} />
+        <FleetInvoiceListCard fleetId="flt_1" />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -440,6 +445,7 @@ describe('FleetInvoicesCard member invoices', () => {
       memberBilled: true,
       driverName: 'Jo Kim',
     };
+    h.permissions.add('drivers:read');
     mockGet(preview(), [row, memberRow]);
     wrap('member');
     const line = (await screen.findByText('INV-202610-0010')).closest('tr') as HTMLElement;
@@ -452,6 +458,29 @@ describe('FleetInvoicesCard member invoices', () => {
         '/v1/fleets/flt_1/invoices?page=1&limit=10&recipient=member',
       );
     });
+  });
+});
+
+describe('FleetInvoicesCard entity links', () => {
+  it('links the invoice and shows a driver the viewer cannot open as plain text', async () => {
+    const memberRow: FleetInvoiceRow = {
+      ...row,
+      id: 'inv_m',
+      invoiceNumber: 'INV-202610-0010',
+      driverId: 'drv_4',
+      memberBilled: true,
+      driverName: 'Jo Kim',
+    };
+    mockGet(preview(), [memberRow]);
+    wrap('member');
+    const number = await screen.findByText('INV-202610-0010');
+    expect(number.closest('a')?.getAttribute('href')).toBe('/invoices/inv_m');
+    const line = number.closest('tr') as HTMLElement;
+    expect(within(line).getByText('Jo Kim').closest('a')).toBeNull();
+    expect(screen.getAllByText('Anna Berg').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('a[href^="/drivers/"], a[href^="/sessions/"]')).toHaveLength(
+      0,
+    );
   });
 });
 

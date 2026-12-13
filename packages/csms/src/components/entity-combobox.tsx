@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { SearchCombobox, SearchComboboxSelection } from '@/components/ui/search-combobox';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { api } from '@/lib/api';
+import type { Permission } from '@evtivity/lib/permissions';
+import { useCanReadSource, useCanUseLookup } from '@/navigation/route-access';
 
 /** Results a search shows at once. */
 export const ENTITY_COMBOBOX_LIMIT = 10;
@@ -35,7 +37,29 @@ export interface EntityComboboxProps<T extends { id: string }> {
   className?: string | undefined;
 }
 
+/** A basic-info lookup route pair (`/v1/lookups/sites`) and the permissions that open it. */
+export interface EntityLookup {
+  /** Any one of these opens the lookup (`sites:search`). */
+  permissions: readonly Permission[];
+  /** The lookup list route; it accepts `search`, `page`, `limit` and the list params. */
+  listPath: string;
+  /** The lookup route of one id. */
+  itemPath: (id: string) => string;
+}
+
 interface EntityComboboxConfig<T extends { id: string }> {
+  /**
+   * The page of the listed records (a `ROUTE_ACCESS` prefix, `'/sites'`): a viewer who
+   * may not read it (`useCanReadSource`) gets no picker and no request.
+   */
+  source: string;
+  /** Permissions the list route needs beyond the page's (`fleetCards:read`). */
+  sourceAlso?: readonly Permission[] | undefined;
+  /**
+   * The basic-info lookup a viewer who may not read the source list searches instead
+   * (sites and stations): opened by any one of `permissions`, fleet users never.
+   */
+  lookup?: EntityLookup | undefined;
   /** The query key prefix of the entity (`'sites'`), shared with its detail page. */
   queryKey: string;
   /** The list route, such as `/v1/sites`; it must accept `search`, `page` and `limit`. */
@@ -63,7 +87,10 @@ interface EntityComboboxConfig<T extends { id: string }> {
  * the first results show on focus, typing searches the whole list on the
  * server, and the pick shows as a field with an X that clears it. Every record
  * is reachable, not only a first page of options. The typed wrappers
- * (`SiteCombobox`, `UserCombobox`, `PartnerCombobox`) set the routes.
+ * (`SiteCombobox`, `UserCombobox`, `PartnerCombobox`) set the routes. A viewer
+ * who cannot read the source list searches the picker's basic-info `lookup`
+ * when it may; otherwise it gets nothing rendered and no request, so the
+ * filter it feeds stays unset (all, as the server scopes it).
  */
 export function EntityCombobox<T extends { id: string }>({
   id,
@@ -77,16 +104,26 @@ export function EntityCombobox<T extends { id: string }>({
   'aria-describedby': describedBy,
   excludeIds,
   className,
-  queryKey,
-  listPath,
+  source,
+  sourceAlso,
+  lookup,
+  queryKey: fullQueryKey,
+  listPath: fullListPath,
   listParams,
-  itemPath,
+  itemPath: fullItemPath,
   getLabel,
   renderItem,
   pickedAriaLabel,
   listResponse = 'page',
-}: EntityComboboxProps<T> & EntityComboboxConfig<T>): React.JSX.Element {
+}: EntityComboboxProps<T> & EntityComboboxConfig<T>): React.JSX.Element | null {
   const { t } = useTranslation();
+  const canReadFull = useCanReadSource(source, sourceAlso);
+  const canLookup = useCanUseLookup(lookup?.permissions);
+  const useLookup = !canReadFull && canLookup && lookup != null;
+  const canRead = canReadFull || useLookup;
+  const queryKey = useLookup ? `${fullQueryKey}-lookup` : fullQueryKey;
+  const listPath = useLookup ? lookup.listPath : fullListPath;
+  const itemPath = useLookup ? lookup.itemPath : fullItemPath;
   const [input, setInput] = useState('');
   const search = useDebouncedValue(input.trim(), 300);
 
@@ -103,15 +140,17 @@ export function EntityCombobox<T extends { id: string }>({
       listResponse === 'array'
         ? { data: await api.get<T[]>(listUrl) }
         : api.get<{ data: T[] }>(listUrl),
-    enabled: value === '' && disabled !== true,
+    enabled: canRead && value === '' && disabled !== true,
   });
 
   const needsName = itemPath != null && value !== '' && (valueLabel == null || valueLabel === '');
   const picked = useQuery({
     queryKey: [queryKey, value],
     queryFn: () => api.get<T>(itemPath?.(value) ?? ''),
-    enabled: needsName,
+    enabled: canRead && needsName,
   });
+
+  if (!canRead) return null;
 
   if (value !== '') {
     const label =

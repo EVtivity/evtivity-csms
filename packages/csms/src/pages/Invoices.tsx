@@ -23,6 +23,7 @@ import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
 import { paymentMethodLabel } from '@/components/invoices/payment-labels';
 import { INVOICE_STATUS_VARIANT, type DriverInvoice } from '@/components/driver/DriverInvoicesTab';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
@@ -125,7 +126,9 @@ export function Invoices(): React.JSX.Element {
     () => ({ ...invoiceListApiParams(filters), ...listSort.params }),
     [filters, listSort.params],
   );
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data,
     isLoading,
     isError,
@@ -134,20 +137,10 @@ export function Invoices(): React.JSX.Element {
     totalPages,
     setPage,
     search,
-    setSearch: setListSearch,
-  } = usePaginatedQuery<InvoiceListRow>(
-    ['invoices', 'list'],
-    '/v1/invoices',
-    extraParams,
-    searchParams.get('search') ?? '',
-  );
-  const setSearch = useCallback(
-    (value: string) => {
-      setListSearch(value);
-      setFilters({ search: value });
-    },
-    [setListSearch, setFilters],
-  );
+    setSearch,
+  } = usePaginatedQuery<InvoiceListRow>(['invoices', 'list'], '/v1/invoices', extraParams, {
+    search: listSearch,
+  });
 
   const exportMutation = useMutation({
     mutationFn: () =>
@@ -184,6 +177,7 @@ export function Invoices(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
+      resultCount={listTotal}
       placeholder={t('invoices.searchPlaceholder')}
       ariaLabel={t('invoices.search')}
       className="w-full"

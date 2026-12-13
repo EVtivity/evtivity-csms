@@ -23,6 +23,8 @@ import { useSimsExist } from '@/hooks/use-sims-exist';
 import { visibleNavEntries, type NavEntry } from '@/navigation/registry';
 import { usePaymentTerminalFeature } from '@/components/payment-terminals/payment-terminal-types';
 import { CloseIconButton } from '@/components/close-icon-button';
+import { AccessRefused } from '@/components/AccessRefused';
+import { routeRefusal, useViewerAccess } from '@/navigation/route-access';
 
 function SidebarContent({
   onNavClick,
@@ -101,6 +103,8 @@ export function Layout(): React.JSX.Element {
     return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
   });
   const location = useLocation();
+  const viewerAccess = useViewerAccess();
+  const refusal = routeRefusal(location.pathname, viewerAccess);
 
   const toggleCollapsed = (): void => {
     setCollapsed((prev) => {
@@ -248,6 +252,9 @@ export function Layout(): React.JSX.Element {
           ) : isFleetUser && fleetIds.length === 0 && !NO_FLEET_PATHS.has(location.pathname) ? (
             // A fleet user without a fleet keeps its profile and its API keys.
             <NoFleetsPage />
+          ) : refusal != null ? (
+            // The page's read permission is missing: say so instead of a failing page.
+            <AccessRefused reason={refusal} />
           ) : (
             <Outlet />
           )}

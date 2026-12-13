@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
+import { EntityLink } from '@/components/entity-link';
 import { HelpCircle } from 'lucide-react';
 import { Tooltip } from '@/components/ui/tooltip';
 import { HelpTip } from '@/components/ui/help-tip';
@@ -245,6 +247,7 @@ export function StationsTable({
 }: StationsTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const showSiteColumn = siteMap != null;
   const hasActions = onRemove != null;
   const isVisible = (key: string): boolean => visibility == null || visibility[key] !== false;
@@ -378,10 +381,14 @@ export function StationsTable({
             <TableRow
               key={station.id}
               data-testid={`station-row-${station.id}`}
-              className="cursor-pointer"
-              onClick={() => {
-                void navigate(`/stations/${station.id}`);
-              }}
+              className={canOpen(`/stations/${station.id}`) ? 'cursor-pointer' : undefined}
+              onClick={
+                canOpen(`/stations/${station.id}`)
+                  ? () => {
+                      void navigate(`/stations/${station.id}`);
+                    }
+                  : undefined
+              }
             >
               {isVisible('stationId') && (
                 <TableCell
@@ -420,7 +427,7 @@ export function StationsTable({
               {showSiteColumn && isVisible('site') && (
                 <TableCell>
                   {station.siteId != null ? (
-                    <Link
+                    <EntityLink
                       to={`/sites/${station.siteId}`}
                       className="text-link hover:underline"
                       onClick={(e) => {
@@ -428,7 +435,7 @@ export function StationsTable({
                       }}
                     >
                       {station.siteName ?? siteMap.get(station.siteId) ?? t('common.unnamedSite')}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     '-'
                   )}

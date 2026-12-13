@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 const h = vi.hoisted(() => ({
   fleetUser: false,
@@ -68,17 +68,38 @@ vi.mock('@/components/fleet/FleetBillingProfileCard', () => ({
   FleetBillingProfileCard: () => <p>billing profile card</p>,
 }));
 vi.mock('@/components/fleet/FleetCreditLimitCard', () => ({ FleetCreditLimitCard: () => null }));
-vi.mock('@/components/fleet/FleetInvoicesCard', () => ({ FleetInvoicesCard: () => null }));
+vi.mock('@/components/fleet/FleetInvoicesCard', () => ({
+  FleetUnbilledSessionsCard: () => <p>unbilled sessions card</p>,
+  FleetInvoiceListCard: () => <p>invoice list card</p>,
+}));
+vi.mock('@/components/fleet/FleetUsageLimitsCard', () => ({
+  FleetUsageLimitsCard: () => <p>usage limits card</p>,
+}));
 
 import { FleetDetail } from '../FleetDetail';
 
+function LocationProbe(): React.JSX.Element {
+  const location = useLocation();
+  return <output data-testid="location">{location.search}</output>;
+}
+
 function renderPage(tab = 'details'): void {
+  // useTab builds the next address from window.location, which MemoryRouter does not move.
+  window.history.replaceState(null, '', `/fleets/flt_1?tab=${tab}`);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[`/fleets/flt_1?tab=${tab}`]}>
         <Routes>
-          <Route path="/fleets/:id" element={<FleetDetail />} />
+          <Route
+            path="/fleets/:id"
+            element={
+              <>
+                <FleetDetail />
+                <LocationProbe />
+              </>
+            }
+          />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -190,5 +211,94 @@ describe('FleetDetail tabs', () => {
     h.permissions = new Set(['fleets:read', 'users:read']);
     renderPage();
     expect(await tabNames()).not.toContain('fleets.managers.title');
+  });
+});
+
+/** The Billing sub-tabs: the second tab list, inside the Billing tab. */
+async function billingSubTabs(): Promise<string[]> {
+  await screen.findByText('Acme Vans');
+  const lists = screen.getAllByRole('tablist');
+  expect(lists).toHaveLength(2);
+  return within(lists[1] as HTMLElement)
+    .getAllByRole('tab')
+    .map((tab) => tab.textContent);
+}
+
+const SHOWN_CARDS = [
+  'billing profile card',
+  'unbilled sessions card',
+  'invoice list card',
+  'usage limits card',
+];
+
+function shownCards(): string[] {
+  return SHOWN_CARDS.filter((card) => screen.queryByText(card) != null);
+}
+
+describe('FleetDetail Billing sub-tabs', () => {
+  it('groups the operator billing cards in four sub-tabs, Billing Settings first', async () => {
+    h.permissions = new Set(['fleets:write', 'payments:write', 'invoices:read']);
+    renderPage('billing');
+    expect(await billingSubTabs()).toEqual([
+      'fleets.billingTabs.settings',
+      'fleets.invoices.unbilledTitle',
+      'fleets.billingTabs.invoices',
+      'fleets.usageLimits.title',
+    ]);
+    // Billing Settings: the Billing card, the profile and the credit limit only.
+    expect(h.billingProps.at(-1)?.readOnly).toBe(false);
+    expect(shownCards()).toEqual(['billing profile card']);
+  });
+
+  it('opens the sub-tab the address names and keeps it in the address', async () => {
+    h.permissions = new Set(['fleets:write', 'payments:write', 'invoices:read']);
+    for (const [sub, card] of [
+      ['unbilled', 'unbilled sessions card'],
+      ['invoices', 'invoice list card'],
+      ['usage-limits', 'usage limits card'],
+    ] as const) {
+      renderPage(`billing&sub=${sub}`);
+      await billingSubTabs();
+      expect(shownCards()).toEqual([card]);
+      expect(h.billingProps).toHaveLength(0);
+      cleanup();
+    }
+
+    renderPage('billing');
+    await billingSubTabs();
+    fireEvent.click(screen.getByRole('tab', { name: 'fleets.billingTabs.invoices' }));
+    expect(screen.getByTestId('location').textContent).toBe('?tab=billing&sub=invoices');
+    expect(shownCards()).toEqual(['invoice list card']);
+    cleanup();
+
+    // Another fleet tab drops the Billing sub-tab from the address.
+    renderPage('billing&sub=invoices');
+    await billingSubTabs();
+    fireEvent.click(screen.getByRole('tab', { name: 'sessions.title' }));
+    expect(screen.getByTestId('location').textContent).toBe('?tab=sessions');
+  });
+
+  it('leaves out Unbilled Sessions and Invoices without invoices:read', async () => {
+    h.permissions = new Set(['fleets:write', 'payments:write']);
+    renderPage('billing&sub=invoices');
+    expect(await billingSubTabs()).toEqual([
+      'fleets.billingTabs.settings',
+      'fleets.usageLimits.title',
+    ]);
+    // A sub-tab the user cannot open shows the first one instead.
+    expect(shownCards()).toEqual(['billing profile card']);
+  });
+
+  it('shows a fleet user without payments:read the profile and usage limits only', async () => {
+    h.fleetUser = true;
+    h.allSites = false;
+    h.permissions = new Set(['fleets:read', 'fleetBilling:read', 'invoices:read']);
+    renderPage('billing');
+    expect(await billingSubTabs()).toEqual([
+      'fleets.billingTabs.settings',
+      'fleets.usageLimits.title',
+    ]);
+    expect(h.billingProps).toHaveLength(0);
+    expect(shownCards()).toEqual(['billing profile card']);
   });
 });

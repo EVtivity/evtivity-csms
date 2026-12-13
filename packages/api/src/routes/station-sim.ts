@@ -48,7 +48,7 @@ import {
   detachStationSim,
   type SimActor,
 } from '@evtivity/services/sim-inventory.service';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, authorizeStationWrite } from '../middleware/rbac.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorWith, itemResponse, successResponse } from '../lib/response-schemas.js';
 import { ERROR_CODES, ERROR_MESSAGES } from '../lib/error-codes.generated.js';
@@ -67,6 +67,7 @@ import {
   simProviderRegistry,
 } from '../lib/sim.js';
 import { simKeyStore } from '../lib/sim-keys.js';
+import { inStationLogWindow, stationLogSince } from '../lib/station-log-window.js';
 import {
   simAlertItem,
   simSessionItem,
@@ -678,6 +679,8 @@ export function stationSimRoutes(app: FastifyInstance): void {
       // Only rows and fetch state after the SIM's history floor: its time
       // at another station (another site, or a deleted one) never shows here.
       const windows = (await stationSimView(id))?.windows ?? [];
+      // A site user sees a moved station's SIM rows from its time at the site only.
+      const siteSince = await stationLogSince(id, (request.user as JwtPayload).userId);
       const statusHere = fetchedAfterFloor(sim.statusFetchedAt, sim);
       const syncedHere = fetchedAfterFloor(sim.sessionsSyncedAt, sim);
       const [[newest], recentAlerts] = await Promise.all([
@@ -693,6 +696,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
             and(
               eq(simSessions.simId, sim.id),
               spanInWindows(simSessions.startedAt, simSessions.endedAt, windows),
+              inStationLogWindow(simSessions.startedAt, siteSince),
             ),
           )
           .orderBy(desc(simSessions.endedAt), desc(simSessions.id))
@@ -700,7 +704,13 @@ export function stationSimRoutes(app: FastifyInstance): void {
         db
           .select({ kind: simAlerts.kind, receivedAt: simAlerts.receivedAt })
           .from(simAlerts)
-          .where(and(eq(simAlerts.simId, sim.id), atInWindows(simAlerts.receivedAt, windows)))
+          .where(
+            and(
+              eq(simAlerts.simId, sim.id),
+              atInWindows(simAlerts.receivedAt, windows),
+              inStationLogWindow(simAlerts.receivedAt, siteSince),
+            ),
+          )
           .orderBy(desc(simAlerts.receivedAt), desc(simAlerts.id))
           .limit(RECENT_ALERTS),
       ]);
@@ -806,6 +816,8 @@ export function stationSimRoutes(app: FastifyInstance): void {
       const view = await stationSimView(id);
       const sim = view?.sim ?? null;
       const windows = view?.windows ?? [];
+      // A site user reads a moved station's timeline from its time at the site only.
+      const siteSince = await stationLogSince(id, (request.user as JwtPayload).userId);
 
       const sources: Array<TimelineSourceSpec<TimelineSource>> = [
         {
@@ -818,6 +830,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
             inArray(connectionLogs.event, ['connected', 'disconnected']),
             gte(connectionLogs.createdAt, rangeFrom),
             lte(connectionLogs.createdAt, to),
+            inStationLogWindow(connectionLogs.createdAt, siteSince),
           ),
         },
         {
@@ -831,6 +844,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
             lte(stationEvents.generatedAt, to),
             sql`${stationEvents.eventData} @> ${SIGNAL_EVENT_MATCH}::jsonb`,
             hasLowSignalItem(id),
+            inStationLogWindow(stationEvents.createdAt, siteSince),
           ),
         },
       ];
@@ -847,6 +861,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
               gte(simSessions.endedAt, rangeFrom),
               lte(simSessions.startedAt, to),
               spanInWindows(simSessions.startedAt, simSessions.endedAt, windows),
+              inStationLogWindow(simSessions.startedAt, siteSince),
             ),
           },
           {
@@ -859,6 +874,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
               gte(simAlerts.receivedAt, rangeFrom),
               lte(simAlerts.receivedAt, to),
               atInWindows(simAlerts.receivedAt, windows),
+              inStationLogWindow(simAlerts.receivedAt, siteSince),
             ),
           },
         );
@@ -988,7 +1004,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/sim/refresh',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorizeStationWrite('stations:read')],
       schema: {
         tags: ['Stations'],
         summary: "Refresh a station's SIM data",

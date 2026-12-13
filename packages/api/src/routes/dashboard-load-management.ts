@@ -12,7 +12,7 @@ import {
   stationLimitTone,
   type StationLimitIssue,
   type StationLimitTone,
-} from '@evtivity/lib/station-limit-status';
+} from '@evtivity/load-rules/station-limit-status';
 import { itemResponse } from '../lib/response-schemas.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import type { JwtPayload } from '../plugins/auth.js';

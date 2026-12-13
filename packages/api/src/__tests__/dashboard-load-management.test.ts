@@ -9,7 +9,10 @@
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
-import type { SiteLimitHealthStation, StationLimitIssue } from '@evtivity/lib/station-limit-status';
+import type {
+  SiteLimitHealthStation,
+  StationLimitIssue,
+} from '@evtivity/load-rules/station-limit-status';
 
 const state = vi.hoisted(() => ({
   permissions: new Set<string>(['loadManagement:read']),

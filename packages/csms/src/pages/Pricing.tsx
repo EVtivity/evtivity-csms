@@ -21,6 +21,7 @@ import {
 import { Pagination } from '@/components/ui/pagination';
 import { ErrorState, LoadingState, EmptyState } from '@/components/ui/content-state';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import type { PricingGroup } from '@/lib/types';
@@ -33,7 +34,9 @@ export function Pricing(): React.JSX.Element {
   const canWrite = useHasCompanyWidePermission('pricing:write');
 
   // The server pages and searches the groups (name or description).
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: filtered,
     page,
     totalPages,
@@ -43,7 +46,9 @@ export function Pricing(): React.JSX.Element {
     isLoading,
     isError,
     refetch,
-  } = usePaginatedQuery<PricingGroup>('pricing-groups', '/v1/pricing-groups');
+  } = usePaginatedQuery<PricingGroup>('pricing-groups', '/v1/pricing-groups', undefined, {
+    search: listSearch,
+  });
 
   return (
     <div className="space-y-6">
@@ -78,6 +83,7 @@ export function Pricing(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('common.search')}
             className="w-full sm:max-w-half-vw"
           />

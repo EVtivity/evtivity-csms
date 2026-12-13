@@ -3,9 +3,14 @@
 
 import { sql, type SQL } from 'drizzle-orm';
 import { db, operatorStationSql, toDate } from '@evtivity/database';
-import { maskStationCredentials } from '@evtivity/lib/secret-config';
+import { maskStationCredentials } from '@evtivity/ocpp-protocol/secret-config';
 import { readStationSiteWindows } from './site-layout-replay.js';
 import { visibleActionCondition } from './ocpp-log-visibility.js';
+import {
+  NO_OCPP_REDACTION,
+  redactOcppPayload,
+  type OcppPayloadRedaction,
+} from './ocpp-log-redaction.js';
 
 /** The most lines one read returns, and the default. */
 export const SITE_OCPP_MESSAGES_MAX = 200;
@@ -32,6 +37,8 @@ export interface SiteOcppMessagesQuery {
   limit: number;
   /** Actions the reader may not see (`hiddenOcppLogActions`). */
   hiddenActions?: readonly string[] | undefined;
+  /** Card identifiers and costs the reader may not see (`ocppPayloadRedaction`). */
+  redaction?: OcppPayloadRedaction | undefined;
 }
 
 interface Row extends Record<string, unknown> {
@@ -121,7 +128,11 @@ export async function listSiteOcppMessages(
     action: r.action,
     // The log stores payloads masked; masking again on read keeps rows
     // written before the masking existed out of the browser too.
-    payload: maskStationCredentials(r.payload),
+    payload: redactOcppPayload(
+      maskStationCredentials(r.payload),
+      r.action,
+      query.redaction ?? NO_OCPP_REDACTION,
+    ),
     errorCode: r.error_code,
     errorDescription:
       r.error_description == null ? null : maskStationCredentials(r.error_description),

@@ -9,8 +9,8 @@
 // connected system stays cheap. Reads only.
 
 import { client, operatorStationSql } from '@evtivity/database';
-import { mightEnforceKw } from '@evtivity/services/load-limit-might';
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
+import { mightEnforceKw } from '@evtivity/load-rules/load-limit-might';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import {
   predictSocTimeline,
   type DepotSnapshot,

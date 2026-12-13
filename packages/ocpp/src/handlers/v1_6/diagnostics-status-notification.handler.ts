@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { DiagnosticsStatusNotification } from '../../generated/v1_6/types/messages/DiagnosticsStatusNotification.js';
+import type { DiagnosticsStatusNotification } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/DiagnosticsStatusNotification';
 
 export async function handleDiagnosticsStatusNotification(
   ctx: HandlerContext,

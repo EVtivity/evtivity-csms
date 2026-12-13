@@ -316,20 +316,24 @@ vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
 }));
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+  };
+  // A station action behind a read permission: the same guard in these route tests.
+  return { ...mocked, authorizeStationWrite: mocked.authorize };
+});
 
 import { registerAuth } from '../plugins/auth.js';
 import { stationRoutes } from '../routes/stations.js';
@@ -498,6 +502,9 @@ describe('Station routes - extra coverage', () => {
               { op: 'ilike', col: 'chargingStations.id', val: '%abc%' },
               { op: 'ilike', col: 'chargingStations.stationId', val: '%abc%' },
               { op: 'ilike', col: 'chargingStations.model', val: '%abc%' },
+              { op: 'ilike', col: 'chargingStations.serialNumber', val: '%abc%' },
+              { op: 'ilike', col: 'sites.name', val: '%abc%' },
+              { op: 'ilike', col: 'vendors.name', val: '%abc%' },
             ],
           },
           { op: 'eq', col: 'chargingStations.isOnline', val: true },
@@ -1309,10 +1316,10 @@ describe('Station routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ data: [row], total: 1 });
       const listChain = chainsOf('select')[1];
+      // An all-site user reads every row: no receipt time bound.
       expect(argsOf(listChain, 'where')?.[0]).toEqual({
-        op: 'eq',
-        col: 'stationEvents.stationId',
-        val: STATION,
+        op: 'and',
+        conds: [{ op: 'eq', col: 'stationEvents.stationId', val: STATION }, undefined],
       });
       expect(argsOf(listChain, 'offset')).toEqual([10]);
     });
@@ -1454,9 +1461,8 @@ describe('Station routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual([row]);
       expect(argsOf(chainsOf('select')[1], 'where')?.[0]).toEqual({
-        op: 'eq',
-        col: 'evChargingNeeds.stationId',
-        val: STATION,
+        op: 'and',
+        conds: [{ op: 'eq', col: 'evChargingNeeds.stationId', val: STATION }, undefined],
       });
     });
 

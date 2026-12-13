@@ -3,13 +3,13 @@
 
 import { stationRates } from '@evtivity/services/load-management-send';
 import { storedLimitsOf, allocateSite } from '@evtivity/services/load-management-site-allocation';
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { runSiteLoadManagement } from '@evtivity/services/load-management.service';
 import { endPausedSessions } from '@evtivity/services/load-management-session-stops';
 import {
   type HierarchyNode,
   type StationPowerInfo,
-} from '@evtivity/services/load-management-model';
+} from '@evtivity/load-rules/load-management-model';
 import { runWithLoadManagementFence } from '@evtivity/database/src/lib/load-management-fence.js';
 import { keepFloors, recordCycleReads, type ModelStation } from './station-physics.js';
 import { SITE_ID, siteTree, stationStatus, type SiteSpec, type SolarState } from './site-model.js';

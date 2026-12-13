@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { MeterValuesRequest } from '../../generated/v2_1/types/messages/MeterValuesRequest.js';
-import type { MeterValuesResponse } from '../../generated/v2_1/types/messages/MeterValuesResponse.js';
+import type { MeterValuesRequest } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/MeterValuesRequest';
+import type { MeterValuesResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/MeterValuesResponse';
 
 export async function handleMeterValues(ctx: HandlerContext): Promise<Record<string, unknown>> {
   const request = ctx.payload as unknown as MeterValuesRequest;

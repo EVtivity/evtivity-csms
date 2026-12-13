@@ -4,6 +4,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { ListSearchState } from '@/hooks/use-url-search';
 
 interface PaginatedResponse<T> {
   data: T[];
@@ -26,6 +27,15 @@ interface UsePaginatedQueryResult<T> {
 
 const LIMIT = 10;
 
+interface UsePaginatedQueryOptions {
+  /**
+   * The search term from outside the hook: a list page passes
+   * `useUrlSearch()` so the term lives in the URL. Without it the hook keeps
+   * the term in its own state (a tab or a dialog list).
+   */
+  search?: ListSearchState;
+}
+
 /**
  * A paginated list query. `queryKey` is the key prefix: a string or an array
  * such as `['sessions', id, 'meter-values']`, so an invalidation of the
@@ -37,23 +47,30 @@ export function usePaginatedQuery<T>(
   queryKey: string | readonly unknown[],
   baseUrl: string,
   extraParams?: Record<string, string>,
-  initialSearch = '',
+  options: UsePaginatedQueryOptions = {},
 ): UsePaginatedQueryResult<T> {
   const [page, setPage] = useState(1);
-  const [search, setSearchState] = useState(initialSearch);
+  const [ownSearch, setOwnSearch] = useState('');
+  const search = options.search?.value ?? ownSearch;
+  const setOuterSearch = options.search?.set;
 
-  const setSearch = useCallback((value: string) => {
-    setSearchState(value);
-    setPage(1);
-  }, []);
+  const setSearch = useCallback(
+    (value: string) => {
+      if (setOuterSearch != null) setOuterSearch(value);
+      else setOwnSearch(value);
+      setPage(1);
+    },
+    [setOuterSearch],
+  );
 
-  // Reset to page 1 when filter params change. Without this a user sitting
-  // on page 5 of an unfiltered list who picks a filter that shrinks the
-  // result to a single page would be stuck rendering page 5 of 1.
+  // Reset to page 1 when the search or a filter changes, also from outside
+  // (Back to an earlier search in the URL). Without this a user sitting on
+  // page 5 of an unfiltered list who picks a filter that shrinks the result
+  // to a single page would be stuck rendering page 5 of 1.
   const extraParamsKey = extraParams != null ? JSON.stringify(extraParams) : '';
   useEffect(() => {
     setPage(1);
-  }, [extraParamsKey]);
+  }, [extraParamsKey, search]);
 
   const params = new URLSearchParams();
   params.set('page', String(page));
@@ -69,6 +86,9 @@ export function usePaginatedQuery<T>(
 
   const url = `${baseUrl}?${params.toString()}`;
 
+  // The full URL ends the query key, so each term has its own cache entry: a
+  // late reply to an earlier term fills only that entry and never replaces
+  // the rows of the term on screen.
   const {
     data: response,
     isLoading,

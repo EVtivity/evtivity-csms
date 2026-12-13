@@ -45,11 +45,15 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useAuth: (selector: (s: { theme: string; timezone: string }) => unknown) =>
-    selector({ theme: 'light', timezone: 'UTC' }),
-  useHasPermission: (p: string) => state.permissions.has(p),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useAuth: (selector: (s: { theme: string; timezone: string }) => unknown) =>
+      selector({ theme: 'light', timezone: 'UTC' }),
+    useHasPermission: (p: string) => state.permissions.has(p),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
@@ -123,7 +127,7 @@ afterEach(() => {
   captured.series = null;
   state.reply = null;
   state.requested.length = 0;
-  state.permissions = new Set(['securityEvents:read', 'sites:read']);
+  state.permissions = new Set(['securityEvents:read', 'sites:read', 'stations:read']);
   state.translate = (key: string) => key;
 });
 

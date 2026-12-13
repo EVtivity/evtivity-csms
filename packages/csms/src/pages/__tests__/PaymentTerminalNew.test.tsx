@@ -47,6 +47,11 @@ vi.mock('@/lib/auth', async (importOriginal) => {
 });
 
 import { PaymentTerminalNew } from '@/pages/PaymentTerminalNew';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+import { useAuth } from '@/lib/auth';
+
+// Every list permission, so the shared pickers render (they check the source list).
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 function routeGet(url: string): Promise<unknown> {
   if (url === '/v1/payment-terminals/feature') {

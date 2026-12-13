@@ -18,11 +18,14 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUserTimezone } from '@/lib/timezone';
+import { useCanPickSites } from '@/components/picker-lookups';
 
 export function Stations(): React.JSX.Element {
   const timezone = useUserTimezone();
+  const canPickSites = useCanPickSites();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [filterSiteId, setFilterSiteId] = useState('');
@@ -53,7 +56,9 @@ export function Stations(): React.JSX.Element {
     listSort.params,
   ]);
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: stations,
     isLoading,
     page,
@@ -61,7 +66,7 @@ export function Stations(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Station>('stations', '/v1/stations', extraParams);
+  } = usePaginatedQuery<Station>('stations', '/v1/stations', extraParams, { search: listSearch });
 
   // Each row names its site; the empty map only turns the site column on.
   const siteMap = new Map<string, string>();
@@ -88,22 +93,25 @@ export function Stations(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('stations.searchPlaceholder')}
             className="w-full"
           />
         );
         const filters = (
           <>
-            <FormField id="field-sites-title" label={t('sites.title')} as="custom">
-              <SiteCombobox
-                aria-label={t('sites.title')}
-                value={filterSiteId}
-                placeholder={t('stations.allSites')}
-                onChange={(id) => {
-                  setFilterSiteId(id);
-                }}
-              />
-            </FormField>
+            {canPickSites && (
+              <FormField id="field-sites-title" label={t('sites.title')} as="custom">
+                <SiteCombobox
+                  aria-label={t('sites.title')}
+                  value={filterSiteId}
+                  placeholder={t('stations.allSites')}
+                  onChange={(id) => {
+                    setFilterSiteId(id);
+                  }}
+                />
+              </FormField>
+            )}
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}

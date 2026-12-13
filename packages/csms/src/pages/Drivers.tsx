@@ -21,6 +21,7 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUserTimezone } from '@/lib/timezone';
 
@@ -31,7 +32,9 @@ export function Drivers(): React.JSX.Element {
   const [filterStatus, setFilterStatus] = useState('');
   const listSort = useListSort(DRIVER_SORT_KEYS);
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: drivers,
     isLoading,
     page,
@@ -39,10 +42,15 @@ export function Drivers(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Driver>('drivers', '/v1/drivers', {
-    status: filterStatus,
-    ...listSort.params,
-  });
+  } = usePaginatedQuery<Driver>(
+    'drivers',
+    '/v1/drivers',
+    {
+      status: filterStatus,
+      ...listSort.params,
+    },
+    { search: listSearch },
+  );
 
   const { visibility, setVisibility } = useColumnVisibility('drivers', DRIVERS_COLUMNS);
 
@@ -66,6 +74,7 @@ export function Drivers(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('drivers.searchPlaceholder')}
             className="w-full"
           />

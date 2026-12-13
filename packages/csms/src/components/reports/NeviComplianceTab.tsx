@@ -52,6 +52,7 @@ import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { useCanPickStations } from '@/components/picker-lookups';
 
 // -- Types --
 
@@ -604,6 +605,7 @@ function StationDataSection(): React.JSX.Element {
 
 function ExcludedDowntimeSection(): React.JSX.Element {
   const { t } = useTranslation();
+  const canPickStations = useCanPickStations();
   const savedToast = useSavedToast();
   const timezone = useUserTimezone();
   const queryClient = useQueryClient();
@@ -736,21 +738,27 @@ function ExcludedDowntimeSection(): React.JSX.Element {
       <CardHeader
         variant="actions"
         title={t('nevi.excludedDowntime')}
-        actions={<CreateButton label={t('nevi.createDowntime')} onClick={openCreate} />}
+        actions={
+          canPickStations ? (
+            <CreateButton label={t('nevi.createDowntime')} onClick={openCreate} />
+          ) : undefined
+        }
       />
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-end gap-4">
-          <FormField id="nevi-station-filter" label={t('nevi.station')} compact>
-            <StationIdCombobox
-              id="nevi-station-filter"
-              value={stationFilter}
-              placeholder={t('common.all')}
-              onChange={(id) => {
-                setStationFilter(id);
-                setPage(1);
-              }}
-            />
-          </FormField>
+          {canPickStations && (
+            <FormField id="nevi-station-filter" label={t('nevi.station')} compact>
+              <StationIdCombobox
+                id="nevi-station-filter"
+                value={stationFilter}
+                placeholder={t('common.all')}
+                onChange={(id) => {
+                  setStationFilter(id);
+                  setPage(1);
+                }}
+              />
+            </FormField>
+          )}
           <DateRangeControl
             layout="fields"
             id="nevi-downtime-filter"

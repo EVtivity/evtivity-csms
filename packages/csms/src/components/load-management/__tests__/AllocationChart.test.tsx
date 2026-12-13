@@ -25,10 +25,14 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useAuth: (select: (s: { theme: string }) => unknown) => select({ theme: 'light' }),
-  useHasPermission: (perm: string) => (perm === 'sessions:read' ? perms.sessions : true),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useAuth: (select: (s: { theme: string }) => unknown) => select({ theme: 'light' }),
+    useHasPermission: (perm: string) => (perm === 'sessions:read' ? perms.sessions : true),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', () => ({ api: { get } }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 

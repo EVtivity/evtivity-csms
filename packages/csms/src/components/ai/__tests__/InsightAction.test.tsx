@@ -20,10 +20,14 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => perms.has(p),
-  useHasAllSiteAccess: () => true,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => perms.has(p),
+    useHasAllSiteAccess: () => true,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   formatDateTime: (v: string) => v,
   formatRelativeTime: (v: string) => v,
@@ -131,6 +135,8 @@ beforeEach(() => {
   perms.clear();
   perms.add('aiInsights:read');
   perms.add('aiInsights:write');
+  perms.add('stations:read');
+  perms.add('sessions:read');
   apiMock.get.mockImplementation((url: string) =>
     Promise.resolve(url.includes('/neighbors') ? { prevId: 'ins0', nextId: 'ins2' } : insight()),
   );

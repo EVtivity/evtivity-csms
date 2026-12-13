@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The Dashboard finance cards: values, the change against the previous
-// period, the payments:read cards, links, empty and error states.
+// The Dashboard finance cards and the four finance panels: values, the change
+// against the previous period, the payments:read cards, links, empty and error states.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -77,14 +77,19 @@ vi.stubGlobal(
   },
 );
 
+import { FinanceSection, type FinanceSummary } from '../FinanceSection';
+import { FinanceRevenueWidget } from '../FinanceRevenueWidget';
+import { FinanceOutstandingByAgeWidget } from '../FinanceOutstandingByAgeWidget';
 import {
-  FinanceSection,
+  FinanceOverdueInvoicesWidget,
   OVERDUE_INVOICES_URL,
+} from '../FinanceOverdueInvoicesWidget';
+import {
+  FinancePaymentsToAssignWidget,
   PAYMENTS_TO_ASSIGN_URL,
-  type FinanceSummary,
-} from '../FinanceSection';
+} from '../FinancePaymentsToAssignWidget';
 import { presetRange } from '@/lib/date-range';
-import { previousPeriod } from '@/lib/finance-dashboard';
+import { financeLinks, previousPeriod } from '@/lib/finance-dashboard';
 import { formatCents } from '@/lib/formatting';
 
 const period = presetRange(30);
@@ -180,12 +185,17 @@ function answerAll(over: Record<string, () => Promise<unknown>> = {}): void {
   };
 }
 
+/** The finance cards and panels as the Dashboard shows them (Payments to Assign with payments:read). */
 function renderSection(canReadPayments: boolean): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <FinanceSection canReadPayments={canReadPayments} />
+        <FinanceRevenueWidget />
+        <FinanceOutstandingByAgeWidget />
+        <FinanceOverdueInvoicesWidget />
+        {canReadPayments && <FinancePaymentsToAssignWidget />}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -323,6 +333,63 @@ describe('FinanceSection', () => {
     expect(hrefs).toContain(`/payments?source=refund&from=${period.from}&to=${period.to}`);
   });
 
+  // Each tile is one link to its filtered list, named by its title plus where it
+  // leads (screen-reader text), with no visible repeated link text.
+  const TILE_LINKS = [
+    ['invoiced', 'viewInvoices', 'invoiced'],
+    ['received', 'viewPayments', 'received'],
+    ['outstanding', 'viewInvoices', 'outstanding'],
+    ['overdue', 'viewInvoices', 'overdue'],
+    ['invoicesIssued', 'viewInvoices', 'issued'],
+    ['partiallyPaid', 'viewInvoices', 'partiallyPaid'],
+    ['creditNotes', 'viewInvoices', 'creditNotes'],
+    ['refunds', 'viewPayments', 'refunds'],
+  ] as const;
+
+  it.each([true, false])(
+    'makes every tile one link to its list, named by title and target (payments:read %s)',
+    async (canReadPayments) => {
+      answerAll();
+      renderSection(canReadPayments);
+      await screen.findByTestId('finance-invoiced-change');
+      const links = financeLinks(period);
+      for (const [title, target, key] of TILE_LINKS) {
+        const name = `dashboard.finance.${title}, dashboard.finance.${target}`;
+        if (key === 'refunds' && !canReadPayments) {
+          expect(screen.queryByRole('link', { name })).toBeNull();
+          continue;
+        }
+        const link = screen.getByRole('link', { name });
+        expect(link.getAttribute('href')).toBe(links[key]);
+        // The link layer covers the whole card; the card shows the arrow.
+        expect(link.className).toContain('after:inset-0');
+        const card = link.closest('.group');
+        expect(card?.className).toContain('hover:bg-accent');
+        expect(within(card as HTMLElement).getByTestId('stat-tile-link-arrow')).toBeTruthy();
+      }
+      // The target text is screen-reader text only: never a visible repeated label.
+      for (const text of screen.queryAllByText(/^, dashboard\.finance\.view(Invoices|Payments)$/)) {
+        expect(text.className).toBe('sr-only');
+      }
+    },
+  );
+
+  it('takes keyboard focus on a tile link and rings the whole card', async () => {
+    answerAll();
+    renderSection(true);
+    await screen.findByTestId('finance-invoiced-change');
+    const link = screen.getByRole('link', {
+      name: 'dashboard.finance.overdue, dashboard.finance.viewInvoices',
+    });
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    expect(link.tabIndex).toBe(0);
+    const card = link.closest('.group');
+    expect(card?.className).toContain('has-[a:focus-visible]:ring-2');
+    // The info tooltip stays above the link layer, so it still opens.
+    expect(card?.querySelector('.relative.z-10')).not.toBeNull();
+  });
+
   it('draws revenue by month and the age buckets with their total', async () => {
     answerAll();
     renderSection(true);
@@ -355,6 +422,18 @@ describe('FinanceSection', () => {
     expect(await screen.findByText('dashboard.finance.noOpenInvoices')).toBeTruthy();
     expect(await screen.findByText('dashboard.finance.noPaymentsToAssign')).toBeTruthy();
     expect(await screen.findByText('dashboard.finance.noRevenue')).toBeTruthy();
+  });
+
+  it('draws its header with the shared section header: title, currency line, date range', async () => {
+    answerAll();
+    renderSection(true);
+    await screen.findByTestId('finance-invoiced-change');
+    const header = within(screen.getByTestId('dashboard-finance')).getByTestId(
+      'dashboard-section-header',
+    );
+    expect(within(header).getByRole('heading', { name: 'dashboard.finance.title' })).toBeTruthy();
+    const controls = within(header).getByTestId('dashboard-section-controls');
+    expect(within(controls).getByTestId('date-range-control')).toBeTruthy();
   });
 
   it('shows the load error with Retry when the figures fail', async () => {

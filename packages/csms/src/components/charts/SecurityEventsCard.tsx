@@ -9,7 +9,7 @@
 // The station list pages 20 rows at a time with the shared Pagination.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import ReactApexChart from 'react-apexcharts';
 import type { ApexOptions } from 'apexcharts';
@@ -258,12 +258,12 @@ export function SecurityEventsCard(): React.JSX.Element {
                           )}
                         >
                           <TableCell className="font-medium">
-                            <Link
+                            <EntityLink
                               to={`/stations/${encodeURIComponent(row.id)}?tab=security`}
                               className="text-link hover:underline"
                             >
                               {row.stationId}
-                            </Link>
+                            </EntityLink>
                             {critical && (
                               <span className="sr-only">
                                 {`, ${t('dashboard.securityEvents.criticalRow')}`}

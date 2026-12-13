@@ -6,7 +6,7 @@ import type { TFunction } from 'i18next';
 import {
   computeMaxContinuousKw,
   computeTransformerCapacityKw,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import {
   circuitCapacityFormula,
   drawPercentFormula,

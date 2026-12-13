@@ -24,7 +24,7 @@ import {
   ENERGY_ASSET_READING_TTL_RANGE,
   ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS,
   ENERGY_ASSET_RESERVE_RANGE,
-} from '@evtivity/lib/energy-supply';
+} from '@evtivity/load-rules/energy-supply';
 import {
   flattenPanelNodes,
   refusedField,

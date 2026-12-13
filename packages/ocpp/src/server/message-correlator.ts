@@ -4,8 +4,12 @@
 import { randomUUID } from 'node:crypto';
 import type WebSocket from 'ws';
 import { OCPP_COMMAND_TIMEOUT_MS, type Logger } from '@evtivity/lib';
-import { createCall, isCallResult, isCallError } from '../protocol/message-types.js';
-import type { CallResult, CallError } from '../protocol/message-types.js';
+import {
+  createCall,
+  isCallResult,
+  isCallError,
+} from '@evtivity/ocpp-protocol/protocol/message-types';
+import type { CallResult, CallError } from '@evtivity/ocpp-protocol/protocol/message-types';
 import type { SessionState } from './session-state.js';
 import { actionSchemaEntry } from './ocpp-registry.js';
 

@@ -12,6 +12,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbCall, FakeDb } from './helpers/fake-db.js';
 import { opArgs, sqlString } from './helpers/fake-db.js';
 
+/** The named worksheet of a loaded workbook; exceljs answers undefined for a missing one. */
+function worksheet(book: ExcelJS.Workbook, name: string): ExcelJS.Worksheet {
+  const sheet = book.getWorksheet(name);
+  if (sheet == null) throw new Error(`worksheet ${name} missing`);
+  return sheet;
+}
+
 const h = vi.hoisted(() => ({ fake: undefined as unknown as FakeDb }));
 
 vi.mock('@evtivity/database', async () => {
@@ -40,7 +47,7 @@ function selects(key: string): (c: DbCall) => boolean {
 async function sheetRows(data: Buffer, name: string): Promise<unknown[][]> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(data as unknown as ArrayBuffer);
-  const sheet = wb.getWorksheet(name);
+  const sheet = worksheet(wb, name);
   const out: unknown[][] = [];
   sheet.eachRow((row) => {
     out.push((row.values as unknown[]).slice(1));

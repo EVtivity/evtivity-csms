@@ -7,12 +7,12 @@ import { describe, it, expect } from 'vitest';
 import { translateCommand, translateResponse } from '../server/command-translation.js';
 import { OCPP21_ONLY_ACTIONS } from '@evtivity/lib';
 import { ocpp21OnlyRegistryActions } from '../server/ocpp-registry.js';
-import { ActionRegistry as Registry21 } from '../generated/v2_1/registry.js';
-import { ActionRegistry as Registry201 } from '../generated/v2_0_1/registry.js';
-import { validateSetChargingProfile } from '../generated/v1_6/validators/SetChargingProfile.validator.js';
-import { validateClearChargingProfile } from '../generated/v1_6/validators/ClearChargingProfile.validator.js';
-import { validateSendLocalList } from '../generated/v1_6/validators/SendLocalList.validator.js';
-import { validateCertificateSigned } from '../generated/v1_6/validators/CertificateSigned.validator.js';
+import { ActionRegistry as Registry21 } from '@evtivity/ocpp-protocol/generated/v2_1/registry';
+import { ActionRegistry as Registry201 } from '@evtivity/ocpp-protocol/generated/v2_0_1/registry';
+import { validateSetChargingProfile } from '@evtivity/ocpp-protocol/generated/v1_6/validators/SetChargingProfile.validator';
+import { validateClearChargingProfile } from '@evtivity/ocpp-protocol/generated/v1_6/validators/ClearChargingProfile.validator';
+import { validateSendLocalList } from '@evtivity/ocpp-protocol/generated/v1_6/validators/SendLocalList.validator';
+import { validateCertificateSigned } from '@evtivity/ocpp-protocol/generated/v1_6/validators/CertificateSigned.validator';
 
 describe('command-translation', () => {
   describe('translateCommand', () => {

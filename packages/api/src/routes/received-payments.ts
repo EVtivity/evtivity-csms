@@ -167,6 +167,14 @@ const listQuery = paginationQuery.extend({
   ...receivedPaymentListSort.query,
 });
 
+const confirmOtherPayerInvoiceIds = z
+  .array(ID_PARAMS.invoiceId)
+  .max(100)
+  .optional()
+  .describe(
+    "Invoices billed to another driver or fleet than the payment's payer that the caller confirmed this payment settles; an allocation to such an invoice not listed here is 409 PAYMENT_PAYER_MISMATCH. The audit rows record the confirmation",
+  );
+
 const allocationRequest = z.object({
   invoiceId: ID_PARAMS.invoiceId.describe('Invoice to allocate to'),
   amountCents: cents.describe('Amount to allocate, in cents'),
@@ -176,13 +184,15 @@ const createBody = z.object({
   requestId: z
     .guid()
     .describe(
-      'Client id of this request: a repeat with the same id returns the first payment (200) and records nothing',
+      'Client id of this request: a repeat with the same id and the same request returns the first payment (200) and records nothing; the id sent with another request is 409 PAYMENT_REQUEST_ID_REUSED',
     ),
   amountCents: cents.describe('Amount that arrived, in cents'),
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/)
-    .describe('ISO 4217 currency of the payment'),
+    .describe(
+      'ISO 4217 currency of the payment: the company currency or a supported code (400 PAYMENT_CURRENCY_UNSUPPORTED)',
+    ),
   receivedAt: z.iso
     .datetime()
     .describe('When the money arrived; not in the future (400 VALIDATION_ERROR)'),
@@ -191,13 +201,20 @@ const createBody = z.object({
     .describe('How the money arrived; provider is set only by the invoice issue'),
   reference: z.string().max(200).nullable().optional().describe('Bank or other reference'),
   note: z.string().max(500).nullable().optional().describe('Free-text note'),
-  payerDriverId: ID_PARAMS.driverId.nullable().optional().describe('Driver who paid'),
-  payerFleetId: ID_PARAMS.fleetId.nullable().optional().describe('Fleet that paid'),
+  payerDriverId: ID_PARAMS.driverId
+    .nullable()
+    .optional()
+    .describe('Driver who paid; needs drivers:read'),
+  payerFleetId: ID_PARAMS.fleetId
+    .nullable()
+    .optional()
+    .describe('Fleet that paid; needs fleets:read'),
   allocations: z
     .array(allocationRequest)
     .max(100)
     .optional()
     .describe('Parts to allocate to invoices in the same transaction; needs invoices:read'),
+  confirmOtherPayerInvoiceIds,
 });
 
 /** The client's id of a hand write, created once per form: a retry repeats it. */
@@ -210,6 +227,7 @@ const writeRequestId = z
 const allocateBody = z.object({
   requestId: writeRequestId,
   allocations: z.array(allocationRequest).min(1).max(100).describe('Parts to allocate'),
+  confirmOtherPayerInvoiceIds,
 });
 const reasonBody = z.object({
   requestId: writeRequestId,
@@ -328,12 +346,26 @@ async function refuseWithoutInvoiceRead(
   return true;
 }
 
+async function refuseWithoutPayerRead(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  permission: 'drivers:read' | 'fleets:read',
+): Promise<boolean> {
+  if (await requestHasPermission(request, permission)) return false;
+  await reply.status(403).send({
+    error: `Naming the payer needs the ${permission} permission`,
+    code: 'INSUFFICIENT_PERMISSIONS',
+  });
+  return true;
+}
+
 const LEDGER_409: readonly [ErrorCode, ...ErrorCode[]] = [
   ERROR_CODES.INVOICE_PAYMENT_EXCEEDS_OUTSTANDING,
   ERROR_CODES.PAYMENT_ALLOCATION_EXCEEDS_REMAINDER,
   ERROR_CODES.INVOICE_NOT_PAYABLE,
   ERROR_CODES.PAYMENT_ALLOCATION_EXISTS,
   ERROR_CODES.PAYMENT_ALREADY_REVERSED,
+  ERROR_CODES.PAYMENT_PAYER_MISMATCH,
 ];
 
 export function receivedPaymentRoutes(app: FastifyInstance): void {
@@ -441,7 +473,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
         summary: 'Record a received payment',
         operationId: 'recordReceivedPayment',
         description:
-          'Records money that arrived (bank transfer, cash, direct debit, a card payment outside EVtivity, other) and optionally allocates parts of it to issued invoices in the same transaction. An invoice whose allocated sum reaches its total moves to paid. Allocations need invoices:read. A repeat with the same requestId returns the first payment with 200 and records nothing. 400 PAYMENT_CURRENCY_MISMATCH when an invoice is in another currency, 409 when an allocation is above what an invoice still owes or what the payment has left, or the invoice cannot take a payment.',
+          'Records money that arrived (bank transfer, cash, direct debit, a card payment outside EVtivity, other) and optionally allocates parts of it to issued invoices in the same transaction. An invoice whose allocated sum reaches its total moves to paid. Allocations need invoices:read, naming the payer driver drivers:read and the payer fleet fleets:read (403 INSUFFICIENT_PERMISSIONS, the same for an unknown id). A repeat with the same requestId and the same request returns the first payment with 200 and records nothing; the requestId sent with another request is 409 PAYMENT_REQUEST_ID_REUSED. 400 PAYMENT_CURRENCY_MISMATCH when an invoice is in another currency, 400 PAYMENT_CURRENCY_UNSUPPORTED for a currency that is neither the company currency nor a supported code, 409 PAYMENT_PAYER_MISMATCH for an invoice of another payer not listed in confirmOtherPayerInvoiceIds, 409 when an allocation is above what an invoice still owes or what the payment has left, or the invoice cannot take a payment.',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createBody),
         response: {
@@ -450,6 +482,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           400: errorWith('Invalid payment or an invoice in another currency', [
             ERROR_CODES.VALIDATION_ERROR,
             ERROR_CODES.PAYMENT_CURRENCY_MISMATCH,
+            ERROR_CODES.PAYMENT_CURRENCY_UNSUPPORTED,
           ]),
           403: insufficient,
           404: errorWith('Site-restricted user, or an invoice, driver or fleet not found', [
@@ -458,7 +491,10 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
             ERROR_CODES.DRIVER_NOT_FOUND,
             ERROR_CODES.FLEET_NOT_FOUND,
           ]),
-          409: errorWith('The allocation cannot be made', LEDGER_409),
+          409: errorWith(
+            'The allocation cannot be made, or the requestId was used for another payment',
+            [...LEDGER_409, ERROR_CODES.PAYMENT_REQUEST_ID_REUSED],
+          ),
         },
       },
     },
@@ -467,6 +503,15 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
       const body = request.body as z.infer<typeof createBody>;
       const allocations = body.allocations ?? [];
       if (allocations.length > 0 && (await refuseWithoutInvoiceRead(request, reply))) return;
+      // Naming a payer needs the right to read it, decided before the lookup, so an
+      // unknown id answers like an existing one (review PP-I3).
+      if (
+        (body.payerDriverId != null &&
+          (await refuseWithoutPayerRead(request, reply, 'drivers:read'))) ||
+        (body.payerFleetId != null && (await refuseWithoutPayerRead(request, reply, 'fleets:read')))
+      ) {
+        return;
+      }
       if (body.payerDriverId != null) {
         const [driver] = await db
           .select({ id: drivers.id })
@@ -499,6 +544,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           payerDriverId: body.payerDriverId ?? null,
           payerFleetId: body.payerFleetId ?? null,
           allocations,
+          confirmOtherPayerInvoiceIds: body.confirmOtherPayerInvoiceIds ?? [],
         },
         getAuditActor(request),
         request.log,
@@ -518,7 +564,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
         summary: 'Allocate a received payment to invoices',
         operationId: 'allocateReceivedPayment',
         description:
-          'Allocates parts of the unallocated money of a recorded payment to issued invoices, in one transaction. An invoice whose allocated sum reaches its total moves to paid, dated when the last of its money arrived and never before its issue (a prepayment pays it on its issue date). 409 PROVIDER_PAYMENT_LOCKED for a provider payment.',
+          'Allocates parts of the unallocated money of a recorded payment to issued invoices, in one transaction. An invoice whose allocated sum reaches its total moves to paid, dated when the last of its money arrived and never before its issue (a prepayment pays it on its issue date). 409 PROVIDER_PAYMENT_LOCKED for a provider payment, 409 PAYMENT_PAYER_MISMATCH for an invoice billed to another driver or fleet than the payment names, unless confirmOtherPayerInvoiceIds lists it.',
         security: [{ bearerAuth: [] }],
         params: zodSchema(paymentParams),
         body: zodSchema(allocateBody),
@@ -545,6 +591,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
       const body = request.body as z.infer<typeof allocateBody>;
       await allocatePayment(id, body.allocations, getAuditActor(request), request.log, {
         requestId: body.requestId,
+        confirmOtherPayerInvoiceIds: body.confirmOtherPayerInvoiceIds ?? [],
       });
       return paymentAfterWrite(id);
     },

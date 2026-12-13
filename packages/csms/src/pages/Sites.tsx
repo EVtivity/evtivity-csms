@@ -29,6 +29,7 @@ import { ListFilterBar } from '@/components/FilterBar';
 import { FormField } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api, ApiError } from '@/lib/api';
@@ -97,7 +98,9 @@ export function Sites(): React.JSX.Element {
   const [locationCity, locationState] = locationFilter ? locationFilter.split('|') : ['', ''];
   const listSort = useListSort(SITE_SORT_KEYS);
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: sites,
     isLoading,
     page,
@@ -105,13 +108,18 @@ export function Sites(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Site>('sites', '/v1/sites', {
-    city: locationCity ?? '',
-    state: locationState ?? '',
-    loadManagement: loadManagementFilter,
-    aiInsights: aiInsightsFilter,
-    ...listSort.params,
-  });
+  } = usePaginatedQuery<Site>(
+    'sites',
+    '/v1/sites',
+    {
+      city: locationCity ?? '',
+      state: locationState ?? '',
+      loadManagement: loadManagementFilter,
+      aiInsights: aiInsightsFilter,
+      ...listSort.params,
+    },
+    { search: listSearch },
+  );
 
   const importMutation = useMutation({
     mutationFn: (data: { rows: Record<string, unknown>[]; updateExisting: boolean }) =>
@@ -299,6 +307,7 @@ export function Sites(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('sites.searchPlaceholder')}
             className="w-full"
           />

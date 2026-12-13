@@ -84,11 +84,12 @@ import {
   MESSAGE_TYPE_CALL,
   MESSAGE_TYPE_CALLRESULT,
   MESSAGE_TYPE_CALLERROR,
-} from '../protocol/message-types.js';
-import type { CallError, CallResult } from '../protocol/message-types.js';
-import { OcppErrorCode, errorCodeForProtocol } from '../protocol/error-codes.js';
+} from '@evtivity/ocpp-protocol/protocol/message-types';
+import type { CallError, CallResult } from '@evtivity/ocpp-protocol/protocol/message-types';
+import { OcppErrorCode, errorCodeForProtocol } from '@evtivity/ocpp-protocol/protocol/error-codes';
 
 import { config } from '../lib/config.js';
+import { OCPP_TLS_CIPHERS, OCPP_TLS_MIN_VERSION } from './tls-policy.js';
 
 const MAX_CONNECTIONS_PER_IP = config.OCPP_MAX_CONNECTIONS_PER_IP;
 const MAX_PENDING_AUTH_PER_IP = config.OCPP_MAX_PENDING_AUTH_PER_IP;
@@ -345,6 +346,11 @@ export class OcppServer {
         cert: options.tls.cert,
         key: options.tls.key,
         ...(options.tls.ca != null ? { ca: options.tls.ca } : {}),
+        // OCPP TLS policy (tls-policy.ts): TLS 1.2 or above and the OCPP cipher suites
+        // plus modern AEAD suites, the server's order first.
+        minVersion: OCPP_TLS_MIN_VERSION,
+        ciphers: OCPP_TLS_CIPHERS,
+        honorCipherOrder: true,
         requestCert: true,
         // Must be false: SP2 stations connect without a client certificate on the
         // same port, and true would drop them during the handshake. Node still

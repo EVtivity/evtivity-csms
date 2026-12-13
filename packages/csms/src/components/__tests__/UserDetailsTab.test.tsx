@@ -12,7 +12,14 @@ const siteAccess = vi.hoisted(() => ({ all: false }));
 vi.mock('@/lib/auth', () => ({
   useHasAllSiteAccess: () => siteAccess.all,
   useHasPermission: () => true,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) => select({ user: { id: 'usr_me' } }),
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      user: { id: 'usr_me' },
+      permissions: ['sites:read', 'fleets:read', 'users:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
 }));
 
 vi.mock('react-i18next', () => ({

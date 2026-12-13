@@ -1,7 +1,10 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { maskStationCredentials, urlPasswordUnmaskable } from '@evtivity/lib/secret-config';
+import {
+  maskStationCredentials,
+  urlPasswordUnmaskable,
+} from '@evtivity/ocpp-protocol/secret-config';
 
 export const REDACTED = '[REDACTED]';
 

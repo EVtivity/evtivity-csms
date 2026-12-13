@@ -42,7 +42,7 @@ export const AUDIT_ENTITY_ROUTES: Record<AuditEntityType, AuditEntityRoute | nul
   setting: { path: () => '/settings?tab=history', permission: 'audit:read' },
   smart_charging_template: {
     path: byId('/smart-charging'),
-    permission: 'settings.smartCharging:read',
+    permission: 'smartCharging:read',
   },
   config_template: {
     path: byId('/station-configurations'),

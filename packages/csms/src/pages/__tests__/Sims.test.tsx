@@ -53,6 +53,7 @@ vi.mock('@/lib/auth', async (importOriginal) => {
 
 import { Sims } from '@/pages/Sims';
 import { simExportQuery, simListParams } from '@/components/sims/sim-filters';
+import { useAuth } from '@/lib/auth';
 
 const SIM = {
   id: 'sim_1',
@@ -105,6 +106,11 @@ function LocationProbe(): null {
 }
 
 function renderPage(url: string): void {
+  // The links read the signed-in user's access from the auth store.
+  useAuth.setState({
+    permissions: [...authState.permissions],
+    hasAllSiteAccess: authState.allSites,
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The app's BrowserRouter: the page reads the URL as the browser holds it.
   window.history.replaceState(null, '', url);
@@ -179,7 +185,7 @@ describe('SIMs list', () => {
     await waitFor(() => {
       expect(listUrls().length).toBe(1);
     });
-    expect(screen.getByRole('status')).toBeDefined();
+    expect(screen.getByRole('status', { name: 'common.loading' })).toBeDefined();
   });
 
   it('says the SIM features are off and lists nothing while they are off', async () => {
@@ -191,6 +197,7 @@ describe('SIMs list', () => {
   });
 
   it('renders a row with the CSMS status apart from the provider status, and opens the SIM', async () => {
+    authState.permissions = [...authState.permissions, 'stations:read'];
     answerList(() => Promise.resolve({ data: [SIM], total: 1 }));
     renderPage('/sims');
     const row = await screen.findByTestId('sim-row-sim_1');

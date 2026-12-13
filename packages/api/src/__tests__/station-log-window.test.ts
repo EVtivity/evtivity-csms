@@ -21,7 +21,9 @@ vi.mock('../lib/site-layout-replay.js', () => ({
 
 import { db } from '@evtivity/database';
 import { readStationSiteWindows } from '../lib/site-layout-replay.js';
-import { stationLogSince } from '../lib/station-log-window.js';
+import { sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { inStationLogWindow, laterBound, stationLogSince } from '../lib/station-log-window.js';
 
 const STATION = 'sta_aaaaaaaaaaaa';
 
@@ -57,5 +59,41 @@ describe('stationLogSince', () => {
     expect(await stationLogSince(STATION, 'usr_2')).toBe('closed');
     mocks.stationRows = [{ site_id: null }];
     expect(await stationLogSince(STATION, 'usr_2')).toBe('closed');
+  });
+});
+
+describe('inStationLogWindow', () => {
+  const dialect = new PgDialect();
+  const column = sql.raw('t.created_at');
+
+  it('adds no condition for an unbounded window', () => {
+    expect(inStationLogWindow(column, null)).toBeUndefined();
+  });
+
+  it('keeps no row of a closed window', () => {
+    const condition = inStationLogWindow(column, 'closed');
+    expect(condition == null ? null : dialect.sqlToQuery(condition).sql).toBe('false');
+  });
+
+  it('keeps the rows received from the window start on', () => {
+    const since = new Date('2026-12-01T10:00:00Z');
+    const condition = inStationLogWindow(column, since);
+    const query = condition == null ? null : dialect.sqlToQuery(condition);
+    expect(query?.sql).toBe('t.created_at >= $1');
+    expect(query?.params).toEqual([since]);
+  });
+});
+
+describe('laterBound', () => {
+  const own = new Date('2026-12-01T00:00:00Z');
+
+  it('keeps the route bound without a window or with an earlier one', () => {
+    expect(laterBound(own, null)).toBe(own);
+    expect(laterBound(own, new Date('2026-11-30T00:00:00Z'))).toBe(own);
+  });
+
+  it('starts at the window when it is later', () => {
+    const since = new Date('2026-12-05T00:00:00Z');
+    expect(laterBound(own, since)).toBe(since);
   });
 });

@@ -3,7 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
+import { type LoadAllocationStrategy } from '@evtivity/load-rules/load-allocation';
 import { Select } from '@/components/ui/select';
 import { HintedLabel } from './FieldHint';
 import { api } from '@/lib/api';

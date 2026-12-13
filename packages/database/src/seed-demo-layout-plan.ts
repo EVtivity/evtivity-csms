@@ -49,8 +49,8 @@ import {
   computeTransformerCapacityKw,
   countryContinuousLoadPercent,
   NEC_CONTINUOUS_LOAD_PERCENT,
-} from '@evtivity/lib/load-allocation';
-import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
+import type { LoadAllocationStrategy } from '@evtivity/load-rules/load-allocation';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
 import type { SimulatorDeviceProfileId } from '@evtivity/lib/simulator-device-profiles';
 import { layoutEquipmentRowId } from './lib/layout-equipment-id.js';

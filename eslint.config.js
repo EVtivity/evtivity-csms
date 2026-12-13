@@ -200,7 +200,8 @@ export default tseslint.config(
     },
   },
   // @evtivity/ai (the provider-neutral AI core and the adapters) is shared by the
-  // API and the worker and depends on @evtivity/lib only (design principle P8).
+  // API and the worker and depends on @evtivity/lib and the dependency-free
+  // @evtivity/ocpp-protocol (its credential masking rule) only (design principle P8).
   {
     files: ['packages/ai/src/**/*.ts'],
     rules: {
@@ -209,9 +210,30 @@ export default tseslint.config(
         {
           patterns: [
             {
-              regex: '^@evtivity/(?!lib(/|$))',
+              regex: '^@evtivity/(?!(lib|ocpp-protocol)(/|$))',
               message:
-                '@evtivity/ai imports no other workspace package but @evtivity/lib (P8): the API and the worker both load it.',
+                '@evtivity/ai imports no other workspace package but @evtivity/lib and @evtivity/ocpp-protocol (P8): the API and the worker both load it.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // The shared packages the Local Controller installs from GitHub Packages
+  // (@evtivity/ocpp-protocol, @evtivity/load-rules) import no other EVtivity
+  // package: the published packages may carry no unpublished EVtivity code.
+  // Each package's no-runtime-deps.test.ts checks the same with the bundle.
+  {
+    files: ['packages/ocpp-protocol/src/**/*.ts', 'packages/load-rules/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@evtivity/',
+              message:
+                'The shared packages import no EVtivity package: they are published to GitHub Packages for the Local Controller.',
             },
           ],
         },

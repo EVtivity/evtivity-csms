@@ -26,7 +26,7 @@ import {
   isPanelVoltageAllowed,
   isSubPanelPhaseConnectionAllowed,
   type ContinuousLoad,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { formatNumber } from '@/lib/formatting';
 import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';

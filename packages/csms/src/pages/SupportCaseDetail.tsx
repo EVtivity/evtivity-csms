@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router';
+import { useParams } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import {
   keepPreviousData,
@@ -310,12 +311,12 @@ export function SupportCaseDetail(): React.JSX.Element {
               </div>
               {caseDetail.driverName != null && (
                 <Row label={t('supportCases.driver')}>
-                  <Link
+                  <EntityLink
                     to={`/drivers/${caseDetail.driverId ?? ''}`}
                     className="text-link hover:underline"
                   >
                     {caseDetail.driverName}
-                  </Link>
+                  </EntityLink>
                   {caseDetail.driverEmail != null && (
                     <>
                       {' '}
@@ -425,7 +426,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                           return (
                             <TableRow key={session.id}>
                               <TableCell>
-                                <Link
+                                <EntityLink
                                   to={`/sessions/${session.id}`}
                                   className="text-link hover:underline text-sm"
                                 >
@@ -437,7 +438,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                                     },
                                     timezone,
                                   )}
-                                </Link>
+                                </EntityLink>
                               </TableCell>
                               <TableCell className="text-sm">
                                 {session.stationName ?? 'n/a'}

@@ -37,6 +37,15 @@ import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/ui/form-field';
 import { FieldError } from '@/components/ui/field-error';
 
+/** The link schemes the editor inserts: web pages and email addresses only (review AF-I2). */
+const LINK_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'mailto:']);
+
+/** True when the address parses as an absolute URL with an allowed scheme. */
+export function linkSchemeAllowed(url: string): boolean {
+  const protocol = URL.parse(url)?.protocol;
+  return protocol != null && LINK_SCHEMES.has(protocol);
+}
+
 const BLOCK_TAGS = new Set([
   'table',
   'thead',
@@ -325,11 +334,13 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
     const insertLink = (): boolean => {
       setLinkSubmitted(true);
       const url = linkUrl.trim();
-      if (url === '') return false;
+      if (url === '' || !linkSchemeAllowed(url)) return false;
       editor.chain().focus().setLink({ href: url }).run();
       return true;
     };
     const linkMissing = linkSubmitted && linkUrl.trim() === '';
+    const linkSchemeRefused = linkSubmitted && !linkMissing && !linkSchemeAllowed(linkUrl.trim());
+    const linkInvalid = linkMissing || linkSchemeRefused;
 
     return (
       <div className="border rounded-md">
@@ -535,9 +546,9 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
             <Input
               id="wysiwyg-link-url"
               value={linkUrl}
-              aria-invalid={linkMissing || undefined}
-              invalid={linkMissing}
-              aria-describedby={linkMissing ? 'wysiwyg-link-url-error' : undefined}
+              aria-invalid={linkInvalid || undefined}
+              invalid={linkInvalid}
+              aria-describedby={linkInvalid ? 'wysiwyg-link-url-error' : undefined}
               onChange={(e) => {
                 setLinkUrl(e.target.value);
               }}
@@ -550,6 +561,9 @@ export const WysiwygEditor = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>
             />
             {linkMissing && (
               <FieldError id="wysiwyg-link-url-error">{t('validation.required')}</FieldError>
+            )}
+            {linkSchemeRefused && (
+              <FieldError id="wysiwyg-link-url-error">{t('editor.linkUrlScheme')}</FieldError>
             )}
           </FormField>
         </ConfirmDialog>

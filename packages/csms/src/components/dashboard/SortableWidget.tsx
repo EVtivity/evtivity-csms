@@ -6,6 +6,8 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { EyeOff, GripVertical } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { MoveUpIconButton } from '@/components/move-up-icon-button';
+import { MoveDownIconButton } from '@/components/move-down-icon-button';
 import { cn } from '@/lib/utils';
 
 interface SortableWidgetProps {
@@ -13,14 +15,19 @@ interface SortableWidgetProps {
   name: string;
   editing: boolean;
   onHide: (id: string) => void;
+  /** Moves the widget one place up; left out for the first widget. */
+  onMoveUp?: (() => void) | undefined;
+  /** Moves the widget one place down; left out for the last widget. */
+  onMoveDown?: (() => void) | undefined;
   className?: string | undefined;
   children: React.ReactNode;
 }
 
 /**
  * One dashboard widget in a `SortableZone`. In edit mode it carries a drag
- * handle (the only place a pointer or touch drag starts, so phones still
- * scroll) and a hide button. The element tree is the same in and out of edit
+ * handle from md up (the only place a pointer drag starts) and, below md,
+ * Move Up and Move Down buttons instead (one column on phones, where a long
+ * drag fights the page scroll), and a hide button. The element tree is the same in and out of edit
  * mode, so switching it never remounts the widget. A widget that renders
  * nothing takes no grid cell (`empty:hidden`).
  */
@@ -29,6 +36,8 @@ export function SortableWidget({
   name,
   editing,
   onHide,
+  onMoveUp,
+  onMoveDown,
   className,
   children,
 }: SortableWidgetProps): React.JSX.Element {
@@ -69,13 +78,31 @@ export function SortableWidget({
             type="button"
             variant="ghost"
             size="icon-xs"
-            className="cursor-grab touch-none"
+            className="hidden cursor-grab touch-none md:inline-flex"
             aria-label={t('dashboard.moveWidget', { name })}
             {...attributes}
             {...listeners}
           >
             <GripVertical className="h-4 w-4" />
           </Button>
+          <MoveUpIconButton
+            size="xs"
+            className="md:hidden"
+            title={t('dashboard.moveWidgetUp', { name })}
+            disabled={onMoveUp == null}
+            onClick={() => {
+              onMoveUp?.();
+            }}
+          />
+          <MoveDownIconButton
+            size="xs"
+            className="md:hidden"
+            title={t('dashboard.moveWidgetDown', { name })}
+            disabled={onMoveDown == null}
+            onClick={() => {
+              onMoveDown?.();
+            }}
+          />
           <Button
             type="button"
             variant="ghost"

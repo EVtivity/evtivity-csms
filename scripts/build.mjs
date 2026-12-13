@@ -43,6 +43,8 @@ export const BANNER =
 // Map workspace @evtivity/* imports to source directories so esbuild reads .ts
 export const WORKSPACE_PACKAGES = {
   '@evtivity/lib': resolve(root, 'packages/lib'),
+  '@evtivity/ocpp-protocol': resolve(root, 'packages/ocpp-protocol'),
+  '@evtivity/load-rules': resolve(root, 'packages/load-rules'),
   '@evtivity/ai': resolve(root, 'packages/ai'),
   '@evtivity/sim-providers': resolve(root, 'packages/sim-providers'),
   '@evtivity/payment-terminals': resolve(root, 'packages/payment-terminals'),

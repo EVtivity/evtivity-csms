@@ -8,6 +8,8 @@
     "pageNotFoundDescription": "La página que buscas no existe o ha sido movida.",
     "allSiteAccessRequired": "Se requiere acceso a todos los sitios",
     "allSiteAccessRequiredDescription": "Esta página abarca todos los sitios. Solo los usuarios con acceso a todos los sitios pueden abrirla.",
+    "noAccess": "Sin Acceso",
+    "noAccessDescription": "Su rol no le permite abrir esta página. Pida acceso a un administrador si lo necesita.",
     "backToHome": "Volver al panel",
     "save": "Guardar",
     "saved": "Guardado correctamente",
@@ -129,7 +131,10 @@
     "unnamedUser": "Usuario sin nombre",
     "unnamedTemplate": "Plantilla sin nombre",
     "unnamedReservation": "Reserva sin nombre",
-    "unnamedDriver": "Conductor sin nombre"
+    "unnamedDriver": "Conductor sin nombre",
+    "clearSearch": "Borrar búsqueda",
+    "searchResultCount_one": "{{count}} resultado",
+    "searchResultCount_other": "{{count}} resultados"
   },
   "status": {
     "online": "En línea",
@@ -618,7 +623,7 @@
     "siteMapMarker": "{{name}} (estaciones: {{count}})",
     "customize": "Personalizar",
     "doneCustomizing": "Listo",
-    "customizeHint": "Arrastre un gráfico por su asa para moverlo, u ocúltelo. Las tarjetas de estadísticas no cambian de lugar. Su diseño se guarda para su cuenta.",
+    "customizeHint": "Arrastre un panel por su asa para moverlo, u ocúltelo. En un teléfono, muévalo con los botones de flecha. Las tarjetas de estadísticas no cambian de lugar. Su diseño se guarda para su cuenta.",
     "hiddenWidgets": "Ocultos",
     "noHiddenWidgets": "Ninguno",
     "resetLayout": "Restablecer Diseño",
@@ -627,6 +632,8 @@
     "showWidget": "Mostrar {{name}}",
     "hideWidget": "Ocultar {{name}}",
     "moveWidget": "Mover {{name}}",
+    "moveWidgetUp": "Subir {{name}}",
+    "moveWidgetDown": "Bajar {{name}}",
     "layoutSaveFailed": "No se pudo guardar el diseño del panel.",
     "dnd": {
       "instructions": "Para tomar una tarjeta o un gráfico, pulse Espacio o Intro. Muévalo con las flechas, pulse Espacio o Intro para soltarlo, o pulse Escape para cancelar.",
@@ -2542,6 +2549,7 @@
     "noPermissions": "No hay permisos asignados.",
     "writeImpliesRead": "El permiso de escritura incluye acceso de lectura.",
     "nameOnlyNotice": "Este usuario tiene permisos que usted no tiene. Solo puede cambiar el nombre.",
+    "permissionSearch": "Búsqueda",
     "permissionRead": "Lectura",
     "permissionWrite": "Escritura",
     "permissionGroups": {
@@ -2785,6 +2793,10 @@
     "maxSlotsReached": "Hasta {{max}} estaciones por reserva masiva",
     "cancelFleetReservation": "Cancelar Todas",
     "billingTab": "Facturación",
+    "billingTabs": {
+      "settings": "Configuración de facturación",
+      "invoices": "Facturas"
+    },
     "billing": {
       "description": "Carga a cuenta de la flota: los miembros cargan sin tarjeta y sus sesiones se facturan a esta flota. Los miembros excluidos pagan con tarjeta.",
       "chargeOnAccount": "Carga a cuenta de la flota",
@@ -5650,6 +5662,9 @@
     "PAYMENT_REFUND_EXCEEDS_REMAINDER": "El reembolso supera lo que le queda al pago",
     "INVOICE_NOT_PAYABLE": "Esta factura no puede recibir un pago",
     "PAYMENT_CURRENCY_MISMATCH": "El pago y la factura están en monedas diferentes",
+    "PAYMENT_CURRENCY_UNSUPPORTED": "La moneda no es la moneda de la empresa ni una moneda admitida",
+    "PAYMENT_PAYER_MISMATCH": "La factura está a nombre de otro pagador que el del pago. Confirme la asignación a otro pagador",
+    "PAYMENT_REQUEST_ID_REUSED": "El ID de solicitud ya se usó para otro pago. Registre un pago nuevo",
     "PAYMENT_ALREADY_REVERSED": "El pago ya fue anulado",
     "PAYMENT_ALLOCATION_EXISTS": "El pago ya está asignado a esta factura",
     "PROVIDER_PAYMENT_LOCKED": "Un pago cobrado por un proveedor de pagos no se puede asignar, liberar, revertir ni reembolsar manualmente",
@@ -7953,6 +7968,7 @@
     "insertLink": "Insertar enlace",
     "linkUrl": "URL del enlace",
     "linkUrlHelp": "Introduzca la dirección web a la que enlaza el texto seleccionado.",
+    "linkUrlScheme": "Introduzca una dirección que empiece por https://, http:// o mailto:.",
     "textColor": "Color del texto",
     "undo": "Deshacer",
     "redo": "Rehacer",
@@ -9871,6 +9887,8 @@
       "allocateTitle": "Asignar a factura",
       "allocateDescription": "Asigne parte de los {{amount}} por asignar a una factura abierta en {{currency}}.",
       "allocateSuccess": "Pago asignado",
+      "confirmOtherPayer": "Asignar a una factura de otro pagador",
+      "confirmOtherPayerHelp": "La factura está a nombre de otro conductor o flota que el pagador de este pago. Marque esta opción para asignar el dinero de todos modos. El registro de auditoría lo guarda.",
       "release": "Liberar asignación",
       "releaseTitle": "Liberar asignación",
       "releaseDescription": "El importe liberado vuelve a este pago como dinero por asignar y la factura lo vuelve a deber.",

@@ -29,9 +29,13 @@ vi.mock('@/lib/api', () => ({
   api: { get: getMock, put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => permissions.has(permission),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/lib/webgl', () => ({
   webglAvailable: () => webgl.available,

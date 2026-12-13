@@ -33,7 +33,7 @@ function makeChain() {
 
 vi.mock('../middleware/rbac.js', () => ({
   // The route's role ceiling is covered by integration 60 (case 734).
-  authorizeStationData:
+  authorizeStationWrite:
     () =>
     async (
       request: { jwtVerify: () => Promise<void> },

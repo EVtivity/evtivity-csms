@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { hasAtMostDecimals } from '@evtivity/lib/connector-power';
-import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/lib/load-allocation';
+import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/load-rules/load-allocation';
 import {
   Dialog,
   DialogBody,

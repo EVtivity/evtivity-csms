@@ -51,7 +51,7 @@ vi.mock('@evtivity/database', () => {
 import { clearDepotPlanProfiles, clearSitePlanProfiles } from '../charging-plan-dispatch.js';
 import { withRejectedProfiles } from '../charging-plan.service.js';
 import { type StoredPlanEntry } from '../charging-plan-stored.js';
-import type { StationPowerInfo } from '../load-management-model.js';
+import type { StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 import type { PlanSessionRow } from '@evtivity/database';
 
 const NOW = Date.UTC(2026, 10, 2, 1, 0, 0);

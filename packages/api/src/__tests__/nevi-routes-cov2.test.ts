@@ -108,8 +108,8 @@ vi.mock('../lib/site-access.js', () => ({
   invalidateSiteAccessCache: vi.fn(),
 }));
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorizeStationData:
+vi.mock('../middleware/rbac.js', () => {
+  const guard =
     () =>
     async (
       request: { jwtVerify: () => Promise<void> },
@@ -120,8 +120,9 @@ vi.mock('../middleware/rbac.js', () => ({
       } catch {
         await reply.status(401).send({ error: 'Unauthorized' });
       }
-    },
-}));
+    };
+  return { authorizeStationData: guard, authorizeStationWrite: guard };
+});
 
 import { registerAuth } from '../plugins/auth.js';
 import { neviRoutes } from '../routes/nevi.js';

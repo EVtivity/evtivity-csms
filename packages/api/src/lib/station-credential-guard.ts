@@ -10,7 +10,7 @@
  * `STATION_CREDENTIALS_ROUTE_REQUIRED`: 2.1 SetVariables
  * `SecurityCtrlr.BasicAuthPassword`, 1.6 ChangeConfiguration `AuthorizationKey`,
  * SetNetworkProfile `connectionData.basicAuthPassword`. The name rule is the
- * shared one (`@evtivity/lib/secret-config`). Configuration templates also
+ * shared one (`@evtivity/ocpp-protocol/secret-config`). Configuration templates also
  * refuse security and network profile variables (400
  * `STATION_SECURITY_ROUTE_REQUIRED`): a fleet push of them locks stations out.
  * They refuse the heartbeat and meter value settings the boot push owns too
@@ -22,7 +22,7 @@ import {
   holdsStationCredential,
   holdsUnmaskableUrlPassword,
   isCredentialName,
-} from '@evtivity/lib/secret-config';
+} from '@evtivity/ocpp-protocol/secret-config';
 import { ERROR_CODES } from './error-codes.generated.js';
 
 /** The OCPP commands that write station configuration. */
@@ -57,7 +57,7 @@ export const UNMASKABLE_URL_PASSWORD_MESSAGE =
 /**
  * Throws 400 `VALIDATION_ERROR` when a string of a command payload or a
  * firmware URL holds a URL password the stored copies could not mask
- * (`urlPasswordUnmaskable`, `@evtivity/lib/secret-config`): a space or a
+ * (`urlPasswordUnmaskable`, `@evtivity/ocpp-protocol/secret-config`): a space or a
  * control character inside the userinfo, which a station parser reads as part
  * of the password while the masker ends the URL there.
  */

@@ -292,22 +292,26 @@ vi.mock('../lib/station-status-check.js', async (importOriginal) => ({
   triggerAndWaitForStatus: vi.fn().mockResolvedValue({ status: 'available' }),
 }));
 
-vi.mock('../middleware/rbac.js', () => ({
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-  // The caller holds every further permission (securityEvents:read included).
-  requestHasPermission: vi.fn().mockResolvedValue(true),
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (n: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+    // The caller holds every further permission (securityEvents:read included).
+    requestHasPermission: vi.fn().mockResolvedValue(true),
+  };
+  // A station action behind a read permission: the same guard in these route tests.
+  return { ...mocked, authorizeStationWrite: mocked.authorize };
+});
 
 // The services behind the routes have their own tests; here only the routes' use of them.
 vi.mock('../services/station-evse-retire.service.js', () => ({

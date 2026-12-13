@@ -7,7 +7,7 @@
 // that keep drawing under an accepted pause until R4 ends their session, with
 // no record required. Anything else over a limit is a bug.
 
-import { breachWindowOpen } from '@evtivity/services/load-management-rules';
+import { breachWindowOpen } from '@evtivity/load-rules/load-management-rules';
 
 /** What the window judge reads and writes on the harness. */
 export interface FloorWindowState {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
-import { REDACTED, isCredentialName } from '@evtivity/lib/secret-config';
+import { REDACTED, isCredentialName } from '@evtivity/ocpp-protocol/secret-config';
 
 /** One station-reported variable attribute (OCPP 2.1 device model or 1.6 key). */
 export interface StationConfigurationValue {

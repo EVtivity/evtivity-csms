@@ -5,8 +5,8 @@ import { CARD_CHARGE_SCOPE_REASON, USAGE_LIMIT_REASON } from '@evtivity/lib/flee
 import { sql as dsql } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { StartTransaction } from '../../generated/v1_6/types/messages/StartTransaction.js';
-import type { StartTransactionResponse } from '../../generated/v1_6/types/messages/StartTransactionResponse.js';
+import type { StartTransaction } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StartTransaction';
+import type { StartTransactionResponse } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StartTransactionResponse';
 import type { AuthorizeTokenInput } from '../../authorization/authorize-context.js';
 import {
   authorizeToken,

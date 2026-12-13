@@ -94,10 +94,13 @@ vi.mock('../charging-plan-dispatch.js', () => ({
   clearDepotPlanProfiles: planMock.clearDepotPlanProfiles,
 }));
 
-import { computeHierarchicalAllocation } from '../load-management-rules.js';
+import { computeHierarchicalAllocation } from '@evtivity/load-rules/load-management-rules';
 import { allocateSite, computeSiteAllocation } from '../load-management-site-allocation.js';
 import { runLoadManagementCycle } from '../load-management.service.js';
-import { type HierarchyNode, type StationPowerInfo } from '../load-management-model.js';
+import {
+  type HierarchyNode,
+  type StationPowerInfo,
+} from '@evtivity/load-rules/load-management-model';
 
 function station(overrides: Partial<StationPowerInfo> & { id: string }): StationPowerInfo {
   return {

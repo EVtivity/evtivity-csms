@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useCallback } from 'react';
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useMutation } from '@tanstack/react-query';
 import { tryParseJson } from '@evtivity/lib/safe-json';
 import { useTranslation, Trans } from 'react-i18next';
@@ -599,7 +600,7 @@ function QuickActionForm({
                 i18nKey="commands.customKeyHint"
                 components={{
                   configTab: (
-                    <Link
+                    <EntityLink
                       to={`/stations/${internalStationId}?tab=configurations`}
                       className="font-medium underline"
                     />
@@ -680,7 +681,7 @@ function QuickActionForm({
                 i18nKey="commands.customKeyHint"
                 components={{
                   configTab: (
-                    <Link
+                    <EntityLink
                       to={`/stations/${internalStationId}?tab=configurations`}
                       className="font-medium underline"
                     />
@@ -910,7 +911,7 @@ function QuickActionForm16({
                 i18nKey="commands.customKeyHint"
                 components={{
                   configTab: (
-                    <Link
+                    <EntityLink
                       to={`/stations/${internalStationId}?tab=configurations`}
                       className="font-medium underline"
                     />
@@ -946,7 +947,7 @@ function QuickActionForm16({
                   i18nKey="commands.customKeyHint"
                   components={{
                     configTab: (
-                      <Link
+                      <EntityLink
                         to={`/stations/${internalStationId}?tab=configurations`}
                         className="font-medium underline"
                       />

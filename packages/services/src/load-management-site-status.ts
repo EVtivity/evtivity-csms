@@ -27,19 +27,19 @@ import {
   unitContinuousPercent,
   unitPhaseFactor,
   UNRATED_AC_EVSE_A,
-} from './load-management-rules.js';
-import { EV_PHASES } from '@evtivity/lib/ev-phases';
+} from '@evtivity/load-rules/load-management-rules';
+import { EV_PHASES } from '@evtivity/load-rules/ev-phases';
 import { evNeedsLimitW } from '@evtivity/lib/ev-charging-needs-limit';
-import { clampTariffLoadPriority, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
-import type { EvPhases } from '@evtivity/lib/ev-phases';
+import { clampTariffLoadPriority, isLoadLimitMethod } from '@evtivity/load-rules/load-allocation';
+import type { EvPhases } from '@evtivity/load-rules/ev-phases';
 import {
   parseConnectorPhaseRotations,
   parsePhaseRotation,
   phasesThroughRotation,
   singlePhaseOfRotation,
-} from '@evtivity/lib/phase-rotation';
+} from '@evtivity/load-rules/phase-rotation';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
-import type { PhaseRotation } from '@evtivity/lib/phase-rotation';
+import type { PhaseRotation } from '@evtivity/load-rules/phase-rotation';
 import type {
   UnitBudgetInfo,
   EvseSessionInfo,
@@ -48,7 +48,7 @@ import type {
   Phase,
   StationPowerInfo,
   PhaseLoad,
-} from './load-management-model.js';
+} from '@evtivity/load-rules/load-management-model';
 import {
   RATE_UNIT_VARIABLES,
   MAX_EXTERNAL_CONSTRAINTS_ID_VARIABLE,
@@ -58,8 +58,8 @@ import {
   supportedRateUnits,
   provenRateUnit,
   parseStationRateUnits,
-} from './load-management-rate-units.js';
-import { loadManagementProfileId } from './load-management-profiles.js';
+} from '@evtivity/load-rules/load-management-rate-units';
+import { loadManagementProfileId } from '@evtivity/load-rules/load-management-profiles';
 import {
   foreignProfileStationIds,
   ownDefaultProfileIds,

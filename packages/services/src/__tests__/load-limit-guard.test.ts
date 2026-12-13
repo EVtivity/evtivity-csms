@@ -31,17 +31,17 @@ function runScan(request: Record<string, unknown>): unknown {
 
 /** The state model, its service rule and its database writer. */
 const RECORD_OWNERS = new Set([
-  'packages/lib/src/load-limit-state.ts',
-  'packages/services/src/load-limit-backoff.ts',
-  'packages/services/src/load-limit-clears.ts',
-  'packages/services/src/load-limit-credit.ts',
-  'packages/services/src/load-limit-evse-records.ts',
-  'packages/services/src/load-limit-failures.ts',
-  'packages/services/src/load-limit-might.ts',
-  'packages/services/src/load-limit-records.ts',
-  'packages/services/src/load-limit-reservations.ts',
-  'packages/services/src/load-limit-sends.ts',
-  'packages/services/src/load-limit-views.ts',
+  'packages/load-rules/src/load-limit-state.ts',
+  'packages/load-rules/src/load-limit-backoff.ts',
+  'packages/load-rules/src/load-limit-clears.ts',
+  'packages/load-rules/src/load-limit-credit.ts',
+  'packages/load-rules/src/load-limit-evse-records.ts',
+  'packages/load-rules/src/load-limit-failures.ts',
+  'packages/load-rules/src/load-limit-might.ts',
+  'packages/load-rules/src/load-limit-records.ts',
+  'packages/load-rules/src/load-limit-reservations.ts',
+  'packages/load-rules/src/load-limit-sends.ts',
+  'packages/load-rules/src/load-limit-views.ts',
   'packages/database/src/lib/load-management-state.ts',
 ]);
 

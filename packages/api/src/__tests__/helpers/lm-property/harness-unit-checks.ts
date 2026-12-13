@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
-import { mightEnforceKw } from '@evtivity/services/load-limit-might';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
+import { mightEnforceKw } from '@evtivity/load-rules/load-limit-might';
 import {
   WORST_FILLS,
   actualDraws,

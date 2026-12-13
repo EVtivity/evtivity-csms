@@ -4,7 +4,10 @@
 import { type StoredProfileRow } from './harness.js';
 import { type ModelProfile, type ModelStation } from './station-physics.js';
 import { LM_ID, START, type StationSpec } from './case-spec.js';
-import { continuousRating, NEC_CONTINUOUS_LOAD_PERCENT } from '@evtivity/lib/load-allocation';
+import {
+  continuousRating,
+  NEC_CONTINUOUS_LOAD_PERCENT,
+} from '@evtivity/load-rules/load-allocation';
 import { type SiteSpec } from './site-model.js';
 
 // The station models and stored rows of a property test case, built from its specs.

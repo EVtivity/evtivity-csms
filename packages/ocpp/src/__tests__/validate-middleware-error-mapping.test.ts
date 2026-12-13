@@ -45,8 +45,8 @@ function buildRegistry() {
   return { ActionRegistry: { FakeAction: { validateRequest, validateResponse } } };
 }
 
-vi.mock('../generated/v2_1/registry.js', () => buildRegistry());
-vi.mock('../generated/v1_6/registry.js', () => buildRegistry());
+vi.mock('@evtivity/ocpp-protocol/generated/v2_1/registry', () => buildRegistry());
+vi.mock('@evtivity/ocpp-protocol/generated/v1_6/registry', () => buildRegistry());
 
 const { validateMiddleware } = await import('../server/middleware/validate.js');
 

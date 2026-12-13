@@ -31,6 +31,7 @@ import { auditActionLabel, auditEntityLabel } from '@/lib/audit-labels';
 import { auditEntityRoute } from '@/lib/audit-entity-routes';
 import { auditFieldChanges, auditFieldLabel, isRedactedValue } from '@/lib/audit-diff';
 import { useHasPermission } from '@/lib/auth';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { SectionHeading } from '@/components/ui/section-heading';
 
@@ -85,6 +86,7 @@ function AuditEntryDialogBody({
   // A typed Permission of AUDIT_ENTITY_ROUTES; audit:read (held here) without a route.
   const permission = route?.permission ?? 'audit:read';
   const canOpenEntity = useHasPermission(permission);
+  const canOpenPath = useCanOpenPath();
 
   const changes = useMemo(
     () => auditFieldChanges(entry.before, entry.after),
@@ -98,7 +100,12 @@ function AuditEntryDialogBody({
   const unchangedCount = changes.length - changedCount;
   const deleted = entry.entityId == null;
   const entityId = entry.entityId ?? entry.entityIdSnapshot;
-  const showGoTo = route != null && !deleted && canOpenEntity;
+  const entityPath = route?.path(
+    route.bySnapshot === true ? entry.entityIdSnapshot : (entry.entityId ?? ''),
+  );
+  // The page guard's rules too, so Go to Entity never opens a page that refuses the user.
+  const showGoTo =
+    route != null && entityPath != null && !deleted && canOpenEntity && canOpenPath(entityPath);
   const title = t('audit.entryTitle', {
     action: auditActionLabel(t, entry.action),
     entity: auditEntityLabel(t, entry.entityType),
@@ -228,11 +235,7 @@ function AuditEntryDialogBody({
               type="button"
               onClick={() => {
                 onOpenChange(false);
-                void navigate(
-                  route.path(
-                    route.bySnapshot === true ? entry.entityIdSnapshot : (entry.entityId ?? ''),
-                  ),
-                );
+                void navigate(entityPath);
               }}
             >
               {t('audit.goToEntity')}

@@ -8,7 +8,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { PlanDepartureRow, PlanSessionRow } from '@evtivity/database';
-import type { HierarchyNode, StationPowerInfo } from '../load-management-model.js';
+import type { HierarchyNode, StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 
 vi.mock('@evtivity/database', () => ({ db: {}, isOperatorStation: vi.fn() }));
 

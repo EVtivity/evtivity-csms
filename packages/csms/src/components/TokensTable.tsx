@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { TokenStatusBadge } from '@/components/token/TokenStatusBadge';
 import {
@@ -108,6 +110,7 @@ export function TokensTable({
 }: TokensTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const isVisible = (key: string): boolean => visibility == null || visibility[key] !== false;
   const colSpan = TOKENS_COLUMNS.filter(
     (c) =>
@@ -172,11 +175,15 @@ export function TokensTable({
             {tokens?.map((token) => (
               <TableRow
                 key={token.id}
-                className="cursor-pointer"
+                className={canOpen(`/tokens/${token.id}`) ? 'cursor-pointer' : undefined}
                 data-testid={`token-row-${token.id}`}
-                onClick={() => {
-                  void navigate(`/tokens/${token.id}`);
-                }}
+                onClick={
+                  canOpen(`/tokens/${token.id}`)
+                    ? () => {
+                        void navigate(`/tokens/${token.id}`);
+                      }
+                    : undefined
+                }
               >
                 {isVisible('token') && (
                   <TableCell className="font-medium text-link">{token.idToken}</TableCell>
@@ -187,7 +194,7 @@ export function TokensTable({
                 {showDriver && isVisible('driver') && (
                   <TableCell>
                     {token.driverId != null && token.driverFirstName != null ? (
-                      <Link
+                      <EntityLink
                         to={`/drivers/${token.driverId}`}
                         className="text-link hover:underline"
                         onClick={(e) => {
@@ -195,7 +202,7 @@ export function TokensTable({
                         }}
                       >
                         {token.driverFirstName} {token.driverLastName}
-                      </Link>
+                      </EntityLink>
                     ) : token.driverId != null ? (
                       // Without drivers:read the API sends no driver name.
                       <span data-testid="token-driver-unnamed">{t('common.unnamedDriver')}</span>
@@ -207,7 +214,7 @@ export function TokensTable({
                 {showFleet && isVisible('fleet') && (
                   <TableCell>
                     {token.fleetId != null ? (
-                      <Link
+                      <EntityLink
                         to={`/fleets/${token.fleetId}`}
                         className="text-link hover:underline"
                         onClick={(e) => {
@@ -215,7 +222,7 @@ export function TokensTable({
                         }}
                       >
                         {token.fleetName ?? t('tokens.fleet')}
-                      </Link>
+                      </EntityLink>
                     ) : (
                       ''
                     )}

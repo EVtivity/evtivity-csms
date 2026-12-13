@@ -3,6 +3,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,8 +27,9 @@ import {
   paymentStatusTone,
 } from '@/components/payments/payment-list-labels';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
-import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatCents } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import {
@@ -71,29 +73,22 @@ export interface PaymentListRow {
 
 const COLUMN_COUNT = 7;
 
-interface LinkAccess {
-  sessions: boolean;
-  reservations: boolean;
-  invoices: boolean;
-}
-
 /**
  * Where a row opens: a recorded payment its own page, a credit card payment its session
- * or reservation, a refund its payment, session or invoice. Null when the user may open
- * none of them.
+ * or reservation, a refund its payment, session or invoice: the first of them the user
+ * may open (`canOpen`, the page guard's rules). Null when the user may open none.
  */
-export function paymentRowTarget(row: PaymentListRow, can: LinkAccess): string | null {
-  if (row.receivedPaymentId != null) return receivedPaymentPath(row.receivedPaymentId);
-  if (row.sessionId != null && can.sessions) {
-    return `/sessions/${encodeURIComponent(row.sessionId)}`;
-  }
-  if (row.reservationId != null && can.reservations) {
-    return `/reservations/${encodeURIComponent(row.reservationId)}`;
-  }
-  if (row.invoiceId != null && can.invoices) {
-    return `/invoices/${encodeURIComponent(row.invoiceId)}`;
-  }
-  return null;
+export function paymentRowTarget(
+  row: PaymentListRow,
+  canOpen: (path: string) => boolean,
+): string | null {
+  const candidates = [
+    row.receivedPaymentId != null ? receivedPaymentPath(row.receivedPaymentId) : null,
+    row.sessionId != null ? `/sessions/${encodeURIComponent(row.sessionId)}` : null,
+    row.reservationId != null ? `/reservations/${encodeURIComponent(row.reservationId)}` : null,
+    row.invoiceId != null ? `/invoices/${encodeURIComponent(row.invoiceId)}` : null,
+  ];
+  return candidates.find((path): path is string => path != null && canOpen(path)) ?? null;
 }
 
 export function Payments(): React.JSX.Element {
@@ -101,11 +96,7 @@ export function Payments(): React.JSX.Element {
   const navigate = useNavigate();
   const timezone = useUserTimezone();
   const canRecord = useHasCompanyWidePermission('payments:write');
-  const access: LinkAccess = {
-    sessions: useHasPermission('sessions:read'),
-    reservations: useHasPermission('reservations:read'),
-    invoices: useHasPermission('invoices:read'),
-  };
+  const canOpen = useCanOpenPath();
 
   // Every filter lives in the URL, so Back, a reload and the Dashboard link keep it.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -133,7 +124,9 @@ export function Payments(): React.JSX.Element {
     () => ({ ...paymentListApiParams(filters), ...listSort.params }),
     [filters, listSort.params],
   );
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data,
     isLoading,
     isError,
@@ -142,19 +135,12 @@ export function Payments(): React.JSX.Element {
     totalPages,
     setPage,
     search,
-    setSearch: setListSearch,
+    setSearch,
   } = usePaginatedQuery<PaymentListRow>(
     ['finance', 'payments'],
     '/v1/finance/payments',
     extraParams,
-    searchParams.get('search') ?? '',
-  );
-  const setSearch = useCallback(
-    (value: string) => {
-      setListSearch(value);
-      setFilters({ search: value });
-    },
-    [setListSearch, setFilters],
+    { search: listSearch },
   );
 
   const activeFilterCount = PAYMENT_FILTER_KEYS.filter((key) => filters[key] != null).length;
@@ -166,6 +152,7 @@ export function Payments(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
+      resultCount={listTotal}
       placeholder={t('finance.payments.searchPlaceholder')}
       ariaLabel={t('finance.payments.search')}
       className="w-full"
@@ -337,7 +324,7 @@ export function Payments(): React.JSX.Element {
                   </TableStateRow>
                 ) : (
                   rows.map((row) => {
-                    const target = paymentRowTarget(row, access);
+                    const target = paymentRowTarget(row, canOpen);
                     // A refund is money paid back: it shows as a negative amount.
                     const amount = row.source === 'refund' ? -row.amountCents : row.amountCents;
                     return (

@@ -9,7 +9,7 @@ import {
   isEvseDefaultsMethod,
   isLoadLimitMethod,
   type LoadLimitMethod,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { Badge } from '@/components/ui/badge';
 import { Select } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';

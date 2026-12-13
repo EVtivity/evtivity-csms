@@ -3,6 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { CardFooter } from '@/components/ui/card';
@@ -51,6 +52,7 @@ export function FinanceOverdueInvoicesCard({
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   return (
     <ChartCard
       title={t('dashboard.finance.overdueInvoices')}
@@ -89,10 +91,14 @@ export function FinanceOverdueInvoicesCard({
             {invoices.map((invoice) => (
               <TableRow
                 key={invoice.id}
-                className="cursor-pointer"
-                onClick={() => {
-                  void navigate(`/invoices/${invoice.id}`);
-                }}
+                className={canOpen(`/invoices/${invoice.id}`) ? 'cursor-pointer' : undefined}
+                onClick={
+                  canOpen(`/invoices/${invoice.id}`)
+                    ? () => {
+                        void navigate(`/invoices/${invoice.id}`);
+                      }
+                    : undefined
+                }
               >
                 <TableCell className="font-medium text-link whitespace-nowrap">
                   {invoice.invoiceNumber}

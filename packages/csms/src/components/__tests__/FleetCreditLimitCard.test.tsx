@@ -83,6 +83,24 @@ describe('FleetCreditLimitCard', () => {
     expect(screen.getByText('$100.00')).toBeTruthy();
     expect(screen.getByText('$85.00')).toBeTruthy();
     expect(screen.getByText('$60.00')).toBeTruthy();
+    // Credit used against the limit: 85 of 100, in the warning tone.
+    const bar = screen.getByTestId('fleet-credit-used');
+    expect(bar.getAttribute('aria-valuenow')).toBe('85');
+    expect(bar.querySelector('div')?.className).toContain('bg-warning');
+  });
+
+  it('fills the credit used bar in the destructive tone at the limit, capped at 100', async () => {
+    getMock.mockResolvedValue({
+      creditLimitCents: 5_000,
+      warningPercent: 80,
+      exposure,
+      level: 'reached',
+    } satisfies FleetCreditLimit);
+    wrap();
+
+    const bar = await screen.findByTestId('fleet-credit-used');
+    expect(bar.getAttribute('aria-valuenow')).toBe('100');
+    expect(bar.querySelector('div')?.className).toContain('bg-destructive');
   });
 
   it('shows no limit and no level for a fleet without a limit', async () => {
@@ -96,6 +114,8 @@ describe('FleetCreditLimitCard', () => {
 
     expect(await screen.findByText('fleets.creditLimit.noLimit')).toBeTruthy();
     expect(screen.queryByText('fleets.creditLimit.levelOk')).toBeNull();
+    // No limit, nothing to measure against: no credit used bar.
+    expect(screen.queryByTestId('fleet-credit-used')).toBeNull();
   });
 
   it('saves a new limit in cents and the warning percent', async () => {

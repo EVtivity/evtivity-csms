@@ -3,7 +3,10 @@
 
 import { currentLoadManagementFence } from '@evtivity/database/src/lib/load-management-fence.js';
 import { type ModelProfile, type ModelStation, type ModelUnit } from './station-physics.js';
-import { continuousRating, NEC_CONTINUOUS_LOAD_PERCENT } from '@evtivity/lib/load-allocation';
+import {
+  continuousRating,
+  NEC_CONTINUOUS_LOAD_PERCENT,
+} from '@evtivity/load-rules/load-allocation';
 import { SITE_ID } from './site-model.js';
 import type { FloorWindowState } from './floor-window.js';
 

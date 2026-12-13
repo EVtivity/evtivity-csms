@@ -3,7 +3,7 @@
 
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { Gauge } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/content-state';
@@ -128,12 +128,13 @@ export function LayoutLoadWindow({
         )}
       </div>
       <div className="border-t px-3 py-2">
-        <Link
+        <EntityLink
+          fallback={null}
           to={`/sites/${siteId}?tab=load-management`}
           className={buttonVariants({ variant: 'link', size: 'xs' })}
         >
           {t('sites.layoutView.loadView.open')}
-        </Link>
+        </EntityLink>
       </div>
     </section>
   );

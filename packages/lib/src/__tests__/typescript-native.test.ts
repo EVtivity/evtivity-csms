@@ -2,8 +2,19 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -56,6 +67,43 @@ describe('TypeScript toolchain', () => {
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/Version 7\./);
+  });
+
+  // A shell in a symlinked folder (macOS /tmp) leaves the logical path in PWD,
+  // which TypeScript 7 (Go) takes as its working directory while node_modules
+  // resolve to the physical path: a cold `npm ci` prepare build then failed.
+  it.skipIf(process.platform === 'win32')(
+    'gives TypeScript 7 the physical working directory when PWD is a symlink',
+    () => {
+      const base = realpathSync(mkdtempSync(join(tmpdir(), 'tsc-pwd-')));
+      try {
+        const real = join(base, 'real');
+        const link = join(base, 'link');
+        mkdirSync(real);
+        symlinkSync(real, link);
+        writeFileSync(join(real, 'a.ts'), 'export const a = 1;\n');
+        writeFileSync(
+          join(real, 'tsconfig.json'),
+          JSON.stringify({ compilerOptions: { noEmit: true, types: [] }, files: ['a.ts'] }),
+        );
+        const result = spawnSync(
+          process.execPath,
+          [join(root, 'scripts', 'tsc.mjs'), '--listFilesOnly', '-p', '.'],
+          { cwd: link, env: { ...process.env, PWD: link }, encoding: 'utf8' },
+        );
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain(join(real, 'a.ts'));
+        expect(result.stdout).not.toContain(join(link, 'a.ts'));
+      } finally {
+        rmSync(base, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('passes the physical working directory to every TypeScript 7 launch', () => {
+    const launchers = ['scripts/tsc.mjs', 'scripts/typecheck-e2e.mjs', 'scripts/dev-live.mjs'];
+    const missing = launchers.filter((rel) => !read(rel).includes('nativeTscEnv('));
+    expect(missing).toEqual([]);
   });
 
   // npm writes shim files instead of links on Windows.

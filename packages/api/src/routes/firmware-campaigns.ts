@@ -57,7 +57,7 @@ import {
 
 const CAMPAIGN_NOT_FOUND = { error: 'Campaign not found', code: 'CAMPAIGN_NOT_FOUND' };
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
-import { REDACTED, maskUrlPassword } from '@evtivity/lib/secret-config';
+import { REDACTED, maskUrlPassword } from '@evtivity/ocpp-protocol/secret-config';
 import { assertMaskableUrlPasswords } from '../lib/station-credential-guard.js';
 import {
   assertFirmwareSignature,

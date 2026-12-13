@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useTranslation } from 'react-i18next';
 import { FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -39,6 +40,7 @@ export function fleetManagerCreatePath(fleetId: string): string {
 export function FleetManagersTab({ fleetId }: { fleetId: string }): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const timezone = useUserTimezone();
   const canWriteUsers = useHasPermission('users:write');
   const { data, page, totalPages, setPage, isLoading, isError, refetch } =
@@ -88,11 +90,15 @@ export function FleetManagersTab({ fleetId }: { fleetId: string }): React.JSX.El
                 return (
                   <TableRow
                     key={manager.id}
-                    className="cursor-pointer"
+                    className={canOpen(`/users/${manager.id}`) ? 'cursor-pointer' : undefined}
                     data-testid={`fleet-manager-row-${manager.id}`}
-                    onClick={() => {
-                      void navigate(`/users/${manager.id}`);
-                    }}
+                    onClick={
+                      canOpen(`/users/${manager.id}`)
+                        ? () => {
+                            void navigate(`/users/${manager.id}`);
+                          }
+                        : undefined
+                    }
                   >
                     <TableCell className="font-medium text-link" data-testid="row-click-target">
                       <span className="wrap-anywhere">

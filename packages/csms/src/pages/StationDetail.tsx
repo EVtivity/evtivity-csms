@@ -131,6 +131,7 @@ export function StationDetail(): React.JSX.Element {
   }, [detailsTab, setDetailsTab]);
   const { t } = useTranslation();
   const canReadAuthorizeLog = useHasPermission('tokens:read');
+  const canReadSessions = useHasPermission('sessions:read');
   const canReadAudit = useHasPermission('audit:read');
   const canWriteStations = useHasPermission('stations:write');
   const { toast } = useToast();
@@ -415,7 +416,7 @@ export function StationDetail(): React.JSX.Element {
           <TabsTrigger value="info">{t('common.details')}</TabsTrigger>
           <TabsTrigger value="images">{t('stations.images')}</TabsTrigger>
           <TabsTrigger value="metrics">{t('stations.metrics')}</TabsTrigger>
-          <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>
+          {canReadSessions && <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>}
           <TabsTrigger value="connectors">{t('stations.evseConnectorsTab')}</TabsTrigger>
           {showTerminalsTab && (
             <TabsTrigger value="payment-terminals">{t('paymentTerminals.title')}</TabsTrigger>
@@ -445,7 +446,9 @@ export function StationDetail(): React.JSX.Element {
           )}
           <TabsTrigger value="qr">{t('stations.qrCodes')}</TabsTrigger>
           <TabsTrigger value="pricing">{t('stations.pricing')}</TabsTrigger>
-          <TabsTrigger value="local-auth">{t('stations.localAuthList')}</TabsTrigger>
+          {canReadAuthorizeLog && (
+            <TabsTrigger value="local-auth">{t('stations.localAuthList')}</TabsTrigger>
+          )}
           {canReadAuthorizeLog && (
             <TabsTrigger value="authorize-log">{t('tokens.authorizeLog')}</TabsTrigger>
           )}
@@ -475,9 +478,11 @@ export function StationDetail(): React.JSX.Element {
           <EntityMetricsTab kind="station" id={id ?? ''} />
         </TabsContent>
 
-        <TabsContent value="sessions">
-          <StationSessionsTab stationId={id ?? ''} timezone={siteTimezone} />
-        </TabsContent>
+        {canReadSessions && (
+          <TabsContent value="sessions">
+            <StationSessionsTab stationId={id ?? ''} timezone={siteTimezone} />
+          </TabsContent>
+        )}
 
         <TabsContent value="connectors">
           <ConnectorStatus
@@ -622,13 +627,15 @@ export function StationDetail(): React.JSX.Element {
           />
         </TabsContent>
 
-        <TabsContent value="local-auth">
-          <StationLocalAuthList
-            stationId={station.id}
-            isOnline={station.isOnline}
-            timezone={siteTimezone}
-          />
-        </TabsContent>
+        {canReadAuthorizeLog && (
+          <TabsContent value="local-auth">
+            <StationLocalAuthList
+              stationId={station.id}
+              isOnline={station.isOnline}
+              timezone={siteTimezone}
+            />
+          </TabsContent>
+        )}
 
         {canReadAuthorizeLog && (
           <TabsContent value="authorize-log">

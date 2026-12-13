@@ -23,7 +23,7 @@ import {
   errorWith,
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
-import { authorizeStationData } from '../middleware/rbac.js';
+import { authorizeStationData, authorizeStationWrite } from '../middleware/rbac.js';
 import { auditStationChange } from '../lib/station-audit.js';
 import { getUserSiteIds, userCanAccessSite } from '../lib/site-access.js';
 
@@ -226,7 +226,7 @@ export function neviRoutes(app: FastifyInstance): void {
   app.put(
     '/nevi/station-data/:stationId',
     {
-      onRequest: [authorizeStationData('reports:write')],
+      onRequest: [authorizeStationWrite('reports:write')],
       schema: {
         tags: ['NEVI'],
         summary: 'Create or update NEVI data for a station',
@@ -390,7 +390,7 @@ export function neviRoutes(app: FastifyInstance): void {
   app.post(
     '/nevi/excluded-downtime',
     {
-      onRequest: [authorizeStationData('reports:write')],
+      onRequest: [authorizeStationWrite('reports:write')],
       schema: {
         tags: ['NEVI'],
         summary: 'Create an excluded downtime record',
@@ -450,7 +450,7 @@ export function neviRoutes(app: FastifyInstance): void {
   app.patch(
     '/nevi/excluded-downtime/:id',
     {
-      onRequest: [authorizeStationData('reports:write')],
+      onRequest: [authorizeStationWrite('reports:write')],
       schema: {
         tags: ['NEVI'],
         summary: 'Update an excluded downtime record',
@@ -551,7 +551,7 @@ export function neviRoutes(app: FastifyInstance): void {
   app.delete(
     '/nevi/excluded-downtime/:id',
     {
-      onRequest: [authorizeStationData('reports:write')],
+      onRequest: [authorizeStationWrite('reports:write')],
       schema: {
         tags: ['NEVI'],
         summary: 'Delete an excluded downtime record',

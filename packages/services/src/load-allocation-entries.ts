@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LoadAllocationEntryInput } from '@evtivity/database';
-import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
-import { effectiveBalancingMode } from './load-management-rules.js';
+import type { LoadAllocationReason } from '@evtivity/load-rules/load-allocation-reasons';
+import { effectiveBalancingMode } from '@evtivity/load-rules/load-management-rules';
 import type { AllocationSend, PreparedLimitCommand } from './load-management-send.js';
-import type { ChargingRateUnit, StationPowerInfo } from './load-management-model.js';
+import type {
+  ChargingRateUnit,
+  StationPowerInfo,
+} from '@evtivity/load-rules/load-management-model';
 
 interface ProfileFields {
   profileId: number;

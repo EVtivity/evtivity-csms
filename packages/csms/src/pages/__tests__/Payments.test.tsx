@@ -41,6 +41,7 @@ vi.mock('@/lib/timezone', async (importOriginal) => ({
 }));
 
 import { Payments, paymentRowTarget, type PaymentListRow } from '../Payments';
+import { useAuth } from '@/lib/auth';
 
 function row(overrides: Partial<PaymentListRow>): PaymentListRow {
   return {
@@ -92,6 +93,8 @@ function LocationProbe(): React.JSX.Element {
 }
 
 function renderPage(url = '/payments'): void {
+  // The links read the signed-in user's access from the auth store.
+  useAuth.setState({ permissions: [...h.permissions], hasAllSiteAccess: h.allSites });
   window.history.replaceState(null, '', url);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -244,8 +247,10 @@ describe('Payments page', () => {
 });
 
 describe('paymentRowTarget', () => {
-  const none = { sessions: false, reservations: false, invoices: false };
-  const all = { sessions: true, reservations: true, invoices: true };
+  const none = (): boolean => false;
+  const all = (): boolean => true;
+  const onlyPayments = (path: string): boolean => path.startsWith('/payments/');
+  const onlyInvoices = (path: string): boolean => path.startsWith('/invoices/');
 
   it('opens a recorded refund on its payment', () => {
     const recorded = row({
@@ -253,7 +258,8 @@ describe('paymentRowTarget', () => {
       source: 'refund',
       receivedPaymentId: 'rpy_2',
     });
-    expect(paymentRowTarget(recorded, none)).toBe('/payments/received/rpy_2');
+    expect(paymentRowTarget(recorded, onlyPayments)).toBe('/payments/received/rpy_2');
+    expect(paymentRowTarget(recorded, none)).toBeNull();
   });
 
   it('opens a fee payment on its reservation, then its invoice, as permissions allow', () => {
@@ -264,7 +270,7 @@ describe('paymentRowTarget', () => {
       invoiceId: 'inv_9',
     });
     expect(paymentRowTarget(fee, all)).toBe('/reservations/rsv_1');
-    expect(paymentRowTarget(fee, { ...none, invoices: true })).toBe('/invoices/inv_9');
+    expect(paymentRowTarget(fee, onlyInvoices)).toBe('/invoices/inv_9');
     expect(paymentRowTarget(fee, none)).toBeNull();
   });
 

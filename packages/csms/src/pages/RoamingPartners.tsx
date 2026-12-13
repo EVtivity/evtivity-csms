@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -46,7 +47,9 @@ export function RoamingPartners(): React.JSX.Element {
   const timezone = useUserTimezone();
   const listSort = useListSort(ROAMING_PARTNER_SORT_KEYS);
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: partners,
     isLoading,
     isError,
@@ -56,7 +59,9 @@ export function RoamingPartners(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Partner>('ocpi-partners', '/v1/ocpi/partners', listSort.params);
+  } = usePaginatedQuery<Partner>('ocpi-partners', '/v1/ocpi/partners', listSort.params, {
+    search: listSearch,
+  });
 
   useRoamingTabAction(
     useMemo(
@@ -79,6 +84,7 @@ export function RoamingPartners(): React.JSX.Element {
         <SearchInput
           value={search}
           onDebouncedChange={setSearch}
+          resultCount={listTotal}
           placeholder={t('common.search')}
           className="w-full sm:max-w-half-vw"
         />

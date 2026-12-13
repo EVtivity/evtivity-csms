@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -92,23 +92,25 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
 
       {site.freeVendTemplateId21 != null && (
         <TabPanel title={t('sites.freeVendOcpp21Template')}>
-          <Link
+          <EntityLink
+            fallback={null}
             to={`/station-configurations/${site.freeVendTemplateId21}`}
             className="text-link hover:underline text-sm"
           >
             {t('sites.freeVendViewTemplate')}
-          </Link>
+          </EntityLink>
         </TabPanel>
       )}
 
       {site.freeVendTemplateId16 != null && (
         <TabPanel title={t('sites.freeVendOcpp16Template')} bodyClassName="space-y-2">
-          <Link
+          <EntityLink
+            fallback={null}
             to={`/station-configurations/${site.freeVendTemplateId16}`}
             className="text-link hover:underline text-sm"
           >
             {t('sites.freeVendViewTemplate')}
-          </Link>
+          </EntityLink>
           <p className="text-xs text-muted-foreground mt-2">{t('sites.freeVendOcpp16Note')}</p>
         </TabPanel>
       )}
@@ -124,12 +126,13 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
             templateId != null ? (
               <div key={labelKey} className="flex flex-wrap items-center gap-x-2 text-sm">
                 <span className="text-muted-foreground">{t(`sites.${labelKey}`)}</span>
-                <Link
+                <EntityLink
+                  fallback={null}
                   to={`/station-configurations/${templateId}`}
                   className="text-link hover:underline"
                 >
                   {t('sites.freeVendViewTemplate')}
-                </Link>
+                </EntityLink>
               </div>
             ) : null,
           )}

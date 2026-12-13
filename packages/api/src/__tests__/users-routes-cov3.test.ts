@@ -1022,6 +1022,8 @@ describe('User routes (extended coverage)', () => {
         [userRow({ phone: '+12015550111' })],
         [],
         [],
+        // The stored role: not a Finance Manager, so no proof.
+        [{ name: 'operator' }],
         [userRow({ phone: '+12015550199' })],
         [],
         [],
@@ -1064,6 +1066,8 @@ describe('User routes (extended coverage)', () => {
         [],
         [],
         [],
+        // The stored role: not a Finance Manager, so no proof.
+        [{ name: 'operator' }],
         [userRow({ email: 'new@example.com' })],
         [],
         [],
@@ -1086,7 +1090,16 @@ describe('User routes (extended coverage)', () => {
     });
 
     it('drops the active cache of a reactivated user', async () => {
-      setupDbResults([userRow({ isActive: false })], [], [], [userRow()], [], []);
+      setupDbResults(
+        [userRow({ isActive: false })],
+        [],
+        [],
+        // The stored role: not a Finance Manager, so no proof.
+        [{ name: 'operator' }],
+        [userRow()],
+        [],
+        [],
+      );
       const res = await app.inject({
         method: 'PATCH',
         url: `/users/${OTHER}`,

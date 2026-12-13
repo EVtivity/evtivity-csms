@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -64,11 +64,11 @@ export function ReservationSessionTab({
         </DescriptionItem>
       </DescriptionList>
       <div className="mt-4">
-        <Link to={`/sessions/${sessionId}`}>
+        <EntityLink fallback={null} to={`/sessions/${sessionId}`}>
           <Button variant="outline" size="sm">
             {t('reservations.viewSession')}
           </Button>
-        </Link>
+        </EntityLink>
       </div>
     </TabPanel>
   );

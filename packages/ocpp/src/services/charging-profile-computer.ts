@@ -4,7 +4,7 @@
 import type { Sql } from 'postgres';
 import type { PubSubClient } from '@evtivity/lib';
 import { publishOcppCommand } from '@evtivity/lib';
-import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import { evMaxPowerW, requestedEnergyWh } from '@evtivity/lib/ev-charging-needs-limit';
 import {
   getDefaultMaxPowerW,

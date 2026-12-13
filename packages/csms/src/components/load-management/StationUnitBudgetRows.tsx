@@ -10,7 +10,7 @@ import { EditIconButton } from '@/components/edit-icon-button';
 import { api } from '@/lib/api';
 import { formatNumberUpTo } from '@/lib/formatting';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
-import type { ContinuousLoad } from '@evtivity/lib/load-allocation';
+import type { ContinuousLoad } from '@evtivity/load-rules/load-allocation';
 import { evseLimitText, unitDefaultsSummary, type EvseLimitView } from './evse-limit-text';
 import { EvseLimitsSummary } from './EvseLimitsSummary';
 

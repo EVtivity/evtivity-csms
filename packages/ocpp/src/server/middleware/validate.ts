@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { OcppErrorCode } from '../../protocol/error-codes.js';
+import { OcppErrorCode } from '@evtivity/ocpp-protocol/protocol/error-codes';
 import { OcppError } from '@evtivity/lib';
 import { actionSchemaEntry } from '../ocpp-registry.js';
 import type { AjvError } from '../ocpp-registry.js';

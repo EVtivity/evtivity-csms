@@ -1,7 +1,13 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { ceilingsReachSiteSettings, ceilingsReachStationData, hasPermission } from '@evtivity/lib';
+import {
+  ceilingsReachDriverAccounts,
+  ceilingsReachSiteSettings,
+  ceilingsReachStationData,
+  ceilingsReachStationWrites,
+  hasPermission,
+} from '@evtivity/lib';
 
 /**
  * An in-memory stand-in for `../middleware/rbac.js` in route unit tests that
@@ -15,8 +21,8 @@ import { ceilingsReachSiteSettings, ceilingsReachStationData, hasPermission } fr
  *   );
  *
  * A request without a valid JWT answers 401, one without a permission 403
- * `INSUFFICIENT_PERMISSIONS`, as `authorize()` does. `authorizeSiteSettings` and
- * `authorizeStationData` also check the role ceilings given to `setMockCeilings`
+ * `INSUFFICIENT_PERMISSIONS`, as `authorize()` does. `authorizeSiteSettings`,
+ * `authorizeStationData` and `authorizeDriverAccounts` also check the role ceilings given to `setMockCeilings`
  * (none by default, so they do not restrict).
  */
 let granted: string[] = [];
@@ -81,6 +87,10 @@ export function rbacPermissionMock(): Record<string, unknown> {
       authorizeWithinCeiling(ceilingsReachSiteSettings, required),
     authorizeStationData: (...required: string[]) =>
       authorizeWithinCeiling(ceilingsReachStationData, required),
+    authorizeStationWrite: (...required: string[]) =>
+      authorizeWithinCeiling(ceilingsReachStationWrites, required),
+    authorizeDriverAccounts: (...required: string[]) =>
+      authorizeWithinCeiling(ceilingsReachDriverAccounts, required),
     selfService:
       () =>
       async (request: MockRequest, reply: MockReply): Promise<void> => {

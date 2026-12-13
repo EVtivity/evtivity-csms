@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Pencil, RotateCcw } from 'lucide-react';
@@ -275,7 +275,8 @@ export function StationConfigurationsTab({
               }}
             />
             {defaultTemplate != null && (
-              <Link
+              <EntityLink
+                fallback={null}
                 to={`/station-configurations/${defaultTemplate.id}`}
                 className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'grow sm:grow-0')}
                 title={t('stations.editStationConfiguration')}
@@ -284,7 +285,7 @@ export function StationConfigurationsTab({
                 <span className={COMPACT_BUTTON_LABEL}>
                   {t('stations.editStationConfiguration')}
                 </span>
-              </Link>
+              </EntityLink>
             )}
             {canPush && (
               <UploadButton

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { SiteAllocation } from '@evtivity/services/load-management-site-allocation';
-import type { StationPowerInfo } from '@evtivity/services/load-management-model';
-import { refusalBackoffMs } from '@evtivity/lib/load-limit-state';
+import type { StationPowerInfo } from '@evtivity/load-rules/load-management-model';
+import { refusalBackoffMs } from '@evtivity/load-rules/load-limit-state';
 import {
   parseAppliedAllocations,
   type AppliedAllocation,
-} from '@evtivity/services/load-limit-records';
+} from '@evtivity/load-rules/load-limit-records';
 import { actualDraws, cloneStation } from './station-physics.js';
 import { type Harness } from './harness.js';
 
@@ -18,6 +18,7 @@ import { type Harness } from './harness.js';
 
 /** Cycles a paused car may keep drawing before R4 must have ended its session. */
 const R4_CYCLES = 3;
+// R3's 15-minute hold, kept apart from the rules: the harness checks them, it does not share them.
 const PAUSE_HOLD_MS = 15 * 60_000;
 
 /** The pauses of a cycle's allocation, checked against the pauses of the cycle before. */

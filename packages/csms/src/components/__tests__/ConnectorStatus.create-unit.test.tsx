@@ -25,7 +25,11 @@ vi.mock('@/lib/api', () => ({
   ApiError: class extends Error {},
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => canWrite.value }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => canWrite.value };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/ocpp-command-access', () => ({ useCanSendOcppCommand: () => () => true }));
 
 import { ConnectorStatus } from '../charts/ConnectorStatus';

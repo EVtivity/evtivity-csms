@@ -26,8 +26,11 @@ import {
   type PlanSlot,
   type PlanVehicleInput,
 } from '@evtivity/lib/charging-plan';
-import { acSessionKwAt, stationDemandLimitKw } from './load-management-rules.js';
-import { type HierarchyNode, type StationPowerInfo } from './load-management-model.js';
+import { acSessionKwAt, stationDemandLimitKw } from '@evtivity/load-rules/load-management-rules';
+import {
+  type HierarchyNode,
+  type StationPowerInfo,
+} from '@evtivity/load-rules/load-management-model';
 import { type PlanMeasureState } from './charging-plan-measurement.js';
 import type { DepartureBinding } from './charging-plan-binding.js';
 import {

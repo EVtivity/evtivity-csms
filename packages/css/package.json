@@ -43,6 +43,7 @@
   "dependencies": {
     "@evtivity/lib": "*",
     "@evtivity/ocpp": "*",
+    "@evtivity/ocpp-protocol": "*",
     "@evtivity/v2g-exi": "*",
     "@peculiar/asn1-schema": "^2.10.0",
     "@peculiar/asn1-x509": "^2.10.0",

@@ -39,12 +39,14 @@ import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { LoadingLogo } from '@/components/loading-logo';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { api, ApiError } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { parseCsvLine, readCsvText } from '@/lib/csv-parse';
 import { getErrorMessage } from '@/lib/error-message';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
+import { useCanPickStations } from '@/components/picker-lookups';
 
 /** The reply of `POST /v1/sims/import`. */
 interface SimImportResult {
@@ -98,6 +100,7 @@ export function Sims(): React.JSX.Element {
 
 function SimsList(): React.JSX.Element {
   const { t } = useTranslation();
+  const canPickStations = useCanPickStations();
   const timezone = useUserTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -142,7 +145,9 @@ function SimsList(): React.JSX.Element {
     const params = { ...(filters as Record<string, string>), ...listSort.params };
     return Object.keys(params).length > 0 ? params : undefined;
   }, [filters, listSort.params]);
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: sims,
     isLoading,
     isError,
@@ -151,20 +156,8 @@ function SimsList(): React.JSX.Element {
     totalPages,
     setPage,
     search,
-    setSearch: setListSearch,
-  } = usePaginatedQuery<SimListItem>(
-    ['sims'],
-    '/v1/sims',
-    extraParams,
-    searchParams.get('search') ?? '',
-  );
-  const setSearch = useCallback(
-    (value: string) => {
-      setListSearch(value);
-      setFilters({ search: value });
-    },
-    [setListSearch, setFilters],
-  );
+    setSearch,
+  } = usePaginatedQuery<SimListItem>(['sims'], '/v1/sims', extraParams, { search: listSearch });
 
   const { visibility, setVisibility } = useColumnVisibility('sims', SIMS_COLUMNS);
 
@@ -233,6 +226,7 @@ function SimsList(): React.JSX.Element {
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
+      resultCount={listTotal}
       placeholder={t('sims.searchPlaceholder')}
       className="w-full"
     />
@@ -315,16 +309,18 @@ function SimsList(): React.JSX.Element {
           ))}
         </Select>
       </FormField>
-      <FormField id="field-sims-filters-station" label={t('sims.filters.station')} as="custom">
-        <StationIdCombobox
-          aria-label={t('sims.filters.station')}
-          value={filterStationId}
-          placeholder={t('sims.filters.allStations')}
-          onChange={(id) => {
-            setFilters({ stationId: id });
-          }}
-        />
-      </FormField>
+      {canPickStations && (
+        <FormField id="field-sims-filters-station" label={t('sims.filters.station')} as="custom">
+          <StationIdCombobox
+            aria-label={t('sims.filters.station')}
+            value={filterStationId}
+            placeholder={t('sims.filters.allStations')}
+            onChange={(id) => {
+              setFilters({ stationId: id });
+            }}
+          />
+        </FormField>
+      )}
     </>
   );
   const columnsToggle = (

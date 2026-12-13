@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { OcppError } from '@evtivity/lib';
-import { OcppErrorCode } from '../../protocol/error-codes.js';
+import { OcppErrorCode } from '@evtivity/ocpp-protocol/protocol/error-codes';
 import type { HandlerContext, NextFunction } from './pipeline.js';
 
 /**

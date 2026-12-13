@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import {
   Table,
@@ -159,7 +159,7 @@ export function VehiclesTable({
                 {showDriver && plainDriver && <TableCell>{v.driverName ?? 'n/a'}</TableCell>}
                 {showDriver && !plainDriver && (
                   <TableCell>
-                    <Link
+                    <EntityLink
                       to={`/drivers/${v.driverId}`}
                       className="font-medium text-link hover:underline"
                       onClick={(e) => {
@@ -167,7 +167,7 @@ export function VehiclesTable({
                       }}
                     >
                       {v.driverName ?? 'n/a'}
-                    </Link>
+                    </EntityLink>
                   </TableCell>
                 )}
                 <TableCell>{v.year ?? 'n/a'}</TableCell>

@@ -51,6 +51,8 @@ export function FleetCardCombobox({
       aria-label={t('fleets.sessionFilters.searchCards')}
       pickedAriaLabel={null}
       queryKey="fleets"
+      source="/fleets"
+      sourceAlso={['fleetCards:read']}
       listPath={`/v1/fleets/${encodeURIComponent(fleetId)}/cards`}
       getLabel={fleetCardName}
       renderItem={(card) => (

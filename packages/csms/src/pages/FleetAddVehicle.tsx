@@ -79,6 +79,7 @@ export function FleetAddVehicle(): React.JSX.Element {
                 }}
                 placeholder={t('fleets.searchVehiclesPlaceholder')}
                 queryKey="fleets"
+                source="/fleets"
                 listPath={`/v1/fleets/${id ?? ''}/vehicles/available`}
                 listResponse="array"
                 getLabel={vehicleName}

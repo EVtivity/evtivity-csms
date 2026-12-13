@@ -5,7 +5,7 @@
 // 3D view: the view places it beside the station (layout-popup-position.ts).
 
 import { forwardRef, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { CreditCard, MessageSquare, PlayCircle } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -330,12 +330,13 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
               </ul>
             )}
             <div className="mt-3 flex gap-2">
-              <Link
+              <EntityLink
+                fallback={null}
                 to={`/stations/${layoutStationIdOf(station.id)}`}
                 className={cn(buttonVariants({ variant: 'outline' }), 'min-w-0 flex-1')}
               >
                 {t('sites.layoutView.openStation')}
-              </Link>
+              </EntityLink>
               {canSimulate && (
                 <Button
                   ref={simulateRef}

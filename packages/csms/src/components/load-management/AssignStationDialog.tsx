@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { CreateButton } from '@/components/create-button';
 import { Info, Zap } from 'lucide-react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { limitCheckPath } from '@/components/station/limit-check/limit-check-types';
 import { api } from '@/lib/api';
@@ -100,9 +100,13 @@ export function AssignStationDialog({
             <AlertDescription>
               {t('loadManagement.addStationLimitCheckNote')}{' '}
               {selectedId != null && (
-                <Link to={limitCheckPath(siteId, selectedId)} className="text-link hover:underline">
+                <EntityLink
+                  fallback={null}
+                  to={limitCheckPath(siteId, selectedId)}
+                  className="text-link hover:underline"
+                >
                   {t('loadManagement.runLimitCheck')}
-                </Link>
+                </EntityLink>
               )}
             </AlertDescription>
           </Alert>

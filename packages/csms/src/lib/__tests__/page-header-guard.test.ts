@@ -41,7 +41,7 @@ const ALLOWED: Record<string, string> = {
   'csms/components/AuthBranding.tsx h1': 'the company name above every sign-in card (AuthLayout)',
   'csms/components/ServerDown.tsx h1': 'the full-screen Unable to Connect page, no app layout',
   'csms/components/ErrorBoundary.tsx h1': 'the crash screen, rendered when the page failed',
-  'csms/components/AllSiteRoute.tsx h1': 'the centered access refused message in place of a page',
+  'csms/components/AccessRefused.tsx h1': 'the centered access refused message in place of a page',
   'csms/pages/NotFound.tsx h1': 'the centered page not found message',
   'csms/components/settings/NotificationSettings.tsx h1':
     'the HTML of the default email layout template, not a page heading',

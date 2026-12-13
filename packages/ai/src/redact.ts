@@ -46,7 +46,7 @@ import {
   maskUrlPassword,
   normalizeSecretName,
   urlPasswordUnmaskable,
-} from '@evtivity/lib/secret-config';
+} from '@evtivity/ocpp-protocol/secret-config';
 import { TEXT_DOCUMENT_MIMES } from './core/types.js';
 import type { AiAttachmentResolver, AiPart, AiRequest } from './core/types.js';
 
@@ -305,7 +305,7 @@ function hashIdToken(value: string): string {
 /**
  * `secretConfig`: the value fields of this node belong to a configuration
  * entry named as a credential (`isSecretConfigEntry` of
- * `@evtivity/lib/secret-config`, the rule the OCPP message log shares): the
+ * `@evtivity/ocpp-protocol/secret-config`, the rule the OCPP message log shares): the
  * entry itself, or an item of its `variableAttribute` list. It never spreads
  * further down.
  */

@@ -5,21 +5,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { creditLogState, dbState, pubsubState } from './helpers/load-management-service-mocks.js';
 import { LOAD_MANAGEMENT_CUT_CONFIRM_MS } from '../load-management-send.js';
 import { allocateSite } from '../load-management-site-allocation.js';
-import { reservedStationLimitsKw } from '../load-management-rules.js';
+import { reservedStationLimitsKw } from '@evtivity/load-rules/load-management-rules';
 import { runLoadManagementCycle } from '../load-management.service.js';
 import {
   buildLoadManagementProfile,
   LOAD_MANAGEMENT_PROFILE_ID,
   LOAD_MANAGEMENT_REFRESH_MS,
-} from '../load-management-profiles.js';
-import { type AppliedAllocation } from '../load-limit-records.js';
-import { mightEnforceKw } from '../load-limit-might.js';
-import { type HierarchyNode, type StationPowerInfo } from '../load-management-model.js';
-import { limitTransition, UNKNOWN_LIMIT, type LimitRecord } from '@evtivity/lib/load-limit-state';
-import { CREDIT_PROFILE_MAX_HOLD_MS } from '../load-limit-credit.js';
-import { limitReservations } from '../load-limit-reservations.js';
+} from '@evtivity/load-rules/load-management-profiles';
+import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
+import { mightEnforceKw } from '@evtivity/load-rules/load-limit-might';
 import {
-  acceptedLimit,
+  type HierarchyNode,
+  type StationPowerInfo,
+} from '@evtivity/load-rules/load-management-model';
+import {
+  limitTransition,
+  UNKNOWN_LIMIT,
+  type LimitRecord,
+} from '@evtivity/load-rules/load-limit-state';
+import { CREDIT_PROFILE_MAX_HOLD_MS } from '@evtivity/load-rules/load-limit-credit';
+import { limitReservations } from '@evtivity/load-rules/load-limit-reservations';
+import {
+  storedAcceptedRecord,
   makeLogger,
   makeStation,
   resetLoadManagementService,
@@ -437,7 +444,7 @@ describe('runLoadManagementCycle', () => {
             stationId: 'CS-001',
             stationDbId: 'sta_1',
             allocatedKw: 100,
-            limit: acceptedLimit(100),
+            limit: storedAcceptedRecord(100),
             evses: [
               {
                 sessionId: 'ses_1',
@@ -541,7 +548,7 @@ describe('runLoadManagementCycle', () => {
             stationId: 'CS-001',
             stationDbId: 'sta_1',
             allocatedKw: 100,
-            limit: acceptedLimit(100),
+            limit: storedAcceptedRecord(100),
           },
         ],
         appliedAt: null,
@@ -791,7 +798,7 @@ describe('runLoadManagementCycle', () => {
       stationId: ocppId,
       stationDbId: id,
       allocatedKw: kw,
-      limit: acceptedLimit(kw),
+      limit: storedAcceptedRecord(kw),
     });
     const limitsTo = (stationId: string): number[] =>
       ocppPublishes()
@@ -821,7 +828,7 @@ describe('runLoadManagementCycle', () => {
       limit: { state: 'lost', mightKw: 30 },
     });
     expect(stored.find((e) => e['stationDbId'] === 'sta_2')).toMatchObject({
-      limit: acceptedLimit(10),
+      limit: storedAcceptedRecord(10),
     });
     expect(dbState.outcome.notSent.map((n) => n.stationDbId)).toEqual(['sta_2']);
 
@@ -852,13 +859,13 @@ describe('runLoadManagementCycle', () => {
               stationId: 'CS-001',
               stationDbId: 'sta_1',
               allocatedKw: 30,
-              limit: acceptedLimit(30),
+              limit: storedAcceptedRecord(30),
             },
             {
               stationId: 'CS-002',
               stationDbId: 'sta_2',
               allocatedKw: 10,
-              limit: acceptedLimit(10),
+              limit: storedAcceptedRecord(10),
             },
           ],
           appliedAt: null,
@@ -918,13 +925,13 @@ describe('runLoadManagementCycle', () => {
             stationDbId: 'sta_1',
             allocatedKw: 22,
             reserved: true,
-            limit: acceptedLimit(11),
+            limit: storedAcceptedRecord(11),
           },
           {
             stationId: 'CS-002',
             stationDbId: 'sta_2',
             allocatedKw: 30,
-            limit: acceptedLimit(30),
+            limit: storedAcceptedRecord(30),
           },
         ],
         appliedAt: null,
@@ -1144,8 +1151,18 @@ describe('runLoadManagementCycle', () => {
         siteId: 'site-offline',
         strategy: 'equal_share',
         appliedAllocations: [
-          { stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 20, limit: acceptedLimit(20) },
-          { stationId: 'CS-002', stationDbId: 'sta_2', allocatedKw: 20, limit: acceptedLimit(20) },
+          {
+            stationId: 'CS-001',
+            stationDbId: 'sta_1',
+            allocatedKw: 20,
+            limit: storedAcceptedRecord(20),
+          },
+          {
+            stationId: 'CS-002',
+            stationDbId: 'sta_2',
+            allocatedKw: 20,
+            limit: storedAcceptedRecord(20),
+          },
         ],
         appliedAt: new Date(),
       },
@@ -1411,7 +1428,7 @@ describe('runLoadManagementCycle', () => {
               stationDbId: 'sta_1',
               allocatedKw: 40,
               reserved: true,
-              limit: acceptedLimit(40),
+              limit: storedAcceptedRecord(40),
               credit: { limit: credit, until: '9999-12-31T23:59:59.000Z' },
             },
           ],
@@ -1490,7 +1507,12 @@ describe('runLoadManagementCycle', () => {
         siteId: 'site-pending',
         strategy: 'equal_share',
         appliedAllocations: [
-          { stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 20, limit: acceptedLimit(20) },
+          {
+            stationId: 'CS-001',
+            stationDbId: 'sta_1',
+            allocatedKw: 20,
+            limit: storedAcceptedRecord(20),
+          },
           {
             stationId: 'CS-002',
             stationDbId: 'sta_2',
@@ -1550,7 +1572,7 @@ describe('runLoadManagementCycle', () => {
         stationId: 'CS-001',
         stationDbId: 'sta_1',
         allocatedKw: 29,
-        limit: acceptedLimit(20),
+        limit: storedAcceptedRecord(20),
       },
       {
         stationId: 'CS-002',
@@ -1580,7 +1602,12 @@ describe('runLoadManagementCycle', () => {
         strategy: 'equal_share',
         // CS-002 has no entry (load management just took it on).
         appliedAllocations: [
-          { stationId: 'CS-001', stationDbId: 'sta_1', allocatedKw: 30, limit: acceptedLimit(30) },
+          {
+            stationId: 'CS-001',
+            stationDbId: 'sta_1',
+            allocatedKw: 30,
+            limit: storedAcceptedRecord(30),
+          },
         ],
         appliedAt: null,
       },
@@ -2041,13 +2068,13 @@ describe('reservedStationLimitsKw', () => {
             stationId: 'S2',
             stationDbId: 's2',
             allocatedKw: 5,
-            limit: acceptedLimit(5),
+            limit: storedAcceptedRecord(5),
           } as unknown as AppliedAllocation,
           {
             stationId: 'S1',
             stationDbId: 's1',
             allocatedKw: 22,
-            limit: acceptedLimit(22),
+            limit: storedAcceptedRecord(22),
             credit: {
               limit: { state: 'unknown', mightKw: null },
               until: '9999-12-31T23:59:59.000Z',
@@ -2135,7 +2162,7 @@ describe('reservedStationLimitsKw', () => {
         });
       const stations = [idle('s1'), idle('s2')];
       const lost = limitTransition(
-        limitTransition(acceptedLimit(11) as unknown as LimitRecord, {
+        limitTransition(storedAcceptedRecord(11) as unknown as LimitRecord, {
           type: 'send',
           commandId: 'cut',
           kw: 2,
@@ -2149,7 +2176,7 @@ describe('reservedStationLimitsKw', () => {
         stations,
         previous: [
           { stationId: 'S1', stationDbId: 's1', allocatedKw: 2, limit: lost },
-          { stationId: 'S2', stationDbId: 's2', allocatedKw: 11, limit: acceptedLimit(22) },
+          { stationId: 'S2', stationDbId: 's2', allocatedKw: 11, limit: storedAcceptedRecord(22) },
         ] as unknown as AppliedAllocation[],
         storedLimits: new Map(),
         energyAssets: 'read',
@@ -2175,7 +2202,7 @@ describe('reservedStationLimitsKw', () => {
         previous: [
           { stationId: 'S1', stationDbId: 's1', allocatedKw: 2, limit: lostUnknown },
           // s2 holds a known limit: a station without a record counts with no bound too.
-          { stationId: 'S2', stationDbId: 's2', allocatedKw: 11, limit: acceptedLimit(22) },
+          { stationId: 'S2', stationDbId: 's2', allocatedKw: 11, limit: storedAcceptedRecord(22) },
         ] as never,
         storedLimits: new Map(),
         energyAssets: 'read',
@@ -2221,7 +2248,7 @@ describe('reservedStationLimitsKw', () => {
           method: 'evse_defaults',
           evseDefaults: [
             evseDefault(1, { state: 'refused', mightKw: null }),
-            evseDefault(2, acceptedLimit(0) as unknown as LimitRecord),
+            evseDefault(2, storedAcceptedRecord(0) as unknown as LimitRecord),
           ],
         },
       ] as unknown as AppliedAllocation[];
@@ -2252,7 +2279,7 @@ describe('reservedStationLimitsKw', () => {
         foreignProfile: true,
       });
       const previous = [
-        { stationId: 'S1', stationDbId: 's1', allocatedKw: 6, limit: acceptedLimit(6) },
+        { stationId: 'S1', stationDbId: 's1', allocatedKw: 6, limit: storedAcceptedRecord(6) },
       ] as unknown as AppliedAllocation[];
       const allocate = (station: StationPowerInfo, capacityKw: number) =>
         allocateSite({
@@ -2306,7 +2333,7 @@ describe('reservedStationLimitsKw', () => {
           stationId: 'C1',
           stationDbId: 'c1',
           allocatedKw: kw,
-          limit: acceptedLimit(kw),
+          limit: storedAcceptedRecord(kw),
         }) as unknown as AppliedAllocation;
       // A run is open, nothing sent yet: held and reserved at the limit it holds.
       const open = await allocate(

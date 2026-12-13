@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { nativeTsc } from './lib/typescript-native.mjs';
+import { nativeTsc, nativeTscEnv } from './lib/typescript-native.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const project = join(root, 'e2e', 'tsconfig.json');
@@ -22,5 +22,8 @@ if (!existsSync(project)) {
   process.exit(0);
 }
 
-const result = spawnSync(process.execPath, [nativeTsc().path, '-b', project], { stdio: 'inherit' });
+const result = spawnSync(process.execPath, [nativeTsc().path, '-b', project], {
+  stdio: 'inherit',
+  env: nativeTscEnv(),
+});
 process.exit(result.status ?? 1);

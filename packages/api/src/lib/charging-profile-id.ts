@@ -13,7 +13,7 @@
 
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { AppError, chargingProfileClearCriteria, evseChargingKind } from '@evtivity/lib';
-import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import {
   LIMIT_CHECK_PROFILE_ID_MAX,
   LIMIT_CHECK_PROFILE_ID_MIN,
@@ -34,7 +34,7 @@ import {
   clearRemovesLoadManagementProfile,
   loadManagementProfileId,
   loadManagementCreditProfileId,
-} from '@evtivity/services/load-management-profiles';
+} from '@evtivity/load-rules/load-management-profiles';
 import { stationLimitedPerEvse } from '@evtivity/services/session-profile-cap';
 import { ERROR_CODES } from './error-codes.generated.js';
 

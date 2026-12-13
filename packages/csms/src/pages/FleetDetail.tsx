@@ -24,7 +24,10 @@ import { FleetBillingProfileCard } from '@/components/fleet/FleetBillingProfileC
 import type { FleetBillingProfile } from '@/components/fleet/FleetBillingProfileCard';
 import { FleetCreditLimitCard } from '@/components/fleet/FleetCreditLimitCard';
 import { FleetUsageLimitsCard } from '@/components/fleet/FleetUsageLimitsCard';
-import { FleetInvoicesCard } from '@/components/fleet/FleetInvoicesCard';
+import {
+  FleetInvoiceListCard,
+  FleetUnbilledSessionsCard,
+} from '@/components/fleet/FleetInvoicesCard';
 import { FleetCardsTab } from '@/components/fleet/FleetCardsTab';
 import { FleetManagersTab } from '@/components/fleet/FleetManagersTab';
 import { api } from '@/lib/api';
@@ -42,6 +45,9 @@ interface Fleet extends Partial<FleetBillingProfile> {
   createdAt: string;
   updatedAt: string;
 }
+
+/** The Billing sub-tab (`?sub=`) belongs to the Billing tab: another tab drops it. */
+const FLEET_TAB_CLEARS = ['sub'];
 
 export function FleetDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
@@ -62,7 +68,10 @@ export function FleetDetail(): React.JSX.Element {
   const isFleetUser = useIsFleetUser();
   const featureFlags = useFeatureFlags();
   const fleetsOn = featureFlags.isLoaded && featureFlags.flags.fleetEnabled;
-  const [activeTab, setActiveTab] = useTab('details');
+  const canReadInvoices = useHasPermission('invoices:read');
+  const [activeTab, setActiveTab] = useTab('details', 'tab', FLEET_TAB_CLEARS);
+  // Billing groups its cards by function in sub-tabs (`?tab=billing&sub=<id>`).
+  const [billingSubTab, setBillingSubTab] = useTab('settings', 'sub');
 
   const { data: fleet, isLoading } = useQuery({
     queryKey: ['fleets', id],
@@ -90,6 +99,8 @@ export function FleetDetail(): React.JSX.Element {
   const showBillingMoney = !isFleetUser || canReadPayments;
   // Fleet managers exist only while Fleets is on (known to be on, not assumed while loading).
   const showManagers = !isFleetUser && hasAllSiteAccess && canReadUsers && fleetsOn;
+  // Unbilled Sessions and Invoices read the fleet's invoices (invoices:read).
+  const showInvoiceTabs = showBillingMoney && canReadInvoices;
 
   return (
     <DetailPage
@@ -160,15 +171,41 @@ export function FleetDetail(): React.JSX.Element {
 
         {showBilling && (
           <TabsContent value="billing">
-            {showBillingMoney && <FleetBillingTab fleet={fleet} readOnly={isFleetUser} />}
-            {(!isFleetUser || canReadProfile) && (
-              <FleetBillingProfileCard fleet={fleet} managerMode={isFleetUser} />
-            )}
-            {canReadPayments && <FleetCreditLimitCard fleetId={fleetId} />}
-            <FleetUsageLimitsCard fleetId={fleetId} />
-            {showBillingMoney && (
-              <FleetInvoicesCard fleetId={fleetId} recipient={fleet.accountInvoiceRecipient} />
-            )}
+            <Tabs value={billingSubTab} onValueChange={setBillingSubTab}>
+              <TabsList>
+                <TabsTrigger value="settings">{t('fleets.billingTabs.settings')}</TabsTrigger>
+                {showInvoiceTabs && (
+                  <TabsTrigger value="unbilled">{t('fleets.invoices.unbilledTitle')}</TabsTrigger>
+                )}
+                {showInvoiceTabs && (
+                  <TabsTrigger value="invoices">{t('fleets.billingTabs.invoices')}</TabsTrigger>
+                )}
+                <TabsTrigger value="usage-limits">{t('fleets.usageLimits.title')}</TabsTrigger>
+              </TabsList>
+              <TabsContent value="settings">
+                {showBillingMoney && <FleetBillingTab fleet={fleet} readOnly={isFleetUser} />}
+                {(!isFleetUser || canReadProfile) && (
+                  <FleetBillingProfileCard fleet={fleet} managerMode={isFleetUser} />
+                )}
+                {canReadPayments && <FleetCreditLimitCard fleetId={fleetId} />}
+              </TabsContent>
+              {showInvoiceTabs && (
+                <TabsContent value="unbilled">
+                  <FleetUnbilledSessionsCard
+                    fleetId={fleetId}
+                    recipient={fleet.accountInvoiceRecipient}
+                  />
+                </TabsContent>
+              )}
+              {showInvoiceTabs && (
+                <TabsContent value="invoices">
+                  <FleetInvoiceListCard fleetId={fleetId} />
+                </TabsContent>
+              )}
+              <TabsContent value="usage-limits">
+                <FleetUsageLimitsCard fleetId={fleetId} />
+              </TabsContent>
+            </Tabs>
           </TabsContent>
         )}
 

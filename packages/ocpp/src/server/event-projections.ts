@@ -61,7 +61,7 @@ import {
 } from '@evtivity/database';
 import { recordSessionPhases, recordAllocationEntryReply } from '@evtivity/database';
 import type { LoadAllocationReply } from '@evtivity/database';
-import { phasesFromReadings } from '@evtivity/lib/ev-phases';
+import { phasesFromReadings } from '@evtivity/load-rules/ev-phases';
 import { getSecuritySeverity } from '@evtivity/lib/security-severity';
 import { paymentContext } from '../lib/payments.js';
 import { reportedCharacteristics, upsertStationConfiguration } from './station-configurations.js';
@@ -104,7 +104,7 @@ import {
   forgetFollowReadingStation,
   requestFollowReading,
 } from './load-management-follow-reading.js';
-import type { EvseLimitTarget } from '@evtivity/services/load-limit-views';
+import type { EvseLimitTarget } from '@evtivity/load-rules/load-limit-views';
 import { SESSION_ENDED_BY_CSMS } from './csms-session-end.js';
 import {
   buildDataPlanCommands,
@@ -144,7 +144,7 @@ import {
   isLoadManagementCreditProfile,
   loadManagementProfileId,
   profileRateUnit,
-} from '@evtivity/services/load-management-profiles';
+} from '@evtivity/load-rules/load-management-profiles';
 import { dispatchOcppNotification } from './notification-dispatcher.js';
 import {
   projectReservationStatusUpdate,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -97,6 +98,7 @@ export function DriversTable({
 }: DriversTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const hasRemove = onRemove != null;
   const isVisible = (key: string): boolean => visibility == null || visibility[key] !== false;
   const visibleCount = DRIVERS_COLUMNS.filter((c) => isVisible(c.key)).length;
@@ -148,69 +150,72 @@ export function DriversTable({
                 <ErrorState onRetry={onRetry} />
               </TableStateRow>
             )}
-            {drivers?.map((driver) => (
-              <TableRow
-                key={driver.id}
-                data-testid={`driver-row-${driver.id}`}
-                className={linkRows ? 'cursor-pointer' : undefined}
-                onClick={() => {
-                  if (linkRows) void navigate(`/drivers/${driver.id}`);
-                }}
-              >
-                {isVisible('driverName') && (
-                  <TableCell
-                    className={linkRows ? 'font-medium text-link' : 'font-medium'}
-                    data-testid="row-click-target"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      {driver.erasedAt == null && (
-                        <AccountAvatar
-                          avatar={driver.avatar}
-                          firstName={driver.firstName}
-                          lastName={driver.lastName}
-                        />
-                      )}
-                      {driver.erasedAt != null
-                        ? t('drivers.erasedName')
-                        : `${driver.firstName} ${driver.lastName}`}
-                    </span>
-                  </TableCell>
-                )}
-                {isVisible('email') && <TableCell>{driver.email ?? '-'}</TableCell>}
-                {isVisible('phone') && <TableCell>{driver.phone ?? '-'}</TableCell>}
-                {isVisible('status') && (
-                  <TableCell>
-                    <Badge variant={driver.isActive ? 'default' : 'secondary'}>
-                      {driver.isActive ? t('common.active') : t('common.inactive')}
-                    </Badge>
-                  </TableCell>
-                )}
-                {isVisible('created') && (
-                  <TableCell>{formatDate(driver.createdAt, timezone)}</TableCell>
-                )}
-                {extraColumn != null && (
-                  <TableCell
-                    onClick={(e) => {
-                      e.stopPropagation();
-                    }}
-                  >
-                    {extraColumn.render(driver)}
-                  </TableCell>
-                )}
-                {hasRemove && (
-                  <TableCell>
-                    <RemoveIconButton
-                      title={t('common.remove')}
+            {drivers?.map((driver) => {
+              const opens = linkRows && canOpen(`/drivers/${driver.id}`);
+              return (
+                <TableRow
+                  key={driver.id}
+                  data-testid={`driver-row-${driver.id}`}
+                  className={opens ? 'cursor-pointer' : undefined}
+                  onClick={() => {
+                    if (opens) void navigate(`/drivers/${driver.id}`);
+                  }}
+                >
+                  {isVisible('driverName') && (
+                    <TableCell
+                      className={opens ? 'font-medium text-link' : 'font-medium'}
+                      data-testid="row-click-target"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {driver.erasedAt == null && (
+                          <AccountAvatar
+                            avatar={driver.avatar}
+                            firstName={driver.firstName}
+                            lastName={driver.lastName}
+                          />
+                        )}
+                        {driver.erasedAt != null
+                          ? t('drivers.erasedName')
+                          : `${driver.firstName} ${driver.lastName}`}
+                      </span>
+                    </TableCell>
+                  )}
+                  {isVisible('email') && <TableCell>{driver.email ?? '-'}</TableCell>}
+                  {isVisible('phone') && <TableCell>{driver.phone ?? '-'}</TableCell>}
+                  {isVisible('status') && (
+                    <TableCell>
+                      <Badge variant={driver.isActive ? 'default' : 'secondary'}>
+                        {driver.isActive ? t('common.active') : t('common.inactive')}
+                      </Badge>
+                    </TableCell>
+                  )}
+                  {isVisible('created') && (
+                    <TableCell>{formatDate(driver.createdAt, timezone)}</TableCell>
+                  )}
+                  {extraColumn != null && (
+                    <TableCell
                       onClick={(e) => {
                         e.stopPropagation();
-                        onRemove(driver.id);
                       }}
-                      disabled={removeDisabled}
-                    />
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
+                    >
+                      {extraColumn.render(driver)}
+                    </TableCell>
+                  )}
+                  {hasRemove && (
+                    <TableCell>
+                      <RemoveIconButton
+                        title={t('common.remove')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemove(driver.id);
+                        }}
+                        disabled={removeDisabled}
+                      />
+                    </TableCell>
+                  )}
+                </TableRow>
+              );
+            })}
             {!isLoading && !isError && drivers?.length === 0 && (
               <TableStateRow colSpan={colSpan}>
                 <EmptyState>{emptyMessage ?? t('drivers.noDriversFound')}</EmptyState>

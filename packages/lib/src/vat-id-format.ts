@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { toIso3166Alpha2 } from './country.js';
+import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 
 // The VAT ID shapes the EU VIES service, HMRC and the Australian Business
 // Register publish, per country prefix. A format check only: no online check.

@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { CircleCheck, Clock, TriangleAlert, type LucideIcon } from 'lucide-react';
-import type { StationLimitTone } from '@evtivity/lib/station-limit-status';
+import type { StationLimitTone } from '@evtivity/load-rules/station-limit-status';
 
 export {
   severityTone,
   stationLimitTone,
   type StationLimitTone,
-} from '@evtivity/lib/station-limit-status';
+} from '@evtivity/load-rules/station-limit-status';
 
 // The one place the station limit status picks its colors, three of them:
 // green while the limit is in force, yellow while load management waits, red

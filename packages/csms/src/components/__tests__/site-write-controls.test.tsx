@@ -31,9 +31,13 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => permissions.has(permission),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 vi.mock('@/hooks/use-company-currency', () => ({
   useCompanyCurrency: () => ({ currency: 'USD', isError: false, refetch: vi.fn() }),
@@ -122,7 +126,17 @@ describe('SiteFreeVendTab', () => {
     expect(postMock).not.toHaveBeenCalled();
   });
 
+  it('shows no template link without settings.stationConfig:read', () => {
+    renderFreeVend({
+      ...FREE_VEND_SITE,
+      freeVendRestoreTemplateId21: 'tpl_r21',
+    } as typeof FREE_VEND_SITE);
+    expect(screen.getByText('sites.freeVendRestoreTitle')).toBeDefined();
+    expect(screen.queryByText('sites.freeVendViewTemplate')).toBeNull();
+  });
+
   it('links the authorization restore templates once they exist', () => {
+    permissions.add('settings.stationConfig:read');
     renderFreeVend({
       ...FREE_VEND_SITE,
       freeVendRestoreTemplateId21: 'tpl_r21',

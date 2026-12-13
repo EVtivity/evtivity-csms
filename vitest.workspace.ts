@@ -152,6 +152,22 @@ export default defineConfig({
       {
         resolve: { alias: workspaceAliases },
         test: {
+          name: '@evtivity/load-rules',
+          root: 'packages/load-rules',
+          include: ['src/**/*.test.ts'],
+        },
+      },
+      {
+        resolve: { alias: workspaceAliases },
+        test: {
+          name: '@evtivity/ocpp-protocol',
+          root: 'packages/ocpp-protocol',
+          include: ['src/**/*.test.ts'],
+        },
+      },
+      {
+        resolve: { alias: workspaceAliases },
+        test: {
           name: '@evtivity/ocpp',
           root: 'packages/ocpp',
           include: ['src/**/*.test.ts'],

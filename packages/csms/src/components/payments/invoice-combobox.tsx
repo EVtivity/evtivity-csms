@@ -29,6 +29,7 @@ export function InvoiceCombobox({ currency, ...props }: InvoiceComboboxProps): R
       {...props}
       placeholder={t('finance.payments.invoicePlaceholder')}
       queryKey="invoices"
+      source="/invoices"
       listPath="/v1/invoices"
       listParams={{ status: 'issued', kind: 'invoice', currency }}
       itemPath={(id) => `/v1/invoices/${encodeURIComponent(id)}`}

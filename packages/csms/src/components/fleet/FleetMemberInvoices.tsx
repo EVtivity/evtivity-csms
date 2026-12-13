@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
@@ -180,9 +180,12 @@ export function FleetMemberInvoices({
               {memberRows.pageItems.map((member) => (
                 <TableRow key={member.driverId} data-testid={`member-row-${member.driverId}`}>
                   <TableCell>
-                    <Link to={`/drivers/${member.driverId}`} className="text-link hover:underline">
+                    <EntityLink
+                      to={`/drivers/${member.driverId}`}
+                      className="text-link hover:underline"
+                    >
                       {member.driverName !== '' ? member.driverName : t('invoices.unknownDriver')}
-                    </Link>
+                    </EntityLink>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {!member.hasEmail && (
                         <Badge variant="warning">{t('fleets.invoices.noEmail')}</Badge>
@@ -196,12 +199,12 @@ export function FleetMemberInvoices({
                   <TableCell className="text-right">{money(member.totalCents)}</TableCell>
                   <TableCell>
                     {member.existingInvoice != null ? (
-                      <Link
+                      <EntityLink
                         to={`/invoices/${member.existingInvoice.id}`}
                         className="text-link hover:underline"
                       >
                         {member.existingInvoice.invoiceNumber}
-                      </Link>
+                      </EntityLink>
                     ) : (
                       '--'
                     )}

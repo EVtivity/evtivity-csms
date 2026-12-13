@@ -15,6 +15,8 @@ import popularTimes from '../charts/PopularTimesChart.tsx?raw';
 import generateReport from '../reports/GenerateTab.tsx?raw';
 import reportSchedules from '../reports/SchedulesTab.tsx?raw';
 import fleetInvoices from '../fleet/FleetInvoicesCard.tsx?raw';
+import fleetBilling from '../fleet/FleetBillingTab.tsx?raw';
+import fleetDetail from '../../pages/FleetDetail.tsx?raw';
 import panelTree from '../load-management/PanelTree.tsx?raw';
 import sessionDetails from '../session/SessionDetailsTab.tsx?raw';
 import smartChargingTemplate from '../../pages/SmartChargingTemplateDetail.tsx?raw';
@@ -98,15 +100,39 @@ describe('Phone-width layouts', () => {
     }
     // A space between the token and its type, and between the PCID and its status badge:
     // without one the browser cannot break the line there.
-    expect(sessionDetails).toContain("</Link>{' '}");
+    expect(sessionDetails).toContain("</EntityLink>{' '}");
     expect(sessionDetails).toMatch(/<\/span>\{' '\}\s+<Badge/);
     expect(supportCase).not.toContain(
       '<span className="ml-2 text-muted-foreground">({caseDetail.driverEmail})</span>',
     );
   });
 
-  it('wraps the fleet invoice period and Generate Invoice', () => {
-    expect(fleetInvoices).toContain('<div className="flex flex-wrap items-end gap-2">');
+  it('keeps the fleet Billing card and its sub-tabs within a phone', () => {
+    // The status badge stays on the title row; the switch is the shared settings row, which
+    // wraps its help sentence beside the switch.
+    expect(fleetBilling).toContain('actionsPosition="inline"');
+    expect(fleetBilling).toContain('<SettingToggleRow');
+    expect(fleetBilling).not.toContain('<Toggle');
+    // The sub-tabs are the shared tab list, which scrolls sideways inside itself on a phone.
+    expect(fleetDetail).toMatch(
+      /<Tabs value=\{billingSubTab\} onValueChange=\{setBillingSubTab\}>\s+<TabsList>/,
+    );
+  });
+
+  it('keeps the fleet invoice month and Generate Invoice on one row at 375 px', () => {
+    // One row that never wraps: the month picker fills what the button leaves (min-w-0, so a
+    // long month name shortens inside the picker instead of pushing the row wider).
+    expect(fleetInvoices).toContain('<div className="flex w-full items-end gap-2 sm:w-auto">');
+    expect(fleetInvoices).not.toContain('<div className="flex flex-wrap items-end gap-2">');
+    expect(fleetInvoices).toContain('className="min-w-0 flex-1 sm:flex-none"');
+    expect(fleetInvoices).toContain('className="w-full sm:w-48"');
+    // The month names ("septiembre de 2026") and "Rechnung erstellen" do not both fit in the
+    // 293 px of a 375 px card: below sm the button shows its icon, the label kept for screen
+    // readers and as the title (PHONE_COMPACT_BUTTON_LABEL).
+    expect(fleetInvoices).toMatch(
+      /<GenerateButton[\s\S]*?phoneCompact[\s\S]*?className="shrink-0"/,
+    );
+    expect(compactLabel).toContain("PHONE_COMPACT_BUTTON_LABEL = 'max-sm:sr-only'");
   });
 
   it('stacks the insight detail labels over their values until sm', () => {

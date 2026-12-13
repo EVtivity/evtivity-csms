@@ -13,7 +13,11 @@ import { InvoiceCombobox, type PayableInvoice } from '@/components/payments/invo
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
-import { invalidateLedgerViews } from '@/components/payments/received-payment-types';
+import {
+  invalidateLedgerViews,
+  isPayerMismatch,
+} from '@/components/payments/received-payment-types';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 import { FormField } from '@/components/ui/form-field';
 
 interface AllocatePaymentDialogProps {
@@ -42,6 +46,9 @@ export function AllocatePaymentDialog({
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // One id per opened dialog: a retry after a lost reply repeats it, so nothing is recorded twice.
   const [requestId] = useState(() => randomUuidV4());
+  // Shown once the API answered that the invoice is billed to another payer.
+  const [otherPayer, setOtherPayer] = useState(false);
+  const [confirmOtherPayer, setConfirmOtherPayer] = useState(false);
 
   const cents = parseMajorInputToCents(amount);
   const errors: Record<string, string> = {};
@@ -65,6 +72,9 @@ export function AllocatePaymentDialog({
       api.post(`/v1/received-payments/${encodeURIComponent(paymentId)}/allocations`, {
         requestId,
         allocations: [{ invoiceId: invoice?.id ?? '', amountCents: cents }],
+        ...(otherPayer && confirmOtherPayer && invoice != null
+          ? { confirmOtherPayerInvoiceIds: [invoice.id] }
+          : {}),
       }),
     onSuccess: () => {
       toast({ variant: 'success', title: t('finance.payments.allocateSuccess') });
@@ -72,6 +82,7 @@ export function AllocatePaymentDialog({
       onOpenChange(false);
     },
     onError: (err: unknown) => {
+      if (isPayerMismatch(err)) setOtherPayer(true);
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
@@ -116,6 +127,8 @@ export function AllocatePaymentDialog({
             excludeIds={excludeInvoiceIds}
             onChange={(_id, item) => {
               setInvoice(item);
+              setOtherPayer(false);
+              setConfirmOtherPayer(false);
               // The most this invoice can take from this payment.
               if (item != null && amount === '') {
                 setAmount(centsToMajorInput(Math.min(item.outstandingCents, remainderCents)));
@@ -130,6 +143,17 @@ export function AllocatePaymentDialog({
         >
           <DecimalInput id="allocate-amount" value={amount} decimalScale={2} onChange={setAmount} />
         </FormField>
+        {otherPayer && (
+          <CheckboxField
+            id="allocate-other-payer"
+            label={t('finance.payments.confirmOtherPayer')}
+            help={t('finance.payments.confirmOtherPayerHelp')}
+            checked={confirmOtherPayer}
+            onChange={(e) => {
+              setConfirmOtherPayer(e.target.checked);
+            }}
+          />
+        )}
       </div>
     </ConfirmDialog>
   );

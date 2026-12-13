@@ -259,6 +259,7 @@ import { paymentContext } from '../lib/payments.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { uploadTargetResponseFields } from '../lib/upload-target.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 const caseIdParams = z.object({ id: ID_PARAMS.supportCaseId.describe('Support case ID') });
 const messageIdParams = z.object({
@@ -557,9 +558,9 @@ export function supportCaseRoutes(app: FastifyInstance): void {
       if (search != null && search !== '') {
         conditions.push(
           or(
-            ilike(supportCases.id, `%${search}%`),
-            ilike(supportCases.subject, `%${search}%`),
-            ilike(supportCases.caseNumber, `%${search}%`),
+            ilike(supportCases.id, containsPattern(search)),
+            ilike(supportCases.subject, containsPattern(search)),
+            ilike(supportCases.caseNumber, containsPattern(search)),
           ),
         );
       }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowRightLeft, Ban } from 'lucide-react';
@@ -427,9 +427,9 @@ export function ReservationDetailsTab({
               {reservation.siteName ?? 'n/a'}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.stationLabel')}>
-              <Link to={`/stations/${reservation.stationId}`} className="hover:underline">
+              <EntityLink to={`/stations/${reservation.stationId}`} className="hover:underline">
                 {reservation.stationOcppId}
-              </Link>
+              </EntityLink>
             </DescriptionItem>
             <DescriptionItem label={t('reservations.connector')}>
               {reservation.evseOcppId != null
@@ -451,23 +451,29 @@ export function ReservationDetailsTab({
             </DescriptionItem>
             <DescriptionItem label={t('reservations.driverLabel')}>
               {driverName != null ? (
-                <Link to={`/drivers/${reservation.driverId ?? ''}`} className="hover:underline">
+                <EntityLink
+                  to={`/drivers/${reservation.driverId ?? ''}`}
+                  className="hover:underline"
+                >
                   {driverName}
-                </Link>
+                </EntityLink>
               ) : (
                 <span className="text-muted-foreground">{t('reservations.noDriver')}</span>
               )}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.token')}>
               {reservation.tokenId != null && reservation.tokenIdToken != null ? (
-                <Link to={`/tokens/${reservation.tokenId}`} className="text-link hover:underline">
+                <EntityLink
+                  to={`/tokens/${reservation.tokenId}`}
+                  className="text-link hover:underline"
+                >
                   <span>{reservation.tokenIdToken}</span>
                   {reservation.tokenType != null && (
                     <span className="ml-1 text-xs text-muted-foreground">
                       ({reservation.tokenType})
                     </span>
                   )}
-                </Link>
+                </EntityLink>
               ) : (
                 <span className="text-muted-foreground">n/a</span>
               )}

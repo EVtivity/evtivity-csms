@@ -5,7 +5,7 @@
 // state, the color counts that filter the sites, the site slider and the
 // Needs Action table, plus loading, error and empty states.
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
@@ -29,6 +29,23 @@ import {
   type DashboardLoadManagement,
   type DashboardLoadManagementSite,
 } from '../LoadManagementWidget';
+import { signInReadEverything, signOutTestViewer } from '@/__tests__/helpers/auth-state';
+
+// Read access to every page, so the links render as links.
+beforeEach(signInReadEverything);
+afterEach(signOutTestViewer);
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 
 const site = (
   siteId: string,

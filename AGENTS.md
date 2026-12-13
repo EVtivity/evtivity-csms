@@ -18,7 +18,7 @@ An OCPP 1.6, 2.0.1 and 2.1 Charging Station Management System. npm workspaces, T
 | `packages/lib`, `packages/services`, `packages/payments` | Shared code: no app package imports another app package                                                                    |
 | `packages/csms`, `packages/portal`                       | React operator dashboard and driver portal                                                                                 |
 | `packages/css`                                           | Charging station simulator                                                                                                 |
-| `packages/ocpp/src/generated`                            | Generated from `schemas/`: never edit by hand                                                                              |
+| `packages/ocpp-protocol/src/generated`                   | Generated from `schemas/`: never edit by hand                                                                              |
 
 Processes talk through Redis pub/sub and BullMQ, never by importing each other.
 

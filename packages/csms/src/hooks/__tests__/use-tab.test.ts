@@ -66,6 +66,20 @@ describe('useTab', () => {
     expect(params.has('order')).toBe(false);
   });
 
+  it('drops the list search of the previous tab on a tab change, and keeps it on the same tab', () => {
+    const result = setup('/logs?tab=api&search=charge', 'csms');
+    act(() => {
+      result.current.setTab('api');
+    });
+    expect(new URLSearchParams(result.current.search).get('search')).toBe('charge');
+    act(() => {
+      result.current.setTab('worker');
+    });
+    const params = new URLSearchParams(result.current.search);
+    expect(params.get('tab')).toBe('worker');
+    expect(params.has('search')).toBe(false);
+  });
+
   it('removes the param when switching back to the default tab', () => {
     const result = setup('/stations/1?tab=logs', 'details');
     act(() => {
@@ -78,13 +92,13 @@ describe('useTab', () => {
   it('keeps a param another hook wrote before the page rendered it', () => {
     const result = setup('/stations/1', 'details');
     act(() => {
-      // Another writer of the URL (a debounced search) and a tab change in one render.
-      window.history.replaceState(null, '', '/stations/1?search=abc');
+      // Another writer of the URL (a filter) and a tab change in one render.
+      window.history.replaceState(null, '', '/stations/1?status=abc');
       result.current.setTab('logs');
     });
     const params = new URLSearchParams(result.current.search);
     expect(params.get('tab')).toBe('logs');
-    expect(params.get('search')).toBe('abc');
+    expect(params.get('status')).toBe('abc');
   });
 
   it('uses a custom param name and clears listed params on change', () => {

@@ -39,6 +39,7 @@ vi.mock('@/lib/auth', async (importOriginal) => {
 });
 
 import { LoadManagement } from '../LoadManagement';
+import { useAuth } from '@/lib/auth';
 
 const STATION = {
   id: 'sta_one',
@@ -92,6 +93,8 @@ function mockApi(stations: Array<Record<string, unknown>>): void {
 }
 
 function renderTab(): void {
+  // The links read the signed-in user's access from the auth store.
+  useAuth.setState({ permissions: [...permissions], hasAllSiteAccess: true });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <MemoryRouter>

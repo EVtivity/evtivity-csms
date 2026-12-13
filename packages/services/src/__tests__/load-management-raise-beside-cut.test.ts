@@ -8,12 +8,15 @@
 // raise claim.
 
 import { describe, it, expect } from 'vitest';
-import type { LimitRecord } from '@evtivity/lib/load-limit-state';
-import type { AppliedAllocation } from '../load-limit-records.js';
-import type { HierarchyNode, StationPowerInfo } from '../load-management-model.js';
-import { evseDefaultsCountAfterSendKw } from '../load-limit-evse-records.js';
+import type { LimitRecord } from '@evtivity/load-rules/load-limit-state';
+import type { AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
+import type { HierarchyNode, StationPowerInfo } from '@evtivity/load-rules/load-management-model';
+import { evseDefaultsCountAfterSendKw } from '@evtivity/load-rules/load-limit-evse-records';
 import { heldRaiseNotSentCauses } from '../load-management-send.js';
-import { raisesHeldBesideUnfollowed, raiseHoldSources } from '../load-management-rules.js';
+import {
+  raisesHeldBesideUnfollowed,
+  raiseHoldSources,
+} from '@evtivity/load-rules/load-management-rules';
 
 const NOW = 1_000_000;
 

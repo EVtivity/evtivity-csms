@@ -1,9 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { ActionRegistry as Registry21 } from '../generated/v2_1/registry.js';
-import { ActionRegistry as Registry201 } from '../generated/v2_0_1/registry.js';
-import { ActionRegistry as Registry16 } from '../generated/v1_6/registry.js';
+import { ActionRegistry as Registry21 } from '@evtivity/ocpp-protocol/generated/v2_1/registry';
+import { ActionRegistry as Registry201 } from '@evtivity/ocpp-protocol/generated/v2_0_1/registry';
+import { ActionRegistry as Registry16 } from '@evtivity/ocpp-protocol/generated/v1_6/registry';
 
 export interface AjvError {
   keyword?: string;

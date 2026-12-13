@@ -3,7 +3,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, or, ilike, sql, gte, lte } from 'drizzle-orm';
+import { eq, and, or, ilike, sql, gte, lt, lte } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import { accessLogs, users, drivers } from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -28,6 +28,7 @@ async function allowAllSiteUsersOnly(
   return false;
 }
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { containsPattern } from '../lib/like-pattern.js';
 
 // Tell the CSMS so the Access Logs page reloads itself. The 'api' category is
 // announced separately (throttled) from app.ts. Best-effort.
@@ -82,6 +83,10 @@ const listLogsQuery = paginationQuery.extend({
     .enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
     .optional()
     .describe('Filter by HTTP method'),
+  statusClass: z
+    .enum(['2xx', '3xx', '4xx', '5xx'])
+    .optional()
+    .describe('Filter by HTTP response status class (2xx is 200 to 299, and so on)'),
   ...logTimeRangeQuery,
   ...accessLogListSort.query,
 });
@@ -177,7 +182,7 @@ export function accessLogRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const query = request.query as z.infer<typeof listLogsQuery>;
-      const { page, limit, search, category, method, from, to } = query;
+      const { page, limit, search, category, method, statusClass, from, to } = query;
       if (!(await allowAllSiteUsersOnly(request, reply))) return;
       const offset = (page - 1) * limit;
       const range = parseLogTimeRange({ from, to });
@@ -204,8 +209,13 @@ export function accessLogRoutes(app: FastifyInstance): void {
         conditions.push(eq(accessLogs.method, method));
       }
 
+      if (statusClass) {
+        const low = Number(statusClass[0]) * 100;
+        conditions.push(gte(accessLogs.statusCode, low), lt(accessLogs.statusCode, low + 100));
+      }
+
       if (search) {
-        const pattern = `%${search}%`;
+        const pattern = containsPattern(search);
         conditions.push(or(ilike(accessLogs.action, pattern), ilike(accessLogs.path, pattern)));
       }
 

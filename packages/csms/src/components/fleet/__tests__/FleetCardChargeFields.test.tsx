@@ -9,7 +9,16 @@ import type { FleetCardChargeScope } from '@evtivity/lib/fleet-usage-limits';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), fleetUser: false }));
 
-vi.mock('@/lib/auth', () => ({ useIsFleetUser: () => h.fleetUser }));
+vi.mock('@/lib/auth', () => ({
+  useIsFleetUser: () => h.fleetUser,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['sites:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
+}));
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

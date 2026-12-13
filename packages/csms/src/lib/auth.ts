@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { create } from 'zustand';
+import { hasPermission } from '@evtivity/lib/permissions';
 import { api, ApiError } from './api';
 import { queryClient } from './query';
 import { broadcastAuth, listenAuthBroadcast } from './auth-broadcast';
@@ -168,16 +169,11 @@ function getInitialState(): {
 const initial = getInitialState();
 
 /**
- * Check if a user has a specific permission.
- * Write implies read for the same resource.
+ * Check if a user has a specific permission, as the API does (`hasPermission`):
+ * write implies read for the same resource, and read implies search.
  */
 export function hasPermissionCheck(userPermissions: string[], required: string): boolean {
-  if (userPermissions.includes(required)) return true;
-  if (required.endsWith(':read')) {
-    const writeVersion = required.replace(':read', ':write');
-    if (userPermissions.includes(writeVersion)) return true;
-  }
-  return false;
+  return hasPermission(userPermissions, required);
 }
 
 /**

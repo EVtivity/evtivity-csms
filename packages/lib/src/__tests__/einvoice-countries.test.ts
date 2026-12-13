@@ -10,7 +10,7 @@ import {
   einvoiceDefaultFormat,
   isEInvoiceFormat,
 } from '../einvoice-countries.js';
-import { toIso3166Alpha2 } from '../country.js';
+import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { resolveInvoiceRulesProfile } from '../invoice-rules/profiles.js';
 
 describe('e-invoice country rows', () => {

@@ -8,7 +8,7 @@ import type {
   LimitCheckStepState,
   LimitMethodStatus,
 } from '@evtivity/lib/charging-limit-check';
-import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
+import type { LoadLimitMethod } from '@evtivity/load-rules/load-allocation';
 import { LIMIT_CHECK_STEP_STATES } from '@evtivity/lib/charging-limit-check';
 
 export interface LimitCheckView {

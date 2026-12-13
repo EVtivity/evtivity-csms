@@ -22,6 +22,7 @@ import { Select } from '@/components/ui/select';
 import { SearchInput } from '@/components/search-input';
 import { ListFilterBar } from '@/components/FilterBar';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUrlDateRange, type UrlDateRange } from '@/hooks/use-url-date-range';
@@ -99,6 +100,7 @@ function DetailRow({ log, colSpan }: { log: AccessLog; colSpan: number }): React
 function LogFilterCard({
   search,
   setSearch,
+  resultCount,
   filters,
   activeCount,
   onClearAll,
@@ -107,6 +109,7 @@ function LogFilterCard({
 }: {
   search: string;
   setSearch: (value: string) => void;
+  resultCount: number;
   filters?: React.ReactNode;
   activeCount: number;
   onClearAll: () => void;
@@ -118,6 +121,7 @@ function LogFilterCard({
     <SearchInput
       value={search}
       onDebouncedChange={setSearch}
+      resultCount={resultCount}
       placeholder={t('logs.searchPlaceholder')}
       className="w-full"
     />
@@ -185,6 +189,21 @@ const ACCESS_LOG_API_SORT_KEYS = [
 /** The sort keys of `GET /v1/worker-logs` (`workerLogListSort` in the API). */
 const WORKER_LOG_SORT_KEYS = ['startedAt', 'jobName', 'queue', 'status', 'durationMs'] as const;
 
+/** The filter values each API list accepts; another value in the URL reads as unset. */
+const API_METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] as const;
+const API_STATUS_CLASSES = ['2xx', '3xx', '4xx', '5xx'] as const;
+const WORKER_QUEUES = ['cron-jobs', 'load-management', 'guest-session-events'] as const;
+const WORKER_STATUSES = ['started', 'completed', 'failed'] as const;
+
+/** The URL filters of the tabs, dropped on a tab change like the search and sort. */
+const TAB_FILTER_PARAMS = ['method', 'statusClass', 'queue', 'status'];
+
+/** A filter kept in the URL: the value when the list accepts it, else ''. */
+function useUrlFilter(param: string, allowed: readonly string[]): [string, (v: string) => void] {
+  const state = useUrlSearch(param);
+  return [allowed.includes(state.value) ? state.value : '', state.set];
+}
+
 function BrowserLogTab(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
@@ -197,21 +216,26 @@ function BrowserLogTab(): React.JSX.Element {
     [range.apiParams, listSort.params],
   );
 
+  const listSearch = useUrlSearch();
   const {
     data: logs,
+    total,
     isLoading,
     page,
     totalPages,
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<AccessLog>('access-logs-csms', '/v1/access-logs', extraParams);
+  } = usePaginatedQuery<AccessLog>('access-logs-csms', '/v1/access-logs', extraParams, {
+    search: listSearch,
+  });
 
   return (
     <div className="space-y-4">
       <LogFilterCard
         search={search}
         setSearch={setSearch}
+        resultCount={total}
         activeCount={0}
         onClearAll={() => undefined}
         range={range}
@@ -293,21 +317,26 @@ function PortalLogTab(): React.JSX.Element {
     [range.apiParams, listSort.params],
   );
 
+  const listSearch = useUrlSearch();
   const {
     data: logs,
+    total,
     isLoading,
     page,
     totalPages,
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<AccessLog>('access-logs-portal', '/v1/access-logs', extraParams);
+  } = usePaginatedQuery<AccessLog>('access-logs-portal', '/v1/access-logs', extraParams, {
+    search: listSearch,
+  });
 
   return (
     <div className="space-y-4">
       <LogFilterCard
         search={search}
         setSearch={setSearch}
+        resultCount={total}
         activeCount={0}
         onClearAll={() => undefined}
         range={range}
@@ -381,8 +410,8 @@ function ApiLogTab(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [filterMethod, setFilterMethod] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterMethod, setFilterMethod] = useUrlFilter('method', API_METHODS);
+  const [filterStatus, setFilterStatus] = useUrlFilter('statusClass', API_STATUS_CLASSES);
 
   const listSort = useListSort(ACCESS_LOG_API_SORT_KEYS);
   const range = useUrlDateRange();
@@ -393,10 +422,13 @@ function ApiLogTab(): React.JSX.Element {
       ...listSort.params,
     };
     if (filterMethod) params['method'] = filterMethod;
+    if (filterStatus) params['statusClass'] = filterStatus;
     return params;
-  }, [filterMethod, range.apiParams, listSort.params]);
+  }, [filterMethod, filterStatus, range.apiParams, listSort.params]);
 
+  const listSearch = useUrlSearch();
   const {
+    total,
     data: logs,
     isLoading,
     page,
@@ -404,18 +436,9 @@ function ApiLogTab(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<AccessLog>('access-logs-api', '/v1/access-logs', extraParams);
-
-  const filteredLogs = useMemo(() => {
-    if (!filterStatus || !logs) return logs;
-    return logs.filter((log) => {
-      if (log.statusCode == null) return false;
-      if (filterStatus === '2xx') return log.statusCode >= 200 && log.statusCode < 300;
-      if (filterStatus === '4xx') return log.statusCode >= 400 && log.statusCode < 500;
-      if (filterStatus === '5xx') return log.statusCode >= 500;
-      return true;
-    });
-  }, [logs, filterStatus]);
+  } = usePaginatedQuery<AccessLog>('access-logs-api', '/v1/access-logs', extraParams, {
+    search: listSearch,
+  });
 
   const filters = (
     <>
@@ -429,11 +452,11 @@ function ApiLogTab(): React.JSX.Element {
           }}
         >
           <option value="">{t('logs.allMethods')}</option>
-          <option value="GET">GET</option>
-          <option value="POST">POST</option>
-          <option value="PATCH">PATCH</option>
-          <option value="PUT">PUT</option>
-          <option value="DELETE">DELETE</option>
+          {API_METHODS.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
         </Select>
       </FormField>
       <FormField id="field-logs-status" label={t('logs.status')} as="custom">
@@ -442,12 +465,15 @@ function ApiLogTab(): React.JSX.Element {
           value={filterStatus}
           onChange={(e) => {
             setFilterStatus(e.target.value);
+            setPage(1);
           }}
         >
           <option value="">{t('logs.allStatuses')}</option>
-          <option value="2xx">2xx</option>
-          <option value="4xx">4xx</option>
-          <option value="5xx">5xx</option>
+          {API_STATUS_CLASSES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
         </Select>
       </FormField>
     </>
@@ -460,6 +486,7 @@ function ApiLogTab(): React.JSX.Element {
       <LogFilterCard
         search={search}
         setSearch={setSearch}
+        resultCount={total}
         filters={filters}
         activeCount={activeFilterCount}
         onClearAll={() => {
@@ -509,7 +536,7 @@ function ApiLogTab(): React.JSX.Element {
                   </TableCell>
                 </TableRow>
               )}
-              {filteredLogs?.map((log) => (
+              {logs?.map((log) => (
                 <Fragment key={log.id}>
                   <TableRow
                     className="cursor-pointer"
@@ -543,7 +570,7 @@ function ApiLogTab(): React.JSX.Element {
                   {expandedId === log.id && <DetailRow log={log} colSpan={7} />}
                 </Fragment>
               ))}
-              {filteredLogs?.length === 0 && (
+              {logs?.length === 0 && (
                 <TableStateRow colSpan={7}>
                   <EmptyState>{t('logs.noLogs')}</EmptyState>
                 </TableStateRow>
@@ -573,8 +600,8 @@ function WorkerLogTab(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [filterQueue, setFilterQueue] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterQueue, setFilterQueue] = useUrlFilter('queue', WORKER_QUEUES);
+  const [filterStatus, setFilterStatus] = useUrlFilter('status', WORKER_STATUSES);
 
   const listSort = useListSort(WORKER_LOG_SORT_KEYS);
   const range = useUrlDateRange();
@@ -585,7 +612,9 @@ function WorkerLogTab(): React.JSX.Element {
     return params;
   }, [filterQueue, filterStatus, range.apiParams, listSort.params]);
 
+  const listSearch = useUrlSearch();
   const {
+    total,
     data: logs,
     isLoading,
     page,
@@ -593,7 +622,9 @@ function WorkerLogTab(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<WorkerJobLog>('worker-logs', '/v1/worker-logs', extraParams);
+  } = usePaginatedQuery<WorkerJobLog>('worker-logs', '/v1/worker-logs', extraParams, {
+    search: listSearch,
+  });
 
   const filters = (
     <>
@@ -607,9 +638,11 @@ function WorkerLogTab(): React.JSX.Element {
           }}
         >
           <option value="">{t('logs.allQueues')}</option>
-          <option value="cron-jobs">cron-jobs</option>
-          <option value="load-management">load-management</option>
-          <option value="guest-session-events">guest-session-events</option>
+          {WORKER_QUEUES.map((q) => (
+            <option key={q} value={q}>
+              {q}
+            </option>
+          ))}
         </Select>
       </FormField>
       <FormField id="field-logs-status" label={t('logs.status')} as="custom">
@@ -622,9 +655,11 @@ function WorkerLogTab(): React.JSX.Element {
           }}
         >
           <option value="">{t('logs.allStatuses')}</option>
-          <option value="started">started</option>
-          <option value="completed">completed</option>
-          <option value="failed">failed</option>
+          {WORKER_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {st}
+            </option>
+          ))}
         </Select>
       </FormField>
     </>
@@ -637,6 +672,7 @@ function WorkerLogTab(): React.JSX.Element {
       <LogFilterCard
         search={search}
         setSearch={setSearch}
+        resultCount={total}
         filters={filters}
         activeCount={activeFilterCount}
         onClearAll={() => {
@@ -730,7 +766,7 @@ function WorkerLogTab(): React.JSX.Element {
 
 export function AccessLogs(): React.JSX.Element {
   const { t } = useTranslation();
-  const [tab, setTab] = useTab('csms');
+  const [tab, setTab] = useTab('csms', 'tab', TAB_FILTER_PARAMS);
 
   return (
     <div className="space-y-6">

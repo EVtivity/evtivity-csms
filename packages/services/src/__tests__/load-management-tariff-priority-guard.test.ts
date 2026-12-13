@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Source guard of the tariff load priority: a session's tariff priority is written only by the site
-// status reader and read only by the ranking functions of the rules module, so every
+// status reader and read only by the ranking functions of the rules module (in
+// @evtivity/load-rules, scanned with the services source), so every
 // ordering of sessions goes through sessionRank and the priority blocks.
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -11,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-const SRC = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
+const SERVICES_SRC = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
+const RULES_SRC = resolve(SERVICES_SRC, '../../load-rules/src');
 const FIELD = 'tariffLoadPriority';
 
 /** Where the field may appear: a whole file, or the named functions of a file. */
@@ -27,6 +29,8 @@ const ALLOWED: Record<string, readonly string[] | 'file'> = {
     // The EVSE default slots and the TxProfile demands take the session's priority as theirs.
     'defaultSlots',
     'computeEvseLimits',
+    // A cut-off reserve session (an idle 1.6 connector) takes the default priority.
+    'withCutOffReserve',
   ],
 };
 
@@ -62,20 +66,21 @@ function uses(file: string): Array<{ fn: string | null; line: number }> {
 describe('tariff load priority source guard', () => {
   it('reads the session tariff priority only in the ranking functions and its writer', () => {
     const outside: string[] = [];
-    for (const file of sources(SRC)) {
-      const base = file.slice(SRC.length + 1);
-      const allowed = ALLOWED[base];
-      for (const use of uses(file)) {
-        if (allowed === 'file') continue;
-        if (allowed != null && use.fn != null && allowed.includes(use.fn)) continue;
-        outside.push(`${base}:${String(use.line)} (${use.fn ?? 'top level'})`);
+    for (const src of [SERVICES_SRC, RULES_SRC])
+      for (const file of sources(src)) {
+        const base = file.slice(src.length + 1);
+        const allowed = ALLOWED[base];
+        for (const use of uses(file)) {
+          if (allowed === 'file') continue;
+          if (allowed != null && use.fn != null && allowed.includes(use.fn)) continue;
+          outside.push(`${base}:${String(use.line)} (${use.fn ?? 'top level'})`);
+        }
       }
-    }
     expect(outside).toEqual([]);
   });
 
   it('finds the uses it allows, so the guard is not empty', () => {
-    const rules = uses(join(SRC, 'load-management-rules.ts')).map((u) => u.fn);
+    const rules = uses(join(RULES_SRC, 'load-management-rules.ts')).map((u) => u.fn);
     expect(new Set(rules)).toEqual(new Set(ALLOWED['load-management-rules.ts']));
   });
 });

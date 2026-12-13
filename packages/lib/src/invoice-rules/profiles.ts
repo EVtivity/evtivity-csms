@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { toIso3166Alpha2 } from '../country.js';
+import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { AU_RULE_ITEMS } from './au.js';
 import { CA_RULE_ITEMS } from './ca.js';
 import { DE_RULE_ITEMS } from './de.js';

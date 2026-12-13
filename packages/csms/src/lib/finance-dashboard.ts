@@ -61,6 +61,14 @@ function listUrl(path: string, filters: Record<string, string | undefined>): str
   return query === '' ? path : `${path}?${query}`;
 }
 
+/** The lists of every period: open and overdue invoices, payments not yet assigned. */
+export const FINANCE_OPEN_LINKS = {
+  // Open invoices of every period: an issued invoice moves to paid once fully assigned.
+  outstanding: listUrl('/invoices', { status: 'issued' }),
+  overdue: listUrl('/invoices', { paymentState: 'overdue' }),
+  paymentsToAssign: listUrl('/payments', { unassigned: 'true' }),
+} as const;
+
 /** The filtered lists each finance card opens (`invoice-list-filters.ts`, `payment-list-filters.ts`). */
 export function financeLinks(period: { from: string; to: string }): {
   invoiced: string;
@@ -78,13 +86,12 @@ export function financeLinks(period: { from: string; to: string }): {
   return {
     invoiced: listUrl('/invoices', issued),
     received: listUrl('/payments', { source: 'ledger', ...paid }),
-    // Open invoices of every period: an issued invoice moves to paid once fully assigned.
-    outstanding: listUrl('/invoices', { status: 'issued' }),
-    overdue: listUrl('/invoices', { paymentState: 'overdue' }),
+    outstanding: FINANCE_OPEN_LINKS.outstanding,
+    overdue: FINANCE_OPEN_LINKS.overdue,
     issued: listUrl('/invoices', { kind: 'invoice', ...issued }),
     partiallyPaid: listUrl('/invoices', { paymentState: 'partially_paid' }),
     creditNotes: listUrl('/invoices', { kind: 'credit_note', ...issued }),
     refunds: listUrl('/payments', { source: 'refund', ...paid }),
-    paymentsToAssign: listUrl('/payments', { unassigned: 'true' }),
+    paymentsToAssign: FINANCE_OPEN_LINKS.paymentsToAssign,
   };
 }

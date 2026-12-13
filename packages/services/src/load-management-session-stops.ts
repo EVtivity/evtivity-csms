@@ -11,7 +11,7 @@ import {
 } from '@evtivity/database';
 import type { ServiceLogger } from '@evtivity/lib';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
-import type { SessionEndChoice } from './load-management-rules.js';
+import type { SessionEndChoice } from '@evtivity/load-rules/load-management-rules';
 
 const SESSION_STOP_REASON = 'pause_ignored';
 

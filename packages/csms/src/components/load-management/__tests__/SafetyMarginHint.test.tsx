@@ -22,7 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
-import { computeMaxContinuousKw } from '@evtivity/lib/load-allocation';
+import { computeMaxContinuousKw } from '@evtivity/load-rules/load-allocation';
 import { PanelForm } from '../PanelForm';
 import { TransformerForm } from '../TransformerForm';
 import type { TransformerItem } from '../load-management-types';

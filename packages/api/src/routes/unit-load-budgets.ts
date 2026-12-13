@@ -19,7 +19,7 @@ import {
 import { buildUnitStatusSubquery } from '@evtivity/services/station-derived-status';
 import type { UnitLoadBudgetInput } from '@evtivity/database';
 import { hasAtMostDecimals } from '@evtivity/lib';
-import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/lib/load-allocation';
+import { UNIT_BUDGET_MIN_AC_A } from '@evtivity/load-rules/load-allocation';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';

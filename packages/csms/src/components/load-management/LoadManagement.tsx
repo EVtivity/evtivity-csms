@@ -14,10 +14,10 @@ import {
 import { CodeBlock } from '@/components/ai/CodeBlock';
 import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { LoadAllocationStrategy, LoadLimitMethod } from '@evtivity/lib/load-allocation';
+import type { LoadAllocationStrategy, LoadLimitMethod } from '@evtivity/load-rules/load-allocation';
 import { Button } from '@/components/ui/button';
 import { DisclosureButton } from '@/components/ui/disclosure-button';
 import { CreateButton } from '@/components/create-button';
@@ -536,12 +536,12 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                     {unenforcedTariffs.map((tariff, i) => (
                       <span key={tariff.id}>
                         {i > 0 && ', '}
-                        <Link
+                        <EntityLink
                           to={`/pricing/${tariff.pricingGroupId}/tariffs/${tariff.id}`}
                           className="font-medium underline wrap-anywhere"
                         >
                           {tariff.name}
-                        </Link>
+                        </EntityLink>
                       </span>
                     ))}
                   </AlertDescription>

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { SearchInput } from '@/components/search-input';
 import { Badge } from '@/components/ui/badge';
@@ -24,14 +25,15 @@ import { Pagination } from '@/components/ui/pagination';
 import { CreateButton } from '@/components/create-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { RESERVATION_SORT_KEYS } from '@/components/ReservationsTable';
-import { Link } from 'react-router';
 import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { reservationStatusVariant } from '@/lib/status-variants';
 import { LoadingState, TableStateRow, EmptyState } from '@/components/ui/content-state';
+import { useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
 
 interface Reservation {
   id: string;
@@ -72,6 +74,8 @@ function getStatusLabel(status: string, t: (key: string) => string): string {
 
 export function Reservations(): React.JSX.Element {
   const { t } = useTranslation();
+  const canPickSites = useCanPickSites();
+  const canPickStations = useCanPickStations();
   const timezone = useUserTimezone();
   const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState('');
@@ -79,7 +83,9 @@ export function Reservations(): React.JSX.Element {
   const [stationFilter, setStationFilter] = useState('');
 
   const sort = useListSort(RESERVATION_SORT_KEYS);
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: reservations,
     isLoading,
     page,
@@ -87,12 +93,17 @@ export function Reservations(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Reservation>('reservations', '/v1/reservations', {
-    status: statusFilter,
-    siteId: siteFilter,
-    stationId: stationFilter,
-    ...sort.params,
-  });
+  } = usePaginatedQuery<Reservation>(
+    'reservations',
+    '/v1/reservations',
+    {
+      status: statusFilter,
+      siteId: siteFilter,
+      stationId: stationFilter,
+      ...sort.params,
+    },
+    { search: listSearch },
+  );
 
   return (
     <div className="space-y-6">
@@ -114,36 +125,41 @@ export function Reservations(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('reservations.searchPlaceholder')}
             className="w-full"
           />
         );
         const filters = (
           <>
-            <FormField id="field-sites-title" label={t('sites.title')} as="custom">
-              <SiteCombobox
-                aria-label={t('sites.title')}
-                value={siteFilter}
-                placeholder={t('reservations.allSites')}
-                onChange={(id) => {
-                  setSiteFilter(id);
-                  setStationFilter('');
-                  setPage(1);
-                }}
-              />
-            </FormField>
-            <FormField id="field-stations-title" label={t('stations.title')} as="custom">
-              <StationIdCombobox
-                aria-label={t('stations.title')}
-                value={stationFilter}
-                siteId={siteFilter}
-                placeholder={t('reservations.allStations')}
-                onChange={(id) => {
-                  setStationFilter(id);
-                  setPage(1);
-                }}
-              />
-            </FormField>
+            {canPickSites && (
+              <FormField id="field-sites-title" label={t('sites.title')} as="custom">
+                <SiteCombobox
+                  aria-label={t('sites.title')}
+                  value={siteFilter}
+                  placeholder={t('reservations.allSites')}
+                  onChange={(id) => {
+                    setSiteFilter(id);
+                    setStationFilter('');
+                    setPage(1);
+                  }}
+                />
+              </FormField>
+            )}
+            {canPickStations && (
+              <FormField id="field-stations-title" label={t('stations.title')} as="custom">
+                <StationIdCombobox
+                  aria-label={t('stations.title')}
+                  value={stationFilter}
+                  siteId={siteFilter}
+                  placeholder={t('reservations.allStations')}
+                  onChange={(id) => {
+                    setStationFilter(id);
+                    setPage(1);
+                  }}
+                />
+              </FormField>
+            )}
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
@@ -237,7 +253,7 @@ export function Reservations(): React.JSX.Element {
                     #{r.reservationId}
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
-                    <Link
+                    <EntityLink
                       to={`/stations/${r.stationId}`}
                       className="text-link hover:underline"
                       onClick={(e) => {
@@ -245,11 +261,11 @@ export function Reservations(): React.JSX.Element {
                       }}
                     >
                       {r.siteName != null ? `${r.siteName} / ${r.stationOcppId}` : r.stationOcppId}
-                    </Link>
+                    </EntityLink>
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
                     {r.driverFirstName != null ? (
-                      <Link
+                      <EntityLink
                         to={`/drivers/${r.driverId ?? ''}`}
                         className="text-link hover:underline"
                         onClick={(e) => {
@@ -257,7 +273,7 @@ export function Reservations(): React.JSX.Element {
                         }}
                       >
                         {r.driverFirstName} {r.driverLastName}
-                      </Link>
+                      </EntityLink>
                     ) : (
                       'n/a'
                     )}
@@ -269,7 +285,7 @@ export function Reservations(): React.JSX.Element {
                   </TableCell>
                   <TableCell className="whitespace-nowrap">
                     {r.sessionId != null ? (
-                      <Link
+                      <EntityLink
                         to={`/sessions/${r.sessionId}`}
                         className="text-link hover:underline"
                         onClick={(e) => {
@@ -281,7 +297,7 @@ export function Reservations(): React.JSX.Element {
                           { stationOcppId: r.stationOcppId, startedAt: r.sessionStartedAt },
                           timezone,
                         )}
-                      </Link>
+                      </EntityLink>
                     ) : (
                       <span className="text-muted-foreground">n/a</span>
                     )}

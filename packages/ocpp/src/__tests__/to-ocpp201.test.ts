@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
-import { ActionRegistry as Registry201 } from '../generated/v2_0_1/registry.js';
+import { ActionRegistry as Registry201 } from '@evtivity/ocpp-protocol/generated/v2_0_1/registry';
 import {
   Ocpp201CommandError,
   ocpp201RequestBoundErrors,

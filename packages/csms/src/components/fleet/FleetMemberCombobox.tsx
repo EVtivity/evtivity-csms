@@ -57,6 +57,7 @@ export function FleetMemberCombobox({
       aria-label={t('fleets.cards.searchMembers')}
       pickedAriaLabel={null}
       queryKey="fleets"
+      source="/fleets"
       listPath={`/v1/fleets/${encodeURIComponent(fleetId)}/drivers`}
       listParams={activeOnly ? { active: 'true' } : undefined}
       getLabel={fleetMemberName}

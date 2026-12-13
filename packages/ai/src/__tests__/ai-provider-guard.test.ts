@@ -122,12 +122,13 @@ describe('AI provider isolation (TC-AI-PK-01)', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('TC-AI-PK-01 @evtivity/ai depends on no workspace package but @evtivity/lib', () => {
+  // @evtivity/ocpp-protocol (its credential masking rule) imports no EVtivity package itself.
+  it('TC-AI-PK-01 @evtivity/ai depends on no workspace package but @evtivity/lib and @evtivity/ocpp-protocol', () => {
     const ai = readPackageJson(join(PACKAGES, 'ai'));
     const workspaceDeps = Object.keys({ ...ai.dependencies, ...ai.devDependencies }).filter((d) =>
       d.startsWith('@evtivity/'),
     );
-    expect(workspaceDeps).toEqual(['@evtivity/lib']);
+    expect(workspaceDeps.sort()).toEqual(['@evtivity/lib', '@evtivity/ocpp-protocol']);
   });
 });
 

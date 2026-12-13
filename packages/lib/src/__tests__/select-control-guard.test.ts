@@ -24,14 +24,14 @@ const ALLOWED: Record<string, { pattern: RegExp; reason: string }[]> = {
   'portal/src/components/ui/select.tsx': [
     { pattern: /<select\b/, reason: 'the shared Select itself' },
   ],
-  'csms/src/components/ui/combobox.tsx': [
-    { pattern: /role="listbox"/, reason: 'the shared Combobox itself' },
+  'csms/src/components/ui/popover-listbox.tsx': [
+    {
+      pattern: /role="listbox"/,
+      reason: 'the shared floating list of Combobox and SearchCombobox',
+    },
   ],
-  'portal/src/components/ui/combobox.tsx': [
-    { pattern: /role="listbox"/, reason: 'the shared Combobox itself' },
-  ],
-  'csms/src/components/ui/search-combobox.tsx': [
-    { pattern: /role="listbox"/, reason: 'the shared SearchCombobox itself' },
+  'portal/src/components/ui/popover-listbox.tsx': [
+    { pattern: /role="listbox"/, reason: 'the shared floating list of the portal Combobox' },
   ],
 };
 

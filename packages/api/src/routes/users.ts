@@ -217,6 +217,7 @@ import { recordAuthAudit } from '../lib/auth-audit.js';
 import { countAuthFailure } from '../plugins/metrics.js';
 import { storedSystemPrompt } from '../services/ai/engine/prompt-defaults.js';
 import type { AiSurface } from '../services/ai/tools/policy.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 /** Null for no personal prompt, including a saved but unchanged built-in one. */
 function personalSystemPrompt(surface: AiSurface, text: string | undefined): string | null {
@@ -353,7 +354,7 @@ const updateUserBody = z.object({
     'Fleet IDs of a fleets-scope user (replaces existing assignments). An unknown fleet answers 400 INVALID_FLEET_IDS',
   ),
   proof: accountProof.describe(
-    'Fresh proof of the signed-in account, required from a session to change the email or phone of an admin-equivalent user or reactivate one, for a role change that grants permissions, and to allow the SSO link',
+    'Fresh proof of the signed-in account, required from a session to change the email or phone of an admin-equivalent user or reactivate one, for a role change that grants permissions or gives the Finance Manager role, and to allow the SSO link',
   ),
 });
 
@@ -2132,7 +2133,7 @@ export function userRoutes(app: FastifyInstance): void {
       const scope = manageableUsersCondition(actor.siteIds);
       if (scope != null) conditions.push(scope);
       if (search) {
-        const pattern = `%${search}%`;
+        const pattern = containsPattern(search);
         conditions.push(
           or(
             ilike(users.id, pattern),
@@ -2224,7 +2225,7 @@ export function userRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Create a new user',
         description:
-          'Creates a user with mustResetPassword=true, gives it `permissions` (each one the caller holds) or else the role default permissions, applies site access (hasAllSiteAccess or per-site assignments via user_site_assignments), and sends an invitation email containing a setup link, all in one transaction. From a signed-in session, an admin-equivalent user (every permission, or users:write, settings.security:write, settings.apiKeys:write, settings.system:write or settings.payment:write) needs `proof` (400 VALIDATION_ERROR with proofKinds without it), and the caller gets a security.UserCreatedPrivileged notice. Returns 409 on duplicate email.',
+          'Creates a user with mustResetPassword=true, gives it `permissions` (each one the caller holds) or else the role default permissions, applies site access (hasAllSiteAccess or per-site assignments via user_site_assignments), and sends an invitation email containing a setup link, all in one transaction. From a signed-in session, an admin-equivalent user (every permission, or users:write, settings.security:write, settings.apiKeys:write, settings.system:write or settings.payment:write) or a Finance Manager needs `proof` (400 VALIDATION_ERROR with proofKinds without it), and the caller gets a security.UserCreatedPrivileged notice. Returns 409 on duplicate email.',
         operationId: 'createUser',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createUserBody),
@@ -2413,9 +2414,10 @@ export function userRoutes(app: FastifyInstance): void {
       }
       const createPhone = phoneToStore(createPhoneIn);
 
-      // A stolen session alone must not create lasting admin access:
-      // checked last, so a refused request never uses up a code.
-      const privileged = isAdminEquivalent(createPermissions);
+      // A stolen session alone must not create lasting admin or money access
+      // (a Finance Manager, review AUTH-L1): checked last, so a refused request
+      // never uses up a code.
+      const privileged = isAdminEquivalent(createPermissions) || requiresAllSites(role.name);
       if (privileged && !(await requireSessionProof(request, reply, body.proof))) return;
 
       // Generate unknown random password — user must set via email link
@@ -2904,8 +2906,13 @@ export function userRoutes(app: FastifyInstance): void {
       // a permission the user does not hold (the role defaults replace the set, a
       // second path to a grant beside PUT /permissions), and for moving the email,
       // where the reset links go, the phone, where SMS codes go, or reactivating
-      // the account, of a user admin-equivalent before or after.
+      // the account, of a user admin-equivalent or Finance Manager before or after.
       let roleGranted: string[] = [];
+      // Promoting a user to Finance Manager gives lasting money access: it takes
+      // the proof and the notice even when the user already holds every
+      // permission of the role (review AUTH-L1).
+      const toFinanceRole =
+        newRoleName != null && requiresAllSites(newRoleName) && body.roleId !== before.roleId;
       // Allowing the SSO link lets the identity provider sign in as this account.
       const ssoLinkGranted = body.ssoLinkAllowed === true && !before.ssoLinkAllowed;
       const phoneChanged = adminPhone !== undefined && adminPhone !== normalizedPhone(before.phone);
@@ -2925,11 +2932,26 @@ export function userRoutes(app: FastifyInstance): void {
           roleGranted = [...new Set(newRoleDefaults)].filter((p) => !held.has(p));
         }
         const afterPermissions = body.roleId !== undefined ? newRoleDefaults : storedPermissions;
+        // A Finance Manager before or after the change holds lasting money access:
+        // moving its email or phone or reactivating it takes the proof like an
+        // admin-equivalent account (review AUTH-L1 of beta.2).
+        let financeAccount = false;
+        if (accountChanged) {
+          const [storedRole] = await db
+            .select({ name: roles.name })
+            .from(roles)
+            .where(eq(roles.id, before.roleId));
+          financeAccount =
+            requiresAllSites(storedRole?.name ?? '') ||
+            (newRoleName != null && requiresAllSites(newRoleName));
+        }
         const accountOfAdmin =
           accountChanged &&
-          (isAdminEquivalent(storedPermissions) || isAdminEquivalent(afterPermissions));
+          (isAdminEquivalent(storedPermissions) ||
+            isAdminEquivalent(afterPermissions) ||
+            financeAccount);
         if (
-          (roleGranted.length > 0 || accountOfAdmin || ssoLinkGranted) &&
+          (roleGranted.length > 0 || toFinanceRole || accountOfAdmin || ssoLinkGranted) &&
           !(await requireSessionProof(request, reply, body.proof))
         ) {
           return;
@@ -3108,10 +3130,10 @@ export function userRoutes(app: FastifyInstance): void {
         await bumpSessionVersion(id);
         announceSessionChange(id);
       }
-      if (roleGranted.length > 0) {
+      if (roleGranted.length > 0 || toFinanceRole) {
         const variables = {
           targetEmail: updated.email,
-          granted: [...roleGranted].sort().join(', '),
+          granted: [...(roleGranted.length > 0 ? roleGranted : newRoleDefaults)].sort().join(', '),
         };
         sendSecurityNotice({ userId: id }, 'security.PermissionsGranted', variables, request.log);
         sendSecurityNotice({ userId }, 'security.PermissionsGranted', variables, request.log);

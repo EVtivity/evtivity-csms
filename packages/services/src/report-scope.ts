@@ -3,7 +3,12 @@
 
 import { eq, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { db, roles, users, userPermissions, userSiteAssignments } from '@evtivity/database';
-import { hasPermission, reportTypeWithinCeilings, roleCeilings } from '@evtivity/lib';
+import {
+  hasPermission,
+  reportTypeWithinCeilings,
+  roleCeilings,
+  withinRoleCeilings,
+} from '@evtivity/lib';
 import { FINANCE_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 
 /**
@@ -134,15 +139,20 @@ export async function scheduleSkipReason(
     .select({ permission: userPermissions.permission })
     .from(userPermissions)
     .where(eq(userPermissions.userId, createdById));
-  const permissions = rows.map((row) => row.permission);
-  if (!hasPermission(permissions, 'reports:read')) return 'creator_lacks_reports_read';
-  if (!requiredPermissions.every((p) => hasPermission(permissions, p))) {
-    return 'creator_lacks_report_permission';
-  }
   const ceilings = roleCeilings({
     fleetUser: user.accessScope === 'fleets',
     financeRole: user.roleName === FINANCE_ROLE_NAME,
   });
+  // The permissions the creator acts with: stored rows cut to its role ceiling, as the
+  // API decides (review AZ-5).
+  const permissions = withinRoleCeilings(
+    rows.map((row) => row.permission),
+    ceilings,
+  );
+  if (!hasPermission(permissions, 'reports:read')) return 'creator_lacks_reports_read';
+  if (!requiredPermissions.every((p) => hasPermission(permissions, p))) {
+    return 'creator_lacks_report_permission';
+  }
   if (reportType != null && !reportTypeWithinCeilings(reportType, ceilings)) {
     return 'creator_role_excludes_report';
   }

@@ -41,6 +41,7 @@ const ALL_PERMISSIONS = [
   'sims:read',
   'sims:write',
   'audit:read',
+  'sessions:read',
 ];
 
 vi.mock('react-i18next', () => ({
@@ -78,6 +79,7 @@ vi.mock('@/components/EntityHistoryTab', () => ({
 }));
 
 import { PaymentTerminalDetail } from '@/pages/PaymentTerminalDetail';
+import { useAuth } from '@/lib/auth';
 
 function terminalFixture(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -182,6 +184,11 @@ function routeGet(url: string): Promise<unknown> {
 }
 
 function renderPage(path = '/payment-terminals/ptm_1'): void {
+  // The links read the signed-in user's access from the auth store.
+  useAuth.setState({
+    permissions: [...authState.permissions],
+    hasAllSiteAccess: authState.allSites,
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>

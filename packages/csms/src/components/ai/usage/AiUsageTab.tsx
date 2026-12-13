@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQueries } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import type { AiUsageBudget, AiUsageDto, AiUsageTotals } from '@evtivity/lib/ai-usage';
@@ -285,12 +285,12 @@ export function AiUsageTab({ warnPercent }: { warnPercent: number }): React.JSX.
                     {sitesOnPage.map((site) => (
                       <TableRow key={site.siteId}>
                         <TableCell className="font-medium">
-                          <Link
+                          <EntityLink
                             to={`/sites/${site.siteId}?tab=ai`}
                             className="text-link hover:underline"
                           >
                             {site.siteName}
-                          </Link>
+                          </EntityLink>
                         </TableCell>
                         <TotalsCells totals={site.totals} formatCost={formatCost} />
                         <TableCell>

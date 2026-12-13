@@ -18,6 +18,7 @@ import { authorize } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import type { JwtPayload } from '../plugins/auth.js';
 import { authorizeAttemptListSort } from '../lib/sorts/authorize-attempt-list-sort.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 const OUTCOMES = [
   'accepted',
@@ -149,8 +150,8 @@ export function authorizeAttemptRoutes(app: FastifyInstance): void {
         // to a card, a VID: prefixed idTag in its normalized form).
         conditions.push(
           or(
-            ilike(authorizeAttempts.idToken, `%${idToken}%`),
-            ilike(authorizeAttempts.vehicleIdValue, `%${idToken}%`),
+            ilike(authorizeAttempts.idToken, containsPattern(idToken)),
+            ilike(authorizeAttempts.vehicleIdValue, containsPattern(idToken)),
           ),
         );
       }

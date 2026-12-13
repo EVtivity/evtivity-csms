@@ -24,7 +24,7 @@ const GROUPS: PermissionGroup[] = [
     resource: 'stations',
     kind: 'page',
     labelKey: 'users.permissionGroups.stations',
-    permissions: ['stations:read', 'stations:write'],
+    permissions: ['stations:search', 'stations:read', 'stations:write'],
   },
   {
     resource: 'settings.payment',
@@ -121,7 +121,11 @@ describe('PermissionEditor', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText('t:users.permissionGroups.invoices')).toBeTruthy();
-    expect(screen.queryByText('t:users.permissionGroups.stations')).toBeNull();
+    // Station search only (D28): the group shows its search permission, no read or write.
+    expect(screen.getByText('t:users.permissionGroups.stations')).toBeTruthy();
+    expect(document.querySelector('#perm-stations\\:search')).not.toBeNull();
+    expect(document.querySelector('#perm-stations\\:read')).toBeNull();
+    expect(document.querySelector('#perm-stations\\:write')).toBeNull();
     expect(screen.queryByText('t:users.permissionGroups.settings.payment')).toBeNull();
   });
 
@@ -131,5 +135,24 @@ describe('PermissionEditor', () => {
     );
     expect(rolePermissionCeiling({ fleetUser: false, roleName: 'operator' })).toBeUndefined();
     expect(rolePermissionCeiling({ fleetUser: false, roleName: undefined })).toBeUndefined();
+  });
+});
+
+describe('PermissionEditor search permission (D28)', () => {
+  it('stores search on its own and shows it implied, locked, while read is held', async () => {
+    const onChange = renderEditor([]);
+    const search = await screen.findByLabelText<HTMLInputElement>('t:users.permissionSearch', {
+      selector: '#perm-stations\\:search',
+    });
+    expect(search.checked).toBe(false);
+    fireEvent.click(search);
+    expect(onChange).toHaveBeenCalledWith(['stations:search']);
+    cleanup();
+    renderEditor(['stations:read']);
+    const implied = await screen.findByLabelText<HTMLInputElement>('t:users.permissionSearch', {
+      selector: '#perm-stations\\:search',
+    });
+    expect(implied.checked).toBe(true);
+    expect(implied.disabled).toBe(true);
   });
 });

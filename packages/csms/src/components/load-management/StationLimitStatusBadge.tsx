@@ -4,7 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
-import type { StationLimitIssue } from '@evtivity/lib/station-limit-status';
+import type { StationLimitIssue } from '@evtivity/load-rules/station-limit-status';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { STATION_LIMIT_TONE_VARIANT, stationLimitTone } from './station-limit-colors';

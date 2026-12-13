@@ -15,7 +15,7 @@
 
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { limitTransition, type LimitEvent } from '@evtivity/lib/load-limit-state';
+import { limitTransition, type LimitEvent } from '@evtivity/load-rules/load-limit-state';
 
 const bus = vi.hoisted(() => ({
   handlers: new Map<string, Set<(raw: string) => void>>(),
@@ -59,25 +59,25 @@ vi.mock('@evtivity/lib/pubsub-instance', async () => {
   };
 });
 
-import { computeHierarchicalAllocation } from '../load-management-rules.js';
+import { computeHierarchicalAllocation } from '@evtivity/load-rules/load-management-rules';
 import {
   dispatchAllocationSend,
   LOAD_MANAGEMENT_CUT_MAX_WAIT_MS,
   limitSendCommand,
   prepareAllocationSend,
 } from '../load-management-send.js';
-import { idleLimits, reservedStationLimitsKw } from '../load-management-rules.js';
+import { idleLimits, reservedStationLimitsKw } from '@evtivity/load-rules/load-management-rules';
 import {
   type AllocationResult,
   type HierarchyNode,
   type StationPowerInfo,
-} from '../load-management-model.js';
-import { entriesAfterFailures } from '../load-limit-failures.js';
-import { entriesForCuts, entriesForRaises } from '../load-limit-sends.js';
-import { limitReservations } from '../load-limit-reservations.js';
-import { mightEnforceKw } from '../load-limit-might.js';
-import { retryStationIds } from '../load-limit-backoff.js';
-import { type AppliedAllocation } from '../load-limit-records.js';
+} from '@evtivity/load-rules/load-management-model';
+import { entriesAfterFailures } from '@evtivity/load-rules/load-limit-failures';
+import { entriesForCuts, entriesForRaises } from '@evtivity/load-rules/load-limit-sends';
+import { limitReservations } from '@evtivity/load-rules/load-limit-reservations';
+import { mightEnforceKw } from '@evtivity/load-rules/load-limit-might';
+import { retryStationIds } from '@evtivity/load-rules/load-limit-backoff';
+import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 
 const CIRCUIT_KW = 60;
 const NOW = Date.parse('2026-11-24T12:00:00Z');

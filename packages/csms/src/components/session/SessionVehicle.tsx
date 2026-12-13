@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlugZap } from 'lucide-react';
@@ -99,12 +99,12 @@ export function SessionVehicle({
     <div className="space-y-1">
       {vehicle != null && driverId != null && (
         <div className="flex flex-wrap items-center gap-2">
-          <Link
+          <EntityLink
             to={`/drivers/${driverId}/vehicles/${vehicle.id}`}
             className="text-link hover:underline"
           >
             {vehicleDisplayName(vehicle) || vehicle.id}
-          </Link>
+          </EntityLink>
           {autocharge && (
             <Badge variant="info" className="gap-1">
               <PlugZap className="h-3 w-3" aria-hidden="true" />

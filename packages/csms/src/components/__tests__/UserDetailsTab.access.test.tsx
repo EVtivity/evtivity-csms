@@ -14,7 +14,14 @@ const { getMock, patchMock, flags } = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   useHasAllSiteAccess: () => true,
   useHasPermission: () => true,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) => select({ user: { id: 'usr_me' } }),
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      user: { id: 'usr_me' },
+      permissions: ['sites:read', 'fleets:read', 'users:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
 }));
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },

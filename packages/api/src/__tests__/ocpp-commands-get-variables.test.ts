@@ -48,7 +48,7 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   setPubSub: vi.fn(),
 }));
 
-vi.mock('@evtivity/ocpp', () => ({
+vi.mock('@evtivity/ocpp-protocol', () => ({
   ActionRegistry: { GetVariables: { validateRequest: vi.fn().mockReturnValue(true) } },
   ActionRegistry16: {},
 }));

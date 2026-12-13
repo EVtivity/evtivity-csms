@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServiceLogger } from '@evtivity/lib';
 import type { FakeDb } from './helpers/fake-db.js';
-import type { HierarchyNode, StationPowerInfo } from '../load-management-model.js';
+import type { HierarchyNode, StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 
 const h = vi.hoisted(() => ({
   fake: undefined as unknown as FakeDb,
@@ -42,7 +42,7 @@ vi.mock('../charging-plan-dispatch.js', () => ({
 const { stationMaxPowerKw } = await import('../load-management-site-status.js');
 const { localGenerationKw } = await import('../load-management-energy-assets.js');
 const { computePriorityAllocation, weightedFixedKw, computeHierarchicalAllocation } =
-  await import('../load-management-rules.js');
+  await import('@evtivity/load-rules/load-management-rules');
 const { clearLoadManagementProfiles } = await import('../load-management-send.js');
 const {
   loadManagementProfileId,
@@ -53,8 +53,8 @@ const {
   profileRateUnit,
   profileLimitKw,
   limitInUnit,
-} = await import('../load-management-profiles.js');
-const { parseAppliedAllocations } = await import('../load-limit-records.js');
+} = await import('@evtivity/load-rules/load-management-profiles');
+const { parseAppliedAllocations } = await import('@evtivity/load-rules/load-limit-records');
 const { clearPlanProfilesOnDisable } = await import('../load-management-plan-bridge.js');
 
 type LogFn = (obj: unknown, msg?: string, ...args: unknown[]) => void;

@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
@@ -134,6 +136,7 @@ export function SimsTable({
 }: SimsTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const isVisible = (key: string): boolean => visibility[key] !== false;
   const colCount = SIMS_COLUMNS.filter((c) => isVisible(c.key)).length;
 
@@ -208,11 +211,15 @@ export function SimsTable({
             return (
               <TableRow
                 key={sim.id}
-                className="cursor-pointer"
+                className={canOpen(`/sims/${sim.id}`) ? 'cursor-pointer' : undefined}
                 data-testid={`sim-row-${sim.id}`}
-                onClick={() => {
-                  void navigate(`/sims/${sim.id}`);
-                }}
+                onClick={
+                  canOpen(`/sims/${sim.id}`)
+                    ? () => {
+                        void navigate(`/sims/${sim.id}`);
+                      }
+                    : undefined
+                }
               >
                 {isVisible('iccid') && (
                   <TableCell
@@ -253,7 +260,7 @@ export function SimsTable({
                 {isVisible('station') && (
                   <TableCell className="whitespace-nowrap">
                     {attachment?.stationId != null ? (
-                      <Link
+                      <EntityLink
                         to={`/stations/${attachment.stationId}`}
                         className="text-link hover:underline"
                         onClick={(e) => {
@@ -261,7 +268,7 @@ export function SimsTable({
                         }}
                       >
                         {attachment.stationOcppId ?? t('common.unnamedStation')}
-                      </Link>
+                      </EntityLink>
                     ) : (
                       <span className="text-muted-foreground">{t('sims.notAttached')}</span>
                     )}

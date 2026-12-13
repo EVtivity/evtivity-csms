@@ -8,7 +8,7 @@ import {
   idleLimits,
   measuredDemandCapKw,
   stationProfileWatts,
-} from '../load-management-rules.js';
+} from '@evtivity/load-rules/load-management-rules';
 import {
   latestEvsePhaseCurrentA,
   latestEvsePhaseCurrentAtMs,
@@ -16,16 +16,16 @@ import {
   reportedEvseRotations,
 } from '../load-management-site-status.js';
 import { allocateSite } from '../load-management-site-allocation.js';
-import { type AppliedAllocation } from '../load-limit-records.js';
+import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 import {
   type EvseSessionInfo,
   type HierarchyNode,
   type StationPowerInfo,
   type AllocationResult,
-} from '../load-management-model.js';
-import { limitReservations } from '../load-limit-reservations.js';
+} from '@evtivity/load-rules/load-management-model';
+import { limitReservations } from '@evtivity/load-rules/load-limit-reservations';
 import {
-  acceptedLimit,
+  storedAcceptedRecord,
   makeSession,
   makeStation,
   resetLoadManagementService,
@@ -155,7 +155,12 @@ describe('load management review (v0.1.53)', () => {
     const held = limitReservations(
       [offline, offlineNew],
       [
-        { stationId: 'CS-003', stationDbId: 's3', allocatedKw: 11, limit: acceptedLimit(11) },
+        {
+          stationId: 'CS-003',
+          stationDbId: 's3',
+          allocatedKw: 11,
+          limit: storedAcceptedRecord(11),
+        },
       ] as never,
       { nowMs: Date.now() },
     );
@@ -329,7 +334,7 @@ describe('second load management review (v0.1.53)', () => {
         stationId: m.stationId,
         stationDbId: m.id,
         allocatedKw: 4,
-        limit: acceptedLimit(4),
+        limit: storedAcceptedRecord(4),
       })) as unknown as AppliedAllocation[],
       storedLimits: new Map(),
       energyAssets: 'read',
@@ -494,7 +499,7 @@ describe('session floors that do not fit: pause (R3), end on draw (R4)', () => {
         stationId: s.stationId,
         stationDbId: s.id,
         allocatedKw: 3,
-        limit: acceptedLimit(3),
+        limit: storedAcceptedRecord(3),
         ...(entries[s.id] ?? {}),
       })) as unknown as AppliedAllocation[],
       storedLimits: new Map(),
@@ -676,7 +681,7 @@ describe('session floors that do not fit: pause (R3), end on draw (R4)', () => {
       hierarchy: [root],
       stations: [b],
       previous: [
-        { stationId: 'B', stationDbId: 'b', allocatedKw: 3, limit: acceptedLimit(3) },
+        { stationId: 'B', stationDbId: 'b', allocatedKw: 3, limit: storedAcceptedRecord(3) },
       ] as unknown as AppliedAllocation[],
       storedLimits: new Map(),
       energyAssets: 'read',
@@ -745,7 +750,7 @@ describe('session floors that do not fit: pause (R3), end on draw (R4)', () => {
     it('pauses the newest session and sends no more than the box', async () => {
       const result = await run(
         [boxed()],
-        { b: { limit: acceptedLimit(boxKw) } },
+        { b: { limit: storedAcceptedRecord(boxKw) } },
         { circuitKw: 20 },
       );
       expect(pausedOf(result)).toEqual(['b-3']);
@@ -764,7 +769,7 @@ describe('session floors that do not fit: pause (R3), end on draw (R4)', () => {
 
   describe('a station that ignores the pause (R4)', () => {
     const pausedAt = NOW - 60_000;
-    const accepted = { ...acceptedLimit(1.38), acceptedAtMs: pausedAt + 1_000 };
+    const accepted = { ...storedAcceptedRecord(1.38), acceptedAtMs: pausedAt + 1_000 };
     const withDraw = (drawA: number, atMs: number) => {
       const { u, t } = site();
       const late = (u.sessions ?? [])[1] as unknown as Record<string, unknown>;
@@ -812,13 +817,13 @@ describe('session floors that do not fit: pause (R3), end on draw (R4)', () => {
     it('judges a pause the station limit it already holds carries, with no new send', async () => {
       const { u, t } = withDraw(6, pausedAt + 2_000);
       // Accepted before the pause at 1.38 kW, at or below u's share now: the pause is in force.
-      const held = { ...acceptedLimit(1.38), acceptedAtMs: pausedAt - 1_000 };
+      const held = { ...storedAcceptedRecord(1.38), acceptedAtMs: pausedAt - 1_000 };
       const result = await run([u, t], {
         u: { limit: held, pauses: [pause('u-late', pausedAt)] },
       });
       expect(result.sessionEnds?.map((x) => x.sessionId)).toEqual(['u-late']);
       // A held limit above the share does not carry the pause: nothing is judged yet.
-      const above = { ...acceptedLimit(20), acceptedAtMs: pausedAt - 1_000 };
+      const above = { ...storedAcceptedRecord(20), acceptedAtMs: pausedAt - 1_000 };
       const later = await run([u, t], {
         u: { limit: above, pauses: [pause('u-late', pausedAt)] },
       });

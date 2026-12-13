@@ -7,7 +7,7 @@
  * validates and resolves a saved layout with it, and the CSMS renders from
  * the same registry (`@evtivity/lib/dashboard-layout`).
  *
- * Only the charts are customizable. The stat cards above them keep their
+ * Only the panels (charts, lists, tables) are customizable. The stat cards above them keep their
  * fixed order and are never hidden, so they are not in the registry; a
  * stored layout that still lists stat cards (`cards`) is cleaned on read.
  * Whether a user may see a chart (permissions, all-site access) is decided
@@ -70,8 +70,8 @@ export interface DashboardLayout {
  * Every chart of the Live dashboard, in the default order (the order the
  * dashboard had before layouts existed). The four charts before the fleet
  * charts and the security events card are hidden by default. The 3D site
- * layout (v0.1.49) stands above the map. The fleet charts close the list:
- * hidden by default except for fleet users (`fleet`).
+ * layout (v0.1.49) stands above the map. The fleet charts follow: hidden by
+ * default except for fleet users (`fleet`). The finance panels close the list.
  */
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.aiInsights', defaultHidden: false, span: 'full' },
@@ -119,6 +119,12 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.fleetInvoices', defaultHidden: true, span: 'half', fleet: true },
   // The newest sessions billed to the fleets: sessions:read too.
   { id: 'chart.fleetChargingSessions', defaultHidden: true, span: 'full', fleet: true },
+  // Finance panels (invoices:read and every site; Payments to Assign payments:read too):
+  // shown by default, below the charts, as before they were layout items.
+  { id: 'chart.financeRevenue', defaultHidden: false, span: 'half' },
+  { id: 'chart.financeOutstandingByAge', defaultHidden: false, span: 'half' },
+  { id: 'chart.financeOverdueInvoices', defaultHidden: false, span: 'half' },
+  { id: 'chart.financePaymentsToAssign', defaultHidden: false, span: 'half' },
 ];
 
 /** The most items a saved layout may hold. */

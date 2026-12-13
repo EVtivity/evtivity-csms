@@ -34,6 +34,7 @@ import { api } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
 import { useAuth } from '@/lib/auth';
 import { useToast } from '@/components/ui/toast';
+import { hasPermission } from '@evtivity/lib/permissions';
 import { PermissionEditor } from '@/components/PermissionEditor';
 import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
@@ -75,10 +76,7 @@ interface CreateApiKeyResponse {
 /** Whether new permissions give a key anything its scope did not (null: every permission). */
 export function widensKeyScope(stored: string[] | null, next: readonly string[]): boolean {
   if (stored == null) return false;
-  return next.some(
-    (p) =>
-      !stored.includes(p) && !(p.endsWith(':read') && stored.includes(`${p.slice(0, -5)}:write`)),
-  );
+  return next.some((p) => !hasPermission([...stored], p));
 }
 
 const EXPIRY_OPTIONS = [

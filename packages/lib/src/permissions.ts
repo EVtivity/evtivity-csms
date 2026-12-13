@@ -3,13 +3,14 @@
 
 /**
  * Permission catalog for the CSMS.
- * Format: `resource:action` where action is `read` or `write`.
- * Write implies read for the same resource.
+ * Format: `resource:action` where action is `read` or `write`, plus `search` for sites
+ * and stations (the names-only picker lookups).
+ * Write implies read for the same resource, and read implies search.
  */
 
 import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from './user-access-scope.js';
 
-export type PermissionAction = 'read' | 'write';
+export type PermissionAction = 'read' | 'write' | 'search';
 
 /** A page permission guards a CSMS page, a settings permission a Settings tab. */
 export type PermissionKind = 'page' | 'settings';
@@ -21,8 +22,11 @@ export interface PermissionGroup {
   kind: PermissionKind;
   /** CSMS locale key of the group label. */
   labelKey: string;
-  /** `<resource>:read` and `<resource>:write`. */
-  permissions: readonly [string, string];
+  /**
+   * `<resource>:read` and `<resource>:write`, preceded by `<resource>:search` for a
+   * resource with a names-only lookup (sites, stations).
+   */
+  permissions: readonly string[];
 }
 
 /** What a caller registers: the permissions follow from the resource. */
@@ -30,14 +34,18 @@ export interface PermissionGroupDefinition {
   resource: string;
   kind: PermissionKind;
   labelKey: string;
+  /** Adds `<resource>:search`: searching the resource's names without reading it. */
+  search?: boolean | undefined;
 }
 
 const BUILT_IN_GROUPS = [
   { resource: 'dashboard', kind: 'page' },
-  { resource: 'stations', kind: 'page' },
+  // stations:search: the names-only station lookup of the pickers, no Stations page.
+  { resource: 'stations', kind: 'page', search: true },
   { resource: 'sims', kind: 'page' },
   { resource: 'paymentTerminals', kind: 'page' },
-  { resource: 'sites', kind: 'page' },
+  // sites:search: the names-only site lookup of the pickers, no Sites page.
+  { resource: 'sites', kind: 'page', search: true },
   { resource: 'sessions', kind: 'page' },
   { resource: 'drivers', kind: 'page' },
   // The RFID card (Tokens) page and its routes: read lists the cards, write adds,
@@ -100,12 +108,14 @@ const BUILT_IN_GROUPS = [
   { resource: 'settings.smartCharging', kind: 'settings' },
   { resource: 'settings.ai', kind: 'settings' },
   { resource: 'settings.conformance', kind: 'settings' },
-] as const satisfies readonly { resource: string; kind: PermissionKind }[];
+] as const satisfies readonly { resource: string; kind: PermissionKind; search?: true }[];
 
 type BuiltInResource = (typeof BUILT_IN_GROUPS)[number]['resource'];
 
+type SearchResource = Extract<(typeof BUILT_IN_GROUPS)[number], { search: true }>['resource'];
+
 /** A built-in permission. Registered permissions are plain strings. */
-export type Permission = `${BuiltInResource}:${PermissionAction}`;
+export type Permission = `${BuiltInResource}:${'read' | 'write'}` | `${SearchResource}:search`;
 
 /** Operator gets operational read/write but no settings, no users:write. */
 const OPERATOR_DEFAULTS: readonly Permission[] = [
@@ -249,9 +259,13 @@ export function withinFleetUserPermissions(permissions: readonly string[]): bool
 /**
  * The permissions a new user of the Finance Manager role starts with: invoices, credit
  * notes, payments and reports, plus reading the sessions, drivers, fleets and fleet
- * billing details an invoice refers to, and the audit log.
+ * billing details an invoice refers to, and the audit log. No site or station read
+ * (owner correction 2026-12-12): `sites:search` and `stations:search` (D28) let its
+ * site and station filters search the names-only lookups, nothing more.
  */
 export const FINANCE_DEFAULTS: readonly Permission[] = [
+  'sites:search',
+  'stations:search',
   'invoices:read',
   'invoices:write',
   'creditNotes:read',
@@ -268,9 +282,9 @@ export const FINANCE_DEFAULTS: readonly Permission[] = [
 ];
 
 /**
- * The most a Finance Manager user may hold (I8). No station, session control, load
- * management, smart charging, tariff, RFID card, fleet card or member, settings, user
- * or role permission.
+ * The most a Finance Manager user may hold (I8). Site and station search only (D28): no
+ * site or station read or write, session control, load management, smart charging,
+ * tariff, RFID card, fleet card or member, settings, user or role permission.
  */
 export const FINANCE_ALLOWED: readonly Permission[] = FINANCE_DEFAULTS;
 
@@ -325,23 +339,61 @@ export function roleCeilings(flags: RoleCeilingFlags): readonly (readonly Permis
 }
 
 /**
+ * The permissions a user acts with under these role ceilings: only those every ceiling
+ * holds, whatever its stored rows hold. The same cut as the API's effective permissions,
+ * for code that reads stored rows without a request (the worker's report schedules).
+ */
+export function withinRoleCeilings(
+  permissions: readonly string[],
+  ceilings: readonly (readonly string[])[],
+): string[] {
+  return permissions.filter((p) => ceilings.every((ceiling) => ceiling.includes(p)));
+}
+
+/**
  * Whether a user under these role ceilings may reach station data: only when every
- * ceiling allows a station permission. The Finance Manager ceiling and the fleet user
- * list hold none, so their users never get a station data report or the NEVI routes,
- * whatever permissions they hold. This is the role ceiling only: the caller's own
- * permissions (`reports:*` and the type's required permissions) still apply.
+ * ceiling allows `stations:read` or `stations:write` (`stations:search` reaches names
+ * only). The Finance Manager ceiling and the fleet user list hold neither, so their users never get a station data report, the NEVI routes or
+ * station side audit history, whatever permissions they hold. This is the role ceiling
+ * only: the caller's own permissions (`reports:*` and the type's required permissions)
+ * still apply.
  */
 export function ceilingsReachStationData(ceilings: readonly (readonly string[])[]): boolean {
-  return ceilings.every((ceiling) => ceiling.some((p) => p.startsWith('stations:')));
+  return ceilings.every((ceiling) =>
+    ceiling.some((p) => p === 'stations:read' || p === 'stations:write'),
+  );
 }
 
 /**
  * Whether a user under these role ceilings may change a site's payment provider or payout
- * settings: only when every ceiling allows a site permission. The Finance Manager ceiling
- * holds none, so it records and assigns payments but never redirects a site's payouts.
+ * settings: only when every ceiling allows `sites:write`. The Finance Manager ceiling
+ * holds no site permission, so it records and assigns payments but never redirects a
+ * site's payouts (review AZ-M2).
  */
 export function ceilingsReachSiteSettings(ceilings: readonly (readonly string[])[]): boolean {
-  return ceilings.every((ceiling) => ceiling.some((p) => p.startsWith('sites:')));
+  return ceilings.every((ceiling) => ceiling.includes('sites:write'));
+}
+
+/**
+ * Whether a user under these role ceilings may change station data or make a station
+ * start charging outside the station routes: only when every ceiling allows
+ * `stations:write`. The Finance Manager ceiling holds no station permission, so it never
+ * starts an ad hoc payment session (review AZ-1) and never changes NEVI station data or
+ * excluded downtime.
+ */
+export function ceilingsReachStationWrites(ceilings: readonly (readonly string[])[]): boolean {
+  return ceilings.every((ceiling) => ceiling.includes('stations:write'));
+}
+
+/**
+ * Whether a user under these role ceilings may change a driver's account: its saved payment
+ * methods and the hold placed on its credit card for a session. Only when every ceiling
+ * allows `drivers:write`. The Finance Manager ceiling holds `drivers:read` only, so it
+ * moves ledger money but never changes or charges a driver's saved credit cards (review
+ * AZ-2). The fleet user list holds no `payments:write`, so its users are unchanged.
+ */
+export function ceilingsReachDriverAccounts(ceilings: readonly (readonly string[])[]): boolean {
+  return ceilings.every((ceiling) => ceiling.includes('drivers:write'));
 }
 
 /**
@@ -369,9 +421,12 @@ export class PermissionCatalog {
   private readonly groupList: PermissionGroup[] = [];
   private readonly known = new Set<string>();
 
-  /** Adds a resource with its read and write permissions. Throws on a duplicate or bad name. */
+  /**
+   * Adds a resource with its read and write permissions (and its search permission when
+   * `search` is set). Throws on a duplicate or bad name.
+   */
   register(definition: PermissionGroupDefinition): void {
-    const { resource, kind, labelKey } = definition;
+    const { resource, kind, labelKey, search } = definition;
     if (!RESOURCE_PATTERN.test(resource)) {
       throw new Error(`Invalid permission resource "${resource}"`);
     }
@@ -382,7 +437,10 @@ export class PermissionCatalog {
     if (this.groupList.some((g) => g.resource === resource)) {
       throw new Error(`Permission resource "${resource}" is already registered`);
     }
-    const permissions = [`${resource}:read`, `${resource}:write`] as const;
+    const permissions =
+      search === true
+        ? [`${resource}:search`, `${resource}:read`, `${resource}:write`]
+        : [`${resource}:read`, `${resource}:write`];
     this.groupList.push({ resource, kind, labelKey, permissions });
     for (const p of permissions) this.known.add(p);
   }
@@ -418,8 +476,13 @@ export class PermissionCatalog {
 /** A catalog holding the built-in permissions. */
 export function createPermissionCatalog(): PermissionCatalog {
   const catalog = new PermissionCatalog();
-  for (const { resource, kind } of BUILT_IN_GROUPS) {
-    catalog.register({ resource, kind, labelKey: `users.permissionGroups.${resource}` });
+  for (const group of BUILT_IN_GROUPS) {
+    catalog.register({
+      resource: group.resource,
+      kind: group.kind,
+      labelKey: `users.permissionGroups.${group.resource}`,
+      search: 'search' in group,
+    });
   }
   return catalog;
 }
@@ -438,6 +501,17 @@ export function hasPermission(userPermissions: string[], required: string): bool
   if (required.endsWith(':read')) {
     const writeVersion = required.replace(':read', ':write');
     if (userPermissions.includes(writeVersion)) return true;
+  }
+
+  // Read (and so write) implies search: `sites:read` passes `sites:search`
+  if (required.endsWith(':search')) {
+    const resource = required.slice(0, -':search'.length);
+    if (
+      userPermissions.includes(`${resource}:read`) ||
+      userPermissions.includes(`${resource}:write`)
+    ) {
+      return true;
+    }
   }
 
   return false;

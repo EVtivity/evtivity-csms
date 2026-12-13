@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { Authorize } from '../../generated/v1_6/types/messages/Authorize.js';
-import type { AuthorizeResponse } from '../../generated/v1_6/types/messages/AuthorizeResponse.js';
+import type { Authorize } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/Authorize';
+import type { AuthorizeResponse } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/AuthorizeResponse';
 import type { AuthorizeTokenInput } from '../../authorization/authorize-context.js';
 import {
   authorizeToken,

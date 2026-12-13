@@ -25,7 +25,8 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   })),
   setPubSub: vi.fn(),
 }));
-vi.mock('@evtivity/ocpp', () => ({ ActionRegistry: {}, ActionRegistry16: {} }));
+vi.mock('@evtivity/ocpp', () => ({}));
+vi.mock('@evtivity/ocpp-protocol', () => ({ ActionRegistry: {}, ActionRegistry16: {} }));
 
 // Past the permission check every handler reads the database: it fails here,
 // so a route that lets the caller through answers 500, never 403.

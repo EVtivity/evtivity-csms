@@ -7,7 +7,7 @@ import {
   loadManagementCreditProfileId,
   loadManagementProfileId,
   profileRateUnit,
-} from '@evtivity/services/load-management-profiles';
+} from '@evtivity/load-rules/load-management-profiles';
 import {
   allocationsAfterStationEvent,
   bootAddsEntry,

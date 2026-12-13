@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LoadAllocationHeader } from '@evtivity/database';
-import { mightEnforceKw, type StoredLimit } from './load-limit-might.js';
-import { type AppliedAllocation } from './load-limit-records.js';
-import { type CountedLimit } from './load-limit-sends.js';
+import { mightEnforceKw, type StoredLimit } from '@evtivity/load-rules/load-limit-might';
+import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
+import { type CountedLimit } from '@evtivity/load-rules/load-limit-sends';
 import type { ServiceLogger } from '@evtivity/lib';
 import { allocationSendEntries } from './load-allocation-entries.js';
 import type {
@@ -12,14 +12,14 @@ import type {
   HierarchyNode,
   StationPowerInfo,
   ChargingRateUnit,
-} from './load-management-model.js';
+} from '@evtivity/load-rules/load-management-model';
 import {
   type CreditLimit,
   prepareAllocationSend,
   stationRates,
   runLimitSend,
 } from './load-management-send.js';
-import { LOAD_MANAGEMENT_CREDIT_RESEND_MS } from './load-management-profiles.js';
+import { LOAD_MANAGEMENT_CREDIT_RESEND_MS } from '@evtivity/load-rules/load-management-profiles';
 
 /**
  * Sends the credit profiles again whose end comes within

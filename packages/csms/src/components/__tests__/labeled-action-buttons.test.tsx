@@ -180,6 +180,23 @@ describe('shared labeled action buttons', () => {
     }
   });
 
+  it('hides the Generate label below sm when phoneCompact, named by the label', () => {
+    render(<GenerateButton label="Rechnung erstellen" onClick={vi.fn()} phoneCompact />);
+    const button = screen.getByRole('button', { name: 'Rechnung erstellen' });
+    expect(button.getAttribute('title')).toBe('Rechnung erstellen');
+    expect(button.querySelector('svg.lucide-file-plus')).not.toBeNull();
+    const label = button.querySelector('span.max-sm\\:sr-only');
+    expect(label?.textContent).toBe('Rechnung erstellen');
+    expect(label?.children).toHaveLength(0);
+  });
+
+  it('keeps the Generate label visible and sets no title unless phoneCompact', () => {
+    render(<GenerateButton label="Generate Report" onClick={vi.fn()} />);
+    const button = screen.getByRole('button', { name: 'Generate Report' });
+    expect(button.getAttribute('title')).toBeNull();
+    expect(button.querySelector('.max-sm\\:sr-only')).toBeNull();
+  });
+
   it('keeps the label visible and sets no title unless compact', () => {
     render(<UploadButton label="Upload Logo" onClick={vi.fn()} />);
     const button = screen.getByRole('button', { name: 'Upload Logo' });

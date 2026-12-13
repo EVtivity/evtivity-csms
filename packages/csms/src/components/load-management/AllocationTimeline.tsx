@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import {
   Table,
@@ -95,9 +95,12 @@ export function AllocationTimeline({
               parts.map((p) => (
                 <TableRow key={`${p.sessionId}-${p.from}`}>
                   <TableCell className="max-w-64 truncate">
-                    <Link className="text-link hover:underline" to={`/sessions/${p.sessionId}`}>
+                    <EntityLink
+                      className="text-link hover:underline"
+                      to={`/sessions/${p.sessionId}`}
+                    >
                       {where(p)}
-                    </Link>
+                    </EntityLink>
                   </TableCell>
                   <TableCell>{formatDateTime(p.from, timezone)}</TableCell>
                   <TableCell>

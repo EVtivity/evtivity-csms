@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { EventPersistence, DomainEvent } from '@evtivity/lib';
-import { maskUrlPasswords } from '@evtivity/lib/secret-config';
+import { maskUrlPasswords } from '@evtivity/ocpp-protocol/secret-config';
 import { db } from './config.js';
 import { domainEvents } from './schema/events.js';
 

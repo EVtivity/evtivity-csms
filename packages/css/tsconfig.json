@@ -4,6 +4,16 @@
     "outDir": "dist",
     "rootDir": "src"
   },
-  "references": [{ "path": "../ocpp" }, { "path": "../v2g-exi" }],
+  "references": [
+    {
+      "path": "../ocpp"
+    },
+    {
+      "path": "../v2g-exi"
+    },
+    {
+      "path": "../ocpp-protocol"
+    }
+  ],
   "include": ["src"]
 }

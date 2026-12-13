@@ -10,7 +10,7 @@ import {
   LOAD_ALLOCATION_NOT_SENT_CAUSES,
   notSentCauseOf,
   type LoadAllocationNotSentCause,
-} from '@evtivity/lib/load-allocation-reasons';
+} from '@evtivity/load-rules/load-allocation-reasons';
 import { zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { paginatedResponse, errorWith } from '../lib/response-schemas.js';

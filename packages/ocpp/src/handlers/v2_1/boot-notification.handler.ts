@@ -3,8 +3,8 @@
 
 import { getDataPlanValues } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { BootNotificationRequest } from '../../generated/v2_1/types/messages/BootNotificationRequest.js';
-import type { BootNotificationResponse } from '../../generated/v2_1/types/messages/BootNotificationResponse.js';
+import type { BootNotificationRequest } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/BootNotificationRequest';
+import type { BootNotificationResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/BootNotificationResponse';
 import { resolveBootStatus } from '../boot-status.js';
 import { refreshSessionDataPlan } from '../../server/session-data-plan.js';
 

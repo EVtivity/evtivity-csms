@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { HeartbeatResponse } from '../../generated/v2_1/types/messages/HeartbeatResponse.js';
+import type { HeartbeatResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/HeartbeatResponse';
 
 export async function handleHeartbeat(ctx: HandlerContext): Promise<Record<string, unknown>> {
   ctx.session.lastHeartbeat = new Date();

@@ -1,12 +1,12 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The customize controls of the Live dashboard. Dragging itself (pointer and
-// keyboard) runs in the E2E dashboard spec: jsdom has no layout to measure.
+// The customize controls of the Live dashboard. Pointer dragging runs in the
+// E2E dashboard spec; the keyboard reorder runs here on stubbed widget boxes.
 
 import { useEffect } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -143,5 +143,83 @@ describe('dashboard customize controls', () => {
       <DashboardCustomizeBar hidden={[]} onShow={vi.fn()} onReset={vi.fn()} isResetting={false} />,
     );
     expect(screen.getByText('dashboard.noHiddenWidgets')).toBeTruthy();
+  });
+
+  it('moves a widget with Move Up and Move Down below md, the drag handle from md', () => {
+    const up = vi.fn();
+    const down = vi.fn();
+    render(
+      <SortableZone ids={['a', 'b']} names={{ a: 'Alpha', b: 'Beta' }} editing onMove={vi.fn()}>
+        <SortableWidget id="a" name="Alpha" editing onHide={vi.fn()} onMoveDown={down}>
+          <p>a</p>
+        </SortableWidget>
+        <SortableWidget id="b" name="Beta" editing onHide={vi.fn()} onMoveUp={up}>
+          <p>b</p>
+        </SortableWidget>
+      </SortableZone>,
+    );
+    // The first widget cannot move up, the last cannot move down.
+    const firstUp = screen.getByRole('button', { name: 'dashboard.moveWidgetUp:Alpha' });
+    expect((firstUp as HTMLButtonElement).disabled).toBe(true);
+    const lastDown = screen.getByRole('button', { name: 'dashboard.moveWidgetDown:Beta' });
+    expect((lastDown as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.moveWidgetDown:Alpha' }));
+    expect(down).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.moveWidgetUp:Beta' }));
+    expect(up).toHaveBeenCalledTimes(1);
+    // Phones get the arrow buttons, wider screens the drag handle.
+    expect(firstUp.closest('.md\\:hidden')).not.toBeNull();
+    const handle = screen.getByRole('button', { name: 'dashboard.moveWidget:Alpha' });
+    expect(handle.className).toContain('hidden');
+    expect(handle.className).toContain('md:inline-flex');
+  });
+
+  it('reorders by keyboard: Space picks up, an arrow moves, Space drops', async () => {
+    // jsdom has no layout: stack the widgets 100 px apart, in document order.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const widget = this.closest('[data-widget]');
+        const all = Array.from(document.querySelectorAll('[data-widget]'));
+        const top = widget == null ? 0 : all.indexOf(widget) * 100;
+        return {
+          x: 0,
+          y: top,
+          top,
+          left: 0,
+          width: 300,
+          height: 90,
+          right: 300,
+          bottom: top + 90,
+          toJSON: () => ({}),
+        };
+      });
+    const onMove = vi.fn();
+    render(
+      <SortableZone ids={['a', 'b']} names={{ a: 'Alpha', b: 'Beta' }} editing onMove={onMove}>
+        {['a', 'b'].map((id) => (
+          <SortableWidget key={id} id={id} name={id} editing onHide={vi.fn()}>
+            <p>{id}</p>
+          </SortableWidget>
+        ))}
+      </SortableZone>,
+    );
+    const handle = screen.getByRole('button', { name: 'dashboard.moveWidget:a' });
+    handle.focus();
+    await act(async () => {
+      fireEvent.keyDown(handle, { code: 'Space', key: ' ' });
+      // The sensor listens for the next keys from the following task on.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? handle, { code: 'ArrowDown', key: 'ArrowDown' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      fireEvent.keyDown(document.activeElement ?? handle, { code: 'Space', key: ' ' });
+      await Promise.resolve();
+    });
+    expect(onMove).toHaveBeenCalledWith('a', 'b');
+    rect.mockRestore();
   });
 });

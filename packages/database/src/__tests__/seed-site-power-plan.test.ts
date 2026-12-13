@@ -6,7 +6,7 @@ import {
   PAD_MOUNT_TRANSFORMER_KVA,
   STEP_DOWN_TRANSFORMER_KVA,
   computeMaxContinuousKw,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import {
   DUAL_PORT_SHARED_AMPS,
   GROUP_MAX_KW,

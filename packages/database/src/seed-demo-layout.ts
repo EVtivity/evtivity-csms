@@ -39,7 +39,7 @@ import { STATION_PASSWORD_HASH_OPTIONS } from '@evtivity/lib';
 import { mapConnectorTypeToCss, NA_DC_SUPPLY, NA_LEVEL_2_SUPPLY } from '@evtivity/lib';
 import { localDateInZone, scheduleOccurrences } from '@evtivity/lib/departure-schedule';
 import { bayToPosition, sameLayoutSettings } from '@evtivity/lib/site-layout';
-import { ENERGY_ASSET_READING_TTL_RANGE } from '@evtivity/lib/energy-supply';
+import { ENERGY_ASSET_READING_TTL_RANGE } from '@evtivity/load-rules/energy-supply';
 import { db } from './config.js';
 import { writeAudit } from './lib/audit.js';
 import {

@@ -11,7 +11,7 @@ import {
   MessageCorrelator,
 } from '../server/message-correlator.js';
 import { createSessionState } from '../server/session-state.js';
-import type { CallResult, CallError } from '../protocol/message-types.js';
+import type { CallResult, CallError } from '@evtivity/ocpp-protocol/protocol/message-types';
 
 const logger = pino({ level: 'silent' });
 

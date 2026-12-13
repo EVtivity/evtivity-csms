@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type postgres from 'postgres';
-import type { EvseSessionInfo } from '@evtivity/services/load-management-model';
+import type { EvseSessionInfo } from '@evtivity/load-rules/load-management-model';
 import { liveSessions, loadLiveSessionNames } from '../lib/load-management-live-sessions.js';
 
 function session(overrides: Partial<EvseSessionInfo>): EvseSessionInfo {

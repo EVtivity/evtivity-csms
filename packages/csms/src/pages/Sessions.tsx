@@ -26,9 +26,12 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUserTimezone } from '@/lib/timezone';
 import { api } from '@/lib/api';
+import { SITE_LOOKUP, useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
+import { useCanReadSource } from '@/navigation/route-access';
 
 interface Site {
   id: string;
@@ -37,6 +40,8 @@ interface Site {
 
 export function Sessions(): React.JSX.Element {
   const { t } = useTranslation();
+  const canPickSites = useCanPickSites();
+  const canPickStations = useCanPickStations();
   const timezone = useUserTimezone();
   // The filters and the search live in the URL (?siteId=, ?stationId=,
   // ?status=, ?costMissing=true, ?search=), so Back, a reload and a shared
@@ -67,11 +72,18 @@ export function Sessions(): React.JSX.Element {
     [setSearchParams],
   );
 
-  // The site name of the Recalculate notice; the site filter reads the same query.
+  // The site name of the Recalculate notice; the site filter reads the same query. A viewer
+  // with `sites:search` only reads it through the site lookup (no `GET /v1/sites/:id`).
+  const canReadSites = useCanReadSource('/sites');
   const { data: selectedSite } = useQuery({
-    queryKey: ['sites', filterSiteId],
-    queryFn: () => api.get<Site>(`/v1/sites/${encodeURIComponent(filterSiteId)}`),
-    enabled: filterSiteId !== '',
+    queryKey: [canReadSites ? 'sites' : 'sites-lookup', filterSiteId],
+    queryFn: () =>
+      api.get<Pick<Site, 'name'>>(
+        canReadSites
+          ? `/v1/sites/${encodeURIComponent(filterSiteId)}`
+          : SITE_LOOKUP.itemPath(filterSiteId),
+      ),
+    enabled: filterSiteId !== '' && canPickSites,
   });
 
   const listSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS);
@@ -86,7 +98,9 @@ export function Sessions(): React.JSX.Element {
   const filterSiteName = filterSiteId !== '' ? selectedSite?.name : undefined;
 
   // A link can open the list already searched (`?search=`).
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: sessions,
     isLoading,
     isError,
@@ -95,21 +109,8 @@ export function Sessions(): React.JSX.Element {
     totalPages,
     setPage,
     search,
-    setSearch: setListSearch,
-  } = usePaginatedQuery<Session>(
-    'sessions',
-    '/v1/sessions',
-    extraParams,
-    searchParams.get('search') ?? '',
-  );
-
-  const setSearch = useCallback(
-    (value: string) => {
-      setListSearch(value);
-      setFilters({ search: value });
-    },
-    [setListSearch, setFilters],
-  );
+    setSearch,
+  } = usePaginatedQuery<Session>('sessions', '/v1/sessions', extraParams, { search: listSearch });
 
   const { visibility, setVisibility } = useColumnVisibility('sessions', SESSIONS_COLUMNS);
 
@@ -122,33 +123,38 @@ export function Sessions(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('sessions.searchPlaceholder')}
             className="w-full"
           />
         );
         const filters = (
           <>
-            <FormField id="field-sites-title" label={t('sites.title')} as="custom">
-              <SiteCombobox
-                aria-label={t('sites.title')}
-                value={filterSiteId}
-                placeholder={t('sessions.allSites')}
-                onChange={(id) => {
-                  setFilters({ siteId: id, stationId: '' });
-                }}
-              />
-            </FormField>
-            <FormField id="field-stations-title" label={t('stations.title')} as="custom">
-              <StationIdCombobox
-                aria-label={t('stations.title')}
-                value={filterStationId}
-                siteId={filterSiteId}
-                placeholder={t('sessions.allStations')}
-                onChange={(id) => {
-                  setFilters({ stationId: id });
-                }}
-              />
-            </FormField>
+            {canPickSites && (
+              <FormField id="field-sites-title" label={t('sites.title')} as="custom">
+                <SiteCombobox
+                  aria-label={t('sites.title')}
+                  value={filterSiteId}
+                  placeholder={t('sessions.allSites')}
+                  onChange={(id) => {
+                    setFilters({ siteId: id, stationId: '' });
+                  }}
+                />
+              </FormField>
+            )}
+            {canPickStations && (
+              <FormField id="field-stations-title" label={t('stations.title')} as="custom">
+                <StationIdCombobox
+                  aria-label={t('stations.title')}
+                  value={filterStationId}
+                  siteId={filterSiteId}
+                  placeholder={t('sessions.allStations')}
+                  onChange={(id) => {
+                    setFilters({ stationId: id });
+                  }}
+                />
+              </FormField>
+            )}
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}

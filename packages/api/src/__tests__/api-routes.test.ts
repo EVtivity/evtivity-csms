@@ -15,23 +15,27 @@ import { pricingRoutes } from '../routes/pricing.js';
 
 const fleetCardsPerm = vi.hoisted(() => ({ granted: true }));
 
-vi.mock('../middleware/rbac.js', () => ({
-  requestHasPermission: (_request: unknown, permission: string) =>
-    Promise.resolve(permission !== 'fleetCards:write' || fleetCardsPerm.granted),
-  authorize:
-    () =>
-    async (
-      request: { jwtVerify: () => Promise<void> },
-      reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
-    ) => {
-      try {
-        await request.jwtVerify();
-      } catch {
-        await reply.status(401).send({ error: 'Unauthorized' });
-      }
-    },
-  invalidatePermissionCache: vi.fn(),
-}));
+vi.mock('../middleware/rbac.js', () => {
+  const mocked = {
+    requestHasPermission: (_request: unknown, permission: string) =>
+      Promise.resolve(permission !== 'fleetCards:write' || fleetCardsPerm.granted),
+    authorize:
+      () =>
+      async (
+        request: { jwtVerify: () => Promise<void> },
+        reply: { status: (code: number) => { send: (body: unknown) => Promise<void> } },
+      ) => {
+        try {
+          await request.jwtVerify();
+        } catch {
+          await reply.status(401).send({ error: 'Unauthorized' });
+        }
+      },
+    invalidatePermissionCache: vi.fn(),
+  };
+  // A station action behind a read permission: the same guard in these route tests.
+  return { ...mocked, authorizeStationWrite: mocked.authorize };
+});
 
 const VALID_STATION_ID = 'sta_000000000001';
 const VALID_SESSION_ID = 'ses_000000000001';

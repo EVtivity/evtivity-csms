@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { currentLoadManagementFence } from '@evtivity/database/src/lib/load-management-fence.js';
 import { carPanelPhases, PHASE_VOLTAGE_V, PHASES } from './station-physics.js';
 import { SITE_ID } from './site-model.js';

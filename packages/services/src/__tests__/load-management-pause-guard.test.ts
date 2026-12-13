@@ -66,19 +66,19 @@ describe('pause records (issue 76 guard)', () => {
     );
     const reads = JSON.parse(out) as string[];
     expect(reads.map((r) => r.split(' ')[0])).toEqual([
-      'packages/services/src/load-management-rules.ts#pauseMayLift',
+      'packages/load-rules/src/load-management-rules.ts#pauseMayLift',
     ]);
   });
 
   it('builds a pause record only in the pause decision and the record parser', () => {
     // A pause record is the only object with a `pausedAtMs` key.
     expect(filesMatching(/\bpausedAtMs\s*:/)).toEqual([
-      'packages/services/src/load-limit-records.ts',
-      'packages/services/src/load-management-rules.ts',
+      'packages/load-rules/src/load-limit-records.ts',
+      'packages/load-rules/src/load-management-rules.ts',
     ]);
     // Its hold is set only where a new pause is stamped.
     const rules = readFileSync(
-      join(ROOT, 'packages/services/src/load-management-rules.ts'),
+      join(ROOT, 'packages/load-rules/src/load-management-rules.ts'),
       'utf8',
     );
     expect(rules.match(/\bheld: inForce\(/g)?.length).toBe(1);
@@ -97,7 +97,7 @@ describe('pause records (issue 76 guard)', () => {
   it('removes pause records outside the cycle only on a boot, in the state module', () => {
     expect(filesMatching(/\['pauses'\]/)).toEqual([
       'packages/database/src/lib/load-management-state.ts',
-      'packages/services/src/load-limit-records.ts',
+      'packages/load-rules/src/load-limit-records.ts',
     ]);
   });
 });

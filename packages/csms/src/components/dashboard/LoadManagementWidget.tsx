@@ -5,7 +5,8 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { StationLimitIssue } from '@evtivity/lib/station-limit-status';
+import { EntityLink } from '@/components/entity-link';
+import type { StationLimitIssue } from '@evtivity/load-rules/station-limit-status';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState, ErrorState } from '@/components/ui/content-state';
@@ -262,12 +263,12 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
       data-tone={tone}
     >
       <div className="flex items-start justify-between gap-2">
-        <Link
+        <EntityLink
           to={loadManagementPath(site.siteId)}
           className="min-w-0 font-medium text-link wrap-anywhere hover:underline"
         >
           {site.siteName}
-        </Link>
+        </EntityLink>
         <Badge variant={STATION_LIMIT_TONE_VARIANT[tone]} className="shrink-0 normal-case">
           {pill}
         </Badge>
@@ -337,12 +338,12 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
                       )}
                       aria-hidden="true"
                     />
-                    <Link
+                    <EntityLink
                       to={loadManagementPath(site.siteId, station.id)}
                       className="shrink-0 font-medium text-link hover:underline"
                     >
                       {station.stationId}
-                    </Link>
+                    </EntityLink>
                     {first != null && (
                       <span className="min-w-0 truncate text-muted-foreground">
                         {stationLimitStatusLabel(t, first)}
@@ -354,7 +355,8 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
             </ul>
           )}
           {moreIssues > 0 && (
-            <Link
+            <EntityLink
+              fallback={null}
               to={loadManagementPath(site.siteId)}
               className="text-sm text-link hover:underline"
             >
@@ -362,7 +364,7 @@ function SiteCard({ site }: { site: DashboardLoadManagementSite }): React.JSX.El
                 count: moreIssues,
                 more: formatNumber(moreIssues, 0),
               })}
-            </Link>
+            </EntityLink>
           )}
         </>
       )}
@@ -435,31 +437,32 @@ function NeedsAction({ data }: { data: DashboardLoadManagement }): React.JSX.Ele
                       data-testid={`dashboard-lm-red-${station.stationId}`}
                     >
                       <TableCell>
-                        <Link
+                        <EntityLink
                           to={loadManagementPath(station.siteId, station.id)}
                           className="font-medium text-link hover:underline"
                         >
                           {station.stationId}
-                        </Link>
+                        </EntityLink>
                       </TableCell>
                       <TableCell>
-                        <Link
+                        <EntityLink
                           to={loadManagementPath(station.siteId)}
                           className="hover:underline wrap-anywhere"
                         >
                           {station.siteName}
-                        </Link>
+                        </EntityLink>
                       </TableCell>
                       <TableCell className="min-w-48">
                         {first != null && stationLimitStatusSummary(t, first)}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Link
+                        <EntityLink
+                          fallback={null}
                           to={`/stations/${encodeURIComponent(station.id)}`}
                           className="whitespace-nowrap text-link hover:underline"
                         >
                           {t('dashboard.loadManagement.openStation')}
-                        </Link>
+                        </EntityLink>
                       </TableCell>
                     </TableRow>
                   );

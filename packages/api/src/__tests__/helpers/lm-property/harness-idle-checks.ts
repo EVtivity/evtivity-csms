@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { SiteAllocation } from '@evtivity/services/load-management-site-allocation';
-import type { StationPowerInfo } from '@evtivity/services/load-management-model';
+import type { StationPowerInfo } from '@evtivity/load-rules/load-management-model';
 import { type Harness } from './harness.js';
 
 // R5 and R10: nothing idle holds current and a paused session takes no share. On
@@ -11,6 +11,7 @@ import { type Harness } from './harness.js';
 // TxProfile and its connector default, and a station whose every session is paused
 // 0 as its station limit.
 
+// Floating point slack, kept apart from the rules: the harness checks them, it does not share them.
 const EPSILON_KW = 1e-6;
 
 export function checkIdleEvses(

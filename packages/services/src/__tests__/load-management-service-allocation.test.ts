@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { computeMaxContinuousKw } from '@evtivity/lib/load-allocation';
+import { computeMaxContinuousKw } from '@evtivity/load-rules/load-allocation';
 import {
   acSessionKwAt,
   computeEqualShareAllocation,
@@ -12,20 +12,23 @@ import {
   siteEvseLimits,
   stationDemandLimitKw,
   summarizeSiteCapacity,
-} from '../load-management-rules.js';
+} from '@evtivity/load-rules/load-management-rules';
 import {
   stationMaxPowerKw,
   stationConnectedKw,
   stationConnectedParts,
 } from '../load-management-site-status.js';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
-import { limitInUnit } from '../load-management-profiles.js';
-import { chargingRateUnitFor, supportedRateUnits } from '../load-management-rate-units.js';
+import { limitInUnit } from '@evtivity/load-rules/load-management-profiles';
+import {
+  chargingRateUnitFor,
+  supportedRateUnits,
+} from '@evtivity/load-rules/load-management-rate-units';
 import {
   type HierarchyNode,
   type StationPowerInfo,
   type AllocationResult,
-} from '../load-management-model.js';
+} from '@evtivity/load-rules/load-management-model';
 import {
   makeSession,
   makeStation,

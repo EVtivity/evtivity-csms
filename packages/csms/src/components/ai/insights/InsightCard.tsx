@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { MessageSquare, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import {
   INSIGHT_FEEDBACK_REASON_MAX_LENGTH,
@@ -333,13 +333,14 @@ export function InsightCard({
                   since: formatDateTime(stationOffline.since, timezone),
                 })}
               </p>
-              <Link
+              <EntityLink
+                fallback={null}
                 to={`/stations/${insight.stationId}?tab=security`}
                 className="text-link hover:underline text-sm"
                 data-testid="ai-insight-connection-history"
               >
                 {t('aiInsights.stationOffline.connectionHistory')}
-              </Link>
+              </EntityLink>
             </div>
           )}
           {concurrent != null && (
@@ -354,13 +355,14 @@ export function InsightCard({
                       : t('common.na'),
                 })}
               </p>
-              <Link
+              <EntityLink
+                fallback={null}
                 to={`/sessions/${concurrent.sessionId}`}
                 className="text-link hover:underline text-sm"
                 data-testid="ai-insight-concurrent-session-link"
               >
                 {t('aiInsights.concurrentSession.viewSession')}
-              </Link>
+              </EntityLink>
             </div>
           )}
           {steps.length > 0 && (

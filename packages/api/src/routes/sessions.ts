@@ -51,7 +51,7 @@ import { pendingOperationSchema, providerRefundsSchema } from '../lib/payment-pr
 import { activePaymentProvider } from '../lib/payments.js';
 import { NO_PAYMENT_REASONS, noPaymentReason } from '../lib/session-no-payment-reason.js';
 import type { JwtPayload } from '../plugins/auth.js';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { requestSessionEnd } from '../lib/session-end.js';
 import {
@@ -629,13 +629,21 @@ export function sessionRoutes(app: FastifyInstance): void {
       if (search) {
         // The search text is literal: % and _ are not wildcards.
         const pattern = containsPattern(search);
+        // The list never shows the driver's email: it is searched only for a caller
+        // who may read drivers, else the search reveals it one character at a time
+        // (review PP-L2 of beta.2).
+        const searchEmail = await requestHasPermission(request, 'drivers:read');
         conditions.push(
           or(
             ilike(chargingSessions.id, pattern),
             ilike(chargingSessions.transactionId, pattern),
             ilike(chargingStations.stationId, pattern),
+            ilike(sites.name, pattern),
             ilike(drivers.firstName, pattern),
             ilike(drivers.lastName, pattern),
+            // The full name as the list shows it ("Morgan Lee").
+            sql`concat_ws(' ', ${drivers.firstName}, ${drivers.lastName}) ILIKE ${pattern}`,
+            ...(searchEmail ? [ilike(drivers.email, pattern)] : []),
             ilike(chargingSessions.vehicleIdValue, pattern),
             // A MAC address typed with separators matches its stored form.
             ...(normalizeMacAddress(search) != null
@@ -676,6 +684,7 @@ export function sessionRoutes(app: FastifyInstance): void {
       if (search) {
         countQuery = countQuery
           .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
+          .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id));
       }
       const pageQuery = db

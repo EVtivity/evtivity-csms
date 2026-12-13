@@ -128,6 +128,7 @@ export function SiteDetail(): React.JSX.Element {
   const [activeTab, setActiveTab] = useTab('details', 'tab', SITE_TAB_CLEARS);
   const { t } = useTranslation();
   const canReadAudit = useHasPermission('audit:read');
+  const canReadSessions = useHasPermission('sessions:read');
   const canReadMaintenance = useHasPermission('maintenance:read');
   // The AI tab follows the card's own gates: usage readers, or users with
   // every site and sites:write who edit the budget and the insights switch.
@@ -291,7 +292,7 @@ export function SiteDetail(): React.JSX.Element {
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
           <TabsTrigger value="metrics">{t('sites.metrics')}</TabsTrigger>
-          <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>
+          {canReadSessions && <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>}
           <TabsTrigger value="stations">{t('nav.stations')}</TabsTrigger>
           <TabsTrigger value="layout">{t('sites.layout')}</TabsTrigger>
           <TabsTrigger value="load-management">{t('sites.loadManagement')}</TabsTrigger>
@@ -369,69 +370,71 @@ export function SiteDetail(): React.JSX.Element {
           <EntityMetricsTab kind="site" id={id ?? ''} />
         </TabsContent>
 
-        <TabsContent value="sessions">
-          <TabPanel
-            title={t('sessions.title')}
-            actions={
-              <>
-                <ListFilterBar
-                  layout="inline"
-                  filters={
-                    <>
-                      <StationIdCombobox
-                        aria-label={t('common.filterByStation')}
-                        value={sessionsStationId}
-                        siteId={id}
-                        placeholder={t('sessions.allStations')}
-                        onChange={(stationId) => {
-                          setSessionsStationId(stationId);
-                          setSessionsPage(1);
-                        }}
-                        className="sm:w-56"
-                      />
-                      <Select
-                        aria-label={t('common.filterByStatus')}
-                        value={sessionsStatus}
-                        onChange={(e) => {
-                          setSessionsStatus(e.target.value);
-                          setSessionsPage(1);
-                        }}
-                        className="sm:w-44"
-                      >
-                        <option value="">{t('sessions.allStatuses')}</option>
-                        <option value="active">{t('status.active')}</option>
-                        <option value="idling">{t('status.idle')}</option>
-                        <option value="completed">{t('status.completed')}</option>
-                        <option value="faulted">{t('status.faulted')}</option>
-                      </Select>
-                    </>
-                  }
-                  activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
-                />
-              </>
-            }
-          >
-            <SessionsTable
-              sessions={sessionsData}
-              page={sessionsPage}
-              totalPages={sessionsTotalPages}
-              onPageChange={setSessionsPage}
-              timezone={site.timezone}
-              hideSiteName
-              isLoading={sessionsLoading}
-              isError={sessionsError}
-              onRetry={() => {
-                void refetchSessions();
-              }}
-              sort={sessionsSort}
-            />
-            <Pagination
-              page={sessionsPage}
-              totalPages={sessionsTotalPages}
-              onPageChange={setSessionsPage}
-            />
-          </TabPanel>
-        </TabsContent>
+        {canReadSessions && (
+          <TabsContent value="sessions">
+            <TabPanel
+              title={t('sessions.title')}
+              actions={
+                <>
+                  <ListFilterBar
+                    layout="inline"
+                    filters={
+                      <>
+                        <StationIdCombobox
+                          aria-label={t('common.filterByStation')}
+                          value={sessionsStationId}
+                          siteId={id}
+                          placeholder={t('sessions.allStations')}
+                          onChange={(stationId) => {
+                            setSessionsStationId(stationId);
+                            setSessionsPage(1);
+                          }}
+                          className="sm:w-56"
+                        />
+                        <Select
+                          aria-label={t('common.filterByStatus')}
+                          value={sessionsStatus}
+                          onChange={(e) => {
+                            setSessionsStatus(e.target.value);
+                            setSessionsPage(1);
+                          }}
+                          className="sm:w-44"
+                        >
+                          <option value="">{t('sessions.allStatuses')}</option>
+                          <option value="active">{t('status.active')}</option>
+                          <option value="idling">{t('status.idle')}</option>
+                          <option value="completed">{t('status.completed')}</option>
+                          <option value="faulted">{t('status.faulted')}</option>
+                        </Select>
+                      </>
+                    }
+                    activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
+                  />
+                </>
+              }
+            >
+              <SessionsTable
+                sessions={sessionsData}
+                page={sessionsPage}
+                totalPages={sessionsTotalPages}
+                onPageChange={setSessionsPage}
+                timezone={site.timezone}
+                hideSiteName
+                isLoading={sessionsLoading}
+                isError={sessionsError}
+                onRetry={() => {
+                  void refetchSessions();
+                }}
+                sort={sessionsSort}
+              />
+              <Pagination
+                page={sessionsPage}
+                totalPages={sessionsTotalPages}
+                onPageChange={setSessionsPage}
+              />
+            </TabPanel>
+          </TabsContent>
+        )}
 
         <TabsContent value="layout">
           <SiteLayout siteId={id ?? ''} />

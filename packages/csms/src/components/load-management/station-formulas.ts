@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import type { ContinuousLoadSource } from '@evtivity/lib/load-allocation';
+import type { ContinuousLoadSource } from '@evtivity/load-rules/load-allocation';
 import { withUnit, type FormulaText } from './formula-text';
 import { kw } from './infrastructure-formulas';
 import type { StationPath } from './infrastructure-detail-tree';

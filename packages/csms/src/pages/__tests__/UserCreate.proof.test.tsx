@@ -17,7 +17,16 @@ const { getMock, postMock, startAuthenticationMock, state } = vi.hoisted(() => (
   state: { proofKinds: ['passkey'] as string[] },
 }));
 
-vi.mock('@/lib/auth', () => ({ useHasAllSiteAccess: () => true }));
+vi.mock('@/lib/auth', () => ({
+  useHasAllSiteAccess: () => true,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['sites:read', 'fleets:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
+}));
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({

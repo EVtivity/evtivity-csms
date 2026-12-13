@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import {
   LOAD_ALLOCATION_NOT_SENT_CAUSES,
   LOAD_ALLOCATION_REASONS,
-} from '@evtivity/lib/load-allocation-reasons';
+} from '@evtivity/load-rules/load-allocation-reasons';
 
 const release = readFileSync(
   join(import.meta.dirname, '..', 'migrations', '0492_release_0_1_53.sql'),

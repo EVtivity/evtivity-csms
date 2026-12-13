@@ -14,7 +14,8 @@
 import type { VehicleBodyType } from './vehicle-appearance.js';
 import { stationChargingKind, type ConnectorPowerInput } from './connector-power.js';
 import type { ChargingKind } from './station-data-plan.js';
-import type { TransformerKind } from './load-allocation.js';
+import type { TransformerKind } from '@evtivity/load-rules/load-allocation';
+import type { EnergyAssetType } from '@evtivity/load-rules/energy-supply';
 import { DEFAULT_VEHICLE_BODY_TYPE } from './vehicle-appearance.js';
 
 /** Columns of the grid a new station is placed on. */
@@ -322,8 +323,6 @@ export interface SiteLayoutSettings extends SiteLayoutGrid {
 }
 
 /** The kinds of energy asset a layout shows. */
-export const ENERGY_ASSET_TYPES = ['battery', 'solar'] as const;
-export type EnergyAssetType = (typeof ENERGY_ASSET_TYPES)[number];
 
 /**
  * A transformer of the site as the layout labels it: its `transformers` row

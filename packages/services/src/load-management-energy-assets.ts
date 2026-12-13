@@ -9,7 +9,7 @@ import {
   energyAssetReadings,
   sites,
 } from '@evtivity/database';
-import type { SimulatedBatteryDispatch } from '@evtivity/lib';
+import type { ServiceLogger, SimulatedBatteryDispatch } from '@evtivity/lib';
 import {
   circuitConductorPhases,
   conductorFactor,
@@ -25,9 +25,20 @@ import type {
   EnergyAssetReadingRow,
   HierarchyNode,
   StationPowerInfo,
-  SiteHierarchyOptions,
   EnergyAssetNodeSupply,
-} from './load-management-model.js';
+} from '@evtivity/load-rules/load-management-model';
+
+export interface SiteHierarchyOptions {
+  /** The time the supply readings are judged at (freshness). Default: now. */
+  nowMs?: number;
+  log?: ServiceLogger;
+  /**
+   * Whether this process computes readings for `simulated` telemetry
+   * (ENERGY_ASSETS_ALLOW_SIMULATED, owner decision D13). Default: false, so a
+   * simulated asset has no reading.
+   */
+  allowSimulatedEnergyAssets?: boolean;
+}
 
 const logger = createLogger('load-management');
 

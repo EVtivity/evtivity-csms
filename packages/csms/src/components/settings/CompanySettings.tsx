@@ -26,7 +26,7 @@ import {
   isDistanceUnit,
   type DistanceUnit,
 } from '@evtivity/lib/driver-defaults';
-import { toIso3166Alpha2 } from '@evtivity/lib/country';
+import { toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { isUiLanguage } from '@evtivity/lib/languages';
 import { DEFAULT_WEEK_START, isWeekStart, type WeekStart } from '@evtivity/lib/report-period';
 import { SaveButton } from '@/components/save-button';

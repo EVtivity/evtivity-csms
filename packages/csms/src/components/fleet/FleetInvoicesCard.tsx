@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle, Download, FileMinus, Mail } from 'lucide-react';
@@ -36,7 +36,9 @@ import { formatCents, formatNumber } from '@/lib/formatting';
 import { formatPeriodMonth, previousMonth } from '@/lib/fleet-invoice';
 import { sessionLabel } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { EntityLink } from '@/components/entity-link';
 import { BillToButton } from '@/components/bill-to-button';
+import { GenerateButton } from '@/components/generate-button';
 import { useBillingRecipientMove } from './use-billing-recipient-move';
 import { FleetMemberInvoices } from './FleetMemberInvoices';
 import type { FleetMemberPreview } from './FleetMemberInvoices';
@@ -144,11 +146,11 @@ function kwh(energyWh: number): string {
 }
 
 /**
- * The account invoices on demand: the unbilled preview with Generate (and, for
- * a fleet that invoices each driver, the member invoices), and the fleet's
- * invoices.
+ * The Unbilled Sessions card of the fleet Billing tab: the unbilled preview of a month with
+ * Generate and, for a fleet that invoices each driver, the member invoices. Hidden without
+ * invoices:read.
  */
-export function FleetInvoicesCard({
+export function FleetUnbilledSessionsCard({
   fleetId,
   recipient = 'fleet',
 }: {
@@ -157,12 +159,14 @@ export function FleetInvoicesCard({
 }): React.JSX.Element | null {
   const canRead = useHasPermission('invoices:read');
   if (!canRead) return null;
-  return (
-    <>
-      <FleetUnbilledCard fleetId={fleetId} recipient={recipient} />
-      <FleetInvoiceList fleetId={fleetId} />
-    </>
-  );
+  return <FleetUnbilledCard fleetId={fleetId} recipient={recipient} />;
+}
+
+/** The fleet's invoices and credit notes (the Invoices sub-tab). Hidden without invoices:read. */
+export function FleetInvoiceListCard({ fleetId }: { fleetId: string }): React.JSX.Element | null {
+  const canRead = useHasPermission('invoices:read');
+  if (!canRead) return null;
+  return <FleetInvoiceList fleetId={fleetId} />;
 }
 
 function FleetUnbilledCard({
@@ -230,29 +234,32 @@ function FleetUnbilledCard({
       description={t('fleets.invoices.unbilledDescription')}
       bodyClassName="space-y-4 text-sm"
       actions={
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="flex w-full items-end gap-2 sm:w-auto">
           <FormField
             id="fleet-invoice-period"
             label={t('fleets.invoices.period')}
             as="custom"
             compact
+            className="min-w-0 flex-1 sm:flex-none"
           >
             <MonthPicker
               id="fleet-invoice-period"
               value={period}
               latest={previousMonth()}
               onChange={setPeriod}
+              className="w-full sm:w-48"
             />
           </FormField>
           {canWrite && (
-            <Button
+            <GenerateButton
+              label={t('fleets.invoices.generate')}
               disabled={!canGenerate || generate.isPending}
               onClick={() => {
                 setConfirmOpen(true);
               }}
-            >
-              {t('fleets.invoices.generate')}
-            </Button>
+              phoneCompact
+              className="shrink-0"
+            />
           )}
         </div>
       }
@@ -272,12 +279,12 @@ function FleetUnbilledCard({
               {t('fleets.invoices.existingInvoice', {
                 number: data.existingInvoice.invoiceNumber,
               })}{' '}
-              <Link
+              <EntityLink
                 to={`/invoices/${data.existingInvoice.id}`}
                 className="text-link hover:underline"
               >
                 {data.existingInvoice.invoiceNumber}
-              </Link>
+              </EntityLink>
             </p>
           )}
           <DescriptionList layout="grid" className="grid-cols-2 sm:grid-cols-5 md:grid-cols-5">
@@ -361,14 +368,14 @@ function FleetUnbilledCard({
                               t('invoices.unknownDriver')
                             )
                           ) : driver.driverId != null ? (
-                            <Link
+                            <EntityLink
                               to={`/drivers/${driver.driverId}`}
                               className="text-link hover:underline"
                             >
                               {driver.driverName !== ''
                                 ? driver.driverName
                                 : t('invoices.unknownDriver')}
-                            </Link>
+                            </EntityLink>
                           ) : driver.fleetCards === true ? (
                             t('invoices.fleetCards')
                           ) : (
@@ -435,7 +442,7 @@ function FleetUnbilledCard({
                         timezone,
                       )
                     ) : (
-                      <Link
+                      <EntityLink
                         to={`/sessions/${session.sessionId}`}
                         className="text-link hover:underline"
                       >
@@ -444,7 +451,7 @@ function FleetUnbilledCard({
                           { stationOcppId: session.stationName, startedAt: session.endedAt },
                           timezone,
                         )}
-                      </Link>
+                      </EntityLink>
                     )}
                     {' · '}
                     {session.driverName !== '' ? session.driverName : t('invoices.unknownDriver')}
@@ -642,9 +649,12 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                   return (
                     <TableRow key={row.id} data-testid={`fleet-invoice-row-${row.id}`}>
                       <TableCell className="font-medium">
-                        <Link to={`/invoices/${row.id}`} className="text-link hover:underline">
+                        <EntityLink
+                          to={`/invoices/${row.id}`}
+                          className="text-link hover:underline"
+                        >
                           {row.invoiceNumber}
-                        </Link>
+                        </EntityLink>
                         {isCreditNote && (
                           <Badge variant="outline" className="ml-2">
                             {t('invoices.kinds.credit_note')}
@@ -654,12 +664,12 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                       <TableCell>{formatPeriodMonth(row.periodStart, i18n.language)}</TableCell>
                       <TableCell>
                         {row.memberBilled === true && row.driverId != null ? (
-                          <Link
+                          <EntityLink
                             to={`/drivers/${row.driverId}`}
                             className="text-link hover:underline"
                           >
                             {row.driverName ?? t('invoices.unknownDriver')}
-                          </Link>
+                          </EntityLink>
                         ) : (
                           t('fleets.invoices.recipientFleet')
                         )}

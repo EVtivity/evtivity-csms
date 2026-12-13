@@ -4,10 +4,22 @@
 // The station picker takes an id for its Label and marks a form error.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 import { cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 const get = vi.hoisted(() => vi.fn());
@@ -15,6 +27,11 @@ vi.mock('@/lib/api', () => ({ api: { get } }));
 
 import { StationCombobox } from '@/components/station-combobox';
 import { Label } from '@/components/ui/label';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+import { useAuth } from '@/lib/auth';
+
+// Every list permission, so the shared pickers render (they check the source list).
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 // jsdom has no layout: the highlighted result scrolls into view through this stub.
 Element.prototype.scrollIntoView = vi.fn();

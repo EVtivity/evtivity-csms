@@ -14,6 +14,7 @@ import { authorize } from '../middleware/rbac.js';
 import { isAllSiteUser } from '../lib/site-access.js';
 import { logTimeRangeQuery, parseLogTimeRange } from '../lib/date-range.js';
 import { workerLogListSort } from '../lib/sorts/worker-log-list-sort.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 // The route stays hidden from site-restricted users: operator-wide logs need
 // access to every site, so they get the same 404 as a route that does not
@@ -86,7 +87,7 @@ export function workerLogRoutes(app: FastifyInstance): void {
       }
 
       if (search) {
-        const pattern = `%${search}%`;
+        const pattern = containsPattern(search);
         conditions.push(ilike(workerJobLogs.jobName, pattern));
       }
 

@@ -18,6 +18,7 @@ import { createApiKey, listApiKeys, revokeApiKey } from '../services/api-key.ser
 import {
   financeRolePermissionsOutside,
   fleetUserPermissionsOutside,
+  hasPermission,
   permissionCatalog,
 } from '@evtivity/lib';
 import { isFinanceUser, isFleetUser } from '../lib/fleet-scope.js';
@@ -125,10 +126,9 @@ const PROOF_ERROR_CODES = [
   ERROR_CODES.WEBAUTHN_VERIFICATION_FAILED,
 ];
 
-/** Whether a scope grants a permission: the permission itself, or write for a read. */
+/** Whether a scope grants a permission: itself, write for a read, read or write for a search. */
 function scopeCovers(scope: readonly string[], permission: string): boolean {
-  if (scope.includes(permission)) return true;
-  return permission.endsWith(':read') && scope.includes(`${permission.slice(0, -5)}:write`);
+  return hasPermission([...scope], permission);
 }
 
 /** Whether new permissions give a key anything its stored scope did not (null: every permission). */

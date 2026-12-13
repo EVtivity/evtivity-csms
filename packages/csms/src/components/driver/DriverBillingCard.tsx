@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -31,9 +31,9 @@ export interface DriverBillingCardProps {
 function FleetLink({ fleet, none }: { fleet: FleetRef | null; none: string }): React.JSX.Element {
   if (fleet == null) return <span className="text-muted-foreground">{none}</span>;
   return (
-    <Link to={`/fleets/${fleet.id}`} className="text-link hover:underline">
+    <EntityLink to={`/fleets/${fleet.id}`} className="text-link hover:underline">
       {fleet.name}
-    </Link>
+    </EntityLink>
   );
 }
 

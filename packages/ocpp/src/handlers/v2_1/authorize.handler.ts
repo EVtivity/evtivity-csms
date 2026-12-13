@@ -3,8 +3,8 @@
 
 import { buildStationAuthorizeTariff, client } from '@evtivity/database';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { AuthorizeRequest } from '../../generated/v2_1/types/messages/AuthorizeRequest.js';
-import type { AuthorizeResponse } from '../../generated/v2_1/types/messages/AuthorizeResponse.js';
+import type { AuthorizeRequest } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/AuthorizeRequest';
+import type { AuthorizeResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/AuthorizeResponse';
 import type { Logger } from '@evtivity/lib';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
 import { vehicleIdFromTypedToken } from '@evtivity/lib/vehicle-id';

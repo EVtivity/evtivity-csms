@@ -3,11 +3,11 @@
 
 import { and, eq, gte, inArray } from 'drizzle-orm';
 import type postgres from 'postgres';
-import { isLoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
+import { isLoadAllocationReason } from '@evtivity/load-rules/load-allocation-reasons';
 import type {
   LoadAllocationNotSentCause,
   LoadAllocationReason,
-} from '@evtivity/lib/load-allocation-reasons';
+} from '@evtivity/load-rules/load-allocation-reasons';
 import { db } from '../config.js';
 import { loadAllocationEntries, loadAllocationLog } from '../schema/load-management.js';
 import { siteLoadManagement } from '../schema/load-management.js';

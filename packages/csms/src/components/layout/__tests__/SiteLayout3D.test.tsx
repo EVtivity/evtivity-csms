@@ -78,12 +78,16 @@ vi.mock('@/lib/api', () => ({
   api: { get: getMock, put: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => permissions.has(permission),
-  // The live OCPP window reads the user's time zone.
-  useAuth: (select: (state: { user: { timezone: string } }) => unknown) =>
-    select({ user: { timezone: 'UTC' } }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => permissions.has(permission),
+    // The live OCPP window reads the user's time zone.
+    useAuth: (select: (state: { user: { timezone: string } }) => unknown) =>
+      select({ user: { timezone: 'UTC' } }),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 // WebGL does not exist in jsdom: the scene is a stub that records what it is given.
 vi.mock('../site-layout-scene', () => ({
@@ -552,6 +556,7 @@ describe('SiteLayout3D', () => {
   });
 
   it('opens the popup with the station details on a click', () => {
+    permissions.add('stations:read');
     renderView([
       station({
         status: 'faulted',
@@ -1090,6 +1095,7 @@ describe('SiteLayout3D', () => {
   });
 
   it('marks a station with an open AI insight with a link to it, never while replaying', () => {
+    permissions.add('aiInsights:read');
     const insights = new Map([
       ['sta_1', [{ id: 'ins_1', headline: 'CS-1 keeps faulting', path: '/ai/insights/ins_1' }]],
     ]);
@@ -1284,6 +1290,9 @@ describe('SiteLayout3D', () => {
     });
 
   it('floats the driver avatar over a charging car and opens the session popup', () => {
+    permissions.add('stations:read');
+    permissions.add('sessions:read');
+    permissions.add('drivers:read');
     renderView([
       chargingStation({
         id: 'ses_1',
@@ -1347,6 +1356,8 @@ describe('SiteLayout3D', () => {
   });
 
   it('shows a session without the driver when drivers may not be read', () => {
+    permissions.add('stations:read');
+    permissions.add('sessions:read');
     renderView([
       chargingStation({
         id: 'ses_1',
@@ -2039,6 +2050,7 @@ describe('SiteLayout3D stations with units', () => {
   });
 
   it('opens the popup of a unit with only its EVSEs and links to the station', () => {
+    permissions.add('stations:read');
     renderView([em4()]);
     act(() => {
       scene.callbacks?.onPick('sta_em4#u2');

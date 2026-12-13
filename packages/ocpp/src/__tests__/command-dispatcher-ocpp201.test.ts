@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import pino from 'pino';
 import { CommandDispatcher } from '../server/command-dispatcher.js';
 import { Ocpp201CommandError } from '../server/ocpp201/to-ocpp201.js';
-import { ActionRegistry as Registry201 } from '../generated/v2_0_1/registry.js';
+import { ActionRegistry as Registry201 } from '@evtivity/ocpp-protocol/generated/v2_0_1/registry';
 
 const logger = pino({ level: 'silent' });
 

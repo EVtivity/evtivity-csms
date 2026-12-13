@@ -130,7 +130,10 @@ describe('AI Insights Scope card', () => {
     wrap(<AiInsightsScopeCard canWrite opsOff={false} />);
     const search = await screen.findByLabelText('settings.aiInsightsScope.search');
     fireEvent.change(search, { target: { value: 'bet' } });
-    expect(screen.queryByTestId('ai-scope-site-sit_a')).toBeNull();
+    // The shared search field searches once typing pauses.
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-scope-site-sit_a')).toBeNull();
+    });
     expect(screen.getByTestId('ai-scope-site-sit_b')).toBeTruthy();
   });
 

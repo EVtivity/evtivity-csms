@@ -34,6 +34,7 @@ import { authorize } from '../middleware/rbac.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
 import { ocpiPartnerListSort } from '../lib/sorts/ocpi-partner-list-sort.js';
 import { ocpiSyncLogListSort } from '../lib/sorts/ocpi-sync-log-list-sort.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 const approvedRolesField = z
   .array(z.enum(OCPI_ROLE_NAMES))
@@ -288,7 +289,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
       const conditions = [];
       if (search != null && search !== '') {
         conditions.push(
-          sql`(${ocpiPartners.name} ILIKE ${'%' + search + '%'} OR ${ocpiPartners.countryCode} ILIKE ${'%' + search + '%'} OR ${ocpiPartners.partyId} ILIKE ${'%' + search + '%'})`,
+          sql`(${ocpiPartners.name} ILIKE ${containsPattern(search)} OR ${ocpiPartners.countryCode} ILIKE ${containsPattern(search)} OR ${ocpiPartners.partyId} ILIKE ${containsPattern(search)})`,
         );
       }
 

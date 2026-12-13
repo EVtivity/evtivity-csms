@@ -11,7 +11,7 @@ import {
 } from '@evtivity/lib/ocpp-command-schema';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ActionRegistry, ActionRegistry16, ActionRegistry201 } from '@evtivity/ocpp';
+import { ActionRegistry, ActionRegistry16, ActionRegistry201 } from '@evtivity/ocpp-protocol';
 import { errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { readOcppSchemaFile } from '../lib/ocpp-schema-files.js';

@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
@@ -89,6 +90,7 @@ interface Props {
 export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const canWrite = useHasPermission('invoices:write');
@@ -228,11 +230,15 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
               {invoices.map((inv) => (
                 <TableRow
                   key={inv.id}
-                  className="cursor-pointer"
+                  className={canOpen(`/invoices/${inv.id}`) ? 'cursor-pointer' : undefined}
                   data-testid={`invoice-row-${inv.id}`}
-                  onClick={() => {
-                    void navigate(`/invoices/${inv.id}`);
-                  }}
+                  onClick={
+                    canOpen(`/invoices/${inv.id}`)
+                      ? () => {
+                          void navigate(`/invoices/${inv.id}`);
+                        }
+                      : undefined
+                  }
                 >
                   <TableCell className="font-medium text-link" data-testid="row-click-target">
                     {inv.invoiceNumber}

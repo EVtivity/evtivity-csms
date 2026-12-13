@@ -25,6 +25,7 @@ import {
 } from '@evtivity/database';
 import { notificationMoney } from '@evtivity/lib';
 import { zodSchema } from '../lib/zod-schema.js';
+import { ocppPayloadRedaction, redactOcppPayload } from '../lib/ocpp-log-redaction.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { reservationListSort } from '../lib/sorts/reservation-list-sort.js';
@@ -46,6 +47,7 @@ import type { ReservationRow } from '@evtivity/services/reservation.service';
 import { notifyReservationDriver } from '@evtivity/services/reservation-notify';
 import { authorize } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 const reservationListItem = z
   .object({
@@ -259,7 +261,12 @@ const reservationCommandItem = z
       .string()
       .nullable()
       .describe('OCPP action name (ReserveNow, CancelReservation), null on RESULT/ERROR rows'),
-    payload: z.unknown().describe('Raw OCPP message payload as sent on the wire').optional(),
+    payload: z
+      .unknown()
+      .describe(
+        'Raw OCPP message payload as sent on the wire, the idToken redacted without tokens:read',
+      )
+      .optional(),
     errorCode: z
       .string()
       .nullable()
@@ -402,7 +409,7 @@ export function reservationRoutes(app: FastifyInstance): void {
       // Reservations of conformance test stations are never listed.
       const conditions: (SQL | undefined)[] = [isOperatorStation()];
       if (query.search != null && query.search !== '') {
-        const pattern = `%${query.search}%`;
+        const pattern = containsPattern(query.search);
         conditions.push(
           or(
             ilike(reservations.id, pattern),
@@ -845,6 +852,7 @@ export function reservationRoutes(app: FastifyInstance): void {
         }
       }
 
+      const redaction = await ocppPayloadRedaction(request);
       const enriched = data.map((log) => {
         let responseTimeMs: number | null = null;
         if (log.messageType === 3 || log.messageType === 4) {
@@ -853,7 +861,11 @@ export function reservationRoutes(app: FastifyInstance): void {
             responseTimeMs = log.createdAt.getTime() - callTime.getTime();
           }
         }
-        return { ...log, responseTimeMs };
+        return {
+          ...log,
+          payload: redactOcppPayload(log.payload, log.action, redaction),
+          responseTimeMs,
+        };
       });
 
       return { data: enriched, total: totalResult[0]?.count ?? 0 } satisfies PaginatedResponse<

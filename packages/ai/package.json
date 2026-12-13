@@ -30,6 +30,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
     "@evtivity/lib": "*",
+    "@evtivity/ocpp-protocol": "*",
     "@google/genai": "^2.28.0",
     "openai": "^7.32.0"
   },

@@ -274,11 +274,11 @@ describe('API key routes: validation and update paths', () => {
 
     it('refuses a key scope outside the finance allow-list on create and names it', async () => {
       setupDbResults([]);
-      const res = await post({ name: 'Finance', permissions: ['invoices:read', 'stations:read'] });
+      const res = await post({ name: 'Finance', permissions: ['invoices:read', 'stations:write'] });
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({
         code: 'FINANCE_ROLE_PERMISSION_NOT_ALLOWED',
-        details: { permissions: ['stations:read'] },
+        details: { permissions: ['stations:write'] },
       });
       expect(mockApiKeyService.createApiKey).not.toHaveBeenCalled();
     });

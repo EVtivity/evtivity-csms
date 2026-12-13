@@ -49,6 +49,7 @@ export function DriverCombobox({
       aria-label={t('tokens.searchDrivers')}
       pickedAriaLabel={id == null ? t('tokens.driver') : null}
       queryKey="drivers"
+      source="/drivers"
       listPath="/v1/drivers"
       itemPath={(driverId) => `/v1/drivers/${encodeURIComponent(driverId)}`}
       getLabel={driverName}

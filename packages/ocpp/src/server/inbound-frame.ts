@@ -7,9 +7,9 @@ import {
   MESSAGE_TYPE_CALL,
   MESSAGE_TYPE_CALLERROR,
   MESSAGE_TYPE_CALLRESULT,
-} from '../protocol/message-types.js';
-import type { CallError, CallResult } from '../protocol/message-types.js';
-import { OcppErrorCode } from '../protocol/error-codes.js';
+} from '@evtivity/ocpp-protocol/protocol/message-types';
+import type { CallError, CallResult } from '@evtivity/ocpp-protocol/protocol/message-types';
+import { OcppErrorCode } from '@evtivity/ocpp-protocol/protocol/error-codes';
 
 /**
  * Checks on every frame a station sends, before the OCPP server logs or

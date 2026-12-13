@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { memo } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -216,7 +218,7 @@ function SessionChargingPointCell({
     );
   }
   return (
-    <Link
+    <EntityLink
       to={`/stations/${session.stationId}`}
       className="block max-w-md truncate text-link hover:underline"
       title={path}
@@ -227,7 +229,7 @@ function SessionChargingPointCell({
       }}
     >
       {path === '' ? '-' : path}
-    </Link>
+    </EntityLink>
   );
 }
 
@@ -282,6 +284,7 @@ export const SessionsTable = memo(function SessionsTable({
 }: SessionsTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const sortOf = (key: SessionSortKey): ListSort<SessionSortKey> | undefined =>
     sortKeys.includes(key) ? sort : undefined;
   const isVisible = (key: string): boolean => visibility == null || visibility[key] !== false;
@@ -370,11 +373,16 @@ export const SessionsTable = memo(function SessionsTable({
             {sessions?.map((session) => (
               <TableRow
                 key={session.id}
-                className="cursor-pointer"
+                className={
+                  onRowClick != null || canOpen(`/sessions/${session.id}`)
+                    ? 'cursor-pointer'
+                    : undefined
+                }
                 data-testid={`session-row-${session.id}`}
                 onClick={() => {
                   if (onRowClick != null) onRowClick(session);
-                  else void navigate(`/sessions/${session.id}`);
+                  else if (canOpen(`/sessions/${session.id}`))
+                    void navigate(`/sessions/${session.id}`);
                 }}
               >
                 {isVisible('sessionId') && (
@@ -399,7 +407,7 @@ export const SessionsTable = memo(function SessionsTable({
                     ) : session.driverName != null && !linkEntities ? (
                       session.driverName
                     ) : session.driverName != null ? (
-                      <Link
+                      <EntityLink
                         to={`/drivers/${session.driverId ?? ''}`}
                         className="text-link hover:underline"
                         onClick={(e) => {
@@ -407,7 +415,7 @@ export const SessionsTable = memo(function SessionsTable({
                         }}
                       >
                         {session.driverName}
-                      </Link>
+                      </EntityLink>
                     ) : (
                       t('common.na')
                     )}

@@ -19,7 +19,7 @@ import {
   evseLimitAwaitsReading,
   type EvseFollowReading,
   type EvseLimitTarget,
-} from '@evtivity/services/load-limit-views';
+} from '@evtivity/load-rules/load-limit-views';
 
 /** How many sends the ledger keeps: far more than the sends in flight at once. */
 export const FOLLOW_READING_LEDGER_SIZE = 10_000;

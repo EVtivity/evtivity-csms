@@ -31,15 +31,19 @@ vi.mock('@/components/driver-combobox', () => ({ DriverCombobox: () => null }));
 vi.mock('@/components/token/TokenFleetSelect', () => ({ TokenFleetSelect: () => null }));
 vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
 const access = vi.hoisted(() => ({ fleetCardsWrite: true, tokensWrite: true, allSites: true }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) =>
-    permission === 'fleetCards:write'
-      ? access.fleetCardsWrite
-      : permission === 'tokens:write'
-        ? access.tokensWrite
-        : true,
-  useHasAllSiteAccess: () => access.allSites,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) =>
+      permission === 'fleetCards:write'
+        ? access.fleetCardsWrite
+        : permission === 'tokens:write'
+          ? access.tokensWrite
+          : true,
+    useHasAllSiteAccess: () => access.allSites,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 
 import { TokenDetailsTab } from '../token/TokenDetailsTab';
 

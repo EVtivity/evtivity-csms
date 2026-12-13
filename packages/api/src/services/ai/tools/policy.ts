@@ -1103,6 +1103,11 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   listSiteSessions: R,
   listSiteStations: R,
   listSites: R,
+  // Names-only picker lookups: the assistant reads sites and stations through listSites and listStations.
+  lookupSite: N,
+  lookupSites: N,
+  lookupStation: N,
+  lookupStations: N,
   // Writes billing data (session electricity cost, so profit): operator only.
   recalculateSiteElectricityCost: N,
   removeSitePricingGroup: N,

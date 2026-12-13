@@ -84,6 +84,7 @@ vi.mock('@/components/payments/invoice-combobox', () => ({
   },
 }));
 
+import { ApiError } from '@/lib/api';
 import { ReceivedPaymentNew } from '../ReceivedPaymentNew';
 
 function LocationProbe(): React.JSX.Element {
@@ -220,6 +221,70 @@ describe('Record Payment page', () => {
     });
     const body = (h.post.mock.calls[0] as [string, Body])[1];
     expect(body['allocations']).toEqual([{ invoiceId: 'inv_1', amountCents: 1000 }]);
+  });
+
+  it('asks to confirm an invoice of another payer and sends the confirmation (review PP-L1)', async () => {
+    h.post.mockRejectedValueOnce(new ApiError(409, { code: 'PAYMENT_PAYER_MISMATCH' }));
+    renderPage();
+    setAmount('finance.payments.amount', '10');
+    fireEvent.click(screen.getByRole('button', { name: 'finance.payments.addAllocation' }));
+    fireEvent.click(screen.getByTestId('allocation-invoice-1-pick'));
+    setAmount('finance.payments.allocationAmount', '10');
+    expect(screen.queryByLabelText('finance.payments.confirmOtherPayer')).toBeNull();
+    submit();
+    const confirm = await screen.findByLabelText('finance.payments.confirmOtherPayer');
+    const first = (h.post.mock.calls[0] as [string, Body])[1];
+    expect(first).not.toHaveProperty('confirmOtherPayerInvoiceIds');
+    fireEvent.click(confirm);
+    submit();
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(2);
+    });
+    const second = (h.post.mock.calls[1] as [string, Body])[1];
+    expect(second).toMatchObject({
+      confirmOtherPayerInvoiceIds: ['inv_1'],
+      requestId: first.requestId,
+    });
+  });
+
+  it('clears the other payer confirmation when the payer or an allocation changes (review PP-L1 of beta.2)', async () => {
+    h.post.mockRejectedValue(new ApiError(409, { code: 'PAYMENT_PAYER_MISMATCH' }));
+    renderPage();
+    setAmount('finance.payments.amount', '20');
+    fireEvent.click(screen.getByRole('button', { name: 'finance.payments.addAllocation' }));
+    fireEvent.click(screen.getByTestId('allocation-invoice-1-pick'));
+    setAmount('finance.payments.allocationAmount', '10');
+    const confirmBox = async (): Promise<HTMLInputElement> => {
+      submit();
+      return screen.findByLabelText<HTMLInputElement>('finance.payments.confirmOtherPayer');
+    };
+
+    // A new allocation row drops the confirmation, and removing it again does not bring
+    // it back: the next submit carries none.
+    fireEvent.click(await confirmBox());
+    expect(
+      screen.getByLabelText<HTMLInputElement>('finance.payments.confirmOtherPayer').checked,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'finance.payments.addAllocation' }));
+    expect(screen.queryByLabelText('finance.payments.confirmOtherPayer')).toBeNull();
+    const removeButtons = screen.getAllByRole('button', {
+      name: 'finance.payments.removeAllocation',
+    });
+    fireEvent.click(removeButtons[1] as HTMLElement);
+    const posts = h.post.mock.calls.length;
+    submit();
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(posts + 1);
+    });
+    const last = (h.post.mock.calls.at(-1) as [string, Body])[1];
+    expect(last).not.toHaveProperty('confirmOtherPayerInvoiceIds');
+
+    // So does a new payer.
+    fireEvent.click(await screen.findByLabelText('finance.payments.confirmOtherPayer'));
+    fireEvent.change(screen.getByLabelText('finance.payments.payerType'), {
+      target: { value: 'driver' },
+    });
+    expect(screen.queryByLabelText('finance.payments.confirmOtherPayer')).toBeNull();
   });
 
   it('refuses allocations that add up to more than the payment', () => {

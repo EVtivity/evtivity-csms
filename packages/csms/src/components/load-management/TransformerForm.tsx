@@ -32,7 +32,7 @@ import {
   computeTransformerCapacityKw,
   isPanelVoltageAllowed,
   type TransformerKind,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { useSavedToast } from '@/components/saved-message';
 import {
   flattenPanelNodes,

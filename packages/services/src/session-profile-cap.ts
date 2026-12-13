@@ -3,9 +3,9 @@
 
 import { client } from '@evtivity/database';
 import { circuitConductorPhases, effectiveCircuitVoltageV, evseChargingKind } from '@evtivity/lib';
-import { isEvseDefaultsMethod, isLoadLimitMethod } from '@evtivity/lib/load-allocation';
-import { acSessionKwAt } from './load-management-rules.js';
-import { parseAppliedAllocations } from './load-limit-records.js';
+import { isEvseDefaultsMethod, isLoadLimitMethod } from '@evtivity/load-rules/load-allocation';
+import { acSessionKwAt } from '@evtivity/load-rules/load-management-rules';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import type { TxProfileStation } from './iso15118-send-decision.js';
 
 /** What the cap of one session's TxProfile is read from. */

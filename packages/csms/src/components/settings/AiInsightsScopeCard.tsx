@@ -9,7 +9,7 @@ import type { AiInsightScopeMode } from '@evtivity/lib/ai-insights';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ClearableInput } from '@/components/ui/clearable-input';
+import { SearchInput } from '@/components/search-input';
 import { Collapsible } from '@/components/ui/collapsible';
 import { Label } from '@/components/ui/label';
 import { Pagination } from '@/components/ui/pagination';
@@ -255,14 +255,14 @@ export function AiInsightsScopeCard({
             </fieldset>
             {mode === 'selected' && (
               <div className="space-y-4">
-                <ClearableInput
-                  aria-label={t('settings.aiInsightsScope.search')}
-                  placeholder={t('settings.aiInsightsScope.search')}
+                <SearchInput
                   value={search}
-                  onChange={(value) => {
+                  onDebouncedChange={(value) => {
                     setSearch(value);
                     setPage(1);
                   }}
+                  placeholder={t('settings.aiInsightsScope.search')}
+                  resultCount={sites.length}
                 />
                 {data.stationsWithoutSite > 0 && (
                   <p className="text-xs text-muted-foreground">

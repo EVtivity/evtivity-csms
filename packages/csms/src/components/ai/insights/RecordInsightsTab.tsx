@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { isVisibleInsightStatus } from '@evtivity/lib/ai-insights';
 import { Badge } from '@/components/ui/badge';
 import { Pagination } from '@/components/ui/pagination';
@@ -33,6 +34,7 @@ import { InsightRecordLink } from './InsightRecordLink';
 export function RecordInsightsTab({ filter }: { filter: InsightFilter }): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const timezone = useUserTimezone();
   const [page, setPage] = useState(1);
   const { insights, total, isLoading, isError, refetch } = useInsightPage(filter, page);
@@ -76,11 +78,19 @@ export function RecordInsightsTab({ filter }: { filter: InsightFilter }): React.
               return (
                 <TableRow
                   key={insight.id}
-                  className="cursor-pointer"
+                  className={
+                    canOpen(`/ai/insights/${encodeURIComponent(insight.id)}`)
+                      ? 'cursor-pointer'
+                      : undefined
+                  }
                   data-testid={`record-insight-row-${insight.id}`}
-                  onClick={() => {
-                    void navigate(`/ai/insights/${encodeURIComponent(insight.id)}`);
-                  }}
+                  onClick={
+                    canOpen(`/ai/insights/${encodeURIComponent(insight.id)}`)
+                      ? () => {
+                          void navigate(`/ai/insights/${encodeURIComponent(insight.id)}`);
+                        }
+                      : undefined
+                  }
                 >
                   <TableCell className="font-medium text-link">
                     {insightHeadline(t, insight)}

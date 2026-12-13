@@ -28,12 +28,12 @@ import {
   holdsStationCredential,
   maskStationCredentials,
   maskUrlPassword,
-} from '@evtivity/lib/secret-config';
+} from '@evtivity/ocpp-protocol/secret-config';
 import {
   MESSAGE_TYPE_CALL,
   MESSAGE_TYPE_CALLRESULT,
   MESSAGE_TYPE_CALLERROR,
-} from '../protocol/message-types.js';
+} from '@evtivity/ocpp-protocol/protocol/message-types';
 import { rememberIssuedCentralToken } from '../authorization/issued-central-tokens.js';
 
 const CHANNEL = OCPP_COMMANDS_CHANNEL;

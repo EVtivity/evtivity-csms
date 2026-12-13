@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import { passedMethod, shapeStepIds } from '@evtivity/lib/charging-limit-check';
-import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
+import type { LoadLimitMethod } from '@evtivity/load-rules/load-allocation';
 import { Button } from '@/components/ui/button';
 import { api, getApiErrorCode } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';

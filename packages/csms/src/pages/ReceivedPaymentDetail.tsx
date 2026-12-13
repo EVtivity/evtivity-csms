@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
@@ -155,13 +156,13 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
     payment.payerName == null ? (
       t('finance.payments.noPayer')
     ) : payment.payerFleetId != null && canReadFleets ? (
-      <Link className="text-link hover:underline" to={`/fleets/${payment.payerFleetId}`}>
+      <EntityLink className="text-link hover:underline" to={`/fleets/${payment.payerFleetId}`}>
         {payment.payerName}
-      </Link>
+      </EntityLink>
     ) : payment.payerDriverId != null && canReadDrivers ? (
-      <Link className="text-link hover:underline" to={`/drivers/${payment.payerDriverId}`}>
+      <EntityLink className="text-link hover:underline" to={`/drivers/${payment.payerDriverId}`}>
         {payment.payerName}
-      </Link>
+      </EntityLink>
     ) : (
       payment.payerName
     );

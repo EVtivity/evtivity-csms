@@ -3,6 +3,7 @@
 
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { isVisibleInsightStatus } from '@evtivity/lib/ai-insights';
 import { LoadingLogo } from '@/components/loading-logo';
 import { Badge } from '@/components/ui/badge';
@@ -72,7 +73,7 @@ function InsightTile({ row }: { row: InsightRow }): React.JSX.Element {
         : null;
   // Every tile has the same rows: headline, status and root cause, meta line, first fix.
   return (
-    <Link
+    <EntityLink
       to={row.href}
       data-testid="ai-insight-row"
       className="block h-full rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
@@ -116,7 +117,7 @@ function InsightTile({ row }: { row: InsightRow }): React.JSX.Element {
           )}
         </div>
       </Card>
-    </Link>
+    </EntityLink>
   );
 }
 
@@ -145,7 +146,7 @@ export function ActiveInsightsWidget(): React.JSX.Element | null {
   const rows = insightRows(insights, WIDGET_ROWS);
 
   return (
-    <Card tone="ai" data-testid="ai-active-insights">
+    <Card tone="ai" className="h-full" data-testid="ai-active-insights">
       <CardHeader variant="stat">
         <CardTitle variant="stat">
           {t('aiInsights.activeInsights')}

@@ -52,6 +52,7 @@ import { Select } from '@/components/ui/select';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import { useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { orderedUnits, type StationUnit } from '@/lib/station-units';
 import { StationUnitTree } from '@/components/station/StationUnitTree';
 import { StationCreateUnitButton } from '@/components/station/station-unit-actions';
@@ -257,6 +258,8 @@ export function ConnectorStatus({
   // writer of an EVSE's unit.
   const [newEvseUnitId, setNewEvseUnitId] = useState('');
   const canWriteStations = useHasPermission('stations:write');
+  // Refreshing a status sends a station command: the role ceiling must allow station writes.
+  const canRefreshStatus = useRoleCeilingAllows('stations:write');
   const showUnitField = canWriteStations && usesUnits && units.length > 0;
   const [newEvseConnector, setNewEvseConnector] = useState<ConnectorFormRow>({
     connectorId: '1',
@@ -530,19 +533,21 @@ export function ConnectorStatus({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <RefreshIconButton
-            onClick={() => {
-              setRefreshingEvseId(evse.evseId);
-              refreshStatusMutation.mutate(evse.evseId);
-            }}
-            disabled={!isOnline}
-            isPending={refreshingEvseId === evse.evseId}
-            title={
-              isOnline
-                ? t('stations.refreshConnectorStatus')
-                : t('stations.stationOfflineCannotRefresh')
-            }
-          />
+          {canRefreshStatus && (
+            <RefreshIconButton
+              onClick={() => {
+                setRefreshingEvseId(evse.evseId);
+                refreshStatusMutation.mutate(evse.evseId);
+              }}
+              disabled={!isOnline}
+              isPending={refreshingEvseId === evse.evseId}
+              title={
+                isOnline
+                  ? t('stations.refreshConnectorStatus')
+                  : t('stations.stationOfflineCannotRefresh')
+              }
+            />
+          )}
           {isSimulator && (
             <>
               <PlugInIconButton

@@ -107,16 +107,22 @@ describe('payment provider settings permissions', () => {
   });
 
   it.each(['PUT', 'DELETE'])(
-    '%s /sites/:id/payment-config refuses payments:write under a ceiling with no site permission',
+    '%s /sites/:id/payment-config refuses payments:write under a ceiling without sites:write',
     async (method) => {
       setMockPermissions(['payments:write']);
-      setMockCeilings([['payments:read', 'payments:write']]);
-      const res = await send(method, '/sites/sit_000000000001/payment-config');
-      expect(res.statusCode).toBe(403);
-      expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
-      expect(dbCall).not.toHaveBeenCalled();
+      for (const ceiling of [
+        ['payments:read', 'payments:write'],
+        // The Finance Manager ceiling holds sites:read since 2026-12-12 (AZ-M2 stays refused).
+        ['sites:read', 'payments:write'],
+      ]) {
+        setMockCeilings([ceiling]);
+        const res = await send(method, '/sites/sit_000000000001/payment-config');
+        expect(res.statusCode).toBe(403);
+        expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+        expect(dbCall).not.toHaveBeenCalled();
+      }
 
-      setMockCeilings([['sites:read', 'payments:write']]);
+      setMockCeilings([['sites:write', 'payments:write']]);
       const allowed = await send(method, '/sites/sit_000000000001/payment-config');
       expect(allowed.statusCode).not.toBe(403);
     },

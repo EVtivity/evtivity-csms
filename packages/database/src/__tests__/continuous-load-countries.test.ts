@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha3 } from '@evtivity/lib';
-import { IEC_CONTINUOUS_LOAD_COUNTRIES } from '@evtivity/lib/load-allocation';
+import { IEC_CONTINUOUS_LOAD_COUNTRIES } from '@evtivity/load-rules/load-allocation';
 
 // The 0492 continuous load block scales the stored capacity of sites in an IEC
 // country. Its country keys must name exactly the countries of

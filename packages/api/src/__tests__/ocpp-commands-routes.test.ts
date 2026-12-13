@@ -31,8 +31,8 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   setPubSub: vi.fn(),
 }));
 
-// Mock the @evtivity/ocpp module for ActionRegistry
-vi.mock('@evtivity/ocpp', () => ({
+// Mock the @evtivity/ocpp-protocol module for ActionRegistry
+vi.mock('@evtivity/ocpp-protocol', () => ({
   ActionRegistry: {
     Reset: {
       validateRequest: Object.assign(vi.fn().mockReturnValue(true), { errors: null }),
@@ -55,7 +55,7 @@ vi.mock('../lib/site-access.js', () => ({
 
 import { registerAuth } from '../plugins/auth.js';
 import { ocppCommandRoutes } from '../routes/ocpp-commands.js';
-import * as ocppModule from '@evtivity/ocpp';
+import * as ocppModule from '@evtivity/ocpp-protocol';
 
 const VALID_USER_ID = 'usr_000000000001';
 const VALID_ROLE_ID = 'rol_000000000001';

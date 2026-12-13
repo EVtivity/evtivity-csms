@@ -34,7 +34,7 @@ import {
   foreignProfileUnbinds,
   ownDefaultProfileIds,
 } from '../load-management-foreign-profiles.js';
-import { LOAD_MANAGEMENT_PROFILE_ID } from '../load-management-profiles.js';
+import { LOAD_MANAGEMENT_PROFILE_ID } from '@evtivity/load-rules/load-management-profiles';
 
 // The defaults load management sends EVSEs 1 and 2 of a station with the default profile id.
 const OWN = ownDefaultProfileIds(LOAD_MANAGEMENT_PROFILE_ID, [1, 2]);

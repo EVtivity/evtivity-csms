@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UnboundBreachNode } from '../load-management-rules.js';
+import type { UnboundBreachNode } from '@evtivity/load-rules/load-management-rules';
 
 const state = vi.hoisted(() => ({
   recordBreach: vi.fn(),

@@ -32,7 +32,6 @@ import {
   showsSolar,
   showsTransformers,
   siteTypeOf,
-  ENERGY_ASSET_TYPES,
   LAYOUT_GRID_LIMITS,
   energyAssetsOf,
   placeEnergyAsset,
@@ -87,6 +86,7 @@ import {
   spotVehicleBodyType,
   usesDepotSpots,
 } from '../site-layout.js';
+import { ENERGY_ASSET_TYPES } from '@evtivity/load-rules/energy-supply';
 import type { FreePlacement, LayoutPoint } from '../site-layout.js';
 import { freePlacementSchema, siteLayoutSettingsSchema } from '../site-layout-schema.js';
 

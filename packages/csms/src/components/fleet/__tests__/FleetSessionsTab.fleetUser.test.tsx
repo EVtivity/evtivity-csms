@@ -8,10 +8,14 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 
 const h = vi.hoisted(() => ({ get: vi.fn(), fleetUser: true, payments: false, erased: false }));
 
-vi.mock('@/lib/auth', () => ({
-  useIsFleetUser: () => h.fleetUser,
-  useHasPermission: (p: string) => (p === 'payments:read' ? h.payments : true),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useIsFleetUser: () => h.fleetUser,
+    useHasPermission: (p: string) => (p === 'payments:read' ? h.payments : true),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

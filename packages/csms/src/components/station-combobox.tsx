@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import { EntityCombobox } from '@/components/entity-combobox';
 import { StatusDot } from '@/components/ui/status-dot';
+import { STATION_LOOKUP } from '@/components/picker-lookups';
 
 interface Station {
   id: string;
@@ -31,7 +32,10 @@ interface StationComboboxProps {
   excludeIds?: ReadonlySet<string> | undefined;
 }
 
-/** Search the stations by OCPP id and pick one, optionally within one site. */
+/**
+ * Search the stations by OCPP id and pick one, optionally within one site. A viewer
+ * with `stations:search` but without `stations:read` searches the lookup (`STATION_LOOKUP`).
+ */
 export function StationCombobox({
   'aria-describedby': describedBy,
   id,
@@ -55,6 +59,8 @@ export function StationCombobox({
       placeholder={t('stations.searchPlaceholder')}
       excludeIds={excludeIds}
       queryKey="stations"
+      source="/stations"
+      lookup={STATION_LOOKUP}
       listPath="/v1/stations"
       listParams={siteId != null && siteId !== '' ? { siteId } : undefined}
       itemPath={(stationId) => `/v1/stations/${encodeURIComponent(stationId)}`}

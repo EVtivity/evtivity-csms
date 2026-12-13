@@ -15,7 +15,7 @@
  */
 
 import type { EventBus } from '@evtivity/lib';
-import { maskStationCredentials } from '@evtivity/lib/secret-config';
+import { maskStationCredentials } from '@evtivity/ocpp-protocol/secret-config';
 import { projectionQueueFor } from './projection-queue.js';
 
 export const MESSAGE_LOG_EVENT = 'ocpp.MessageLog';

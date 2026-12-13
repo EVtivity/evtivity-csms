@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/components/ui/content-state';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/table';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useListSort } from '@/hooks/use-list-sort';
 import { sessionLabel } from '@/lib/session-label';
@@ -114,11 +115,12 @@ export function AuthorizeLogView({
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const [outcome, setOutcome] = useState('');
-  const [idToken, setIdToken] = useState('');
+  // The RFID card search lives in the URL like every list search.
+  const idTokenSearch = useUrlSearch();
   const listSort = useListSort(AUTHORIZE_ATTEMPT_SORT_KEYS);
 
   const filters: Record<string, string> = { outcome, ...listSort.params };
-  if (!hideIdTokenFilter) filters['idToken'] = idToken;
+  if (!hideIdTokenFilter) filters['idToken'] = idTokenSearch.value;
   if (fixedFilters?.matchedTokenId != null) {
     filters['matchedTokenId'] = fixedFilters.matchedTokenId;
   }
@@ -127,7 +129,7 @@ export function AuthorizeLogView({
   }
   if (fixedFilters?.stationId != null) filters['stationId'] = fixedFilters.stationId;
 
-  const { data, isLoading, isError, refetch, page, totalPages, setPage } =
+  const { data, total, isLoading, isError, refetch, page, totalPages, setPage } =
     usePaginatedQuery<AuthorizeAttempt>(
       queryKey ?? 'authorize-attempts',
       '/v1/authorize-attempts',
@@ -158,8 +160,9 @@ export function AuthorizeLogView({
           <FormField id="authorize-log-token" label={t('tokens.idToken')} as="custom">
             <SearchInput
               id="authorize-log-token"
-              value={idToken}
-              onDebouncedChange={setIdToken}
+              value={idTokenSearch.value}
+              onDebouncedChange={idTokenSearch.set}
+              resultCount={total}
               placeholder={t('tokens.filterIdToken')}
               className="max-w-none"
             />
@@ -241,12 +244,12 @@ export function AuthorizeLogView({
                     {!hideStationColumn && (
                       <TableCell>
                         {row.stationDbId != null ? (
-                          <Link
+                          <EntityLink
                             to={`/stations/${row.stationDbId}`}
                             className="text-link hover:underline"
                           >
                             {row.stationOcppId ?? t('common.unnamedStation')}
-                          </Link>
+                          </EntityLink>
                         ) : (
                           (row.stationOcppId ?? 'n/a')
                         )}
@@ -281,12 +284,12 @@ export function AuthorizeLogView({
                     {!hideMatchedTokenColumn && (
                       <TableCell>
                         {row.matchedTokenId != null ? (
-                          <Link
+                          <EntityLink
                             to={`/tokens/${row.matchedTokenId}`}
                             className="text-link hover:underline"
                           >
                             {row.matchedTokenValue ?? row.idToken}
-                          </Link>
+                          </EntityLink>
                         ) : (
                           'n/a'
                         )}
@@ -295,7 +298,7 @@ export function AuthorizeLogView({
                     {!hideSessionColumn && (
                       <TableCell>
                         {row.sessionId != null ? (
-                          <Link
+                          <EntityLink
                             to={`/sessions/${row.sessionId}`}
                             className="text-link hover:underline"
                           >
@@ -304,7 +307,7 @@ export function AuthorizeLogView({
                               { stationOcppId: row.stationOcppId, startedAt: row.sessionStartedAt },
                               timezone,
                             )}
-                          </Link>
+                          </EntityLink>
                         ) : (
                           'n/a'
                         )}

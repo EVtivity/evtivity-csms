@@ -19,7 +19,11 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: (p: string) => perms.has(p) }));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: (p: string) => perms.has(p) };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
@@ -172,6 +176,7 @@ describe('StationAiInsightsRow', () => {
   });
 
   it('shows the suppression of its site with a site link and no Resume button', () => {
+    perms.add('sites:read');
     perms.add('stations:write');
     renderRow({
       siteId: 'sit_1',

@@ -26,7 +26,8 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   setPubSub: vi.fn(),
 }));
 // The refusal comes before any payload validation or dispatch.
-vi.mock('@evtivity/ocpp', () => ({ ActionRegistry: {}, ActionRegistry16: {} }));
+vi.mock('@evtivity/ocpp', () => ({}));
+vi.mock('@evtivity/ocpp-protocol', () => ({ ActionRegistry: {}, ActionRegistry16: {} }));
 vi.mock('../lib/site-access.js', () => ({
   getUserSiteIds: vi.fn().mockResolvedValue(null),
   invalidateSiteAccessCache: vi.fn(),

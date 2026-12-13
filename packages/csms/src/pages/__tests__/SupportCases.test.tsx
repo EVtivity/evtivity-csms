@@ -12,7 +12,16 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/lib/auth', () => ({
+  useHasPermission: () => true,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['support:read', 'users:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
+}));
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (v: string) => v,

@@ -66,6 +66,8 @@ vi.mock('../middleware/rbac.js', () => ({
         await reply.status(401).send({ error: 'Unauthorized' });
       }
     },
+  // The list search reads the driver email only with drivers:read.
+  requestHasPermission: vi.fn(() => Promise.resolve(true)),
 }));
 
 vi.mock('@evtivity/database', async () => ({

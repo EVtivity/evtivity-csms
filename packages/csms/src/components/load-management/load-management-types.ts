@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { TransformerKind } from '@evtivity/lib/load-allocation';
-import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/lib/energy-supply';
+import type { TransformerKind } from '@evtivity/load-rules/load-allocation';
+import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/load-rules/energy-supply';
 import { ApiError } from '@/lib/api';
 import { formatNumber } from '@/lib/formatting';
 

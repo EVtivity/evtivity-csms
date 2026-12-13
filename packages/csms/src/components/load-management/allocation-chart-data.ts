@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import type { LoadAllocationReason } from '@evtivity/lib/load-allocation-reasons';
+import type { LoadAllocationReason } from '@evtivity/load-rules/load-allocation-reasons';
 
 type AllocationReplyState = 'accepted' | 'rejected' | 'not_sent' | 'no_reply' | 'pending';
 

@@ -6,10 +6,22 @@
 // newer search, and a failed search is a handled query error.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 const get = vi.hoisted(() => vi.fn());
@@ -18,6 +30,11 @@ vi.mock('@/lib/api', () => ({ api: { get } }));
 import { DriverCombobox } from '@/components/driver-combobox';
 import { FleetCombobox } from '@/components/fleet-combobox';
 import { StationCombobox } from '@/components/station-combobox';
+import { permissionCatalog } from '@evtivity/lib/permissions';
+import { useAuth } from '@/lib/auth';
+
+// Every list permission, so the shared pickers render (they check the source list).
+useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
 Element.prototype.scrollIntoView = vi.fn();
 

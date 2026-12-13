@@ -171,6 +171,27 @@ describe('scheduleSkipReason', () => {
     expect(await scheduleSkipReason('usr_1', ['invoices:read'], 'invoices')).toBeNull();
   });
 
+  it('skips a station data report whose creator is a fleet user, even with a stale reports row', async () => {
+    const fleet = { isActive: true, accessScope: 'fleets', roleName: 'fleet_manager' };
+    results.push([fleet], [{ permission: 'reports:read' }, { permission: 'stations:read' }]);
+    expect(await scheduleSkipReason('usr_1', [], 'utilization')).toBe('creator_lacks_reports_read');
+  });
+
+  it('decides on the permissions the role ceiling leaves, not stale stored rows (review AZ-5)', async () => {
+    const finance = { isActive: true, accessScope: 'sites', roleName: 'finance_manager' };
+    const stale = [{ permission: 'reports:read' }, { permission: 'tokens:read' }];
+    results.push([finance], stale);
+    expect(await scheduleSkipReason('usr_1', ['tokens:read'])).toBe(
+      'creator_lacks_report_permission',
+    );
+    const fleet = { isActive: true, accessScope: 'fleets', roleName: 'fleet_manager' };
+    results.push([fleet], stale);
+    expect(await scheduleSkipReason('usr_1')).toBe('creator_lacks_reports_read');
+    // Without a ceiling the stored rows decide.
+    results.push([{ isActive: true, accessScope: 'sites', roleName: 'custom' }], stale);
+    expect(await scheduleSkipReason('usr_1', ['tokens:read'])).toBeNull();
+  });
+
   it('runs a station data report for a creator of any other role, station permission or not', async () => {
     for (const roleName of ['admin', 'operator', 'viewer', 'custom', null]) {
       results.push(

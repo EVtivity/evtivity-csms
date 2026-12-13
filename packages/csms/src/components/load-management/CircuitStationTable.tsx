@@ -12,7 +12,7 @@ import {
   evseDefaultsOnly,
   isEvseDefaultsMethod,
   type LoadLimitMethod,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import type { StationLimitView } from './evse-limit-text';
 import { StationOnlineBadge } from '@/components/StationOnlineBadge';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
@@ -22,7 +22,7 @@ import {
   type UnitBudgetUnit,
 } from './StationUnitBudgetRows';
 import type { MaxPowerParts } from './station-formulas';
-import type { StationLimitIssue } from '@evtivity/lib/station-limit-status';
+import type { StationLimitIssue } from '@evtivity/load-rules/station-limit-status';
 import { stationLimitStatusLabel } from './StationLimitStatusBadge';
 import {
   STATION_LIMIT_TONE_ICON_CLASS,

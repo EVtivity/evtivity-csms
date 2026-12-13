@@ -8,7 +8,7 @@ import {
   exceedsDepth,
   parseInboundFrame,
 } from '../server/inbound-frame.js';
-import { OcppErrorCode, errorCodeForProtocol } from '../protocol/error-codes.js';
+import { OcppErrorCode, errorCodeForProtocol } from '@evtivity/ocpp-protocol/protocol/error-codes';
 
 function nestedJson(depth: number): string {
   return '['.repeat(depth) + '{}' + ']'.repeat(depth);

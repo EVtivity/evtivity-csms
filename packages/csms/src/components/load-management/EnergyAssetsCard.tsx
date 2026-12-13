@@ -22,7 +22,7 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatNumber } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/lib/energy-supply';
+import { ENERGY_ASSET_CREDIT_MIN_TTL_SECONDS } from '@evtivity/load-rules/energy-supply';
 import { EnergyAssetForm } from './EnergyAssetForm';
 import { FormulaFigure } from './FormulaLabel';
 import { assetCreditFormula, assetLoadFormula } from './energy-asset-formulas';

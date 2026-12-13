@@ -10,7 +10,7 @@ import {
   encodeCursor,
   replyStateOf,
 } from '../routes/load-allocation-log.js';
-import { notSentCauseOf } from '@evtivity/lib/load-allocation-reasons';
+import { notSentCauseOf } from '@evtivity/load-rules/load-allocation-reasons';
 
 const T0 = new Date('2026-11-24T10:00:00.000Z');
 

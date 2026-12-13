@@ -18,7 +18,7 @@ import {
   tscBuildEnv,
   tsxWatchArgs,
 } from './lib/dev-live.mjs';
-import { nativeTsc } from './lib/typescript-native.mjs';
+import { nativeTsc, nativeTscEnv } from './lib/typescript-native.mjs';
 
 const [entry, ...distPackages] = process.argv.slice(2);
 if (!entry) {
@@ -38,7 +38,7 @@ function runTsc() {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [nativeTsc().path, ...tscBuildArgs(distPackages)], {
       stdio: 'inherit',
-      env: tscBuildEnv(process.env),
+      env: tscBuildEnv(nativeTscEnv()),
     });
     child.on('error', (err) => {
       console.error(`[dev-live] tsc did not start: ${err.message}`);

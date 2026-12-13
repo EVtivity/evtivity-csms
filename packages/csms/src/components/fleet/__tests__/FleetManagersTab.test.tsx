@@ -8,9 +8,13 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 
 const h = vi.hoisted(() => ({ getMock: vi.fn(), canWrite: true }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (p: string) => p !== 'users:write' || h.canWrite,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (p: string) => p !== 'users:write' || h.canWrite,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => `at ${value}`,

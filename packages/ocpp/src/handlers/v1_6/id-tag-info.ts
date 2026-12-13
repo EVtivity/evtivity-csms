@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { IdTagInfoType } from '../../generated/v1_6/types/common/IdTagInfoType.js';
+import type { IdTagInfoType } from '@evtivity/ocpp-protocol/generated/v1_6/types/common/IdTagInfoType';
 import type { AuthorizeDecision, AuthorizeStatus } from '../../authorization/authorize-context.js';
 
 // OCPP 1.6 has no NoCredit status: a prepaid idTag without credit is Blocked.

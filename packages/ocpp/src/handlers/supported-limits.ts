@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
-import type { TransactionLimitType } from '../generated/v2_1/types/common/TransactionLimitType.js';
+import type { TransactionLimitType } from '@evtivity/ocpp-protocol/generated/v2_1/types/common/TransactionLimitType';
 
 /**
  * Transaction limits a station supports (OCPP 2.1 `TxCtrlr.SupportedLimits`,

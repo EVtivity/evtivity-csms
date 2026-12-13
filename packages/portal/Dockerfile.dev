@@ -8,6 +8,8 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY packages/lib/package.json packages/lib/
+COPY packages/load-rules/package.json packages/load-rules/
+COPY packages/ocpp-protocol/package.json packages/ocpp-protocol/
 COPY packages/database/package.json packages/database/
 COPY packages/payments/package.json packages/payments/
 COPY packages/payment-terminals/package.json packages/payment-terminals/
@@ -27,6 +29,8 @@ RUN npm ci --ignore-scripts --workspace=packages/portal --include-workspace-root
 
 COPY packages/portal/ packages/portal/
 COPY packages/lib/ packages/lib/
+COPY packages/load-rules/ packages/load-rules/
+COPY packages/ocpp-protocol/ packages/ocpp-protocol/
 COPY tsconfig.base.json ./
 COPY scripts/tsc.mjs scripts/tsc.mjs
 COPY scripts/lib/typescript-native.mjs scripts/lib/typescript-native.mjs

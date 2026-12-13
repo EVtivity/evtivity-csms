@@ -15,10 +15,14 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en' },
   }),
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (perm: string) => (perm === 'settings.payment:read' ? perms.settings : true),
-  useHasCompanyWidePermission: () => perms.invoices,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (perm: string) => (perm === 'settings.payment:read' ? perms.settings : true),
+    useHasCompanyWidePermission: () => perms.invoices,
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn() } }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 

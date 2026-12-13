@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
@@ -175,9 +175,9 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
             {reservations.map((r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">
-                  <Link to={`/reservations/${r.id}`} className="text-link hover:underline">
+                  <EntityLink to={`/reservations/${r.id}`} className="text-link hover:underline">
                     #{String(r.reservationId)}
-                  </Link>
+                  </EntityLink>
                 </TableCell>
                 <TableCell className="text-xs">
                   {r.stationOcppId}

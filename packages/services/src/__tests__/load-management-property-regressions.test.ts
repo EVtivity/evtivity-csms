@@ -6,8 +6,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { FakeDb } from './helpers/fake-db.js';
-import type { AppliedAllocation } from '../load-limit-records.js';
-import type { EvseSessionInfo, HierarchyNode, StationPowerInfo } from '../load-management-model.js';
+import type { AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
+import type {
+  EvseSessionInfo,
+  HierarchyNode,
+  StationPowerInfo,
+} from '@evtivity/load-rules/load-management-model';
 
 vi.mock('@evtivity/database', async () => {
   const { createFakeDb, fakeDatabaseModule } = await import('./helpers/fake-db.js');
@@ -15,11 +19,11 @@ vi.mock('@evtivity/database', async () => {
   return fakeDatabaseModule(fake, { isOperatorStation: () => 'OPERATOR_STATION' });
 });
 
-const { reservedStationLimitsKw } = await import('../load-management-rules.js');
+const { reservedStationLimitsKw } = await import('@evtivity/load-rules/load-management-rules');
 const { wattLimitPhaseLoad, computeHierarchicalAllocation, withSendRateUnits, fixedPhaseLoad } =
-  await import('../load-management-rules.js');
+  await import('@evtivity/load-rules/load-management-rules');
 const { unitEvsesOf } = await import('../load-management-site-status.js');
-const { unitBoxPlan } = await import('../load-management-rules.js');
+const { unitBoxPlan } = await import('@evtivity/load-rules/load-management-rules');
 
 function station(overrides: Partial<StationPowerInfo> & { id: string }): StationPowerInfo {
   return {

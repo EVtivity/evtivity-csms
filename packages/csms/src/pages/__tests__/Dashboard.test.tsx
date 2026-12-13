@@ -176,6 +176,8 @@ import {
   statGridColumns,
   statGridLastSpans,
 } from '@/components/dashboard/StatCard';
+import { STAT_TILE_ROW_CLASS } from '@/components/ui/stat-tile';
+import { CHART_CARD_CLASS } from '@/components/charts/ChartCard';
 import { useAuth } from '@/lib/auth';
 import { FINANCE_DEFAULTS, createPermissionCatalog } from '@evtivity/lib/permissions';
 import {
@@ -627,6 +629,60 @@ describe('Dashboard layout customizing', () => {
     expect(defaultDashboardLayout().charts[0]?.id).toBe('chart.aiInsights');
   });
 
+  it('shows a hidden chart first, under the Customize bar, not at the end of the page', async () => {
+    await renderDashboard('admin');
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    const show = screen.getAllByRole('button', { name: 'dashboard.showWidget' });
+    fireEvent.click(show.find((b) => b.textContent === 'dashboard.plugAndCharge') as HTMLElement);
+    const charts = screen.getByTestId('dashboard-charts');
+    await within(charts).findByTestId('chart-plug-and-charge');
+    expect(charts.querySelector('[data-widget]')?.getAttribute('data-widget')).toBe(
+      'chart.plugAndCharge',
+    );
+    const body = writes.at(-1)?.body as DashboardLayout;
+    expect(body.charts[0]).toEqual({ id: 'chart.plugAndCharge', hidden: false });
+    // Every other chart keeps its place and visibility.
+    expect(body.charts.slice(1)).toEqual(
+      defaultDashboardLayout().charts.filter((c) => c.id !== 'chart.plugAndCharge'),
+    );
+  });
+
+  it('renders no chart hidden by default and no chart the user hid', async () => {
+    savedLayout({
+      version: 1,
+      charts: [
+        { id: 'chart.stationStatus', hidden: false },
+        { id: 'chart.energy', hidden: true },
+      ],
+    });
+    await renderDashboard('admin', [
+      'dashboard:read',
+      'payments:read',
+      'invoices:read',
+      'securityEvents:read',
+      'sites:read',
+    ]);
+    const charts = screen.getByTestId('dashboard-charts');
+    const shown = Array.from(charts.querySelectorAll('[data-widget]')).map((w) =>
+      w.getAttribute('data-widget'),
+    );
+    for (const id of [
+      'chart.energy',
+      'chart.securityEvents',
+      'chart.locationsByCity',
+      'chart.evsesByConnectorType',
+      'chart.plugAndCharge',
+      'chart.freeVend',
+    ]) {
+      expect(shown).not.toContain(id);
+    }
+    expect(shown[0]).toBe('chart.stationStatus');
+    // The finance panels are the Finance Manager's only (owner 2026-12-13), also with invoices:read.
+    expect(shown.filter((id) => id?.startsWith('chart.finance') === true)).toEqual([]);
+    expect(screen.queryByTestId('dashboard-finance')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
+  });
+
   it('shows the load management chart where the layout shows it, only with loadManagement:read', async () => {
     const lmLayout = (audience: { loadManagementSites?: boolean }): Record<string, unknown> =>
       resolveDashboardLayout(null, audience) as unknown as Record<string, unknown>;
@@ -919,6 +975,32 @@ describe('Dashboard fleet items', () => {
     expect(screen.queryByText('dashboard.totalStations')).toBeNull();
   });
 
+  it('heads the fleet cards with the shared section header, its controls in one row', async () => {
+    featureFlagsState.fleetEnabled = true;
+    answers.set(SUMMARY_PATH, () => Promise.resolve(summary));
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({ layout: defaultDashboardLayout({ fleetUser: true }), customized: false }),
+    );
+    await renderDashboard('fleet_manager', ['fleets:read', 'payments:read'], false, 'fleets');
+    const cards = await screen.findByTestId('dashboard-fleet-cards');
+    const header = within(cards).getByTestId('dashboard-section-header');
+    // Title and controls share the bottom line from md, stack on phones.
+    expect(header.className).toContain('flex-col');
+    expect(header.className).toContain('md:flex-row');
+    expect(header.className).toContain('md:items-end');
+    expect(within(header).getByRole('heading', { name: 'dashboard.fleet.title' }).id).toBe(
+      'fleet-heading',
+    );
+    expect(cards.getAttribute('aria-labelledby')).toBe('fleet-heading');
+    const controls = within(header).getByTestId('dashboard-section-controls');
+    expect(controls.className).toContain('sm:flex-row');
+    expect(controls.className).toContain('sm:items-center');
+    expect(within(controls).getByTestId('date-range-control')).toBeTruthy();
+    // No visible labels: the picker keeps its name for screen readers, like the Finance header.
+    expect(within(controls).getByText('dashboard.fleet.picker').className).toContain('sr-only');
+    expect(within(controls).queryByText('dashboard.dateRange')).toBeNull();
+  });
+
   it('links a fleet user with one fleet from Fleet Invoices to that fleet Billing tab', async () => {
     featureFlagsState.fleetEnabled = true;
     answers.set(SUMMARY_PATH, () => Promise.resolve(summary));
@@ -933,7 +1015,7 @@ describe('Dashboard fleet items', () => {
     );
     useAuth.setState({ fleetIds: ['flt-1'] });
     const link = await screen.findByTestId('fleet-invoices-view-all');
-    expect(link.getAttribute('href')).toBe('/fleets/flt-1?tab=billing');
+    expect(link.getAttribute('href')).toBe('/fleets/flt-1?tab=billing&sub=invoices');
   });
 
   it('says no energy was delivered on the fleet cost card instead of a price per kWh', async () => {
@@ -1040,19 +1122,38 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     await screen.findByTestId('dashboard-finance');
   }
 
-  /** Charging data a Finance Manager must never request. */
-  const CHARGING_PATH = /^\/v1\/(dashboard|sessions|stations|sites|fleets|ai|load-management)/;
+  /**
+   * Charging data a Finance Manager must never request. The money row figures
+   * (`/v1/dashboard/financial-stats`, money fields only) are its own (owner 2026-12-13).
+   */
+  const CHARGING_PATH =
+    /^\/v1\/(dashboard\/(?!financial-stats)|sessions|stations|sites|fleets|ai|load-management)/;
 
-  it('gives a Finance Manager the finance cards only, with no charging request', async () => {
+  it('gives a Finance Manager the finance cards and panels only, with no charging request', async () => {
     await renderFinance(FINANCE_DEFAULTS);
     await waitFor(() => {
       expect(requested).toContain('/v1/finance/outstanding-by-age');
     });
-    expect(screen.queryByTestId('dashboard-charts')).toBeNull();
+    // The finance panels are layout panels: the only ones a Finance Manager sees.
+    const charts = screen.getByTestId('dashboard-charts');
+    expect(
+      Array.from(charts.querySelectorAll('[data-widget]')).map((w) =>
+        w.getAttribute('data-widget'),
+      ),
+    ).toEqual([
+      'chart.financeRevenue',
+      'chart.financeOutstandingByAge',
+      'chart.financeOverdueInvoices',
+      'chart.financePaymentsToAssign',
+    ]);
+    expect(before(screen.getByTestId('dashboard-finance'), charts)).toBe(true);
+    expect(screen.getByRole('button', { name: 'dashboard.customize' })).toBeTruthy();
     expect(screen.queryByText('dashboard.totalStations')).toBeNull();
-    expect(screen.queryByText('dashboard.totalRevenue')).toBeNull();
+    // The money row of the operator Dashboard, before the finance section (owner 2026-12-13).
+    const totalRevenue = await screen.findByText('dashboard.totalRevenue');
+    expect(before(totalRevenue, screen.getByTestId('dashboard-finance'))).toBe(true);
+    expect(requested).toContain('/v1/dashboard/financial-stats');
     expect(screen.queryByText('dashboard.live')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'dashboard.customize' })).toBeNull();
     expect(screen.queryByTestId('active-insights')).toBeNull();
     expect(requested.filter((p) => CHARGING_PATH.test(p))).toEqual([]);
     // The finance figures, the overdue invoices and the payments to assign.
@@ -1097,13 +1198,75 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
     expect(charging.every((p) => p.startsWith('/v1/fleets/metrics-summary'))).toBe(true);
   });
 
-  it('keeps every charging card of an operator and adds the finance section below them', async () => {
+  it('keeps every charging card of an operator with invoices:read and gives it no finance item (owner 2026-12-13)', async () => {
     await renderDashboard('operator', ['dashboard:read', 'payments:read', 'invoices:read']);
-    const finance = screen.getByTestId('dashboard-finance');
     expect(screen.getAllByText('dashboard.totalStations').length).toBeGreaterThan(0);
     expect(screen.getAllByText('dashboard.totalRevenue').length).toBeGreaterThan(0);
-    expect(before(screen.getByTestId('dashboard-charts'), finance)).toBe(true);
     expect(requested).toContain('/v1/dashboard/stats');
+    // The Invoices and Payments pages serve operators: no finance section or panel.
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(screen.queryByTestId('dashboard-finance')).toBeNull();
+    const widgets = Array.from(
+      screen.getByTestId('dashboard-charts').querySelectorAll('[data-widget]'),
+    ).map((w) => w.getAttribute('data-widget'));
+    expect(widgets.length).toBeGreaterThan(0);
+    expect(widgets.filter((id) => id?.startsWith('chart.finance') === true)).toEqual([]);
+    expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
+    expect(requested.filter((p) => p.startsWith('/v1/invoices'))).toEqual([]);
+  });
+
+  it('moves and hides a finance panel like every other panel, and saves it', async () => {
+    await renderFinance(FINANCE_DEFAULTS);
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    const charts = screen.getByTestId('dashboard-charts');
+    const overdue = charts.querySelector('[data-widget="chart.financeOverdueInvoices"]');
+    expect(overdue).not.toBeNull();
+    const panel = overdue as HTMLElement;
+    expect(within(panel).getByRole('button', { name: 'dashboard.moveWidget' })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: 'dashboard.moveWidgetUp' }));
+    await waitFor(() => {
+      expect(writes.some((w) => w.method === 'PUT')).toBe(true);
+    });
+    const moved = (writes.at(-1)?.body as DashboardLayout).charts.map((c) => c.id);
+    expect(moved.indexOf('chart.financeOverdueInvoices')).toBe(
+      moved.indexOf('chart.financeOutstandingByAge') - 1,
+    );
+    fireEvent.click(
+      within(charts.querySelector('[data-widget="chart.financeRevenue"]') as HTMLElement).getByRole(
+        'button',
+        { name: 'dashboard.hideWidget' },
+      ),
+    );
+    await waitFor(() => {
+      expect(charts.querySelector('[data-widget="chart.financeRevenue"]')).toBeNull();
+    });
+    const hidden = (writes.at(-1)?.body as DashboardLayout).charts.find(
+      (c) => c.id === 'chart.financeRevenue',
+    );
+    expect(hidden?.hidden).toBe(true);
+  });
+
+  it('keeps a finance panel the user hid hidden, and Payments to Assign without payments:read', async () => {
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({
+        layout: resolveDashboardLayout({
+          version: 1,
+          charts: [{ id: 'chart.financeRevenue', hidden: true }],
+        }),
+        customized: true,
+      }),
+    );
+    await renderFinance(['invoices:read']);
+    const charts = await screen.findByTestId('dashboard-charts');
+    await waitFor(() => {
+      expect(charts.querySelector('[data-widget="chart.financeOverdueInvoices"]')).not.toBeNull();
+    });
+    expect(charts.querySelector('[data-widget="chart.financeRevenue"]')).toBeNull();
+    expect(charts.querySelector('[data-widget="chart.financeOverdueInvoices"]')).not.toBeNull();
+    expect(charts.querySelector('[data-widget="chart.financePaymentsToAssign"]')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance/revenue'))).toEqual([]);
   });
 
   it('shows no finance section and asks no finance route without invoices:read', async () => {
@@ -1114,25 +1277,144 @@ describe('Dashboard finance items (discussion 80, D11)', () => {
   });
 
   it('shows no finance section to a user restricted to some sites', async () => {
-    await renderDashboard('operator', ['dashboard:read', 'invoices:read'], false);
+    useAuth.setState({ role: 'operator', permissions: ['invoices:read'], hasAllSiteAccess: false });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <Dashboard />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('list-page-header');
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
     expect(screen.queryByTestId('dashboard-finance')).toBeNull();
     expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
   });
 
   it('leaves out Payments to Assign without payments:read', async () => {
-    await renderDashboard('viewer', ['dashboard:read', 'invoices:read']);
+    await renderFinance(['invoices:read']);
+    await screen.findByTestId('dashboard-charts');
     expect(screen.getByTestId('dashboard-finance')).toBeTruthy();
     expect(screen.queryByText('dashboard.finance.paymentsToAssign')).toBeNull();
     expect(requested.filter((p) => p.startsWith('/v1/finance/payments-to-assign'))).toEqual([]);
   });
 
-  it('shows the finance section in the Live view only', async () => {
-    await renderDashboard('operator', ['dashboard:read', 'invoices:read']);
+  it('shows the finance section in the Live view, the only view a Finance Manager has', async () => {
+    await renderFinance(FINANCE_DEFAULTS);
     expect(screen.getByTestId('dashboard-finance')).toBeTruthy();
-    fireEvent.click(screen.getByText('dashboard.trend'));
-    await waitFor(() => {
+    // Historical and Trend read the site snapshots (dashboard:read): no mode toggle.
+    expect(screen.queryByText('dashboard.trend')).toBeNull();
+    expect(screen.queryByText('dashboard.historical')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/dashboard/snapshots'))).toEqual([]);
+  });
+
+  it('gives admin and operator defaults no finance section, panel or request, not even in Customize (owner 2026-12-13)', async () => {
+    const catalog = createPermissionCatalog();
+    for (const role of ['admin', 'operator'] as const) {
+      const permissions = catalog.defaultsFor(role);
+      expect(permissions).toContain('invoices:read');
+      await renderDashboard(role, permissions);
+      fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+      await act(async () => {
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      });
       expect(screen.queryByTestId('dashboard-finance')).toBeNull();
+      const charts = screen.getByTestId('dashboard-charts');
+      expect(charts.querySelector('[data-widget^="chart.finance"]')).toBeNull();
+      // The Customize list of hidden panels never offers a finance panel.
+      for (const key of [
+        'dashboard.finance.revenueByMonth',
+        'dashboard.finance.outstandingByAge',
+        'dashboard.finance.overdueInvoices',
+        'dashboard.finance.paymentsToAssign',
+      ]) {
+        expect(screen.queryByText(key)).toBeNull();
+      }
+      expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
+      expect(requested.filter((p) => p.includes('paymentState=overdue'))).toEqual([]);
+      cleanup();
+      requested.length = 0;
+    }
+  });
+
+  it('shows an operator no finance panel that its saved layout lists, shown or hidden', async () => {
+    const layout = defaultDashboardLayout();
+    answers.set(LAYOUT_PATH, () =>
+      Promise.resolve({
+        layout: {
+          ...layout,
+          charts: layout.charts.map((c) =>
+            c.id === 'chart.financeRevenue' ? { ...c, hidden: true } : { ...c, hidden: false },
+          ),
+        },
+        customized: true,
+      }),
+    );
+    await renderDashboard('operator', ['dashboard:read', 'payments:read', 'invoices:read']);
+    fireEvent.click(screen.getByRole('button', { name: 'dashboard.customize' }));
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
     });
+    expect(
+      screen.getByTestId('dashboard-charts').querySelector('[data-widget^="chart.finance"]'),
+    ).toBeNull();
+    expect(screen.queryByText('dashboard.finance.revenueByMonth')).toBeNull();
+    expect(screen.queryByText('dashboard.finance.overdueInvoices')).toBeNull();
+    expect(requested.filter((p) => p.startsWith('/v1/finance'))).toEqual([]);
+  });
+
+  it('gives a Finance Manager the money row, the finance cards and the finance panels, no figure twice (owner 2026-12-13)', async () => {
+    await renderFinance(FINANCE_DEFAULTS);
+    await screen.findByText('dashboard.totalRevenue');
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-charts').querySelectorAll('[data-widget]').length).toBe(
+        4,
+      );
+    });
+    // Every stat card title and panel name on the page, each figure once. A new card
+    // showing a figure another card shows already fails here.
+    const titles: string[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node != null; node = walker.nextNode()) {
+      titles.push(node.textContent?.trim() ?? '');
+    }
+    const cards = [
+      // The money row (session revenue, tax, electricity cost and profit).
+      'dashboard.totalRevenue',
+      'dashboard.todayRevenue',
+      'dashboard.revenuePerSession',
+      'dashboard.totalTransactions',
+      'dashboard.netRevenue',
+      'dashboard.todayNetRevenue',
+      'dashboard.taxCollected',
+      'dashboard.todayTaxCollected',
+      'dashboard.electricityCost',
+      'dashboard.dayElectricityCost',
+      'dashboard.profit',
+      'dashboard.dayProfit',
+      'dashboard.billedOnAccount',
+      'dashboard.billedOnAccountSessions',
+      // The finance section (invoices and payments).
+      'dashboard.finance.invoiced',
+      'dashboard.finance.received',
+      'dashboard.finance.outstanding',
+      'dashboard.finance.overdue',
+      'dashboard.finance.invoicesIssued',
+      'dashboard.finance.partiallyPaid',
+      'dashboard.finance.creditNotes',
+      'dashboard.finance.refunds',
+      // The finance panels.
+      'dashboard.finance.revenueByMonth',
+      'dashboard.finance.outstandingByAge',
+      'dashboard.finance.overdueInvoices',
+      'dashboard.finance.paymentsToAssign',
+    ];
+    const shownCards = titles.filter((text) => cards.includes(text));
+    expect(new Set(shownCards).size).toBe(shownCards.length);
+    expect([...shownCards].sort()).toEqual([...cards].sort());
   });
 });
 
@@ -1169,7 +1451,9 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
     for (let node = walker.nextNode(); node != null; node = walker.nextNode()) {
       const text = node.textContent?.trim() ?? '';
       const inFinance = node.parentElement?.closest('[data-testid="dashboard-finance"]') != null;
-      if (text.startsWith('dashboard.') && !inFinance) texts.add(text);
+      // The finance panels became layout panels: their texts stay finance additions.
+      if (text.startsWith('dashboard.') && !text.startsWith('dashboard.finance.') && !inFinance)
+        texts.add(text);
     }
     const paths = new Set(
       requested
@@ -1596,13 +1880,39 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
       customize: true,
     },
     'no dashboard:read, fleets:read with Fleets on and fleet charts shown': {
-      texts: ['dashboard.dnd.instructions', 'dashboard.fleet.invoicesChart', 'dashboard.title'],
-      paths: ['/v1/fleets/metrics-summary', '/v1/portal/branding', '/v1/users/me/dashboard-layout'],
+      // payments:read on every site without dashboard:read now opens the money row, as the
+      // Finance Manager's Dashboard (owner 2026-12-13).
+      texts: [
+        'dashboard.billedOnAccount',
+        'dashboard.billedOnAccountSessions',
+        'dashboard.dayElectricityCost',
+        'dashboard.dayProfit',
+        'dashboard.dnd.instructions',
+        'dashboard.electricityCost',
+        'dashboard.fleet.invoicesChart',
+        'dashboard.netRevenue',
+        'dashboard.profit',
+        'dashboard.revenuePerSession',
+        'dashboard.taxCollected',
+        'dashboard.title',
+        'dashboard.todayNetRevenue',
+        'dashboard.todayRevenue',
+        'dashboard.todayTaxCollected',
+        'dashboard.totalRevenue',
+        'dashboard.totalTransactions',
+      ],
+      paths: [
+        '/v1/dashboard/financial-stats',
+        '/v1/fleets/metrics-summary',
+        '/v1/portal/branding',
+        '/v1/users/me/dashboard-layout',
+      ],
       customize: true,
     },
     'fleet manager defaults': {
+      // The fleet controls lost their visible Date Range label (one section header with
+      // Finance, owner 2026-12-12); the fleet picker keeps its label for screen readers.
       texts: [
-        'dashboard.dateRange',
         'dashboard.dnd.instructions',
         'dashboard.fleet.chargingSessions',
         'dashboard.fleet.cost',
@@ -1643,5 +1953,83 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
     await renderDashboard(c.role, c.permissions, c.allSites ?? true, c.scope ?? 'sites');
     const seen = await view();
     expect(seen).toEqual(BEFORE[c.name]);
+  });
+});
+
+describe('every Dashboard card of a row has one height (owner 2026-12-12)', () => {
+  // jsdom has no layout engine, so this asserts the shared classes that give a row
+  // one height in the browser: a stat row's tiles are three-row subgrids (header,
+  // value, hint), every chart card fills its stretched grid cell, and no Dashboard
+  // grid turns stretch off.
+  const VIEWPORTS = { desktop: 1280, phone: 390 } as const;
+  const USERS = {
+    admin: async () => {
+      await renderDashboard('admin', [
+        'dashboard:read',
+        'payments:read',
+        'invoices:read',
+        'aiInsights:read',
+      ]);
+      // The money row; the finance items are the Finance Manager's only (owner 2026-12-13).
+      await screen.findAllByText('dashboard.totalRevenue');
+    },
+    financeManager: async () => {
+      useAuth.setState({ role: 'finance_manager', permissions: [...FINANCE_DEFAULTS] });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <Dashboard />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await screen.findByTestId('dashboard-finance');
+      // The finance panels render once the saved layout loaded.
+      await screen.findByTestId('dashboard-charts');
+      // The money row (owner 2026-12-13).
+      await screen.findAllByText('dashboard.totalRevenue');
+    },
+    fleetUser: async () => {
+      featureFlagsState.fleetEnabled = true;
+      await renderDashboard('fleet_manager', ['fleets:read', 'payments:read'], false, 'fleets');
+      await screen.findByTestId('dashboard-fleet-cards');
+    },
+  } as const;
+
+  const cases = Object.keys(USERS).flatMap((user) =>
+    Object.entries(VIEWPORTS).map(([viewport, width]) => ({
+      user: user as keyof typeof USERS,
+      viewport,
+      width,
+    })),
+  );
+
+  it.each(cases)('keeps rows level for $user at $viewport width', async ({ user, width }) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    window.dispatchEvent(new Event('resize'));
+    await USERS[user]();
+
+    const rows = screen.getAllByTestId('stat-grid');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      for (const tile of Array.from(row.children)) {
+        for (const cls of STAT_TILE_ROW_CLASS.split(' ')) expect(tile.classList).toContain(cls);
+        // Header, value and hint: the three rows every tile of the row shares.
+        expect(tile.children).toHaveLength(3);
+      }
+    }
+
+    const chartCards = document.querySelectorAll('[data-widget^="chart.finance"] .rounded-lg');
+    const filling = Array.from(chartCards).filter((c) =>
+      CHART_CARD_CLASS.split(' ').every((cls) => c.classList.contains(cls)),
+    );
+    if (user === 'financeManager') expect(filling.length).toBeGreaterThanOrEqual(3);
+    else expect(chartCards).toHaveLength(0);
+
+    // A grid that aligns its items to the start, center or end lets cards shrink.
+    for (const grid of Array.from(document.querySelectorAll('.grid'))) {
+      expect(grid.className).not.toMatch(/(^|\s)(\w+:)?items-(start|center|end|baseline)\b/);
+    }
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
   });
 });

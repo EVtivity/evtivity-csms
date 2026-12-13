@@ -8,8 +8,8 @@ import {
   type KnownProfile,
   type LimitCheckStep,
 } from '@evtivity/lib/charging-limit-check';
-import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
-import { loadManagementDefaultProfileId } from '@evtivity/lib/charging-profile-ids';
+import type { LoadLimitMethod } from '@evtivity/load-rules/load-allocation';
+import { loadManagementDefaultProfileId } from '@evtivity/load-rules/charging-profile-ids';
 
 /**
  * The ids of the TxDefaultProfiles load management sends a station: one per

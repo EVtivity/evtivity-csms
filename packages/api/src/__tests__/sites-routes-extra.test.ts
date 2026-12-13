@@ -497,7 +497,9 @@ describe('Site routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ data: [], total: 0 });
       const patterns = vi.mocked(ilike).mock.calls.map((c) => c[1]);
-      expect(patterns.filter((p) => p === '%main%')).toHaveLength(4);
+      // id, name, address, city, state, postal code and country (the Location
+      // text is a concat_ws comparison, not an ilike).
+      expect(patterns.filter((p) => p === '%main%')).toHaveLength(7);
       expect(patterns).toContain('Portland');
       expect(patterns).toContain('OR');
     });

@@ -1,7 +1,9 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -82,6 +84,7 @@ export function PaymentTerminalsTable({
 }: PaymentTerminalsTableProps): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const na = t('common.na');
 
   return (
@@ -132,11 +135,17 @@ export function PaymentTerminalsTable({
           {terminals?.map((terminal) => (
             <TableRow
               key={terminal.id}
-              className="cursor-pointer"
+              className={
+                canOpen(`/payment-terminals/${terminal.id}`) ? 'cursor-pointer' : undefined
+              }
               data-testid={`payment-terminal-row-${terminal.id}`}
-              onClick={() => {
-                void navigate(`/payment-terminals/${terminal.id}`);
-              }}
+              onClick={
+                canOpen(`/payment-terminals/${terminal.id}`)
+                  ? () => {
+                      void navigate(`/payment-terminals/${terminal.id}`);
+                    }
+                  : undefined
+              }
             >
               <TableCell
                 className="max-w-48 truncate font-medium text-link"
@@ -157,7 +166,7 @@ export function PaymentTerminalsTable({
               </TableCell>
               <TableCell className="min-w-32 whitespace-normal">
                 {terminal.siteId != null ? (
-                  <Link
+                  <EntityLink
                     to={`/sites/${terminal.siteId}`}
                     className="text-link hover:underline"
                     onClick={(e) => {
@@ -165,7 +174,7 @@ export function PaymentTerminalsTable({
                     }}
                   >
                     {terminal.siteName ?? t('common.unnamedSite')}
-                  </Link>
+                  </EntityLink>
                 ) : (
                   na
                 )}
@@ -173,7 +182,7 @@ export function PaymentTerminalsTable({
               <TableCell className="whitespace-nowrap">
                 {terminal.stationId != null ? (
                   <span className="flex flex-col">
-                    <Link
+                    <EntityLink
                       to={`/stations/${terminal.stationId}`}
                       className="text-link hover:underline"
                       onClick={(e) => {
@@ -181,7 +190,7 @@ export function PaymentTerminalsTable({
                       }}
                     >
                       {terminal.stationOcppId ?? t('common.unnamedStation')}
-                    </Link>
+                    </EntityLink>
                     <span className="text-xs text-muted-foreground">
                       {terminal.evseNumber != null
                         ? t('paymentTerminals.connector', { number: terminal.evseNumber })

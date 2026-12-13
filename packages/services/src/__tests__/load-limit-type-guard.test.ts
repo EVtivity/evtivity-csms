@@ -39,17 +39,17 @@ const RECORD_TYPES = new Set([
 
 /** The state model, its service rule and its database writer. */
 const RECORD_OWNERS = new Set([
-  'packages/lib/src/load-limit-state.ts',
-  'packages/services/src/load-limit-backoff.ts',
-  'packages/services/src/load-limit-clears.ts',
-  'packages/services/src/load-limit-credit.ts',
-  'packages/services/src/load-limit-evse-records.ts',
-  'packages/services/src/load-limit-failures.ts',
-  'packages/services/src/load-limit-might.ts',
-  'packages/services/src/load-limit-records.ts',
-  'packages/services/src/load-limit-reservations.ts',
-  'packages/services/src/load-limit-sends.ts',
-  'packages/services/src/load-limit-views.ts',
+  'packages/load-rules/src/load-limit-state.ts',
+  'packages/load-rules/src/load-limit-backoff.ts',
+  'packages/load-rules/src/load-limit-clears.ts',
+  'packages/load-rules/src/load-limit-credit.ts',
+  'packages/load-rules/src/load-limit-evse-records.ts',
+  'packages/load-rules/src/load-limit-failures.ts',
+  'packages/load-rules/src/load-limit-might.ts',
+  'packages/load-rules/src/load-limit-records.ts',
+  'packages/load-rules/src/load-limit-reservations.ts',
+  'packages/load-rules/src/load-limit-sends.ts',
+  'packages/load-rules/src/load-limit-views.ts',
   'packages/database/src/lib/load-management-state.ts',
 ]);
 
@@ -141,11 +141,11 @@ describe('load management record value reads', () => {
     expect(Object.keys(ALLOWED_READS).filter((where) => !reads.has(where))).toEqual([]);
   });
 
-  it('names the record types outside services only in the listed readers', () => {
+  it('names the record types outside services and load-rules only in the listed readers', () => {
     const pattern =
       /\b(?:AppliedAllocation|AppliedCredit|AppliedEvseLimit|AppliedEvseDefault|parseAppliedAllocations)\b/;
     const found = readdirSync(join(ROOT, 'packages'))
-      .filter((pkg) => pkg !== 'services')
+      .filter((pkg) => pkg !== 'services' && pkg !== 'load-rules')
       .flatMap((pkg) => {
         try {
           return sourceFiles(join(ROOT, 'packages', pkg, 'src'));

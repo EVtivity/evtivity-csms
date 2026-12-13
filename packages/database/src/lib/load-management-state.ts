@@ -7,7 +7,7 @@ import {
   isEvseDefaultsMethod,
   isLoadLimitMethod,
   type LoadLimitMethod,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import {
   limitTransition,
   parseLimitRecord,
@@ -15,7 +15,7 @@ import {
   UNKNOWN_LIMIT,
   type LimitEvent,
   type LimitRecord,
-} from '@evtivity/lib/load-limit-state';
+} from '@evtivity/load-rules/load-limit-state';
 import { currentLoadManagementFence } from './load-management-fence.js';
 
 // Station events that change what the load management cycle sends next. The

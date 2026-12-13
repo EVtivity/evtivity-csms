@@ -25,6 +25,7 @@ import {
   isNull,
 } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
+import { containsPattern } from '../lib/like-pattern.js';
 import {
   db,
   client,
@@ -105,7 +106,8 @@ import { isSimFeatureOn, readSimSettings } from '../lib/sim.js';
 import { pricingGroupExists } from '../lib/pricing-group-lookup.js';
 import { listStationMessageLog } from '../lib/station-message-log.js';
 import { hiddenOcppLogActions } from '../lib/ocpp-log-visibility.js';
-import { stationLogSince } from '../lib/station-log-window.js';
+import { inStationLogWindow, laterBound, stationLogSince } from '../lib/station-log-window.js';
+import { ocppPayloadRedaction } from '../lib/ocpp-log-redaction.js';
 import {
   chargingStations,
   evses,
@@ -257,7 +259,7 @@ import {
   METRICS_MONEY_FIELDS,
   REVENUE_HISTORY_MONEY_FIELDS,
 } from '../lib/money-visibility.js';
-import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { authorize, authorizeStationWrite, requestHasPermission } from '../middleware/rbac.js';
 import { sessionsAtSites } from '../lib/session-site-scope.js';
 import { refuseSecurityProfileChange } from '../lib/security-profile-permission.js';
 import { ocppCommandRoutePermissions } from '@evtivity/lib/ocpp-command-permissions';
@@ -1398,12 +1400,17 @@ export function stationRoutes(app: FastifyInstance): void {
         conditions.push(eq(chargingStations.siteId, siteId));
       }
       if (search) {
-        const pattern = `%${search}%`;
+        // The text, taken literally, in the id, station ID, model, serial
+        // number, or the site and vendor names the list shows.
+        const pattern = containsPattern(search);
         conditions.push(
           or(
             ilike(chargingStations.id, pattern),
             ilike(chargingStations.stationId, pattern),
             ilike(chargingStations.model, pattern),
+            ilike(chargingStations.serialNumber, pattern),
+            ilike(sites.name, pattern),
+            ilike(vendors.name, pattern),
           ),
         );
       }
@@ -1488,9 +1495,13 @@ export function stationRoutes(app: FastifyInstance): void {
 
       const [data, countResult] = await Promise.all([
         baseQuery.limit(limit).offset(offset),
+        // The same one-to-one joins as the page: the search reads the site and
+        // vendor names.
         db
           .select({ count: sql<number>`count(*)::int` })
           .from(chargingStations)
+          .leftJoin(vendors, eq(vendors.id, chargingStations.vendorId))
+          .leftJoin(sites, eq(sites.id, chargingStations.siteId))
           .where(where),
       ]);
 
@@ -3012,7 +3023,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.post(
     '/stations/:id/evses/:evseId/refresh-status',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorizeStationWrite('stations:read')],
       schema: {
         tags: ['Stations'],
         summary: "Force the station to re-report this EVSE's connector status",
@@ -3823,6 +3834,8 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       const { hours } = request.query as z.infer<typeof meterValuesQuery>;
+      const window = await stationLogSince(id, userId);
+      if (window === 'closed') return [];
       const since = new Date(Date.now() - hours * 3600 * 1000);
 
       const rows = await db
@@ -3833,7 +3846,13 @@ export function stationRoutes(app: FastifyInstance): void {
           value: meterValues.value,
         })
         .from(meterValues)
-        .where(and(eq(meterValues.stationId, id), gte(meterValues.timestamp, since)))
+        .where(
+          and(
+            eq(meterValues.stationId, id),
+            gte(meterValues.timestamp, since),
+            inStationLogWindow(meterValues.createdAt, window),
+          ),
+        )
         .orderBy(meterValues.measurand, meterValues.timestamp);
 
       const grouped = new Map<
@@ -4021,6 +4040,8 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       const { days } = request.query as z.infer<typeof uptimeHistoryQuery>;
+      const window = await stationLogSince(id, userId);
+      if (window === 'closed') return [];
       const since = new Date();
       since.setDate(since.getDate() - days);
 
@@ -4030,7 +4051,7 @@ export function stationRoutes(app: FastifyInstance): void {
         .leftJoin(sites, eq(chargingStations.siteId, sites.id))
         .where(eq(chargingStations.id, id));
       const tz = stationRow?.siteTimezone ?? 'America/New_York';
-      const sinceIso = since.toISOString();
+      const sinceIso = laterBound(since, window).toISOString();
 
       const rows = await db.execute(sql`
         WITH date_series AS (
@@ -4427,7 +4448,7 @@ export function stationRoutes(app: FastifyInstance): void {
   app.get(
     '/stations/:id/sessions',
     {
-      onRequest: [authorize('stations:read')],
+      onRequest: [authorize('stations:read', 'sessions:read')],
       schema: {
         tags: ['Stations'],
         summary: 'List charging sessions for a station',
@@ -4528,7 +4549,7 @@ export function stationRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Get OCPP message logs for a station',
         description:
-          'The processed OCPP messages and the queued commands of a station, newest first, with credentials and URL passwords masked. SecurityEventNotification messages (station security events) and their replies are left out of the rows, the total and the action list unless the caller holds securityEvents:read.',
+          'The processed OCPP messages and the queued commands of a station, newest first, with credentials and URL passwords masked. SecurityEventNotification messages (station security events) and their replies are left out of the rows, the total and the action list unless the caller holds securityEvents:read. RFID card and contract identifiers (idToken, idTag, the local list entries) read [redacted] without tokens:read, session costs, prices, tariffs and price text without sessions:read, DataTransfer data and vendor customData while either is missing.',
         operationId: 'getStationOcppLogs',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -4553,6 +4574,7 @@ export function stationRoutes(app: FastifyInstance): void {
         ...query,
         since,
         hiddenActions: await hiddenOcppLogActions(request),
+        redaction: await ocppPayloadRedaction(request),
       });
     },
   );
@@ -5633,7 +5655,10 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const where = eq(stationEvents.stationId, id);
+      const where = and(
+        eq(stationEvents.stationId, id),
+        inStationLogWindow(stationEvents.createdAt, await stationLogSince(id, userId)),
+      );
       const page = query.page;
       const limit = query.limit;
       const offset = (page - 1) * limit;
@@ -5715,9 +5740,9 @@ export function stationRoutes(app: FastifyInstance): void {
       const conditions = [eq(stationConfigurations.stationId, id)];
       if (query.search != null && query.search.length > 0) {
         const searchCondition = or(
-          ilike(stationConfigurations.component, `%${query.search}%`),
-          ilike(stationConfigurations.variable, `%${query.search}%`),
-          ilike(stationConfigurations.value, `%${query.search}%`),
+          ilike(stationConfigurations.component, containsPattern(query.search)),
+          ilike(stationConfigurations.variable, containsPattern(query.search)),
+          ilike(stationConfigurations.value, containsPattern(query.search)),
         );
         if (searchCondition != null) conditions.push(searchCondition);
       }
@@ -5823,7 +5848,10 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const where = eq(firmwareUpdates.stationId, id);
+      const where = and(
+        eq(firmwareUpdates.stationId, id),
+        inStationLogWindow(firmwareUpdates.createdAt, await stationLogSince(id, userId)),
+      );
       const page = query.page;
       const limit = query.limit;
       const offset = (page - 1) * limit;
@@ -6899,7 +6927,12 @@ export function stationRoutes(app: FastifyInstance): void {
       const data = await db
         .select()
         .from(evChargingNeeds)
-        .where(eq(evChargingNeeds.stationId, id))
+        .where(
+          and(
+            eq(evChargingNeeds.stationId, id),
+            inStationLogWindow(evChargingNeeds.updatedAt, await stationLogSince(id, userId)),
+          ),
+        )
         .orderBy(desc(evChargingNeeds.updatedAt));
 
       return data;
@@ -6961,7 +6994,10 @@ export function stationRoutes(app: FastifyInstance): void {
         return;
       }
       const query = request.query as z.infer<typeof stationEvChargingSchedulesQuery>;
-      const where = eq(evChargingSchedules.stationId, id);
+      const where = and(
+        eq(evChargingSchedules.stationId, id),
+        inStationLogWindow(evChargingSchedules.createdAt, await stationLogSince(id, userId)),
+      );
       const [data, countResult] = await Promise.all([
         db
           .select()
@@ -7476,6 +7512,8 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       const conditions = [eq(eventAlerts.stationId, id)];
+      const inWindow = inStationLogWindow(eventAlerts.createdAt, await stationLogSince(id, userId));
+      if (inWindow != null) conditions.push(inWindow);
       if (query.severity != null) {
         conditions.push(sql`${eventAlerts.severity} <= ${query.severity}`);
       }
@@ -7614,6 +7652,8 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       const conditions = [eq(meterValues.stationId, id), isNull(meterValues.sessionId)];
+      const inWindow = inStationLogWindow(meterValues.createdAt, await stationLogSince(id, userId));
+      if (inWindow != null) conditions.push(inWindow);
       if (measurand != null) {
         conditions.push(eq(meterValues.measurand, measurand));
       }

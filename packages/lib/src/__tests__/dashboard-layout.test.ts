@@ -300,3 +300,83 @@ describe('dashboard load management chart', () => {
     expect(lm(resolveDashboardLayout(shown, {}))?.hidden).toBe(false);
   });
 });
+
+describe('dashboard finance panels', () => {
+  const FINANCE = [
+    'chart.financeRevenue',
+    'chart.financeOutstandingByAge',
+    'chart.financeOverdueInvoices',
+    'chart.financePaymentsToAssign',
+  ];
+
+  it('closes the default layout with the four finance panels, half width and shown', () => {
+    const def = defaultDashboardLayout();
+    expect(def.charts.slice(-4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
+    for (const id of FINANCE) {
+      expect(DASHBOARD_WIDGETS.find((w) => w.id === id)?.span).toBe('half');
+    }
+  });
+
+  it('adds the finance panels shown to a layout saved before them, after the user order', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.peakUsage', hidden: false },
+        { id: 'chart.energy', hidden: true },
+      ],
+    };
+    const resolved = resolveDashboardLayout(saved);
+    expect(resolved.charts.slice(0, 2)).toEqual(saved.charts);
+    expect(resolved.charts.slice(-4)).toEqual(FINANCE.map((id) => ({ id, hidden: false })));
+  });
+});
+
+describe('dashboard layout visibility (owner report 2026-12-12)', () => {
+  /** The ids a layout shows, in order. */
+  const shown = (layout: { charts: Array<{ id: string; hidden: boolean }> }): string[] =>
+    layout.charts.filter((c) => !c.hidden).map((c) => c.id);
+
+  it('keeps a chart hidden by default hidden in a layout saved before it existed', () => {
+    // Saved before the security events card, the four new charts and the fleet items.
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.stationStatus', hidden: false },
+        { id: 'chart.energy', hidden: false },
+      ],
+    };
+    const ids = shown(resolveDashboardLayout(saved, { loadManagementSites: false }));
+    for (const id of [
+      'chart.securityEvents',
+      'chart.locationsByCity',
+      'chart.evsesByConnectorType',
+      'chart.plugAndCharge',
+      'chart.freeVend',
+      'chart.loadManagement',
+      'chart.fleetEnergy',
+      'chart.fleetChargingSessions',
+    ]) {
+      expect(ids).not.toContain(id);
+    }
+  });
+
+  it('never shows a default-hidden chart in the default layout', () => {
+    const ids = shown(defaultDashboardLayout());
+    for (const w of DASHBOARD_WIDGETS.filter((x) => x.defaultHidden)) {
+      expect(ids).not.toContain(w.id);
+    }
+  });
+
+  it('keeps a chart the user hid hidden, wherever it stands', () => {
+    const saved = {
+      version: 1,
+      charts: [
+        { id: 'chart.financeRevenue', hidden: true },
+        { id: 'chart.energy', hidden: true },
+      ],
+    };
+    const ids = shown(resolveDashboardLayout(saved));
+    expect(ids).not.toContain('chart.financeRevenue');
+    expect(ids).not.toContain('chart.energy');
+  });
+});

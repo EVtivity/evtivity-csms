@@ -43,6 +43,7 @@ export function FleetCombobox({
       pickedAriaLabel={id == null ? t('tokens.fleet') : null}
       excludeIds={excludeIds}
       queryKey="fleets"
+      source="/fleets"
       listPath="/v1/fleets"
       itemPath={(fleetId) => `/v1/fleets/${encodeURIComponent(fleetId)}`}
       getLabel={(fleet) => fleet.name}

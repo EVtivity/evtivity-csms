@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
@@ -30,6 +30,11 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { StationLiveView, type LiveStation } from '../StationLiveView';
+import { signInReadEverything, signOutTestViewer } from '@/__tests__/helpers/auth-state';
+
+// Read access to every page, so the links render as links.
+beforeEach(signInReadEverything);
+afterEach(signOutTestViewer);
 
 const charging: LiveStation = {
   id: 'sta_1',

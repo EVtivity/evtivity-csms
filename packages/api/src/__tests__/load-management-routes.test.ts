@@ -167,7 +167,7 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
     const { getSitePowerStatus } = await import('@evtivity/services/load-management-site-status');
     const { buildSiteHierarchy } = await import('@evtivity/services/load-management-hierarchy');
     const { computeHierarchicalAllocation } =
-      await import('@evtivity/services/load-management-rules');
+      await import('@evtivity/load-rules/load-management-rules');
     const status = await getSitePowerStatus(siteId);
     const hierarchy = await buildSiteHierarchy(siteId, status.stations);
     const allocations =
@@ -189,8 +189,8 @@ vi.mock('@evtivity/services/load-management-site-allocation', () => ({
   }),
 }));
 
-vi.mock('@evtivity/services/load-management-rules', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@evtivity/services/load-management-rules')>()),
+vi.mock('@evtivity/load-rules/load-management-rules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/load-rules/load-management-rules')>()),
   nodeCapacityKw: (node: { maxContinuousKw: number; safetyMarginKw: number }) =>
     node.maxContinuousKw - node.safetyMarginKw,
   computeHierarchicalAllocation: vi.fn().mockReturnValue([
@@ -211,13 +211,13 @@ vi.mock('@evtivity/services/load-management-plan-bridge', () => ({
   clearPlanProfilesOnDisable: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@evtivity/services/load-limit-failures', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@evtivity/services/load-limit-failures')>()),
+vi.mock('@evtivity/load-rules/load-limit-failures', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/load-rules/load-limit-failures')>()),
   entriesAfterConfigSave: vi.fn((locked: unknown) => locked),
 }));
 
-vi.mock('@evtivity/services/load-limit-records', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@evtivity/services/load-limit-records')>()),
+vi.mock('@evtivity/load-rules/load-limit-records', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/load-rules/load-limit-records')>()),
   parseAppliedAllocations: vi.fn(() => null),
 }));
 
@@ -286,7 +286,7 @@ import { loadManagementRoutes } from '../routes/load-management.js';
 import { clearLoadManagementProfiles } from '@evtivity/services/load-management-send';
 import { clearPlanProfilesOnDisable } from '@evtivity/services/load-management-plan-bridge';
 import { computeSiteAllocation } from '@evtivity/services/load-management-site-allocation';
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 
 const VALID_SITE_ID = 'sit_000000000001';
 const VALID_STATION_ID = 'sta_000000000001';
@@ -646,9 +646,9 @@ describe('Load management routes', () => {
     }
 
     async function getStationWithApplied(entries: unknown[]): Promise<Record<string, unknown>> {
-      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
-        '@evtivity/services/load-limit-records',
-      );
+      const actual = await vi.importActual<
+        typeof import('@evtivity/load-rules/load-limit-records')
+      >('@evtivity/load-rules/load-limit-records');
       vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
       try {
         setupDbResults([
@@ -798,9 +798,9 @@ describe('Load management routes', () => {
     });
 
     it('GET names the stations a held raise waits for in the limit status', async () => {
-      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
-        '@evtivity/services/load-limit-records',
-      );
+      const actual = await vi.importActual<
+        typeof import('@evtivity/load-rules/load-limit-records')
+      >('@evtivity/load-rules/load-limit-records');
       vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
       const stationOf = (id: string, stationId: string) => ({
         ...cappedStation,
@@ -952,9 +952,9 @@ describe('Load management routes', () => {
     });
 
     it('GET shows a charging EVSE on EVSE Default Limits as charging, with its reason and session', async () => {
-      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
-        '@evtivity/services/load-limit-records',
-      );
+      const actual = await vi.importActual<
+        typeof import('@evtivity/load-rules/load-limit-records')
+      >('@evtivity/load-rules/load-limit-records');
       vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
       const onDefaults = {
         ...cappedStation,
@@ -1188,9 +1188,9 @@ describe('Load management routes', () => {
         ratingKw: 22,
         limit,
       });
-      const actual = await vi.importActual<typeof import('@evtivity/services/load-limit-records')>(
-        '@evtivity/services/load-limit-records',
-      );
+      const actual = await vi.importActual<
+        typeof import('@evtivity/load-rules/load-limit-records')
+      >('@evtivity/load-rules/load-limit-records');
       vi.mocked(parseAppliedAllocations).mockImplementation(actual.parseAppliedAllocations);
       const withRecords = (await get(true, breach, [
         {
@@ -1783,7 +1783,7 @@ describe('Load management routes', () => {
     // The depot plan TxProfiles of the site are cleared too.
     expect(clearPlanProfilesOnDisable).toHaveBeenCalledWith(VALID_SITE_ID, expect.anything());
     // The records are rewritten from the locked row, every one unknown (the clears remove the limits).
-    const { entriesAfterConfigSave } = await import('@evtivity/services/load-limit-failures');
+    const { entriesAfterConfigSave } = await import('@evtivity/load-rules/load-limit-failures');
     expect(vi.mocked(entriesAfterConfigSave)).toHaveBeenCalledWith(
       [{ stationId: 'STATION-OLD', stationDbId: 'sta_old', allocatedKw: 10 }],
       { turnsOff: true },

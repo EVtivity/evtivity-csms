@@ -1,7 +1,7 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { sql, eq, and, gte, lt, count, inArray, isNull } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -44,7 +44,7 @@ import {
 } from '@evtivity/services/session-revenue';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { zodSchema } from '../lib/zod-schema.js';
-import { getUserSiteIds } from '../lib/site-access.js';
+import { getUserSiteIds, isAllSiteUser } from '../lib/site-access.js';
 import { buildDerivedStatusSubquery } from '@evtivity/services/station-derived-status';
 import {
   addCalendarDays,
@@ -667,6 +667,27 @@ const freeVendResponse = z
  */
 const UTILIZATION_LOOKBACK_DAYS = 7;
 
+/**
+ * Guard of the money row's figures (`/dashboard/financial-stats`, money fields only):
+ * payments:read with dashboard:read (the operator Dashboard), or payments:read with
+ * access to every site and no dashboard:read (the Finance Manager's Dashboard, owner
+ * 2026-12-13). A site-restricted user without dashboard:read gets 403
+ * INSUFFICIENT_PERMISSIONS, as before.
+ */
+function authorizeMoneyRow() {
+  const paymentsGuard = authorize('payments:read');
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    await paymentsGuard(request, reply);
+    if (reply.sent) return;
+    if (await requestHasPermission(request, 'dashboard:read')) return;
+    const { userId } = request.user as JwtPayload;
+    if (await isAllSiteUser(userId)) return;
+    await reply
+      .status(403)
+      .send({ error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' });
+  };
+}
+
 export function dashboardRoutes(app: FastifyInstance): void {
   app.get(
     '/dashboard/stats',
@@ -1128,14 +1149,14 @@ export function dashboardRoutes(app: FastifyInstance): void {
   app.get(
     '/dashboard/financial-stats',
     {
-      onRequest: [authorize('dashboard:read', 'payments:read')],
+      onRequest: [authorizeMoneyRow()],
       schema: {
         tags: ['Dashboard'],
         summary: 'Get financial summary statistics',
         operationId: 'getDashboardFinancialStats',
         security: [{ bearerAuth: [] }],
         description:
-          'Needs payments:read in addition to dashboard:read (403 INSUFFICIENT_PERMISSIONS).',
+          'Needs payments:read and either dashboard:read or access to every site (the Finance Manager); otherwise 403 INSUFFICIENT_PERMISSIONS. The reply holds money figures only.',
         response: {
           200: itemResponse(financialStatsResponse),
           403: errorWith('Insufficient permissions', [ERROR_CODES.INSUFFICIENT_PERMISSIONS]),

@@ -20,6 +20,7 @@
     "@evtivity/ai": "*",
     "@evtivity/database": "*",
     "@evtivity/lib": "*",
+    "@evtivity/load-rules": "*",
     "@evtivity/octt": "*",
     "@evtivity/payment-terminals": "*",
     "@evtivity/payments": "*",

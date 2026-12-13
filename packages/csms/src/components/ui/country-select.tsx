@@ -3,7 +3,7 @@
 
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha2 } from '@evtivity/lib/country';
+import { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha2 } from '@evtivity/load-rules/country';
 import { Select } from '@/components/ui/select';
 import { uiLocale } from '@/lib/formatting';
 

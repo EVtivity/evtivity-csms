@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -32,6 +33,7 @@ import {
 import { useSimRefresh } from '@/components/sim/use-sim-refresh';
 import { api, getApiErrorCode } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
+import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { getErrorMessage } from '@/lib/error-message';
 import { SimStationCard } from './SimStationCard';
 
@@ -86,18 +88,22 @@ function ConnectivityContent({
 }: StationConnectivityTabProps & { sim: StationSimStatus }): React.JSX.Element {
   const { t } = useTranslation();
   const controller = useSimRefresh({ kind: 'station', stationId }, sim);
+  // The refresh asks the station and the SIM provider: the role ceiling must allow station writes.
+  const canRefresh = useRoleCeilingAllows('stations:write');
 
   return (
     <div className="space-y-6">
-      <SimRefreshCard
-        controller={controller}
-        title={t('stations.sim.tab')}
-        hint={
-          stationSignalEnabled
-            ? t('stations.sim.refreshHint')
-            : t('stations.sim.refreshHintProviderOnly')
-        }
-      />
+      {canRefresh && (
+        <SimRefreshCard
+          controller={controller}
+          title={t('stations.sim.tab')}
+          hint={
+            stationSignalEnabled
+              ? t('stations.sim.refreshHint')
+              : t('stations.sim.refreshHintProviderOnly')
+          }
+        />
+      )}
 
       <SimCard
         stationId={stationId}
@@ -105,9 +111,13 @@ function ConnectivityContent({
         timezone={timezone}
         sim={sim}
         lookingUp={controller.refresh.isPending}
-        onLookUpAgain={() => {
-          controller.refreshWithDays(true);
-        }}
+        onLookUpAgain={
+          canRefresh
+            ? () => {
+                controller.refreshWithDays(true);
+              }
+            : undefined
+        }
       />
 
       {sim.station != null && (
@@ -119,6 +129,7 @@ function ConnectivityContent({
         timezone={timezone}
         lastFetchedAt={sim.lastFetchedAt}
         reportingDelayHours={sim.reportingDelayHours}
+        disabledReason={canRefresh ? null : t('common.noAccess')}
       />
 
       <SimRefreshRangeDialog controller={controller} />
@@ -155,7 +166,8 @@ function SimCard({
   timezone: string;
   sim: StationSimStatus;
   lookingUp: boolean;
-  onLookUpAgain: () => void;
+  /** Looks the SIM up again; left out for a viewer whose role may not refresh. */
+  onLookUpAgain?: (() => void) | undefined;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -264,9 +276,11 @@ function SimCard({
           {sim.reason === 'not_found' && (
             <>
               <p className="text-sm text-muted-foreground">{t('stations.sim.emptyNotFound')}</p>
-              <Button variant="outline" disabled={lookingUp} onClick={onLookUpAgain}>
-                {t('stations.sim.lookUpAgain')}
-              </Button>
+              {onLookUpAgain != null && (
+                <Button variant="outline" disabled={lookingUp} onClick={onLookUpAgain}>
+                  {t('stations.sim.lookUpAgain')}
+                </Button>
+              )}
             </>
           )}
           {sim.reason === 'attached_elsewhere' && (
@@ -359,12 +373,13 @@ function SimCard({
           )}
           {viewSimId != null && (
             <p>
-              <Link
+              <EntityLink
+                fallback={null}
                 to={`/sims/${encodeURIComponent(viewSimId)}`}
                 className="text-sm text-link hover:underline"
               >
                 {t('stations.sim.viewSim')}
-              </Link>
+              </EntityLink>
             </p>
           )}
         </>

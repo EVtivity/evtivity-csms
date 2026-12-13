@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
@@ -21,10 +21,14 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { get: h.get, post: h.post, patch: h.patch },
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: (permission: string) => h.permissions.has(permission),
-  useIsFleetUser: () => h.permissions.has('fleet-user'),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = {
+    useHasPermission: (permission: string) => h.permissions.has(permission),
+    useIsFleetUser: () => h.permissions.has('fleet-user'),
+  };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,
@@ -40,6 +44,7 @@ const printMock = vi.hoisted(() => ({ printPdf: vi.fn() }));
 vi.mock('@/lib/print-pdf', () => printMock);
 
 import { InvoiceDetail } from '../InvoiceDetail';
+import { FINANCE_DEFAULTS } from '@evtivity/lib/permissions';
 
 function invoice(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -177,6 +182,42 @@ describe('InvoiceDetail payments (discussion 80)', () => {
     await screen.findAllByText('INV-202606-0042');
     expect(screen.queryByTestId('invoice-payments-card')).toBeNull();
     expect(h.get).not.toHaveBeenCalledWith('/v1/invoices/inv_1/payments');
+  });
+
+  it('shows a Finance Manager no station link, and opens the billed session and the driver', async () => {
+    h.permissions = new Set(FINANCE_DEFAULTS);
+    mockInvoice(
+      detail(
+        {},
+        {
+          lineItems: [
+            {
+              id: 1,
+              invoiceId: 'inv_1',
+              sessionId: 'ses_1',
+              sessionStationOcppId: 'CP-001',
+              sessionStartedAt: '2026-06-01T08:00:00.000Z',
+              sessionEnergyWh: 12000,
+              description: 'Energy',
+              quantity: '12',
+              unitPriceCents: 50,
+              totalCents: 600,
+              taxCents: 114,
+              taxRate: '0.19',
+              metadata: { kind: 'energy' },
+              createdAt: '2026-06-01T10:00:00.000Z',
+            },
+          ],
+        },
+      ),
+    );
+    renderPage();
+    const row = await screen.findByTestId('billed-session-row-ses_1');
+    expect(within(row).getByText('CP-001').closest('a')).toBeNull();
+    expect(row.className).toContain('cursor-pointer');
+    const hrefs = screen.queryAllByRole('link').map((a) => a.getAttribute('href') ?? '');
+    expect(hrefs.some((href) => href.startsWith('/stations/'))).toBe(false);
+    expect(hrefs).toContain('/drivers/drv_1');
   });
 
   it('lists the billed sessions with sessions:read, never to a fleet user', async () => {
@@ -534,6 +575,8 @@ describe('InvoiceDetail', () => {
   }
 
   it('shows the bill-to block, fleet and period of a fleet invoice and groups lines by driver', async () => {
+    h.permissions.add('fleets:read');
+    h.permissions.add('drivers:read');
     mockInvoice(fleetDetail());
     renderPage();
 
@@ -542,7 +585,7 @@ describe('InvoiceDetail', () => {
     expect(billTo.textContent).toContain('20457 Hamburg');
     expect(billTo.textContent).toContain('invoices.taxId');
     expect(screen.getByText('Acme Logistics').closest('a')?.getAttribute('href')).toBe(
-      '/fleets/flt_1?tab=billing',
+      '/fleets/flt_1?tab=billing&sub=invoices',
     );
     expect(screen.getByText('September 2026')).toBeDefined();
     const groups = screen.getAllByTestId('invoice-driver-group');

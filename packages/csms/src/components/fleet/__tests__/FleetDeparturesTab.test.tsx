@@ -43,6 +43,13 @@ vi.mock('@/lib/api', () => {
 });
 vi.mock('@/lib/auth', () => ({
   useHasPermission: (p: string) => (p === 'fleets:write' ? state.canWrite : true),
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['fleets:read', 'sites:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
 }));
 vi.mock('@/hooks/use-feature-flags', () => ({
   useFeatureFlags: () => ({

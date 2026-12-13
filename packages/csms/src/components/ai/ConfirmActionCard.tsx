@@ -37,34 +37,27 @@ function useExpired(expiresAt: string): boolean {
   return expired;
 }
 
-const MAX_KEY_ARGUMENTS = 4;
 const MAX_VALUE_CHARS = 60;
 
 /**
- * The arguments that identify the change: scalar values, the ones in the
- * path (the resource ids) first, at most four, long values shortened.
+ * Every argument of the change, so none hides in the collapsed JSON (review AF-I1):
+ * the ones in the path (the resource ids) first, an object or a list as compact JSON,
+ * long values shortened. The full arguments stay under "Arguments".
  */
 export function keyArguments(
   args: Record<string, unknown>,
   path: string,
 ): { key: string; value: string }[] {
-  const scalars = Object.entries(args).filter(
-    (e): e is [string, string | number | boolean] =>
-      typeof e[1] === 'string' || typeof e[1] === 'number' || typeof e[1] === 'boolean',
-  );
-  const inPath = (value: string | number | boolean): boolean =>
-    path.includes(encodeURIComponent(String(value)));
-  const ordered = [
-    ...scalars.filter(([, v]) => inPath(v)),
-    ...scalars.filter(([, v]) => !inPath(v)),
-  ];
-  return ordered.slice(0, MAX_KEY_ARGUMENTS).map(([key, v]) => {
-    const value = String(v);
-    return {
-      key,
-      value: value.length > MAX_VALUE_CHARS ? `${value.slice(0, MAX_VALUE_CHARS)}...` : value,
-    };
+  const shown = Object.entries(args).map(([key, v]): [string, string, boolean] => {
+    const scalar = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+    const value = scalar ? String(v) : JSON.stringify(v);
+    return [key, value, scalar && path.includes(encodeURIComponent(value))];
   });
+  const ordered = [...shown.filter((e) => e[2]), ...shown.filter((e) => !e[2])];
+  return ordered.map(([key, value]) => ({
+    key,
+    value: value.length > MAX_VALUE_CHARS ? `${value.slice(0, MAX_VALUE_CHARS)}...` : value,
+  }));
 }
 
 const MAX_LINK_HOSTS = 5;

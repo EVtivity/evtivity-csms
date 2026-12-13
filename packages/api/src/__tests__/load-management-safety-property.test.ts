@@ -41,7 +41,7 @@
 import { readFileSync } from 'node:fs';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseAppliedAllocations } from '@evtivity/services/load-limit-records';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import {
   stationLimitedPerEvse,
   sessionProfileCapFrom,
@@ -208,7 +208,7 @@ vi.mock('@evtivity/lib/pubsub-instance', async () => {
 vi.mock('../lib/charging-profile-id.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/charging-profile-id.js')>();
   const { chargingProfileClearCriteria } = await import('@evtivity/lib');
-  const { chargingNeedsProfileId } = await import('@evtivity/lib/charging-profile-ids');
+  const { chargingNeedsProfileId } = await import('@evtivity/load-rules/charging-profile-ids');
   const carsOf = (stationId: string) => hooks.cars(stationId);
   return {
     ...actual,

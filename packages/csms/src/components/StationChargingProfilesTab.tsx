@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Eye } from 'lucide-react';
@@ -342,12 +342,12 @@ export function StationChargingProfilesTab({
                     </TableCell>
                     <TableCell className="text-xs">
                       {profile.templateId != null ? (
-                        <Link
+                        <EntityLink
                           to={`/smart-charging/${profile.templateId}`}
                           className="text-link hover:underline"
                         >
                           {profile.templateName ?? t('common.unnamedTemplate')}
-                        </Link>
+                        </EntityLink>
                       ) : (
                         t('common.na')
                       )}
@@ -509,12 +509,12 @@ export function StationChargingProfilesTab({
                 <div>
                   <span className="text-muted-foreground">{t('smartCharging.template')}: </span>
                   {viewProfile.templateId != null ? (
-                    <Link
+                    <EntityLink
                       to={`/smart-charging/${viewProfile.templateId}`}
                       className="text-link hover:underline"
                     >
                       {viewProfile.templateName ?? t('common.unnamedTemplate')}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     t('common.na')
                   )}

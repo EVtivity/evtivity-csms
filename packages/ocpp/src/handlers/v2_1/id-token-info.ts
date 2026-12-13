@@ -1,8 +1,8 @@
 // Copyright (c) 2024-2026 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { AuthorizationStatusEnum } from '../../generated/v2_1/enums/AuthorizationStatusEnum.js';
-import type { IdTokenType } from '../../generated/v2_1/types/common/IdTokenType.js';
+import type { AuthorizationStatusEnum } from '@evtivity/ocpp-protocol/generated/v2_1/enums/AuthorizationStatusEnum';
+import type { IdTokenType } from '@evtivity/ocpp-protocol/generated/v2_1/types/common/IdTokenType';
 import type { AuthorizeDecision, AuthorizeStatus } from '../../authorization/authorize-context.js';
 
 const STATUS: Record<AuthorizeStatus, AuthorizationStatusEnum> = {

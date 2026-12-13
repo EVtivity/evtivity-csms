@@ -35,7 +35,7 @@ import { replanSiteAfterWrite } from '../lib/site-plan-stale.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { loadTreeContext, writeStationLoadAudit } from '../lib/load-management-audit.js';
 import { stationConnectedKw } from '@evtivity/services/load-management-site-status';
-import { PHASE_ROTATIONS } from '@evtivity/lib/phase-rotation';
+import { PHASE_ROTATIONS } from '@evtivity/load-rules/phase-rotation';
 import {
   PANEL_VOLTAGES,
   circuitConductorPhases,

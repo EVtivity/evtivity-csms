@@ -11,7 +11,9 @@ import ts from 'typescript';
  * component that does). Spacing between the panels comes from `TabsContent`.
  * Tabs shown as child routes of a layout (the Roaming page: `TabsList` plus
  * `Outlet`, no `TabsContent`) follow the same rule: each child of the route
- * page's root is a panel, a `Pagination` or a portal dialog.
+ * page's root is a panel, a `Pagination` or a portal dialog. A tab may hold
+ * sub-tabs: a nested `Tabs` with only a `TabsList` and `TabsContent`s, each of
+ * which is checked by the same rule.
  */
 
 // Every CSMS source file except tests; keys are paths relative to this file.
@@ -206,6 +208,26 @@ function renderedElements(child: ts.Node, problems: string[]): JsxNode[] {
   return out;
 }
 
+/** The parts a nested sub-tab set (`Tabs` inside a `TabsContent`) may hold. */
+const SUB_TAB_PARTS = new Set(['TabsList', 'TabsContent']);
+
+/**
+ * Whether `el` is a sub-tab set (the fleet Billing tab, as Settings > Security
+ * does): a `Tabs` element whose children render only a `TabsList` and
+ * `TabsContent`s, with at least one `TabsContent`. Its `TabsContent`s are
+ * checked as panels by the walk of `panelProblems`.
+ */
+function isSubTabSet(el: JsxNode): boolean {
+  if (!ts.isJsxElement(el) || tagOf(el) !== 'Tabs') return false;
+  const raw: string[] = [];
+  const parts = el.children.flatMap((c) => renderedElements(c, raw).map(tagOf));
+  return (
+    raw.length === 0 &&
+    parts.includes('TabsContent') &&
+    parts.every((tag) => SUB_TAB_PARTS.has(tag))
+  );
+}
+
 /** `file:line <tag>` for every direct child of a TabsContent that is not a panel. */
 function panelProblems(file: string): string[] {
   const source = parse(file);
@@ -217,7 +239,7 @@ function panelProblems(file: string): string[] {
         const raw: string[] = [];
         for (const el of renderedElements(child, raw)) {
           const tag = tagOf(el);
-          if (!OUT_OF_FLOW.has(tag) && !rendersPanel(file, tag, 2)) {
+          if (!OUT_OF_FLOW.has(tag) && !isSubTabSet(el) && !rendersPanel(file, tag, 2)) {
             const line = source.getLineAndCharacterOfPosition(el.getStart()).line + 1;
             problems.push(`${file}:${String(line)} <${tag}>`);
           }
@@ -348,6 +370,35 @@ describe('detail page tabs', () => {
       problems.push(...panelProblems(file));
     }
     expect(problems).toEqual([]);
+  });
+
+  // Sub-tabs inside a detail page tab: the nested Tabs passes when it holds only
+  // a TabsList and TabsContents, and each nested TabsContent is checked itself.
+  it('allow sub-tabs whose contents are panels', () => {
+    const file = 'pages/__SubTabFixture.tsx';
+    const check = (body: string): string[] => {
+      FILES.set(
+        file,
+        `import { TabPanel } from '@/components/ui/tab-panel';\n` +
+          `export function P() { return (<Tabs><TabsContent value="a">${body}</TabsContent></Tabs>); }\n`,
+      );
+      parsed.delete(file);
+      try {
+        return panelProblems(file);
+      } finally {
+        FILES.delete(file);
+        parsed.delete(file);
+      }
+    };
+    const sub = (inner: string): string =>
+      `<Tabs value="x"><TabsList><TabsTrigger value="x">X</TabsTrigger></TabsList>` +
+      `{ok && (<TabsContent value="x">${inner}</TabsContent>)}</Tabs>`;
+    expect(check(sub('<TabPanel>a</TabPanel>'))).toEqual([]);
+    expect(check(sub('<div>a</div>'))).toEqual([`${file}:2 <div>`]);
+    expect(check('<Tabs value="x"><TabsList /></Tabs>')).toEqual([`${file}:2 <Tabs>`]);
+    expect(
+      check(`<Tabs value="x"><div /><TabsContent value="x"><TabPanel /></TabsContent></Tabs>`),
+    ).toEqual([`${file}:2 <Tabs>`]);
   });
 
   it('list only files that exist and still have tabs', () => {

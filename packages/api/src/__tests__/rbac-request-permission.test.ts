@@ -25,6 +25,7 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
 }));
 
 import {
+  authorizeStationWrite,
   authorizeStationData,
   clearPermissionCacheLocal,
   requestHasPermission,
@@ -271,7 +272,7 @@ describe('station data under the role ceiling', () => {
     expect(reply.sent).toBe(false);
   });
 
-  it('refuses a Finance Manager user and its API key with 403 INSUFFICIENT_PERMISSIONS', async () => {
+  it('refuses a Finance Manager user and its API key the NEVI guard with 403 INSUFFICIENT_PERMISSIONS', async () => {
     const userId = freshUserId();
     setMockFinanceUser(userId);
     for (const user of [
@@ -283,6 +284,27 @@ describe('station data under the role ceiling', () => {
       expect(reply.statusCode).toBe(403);
       expect(reply.body).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
     }
+  });
+
+  it('refuses a Finance Manager user and its API key station control with 403 (AZ-1)', async () => {
+    permissionRows.rows = [{ permission: 'payments:write' }];
+    const userId = freshUserId();
+    setMockFinanceUser(userId);
+    for (const user of [
+      { userId, roleId: 'rol_000000000005' },
+      { userId, roleId: 'rol_000000000005', isApiKey: true, apiKeyPermissions: ['payments:write'] },
+    ]) {
+      const reply = replyMock();
+      await authorizeStationWrite('payments:write')(requestWith(user), reply as never);
+      expect(reply.statusCode).toBe(403);
+      expect(reply.body).toMatchObject({ code: 'INSUFFICIENT_PERMISSIONS' });
+    }
+    const other = replyMock();
+    await authorizeStationWrite('payments:write')(
+      requestWith({ userId: freshUserId(), roleId: 'rol_1' }),
+      other as never,
+    );
+    expect(other.sent).toBe(false);
   });
 
   it('still refuses a caller without the route permission', async () => {

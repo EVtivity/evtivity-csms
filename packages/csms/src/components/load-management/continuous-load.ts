@@ -8,7 +8,7 @@ import {
   countryContinuousLoadPercent,
   isContinuousLoadPercentAllowed,
   type ContinuousLoad,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { api } from '@/lib/api';
 
 /**

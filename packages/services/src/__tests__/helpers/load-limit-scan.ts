@@ -51,7 +51,7 @@ function recordTypeName(
   return null;
 }
 
-/** Every read of a value field of a record type in the services source. */
+/** Every read of a value field of a record type in the services and load rules source. */
 function valueReads(): string[] {
   const recordTypes = new Set(request.recordTypes ?? []);
   const owners = new Set(request.owners ?? []);
@@ -70,7 +70,9 @@ function valueReads(): string[] {
   const reads: string[] = [];
   for (const file of program.getSourceFiles()) {
     const rel = relative(ROOT, file.fileName).split('\\').join('/');
-    if (!rel.startsWith('packages/services/src/') || owners.has(rel)) continue;
+    const scanned =
+      rel.startsWith('packages/services/src/') || rel.startsWith('packages/load-rules/src/');
+    if (!scanned || owners.has(rel)) continue;
     if (rel.includes('__tests__')) continue;
     const visit = (node: ts.Node): void => {
       let holder: ts.Node | null = null;

@@ -29,6 +29,7 @@ export function UserCombobox({ placeholder, ...props }: UserComboboxProps): Reac
       {...props}
       placeholder={placeholder ?? t('users.searchPlaceholder')}
       queryKey="users"
+      source="/users"
       listPath="/v1/users"
       itemPath={(id) => `/v1/users/${encodeURIComponent(id)}`}
       getLabel={userComboboxLabel}

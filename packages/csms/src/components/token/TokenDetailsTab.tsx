@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
@@ -372,9 +373,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
             <DescriptionItem label={t('tokens.type')}>{token.tokenType}</DescriptionItem>
             <DescriptionItem label={t('tokens.driver')}>
               {token.driverId && token.driverFirstName ? (
-                <Link to={`/drivers/${token.driverId}`} className="hover:underline">
+                <EntityLink to={`/drivers/${token.driverId}`} className="hover:underline">
                   {token.driverFirstName} {token.driverLastName}
-                </Link>
+                </EntityLink>
               ) : token.driverId ? (
                 // Without drivers:read the API sends no driver name.
                 <span data-testid="token-driver-unnamed">{t('common.unnamedDriver')}</span>
@@ -384,9 +385,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
             </DescriptionItem>
             {token.fleetId != null && (
               <DescriptionItem label={t('tokens.fleet')}>
-                <Link to={`/fleets/${token.fleetId}`} className="hover:underline">
+                <EntityLink to={`/fleets/${token.fleetId}`} className="hover:underline">
                   {token.fleetName ?? t('tokens.fleet')}
-                </Link>
+                </EntityLink>
               </DescriptionItem>
             )}
             <DescriptionItem label={t('common.status')}>

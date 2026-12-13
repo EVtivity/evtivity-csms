@@ -13,10 +13,10 @@
 import { isPncEnabled } from '@evtivity/database';
 import { isPnc16MessageId, unwrapPnc16Data } from '@evtivity/lib';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import { validateSignCertificateRequest } from '../../generated/v2_1/validators/SignCertificateRequest.validator.js';
-import { validateGet15118EVCertificateRequest } from '../../generated/v2_1/validators/Get15118EVCertificateRequest.validator.js';
-import { validateGetCertificateStatusRequest } from '../../generated/v2_1/validators/GetCertificateStatusRequest.validator.js';
-import { validateAuthorizeRequest } from '../../generated/v2_1/validators/AuthorizeRequest.validator.js';
+import { validateSignCertificateRequest } from '@evtivity/ocpp-protocol/generated/v2_1/validators/SignCertificateRequest.validator';
+import { validateGet15118EVCertificateRequest } from '@evtivity/ocpp-protocol/generated/v2_1/validators/Get15118EVCertificateRequest.validator';
+import { validateGetCertificateStatusRequest } from '@evtivity/ocpp-protocol/generated/v2_1/validators/GetCertificateStatusRequest.validator';
+import { validateAuthorizeRequest } from '@evtivity/ocpp-protocol/generated/v2_1/validators/AuthorizeRequest.validator';
 import { handleSignCertificate } from '../v2_1/sign-certificate.handler.js';
 import { handleGet15118EVCertificate } from '../v2_1/get-15118-ev-certificate.handler.js';
 import { handleGetCertificateStatus } from '../v2_1/get-certificate-status.handler.js';

@@ -21,6 +21,7 @@ import {
   STATION_DATA_REPORT_TYPES,
   roleCeilings,
   ceilingsReachSiteSettings,
+  ceilingsReachStationWrites,
   ceilingsReachStationData,
   reportTypeWithinCeilings,
 } from '../permissions.js';
@@ -112,22 +113,27 @@ describe('hasAnySettingsPermission', () => {
 describe('built-in permission catalog', () => {
   const all = permissionCatalog.all();
 
-  it('holds 48 resources with read and write each', () => {
+  it('holds 48 resources with read and write each, plus site and station search', () => {
     expect(permissionCatalog.groups()).toHaveLength(48);
-    expect(all).toHaveLength(96);
+    expect(all).toHaveLength(98);
     expect(new Set(all).size).toBe(all.length);
   });
 
   it('lists every permission in resource:action format without wildcards', () => {
     for (const p of all) {
-      expect(p).toMatch(/^[\w.]+:(read|write)$/);
+      expect(p).toMatch(/^[\w.]+:(read|write|search)$/);
       expect(p).not.toContain('*');
     }
   });
 
   it('gives every group its read and write permission, kind and label key', () => {
     for (const g of permissionCatalog.groups()) {
-      expect(g.permissions).toEqual([`${g.resource}:read`, `${g.resource}:write`]);
+      const search = g.resource === 'sites' || g.resource === 'stations';
+      expect(g.permissions).toEqual([
+        ...(search ? [`${g.resource}:search`] : []),
+        `${g.resource}:read`,
+        `${g.resource}:write`,
+      ]);
       expect(g.kind).toBe(g.resource.startsWith('settings.') ? 'settings' : 'page');
       expect(g.labelKey).toBe(`users.permissionGroups.${g.resource}`);
     }
@@ -184,7 +190,7 @@ describe('built-in permission catalog', () => {
     const pageReads = permissionCatalog
       .groups()
       .filter((g) => g.kind === 'page')
-      .map((g) => g.permissions[0])
+      .map((g) => `${g.resource}:read`)
       .filter(
         (p) =>
           p !== 'aiUsage:read' &&
@@ -228,12 +234,12 @@ describe('built-in permission catalog', () => {
     permissionCatalog.defaultsFor('operator').push('x:read');
     const [first] = permissionCatalog.groups();
     if (first != null) first.resource = 'changed';
-    expect(permissionCatalog.all()).toHaveLength(96);
+    expect(permissionCatalog.all()).toHaveLength(98);
     expect(permissionCatalog.defaultsFor('operator')).toHaveLength(59);
     permissionCatalog.defaultsFor('fleet_manager').push('x:read');
     expect(permissionCatalog.defaultsFor('fleet_manager')).toHaveLength(10);
     permissionCatalog.defaultsFor('finance_manager').push('x:read');
-    expect(permissionCatalog.defaultsFor('finance_manager')).toHaveLength(13);
+    expect(permissionCatalog.defaultsFor('finance_manager')).toHaveLength(15);
     expect(permissionCatalog.groups()[0]?.resource).toBe('dashboard');
   });
 });
@@ -384,6 +390,9 @@ describe('fleet user permissions', () => {
 
 describe('finance manager role (discussion 80)', () => {
   const expected = [
+    // Site and station search only (D28, owner decision 2026-12-13).
+    'sites:search',
+    'stations:search',
     'invoices:read',
     'invoices:write',
     'creditNotes:read',
@@ -432,7 +441,9 @@ describe('finance manager role (discussion 80)', () => {
 
   it('I8: refuses every exclusion the discussion names', () => {
     const named = [
-      // Stations and Station Units
+      // Sites, Stations and Station Units: no read either (owner correction 2026-12-12)
+      'sites:read',
+      'sites:write',
       'stations:read',
       'stations:write',
       // Starting and stopping sessions
@@ -521,27 +532,79 @@ describe('station data reports and the role ceiling', () => {
 
   it('never reaches station data under the Finance Manager or fleet user ceiling', () => {
     expect(ceilingsReachStationData([FINANCE_ALLOWED])).toBe(false);
-    expect(ceilingsReachStationData([FLEET_USER_PERMISSIONS])).toBe(false);
     expect(ceilingsReachStationData([['stations:read'], FINANCE_ALLOWED])).toBe(false);
+    expect(ceilingsReachStationData([FLEET_USER_PERMISSIONS])).toBe(false);
+    expect(ceilingsReachStationData([FLEET_USER_PERMISSIONS, FINANCE_ALLOWED])).toBe(false);
   });
 
-  it('reaches site payment settings only without a ceiling or under one with a site permission', () => {
+  it('reaches site payment settings only without a ceiling or under one with sites:write (AZ-M2)', () => {
     expect(ceilingsReachSiteSettings([])).toBe(true);
     expect(ceilingsReachSiteSettings([['sites:write']])).toBe(true);
+    expect(ceilingsReachSiteSettings([['sites:read']])).toBe(false);
     expect(ceilingsReachSiteSettings([FINANCE_ALLOWED])).toBe(false);
     expect(ceilingsReachSiteSettings([FLEET_USER_PERMISSIONS])).toBe(false);
   });
 
+  it('reaches station control only without a ceiling or under one with stations:write (AZ-1)', () => {
+    expect(ceilingsReachStationWrites([])).toBe(true);
+    expect(ceilingsReachStationWrites([['stations:write']])).toBe(true);
+    expect(ceilingsReachStationWrites([['stations:read']])).toBe(false);
+    expect(ceilingsReachStationWrites([FINANCE_ALLOWED])).toBe(false);
+    expect(ceilingsReachStationWrites([FLEET_USER_PERMISSIONS])).toBe(false);
+  });
+
   it('refuses a station data report type only under a ceiling without station data', () => {
     const finance = roleCeilings({ fleetUser: false, financeRole: true });
+    const fleet = roleCeilings({ fleetUser: true, financeRole: false });
     const none = roleCeilings({ fleetUser: false, financeRole: false });
     for (const type of stationTypes) {
       expect(reportTypeWithinCeilings(type, finance)).toBe(false);
+      expect(reportTypeWithinCeilings(type, fleet)).toBe(false);
       expect(reportTypeWithinCeilings(type, none)).toBe(true);
     }
     for (const type of ['invoices', 'receivedPayments', 'refunds', 'unknown']) {
       expect(reportTypeWithinCeilings(type, finance)).toBe(true);
+      expect(reportTypeWithinCeilings(type, fleet)).toBe(true);
       expect(reportTypeWithinCeilings(type, none)).toBe(true);
     }
+  });
+});
+
+describe('site and station search permissions (D28, owner decision 2026-12-13)', () => {
+  it('are known, and read or write implies search, never the other way', () => {
+    for (const resource of ['sites', 'stations']) {
+      expect(permissionCatalog.isKnown(`${resource}:search`)).toBe(true);
+      expect(hasPermission([`${resource}:read`], `${resource}:search`)).toBe(true);
+      expect(hasPermission([`${resource}:write`], `${resource}:search`)).toBe(true);
+      expect(hasPermission([`${resource}:search`], `${resource}:read`)).toBe(false);
+      expect(hasPermission([`${resource}:search`], `${resource}:write`)).toBe(false);
+    }
+    expect(hasPermission(['stations:read'], 'sites:search')).toBe(false);
+    expect(permissionCatalog.isKnown('drivers:search')).toBe(false);
+  });
+
+  it('adds a search permission only to a group registered with it', () => {
+    const catalog = createPermissionCatalog();
+    catalog.register({ resource: 'gadgets', kind: 'page', labelKey: 'x', search: true });
+    expect(catalog.isKnown('gadgets:search')).toBe(true);
+    expect(catalog.isKnown('drivers:search')).toBe(false);
+  });
+
+  it('gives the Finance Manager search, never the read, and no other built-in role', () => {
+    expect(FINANCE_ALLOWED).toContain('sites:search');
+    expect(FINANCE_ALLOWED).toContain('stations:search');
+    expect(FINANCE_ALLOWED).not.toContain('sites:read');
+    expect(FINANCE_ALLOWED).not.toContain('stations:read');
+    for (const role of ['operator', 'viewer', 'fleet_manager']) {
+      expect(permissionCatalog.defaultsFor(role)).not.toContain('sites:search');
+      expect(permissionCatalog.defaultsFor(role)).not.toContain('stations:search');
+    }
+    expect(FLEET_USER_PERMISSIONS).not.toContain('sites:search');
+  });
+
+  it('keeps station data out of reach of stations:search alone', () => {
+    expect(ceilingsReachStationData([['stations:search']])).toBe(false);
+    expect(ceilingsReachSiteSettings([['sites:search']])).toBe(false);
+    expect(ceilingsReachStationWrites([['stations:search']])).toBe(false);
   });
 });

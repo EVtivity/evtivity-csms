@@ -17,7 +17,7 @@ import {
 } from '../server/message-correlator.js';
 import { Ocpp201CommandError } from '../server/ocpp201/to-ocpp201.js';
 
-vi.mock('../protocol/message-types.js', () => ({
+vi.mock('@evtivity/ocpp-protocol/protocol/message-types', () => ({
   MESSAGE_TYPE_CALL: 2,
   MESSAGE_TYPE_CALLRESULT: 3,
   MESSAGE_TYPE_CALLERROR: 4,

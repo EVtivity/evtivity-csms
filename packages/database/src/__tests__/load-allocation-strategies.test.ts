@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib/load-allocation';
+import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/load-rules/load-allocation';
 import { loadAllocationStrategyEnum } from '../schema/assets.js';
 
 const migrationsDir = join(import.meta.dirname, '..', 'migrations');

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import { continuousRating, type ContinuousLoad } from '@evtivity/lib/load-allocation';
+import { continuousRating, type ContinuousLoad } from '@evtivity/load-rules/load-allocation';
 import { continuousLoadOrDefault } from './continuous-load';
 import { formatNumberUpTo } from '@/lib/formatting';
 

@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { dbState, pubsubState } from './helpers/load-management-service-mocks.js';
-import { computeHierarchicalAllocation } from '../load-management-rules.js';
+import { computeHierarchicalAllocation } from '@evtivity/load-rules/load-management-rules';
 import { buildSiteHierarchy } from '../load-management-hierarchy.js';
 import {
   dispatchAllocationSend,
@@ -24,11 +24,14 @@ import {
   profileRateUnit,
   profileLimitKw,
   clearRemovesLoadManagementProfile,
-} from '../load-management-profiles.js';
-import { sendRateUnit } from '../load-management-rate-units.js';
-import { parseAppliedAllocations } from '../load-limit-records.js';
-import { type HierarchyNode, type AllocationResult } from '../load-management-model.js';
-import { chargingNeedsProfileId } from '@evtivity/lib/charging-profile-ids';
+} from '@evtivity/load-rules/load-management-profiles';
+import { sendRateUnit } from '@evtivity/load-rules/load-management-rate-units';
+import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
+import {
+  type HierarchyNode,
+  type AllocationResult,
+} from '@evtivity/load-rules/load-management-model';
+import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import {
   dispatchAllocations,
   makeLogger,

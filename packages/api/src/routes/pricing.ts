@@ -56,7 +56,7 @@ import { hasAtMostDecimals } from '@evtivity/lib/connector-power';
 import {
   DEFAULT_TARIFF_LOAD_PRIORITY,
   TARIFF_LOAD_PRIORITY_RANGE,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import {
   itemResponse,

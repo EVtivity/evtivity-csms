@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { FirmwareStatusNotification } from '../../generated/v1_6/types/messages/FirmwareStatusNotification.js';
+import type { FirmwareStatusNotification } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/FirmwareStatusNotification';
 
 const FIRMWARE_STATUS_MAP: Record<string, string> = {
   Downloaded: 'Downloaded',

@@ -47,6 +47,11 @@ import { LoadManagementWidget } from '@/components/dashboard/LoadManagementWidge
 import { FleetInvoicesWidget } from '@/components/dashboard/FleetInvoicesWidget';
 import { FleetChargingSessionsWidget } from '@/components/dashboard/FleetChargingSessionsWidget';
 import { FinanceSection } from '@/components/dashboard/FinanceSection';
+import { FinanceRevenueWidget } from '@/components/dashboard/FinanceRevenueWidget';
+import { FinanceOutstandingByAgeWidget } from '@/components/dashboard/FinanceOutstandingByAgeWidget';
+import { FinanceOverdueInvoicesWidget } from '@/components/dashboard/FinanceOverdueInvoicesWidget';
+import { FinancePaymentsToAssignWidget } from '@/components/dashboard/FinancePaymentsToAssignWidget';
+import { DashboardSectionHeader } from '@/components/dashboard/DashboardSectionHeader';
 import { FleetCombobox, type FleetSelection } from '@/components/fleet-combobox';
 import { useFleetDashboard } from '@/hooks/use-fleet-dashboard';
 import {
@@ -81,7 +86,7 @@ import {
 } from '@/lib/formatting';
 import { formatUnitPrice } from '@evtivity/lib/currency';
 import { StatCard, StatGrid, useAnimatedValue } from '@/components/dashboard/StatCard';
-import { FormField } from '@/components/ui/form-field';
+import { Label } from '@/components/ui/label';
 
 interface DashboardStats {
   totalStations: number;
@@ -416,6 +421,10 @@ function DashboardBody({
   const fleetView = useHasPermission('fleets:read') && featureFlags.flags.fleetEnabled;
   // The credit limit and the fleet invoices span every site.
   const fleetBilling = canSeeMoney && (isFleetUser || hasAllSiteAccess);
+  // The money row: the operator Dashboard with payments:read, and the Finance
+  // Manager's Dashboard (payments:read and every site, no dashboard:read, owner
+  // 2026-12-13), as the financial-stats route allows.
+  const moneyRowView = canSeeMoney && (operatorView || (hasAllSiteAccess && !isFleetUser));
   const [fleetPick, setFleetPick] = useState<FleetSelection | null>(null);
   const fleetRange = useDateRange();
   // A fleet user's fleet cards and charts share one picker and range; an
@@ -434,6 +443,8 @@ function DashboardBody({
   // The fleet charts need fleets:read only, as their summary route does.
   const operatorFleetCharts = fleetView && !isFleetUser;
   const showFinance = useShowFinance();
+  // The finance cards and panels: the Live view only.
+  const financeView = showFinance && mode === 'live';
   const chartsAvailable = useChartsAvailable();
   const fleetEnergyRange = useDateRange();
   const fleetSessionsRange = useDateRange();
@@ -446,7 +457,7 @@ function DashboardBody({
     fleetPick?.id ?? (assignedFleetIds.length === 1 ? assignedFleetIds[0] : undefined);
   const fleetInvoicesTarget =
     isFleetUser && invoicesFleetId != null
-      ? `/fleets/${encodeURIComponent(invoicesFleetId)}?tab=billing`
+      ? `/fleets/${encodeURIComponent(invoicesFleetId)}?tab=billing&sub=invoices`
       : undefined;
   const operatorFleetEnergy = useFleetDashboard({
     enabled: operatorFleetCharts && isChartShown('chart.fleetEnergy'),
@@ -538,7 +549,7 @@ function DashboardBody({
     queryKey: ['dashboard', 'financial-stats'],
     queryFn: () => api.get<FinancialStats>('/v1/dashboard/financial-stats'),
     refetchInterval: REFETCH_INTERVAL,
-    enabled: operatorView && canSeeMoney,
+    enabled: moneyRowView,
   });
 
   const revenueHistory = useQuery({
@@ -708,25 +719,24 @@ function DashboardBody({
       ? t('dashboard.stationsNotAccepted', notAccepted)
       : undefined;
 
-  /** The fleet picker the fleet cards and charts share. */
+  /** The fleet picker and date range the fleet cards and charts share. */
   function fleetControls(): React.JSX.Element {
     return (
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <h2 className="text-lg font-semibold">{t('dashboard.fleet.title')}</h2>
-        <div className="flex flex-col items-start gap-3 sm:flex-row">
-          <FormField
-            id="dashboard-fleet"
-            label={t('dashboard.fleet.picker')}
-            className="w-full sm:w-72"
-          >
-            <FleetCombobox id="dashboard-fleet" value={fleetPick} onSelect={setFleetPick} />
-          </FormField>
-          <div className="grid gap-2">
-            <span className="text-sm font-medium leading-none">{t('dashboard.dateRange')}</span>
+      <DashboardSectionHeader
+        headingId="fleet-heading"
+        title={t('dashboard.fleet.title')}
+        actions={
+          <>
+            <div className="w-full sm:w-72">
+              <Label htmlFor="dashboard-fleet" className="sr-only">
+                {t('dashboard.fleet.picker')}
+              </Label>
+              <FleetCombobox id="dashboard-fleet" value={fleetPick} onSelect={setFleetPick} />
+            </div>
             {dateControl(fleetRange)}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
     );
   }
 
@@ -767,7 +777,11 @@ function DashboardBody({
             },
           );
     return (
-      <div className="space-y-4" data-testid="dashboard-fleet-cards">
+      <section
+        className="space-y-4"
+        data-testid="dashboard-fleet-cards"
+        aria-labelledby="fleet-heading"
+      >
         {fleetControls()}
         <StatGrid>
           <StatCard
@@ -805,7 +819,7 @@ function DashboardBody({
             />
           )}
         </StatGrid>
-      </div>
+      </section>
     );
   }
 
@@ -1154,7 +1168,7 @@ function DashboardBody({
 
         {fleetView && isFleetUser && renderFleetStatCards()}
 
-        {operatorView && canSeeMoney && (
+        {moneyRowView && (
           <ScrollSnapRow
             items={[
               { id: 'revenue', content: revenueGrid },
@@ -1197,16 +1211,31 @@ function DashboardBody({
     });
   }
 
-  function setChartHidden(id: string, hidden: boolean): void {
+  function hideChart(id: string): void {
     const current = dashboardLayout.layout;
     if (current == null) return;
     dashboardLayout.save({
       ...current,
-      charts: current.charts.map((i) => (i.id === id ? { ...i, hidden } : i)),
+      charts: current.charts.map((i) => (i.id === id ? { ...i, hidden: true } : i)),
     });
   }
 
-  /** The charts: the shown ones in layout order, sortable while editing. */
+  /**
+   * Shows a hidden panel first, right under the Customize bar, so the user sees
+   * it at once instead of finding it at the end of the page.
+   */
+  function showChart(id: string): void {
+    const current = dashboardLayout.layout;
+    if (current == null) return;
+    const item = current.charts.find((i) => i.id === id);
+    if (item == null) return;
+    dashboardLayout.save({
+      ...current,
+      charts: [{ ...item, hidden: false }, ...current.charts.filter((i) => i.id !== id)],
+    });
+  }
+
+  /** The panels: the shown ones in layout order, sortable while editing. */
   function renderCharts(
     items: DashboardLayoutItem[],
     widgets: Record<string, DashboardWidgetView>,
@@ -1214,6 +1243,15 @@ function DashboardBody({
   ): React.JSX.Element {
     const shown = items.filter((i) => !i.hidden && widgets[i.id]?.visible === true);
     const names = Object.fromEntries(shown.map((i) => [i.id, widgets[i.id]?.name ?? i.id]));
+    // Move Up and Move Down (phones) take the place of the shown neighbour.
+    const moveTo = (id: string, index: number): (() => void) | undefined => {
+      const other = shown[index];
+      return other == null
+        ? undefined
+        : () => {
+            moveChart(id, other.id);
+          };
+    };
     return (
       <SortableZone
         ids={shown.map((i) => i.id)}
@@ -1222,16 +1260,16 @@ function DashboardBody({
         onMove={moveChart}
       >
         <div className={CHART_GRID_CLASS} data-testid="dashboard-charts">
-          {shown.map((item) => (
+          {shown.map((item, index) => (
             <SortableWidget
               key={item.id}
               id={item.id}
               name={names[item.id] ?? item.id}
               editing={editable}
               className={dashboardWidget(item.id)?.span === 'full' ? 'lg:col-span-2' : undefined}
-              onHide={(id) => {
-                setChartHidden(id, true);
-              }}
+              onHide={hideChart}
+              onMoveUp={moveTo(item.id, index - 1)}
+              onMoveDown={moveTo(item.id, index + 1)}
             >
               {widgets[item.id]?.render()}
             </SortableWidget>
@@ -1727,6 +1765,26 @@ function DashboardBody({
         );
       },
     },
+    'chart.financeRevenue': {
+      name: t('dashboard.finance.revenueByMonth'),
+      visible: financeView,
+      render: () => <FinanceRevenueWidget />,
+    },
+    'chart.financeOutstandingByAge': {
+      name: t('dashboard.finance.outstandingByAge'),
+      visible: financeView,
+      render: () => <FinanceOutstandingByAgeWidget />,
+    },
+    'chart.financeOverdueInvoices': {
+      name: t('dashboard.finance.overdueInvoices'),
+      visible: financeView,
+      render: () => <FinanceOverdueInvoicesWidget />,
+    },
+    'chart.financePaymentsToAssign': {
+      name: t('dashboard.finance.paymentsToAssign'),
+      visible: financeView && canSeeMoney,
+      render: () => <FinancePaymentsToAssignWidget />,
+    },
     'chart.fleetChargingSessions': {
       name: t('dashboard.fleet.chargingSessions'),
       // A fleet user's fleets only: operators keep the Active Sessions item.
@@ -1749,16 +1807,14 @@ function DashboardBody({
       {editing && dashboardLayout.layout != null && (
         <DashboardCustomizeBar
           hidden={hiddenWidgets}
-          onShow={(id) => {
-            setChartHidden(id, false);
-          }}
+          onShow={showChart}
           onReset={dashboardLayout.reset}
           isResetting={dashboardLayout.isResetting}
         />
       )}
       {/* Historical and Trend keep the Live cards' height so the charts do not
           jump between modes; both share one grid cell, so the taller one sets it. */}
-      {chartsAvailable && (
+      {(chartsAvailable || moneyRowView) && (
         <div className="grid">
           {mode !== 'live' && (
             <div
@@ -1776,17 +1832,17 @@ function DashboardBody({
         </div>
       )}
 
+      {financeView && <FinanceSection canReadPayments={canSeeMoney} />}
+
       {/* The feature flags decide whether Active insights shows above the
-          charts: render the charts once they answered, so the grid never
-          shifts under a chart being moved. */}
-      {chartsAvailable &&
+          charts: render the panels once they answered, so the grid never
+          shifts under a panel being moved. */}
+      {(chartsAvailable || financeView) &&
         (layout == null || featureFlags.isLoading ? (
           <LoadingLogo size="inline" />
         ) : (
           renderCharts(layout.charts, chartWidgets, editing)
         ))}
-
-      {mode === 'live' && showFinance && <FinanceSection canReadPayments={canSeeMoney} />}
     </>
   );
 }
@@ -1803,12 +1859,17 @@ function useChartsAvailable(): boolean {
   return operatorView || (canReadFleets && featureFlags.flags.fleetEnabled);
 }
 
-/** The finance cards: invoices:read, and every site, as the finance routes need. */
+/**
+ * The finance cards and panels: the Finance Manager's Dashboard only (owner 2026-12-13).
+ * They need invoices:read and every site, as the finance routes do, and no operator
+ * Dashboard (dashboard:read), so admins and operators never see them.
+ */
 function useShowFinance(): boolean {
   const canReadInvoices = useHasPermission('invoices:read');
+  const operatorView = useHasPermission('dashboard:read');
   const hasAllSiteAccess = useHasAllSiteAccess();
   const isFleetUser = useIsFleetUser();
-  return canReadInvoices && hasAllSiteAccess && !isFleetUser;
+  return canReadInvoices && !operatorView && hasAllSiteAccess && !isFleetUser;
 }
 
 export function Dashboard(): React.JSX.Element {
@@ -1817,6 +1878,7 @@ export function Dashboard(): React.JSX.Element {
   // Historical and Trend read the site snapshots: dashboard:read only.
   const operatorView = useHasPermission('dashboard:read');
   const chartsAvailable = useChartsAvailable();
+  const showFinance = useShowFinance();
   const [mode, setMode] = useState<DashboardMode>('live');
   const [editing, setEditing] = useState(false);
   const historical = useDateRange();
@@ -1827,7 +1889,7 @@ export function Dashboard(): React.JSX.Element {
         title={t('dashboard.title')}
         actions={
           <>
-            {mode === 'live' && chartsAvailable && (
+            {mode === 'live' && (chartsAvailable || showFinance) && (
               <DashboardCustomizeButton editing={editing} onEditingChange={setEditing} />
             )}
             {operatorView && (

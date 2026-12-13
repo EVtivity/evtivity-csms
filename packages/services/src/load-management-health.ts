@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ServiceLogger } from '@evtivity/lib';
-import type { SiteLimitHealth } from '@evtivity/lib/station-limit-status';
-import { siteLimitHealth, type SiteLimitHealthAllocation } from './load-limit-views.js';
+import type { SiteLimitHealth } from '@evtivity/load-rules/station-limit-status';
+import {
+  siteLimitHealth,
+  type SiteLimitHealthAllocation,
+} from '@evtivity/load-rules/load-limit-views';
 
 /** What the cycle allocated, for the health snapshot stored after its send. */
 export interface CycleSeen {

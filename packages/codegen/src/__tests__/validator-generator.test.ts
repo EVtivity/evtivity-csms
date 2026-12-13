@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   generateAjvFitSetupFile,
   generateAjvSetupFile,
+  generateMultipleOfFile,
   generateValidatorFile,
 } from '../generators/validator-generator.js';
 import { generateRegistryFile } from '../generators/registry-generator.js';
@@ -71,6 +72,7 @@ async function loadGenerated(
   counter += 1;
   const dir = path.join(tmpRoot, `case-${String(counter)}`);
   fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, '_multiple-of.ts'), generateMultipleOfFile());
   fs.writeFileSync(path.join(dir, '_ajv.ts'), generateAjvSetupFile());
   fs.writeFileSync(path.join(dir, '_ajv-fit.ts'), generateAjvFitSetupFile());
   const filePath = path.join(dir, fileName);
@@ -123,6 +125,77 @@ describe('generateValidatorFile', () => {
       idTokenInfo: { status: 'Accepted' },
     };
     expect(fit(input)).toEqual(input);
+  });
+});
+
+// OCPP 1.6 limits are multiples of 0.1 (`multipleOf: 0.1`). In binary floating point
+// 6.1 / 0.1 is 60.99999999999999, so a plain multipleOf check refused valid limits.
+const decimalLimit = parsed('DecimalLimit.json', {
+  $schema: 'http://json-schema.org/draft-04/schema#',
+  id: 'urn:test:DecimalLimit',
+  type: 'object',
+  properties: { limit: { type: 'number', multipleOf: 0.1 } },
+  required: ['limit'],
+});
+
+describe('multipleOf with a decimal divisor', () => {
+  const valid = [
+    6.1, 16.1, 0.3, 7.7, 32.7, 0.1, 1.1, 6, 0, 2.3, 9999.9, 838861.2, 999999.9, 123456789.3,
+  ];
+  const invalid = [6.15, 6.05, 0.01, 16.11, 6.100000001, 6.1000000001, 838861.25, -0.05];
+
+  it.each(valid)('accepts the multiple of 0.1 %s', async (limit) => {
+    const mod = await loadGenerated(
+      'DecimalLimit.validator.ts',
+      generateValidatorFile(decimalLimit),
+    );
+    expect(mod['validateDecimalLimit']?.({ limit })).toBe(true);
+  });
+
+  it.each(invalid)('refuses %s, no multiple of 0.1', async (limit) => {
+    const mod = await loadGenerated(
+      'DecimalLimit.validator.ts',
+      generateValidatorFile(decimalLimit),
+    );
+    const validate = mod['validateDecimalLimit'] as
+      | (((p: Record<string, unknown>) => boolean) & { errors?: Array<{ keyword: string }> })
+      | undefined;
+    expect(validate?.({ limit })).toBe(false);
+    expect(validate?.errors?.[0]?.keyword).toBe('multipleOf');
+  });
+
+  it('decides every tenth exactly: all tenths to 2,000,000 accepted, off-tenth values refused', async () => {
+    await loadGenerated('DecimalLimit.validator.ts', generateValidatorFile(decimalLimit));
+    const dir = path.join(tmpRoot, `case-${String(counter)}`);
+    const { isMultipleOf } = (await import(path.join(dir, '_multiple-of.ts'))) as {
+      isMultipleOf: (value: number, divisor: number) => boolean;
+    };
+    const refused: number[] = [];
+    for (let i = 0; i <= 20_000_000; i += 1) {
+      const value = i / 10;
+      if (!isMultipleOf(value, 0.1) && refused.length < 5) refused.push(value);
+    }
+    expect(refused).toEqual([]);
+    const accepted: number[] = [];
+    for (let i = 0; i < 200_000; i += 1) {
+      for (const offset of [0.01, 0.05, 0.001, 0.09, 1e-4, 1e-6, 1e-8]) {
+        const value = i / 10 + offset;
+        if (isMultipleOf(value, 0.1) && accepted.length < 5) accepted.push(value);
+      }
+    }
+    expect(accepted).toEqual([]);
+    expect(isMultipleOf(1e21, 0.1)).toBe(true);
+    expect(isMultipleOf(1.5e-7, 0.1)).toBe(false);
+    expect(isMultipleOf(4, 2)).toBe(true);
+    expect(isMultipleOf(5, 2)).toBe(false);
+    expect(isMultipleOf(0.25, 0.05)).toBe(true);
+  }, 60_000);
+
+  it('replaces the Ajv multipleOf keyword on both instances, with no float tolerance', () => {
+    for (const file of [generateAjvSetupFile(), generateAjvFitSetupFile()]) {
+      expect(file).toContain("import { addExactMultipleOf } from './_multiple-of.js';");
+      expect(file).not.toContain('multipleOfPrecision');
+    }
   });
 });
 

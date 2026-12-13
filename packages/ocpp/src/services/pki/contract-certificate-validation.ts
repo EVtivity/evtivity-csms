@@ -19,8 +19,8 @@ import {
 } from '@peculiar/asn1-x509';
 import { db, pkiCaCertificates } from '@evtivity/database';
 import type { Logger } from '@evtivity/lib';
-import type { AuthorizationStatusEnum } from '../../generated/v2_1/enums/AuthorizationStatusEnum.js';
-import type { OCSPRequestDataType } from '../../generated/v2_1/types/common/OCSPRequestDataType.js';
+import type { AuthorizationStatusEnum } from '@evtivity/ocpp-protocol/generated/v2_1/enums/AuthorizationStatusEnum';
+import type { OCSPRequestDataType } from '@evtivity/ocpp-protocol/generated/v2_1/types/common/OCSPRequestDataType';
 import { getPkiProvider } from './provider-factory.js';
 import type { OcspRequestData } from './pki-provider.js';
 import {

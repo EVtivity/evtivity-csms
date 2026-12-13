@@ -5,7 +5,10 @@ import type postgres from 'postgres';
 import type { ServiceLogger } from '@evtivity/lib';
 import { isOcpp2x } from '@evtivity/lib/ocpp-version';
 import { isDcConnector } from '@evtivity/lib/connector-power';
-import { circuitConductorPhases, effectiveCircuitVoltageV } from '@evtivity/lib/load-allocation';
+import {
+  circuitConductorPhases,
+  effectiveCircuitVoltageV,
+} from '@evtivity/load-rules/load-allocation';
 import {
   buildTestProfileRequest,
   compositeEquals,
@@ -37,7 +40,7 @@ import {
   type PendingClear,
 } from '@evtivity/lib/charging-limit-check';
 import type { CommandResult } from './ocpp-command.js';
-import { loadManagementProfileId } from './load-management-profiles.js';
+import { loadManagementProfileId } from '@evtivity/load-rules/load-management-profiles';
 
 type SendCommand = (
   stationOcppId: string,

@@ -24,6 +24,8 @@ import { toDatetimeLocal } from '@/components/invoices/RecordPaymentDialog';
 import { receivedPaymentPath } from '@/components/invoices/InvoicePaymentsCard';
 import { RECORDABLE_PAYMENT_METHODS } from '@/components/invoices/payment-labels';
 import { InvoiceCombobox, type PayableInvoice } from '@/components/payments/invoice-combobox';
+import { isPayerMismatch } from '@/components/payments/received-payment-types';
+import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
@@ -83,6 +85,9 @@ function ReceivedPaymentForm(): React.JSX.Element {
     ? SUPPORTED_CURRENCIES
     : [currency, ...SUPPORTED_CURRENCIES];
   const amountCents = parseMajorInputToCents(amount);
+  // The invoices the user confirmed another payer's money settles (review PP-L1 of
+  // beta.2): set from the rows shown when ticked, cleared when the payer or a row changes.
+  const [confirmedInvoiceIds, setConfirmedInvoiceIds] = useState<string[] | null>(null);
 
   const create = useMutation({
     mutationFn: () => {
@@ -104,6 +109,9 @@ function ReceivedPaymentForm(): React.JSX.Element {
                 invoiceId: a.invoice?.id ?? '',
                 amountCents: parseMajorInputToCents(a.amount) ?? 0,
               })),
+              ...(confirmedInvoiceIds != null && confirmedInvoiceIds.length > 0
+                ? { confirmOtherPayerInvoiceIds: confirmedInvoiceIds }
+                : {}),
             }
           : {}),
       });
@@ -164,9 +172,15 @@ function ReceivedPaymentForm(): React.JSX.Element {
     create.reset();
   }
 
+  // A confirmation covers the payer and the invoices it was given for, nothing added later.
+  function payerOrAllocationsChanged(): void {
+    setConfirmedInvoiceIds(null);
+    changed();
+  }
+
   function updateAllocation(key: number, change: Partial<AllocationDraft>): void {
     setAllocations((list) => list.map((a) => (a.key === key ? { ...a, ...change } : a)));
-    changed();
+    payerOrAllocationsChanged();
   }
 
   function handleSubmit(e: React.SyntheticEvent): void {
@@ -302,7 +316,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                       setPayerType(e.target.value as PayerType);
                       setDriver(null);
                       setFleet(null);
-                      changed();
+                      payerOrAllocationsChanged();
                     }}
                   >
                     <option value="none">{t('finance.payments.payerTypes.none')}</option>
@@ -326,7 +340,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                         value={driver}
                         onSelect={(value) => {
                           setDriver(value);
-                          changed();
+                          payerOrAllocationsChanged();
                         }}
                       />
                     ) : (
@@ -335,7 +349,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                         value={fleet}
                         onSelect={(value) => {
                           setFleet(value);
-                          changed();
+                          payerOrAllocationsChanged();
                         }}
                       />
                     )}
@@ -407,7 +421,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                         title={t('finance.payments.removeAllocation')}
                         onClick={() => {
                           setAllocations((list) => list.filter((a) => a.key !== draft.key));
-                          changed();
+                          payerOrAllocationsChanged();
                         }}
                       />
                     </div>
@@ -421,7 +435,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                 onClick={() => {
                   setAllocations((list) => [...list, { key: nextKey, invoice: null, amount: '' }]);
                   setNextKey((k) => k + 1);
-                  changed();
+                  payerOrAllocationsChanged();
                 }}
               />
             </CardContent>
@@ -429,6 +443,17 @@ function ReceivedPaymentForm(): React.JSX.Element {
         )}
 
         {create.isError && <SaveError error={create.error} />}
+        {(confirmedInvoiceIds != null || (create.isError && isPayerMismatch(create.error))) && (
+          <CheckboxField
+            id="payment-other-payer"
+            label={t('finance.payments.confirmOtherPayer')}
+            help={t('finance.payments.confirmOtherPayerHelp')}
+            checked={confirmedInvoiceIds != null}
+            onChange={(e) => {
+              setConfirmedInvoiceIds(e.target.checked ? pickedInvoiceIds : null);
+            }}
+          />
+        )}
         <div className="flex justify-end gap-2">
           <CancelButton
             onClick={() => {

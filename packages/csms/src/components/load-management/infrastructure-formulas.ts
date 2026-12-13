@@ -8,7 +8,7 @@ import {
   computeTransformerCapacityKw,
   effectiveCircuitVoltageV,
   type ContinuousLoad,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { continuousLoadOrDefault, continuousLoadTerm } from './continuous-load';
 import { formatNumber } from '@/lib/formatting';
 import { phaseFactorText, plain, withUnit, type FormulaText } from './formula-text';

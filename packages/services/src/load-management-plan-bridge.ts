@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { PreconditioningWindow } from './charging-plan-stored.js';
-import { type AppliedAllocation } from './load-limit-records.js';
+import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 import type { ServiceLogger } from '@evtivity/lib';
-import type { StationPowerInfo, HierarchyNode, AllocationResult } from './load-management-model.js';
-import { computeHierarchicalAllocation } from './load-management-rules.js';
+import type {
+  StationPowerInfo,
+  HierarchyNode,
+  AllocationResult,
+} from '@evtivity/load-rules/load-management-model';
+import { computeHierarchicalAllocation } from '@evtivity/load-rules/load-management-rules';
 
 /**
  * The sessions whose station may still hold a plan TxProfile (`planOwnedSessionIds`),

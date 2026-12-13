@@ -2108,7 +2108,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'GET',
     '/stations/:stationId/local-auth-list',
-    'stations:read',
+    'stations:read,tokens:read',
     (f) => `${st(f)}/local-auth-list`,
     'STATION_NOT_FOUND',
     { unsited: true },
@@ -2116,7 +2116,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'GET',
     '/stations/:stationId/local-auth-list/available-tokens',
-    'stations:read',
+    'stations:read,tokens:read',
     (f) => `${st(f)}/local-auth-list/available-tokens`,
     'STATION_NOT_FOUND',
     { unsited: true },
@@ -3307,6 +3307,24 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
 
   // sites
   l('/sites', 'sites:read'),
+  // Basic-info picker lookups (D28): sites:search and stations:search, implied by the read.
+  l('/lookups/sites', 'sites:search'),
+  s(
+    'GET',
+    '/lookups/sites/:id',
+    'sites:search',
+    (f) => `/lookups/sites/${f.site}`,
+    'SITE_NOT_FOUND',
+  ),
+  l('/lookups/stations', 'stations:search', undefined, { unsited: true }),
+  s(
+    'GET',
+    '/lookups/stations/:id',
+    'stations:search',
+    (f) => `/lookups/stations/${f.station}`,
+    'STATION_NOT_FOUND',
+    { unsited: true },
+  ),
   l('/sites/filter-options', 'sites:read', undefined, {
     counts: [{ path: 'locations.length', all: 2, a: 1 }],
   }),
@@ -3379,7 +3397,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     (f) => `${sit(f)}/meter-values`,
     'SITE_NOT_FOUND',
   ),
-  s('GET', '/sites/:id/sessions', 'sites:read', (f) => `${sit(f)}/sessions`, 'SITE_NOT_FOUND'),
+  s(
+    'GET',
+    '/sites/:id/sessions',
+    'sites:read,sessions:read',
+    (f) => `${sit(f)}/sessions`,
+    'SITE_NOT_FOUND',
+  ),
   s('GET', '/sites/:id/layout', 'sites:read', (f) => `${sit(f)}/layout`, 'SITE_NOT_FOUND'),
   s(
     'GET',
@@ -4762,7 +4786,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   s(
     'GET',
     '/stations/:id/sessions',
-    'stations:read',
+    'stations:read,sessions:read',
     (f) => `${st(f)}/sessions`,
     'STATION_NOT_FOUND',
     {

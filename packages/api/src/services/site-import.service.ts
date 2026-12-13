@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger } from 'fastify';
-import { eq, or, ilike, and, asc, inArray, sql } from 'drizzle-orm';
+import { eq, ilike, and, asc, inArray, sql } from 'drizzle-orm';
+import { siteSearchCondition } from '../lib/site-search.js';
 import {
   db,
   client,
@@ -132,17 +133,7 @@ export async function exportSitesCsv(
   filters: SiteExportFilters = {},
 ): Promise<string> {
   const conditions = [];
-  if (search) {
-    const pattern = `%${search}%`;
-    conditions.push(
-      or(
-        ilike(sites.id, pattern),
-        ilike(sites.name, pattern),
-        ilike(sites.city, pattern),
-        ilike(sites.state, pattern),
-      ),
-    );
-  }
+  if (search) conditions.push(siteSearchCondition(search));
   if (filters.city) conditions.push(ilike(sites.city, filters.city));
   if (filters.state) conditions.push(ilike(sites.state, filters.state));
   if (filters.loadManagement != null) {

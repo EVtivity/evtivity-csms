@@ -26,6 +26,13 @@ import { PdfReportBuilder } from '../report-generators/pdf-builder.js';
 import { dateCell, fixedCell, moneyCell, percentCell } from '../report-generators/report-cells.js';
 import type { PdfBranding } from '../pdf-branding.js';
 
+/** The named worksheet of a loaded workbook; exceljs answers undefined for a missing one. */
+function worksheet(book: ExcelJS.Workbook, name: string): ExcelJS.Worksheet {
+  const sheet = book.getWorksheet(name);
+  if (sheet == null) throw new Error(`worksheet ${name} missing`);
+  return sheet;
+}
+
 // A 1x1 PNG logo and no footer: pdf-branding.test.ts covers the branding.
 const BRANDING: PdfBranding = {
   logo: Buffer.from(
@@ -80,7 +87,7 @@ describe('buildXlsx', () => {
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(new Uint8Array(data).buffer);
-    const sheet = workbook.getWorksheet('일별');
+    const sheet = worksheet(workbook, '일별');
     expect(sheet.getRow(1).values).toEqual([
       undefined,
       '날짜',
@@ -101,7 +108,7 @@ describe('buildXlsx', () => {
     const data = await buildXlsx([{ name: 'S', headers: ['n'], rows: [[fixedCell(3, 0)]] }]);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(new Uint8Array(data).buffer);
-    expect(workbook.getWorksheet('S').getRow(2).getCell(1).numFmt).toBe('#,##0');
+    expect(worksheet(workbook, 'S').getRow(2).getCell(1).numFmt).toBe('#,##0');
   });
 
   it('writes formula text as an inert string cell, keeps raw numbers and empty separator rows', async () => {
@@ -114,7 +121,7 @@ describe('buildXlsx', () => {
     ]);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(new Uint8Array(data).buffer);
-    const sheet = workbook.getWorksheet('S');
+    const sheet = worksheet(workbook, 'S');
 
     // A string cell is never evaluated, so no quote is shown in front.
     const label = sheet.getRow(2).getCell(1);

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router';
+import { useParams, useNavigate } from 'react-router';
+import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { DetailPage } from '@/components/ui/detail-page';
@@ -505,9 +506,9 @@ export function VehicleDetail(): React.JSX.Element {
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.owner')}>
                   {driver != null ? (
-                    <Link to={`/drivers/${driver.id}`} className="text-link hover:underline">
+                    <EntityLink to={`/drivers/${driver.id}`} className="text-link hover:underline">
                       {driver.firstName} {driver.lastName}
-                    </Link>
+                    </EntityLink>
                   ) : (
                     'n/a'
                   )}

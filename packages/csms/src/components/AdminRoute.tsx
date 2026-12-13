@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Navigate } from 'react-router';
+import { hasPermission } from '@evtivity/lib/permissions';
 import { useAuth } from '@/lib/auth';
 
 interface AdminRouteProps {
@@ -10,12 +11,7 @@ interface AdminRouteProps {
 }
 
 function hasPermCheck(userPermissions: string[], required: string): boolean {
-  if (userPermissions.includes(required)) return true;
-  if (required.endsWith(':read')) {
-    const writeVersion = required.replace(':read', ':write');
-    if (userPermissions.includes(writeVersion)) return true;
-  }
-  return false;
+  return hasPermission(userPermissions, required);
 }
 
 export function AdminRoute({ children, requiredPermission }: AdminRouteProps): React.JSX.Element {

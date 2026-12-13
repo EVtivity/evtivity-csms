@@ -8,7 +8,7 @@
 // into fixed allocations for the load management cycle.
 
 import { circuitConductorPhases } from '@evtivity/lib';
-import { acMinimumKw } from './load-management-rules.js';
+import { acMinimumKw } from '@evtivity/load-rules/load-management-rules';
 import {
   PLAN_HORIZON_HOURS,
   PLAN_SLOT_MINUTES,
@@ -25,12 +25,12 @@ import {
   stepDownPrimaryPhases,
   subPanelPhaseShare,
   weightedFixedKw,
-} from './load-management-rules.js';
+} from '@evtivity/load-rules/load-management-rules';
 import {
   type HierarchyNode,
   type PhaseLoad,
   type StationPowerInfo,
-} from './load-management-model.js';
+} from '@evtivity/load-rules/load-management-model';
 
 /** The virtual node every vehicle's power flows through; its load is the one smoothed. */
 export const PLAN_SITE_NODE = 'site';

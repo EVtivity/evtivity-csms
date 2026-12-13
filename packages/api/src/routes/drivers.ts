@@ -118,6 +118,7 @@ import { driverAvatarColumns } from '../services/driver-avatar.service.js';
 import { withAvatars } from '../services/account-avatar.js';
 import { tokenLabelSchema } from '../lib/token-label.js';
 import { refuseDriverBinding } from '../lib/token-driver-binding.js';
+import { containsPattern } from '../lib/like-pattern.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
 // read or write (requireAllSiteAccess, features/site-access-control.md).
@@ -661,7 +662,7 @@ export function driverRoutes(app: FastifyInstance): void {
 
       const conditions = [];
       if (search) {
-        const pattern = `%${search}%`;
+        const pattern = containsPattern(search);
         conditions.push(
           or(
             ilike(drivers.id, pattern),

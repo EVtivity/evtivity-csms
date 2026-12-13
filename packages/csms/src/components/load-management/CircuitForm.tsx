@@ -25,7 +25,7 @@ import {
   computeMaxContinuousKw,
   effectiveCircuitVoltageV,
   type ContinuousLoad as ContinuousLoadValue,
-} from '@evtivity/lib/load-allocation';
+} from '@evtivity/load-rules/load-allocation';
 import { ContinuousLoadField } from './ContinuousLoadField';
 import {
   continuousLoadError,
@@ -35,7 +35,7 @@ import {
   continuousLoadValue,
   useSiteContinuousLoadDefault,
 } from './continuous-load';
-import { PHASE_ROTATIONS } from '@evtivity/lib/phase-rotation';
+import { PHASE_ROTATIONS } from '@evtivity/load-rules/phase-rotation';
 import { useSavedToast } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
 import { FormulaLabel } from './FormulaLabel';

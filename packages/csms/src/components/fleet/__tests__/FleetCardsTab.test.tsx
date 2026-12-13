@@ -19,6 +19,13 @@ vi.mock('@/lib/auth', () => ({
   useHasPermission: (p: string) => (p === 'fleetCards:write' ? h.canWrite : true),
   useIsFleetUser: () => h.fleetUser,
   useHasAllSiteAccess: () => h.allSites,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['fleets:read', 'fleetCards:read', 'sites:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
 }));
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },

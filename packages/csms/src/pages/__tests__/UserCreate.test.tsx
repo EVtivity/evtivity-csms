@@ -16,7 +16,16 @@ const { getMock, postMock, putMock, editorValues } = vi.hoisted(() => ({
 
 // Access to every site (useHasAllSiteAccess), set per test.
 const siteAccess = vi.hoisted(() => ({ all: true }));
-vi.mock('@/lib/auth', () => ({ useHasAllSiteAccess: () => siteAccess.all }));
+vi.mock('@/lib/auth', () => ({
+  useHasAllSiteAccess: () => siteAccess.all,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: ['sites:read', 'fleets:read'],
+      hasAllSiteAccess: true,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
+}));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },

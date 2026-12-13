@@ -17,6 +17,13 @@ vi.mock('@/lib/auth', () => ({
   useHasPermission: (permission: string) =>
     permission === 'fleetCards:write' ? h.canWriteCards : h.canRead,
   useHasAllSiteAccess: () => h.allSites,
+  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+    select({
+      permissions: h.canRead ? ['fleets:read'] : [],
+      hasAllSiteAccess: h.allSites,
+      accessScope: 'sites',
+      fleetIds: [],
+    }),
 }));
 vi.mock('@/hooks/use-feature-flags', () => ({
   useFeatureFlags: () => ({ flags: { fleetEnabled: h.fleetEnabled } }),

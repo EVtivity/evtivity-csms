@@ -8,7 +8,10 @@ import {
   isVdv463Enabled,
   operatorStationSql,
 } from '@evtivity/database';
-import { STATION_LIMIT_STATES, parseSiteLimitHealth } from '@evtivity/lib/station-limit-status';
+import {
+  STATION_LIMIT_STATES,
+  parseSiteLimitHealth,
+} from '@evtivity/load-rules/station-limit-status';
 import { createLogger } from '@evtivity/lib';
 import { EINVOICE_MODEL_PROBLEMS } from '@evtivity/services/einvoice-model-problems';
 import {

@@ -19,17 +19,6 @@ export type { HandlerContext, Middleware, NextFunction } from './server/middlewa
 export { createSessionState } from './server/session-state.js';
 export type { SessionState } from './server/session-state.js';
 
-export * from './protocol/message-types.js';
-export * from './protocol/error-codes.js';
-
-export * from './generated/v2_1/index.js';
-
-export { ActionRegistry as ActionRegistry16 } from './generated/v1_6/registry.js';
-export type { ActionName as ActionName16 } from './generated/v1_6/registry.js';
-
-export { ActionRegistry as ActionRegistry201 } from './generated/v2_0_1/registry.js';
-export type { ActionName as ActionName201 } from './generated/v2_0_1/registry.js';
-
 export {
   addCpoSubCas,
   hasCpoSubCas,

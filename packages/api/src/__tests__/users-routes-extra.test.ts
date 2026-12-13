@@ -2508,6 +2508,8 @@ describe('User routes (extended coverage)', () => {
         [],
         // The target's permissions: not admin-equivalent, so no proof.
         [{ permission: 'stations:read' }],
+        // The target's role: not a Finance Manager, so no proof.
+        [{ name: 'operator' }],
         [userRow({ email: 'moved@example.com' })],
       );
       const res = await app.inject({

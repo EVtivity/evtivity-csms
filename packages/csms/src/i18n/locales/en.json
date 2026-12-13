@@ -8,6 +8,8 @@
     "pageNotFoundDescription": "The page you are looking for does not exist or has been moved.",
     "allSiteAccessRequired": "Access to Every Site Required",
     "allSiteAccessRequiredDescription": "This page covers every site. Only users with access to all sites can open it.",
+    "noAccess": "No Access",
+    "noAccessDescription": "Your role does not allow you to open this page. Ask an administrator if you need access.",
     "backToHome": "Back to Dashboard",
     "save": "Save",
     "saved": "Saved successfully",
@@ -129,7 +131,10 @@
     "unnamedUser": "Unnamed user",
     "unnamedTemplate": "Unnamed template",
     "unnamedReservation": "Unnamed reservation",
-    "unnamedDriver": "Unnamed driver"
+    "unnamedDriver": "Unnamed driver",
+    "clearSearch": "Clear search",
+    "searchResultCount_one": "{{count}} result",
+    "searchResultCount_other": "{{count}} results"
   },
   "status": {
     "online": "Online",
@@ -618,7 +623,7 @@
     "siteMapMarker": "{{name}} (stations: {{count}})",
     "customize": "Customize",
     "doneCustomizing": "Done",
-    "customizeHint": "Drag a chart by its handle to move it, or hide it. The stat cards stay in place. Your layout is saved for your account.",
+    "customizeHint": "Drag a panel by its handle to move it, or hide it. On a phone, move it with the arrow buttons. The stat cards stay in place. Your layout is saved for your account.",
     "hiddenWidgets": "Hidden",
     "noHiddenWidgets": "None",
     "resetLayout": "Reset Layout",
@@ -627,6 +632,8 @@
     "showWidget": "Show {{name}}",
     "hideWidget": "Hide {{name}}",
     "moveWidget": "Move {{name}}",
+    "moveWidgetUp": "Move {{name}} up",
+    "moveWidgetDown": "Move {{name}} down",
     "layoutSaveFailed": "The dashboard layout could not be saved.",
     "dnd": {
       "instructions": "To pick up a card or chart, press Space or Enter. Use the arrow keys to move it, press Space or Enter to drop it, or press Escape to cancel.",
@@ -2542,6 +2549,7 @@
     "noPermissions": "No permissions assigned.",
     "writeImpliesRead": "Write permission includes read access.",
     "nameOnlyNotice": "This user has permissions you do not hold. You can change the name only.",
+    "permissionSearch": "Search",
     "permissionRead": "Read",
     "permissionWrite": "Write",
     "permissionGroups": {
@@ -2785,6 +2793,10 @@
     "maxSlotsReached": "Up to {{max}} stations per bulk reservation",
     "cancelFleetReservation": "Cancel All",
     "billingTab": "Billing",
+    "billingTabs": {
+      "settings": "Billing Settings",
+      "invoices": "Invoices"
+    },
     "billing": {
       "description": "Charge on account: members charge without a card and their sessions are billed to this fleet. Members who opted out pay by card.",
       "chargeOnAccount": "Charge on account",
@@ -5650,6 +5662,9 @@
     "PAYMENT_REFUND_EXCEEDS_REMAINDER": "The refund is more than the payment has left",
     "INVOICE_NOT_PAYABLE": "This invoice cannot take a payment",
     "PAYMENT_CURRENCY_MISMATCH": "The payment and the invoice are in different currencies",
+    "PAYMENT_CURRENCY_UNSUPPORTED": "The currency is neither the company currency nor a supported currency",
+    "PAYMENT_PAYER_MISMATCH": "The invoice is billed to another payer than the payment. Confirm the allocation to another payer",
+    "PAYMENT_REQUEST_ID_REUSED": "The request ID was already used for another payment. Start a new payment",
     "PAYMENT_ALREADY_REVERSED": "The payment was already reversed",
     "PAYMENT_ALLOCATION_EXISTS": "The payment is already allocated to this invoice",
     "PROVIDER_PAYMENT_LOCKED": "A payment captured by a payment provider cannot be allocated, released, reversed or refunded by hand",
@@ -7953,6 +7968,7 @@
     "insertLink": "Insert link",
     "linkUrl": "Link URL",
     "linkUrlHelp": "Enter the web address the selected text links to.",
+    "linkUrlScheme": "Enter an address that starts with https://, http:// or mailto:.",
     "textColor": "Text color",
     "undo": "Undo",
     "redo": "Redo",
@@ -9871,6 +9887,8 @@
       "allocateTitle": "Assign to Invoice",
       "allocateDescription": "Assign part of the {{amount}} still to assign to an open invoice in {{currency}}.",
       "allocateSuccess": "Payment assigned",
+      "confirmOtherPayer": "Assign to an invoice of another payer",
+      "confirmOtherPayerHelp": "The invoice is billed to another driver or fleet than the payer of this payment. Check this to assign the money anyway. The audit log records it.",
       "release": "Release Allocation",
       "releaseTitle": "Release Allocation",
       "releaseDescription": "The released amount goes back to this payment as money to assign, and the invoice owes it again.",

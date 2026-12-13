@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -32,6 +32,23 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { ApiError } from '@/lib/api';
 import { AssignStationDialog } from '../AssignStationDialog';
+import { signInReadEverything, signOutTestViewer } from '@/__tests__/helpers/auth-state';
+
+// Read access to every page, so the links render as links.
+beforeEach(signInReadEverything);
+afterEach(signOutTestViewer);
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 
 const STATION = {
   id: 'sta_1',
@@ -140,13 +157,17 @@ describe('AssignStationDialog', () => {
     );
   });
 
-  it('scrolls the station pick inside the dialog and keeps the buttons in view', () => {
+  it('floats the station pick list over the dialog body and keeps the buttons in view', () => {
     renderDialog();
     fireEvent.focus(screen.getByLabelText('loadManagement.station'));
     const dialog = screen.getByRole('dialog');
     expect(dialog.className).toContain('max-h-[90dvh]');
     const body = dialog.querySelector('[data-dialog-body]');
-    expect(body?.contains(screen.getByRole('option', { name: /EM4-MASTER-01/ }))).toBe(true);
+    // The results list floats in a portal inside the dialog, so the scrolling body never clips it.
+    const list = screen.getByRole('listbox');
+    expect(body?.contains(list)).toBe(false);
+    expect(list.parentElement).toBe(dialog);
+    expect(list.contains(screen.getByRole('option', { name: /EM4-MASTER-01/ }))).toBe(true);
     expect(body?.contains(screen.getByRole('button', { name: 'common.cancel' }))).toBe(false);
   });
 });

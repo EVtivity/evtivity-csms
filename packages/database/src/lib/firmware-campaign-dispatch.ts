@@ -4,7 +4,7 @@
 import { randomInt } from 'node:crypto';
 import type postgres from 'postgres';
 import { buildCampaignUpdateFirmware, publishOcppCommand, type PubSubClient } from '@evtivity/lib';
-import { maskUrlPassword } from '@evtivity/lib/secret-config';
+import { maskUrlPassword } from '@evtivity/ocpp-protocol/secret-config';
 import { rejectFirmwareUpdate, applyFirmwareCampaignStationStatus } from './firmware-updates.js';
 
 /** A random UpdateFirmware requestId (OCPP integer, positive). */

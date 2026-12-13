@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
-import type { StopTransaction } from '../../generated/v1_6/types/messages/StopTransaction.js';
+import type { StopTransaction } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StopTransaction';
 import { projectionQueueFor } from '../../server/projection-queue.js';
 
 /** Bound on waiting for the station's queued projections before the stop. */

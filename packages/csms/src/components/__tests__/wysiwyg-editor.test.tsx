@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { WysiwygEditor } from '../wysiwyg-editor';
+import { WysiwygEditor, linkSchemeAllowed } from '../wysiwyg-editor';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -65,5 +65,34 @@ describe('WysiwygEditor', () => {
     fireEvent.change(field, { target: { value: 'https://example.com' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('refuses a javascript: link and keeps the dialog open (review AF-I2)', () => {
+    const onChange = vi.fn();
+    const { container } = render(<WysiwygEditor value="<p>Hi</p>" onChange={onChange} />);
+    fireEvent.click(container.querySelector('button[title="editor.insertLink"]') as HTMLElement);
+    const field = screen.getByLabelText('editor.linkUrl');
+    fireEvent.change(field, { target: { value: 'javascript:alert(1)' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByText('editor.linkUrlScheme')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(container.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+
+  it('accepts only http, https and mailto addresses', () => {
+    for (const url of ['https://example.com/a', 'http://example.com', 'mailto:ops@example.com']) {
+      expect(linkSchemeAllowed(url), url).toBe(true);
+    }
+    for (const url of [
+      'javascript:alert(1)',
+      ' JavaScript:alert(1)',
+      'data:text/html,x',
+      'vbscript:x',
+      'example.com',
+      '/relative',
+    ]) {
+      expect(linkSchemeAllowed(url), url).toBe(false);
+    }
   });
 });

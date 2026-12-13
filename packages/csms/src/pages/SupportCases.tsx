@@ -17,6 +17,7 @@ import { CreateButton } from '@/components/create-button';
 import { ListFilterBar } from '@/components/FilterBar';
 import { SearchInput } from '@/components/search-input';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
@@ -26,6 +27,7 @@ import { LoadingLogo } from '@/components/loading-logo';
 import { SupportCaseAiBadge } from '@/components/support/SupportCaseAiCard';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
+import { useCanReadSource } from '@/navigation/route-access';
 
 interface SupportCase {
   id: string;
@@ -81,6 +83,7 @@ const SUPPORT_CASE_SORT_KEYS = [
 
 export function SupportCases(): React.JSX.Element {
   const { t } = useTranslation();
+  const canReadUsers = useCanReadSource('/users');
   const timezone = useUserTimezone();
   const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState('');
@@ -91,7 +94,9 @@ export function SupportCases(): React.JSX.Element {
   const [resolvedByFilter, setResolvedByFilter] = useState('');
 
   const listSort = useListSort(SUPPORT_CASE_SORT_KEYS);
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: cases,
     isLoading,
     page,
@@ -99,15 +104,20 @@ export function SupportCases(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<SupportCase>('support-cases', '/v1/support-cases', {
-    ...listSort.params,
-    status: statusFilter,
-    category: categoryFilter,
-    priority: priorityFilter,
-    assignedTo: assignedToFilter,
-    aiState: aiStateFilter,
-    resolutionSource: resolvedByFilter,
-  });
+  } = usePaginatedQuery<SupportCase>(
+    'support-cases',
+    '/v1/support-cases',
+    {
+      ...listSort.params,
+      status: statusFilter,
+      category: categoryFilter,
+      priority: priorityFilter,
+      assignedTo: assignedToFilter,
+      aiState: aiStateFilter,
+      resolutionSource: resolvedByFilter,
+    },
+    { search: listSearch },
+  );
 
   const activeFilterCount = [
     statusFilter,
@@ -150,6 +160,7 @@ export function SupportCases(): React.JSX.Element {
               <SearchInput
                 value={search}
                 onDebouncedChange={setSearch}
+                resultCount={listTotal}
                 placeholder={t('supportCases.searchPlaceholder')}
                 className="max-w-none"
               />
@@ -208,17 +219,19 @@ export function SupportCases(): React.JSX.Element {
                     ))}
                   </Select>
                 </FormField>
-                <FormField id="cases-assignee" label={t('supportCases.assignedTo')}>
-                  <UserCombobox
-                    id="cases-assignee"
-                    value={assignedToFilter}
-                    placeholder={t('supportCases.allAssignedTo')}
-                    onChange={(id) => {
-                      setAssignedToFilter(id);
-                      setPage(1);
-                    }}
-                  />
-                </FormField>
+                {canReadUsers && (
+                  <FormField id="cases-assignee" label={t('supportCases.assignedTo')}>
+                    <UserCombobox
+                      id="cases-assignee"
+                      value={assignedToFilter}
+                      placeholder={t('supportCases.allAssignedTo')}
+                      onChange={(id) => {
+                        setAssignedToFilter(id);
+                        setPage(1);
+                      }}
+                    />
+                  </FormField>
+                )}
                 <FormField id="cases-ai-state" label={t('supportCases.ai.filterAiState')}>
                   <Select
                     id="cases-ai-state"

@@ -11,6 +11,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbCall, FakeDb } from './helpers/fake-db.js';
 import { opArgs, sqlParams } from './helpers/fake-db.js';
 
+/** The named worksheet of a loaded workbook; exceljs answers undefined for a missing one. */
+function worksheet(book: ExcelJS.Workbook, name: string): ExcelJS.Worksheet {
+  const sheet = book.getWorksheet(name);
+  if (sheet == null) throw new Error(`worksheet ${name} missing`);
+  return sheet;
+}
+
 interface PdfCall {
   summary: [string, string][];
   tables: { headers: string[]; rows: unknown[][] }[];
@@ -212,7 +219,7 @@ describe('generateRevenueReport', () => {
       l.sheets.bySite,
       l.sheets.payments,
     ]);
-    expect(wb.getWorksheet(l.sheets.bySite).rowCount).toBe(4);
+    expect(worksheet(wb, l.sheets.bySite).rowCount).toBe(4);
   });
 
   it('totals the sites in the PDF summary', async () => {

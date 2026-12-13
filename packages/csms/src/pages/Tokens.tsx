@@ -24,6 +24,7 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
@@ -55,7 +56,9 @@ export function Tokens(): React.JSX.Element {
     queryFn: () => api.get<{ tokenTypes: string[] }>('/v1/tokens/filter-options'),
   });
 
+  const listSearch = useUrlSearch();
   const {
+    total: listTotal,
     data: tokens,
     isLoading,
     page,
@@ -63,11 +66,16 @@ export function Tokens(): React.JSX.Element {
     setPage,
     search,
     setSearch,
-  } = usePaginatedQuery<Token>('tokens', '/v1/tokens', {
-    tokenType: filterType,
-    status: filterStatus,
-    ...listSort.params,
-  });
+  } = usePaginatedQuery<Token>(
+    'tokens',
+    '/v1/tokens',
+    {
+      tokenType: filterType,
+      status: filterStatus,
+      ...listSort.params,
+    },
+    { search: listSearch },
+  );
 
   const { visibility, setVisibility } = useColumnVisibility('tokens', TOKENS_COLUMNS);
 
@@ -209,6 +217,7 @@ export function Tokens(): React.JSX.Element {
           <SearchInput
             value={search}
             onDebouncedChange={setSearch}
+            resultCount={listTotal}
             placeholder={t('tokens.searchPlaceholder')}
             className="w-full"
           />

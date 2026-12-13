@@ -11,19 +11,23 @@
 // the floors fit. Set LM_TIMELINE=1 to print each scenario cycle by cycle.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { LoadAllocationStrategy } from '@evtivity/lib/load-allocation';
-import { limitMightKw, limitTransition, type LimitRecord } from '@evtivity/lib/load-limit-state';
+import type { LoadAllocationStrategy } from '@evtivity/load-rules/load-allocation';
+import {
+  limitMightKw,
+  limitTransition,
+  type LimitRecord,
+} from '@evtivity/load-rules/load-limit-state';
 import { allocateSite, type SiteAllocation } from '../load-management-site-allocation.js';
-import { PAUSE_HOLD_MS, sessionFloorsKw } from '../load-management-rules.js';
-import type { AppliedAllocation, AppliedPause } from '../load-limit-records.js';
-import type { AppliedEvseDefault } from '../evse-limit-profiles.js';
-import { withEvseReadings } from '../load-limit-might.js';
+import { PAUSE_HOLD_MS, sessionFloorsKw } from '@evtivity/load-rules/load-management-rules';
+import type { AppliedAllocation, AppliedPause } from '@evtivity/load-rules/load-limit-records';
+import type { AppliedEvseDefault } from '@evtivity/load-rules/evse-limit-profiles';
+import { withEvseReadings } from '@evtivity/load-rules/load-limit-might';
 import type {
   EvseSessionInfo,
   HierarchyNode,
   StationEvseInfo,
   StationPowerInfo,
-} from '../load-management-model.js';
+} from '@evtivity/load-rules/load-management-model';
 import {
   makeStation,
   resetLoadManagementService,

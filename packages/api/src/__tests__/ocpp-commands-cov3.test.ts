@@ -46,7 +46,7 @@ vi.mock('../middleware/rbac.js', () => ({
     },
 }));
 
-vi.mock('@evtivity/ocpp', () => ({
+vi.mock('@evtivity/ocpp-protocol', () => ({
   ActionRegistry: {
     Reset: { validateRequest: vi.fn().mockReturnValue(true) },
     DataTransfer: { validateRequest: vi.fn().mockReturnValue(true) },

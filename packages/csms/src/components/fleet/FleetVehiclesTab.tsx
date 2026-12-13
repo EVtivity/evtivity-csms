@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useCanOpenPath } from '@/navigation/route-access';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
@@ -30,6 +31,7 @@ export function FleetVehiclesTab({
   canManageMembers = true,
 }: FleetVehiclesTabProps): React.JSX.Element {
   const navigate = useNavigate();
+  const canOpen = useCanOpenPath();
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   // A fleet user has no driver or vehicle pages and never sees a VIN.
@@ -104,11 +106,13 @@ export function FleetVehiclesTab({
           }}
           {...(isFleetUser
             ? { hideVin: true, plainDriver: true }
-            : {
-                onRowClick: (vehicle: { id: string; driverId: string }): void => {
-                  void navigate(`/drivers/${vehicle.driverId}/vehicles/${vehicle.id}`);
-                },
-              })}
+            : canOpen('/drivers')
+              ? {
+                  onRowClick: (vehicle: { id: string; driverId: string }): void => {
+                    void navigate(`/drivers/${vehicle.driverId}/vehicles/${vehicle.id}`);
+                  },
+                }
+              : { plainDriver: true })}
           {...(canManageMembers
             ? {
                 onDelete: (vehicle: { driverId: string }): void => {

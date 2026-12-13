@@ -20,6 +20,12 @@
     },
     {
       "path": "../v2g-exi"
+    },
+    {
+      "path": "../ocpp-protocol"
+    },
+    {
+      "path": "../load-rules"
     }
   ]
 }

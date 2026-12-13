@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
-import type { LoadLimitMethod } from '@evtivity/lib/load-allocation';
+import type { LoadLimitMethod } from '@evtivity/load-rules/load-allocation';
 
 /** What decides the OCPP profile names of a station's limit method. */
 interface LimitMethodLabelContext {

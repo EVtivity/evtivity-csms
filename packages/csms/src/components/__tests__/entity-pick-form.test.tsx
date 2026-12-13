@@ -3,6 +3,17 @@
 
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.hoisted(() => {
+  // The auth store reads the color scheme when it loads.
+  Object.defineProperty(window, 'matchMedia', {
+    value: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+});
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -18,6 +29,9 @@ import { EntityPickForm } from '../entity-pick-form';
 import { EntityCombobox } from '../entity-combobox';
 import { CreateButton } from '../create-button';
 import { FormField } from '../ui/form-field';
+import { useAuth } from '@/lib/auth';
+
+useAuth.setState({ permissions: ['fleets:read'] });
 
 function description(el: HTMLElement): string {
   return (el.getAttribute('aria-describedby') ?? '')
@@ -56,6 +70,7 @@ function Harness({ onAdd }: { onAdd: (id: string) => void }): React.JSX.Element 
             setVehicle(next);
           }}
           placeholder="Search"
+          source="/fleets"
           queryKey="vehicles"
           listPath="/v1/fleets/flt_1/vehicles/available"
           listResponse="array"
@@ -119,6 +134,7 @@ describe('EntityPickForm', () => {
             value=""
             onChange={vi.fn()}
             placeholder="Search"
+            source="/fleets"
             queryKey="vehicles"
             listPath="/v1/vehicles"
             getLabel={(item) => item.name}
