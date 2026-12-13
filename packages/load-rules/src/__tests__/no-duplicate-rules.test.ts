@@ -106,14 +106,17 @@ describe('load management rules exist once, in @evtivity/load-rules', () => {
   });
 
   it('lists only exceptions the guard would report without them', () => {
-    for (const key of Object.keys(ALL_ALLOWED_NAMES)) {
+    const keys = Object.keys(ALL_ALLOWED_NAMES);
+    const exceptionFiles = [...new Set(keys.map((key) => key.split('#')[0] ?? ''))];
+    // One guard run over every exception file: the rules inventory is built once.
+    const found = duplicateFindings({
+      rulesSrc: RULES_SRC,
+      files: exceptionFiles.map((file) => path.join(ROOT, file)),
+      root: ROOT,
+    });
+    for (const key of keys) {
       const [file = ''] = key.split('#');
       const name = key.slice(file.length + 1);
-      const found = duplicateFindings({
-        rulesSrc: RULES_SRC,
-        files: [path.join(ROOT, file)],
-        root: ROOT,
-      });
       expect(
         found.some((f) => f.startsWith(file) && f.includes(` ${name} `)),
         key,
